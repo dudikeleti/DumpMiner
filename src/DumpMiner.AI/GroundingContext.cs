@@ -32,6 +32,12 @@ internal sealed class GroundingContext : IGrounding
     /// <summary>The most hung calls of one method sent.</summary>
     internal const int CallsPerEvidence = 5;
 
+    /// <summary>
+    /// The most hung calls sent in all: with more methods than this allows <see cref="CallsPerEvidence"/> of, each shows
+    /// fewer, but at least one, because the calls of one method look alike and a small model reads each at a cost.
+    /// </summary>
+    internal const int CallsInAll = 25;
+
     // The content goes to a model, not into HTML, so "<", ">" and "+" in type names stay readable and cheap.
     private static readonly JsonSerializerOptions Compact = new(AnalysisJsonContext.Default.Options)
     {
@@ -51,7 +57,7 @@ internal sealed class GroundingContext : IGrounding
             [typeof(GcStateEvidence)] = static (e, _) => Node(e),
             [typeof(CrashEvidence)] = static (e, _) => Node(e),
             [typeof(ActivityEvidence)] = static (e, _) => Node(e),
-            [typeof(AsyncCallsEvidence)] = static (e, _) => FirstCalls((AsyncCallsEvidence)e),
+            [typeof(AsyncCallsEvidence)] = static (e, p) => FirstCalls((AsyncCallsEvidence)e, p.CallsPerEvidence),
             [typeof(FatalErrorEvidence)] = static (e, p) => p.FatalError((FatalErrorEvidence)e),
             [typeof(ILCheckEvidence)] = static (e, _) => ILCheck((ILCheckEvidence)e),
         }.ToFrozenDictionary();
@@ -172,7 +178,10 @@ internal sealed class GroundingContext : IGrounding
         }
 
         var evidenceNodes = new JsonObject();
-        foreach (string id in items.Values.SelectMany(i => i.References).Where(report.Evidence.ContainsKey).Distinct().Order(StringComparer.Ordinal))
+        string[] evidenceIds = [.. items.Values.SelectMany(i => i.References).Where(report.Evidence.ContainsKey).Distinct().Order(StringComparer.Ordinal)];
+        int hungMethods = evidenceIds.Count(id => report.Evidence[id] is AsyncCallsEvidence);
+        projection.CallsPerEvidence = Math.Clamp(CallsInAll / Math.Max(hungMethods, 1), 1, CallsPerEvidence);
+        foreach (string id in evidenceIds)
         {
             Evidence evidence = report.Evidence[id];
             JsonObject node = EvidenceProjections.TryGetValue(evidence.GetType(), out var project)
@@ -208,9 +217,9 @@ internal sealed class GroundingContext : IGrounding
     /// a call waits is sent as its source file's name and line only: the PDB records the path of the machine that built
     /// the program, and the await's state and IL offset tell a model nothing the line does not.
     /// </summary>
-    private static JsonObject FirstCalls(AsyncCallsEvidence calls)
+    private static JsonObject FirstCalls(AsyncCallsEvidence calls, int most)
     {
-        JsonObject node = Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(CallsPerEvidence)] });
+        JsonObject node = Node<Evidence>(calls with { Calls = [.. calls.Calls.Take(most)] });
         JsonArray sent = node["calls"]!.AsArray();
         for (int i = 0; i < sent.Count; i++)
         {
@@ -321,6 +330,9 @@ internal sealed class GroundingContext : IGrounding
         public int WithheldMessages { get; private set; }
 
         public int OmittedFrames { get; private set; }
+
+        /// <summary>How many hung calls of each method to send.</summary>
+        public int CallsPerEvidence { get; set; }
 
         // A failed rule's message is "<exception type>: <exception message>", and the message can quote the dump.
         public string? RuleMessage(RuleRun run)

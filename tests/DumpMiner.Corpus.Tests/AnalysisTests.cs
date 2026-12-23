@@ -15,9 +15,13 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>Runs the full analysis on every corpus dump and checks the built-in rules against the labels.</summary>
 public sealed partial class AnalysisTests
 {
+    private const string Starvation = "thread-pool-starvation";
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     public static TheoryData<string> Variants => CorpusCase.VariantIds();
+
+    public static TheoryData<string> RuntimeAsyncCases => CorpusCase.RuntimeAsyncIds();
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -224,6 +228,34 @@ public sealed partial class AnalysisTests
                     $"{rule.Id} on the minidump: {mini[rule.Id]}");
             }
         });
+    }
+
+    // The same program, run once with state machines and once by .NET 11's runtime async: what waits, fails or leaks in it
+    // does so in both, so each rule reaches the same verdict, with the same findings about the same methods.
+    [Theory]
+    [MemberData(nameof(RuntimeAsyncCases))]
+    public void Rules_report_the_same_whether_runtime_async_or_state_machines_ran_the_program(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        var machines = CorpusCase.Load(corpusCase.StateMachineCase!);
+        var runner = AnalysisRunner.CreateDefault();
+
+        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> expected = Outcomes(machines);
+        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> actual = Outcomes(corpusCase);
+
+        // How many pool threads block is a matter of timing where the labels tolerate starvation: one run can show it and
+        // the other not.
+        bool canStarve = corpusCase.Tolerated.Any(static f => f.Problem == Starvation);
+        Assert.All(runner.Rules.Where(rule => !(canStarve && rule.Problem == Starvation)), rule => Assert.Equal(expected[rule.Id], actual[rule.Id]));
+
+        // Two runs give a thread another ID and a server another port, which orders findings of the same size.
+        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Outcomes(CorpusCase of)
+        {
+            AnalysisReport report = runner.Analyze(of.DumpPath, new AnalysisOptions { Dump = of.OpenOptions }, TestContext.Current.CancellationToken);
+            return report.Rules.ToDictionary(static r => r.RuleId, r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
+                .Select(static f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(static s => s.Kind == SubjectKind.Thread ? "Thread" : $"{s.Kind}:{s.Id}"))}]")
+                .Order(StringComparer.Ordinal))));
+        }
     }
 
     private static (Dictionary<string, (RuleOutcome Outcome, OutcomeReason? Reason, string Findings)> Rules, HashSet<string> Traces) Results(

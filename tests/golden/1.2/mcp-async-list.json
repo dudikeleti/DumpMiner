@@ -4,13 +4,14 @@
   "status": "partial",
   "reasonCode": null,
   "counts": {
-    "tasks": 2,
+    "tasks": 3,
     "stateMachines": 1,
-    "live": 2,
-    "chains": 1,
+    "live": 3,
+    "chains": 2,
     "taskOnlyChains": 0,
-    "runtimeAsyncTasks": 0,
-    "runtimeAsyncContinuations": 0
+    "runtimeAsyncTasks": 1,
+    "runtimeAsyncContinuations": 3,
+    "runtimeAsyncMethods": 2
   },
   "methods": [
     {
@@ -31,6 +32,44 @@
         "notChecked": 0,
         "canEnd": 1
       }
+    },
+    {
+      "method": "Shop.Stock.StockFeed.FollowAsync",
+      "stateMachineType": "",
+      "count": 1,
+      "live": 1,
+      "states": [
+        {
+          "state": 0,
+          "count": 1
+        }
+      ],
+      "waits": {
+        "hung": 1,
+        "unheldLock": 0,
+        "onlyStaticFields": 0,
+        "notChecked": 0,
+        "canEnd": 0
+      }
+    },
+    {
+      "method": "Shop.Stock.StockFeed.ReadUpdateAsync",
+      "stateMachineType": "",
+      "count": 1,
+      "live": 1,
+      "states": [
+        {
+          "state": 0,
+          "count": 1
+        }
+      ],
+      "waits": {
+        "hung": 1,
+        "unheldLock": 0,
+        "onlyStaticFields": 0,
+        "notChecked": 0,
+        "canEnd": 0
+      }
     }
   ],
   "page": {
@@ -39,6 +78,120 @@
     "nextCursor": null
   },
   "chains": [
+    {
+      "number": 2,
+      "frameCount": 4,
+      "frames": [
+        {
+          "depth": 0,
+          "address": "0x7f16a9c31c20",
+          "type": "System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation",
+          "methodTable": "0x7f23437c1e08",
+          "kind": "runtime-async-continuation",
+          "method": null,
+          "stateMachineType": null,
+          "state": null,
+          "stateFlags": null,
+          "status": null,
+          "flags": [],
+          "otherFlags": null,
+          "awaiter": null,
+          "awaits": {
+            "address": "0x7f16a9c31a90",
+            "type": "System.Threading.Channels.BlockedReadAsyncOperation<System.Int32>"
+          },
+          "live": true,
+          "wait": null,
+          "resumes": {
+            "address": "0x7f16a9c31d08",
+            "type": "System.Runtime.CompilerServices.AsyncHelpers+RuntimeAsyncTask<System.Threading.Tasks.VoidTaskResult>"
+          },
+          "suspendedMethods": 2,
+          "waitingThread": null,
+          "repeated": false
+        },
+        {
+          "depth": 1,
+          "address": "0x7f16a9c31c68",
+          "type": "Continuation_24_0_2",
+          "methodTable": "0x7f23437c2b10",
+          "kind": "runtime-async-method",
+          "method": "Shop.Stock.StockFeed.ReadUpdateAsync",
+          "stateMachineType": null,
+          "state": 0,
+          "stateFlags": null,
+          "status": null,
+          "flags": [],
+          "otherFlags": null,
+          "awaiter": null,
+          "awaits": null,
+          "live": true,
+          "wait": "hung",
+          "resumes": null,
+          "suspendedMethods": null,
+          "waitingThread": null,
+          "repeated": false
+        },
+        {
+          "depth": 2,
+          "address": "0x7f16a9c31cb0",
+          "type": "Continuation_32_0_3",
+          "methodTable": "0x7f23437c2f60",
+          "kind": "runtime-async-method",
+          "method": "Shop.Stock.StockFeed.FollowAsync",
+          "stateMachineType": null,
+          "state": 0,
+          "stateFlags": null,
+          "status": null,
+          "flags": [],
+          "otherFlags": null,
+          "awaiter": null,
+          "awaits": null,
+          "live": true,
+          "wait": "hung",
+          "resumes": null,
+          "suspendedMethods": null,
+          "waitingThread": null,
+          "repeated": false
+        },
+        {
+          "depth": 3,
+          "address": "0x7f16a9c31d08",
+          "type": "System.Runtime.CompilerServices.AsyncHelpers+RuntimeAsyncTask<System.Threading.Tasks.VoidTaskResult>",
+          "methodTable": "0x7f23437c1650",
+          "kind": "runtime-async",
+          "method": "Shop.Stock.StockFeed.FollowAsync",
+          "stateMachineType": null,
+          "state": null,
+          "stateFlags": 33555456,
+          "status": "waiting-for-activation",
+          "flags": [
+            "promise-task",
+            "waiting-for-activation"
+          ],
+          "otherFlags": null,
+          "awaiter": null,
+          "awaits": null,
+          "live": true,
+          "wait": null,
+          "resumes": null,
+          "suspendedMethods": null,
+          "waitingThread": null,
+          "repeated": false
+        }
+      ],
+      "rooted": true,
+      "root": {
+        "kind": "static-field",
+        "name": "Shop.Stock.StockFeed.Running"
+      },
+      "wait": {
+        "kind": "value-task-source",
+        "verdict": "hung",
+        "reachedFrom": null,
+        "field": null
+      }
+    },
     {
       "number": 1,
       "frameCount": 3,

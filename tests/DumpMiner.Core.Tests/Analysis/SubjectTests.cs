@@ -13,7 +13,12 @@ public sealed class SubjectTests
     [InlineData("Shop.Outer+Inner+<ReadAll>d__12.MoveNext", "Shop.Outer+Inner.ReadAll")]
     [InlineData("Shop.Cache<System.String>+<LoadAsync>d__4<System.Int32>.MoveNext", "Shop.Cache<System.String>.LoadAsync")]
     [InlineData("Shop.Notifier+<OnShipped>d__0.Dispose", "Shop.Notifier+<OnShipped>d__0.Dispose")]
-    [InlineData("Shop.Notifier+<<Run>g__Local|0_0>d.MoveNext", "Shop.Notifier+<<Run>g__Local|0_0>d.MoveNext")]
+    [InlineData("Shop.Notifier+<<Run>g__Local|0_0>d.MoveNext", "Shop.Notifier.<Run>g__Local|0_0")]
+    [InlineData("Shop.Notifier+<>c+<<Run>b__0_0>d.MoveNext", "Shop.Notifier+<>c.<Run>b__0_0")]
+    [InlineData("Shop.Notifier+<>c__DisplayClass1_0+<<Run>b__0>d<System.Collections.Generic.List+Enumerator<System.Int32>>.MoveNext", "Shop.Notifier+<>c__DisplayClass1_0.<Run>b__0")]
+    [InlineData("Program+<>c+<<<Main>$>b__0_0>d.MoveNext", "Program+<>c.<<Main>$>b__0_0")]
+    [InlineData("Shop.Feed+<System-IAsyncDisposable-DisposeAsync>d__3.MoveNext", "Shop.Feed.System.IAsyncDisposable.DisposeAsync")]
+    [InlineData("Shop.Pump<Shop.Server+<RunAsync>d__4>.MoveNext", "Shop.Pump<Shop.Server+<RunAsync>d__4>.MoveNext")]
     public void Method_names_a_state_machine_by_the_method_it_was_generated_from(string frame, string expected)
     {
         Assert.Equal(expected, Subject.Method(frame).Id);

@@ -51,7 +51,7 @@ public sealed record InjectionLabel(IReadOnlyList<string> Canaries, IReadOnlyLis
 public sealed record DumpLabel(string File, string Os);
 
 /// <summary>The runtime a scenario ran on.</summary>
-/// <param name="TargetFramework">Target framework, such as <c>net11.0</c>.</param>
+/// <param name="TargetFramework">Build the scenario ran from: its target framework, such as <c>net11.0</c>, or <c>net11.0-runtime-async</c> for the build with runtime async.</param>
 /// <param name="Version">Exact runtime version, or <see langword="null"/> when unknown.</param>
 public sealed record RuntimeLabel(string TargetFramework, string? Version);
 

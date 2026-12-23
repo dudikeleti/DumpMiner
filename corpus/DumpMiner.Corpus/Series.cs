@@ -63,9 +63,12 @@ internal static class SeriesCatalog
         new AllocationChurnSeries(),
     ];
 
-    /// <summary>The series this build runs: the builds for Windows only host the scenarios that need a UI framework.</summary>
+    /// <summary>
+    /// The series this build runs: the builds for Windows host only the scenarios that need a UI framework, and those with
+    /// runtime async only the scenarios with async methods.
+    /// </summary>
     public static IEnumerable<Series> Hosted =>
-#if WINDOWS
+#if WINDOWS || RUNTIME_ASYNC
         [];
 #else
         All;

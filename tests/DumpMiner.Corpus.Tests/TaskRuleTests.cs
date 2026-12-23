@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -63,6 +65,47 @@ public sealed class TaskRuleTests
         ExceptionEvidence exception = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>());
         Assert.Equal(exceptionType, exception.Exception.Type);
         Assert.Contains(finding.Subjects, s => s.Kind == SubjectKind.Method && s.Id == corpusCase.Facts["throwingMethod"]!.GetValue<string>());
+    }
+
+    // The task of a call that runtime async ran no longer says which method it was, so the stack of its exception does. ClrMD
+    // reads no precompiled method of an assembly that the dump does not list, which on macOS is any, among them the
+    // runtime's own that resumes the calls.
+    [Theory]
+    [MemberData(nameof(CorpusCase.RuntimeAsyncIds), MemberType = typeof(CorpusCase))]
+    public void A_faulted_call_is_named_also_when_ClrMD_lacks_the_methods_of_its_stack(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["faultedMethod"]?.GetValue<string>() is not { } method)
+        {
+            return;
+        }
+
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        var calls = new RuntimeAsyncCalls(session.Runtime!, session);
+        (ClrMethod? Method, ulong InstructionPointer)[][] stacks =
+        [
+            .. session.Runtime!.Heap.EnumerateObjects()
+                .Where(o => o.Type?.DisplayName == corpusCase.Facts["exceptionType"]!.GetValue<string>())
+                .Select(static o => o.AsException()!.EnumerateExceptionStackTrace().Select(static f => (f.Method, f.InstructionPointer)).ToArray())
+                .Where(static stack => stack.Length > 0),
+        ];
+
+        Assert.NotEmpty(stacks);
+        Assert.All(stacks.SelectMany(static stack => stack).Distinct(), frame =>
+        {
+            string? name = calls.NameAt(frame.InstructionPointer - 1);
+            Assert.True(name is not null, $"The runtime's library names no method at 0x{frame.InstructionPointer:x}; ClrMD reads {frame.Method?.Signature ?? "none"}.");
+            if (frame.Method is { } read)
+            {
+                Assert.Equal(RuntimeAsyncCalls.NameOf(read), name);
+            }
+        });
+        Assert.All(stacks, stack =>
+        {
+            Assert.Equal(method, calls.Faulted(stack));
+            Assert.Equal(method, calls.Faulted([.. stack[..^1], stack[^1] with { Method = null }]));
+            Assert.Equal(method, calls.Faulted(stack.Select(static frame => frame with { Method = null })));
+        });
     }
 
     [Theory]

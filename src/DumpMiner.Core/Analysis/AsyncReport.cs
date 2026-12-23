@@ -12,7 +12,8 @@ namespace DumpMiner.Analysis;
 /// <summary>
 /// The async calls of a dump, as <c>dumpminer async --json</c> writes it and SOS's <c>dumpasync</c> prints them: every
 /// task on the heap that has not completed, the boxes of async methods' state machines among them, joined into chains
-/// from the task each chain waits for up to the call that awaits it, and so on to the outermost.
+/// from the task each chain waits for up to the call that awaits it, and so on to the outermost. A call that .NET 11's
+/// runtime async runs has no such box: the chains list each of its methods by the object that keeps the method's locals.
 /// </summary>
 public sealed record AsyncReport
 {
@@ -38,8 +39,8 @@ public sealed record AsyncReport
     public required AsyncCounts Counts { get; init; }
 
     /// <summary>
-    /// The async methods with calls that have not completed, most calls first: each call is one state machine box, which
-    /// a chain lists.
+    /// The async methods with calls that have not completed, most calls first: each call is one state machine box, or one
+    /// method that runtime async suspended, which a chain lists.
     /// </summary>
     public required IReadOnlyList<AsyncMethodGroup> Methods { get; init; }
 
@@ -64,23 +65,30 @@ public sealed record AsyncReport
 /// <param name="StateMachines">The boxes of async methods' state machines: calls of async methods that have not completed.</param>
 /// <param name="Live">Those that a root reaches.</param>
 /// <param name="Chains">The chains they form: each starts at a task that continues no other.</param>
-/// <param name="TaskOnlyChains">The chains with no state machine box, which <see cref="AsyncOptions.IncludeTaskOnlyChains"/> lists.</param>
-/// <param name="RuntimeAsyncTasks">
-/// The tasks of calls that .NET 11's runtime async runs, as its own libraries are built; their chains list them as
-/// tasks, without the methods inside each call.
-/// </param>
+/// <param name="TaskOnlyChains">The chains with no call of an async method, which <see cref="AsyncOptions.IncludeTaskOnlyChains"/> lists.</param>
+/// <param name="RuntimeAsyncTasks">The tasks of calls that .NET 11's runtime async runs, as its own libraries are built.</param>
 /// <param name="RuntimeAsyncContinuations">
-/// The continuations of runtime-async calls on the heap, finished or not: each keeps the locals of one method of a call
-/// until it resumes. The chains do not list them.
+/// The continuations of runtime-async calls on the heap, finished or not: one for each method that was suspended, which
+/// keeps its locals until it resumes, and one for how the innermost of a call awaits.
 /// </param>
-public sealed record AsyncCounts(int Tasks, int StateMachines, int Live, int Chains, int TaskOnlyChains, int RuntimeAsyncTasks, int RuntimeAsyncContinuations);
+public sealed record AsyncCounts(int Tasks, int StateMachines, int Live, int Chains, int TaskOnlyChains, int RuntimeAsyncTasks, int RuntimeAsyncContinuations)
+{
+    /// <summary>
+    /// The methods that runtime async suspended in calls that have not completed, which the chains list; null in a report
+    /// of an earlier version, whose chains do not list them.
+    /// </summary>
+    public int? RuntimeAsyncMethods { get; init; }
+}
 
 /// <summary>The calls of one async method that have not completed.</summary>
 /// <param name="Method">The method, as a stack names it: <c>Namespace.Type.Method</c>.</param>
-/// <param name="StateMachineType">Full name of its state machine type, such as <c>App.Client+&lt;GetAsync&gt;d__5</c>.</param>
-/// <param name="Count">The calls: one state machine box each.</param>
+/// <param name="StateMachineType">
+/// Full name of its state machine type, such as <c>App.Client+&lt;GetAsync&gt;d__5</c>; empty for a method that runtime
+/// async runs, which has none.
+/// </param>
+/// <param name="Count">The calls: one state machine box each, or one object that keeps the locals of the suspended method.</param>
 /// <param name="Live">Those that a root reaches; the others are garbage, which nothing can resume.</param>
-/// <param name="States">The calls by the state their state machine is in, lowest first.</param>
+/// <param name="States">The calls by the state they are in (<see cref="AsyncFrame.State"/>), lowest first.</param>
 /// <param name="Waits">
 /// The live calls by whether they can still go on, as <see cref="AsyncFrame.Wait"/> says of each; null when the waits
 /// were not checked (<see cref="AsyncReport.Notes"/> says why).
@@ -129,9 +137,9 @@ public enum AsyncWaitVerdict
 
     /// <summary>
     /// The checks do not decide: it waits for something they do not follow, such as a timer, <c>Task.WhenAny</c>,
-    /// <c>WaitAsync</c> or a cancellation token, which end a wait on their own, a <c>ValueTask</c> of a socket or a
-    /// channel, a call that runtime async runs, or more than the checks follow; it waits for a lock whose code could not
-    /// be read; or it is not waiting.
+    /// <c>WaitAsync</c> or a cancellation token, which end a wait on their own, a <c>ValueTask</c> whose source nothing
+    /// else reaches but does not say whether it completed, or more than the checks follow; only methods of .NET wait with
+    /// it, none of the program; it waits for a lock whose code could not be read; or it is not waiting.
     /// </summary>
     NotChecked,
 
@@ -139,7 +147,7 @@ public enum AsyncWaitVerdict
     CanEnd,
 }
 
-/// <summary>What the task an async chain starts at waits for, as the checks of <see cref="AsyncWaitVerdict"/> follow it.</summary>
+/// <summary>What an async chain waits for, as the checks of <see cref="AsyncWaitVerdict"/> follow it.</summary>
 [JsonConverter(typeof(KebabCaseEnumConverter<AsyncWaitKind>))]
 public enum AsyncWaitKind
 {
@@ -154,15 +162,21 @@ public enum AsyncWaitKind
 
     /// <summary>A task with code to run that was created and never started.</summary>
     NeverStarted,
+
+    /// <summary>
+    /// The source of a <c>ValueTask</c> that no task stands behind (<c>IValueTaskSource</c>), such as a read of a channel
+    /// or of a socket: whoever ends the operation completes it.
+    /// </summary>
+    ValueTaskSource,
 }
 
 /// <summary>
-/// The task an async chain starts at, as a wait that only one party can complete, and whether code that does not wait can
-/// still complete it.
+/// What an async chain waits for, as a wait that only one party can complete, and whether code that does not wait can still
+/// complete it: the task the chain starts at, or the source of the <c>ValueTask</c> that the call it starts at awaits.
 /// </summary>
 public sealed record AsyncChainWait
 {
-    /// <summary>What the task is.</summary>
+    /// <summary>What the task or the source is.</summary>
     public required AsyncWaitKind Kind { get; init; }
 
     /// <summary>Whether code that does not wait can still complete it; never <see cref="AsyncWaitVerdict.Unknown"/>.</summary>
@@ -170,7 +184,7 @@ public sealed record AsyncChainWait
 
     /// <summary>
     /// The root from which code that does not wait first reaches the task, such as a thread's stack, a handle or a
-    /// static field: what can complete it. For <see cref="AsyncWaitVerdict.OnlyStaticFields"/>, the static field, when
+    /// static field: what can still complete it. For <see cref="AsyncWaitVerdict.OnlyStaticFields"/>, the static field, when
     /// one is the first root that reaches it. Null when the task is hung, is a lock's wait, or is reached only through a
     /// weak or dependent handle or an object that waits for its finalizer.
     /// </summary>
@@ -182,15 +196,17 @@ public sealed record AsyncChainWait
 
 /// <summary>
 /// What the checks of <see cref="AsyncWaitVerdict"/> make of a dump's waits: by task that calls wait for, and by object
-/// that waits, among them each call's state machine box; and how many tasks they did not follow.
+/// that waits, among them each call's state machine box or suspended method; how many calls wait for them whose methods
+/// have no name; and how many tasks they did not follow.
 /// </summary>
 internal sealed record AsyncWaitVerdicts(
-    IReadOnlyDictionary<ulong, AsyncChainWait> Tasks, IReadOnlyDictionary<ulong, AsyncWaitVerdict> Waiting, int RuntimeAsync, int PastLimit);
+    IReadOnlyDictionary<ulong, AsyncChainWait> Tasks, IReadOnlyDictionary<ulong, AsyncWaitVerdict> Waiting, int Unnamed, int PastLimit);
 
 /// <summary>How many calls of an async method are in one state.</summary>
 /// <param name="State">
 /// The value of the state machine's <c>&lt;&gt;1__state</c>: 0 or more while it awaits the await of that number,
-/// counted from 0 in the method's source order; -1 before it starts or while it runs; -2 once it finished.
+/// counted from 0 in the method's source order; -1 before it starts or while it runs; -2 once it finished. For a method
+/// that runtime async runs, the number the runtime gave the await.
 /// </param>
 /// <param name="Count">The calls in it.</param>
 public sealed record AsyncStateCount(int State, int Count);
@@ -204,21 +220,24 @@ public sealed record AsyncChainList(int Total, int Skip, bool Truncated, IReadOn
 
 /// <summary>
 /// One async "stack", as SOS's <c>dumpasync</c> prints it: the task it starts at, which continues no other, then what
-/// continues it, and so on; a task that several continue leads to each of them.
+/// continues it, and so on; a task that several continue leads to each of them. A call that awaits the source of a
+/// <c>ValueTask</c> starts its own chain. Through a call that runtime async runs the chain goes on, method by method, to
+/// the call's task and what awaits it, where SOS ends the chain and starts another at that task.
 /// </summary>
 public sealed record AsyncChain
 {
     /// <summary>
-    /// The chain's number, from 1, in the order SOS's <c>dumpasync --tasks</c> lists it: by the address of the task it
-    /// starts at, among all chains, those of tasks alone included, whatever the filters.
+    /// The chain's number, from 1, in the order SOS's <c>dumpasync --tasks</c> lists it: by the address of the frame it
+    /// starts at, among all chains, those of tasks alone included, whatever the filters. SOS's own numbers differ in a dump
+    /// with calls that runtime async runs, whose chains it splits.
     /// </summary>
     public required int Number { get; init; }
 
-    /// <summary>The frames of the chain: tasks and state machine boxes.</summary>
+    /// <summary>The frames of the chain: tasks, state machine boxes and methods that runtime async suspended.</summary>
     public required int FrameCount { get; init; }
 
     /// <summary>
-    /// The first <see cref="AsyncOptions.MaxFrames"/> frames, the task the chain starts at first, then each that continues
+    /// The first <see cref="AsyncOptions.MaxFrames"/> frames, the one the chain starts at first, then each that continues
     /// one before it, depth first: a frame continues the nearest frame before it with a <see cref="AsyncFrame.Depth"/>
     /// one lower.
     /// </summary>
@@ -227,12 +246,13 @@ public sealed record AsyncChain
     /// <summary>Whether a root reaches a frame of the chain; when none does, the chain is garbage and nothing can resume it.</summary>
     public required bool Rooted { get; init; }
 
-    /// <summary>The root that first reached the chain's first live frame, nearest the task it starts at; null when the chain is garbage.</summary>
+    /// <summary>The root that first reached the chain's first live frame, nearest the one it starts at; null when the chain is garbage.</summary>
     public required PathRoot? Root { get; init; }
 
     /// <summary>
-    /// The task the chain starts at, as a wait that only one party can complete, and whether code that does not wait can
-    /// still complete it; null when it is another kind of task, is garbage, or the waits were not checked.
+    /// What the chain waits for, as a wait that only one party can complete, and whether code that does not wait can still
+    /// complete it: the task it starts at, or the source of a <c>ValueTask</c> that its first frame awaits. Null when it is
+    /// another kind of task, is garbage, or the waits were not checked.
     /// </summary>
     public required AsyncChainWait? Wait { get; init; }
 }
@@ -265,7 +285,10 @@ public enum AsyncFrameKind
     /// <summary>A <c>SemaphoreSlim.WaitAsync</c> that waits for the semaphore.</summary>
     SemaphoreWait,
 
-    /// <summary>The task of a call that .NET 11's runtime async runs; the methods inside the call are not listed.</summary>
+    /// <summary>
+    /// The task of a call that .NET 11's runtime async runs: while the call waits, the frames before it are its methods
+    /// (<see cref="RuntimeAsyncMethod"/>), and <see cref="AsyncFrame.Method"/> names the outermost, whose task it is.
+    /// </summary>
     RuntimeAsync,
 
     /// <summary>
@@ -277,9 +300,18 @@ public enum AsyncFrameKind
 
     /// <summary>
     /// Not a task: how a call that .NET 11's runtime async runs awaits the task before it
-    /// (<c>RuntimeAsyncTaskContinuation</c>); <see cref="AsyncFrame.Resumes"/> names the task of that call.
+    /// (<c>RuntimeAsyncTaskContinuation</c>), or the source of a <c>ValueTask</c>, at the start of a chain
+    /// (<c>AsyncHelpers.ValueTaskSourceContinuation</c>): <see cref="AsyncFrame.Awaits"/> names what it awaits, and
+    /// <see cref="AsyncFrame.Resumes"/> the task of the call.
     /// </summary>
     RuntimeAsyncContinuation,
+
+    /// <summary>
+    /// Not a task: one call of an async method that .NET 11's runtime async runs, suspended at an await: the object that
+    /// keeps its locals until it resumes. The first of a call's methods waits for what the call awaits, and each other for
+    /// the one before it to return.
+    /// </summary>
+    RuntimeAsyncMethod,
 
     /// <summary>
     /// Any other task; or not a task: another object a continuation of the task before it ends at, as SOS's
@@ -404,13 +436,13 @@ public enum TaskStateBit
     TaskScheduledWasFired,
 }
 
-/// <summary>One frame of an async chain: a task, or the box of an async method's state machine.</summary>
+/// <summary>One frame of an async chain: a task, the box of an async method's state machine, or a method that runtime async suspended.</summary>
 public sealed record AsyncFrame
 {
-    /// <summary>How far from the task the chain starts at: 0 for that task, 1 for what continues it, and so on.</summary>
+    /// <summary>How far from the frame the chain starts at: 0 for that one, 1 for what continues it, and so on.</summary>
     public required int Depth { get; init; }
 
-    /// <summary>Address of the task or box.</summary>
+    /// <summary>Address of the task, box or other object.</summary>
     public required string Address { get; init; }
 
     /// <summary>Full name of its type.</summary>
@@ -423,8 +455,9 @@ public sealed record AsyncFrame
     public required AsyncFrameKind Kind { get; init; }
 
     /// <summary>
-    /// The method it runs: the async method of a state machine box, as a stack names it, or the method of a task's
-    /// delegate; null for a task that runs no code of its own.
+    /// The method it runs: the async method of a state machine box or of a runtime-async call, as a stack names it, or the
+    /// method of a task's delegate; null for a task that runs no code of its own, and for a runtime-async method that
+    /// neither the dump nor this machine tells the name of.
     /// </summary>
     public required string? Method { get; init; }
 
@@ -433,8 +466,8 @@ public sealed record AsyncFrame
 
     /// <summary>
     /// The state machine's <c>&lt;&gt;1__state</c> (SOS: the number in parentheses): 0 or more while it awaits the await
-    /// of that number, counted from 0 in source order; -1 before it starts or while it runs; -2 once it finished. Null
-    /// for any other task.
+    /// of that number, counted from 0 in source order; -1 before it starts or while it runs; -2 once it finished. For a
+    /// method that runtime async suspended, the number the runtime gave the await. Null for any other frame.
     /// </summary>
     public required int? State { get; init; }
 
@@ -457,8 +490,9 @@ public sealed record AsyncFrame
     public required AsyncAwaiter? Awaiter { get; init; }
 
     /// <summary>
-    /// What the awaiter holds: the task or value task source the state machine awaits; null when <see cref="Awaiter"/> is,
-    /// and when the awaiter holds neither, as <c>Task.Yield</c>'s does.
+    /// The task or value task source that a state machine awaits, which its awaiter holds; null when <see cref="Awaiter"/>
+    /// is, and when the awaiter holds neither, as <c>Task.Yield</c>'s does. For a runtime-async continuation, the task or
+    /// source that its call awaits. Null for any other frame.
     /// </summary>
     public required ObjectRef? Awaits { get; init; }
 
@@ -466,8 +500,8 @@ public sealed record AsyncFrame
     public required bool Live { get; init; }
 
     /// <summary>
-    /// For a live state machine box, whether the call can still go on; null for any other frame, for a box that is
-    /// garbage, and when the waits were not checked.
+    /// For a live call of an async method, its state machine box or the method that runtime async suspended, whether it can
+    /// still go on; null for any other frame, for a call that is garbage, and when the waits were not checked.
     /// </summary>
     public required AsyncWaitVerdict? Wait { get; init; }
 
@@ -475,9 +509,8 @@ public sealed record AsyncFrame
     public required ObjectRef? Resumes { get; init; }
 
     /// <summary>
-    /// For a runtime-async continuation, the continuation objects after it (<c>Continuation.Next</c>), one for each method
-    /// of the call that waits, each keeping that method's locals; this version does not name the methods. Null for any
-    /// other frame.
+    /// For a runtime-async continuation, the methods of the call that wait, which are the frames after it
+    /// (<see cref="AsyncFrameKind.RuntimeAsyncMethod"/>). Null for any other frame.
     /// </summary>
     public required int? SuspendedMethods { get; init; }
 
@@ -504,13 +537,13 @@ public sealed record AsyncOptions
     /// <summary>Default <see cref="Top"/>.</summary>
     public const int DefaultTop = 50;
 
-    /// <summary>Only chains with a frame of this async method, as <c>Namespace.Type.Method</c>; any when null.</summary>
+    /// <summary>Only chains with a call of this async method, as <c>Namespace.Type.Method</c>; any when null.</summary>
     public string? Method { get; init; }
 
     /// <summary>Only the chain with the object at this address, as <c>0x…</c>; any when null.</summary>
     public string? Address { get; init; }
 
-    /// <summary>Also chains with no state machine box, as SOS's <c>dumpasync --tasks</c> lists them.</summary>
+    /// <summary>Also chains with no call of an async method, as SOS's <c>dumpasync --tasks</c> lists them.</summary>
     public bool IncludeTaskOnlyChains { get; init; }
 
     /// <summary>Only chains that no root reaches, whose calls nothing can resume.</summary>
@@ -567,7 +600,7 @@ public sealed class AsyncSnapshot
     private readonly OutcomeReason? _reason;
     private readonly AsyncCounts _counts;
     private readonly IReadOnlyList<AsyncMethodGroup> _methods;
-    private readonly List<(AsyncChain Chain, bool HasStateMachine)> _chains;
+    private readonly List<(AsyncChain Chain, bool HasAsyncMethod)> _chains;
     private readonly List<string> _notes;
 
     private AsyncSnapshot(DumpSummary dump, OutcomeReason? reason, AsyncCounts counts, IReadOnlyList<AsyncMethodGroup> methods, List<(AsyncChain, bool)> chains, List<string> notes) =>
@@ -589,7 +622,9 @@ public sealed class AsyncSnapshot
         ClrRuntime runtime = session.Runtime!;
         var instances = new HeapInstances(runtime.Heap, cancellationToken);
         Dictionary<ulong, HeapRoot> roots = [];
-        var graph = new HeapGraph(runtime, cancellationToken, collect: ClrTasks.IsTask, collected: (address, _, _, root) => roots.TryAdd(address, root));
+        var graph = new HeapGraph(
+            runtime, cancellationToken, collect: static type => ClrTasks.IsTask(type) || ClrTasks.IsRuntimeAsyncContinuation(type),
+            collected: (address, _, _, root) => roots.TryAdd(address, root));
 
         // The nodes: tasks that have not completed, as SOS's dumpasync takes them without --completed.
         Dictionary<ulong, ClrObject> pending = [];
@@ -602,10 +637,26 @@ public sealed class AsyncSnapshot
         }
 
         // The edges: from each task to the tasks that continue it, and to the objects at the ends of its continuations: the
-        // events of threads that block until it completes, and the runtime-async calls that await it.
+        // events of threads that block until it completes, and the runtime-async calls that await it. In such a call, from
+        // how it awaits to the method that does, and from each method to the one that called it, up to the call's task.
         Dictionary<ulong, List<ulong>> continuations = [];
         Dictionary<ulong, ClrObject> leaves = [];
         HashSet<ulong> continuing = [];
+        var runtimeAsync = new RuntimeAsyncCalls(runtime, session);
+        Dictionary<ulong, RuntimeAsyncCall> calls = [];
+        Dictionary<ulong, SuspendedMethod> suspended = [];
+        int runtimeAsyncTasks = 0;
+        foreach (ClrObject task in pending.Values.Where(static t => t.Type is { } type && ClrTasks.IsRuntimeAsyncTask(type)))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            runtimeAsyncTasks++;
+            if (runtimeAsync.Of(task) is { } call)
+            {
+                calls.Add(task.Address, call);
+                Join(call);
+            }
+        }
+
         long steps = 0;
         foreach (ClrObject task in pending.Values)
         {
@@ -621,7 +672,11 @@ public sealed class AsyncSnapshot
             {
                 if (pending.ContainsKey(obj.Address))
                 {
-                    next.Add(obj.Address);
+                    // A runtime-async call that awaits through an awaiter of another type is continued by its task's
+                    // delegate, which resumes the call at its innermost method.
+                    next.Add(calls.TryGetValue(obj.Address, out RuntimeAsyncCall? call) && call is { Leaf: null, Methods: [var innermost, ..] }
+                        ? innermost.Continuation.Address
+                        : obj.Address);
                 }
                 else if (obj.Type is { } type && !ClrTasks.IsTask(type))
                 {
@@ -642,21 +697,53 @@ public sealed class AsyncSnapshot
             }
         }
 
+        void Join(RuntimeAsyncCall call)
+        {
+            ulong last = 0;
+            if (call.Leaf is { } leaf)
+            {
+                leaves[leaf.Address] = leaf;
+                calls.TryAdd(leaf.Address, call);
+                last = leaf.Address;
+            }
+
+            foreach (SuspendedMethod method in call.Methods)
+            {
+                suspended.TryAdd(method.Continuation.Address, method);
+                Continue(method.Continuation.Address);
+            }
+
+            Continue(call.Task.Address);
+
+            void Continue(ulong next)
+            {
+                if (last != 0)
+                {
+                    continuations.TryAdd(last, [next]);
+                    continuing.Add(next);
+                }
+
+                last = next;
+            }
+        }
+
         ulong[] waits = [.. leaves.Values.Where(static l => LeafKind(l) == AsyncFrameKind.BlockingWait).Select(static l => l.Address)];
         Dictionary<ulong, ClrThread> waiters = waits.Length > 0 ? Waiters(runtime, waits, cancellationToken) : [];
         List<string> notes = [];
-        AsyncWaitVerdicts? verdicts = Verdicts(session, dump, runtime, graph, instances, notes, cancellationToken);
+        AsyncWaitVerdicts? verdicts = Verdicts(session, dump, runtime, graph, instances, runtimeAsync, notes, cancellationToken);
         var frames = new Dictionary<ulong, AsyncFrame>();
         AsyncFrame FrameOf(ulong address, int depth, bool repeated = false)
         {
             if (!frames.TryGetValue(address, out AsyncFrame? frame))
             {
                 bool live = graph.IsLive(address);
-                frames[address] = frame = pending.TryGetValue(address, out ClrObject task)
-                    ? Frame(task, live) is var read && read.Kind == AsyncFrameKind.StateMachine && live && verdicts is not null
-                        ? read with { Wait = verdicts.Waiting.GetValueOrDefault(address, AsyncWaitVerdict.NotChecked) }
-                        : read
-                    : LeafFrame(leaves[address], live, waiters.GetValueOrDefault(address));
+                RuntimeAsyncCall? call = calls.GetValueOrDefault(address);
+                frame = pending.TryGetValue(address, out ClrObject task) ? Frame(task, call, live)
+                    : suspended.TryGetValue(address, out SuspendedMethod method) ? MethodFrame(method, live)
+                    : LeafFrame(leaves[address], call, live, waiters.GetValueOrDefault(address));
+                frames[address] = frame = live && verdicts is not null && IsAsyncMethod(frame)
+                    ? frame with { Wait = verdicts.Waiting.GetValueOrDefault(address, AsyncWaitVerdict.NotChecked) }
+                    : frame;
             }
 
             return frame with { Depth = depth, Repeated = repeated };
@@ -664,7 +751,7 @@ public sealed class AsyncSnapshot
 
         List<(AsyncChain, bool)> chains = [];
         bool cut = false;
-        foreach (ulong start in pending.Keys.Where(a => !continuing.Contains(a)).Order())
+        foreach (ulong start in pending.Keys.Concat(leaves.Keys).Concat(suspended.Keys).Where(a => !continuing.Contains(a)).Order())
         {
             cancellationToken.ThrowIfCancellationRequested();
             List<AsyncFrame> chain = [];
@@ -699,10 +786,12 @@ public sealed class AsyncSnapshot
             PathRoot? root = firstLive is not null && roots.TryGetValue(Convert.ToUInt64(firstLive.Address, 16), out HeapRoot? heapRoot)
                 ? new PathRoot { Kind = heapRoot.Kind, Name = heapRoot.Name }
                 : null;
-            AsyncChainWait? wait = chain[0].Live ? verdicts?.Tasks.GetValueOrDefault(start) : null;
+            // The first frame is the task that the chain waits for, or a call that awaits the source of a ValueTask.
+            AsyncChainWait? wait = !chain[0].Live || verdicts is null ? null
+                : verdicts.Tasks.GetValueOrDefault(start) ?? (chain[0].Awaits is { } awaits ? verdicts.Tasks.GetValueOrDefault(Convert.ToUInt64(awaits.Address, 16)) : null);
             chains.Add((
                 new AsyncChain { Number = chains.Count + 1, FrameCount = chain.Count, Frames = chain, Rooted = firstLive is not null, Root = root, Wait = wait },
-                chain.Any(static f => f.Kind == AsyncFrameKind.StateMachine)));
+                chain.Any(IsAsyncMethod)));
         }
 
         if (cut)
@@ -711,19 +800,27 @@ public sealed class AsyncSnapshot
         }
 
         // A task that only continues others, in a cycle, starts no chain: a damaged dump.
-        int runtimeAsyncTasks = pending.Values.Count(static t => t.Type is { } type && ClrTasks.IsRuntimeAsync(type));
-        int runtimeContinuations = instances.Of(InstanceKind.AsyncContinuation).Count;
-        if (runtimeAsyncTasks > 0 || runtimeContinuations > 0)
+        int unnamed = suspended.Values.Count(static m => m.Name is null);
+        if (unnamed > 0)
         {
             notes.Add(
-                "Calls that .NET 11's runtime async runs, as its own libraries are built, have no state machine box: a chain lists such a call's task, with the call that awaits it, " +
-                "but not the methods inside the call, which keep their locals in continuation objects.");
+                $"{unnamed:N0} {(unnamed == 1 ? "method" : "methods")} of calls that runtime async runs {(unnamed == 1 ? "has" : "have")} no name: neither the dump nor this machine has "
+                + "the precompiled code that says which method waits.");
+        }
+
+        int running = pending.Values.Count(t => t.Type is { } type && ClrTasks.IsRuntimeAsyncTask(type) && !calls.ContainsKey(t.Address));
+        if (running > 0)
+        {
+            notes.Add(
+                $"{running:N0} {(running == 1 ? "call" : "calls")} that runtime async runs {(running == 1 ? "was" : "were")} running, not waiting: {(running == 1 ? "its methods are" : "their methods are")} "
+                + "on a thread's stack, so the chains list only the call's task.");
         }
 
         AsyncFrame[] machines = [.. pending.Values.Where(static t => t.Type?.DisplayName is { } name && ClrTasks.AsyncMethod(name) is not null).Select(t => FrameOf(t.Address, 0))];
+        AsyncFrame[] runtimeMethods = [.. suspended.Values.Where(static m => m.Name is not null).Select(m => FrameOf(m.Continuation.Address, 0))];
         AsyncMethodGroup[] methods =
         [
-            .. machines.GroupBy(static f => (f.Method!, f.StateMachineType!))
+            .. machines.Concat(runtimeMethods).GroupBy(static f => (f.Method!, f.StateMachineType ?? string.Empty))
                 .Select(g => new AsyncMethodGroup(
                     g.Key.Item1, g.Key.Item2, g.Count(), g.Count(static f => f.Live),
                     [.. g.GroupBy(static f => f.State ?? int.MinValue).OrderBy(static s => s.Key).Select(static s => new AsyncStateCount(s.Key, s.Count()))],
@@ -731,15 +828,20 @@ public sealed class AsyncSnapshot
                 .OrderByDescending(static g => g.Count).ThenBy(static g => g.Method, StringComparer.Ordinal),
         ];
         var counts = new AsyncCounts(
-            pending.Count, machines.Length, pending.Keys.Count(graph.IsLive), chains.Count(static c => c.Item2), chains.Count(static c => !c.Item2), runtimeAsyncTasks, runtimeContinuations);
+            pending.Count, machines.Length, pending.Keys.Count(graph.IsLive), chains.Count(static c => c.Item2), chains.Count(static c => !c.Item2),
+            runtimeAsyncTasks, instances.Of(InstanceKind.AsyncContinuation).Count)
+        {
+            RuntimeAsyncMethods = suspended.Count,
+        };
         return new AsyncSnapshot(dump, null, counts, methods, chains, notes);
     }
 
     // Whether each wait can still end, by the checks of DM0010 on the heap graph and instances already read.
     private static AsyncWaitVerdicts? Verdicts(
-        DumpSession session, DumpSummary dump, ClrRuntime runtime, HeapGraph graph, HeapInstances instances, List<string> notes, CancellationToken cancellationToken)
+        DumpSession session, DumpSummary dump, ClrRuntime runtime, HeapGraph graph, HeapInstances instances, RuntimeAsyncCalls runtimeAsync, List<string> notes,
+        CancellationToken cancellationToken)
     {
-        using var state = new AnalysisState(dump, runtime, cancellationToken) { Session = session, Heap = graph, Instances = instances };
+        using var state = new AnalysisState(dump, runtime, cancellationToken) { Session = session, Heap = graph, Instances = instances, RuntimeAsync = runtimeAsync };
         var rule = new AsyncHangRule();
         var context = new RuleContext(state, rule.Descriptor);
         if (AsyncHangRule.Classify(context, cancellationToken) is not { } verdicts)
@@ -783,10 +885,10 @@ public sealed class AsyncSnapshot
         string? address = ObjectReport.TryParseAddress(options.Address, out ulong given) ? Hex.Address(given) : null;
         List<AsyncChain> kept =
         [
-            .. _chains.Where(c => (c.HasStateMachine || options.IncludeTaskOnlyChains || address is not null) &&
+            .. _chains.Where(c => (c.HasAsyncMethod || options.IncludeTaskOnlyChains || address is not null) &&
                     (!options.GarbageOnly || !c.Chain.Rooted) &&
                     (options.Wait is not { } verdict || c.Chain.Frames.Any(f => f.Wait == verdict)) &&
-                    (options.Method is null || c.Chain.Frames.Any(f => f.Kind == AsyncFrameKind.StateMachine && string.Equals(f.Method, options.Method, StringComparison.Ordinal))) &&
+                    (options.Method is null || c.Chain.Frames.Any(f => IsAsyncMethod(f) && string.Equals(f.Method, options.Method, StringComparison.Ordinal))) &&
                     (address is null || c.Chain.Frames.Any(f => f.Address == address)))
                 .Select(static c => c.Chain)
                 .OrderByDescending(static c => c.FrameCount).ThenBy(static c => c.Number),
@@ -865,12 +967,12 @@ public sealed class AsyncSnapshot
     private static AsyncFrameKind? LeafKind(ClrObject obj) => obj.Type?.DisplayName switch
     {
         "System.Threading.Tasks.Task+SetOnInvokeMres" or "System.Threading.Tasks.Task+SetOnCountdownMres" => AsyncFrameKind.BlockingWait,
-        ClrTasks.RuntimeAsyncTaskContinuation => AsyncFrameKind.RuntimeAsyncContinuation,
+        ClrTasks.RuntimeAsyncTaskContinuation or ClrTasks.RuntimeAsyncValueTaskContinuation => AsyncFrameKind.RuntimeAsyncContinuation,
         _ => null,
     };
 
-    // Continuations of a runtime-async call, one per method: a damaged dump can make the list endless.
-    private const int MaxSuspendedMethods = 4096;
+    // A call of an async method, in either form.
+    private static bool IsAsyncMethod(AsyncFrame frame) => frame.Kind is AsyncFrameKind.StateMachine or AsyncFrameKind.RuntimeAsyncMethod;
 
     // The threads whose stacks hold the events they block on.
     private static Dictionary<ulong, ClrThread> Waiters(ClrRuntime runtime, IEnumerable<ulong> events, CancellationToken cancellationToken)
@@ -897,13 +999,30 @@ public sealed class AsyncSnapshot
         return waiters;
     }
 
-    private static AsyncFrame LeafFrame(ClrObject leaf, bool live, ClrThread? thread) => new()
+    private static AsyncFrame LeafFrame(ClrObject leaf, RuntimeAsyncCall? call, bool live, ClrThread? thread) => ObjectFrame(leaf, LeafKind(leaf) ?? AsyncFrameKind.Other, live) with
+    {
+        Awaits = call?.Awaited is { IsNull: false, IsValid: true } awaited ? ClrMapping.Reference(awaited) : null,
+        Resumes = call is not null ? ClrMapping.Reference(call.Task)
+            : LeafKind(leaf) == AsyncFrameKind.RuntimeAsyncContinuation && leaf.TryReadObjectField("RuntimeAsyncTask", out ClrObject resumed) ? ClrMapping.Reference(resumed)
+            : null,
+        SuspendedMethods = call?.Methods.Count,
+        WaitingThread = thread is null ? null : ClrMapping.Thread(thread),
+    };
+
+    private static AsyncFrame MethodFrame(SuspendedMethod method, bool live) => ObjectFrame(method.Continuation, AsyncFrameKind.RuntimeAsyncMethod, live) with
+    {
+        Method = method.Name,
+        State = method.State,
+    };
+
+    // A frame that is not a task.
+    private static AsyncFrame ObjectFrame(ClrObject obj, AsyncFrameKind kind, bool live) => new()
     {
         Depth = 0,
-        Address = Hex.Address(leaf.Address),
-        Type = leaf.Type?.DisplayName ?? HeapGraph.UnknownType,
-        MethodTable = Hex.Address(leaf.Type?.MethodTable ?? 0),
-        Kind = LeafKind(leaf) ?? AsyncFrameKind.Other,
+        Address = Hex.Address(obj.Address),
+        Type = obj.Type?.DisplayName ?? HeapGraph.UnknownType,
+        MethodTable = Hex.Address(obj.Type?.MethodTable ?? 0),
+        Kind = kind,
         Method = null,
         StateMachineType = null,
         State = null,
@@ -913,28 +1032,15 @@ public sealed class AsyncSnapshot
         OtherFlags = null,
         Awaiter = null,
         Awaits = null,
-        Resumes = LeafKind(leaf) == AsyncFrameKind.RuntimeAsyncContinuation && leaf.TryReadObjectField("RuntimeAsyncTask", out ClrObject resumed) ? ClrMapping.Reference(resumed) : null,
-        SuspendedMethods = LeafKind(leaf) == AsyncFrameKind.RuntimeAsyncContinuation ? SuspendedMethodsOf(leaf) : null,
+        Resumes = null,
+        SuspendedMethods = null,
         Live = live,
         Wait = null,
-        WaitingThread = thread is null ? null : ClrMapping.Thread(thread),
+        WaitingThread = null,
         Repeated = false,
     };
 
-    private static int SuspendedMethodsOf(ClrObject continuation)
-    {
-        int count = 0;
-        HashSet<ulong> seen = [continuation.Address];
-        while (count < MaxSuspendedMethods && continuation.TryReadObjectField("Next", out ClrObject next) && next is { IsValid: true, IsNull: false } && seen.Add(next.Address))
-        {
-            count++;
-            continuation = next;
-        }
-
-        return count;
-    }
-
-    private static AsyncFrame Frame(ClrObject task, bool live)
+    private static AsyncFrame Frame(ClrObject task, RuntimeAsyncCall? call, bool live)
     {
         string name = task.Type?.DisplayName ?? HeapGraph.UnknownType;
         int flags = ClrTasks.State(task) ?? 0;
@@ -948,7 +1054,7 @@ public sealed class AsyncSnapshot
             Type = name,
             MethodTable = Hex.Address(task.Type?.MethodTable ?? 0),
             Kind = kind,
-            Method = stateMachineType is not null ? ClrTasks.AsyncMethod(name) : ClrTasks.Origin(task),
+            Method = stateMachineType is not null ? ClrTasks.AsyncMethod(name) : call is { Methods: [.., var outermost] } ? outermost.Name : ClrTasks.Origin(task),
             StateMachineType = stateMachineType,
             State = stateMachineType is not null ? ClrTasks.StateMachineState(task) : null,
             StateFlags = flags,
@@ -969,7 +1075,7 @@ public sealed class AsyncSnapshot
     private static AsyncFrameKind KindOf(ClrObject task, string name, int flags, bool stateMachine) => name switch
     {
         _ when stateMachine => AsyncFrameKind.StateMachine,
-        _ when task.Type is { } type && ClrTasks.IsRuntimeAsync(type) => AsyncFrameKind.RuntimeAsync,
+        _ when task.Type is { } type && ClrTasks.IsRuntimeAsyncTask(type) => AsyncFrameKind.RuntimeAsync,
         "System.Threading.SemaphoreSlim+TaskNode" => AsyncFrameKind.SemaphoreWait,
         _ when name.StartsWith("System.Threading.Tasks.Task+WhenAllPromise", StringComparison.Ordinal) => AsyncFrameKind.WhenAll,
         _ when name.StartsWith("System.Threading.Tasks.Task+WhenAnyPromise", StringComparison.Ordinal) ||
