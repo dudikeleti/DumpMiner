@@ -149,7 +149,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
         }
     }
 
-    // Whether the native code that tests an object for its type had a null there; null when the dump does not tell.
+    // Whether the native code has a null or a zero where it loads a value of an expression; null when the dump does not tell.
     private bool? WasMissing(CodePlace tested, NativeValue? native) => native is { Kind: NativeValueKind.Choice, Choices: var choices }
         ? choices.Where(c => c.Kind == NativeValueKind.Loaded && c.Now is not null && origins.Match(tested, c) >= Agreement.Fits).Select(static c => (bool?)(c.Now == 0)).FirstOrDefault()
         : null;
@@ -379,7 +379,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
         }
 
         // A null in a variable that nothing wrote yet cannot be told from one that was written.
-        return places.Contains(null) ? null : possible.Where(p => expressions.Read(p).IsMissing(memory, zero) != false).ToList() is [var missing] ? missing : null;
+        return places.Contains(null) ? null : possible.Where(p => (expressions.Read(p).IsMissing(memory, zero) ?? WasMissing(p, native)) != false).ToList() is [var missing] ? missing : null;
     }
 
     private string ElementName(CodePlace place, ILElement element, NativeValue? native)

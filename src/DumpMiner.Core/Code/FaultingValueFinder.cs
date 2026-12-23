@@ -482,13 +482,18 @@ internal sealed class FaultingValueFinder
         }
     }
 
-    // Candidates that read the same place are one.
+    // Candidates that read the same place are one, and so is a field of a struct variable with the only value stored in it.
     private List<FaultingCandidate> Distinct(IEnumerable<FaultingCandidate> candidates)
     {
         List<(CodePlace Simple, FaultingCandidate Candidate)> distinct = [];
         foreach (FaultingCandidate candidate in candidates)
         {
             CodePlace simple = _expressions.Simplify(candidate.Place);
+            if (_expressions.StoresOf(simple) is [var stored])
+            {
+                simple = _expressions.Simplify(stored);
+            }
+
             if (!distinct.Any(d => d.Simple.Is(simple)))
             {
                 distinct.Add((simple, candidate));
