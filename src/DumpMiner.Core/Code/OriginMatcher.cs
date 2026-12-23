@@ -6,6 +6,7 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Runtime.CompilerServices;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
@@ -30,9 +31,11 @@ internal enum Agreement
 /// Compares an expression of a method's IL with a value that its native code used: whether the code got the value from the
 /// place the expression reads.
 /// </summary>
-internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader expressions)
+internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader expressions, RuntimeAsyncMethods? asyncMethods)
 {
     private const int MaxDepth = 16;
+
+    private const string AsyncHelpers = "System.Runtime.CompilerServices.AsyncHelpers";
 
     // An object starts with its method table; an array's length comes next, then its elements.
     private const int ObjectHeader = 8;
@@ -90,8 +93,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return Created(constructor, value);
             case ILCall { Arguments: [var given] } conversion when ExpressionReader.IsConversion(conversion.Method):
                 return Match(place.With(given), value, depth + 1);
-            case ILCall { Method: { Name: "Await", Type: "System.Runtime.CompilerServices.AsyncHelpers" }, Arguments: [var awaited] } when IsAsync(value):
-                return Match(place.With(awaited), value, depth + 1);
+            case ILCall { Method: { Name: "Await", Type: AsyncHelpers }, Arguments: [var awaited] } when value.Kind == NativeValueKind.Returned && ReturnsResult(value.Target) != false:
+                return Awaited(place.With(awaited), value, depth);
             case ILCall call:
                 return Call(place, call, value, depth);
             case ILWritten { Call: var writer, Argument: var argument }:
@@ -116,8 +119,21 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
     }
 
-    // Code that the runtime suspends calls the form of a method that returns the result, not the task.
-    private static bool IsAsync(NativeValue value) => value is { Kind: NativeValueKind.Returned, Target.Method: { } method } && !method.Name.StartsWith("System.Runtime.CompilerServices.AsyncHelpers.", StringComparison.Ordinal);
+    // Code that the runtime suspends calls the form of a method that returns the result, not the task: the call returned
+    // what was awaited.
+    private Agreement Awaited(CodePlace task, NativeValue value, int depth) => task.Expression switch
+    {
+        _ when depth > MaxDepth => Agreement.Unknown,
+        ILCall { Method.Name: "ConfigureAwait", Arguments: [var configured, ..] } => Awaited(task.With(configured), value, depth + 1),
+        ILCall call when IsMethod(value.Target, call.Method) => ReturnsResult(value.Target) == true ? Agreement.Agrees : Agreement.Unknown,
+        ILCall call when task.Scope.Frame.IsOptimized && expressions.Enter(task.Scope, call) is { } callee => Best(ExpressionReader.Returned(callee).Select(r => Awaited(r, value, depth + 1))),
+        _ => Agreement.Unknown,
+    };
+
+    // Whether a call returns the result of a task that its method declares; null when the dump does not show it.
+    private bool? ReturnsResult(CallTarget? target) => asyncMethods is null || target?.Method is not { MethodDesc: { } descriptor } method || method.Name.StartsWith(AsyncHelpers + ".", StringComparison.Ordinal)
+        ? false
+        : asyncMethods.TakesContinuation(Address(descriptor));
 
     // The variable, field or element whose address an expression is, when it is written in the method.
     private static CodePlace? PointedTo(CodePlace address) => address.Expression switch
@@ -209,7 +225,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     {
         if (value.Kind == NativeValueKind.Returned && value.Displacement == 0 && value.Target is not null && IsMethod(value.Target, call.Method))
         {
-            return Agreement.Agrees;
+            return ReturnsResult(value.Target) switch
+            {
+                false => Agreement.Agrees,
+                true => Agreement.Contradicts,
+                null => Agreement.Unknown,
+            };
         }
 
         // The compiler puts a short method's code into its caller, and knows some without their IL.
@@ -410,8 +431,10 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     private bool IsMethod(CallTarget? target, CodeMember method) => target?.Method is { MethodDesc: { } descriptor } reached
         && ((method.OfArray && reached.Name.EndsWith("]." + method.Name, StringComparison.Ordinal))
-            || (runtime.GetMethodByHandle(ulong.Parse(descriptor.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)) is { } found && method.Is(found))
+            || (runtime.GetMethodByHandle(Address(descriptor)) is { } found && method.Is(found))
             || (method.IsVirtual && reached.Name.EndsWith("." + method.Name, StringComparison.Ordinal)));
+
+    private static ulong Address(string hexadecimal) => ulong.Parse(hexadecimal.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
     private static bool IsCastHelper(CallTarget? target) => target?.Method?.Name.StartsWith("System.Runtime.CompilerServices.CastHelpers.", StringComparison.Ordinal) == true
         || (target?.Helper is { } helper && (helper.Contains("ISINSTANCEOF", StringComparison.OrdinalIgnoreCase) || helper.Contains("CHKCAST", StringComparison.OrdinalIgnoreCase)));

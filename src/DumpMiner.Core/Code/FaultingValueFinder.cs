@@ -42,7 +42,7 @@ internal sealed class FaultingValueFinder
         _stack = stack;
         _zero = zero;
         _expressions = new ExpressionReader(session, runtime, code);
-        _origins = new OriginMatcher(runtime, _expressions);
+        _origins = new OriginMatcher(runtime, _expressions, session.AsyncMethods);
         _calls = new CallSites(stack, _expressions, _origins);
         _expressions.Calls = (frame, argument) => stack.Frames.Index().Where(f => ReferenceEquals(f.Item, frame)).Select(f => _calls.Passed(f.Index, argument)?.Place).FirstOrDefault();
     }

@@ -64,14 +64,26 @@ internal sealed class RuntimeAsyncMethods
 
     /// <summary>
     /// Whether the code of <paramref name="methodDesc"/> is given the continuation it goes on from: an argument of the
-    /// runtime's own, after <c>this</c> and what tells the type parameters.
+    /// runtime's own, after <c>this</c> and what tells the type parameters. Such code returns the result, not the task.
+    /// Null when the dump does not show it.
     /// </summary>
-    public bool TakesContinuation(ulong methodDesc) => AsyncFlags(methodDesc) is { } flags && (flags & AsyncCall) != 0;
+    public bool? TakesContinuation(ulong methodDesc) => AsyncFlags(methodDesc) is { } flags ? (flags & AsyncCall) != 0 : null;
 
+    // The flags of the slot, none for a method without it; null when they are not in the dump.
     private uint? AsyncFlags(ulong methodDesc)
     {
-        // The flags are 2 bytes, inside the descriptor's 16.
-        if (methodDesc == 0 || _read.UInt32(methodDesc + (uint)_flags) is not { } flags || (flags & HasAsyncMethodData) == 0 || _sizes[flags & ClassMask] is not (> 0 and var size))
+        // The descriptor's flags are 2 bytes, inside its 16.
+        if (methodDesc == 0 || _read.UInt32(methodDesc + (uint)_flags) is not { } flags)
+        {
+            return null;
+        }
+
+        if ((flags & HasAsyncMethodData) == 0)
+        {
+            return 0;
+        }
+
+        if (_sizes[flags & ClassMask] is not (> 0 and var size))
         {
             return null;
         }
