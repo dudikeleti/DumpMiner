@@ -40,7 +40,8 @@ internal sealed class FieldComparer : IDisposable
 
     /// <summary>
     /// Which objects to compare by the field that a null or a zero came from: those of the type of the object that held it,
-    /// or all that have the field when the dump does not show that object. Null when the field cannot be named in them.
+    /// or, when the dump does not show that object, those of the class that the code declares it as, else all that have the
+    /// field. Null when the field cannot be named in them.
     /// </summary>
     public ComparedField? FieldOf(MissingField place, MissingValue missing)
     {
@@ -52,7 +53,7 @@ internal sealed class FieldComparer : IDisposable
         }
 
         // Which instantiation of a generic type to compare is known when its objects are found.
-        return (derived && ObjectReader.IsGeneric(type)) || Leads(type, place.Path, place.Token) ? new ComparedField(type, derived, place.Path, place.Token, missing) : null;
+        return (derived && ObjectReader.IsGeneric(type)) || Leads(type, place.Path, place.Token) ? new ComparedField(type, derived, derived ? place.As : null, place.Path, place.Token, missing) : null;
     }
 
     // Whether the path, which a query names the field by, leads to it: a type can have a field of the same name as one of its base type.
@@ -109,9 +110,24 @@ internal sealed class FieldComparer : IDisposable
             ClrType[] types = [.. wanted.Values.Where(w => w?.Fields.Contains(field) == true).Select(static w => w!.Value.Type)];
             if (types.Length > 0 && Array.TrueForAll(types, t => t.DisplayName == types[0].DisplayName) && Leads(types[0], field.Path, field.Token))
             {
-                field.Narrow(types[0]);
+                field.Narrow(types[0], derived: false);
+            }
+            else if (types.Length > 0 && field.As is { } name && ClassOf(types[0], name) is { } declared && Leads(declared, field.Path, field.Token))
+            {
+                field.Narrow(declared, derived: true);
             }
         }
+    }
+
+    private static ClrType? ClassOf(ClrType type, string name)
+    {
+        ClrType? of = type;
+        while (of is not null && of.DisplayName != name)
+        {
+            of = of.BaseType;
+        }
+
+        return of;
     }
 
     /// <summary>What nearly all of the objects without a value in the field share, and hardly any of the others.</summary>
@@ -436,17 +452,22 @@ internal enum FieldState : byte
 /// <summary>A field to compare the objects of a type by, and the objects found.</summary>
 /// <param name="type">The type.</param>
 /// <param name="derived">Whether the objects of the types that derive from it are compared too.</param>
+/// <param name="declaredAs">The class derived from it that the code declares the object as, by the name the runtime has for it: only its objects are compared, with those of the classes derived from that one.</param>
 /// <param name="path">The field, as queries name it.</param>
 /// <param name="token">The field's token in the metadata.</param>
 /// <param name="missing">What it is without.</param>
-internal sealed class ComparedField(ClrType type, bool derived, string path, int token, MissingValue missing) : IDisposable
+internal sealed class ComparedField(ClrType type, bool derived, string? declaredAs, string path, int token, MissingValue missing) : IDisposable
 {
     private readonly LargeList<ulong> _objects = new();
     private readonly LargeList<FieldState> _states = new();
+    private bool _isNarrowed;
 
     public ClrType Type { get; private set; } = type;
 
-    public string Name => Type.DisplayName!;
+    public string Name => As ?? Type.DisplayName!;
+
+    /// <summary>The class that the code declares the object as, while only its name is known.</summary>
+    public string? As { get; private set; } = declaredAs;
 
     public bool Derived { get; private set; } = derived;
 
@@ -477,7 +498,7 @@ internal sealed class ComparedField(ClrType type, bool derived, string path, int
     };
 
     /// <summary>Whether a query can name the objects: those of different instantiations of one generic type have no name together.</summary>
-    public bool HasName => !Derived || !ObjectReader.IsGeneric(Type);
+    public bool HasName => !Derived || _isNarrowed || As is not null || !ObjectReader.IsGeneric(Type);
 
     /// <summary>Whether the objects of a type are compared.</summary>
     public bool Has(ClrType other) => HasName ? other.DisplayName == Name || (Derived && HeapQueryRun.IsA(other, Name)) : IsInstantiation(other);
@@ -493,10 +514,10 @@ internal sealed class ComparedField(ClrType type, bool derived, string path, int
         return of is not null;
     }
 
-    /// <summary>Compares the objects of one type, when all that were found are of it.</summary>
-    public void Narrow(ClrType only)
+    /// <summary>Names the type that all the objects found are of, or are derived from.</summary>
+    public void Narrow(ClrType to, bool derived)
     {
-        (Type, Derived) = (only, false);
+        (Type, Derived, As, _isNarrowed) = (to, derived, null, true);
         Compiled = new ValueReader.CompiledPath(new ValuePath(path, null), Name);
     }
 
