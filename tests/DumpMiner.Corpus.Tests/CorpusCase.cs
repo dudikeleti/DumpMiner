@@ -19,6 +19,7 @@ public sealed class CorpusCase
     public const string EnvironmentVariable = "DUMPMINER_CORPUS";
     public const string NoCorpus = "(no corpus)";
     public const string NoVariants = "(no dump variants)";
+    public const string NoCrashes = "(no crash programs)";
 
     private const string RuntimeAsyncSuffix = "-runtime-async";
 
@@ -51,6 +52,9 @@ public sealed class CorpusCase
     public int RuntimeMajorVersion => Version.Parse(Labels["runtime"]!["version"]!.GetValue<string>()).Major;
 
     public string TargetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>();
+
+    /// <summary>The processor architecture of the program, such as <c>x64</c>.</summary>
+    public string Architecture => Labels["dump"]!["architecture"]!.GetValue<string>();
 
     /// <summary>Whether .NET 11's runtime async ran the program's async methods, which then have no state machines.</summary>
     public bool RuntimeAsync => TargetFramework.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal);
@@ -108,6 +112,15 @@ public sealed class CorpusCase
     public static TheoryData<string> RuntimeAsyncIds() =>
         CorpusDirectory is { } root ? [.. CaseIds(root).Where(static id => id.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal))] : [NoCorpus];
 
+    /// <summary>The IDs of the cases of crash programs, which are generated on demand; a single placeholder when there are none.</summary>
+    public static TheoryData<string> CrashIds() =>
+        CorpusDirectory is { } root ? OrNoCrashes(CaseIds(root).Select(Load).Where(static c => c.HasCrashes).Select(static c => c.Id)) : [NoCorpus];
+
+    /// <summary>IDs of the form <c>case/file</c> for every dump variant of these cases; a single placeholder when there are none.</summary>
+    public static TheoryData<string> CrashVariantIds() => CorpusDirectory is { } root
+        ? OrNoCrashes(CaseIds(root).Select(Load).Where(static c => c.HasCrashes).SelectMany(static c => c.Variants, static (c, v) => $"{c.Id}/{Path.GetFileName(v.Path)}"))
+        : [NoCorpus];
+
     /// <summary>IDs of the form <c>case/file</c> for every dump variant; a single placeholder when there are none.</summary>
     public static TheoryData<string> VariantIds()
     {
@@ -148,6 +161,11 @@ public sealed class CorpusCase
 
     public static CorpusCase Load(string id)
     {
+        if (id == NoCrashes)
+        {
+            Assert.Skip("No case in the corpus is of crash programs: generate the scenarios crash-programs-*.");
+        }
+
         if (id == NoCorpus || CorpusDirectory is not { } root)
         {
             Assert.Skip($"No corpus: set {EnvironmentVariable} to a folder created by 'DumpMiner.Corpus generate'.");
@@ -166,6 +184,10 @@ public sealed class CorpusCase
     public OpenDump Open(string path) => OpenDump.Load(path, IsNetFramework, VerifyDacSignature, RuntimeMajorVersion);
 
     public override string ToString() => Id;
+
+    private bool HasCrashes => Parsed.Facts?.Crashes is [_, ..];
+
+    private static TheoryData<string> OrNoCrashes(IEnumerable<string> ids) => ids.ToList() is [_, ..] some ? [.. some] : [NoCrashes];
 
     private static IEnumerable<string> CaseIds(string root) =>
         System.IO.Directory.EnumerateFiles(root, LabelledCorpus.LabelsFileName, SearchOption.AllDirectories)
