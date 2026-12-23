@@ -1,0 +1,107 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Immutable;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Code;
+
+/// <summary>A method or a field that a program's code names.</summary>
+internal sealed record CodeMember
+{
+    /// <summary>The type that declares it, as C# writes its definition: <c>System.Collections.Generic.List&lt;T&gt;</c>.</summary>
+    public required string Type { get; init; }
+
+    /// <summary>Its name in metadata, such as <c>get_Count</c> or <c>&lt;Name&gt;k__BackingField</c>.</summary>
+    public required string Name { get; init; }
+
+    /// <summary>The type of the field, or what the method returns.</summary>
+    public required DeclaredType ValueType { get; init; }
+
+    /// <summary>The parameters of the method, without <c>this</c>; empty for a field.</summary>
+    public ImmutableArray<CodeParameter> Parameters { get; init; } = [];
+
+    public required bool IsField { get; init; }
+
+    public required bool IsStatic { get; init; }
+
+    /// <summary>Whether a call through an object may run an override of the method.</summary>
+    public bool IsVirtual { get; init; }
+
+    /// <summary>Whether the type that declares it is a struct.</summary>
+    public bool OfStruct { get; init; }
+
+    /// <summary>Whether the type that declares it is an array, whose methods the runtime makes.</summary>
+    public bool OfArray { get; init; }
+
+    /// <summary>Where it is defined; null when the dump lacks that module, and for a method of an array.</summary>
+    public (ClrModule Module, MetadataReader Reader, EntityHandle Handle)? Definition { get; init; }
+
+    public bool ReturnsNothing => ValueType.Kind == ClrElementType.Void;
+
+    /// <summary>The name a program's source has for it: the property of a getter or of a backing field, the parameter of a primary constructor, else its own.</summary>
+    public string SourceName => PropertyName ?? (IsField && Name.StartsWith('<') && Name.EndsWith(">P", StringComparison.Ordinal) ? Name[1..^2] : Name);
+
+    /// <summary>The property that a getter reads or a backing field stands behind; null for any other member.</summary>
+    public string? PropertyName =>
+        IsField ? Name.StartsWith('<') && Name.EndsWith(">k__BackingField", StringComparison.Ordinal) ? Name[1..^">k__BackingField".Length] : null
+        : Name.StartsWith("get_", StringComparison.Ordinal) ? Name["get_".Length..]
+        : Name.LastIndexOf(".get_", StringComparison.Ordinal) is > 0 and var explicitly ? Name[(explicitly + ".get_".Length)..]
+        : null;
+
+    public bool IsConstructor => Name == ".ctor";
+
+    public override string ToString() => $"{Type}.{Name}";
+
+    /// <summary>Whether both are the same definition, or, when one of them is not found, read the same.</summary>
+    public bool Is(CodeMember other) => Definition is (var module, _, var handle) && other.Definition is (var otherModule, _, var otherHandle)
+        ? module.Address == otherModule.Address && handle == otherHandle
+        : Type == other.Type && Name == other.Name && Parameters.Length == other.Parameters.Length;
+
+    /// <summary>Whether the member is the method the runtime describes as <paramref name="method"/>.</summary>
+    public bool Is(ClrMethod method) => Definition is (var module, _, var handle)
+        && module.Address == method.Type.Module.Address && MetadataTokens.GetToken(handle) == method.MetadataToken;
+
+    /// <summary>The name of a type as C# writes its definition, a nested type after a plus sign.</summary>
+    public static string TypeName(MetadataReader reader, TypeDefinitionHandle handle)
+    {
+        TypeDefinition type = reader.GetTypeDefinition(handle);
+        ImmutableArray<string> parameters = [.. type.GetGenericParameters().Select(p => reader.GetString(reader.GetGenericParameter(p).Name))];
+        int taken = 0;
+        List<string> parts = [];
+        for (TypeDefinitionHandle at = handle; !at.IsNil; at = reader.GetTypeDefinition(at).GetDeclaringType())
+        {
+            TypeDefinition part = reader.GetTypeDefinition(at);
+            parts.Insert(0, part.Namespace.IsNil ? reader.GetString(part.Name) : $"{reader.GetString(part.Namespace)}.{reader.GetString(part.Name)}");
+        }
+
+        // A type nested in a generic one repeats the outer type's parameters before its own.
+        for (int i = 0; i < parts.Count; i++)
+        {
+            if (parts[i].LastIndexOf('`') is > 0 and var tick && int.TryParse(parts[i].AsSpan(tick + 1), out int arity) && taken + arity <= parameters.Length)
+            {
+                parts[i] = $"{parts[i][..tick]}<{string.Join(", ", parameters.Skip(taken).Take(arity))}>";
+                taken += arity;
+            }
+        }
+
+        return string.Join('+', parts);
+    }
+}
+
+/// <summary>A parameter of a method.</summary>
+/// <param name="Name">Its name; empty when the metadata gives none.</param>
+/// <param name="Type">Its type.</param>
+/// <param name="Attributes">Its attributes, which tell an <c>out</c> parameter from a <c>ref</c> one.</param>
+internal sealed record CodeParameter(string Name, DeclaredType Type, ParameterAttributes Attributes)
+{
+    /// <summary>Whether a call always writes the variable passed.</summary>
+    public bool IsOut => Type.Kind == ClrElementType.ByRef && (Attributes & ParameterAttributes.Out) != 0 && (Attributes & ParameterAttributes.In) == 0;
+
+    /// <summary>Whether a call can write the variable passed.</summary>
+    public bool IsRef => Type.Kind == ClrElementType.ByRef && (Attributes & ParameterAttributes.In) == 0;
+}

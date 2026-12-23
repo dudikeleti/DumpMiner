@@ -289,9 +289,18 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 /// <param name="Token">The TypeDef or TypeRef token that names a struct or enum; 0 for any other type.</param>
 internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule Module, int Token);
 
-/// <summary>Decodes signatures into the types they declare, for <see cref="FrameVariables"/>.</summary>
-internal sealed class DeclaredTypes(MetadataReader metadata, MethodDefinition method, ClrModule module) : ISignatureTypeProvider<DeclaredType, object?>
+/// <summary>Decodes signatures into the types they declare.</summary>
+/// <param name="metadata">The metadata of the module.</param>
+/// <param name="ofType">The type parameters of the type the signature is used in.</param>
+/// <param name="ofMethod">The type parameters of the method the signature is used in.</param>
+/// <param name="module">The module.</param>
+internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHandleCollection ofType, GenericParameterHandleCollection ofMethod, ClrModule module) : ISignatureTypeProvider<DeclaredType, object?>
 {
+    public DeclaredTypes(MetadataReader metadata, MethodDefinition method, ClrModule module)
+        : this(metadata, metadata.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters(), method.GetGenericParameters(), module)
+    {
+    }
+
     public DeclaredType GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode switch
     {
         PrimitiveTypeCode.Boolean => Primitive("System.Boolean", ClrElementType.Boolean),
@@ -371,10 +380,10 @@ internal sealed class DeclaredTypes(MetadataReader metadata, MethodDefinition me
     }
 
     public DeclaredType GetGenericTypeParameter(object? genericContext, int index) =>
-        Parameter(metadata.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters(), index, ClrElementType.Var);
+        Parameter(ofType, index, ClrElementType.Var);
 
     public DeclaredType GetGenericMethodParameter(object? genericContext, int index) =>
-        Parameter(method.GetGenericParameters(), index, ClrElementType.MVar);
+        Parameter(ofMethod, index, ClrElementType.MVar);
 
     private DeclaredType Parameter(GenericParameterHandleCollection parameters, int index, ClrElementType kind) =>
         new(index < parameters.Count ? metadata.GetString(metadata.GetGenericParameter(parameters[index]).Name) : $"!{index}", kind, module, 0);

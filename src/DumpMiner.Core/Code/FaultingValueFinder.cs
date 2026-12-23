@@ -1,0 +1,502 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Reflection.Emit;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Code;
+
+/// <summary>An expression that the statement which failed needed to be a value, and what speaks for it being the one that was not.</summary>
+/// <param name="Place">The expression.</param>
+/// <param name="Frame">The position of the frame that ran the statement.</param>
+/// <param name="Shape">Whether using it asks for the memory that the instruction asked for.</param>
+/// <param name="Origin">Whether the instruction got its value from where the expression reads it.</param>
+/// <param name="Missing">Whether the dump shows it null or zero; null when it does not show it.</param>
+internal sealed record FaultingCandidate(CodePlace Place, int Frame, Agreement Shape, Agreement Origin, bool? Missing);
+
+/// <summary>
+/// Finds which value was null or zero at the statement that threw an exception. Two readings of the crash have to agree:
+/// the expressions of the statement's IL with what they hold in the dump, and the instruction that failed with where its
+/// native code got the value.
+/// </summary>
+internal sealed class FaultingValueFinder
+{
+    private readonly DumpSession _session;
+    private readonly ClrRuntime _runtime;
+    private readonly ExpressionReader _expressions;
+    private readonly OriginMatcher _origins;
+    private readonly CrashStack _stack;
+    private readonly CallSites _calls;
+    private readonly bool _zero;
+
+    // Whether the exception itself says that a value was refused.
+    private bool _refused;
+
+    private FaultingValueFinder(DumpSession session, ClrRuntime runtime, CodeReader code, CrashStack stack, bool zero)
+    {
+        _session = session;
+        _runtime = runtime;
+        _stack = stack;
+        _zero = zero;
+        _expressions = new ExpressionReader(session, runtime, code);
+        _origins = new OriginMatcher(runtime, _expressions);
+        _calls = new CallSites(stack, _expressions, _origins);
+        _expressions.Calls = (frame, argument) => stack.Frames.Index().Where(f => ReferenceEquals(f.Item, frame)).Select(f => _calls.Passed(f.Index, argument)?.Place).FirstOrDefault();
+    }
+
+    /// <summary>The candidates that the last search weighed, in the order the statement uses them.</summary>
+    public IReadOnlyList<FaultingCandidate> Candidates { get; private set; } = [];
+
+    /// <summary>The candidate that is the value; null when none or more than one can be.</summary>
+    public FaultingCandidate? Found { get; private set; }
+
+    /// <summary>The value the failing instruction used, traced back through the native code; null when it was not read.</summary>
+    public NativeValue? Native { get; private set; }
+
+    public CrashStack Stack => _stack;
+
+    public ExpressionReader Reader => _expressions;
+
+    /// <summary>Searches for the value; null when the exception tells of none, or its stack is not known.</summary>
+    public static FaultingValueFinder? Search(DumpSession session, ClrRuntime runtime, CodeReader code, ClrException exception, ClrThread? thread)
+    {
+        string? type = exception.Type.Name;
+        if (type is not ("System.NullReferenceException" or "System.DivideByZeroException" or "System.ArgumentNullException" or "System.InvalidOperationException")
+            || CrashStack.Read(session, runtime, code, exception, thread) is not { } stack)
+        {
+            return null;
+        }
+
+        var finder = new FaultingValueFinder(session, runtime, code, stack, type == "System.DivideByZeroException");
+        switch (type)
+        {
+            case "System.NullReferenceException":
+                finder.Dereferenced();
+                break;
+            case "System.DivideByZeroException":
+                finder.Divided();
+                break;
+            case "System.ArgumentNullException":
+                finder.Guarded(exception.AsObject().ReadStringField("_paramName"));
+                break;
+            default:
+                finder.Unwrapped();
+                break;
+        }
+
+        return finder;
+    }
+
+    /// <summary>What was found, for a reader: the expression, the places that held the value, and what shows it. Null when nothing was found.</summary>
+    /// <param name="sources">The debug information of the dump's modules, for the names of variables.</param>
+    public FaultingValue? Describe(SourceLines sources)
+    {
+        if (Found is not { } found)
+        {
+            return null;
+        }
+
+        var tracer = new ValueTracer(_stack, _calls, _expressions, _origins, sources, _session.Target.DataReader, _zero);
+        ValueTrace trace = tracer.Trace(found.Place, found.Frame, Native);
+        List<FaultingValueBasis> basis = [];
+        if (found.Missing == true)
+        {
+            basis.Add(FaultingValueBasis.Read);
+        }
+
+        if (found.Origin >= Agreement.Fits)
+        {
+            basis.Add(FaultingValueBasis.Instruction);
+        }
+
+        if (_refused)
+        {
+            basis.Add(FaultingValueBasis.Exception);
+        }
+
+        return trace.Sources.Count == 0 ? null : new FaultingValue
+        {
+            Missing = _zero ? MissingValue.Zero : MissingValue.Null,
+            Expression = trace.Expression,
+            Method = trace.Method,
+            Source = trace.Source,
+            Sources = trace.Sources,
+            From = trace.From,
+            Basis = basis.Count == 0 ? [FaultingValueBasis.OnlyCandidate] : basis,
+            SetSince = found.Missing == false,
+        };
+    }
+
+    // An instruction read or wrote memory through a pointer that was null.
+    private void Dereferenced()
+    {
+        int at = 0;
+        bool thrownByHelper = _stack.Stop == CrashStop.Throw;
+        if (thrownByHelper && !IsHelper(_stack.Frames[0], "ThrowNullReferenceException"))
+        {
+            // Code that throws the exception itself says nothing of a value.
+            return;
+        }
+
+        Func<OpCode, bool>? only = null;
+        (NativeValue Pointer, long Displacement)? native = null;
+        CrashFrame frame = _stack.Frames[0];
+        if (thrownByHelper)
+        {
+            at = 1;
+        }
+        else if (frame.Method.Type.Name == "System.Runtime.CompilerServices.CastHelpers")
+        {
+            // The runtime's own method for an operation of the caller, which passed the object on.
+            (only, int argument) = frame.Method.Name switch
+            {
+                ['U', 'n', 'b', 'o', 'x', ..] => (static code => code == OpCodes.Unbox || code == OpCodes.Unbox_Any, 1),
+                ['S', 't', 'e', 'l', 'e', 'm', ..] => (static code => code.Name!.StartsWith("stelem", StringComparison.Ordinal), 0),
+                ['L', 'd', 'e', 'l', 'e', 'm', ..] => (static code => code.Name!.StartsWith("ldelem", StringComparison.Ordinal), 0),
+                _ => ((Func<OpCode, bool>?)(static _ => false), 0),
+            };
+            at = 1;
+            if (_stack[1] is { NativeFlow: { } flow, Native: { } code } caller && code.Argument(argument) is { } register)
+            {
+                native = (flow.Register(register, caller.Stop), 0);
+            }
+        }
+        else
+        {
+            native = frame.NativeFlow?.NearNull();
+            if (native is null && frame.NativeFlow is not null)
+            {
+                return;
+            }
+        }
+
+        if (_stack[at] is not { } failing)
+        {
+            return;
+        }
+
+        Native = native?.Pointer;
+        bool throughCall = _stack.Stop == CrashStop.FaultInCall;
+        Decide(Uses(_calls.Statement(failing)), failing, proven: false);
+        if (Found is null && native is not null && _calls.Method(failing) is { } method)
+        {
+            // Optimized code can run a part of one statement within another, and the map then names the other one.
+            Decide([.. Uses(method).Where(static c => c is { Shape: > Agreement.Unknown, Origin: Agreement.Agrees })], failing, proven: false);
+        }
+
+        List<FaultingCandidate> Uses(IEnumerable<ScopedOperation> operations)
+        {
+            List<FaultingCandidate> candidates = [];
+            foreach (ScopedOperation operation in operations)
+            {
+                if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer)
+                {
+                    // A stub is refused only the object of the call.
+                    Agreement shape = throughCall ? operation.Code == OpCodes.Callvirt ? Agreement.Agrees : Agreement.Contradicts
+                        : only is not null ? Agreement.Agrees
+                        : native is { } used ? Shape(operation, used.Displacement) : Agreement.Unknown;
+                    candidates.Add(Weigh(operation.Place(pointer), at, shape, native?.Pointer));
+                }
+            }
+
+            return candidates;
+        }
+    }
+
+    // A division had a zero divisor.
+    private void Divided()
+    {
+        CrashFrame frame = _stack.Frames[0];
+        List<FaultingCandidate> candidates = [];
+        if (_stack.Stop == CrashStop.Fault || IsHelper(frame, "ThrowDivideByZeroException"))
+        {
+            int at = _stack.Stop == CrashStop.Fault ? 0 : 1;
+            NativeValue? divisor = at == 0 ? frame.NativeFlow?.ZeroDivisor() : null;
+            if (_stack[at] is not { } failing || (at == 0 && frame.NativeFlow is not null && divisor is null))
+            {
+                return;
+            }
+
+            Native = divisor;
+            foreach (ScopedOperation operation in _calls.Statement(failing))
+            {
+                if (operation.Code.Name is "div" or "div.un" or "rem" or "rem.un" && operation.Inputs is [_, var right] && right is not ILConstant)
+                {
+                    candidates.Add(Weigh(operation.Place(right), at, Agreement.Agrees, divisor));
+                }
+            }
+
+            Decide(candidates, failing, proven: false);
+            return;
+        }
+
+        // The library divides numbers that no instruction does, such as decimals, with methods of its own.
+        if (CrashStack.IsProgram(frame) || Program() is not (> 0 and var program))
+        {
+            return;
+        }
+
+        foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(_stack.Frames[program]))
+        {
+            if (call.Method.Name is "op_Division" or "op_CheckedDivision" or "op_Modulus" or "Divide" or "Remainder" or "Mod" or "DivRem"
+                && call.Method.Type.StartsWith("System.", StringComparison.Ordinal) && call.Method.Parameters.Length >= 2)
+            {
+                candidates.Add(Weigh(operation.Place(call.Argument(call.Method.IsStatic ? 1 : 2)!), program, Agreement.Agrees, null));
+            }
+        }
+
+        Decide(candidates, _stack.Frames[program], proven: true);
+    }
+
+    // A method refused a null argument, and the exception names the parameter, though not always: the compiler's lock does not.
+    private void Guarded(string? parameter)
+    {
+        _refused = true;
+        int program = Program();
+        int last = program < 0 ? _stack.Frames.Count - 1 : program;
+        for (int i = 0; parameter is not null && i <= Math.Min(last + 3, _stack.Frames.Count - 1); i++)
+        {
+            if (_stack.Frames[i] is { Flow: { Method: var method } flow, Statement: (var start, var end) } && IndexOf(method, parameter) is { } index)
+            {
+                var argument = new ILArgument(start, index);
+                FaultingCandidate candidate = Weigh(new CodePlace(new CodeScope(_stack.Frames[i], flow), argument), i, Agreement.Agrees, null);
+                bool tested = i == 0 && Enumerable.Range(start, end - start).Any(o => method.Operations[o].Code == OpCodes.Throw && flow.RunsWhenNull(o, argument));
+                if (candidate.Missing == true || (candidate.Missing is null && tested))
+                {
+                    Candidates = [candidate];
+                    Found = candidate;
+                    return;
+                }
+            }
+        }
+
+        for (int i = 0; i <= last && Found is null; i++)
+        {
+            List<FaultingCandidate> candidates = [];
+            foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(_stack.Frames[i]))
+            {
+                if (Refused(call, parameter, byProgram: i == program) is { } passed)
+                {
+                    candidates.Add(Weigh(operation.Place(passed), i, Agreement.Agrees, null));
+                }
+            }
+
+            Decide(candidates, _stack.Frames[i], proven: true);
+        }
+    }
+
+    // The argument of a call that the method called refuses when it is null, with an exception that names the parameter so.
+    private static ILExpression? Refused(ILCall call, string? parameter, bool byProgram)
+    {
+        bool ofLibrary = call.Method.Type.StartsWith("System.", StringComparison.Ordinal);
+        if (ofLibrary && call.Method is { IsStatic: true } && call.Method.Name.StartsWith("ThrowIfNull", StringComparison.Ordinal))
+        {
+            return call.Arguments is [var value, ILConstant { Value: var name }, ..] && (string?)name == parameter ? value : null;
+        }
+
+        if (!byProgram || string.IsNullOrEmpty(parameter))
+        {
+            return null;
+        }
+
+        if (ofLibrary)
+        {
+            // A method of the library names its own parameter.
+            int position = call.Method.Parameters.Index().Where(p => p.Item.Name == parameter).Select(static p => p.Index).DefaultIfEmpty(-1).First();
+            return position < 0 ? null : call.Argument(position + (call.Method.IsStatic ? 0 : 1));
+        }
+
+        // A guard of the program's own is told the name with the value.
+        return !call.Creates && call.Arguments.Any(a => a is ILConstant { Value: string told } && told == parameter)
+            ? call.Arguments.FirstOrDefault(a => a.Unconverted is ILField { Field.SourceName: var field } && field == parameter)
+            : null;
+    }
+
+    // The value of a T? that has none was asked for.
+    private void Unwrapped()
+    {
+        if (_stack.Stop != CrashStop.Throw || !_stack.Frames[0].Method.Name!.EndsWith("InvalidOperation_NoValue", StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        int at = 1;
+        while (_stack[at] is { } helper && helper.Method.Type.Name?.StartsWith("System.Nullable<", StringComparison.Ordinal) == true)
+        {
+            at++;
+        }
+
+        if (_stack[at] is not { } failing)
+        {
+            return;
+        }
+
+        _refused = true;
+        List<FaultingCandidate> candidates = [];
+        foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(failing))
+        {
+            if (call.Method is { Type: "System.Nullable<T>", Name: "get_Value" or "op_Explicit" } && call.Argument(0) is { } wrapped)
+            {
+                candidates.Add(Weigh(operation.Place(wrapped is ILAddress { Of: var of } ? of : wrapped), at, Agreement.Agrees, null));
+            }
+        }
+
+        Decide(candidates, failing, proven: true);
+    }
+
+    private FaultingCandidate Weigh(CodePlace place, int frame, Agreement shape, NativeValue? native) =>
+        new(place, frame, shape, native is null ? Agreement.Unknown : _origins.Match(place, native), _expressions.Read(place).IsMissing(_session.Target.DataReader, _zero));
+
+    // Proven: the exception itself says that one of them was missing.
+    private void Decide(List<FaultingCandidate> candidates, CrashFrame failing, bool proven)
+    {
+        Candidates = [.. Candidates, .. candidates];
+
+        // A value that is there now was missing then only if the program wrote it since; the instruction must say so.
+        List<FaultingCandidate> possible = [.. candidates.Where(static c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && (c.Missing != false || c.Origin == Agreement.Agrees))];
+        if (WithoutCopies(Distinct(possible.Where(static c => c.Origin == Agreement.Agrees))) is [_, ..] certain)
+        {
+            // Of the places the instruction fits, those that still read null are the ones it can have read null from.
+            Found = certain is [var one] ? one : certain.Where(static c => c.Missing == true).ToList() is [var still] ? still : null;
+            return;
+        }
+
+        List<FaultingCandidate> distinct = Distinct(possible);
+        if (distinct is [var only])
+        {
+            Found = only.Missing == true || proven || only.Origin == Agreement.Fits || (only.Shape == Agreement.Agrees && !failing.IsOptimized) ? only : null;
+        }
+        else if (distinct is [{ Missing: true } first, ..] && IsStraight(failing))
+        {
+            Found = first;
+        }
+    }
+
+    // Candidates that read the same place are one.
+    private List<FaultingCandidate> Distinct(IEnumerable<FaultingCandidate> candidates)
+    {
+        List<(CodePlace Simple, FaultingCandidate Candidate)> distinct = [];
+        foreach (FaultingCandidate candidate in candidates)
+        {
+            CodePlace simple = _expressions.Simplify(candidate.Place);
+            if (!distinct.Any(d => d.Simple.Is(simple)))
+            {
+                distinct.Add((simple, candidate));
+            }
+        }
+
+        return [.. distinct.Select(static d => d.Candidate)];
+    }
+
+    // What a method returned is one of its arguments when the instruction's value came from where the argument did.
+    private List<FaultingCandidate> WithoutCopies(List<FaultingCandidate> agreeing)
+    {
+        CodePlace[] places = [.. agreeing.Select(c => _expressions.Simplify(c.Place))];
+        return [.. agreeing.Where((_, i) => places[i].Expression is not ILCall call || !call.Arguments.Any(a => places.Any(p => p.Is(_expressions.Simplify(places[i].With(a))))))];
+    }
+
+    // Whether a statement's operations run one after the other, so that the first that must fail is the one that did.
+    private bool IsStraight(CrashFrame failing) => _calls.Statement(failing).All(static o => o.Operation.Targets.IsEmpty);
+
+    // The pointer an operation reads or writes memory through; null for one that does not.
+    private static ILExpression? Pointer(ScopedOperation operation)
+    {
+        OpCode code = operation.Code;
+        if (operation.Inputs is not [var first, ..])
+        {
+            return null;
+        }
+
+        if (code == OpCodes.Ldfld || code == OpCodes.Ldflda || code == OpCodes.Stfld)
+        {
+            // Of a struct, the field is read from its value or by its address, which is never null.
+            return FieldOf(operation) is { OfStruct: false } && first is not ILAddress ? first : null;
+        }
+
+        if (code == OpCodes.Callvirt)
+        {
+            // With a type parameter's prefix, the object is behind the address of the variable that holds it.
+            return first is ILAddress { Of: var of } ? IsReference(operation, of) ? of : null : first;
+        }
+
+        return code == OpCodes.Ldlen || code == OpCodes.Ldelema || code == OpCodes.Ldvirtftn || code == OpCodes.Unbox || code == OpCodes.Unbox_Any
+            || code.Name!.StartsWith("ldelem", StringComparison.Ordinal) || code.Name.StartsWith("stelem", StringComparison.Ordinal)
+            || (code == OpCodes.Call && operation.Scope.Flow.CallAt(operation.Index)?.Method.OfArray == true)
+                ? first
+                : null;
+    }
+
+    private static bool IsReference(ScopedOperation operation, ILExpression variable)
+    {
+        ILMethod method = operation.Scope.Flow.Method;
+        DeclaredType? type = variable switch
+        {
+            ILLocal local when local.Index < method.Locals.Length => method.Locals[local.Index],
+            ILArgument argument => method.Parameter(argument.Index)?.Type,
+            ILField field => field.Field.ValueType,
+            _ => null,
+        };
+        return type?.Kind is ClrElementType.Var or ClrElementType.MVar;
+    }
+
+    private static CodeMember? FieldOf(ScopedOperation operation) => operation.Scope.Flow.FieldAt(operation.Index);
+
+    // Whether the operation asks for memory as far from its pointer as the instruction did.
+    private Agreement Shape(ScopedOperation operation, long displacement)
+    {
+        OpCode code = operation.Code;
+        if (code == OpCodes.Ldfld || code == OpCodes.Stfld || code == OpCodes.Ldflda)
+        {
+            CodeMember field = FieldOf(operation)!;
+            if (_expressions.OffsetOf(operation.Place(operation.Inputs[0]), new ILField(operation.Index, operation.Inputs[0], field)) is not { } offset)
+            {
+                return Agreement.Unknown;
+            }
+
+            long start = offset + sizeof(ulong);
+            return displacement == start ? Agreement.Agrees
+                : displacement == 0 || (displacement > start && field.ValueType.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.GenericInstantiation) ? Agreement.Unknown
+                : Agreement.Contradicts;
+        }
+
+        if (code == OpCodes.Callvirt || code == OpCodes.Ldvirtftn)
+        {
+            CodeMember? called = operation.Scope.Flow.CallAt(operation.Index)?.Method;
+            return displacement == 0 ? Agreement.Agrees
+                : called is null || called is { Name: "Invoke" } || called.Type is "System.String" or "System.Array" ? Agreement.Unknown
+                : !operation.Scope.Frame.IsOptimized ? Agreement.Contradicts
+                : _expressions.Enter(operation.Scope, operation.Scope.Flow.CallAt(operation.Index)!) is null ? Agreement.Unknown
+                // The first field that the method called reads, when the compiler put its code here, is a candidate of its own.
+                : Agreement.Contradicts;
+        }
+
+        if (code == OpCodes.Unbox || code == OpCodes.Unbox_Any)
+        {
+            return displacement == 0 ? Agreement.Agrees : Agreement.Contradicts;
+        }
+
+        // An array: its length is read before an element is.
+        return displacement == sizeof(ulong) ? Agreement.Agrees : displacement == 0 || (displacement > sizeof(ulong) && code != OpCodes.Ldlen) ? Agreement.Unknown : Agreement.Contradicts;
+    }
+
+    // The position of the innermost frame of the program's own code; -1 when there is none.
+    private int Program()
+    {
+        for (int i = 0; i < _stack.Frames.Count; i++)
+        {
+            if (CrashStack.IsProgram(_stack.Frames[i]))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private static int? IndexOf(ILMethod method, string parameter) =>
+        method.Member.Parameters.Index().Where(p => p.Item.Name == parameter).Select(p => (int?)(p.Index + (method.Member.IsStatic ? 0 : 1))).FirstOrDefault();
+
+    private static bool IsHelper(CrashFrame frame, string method) => frame.Method.Name == method && frame.Method.Type.Name == "Internal.Runtime.CompilerHelpers.ThrowHelpers";
+}

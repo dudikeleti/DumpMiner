@@ -1,0 +1,62 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Immutable;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Code;
+
+/// <summary>A method's IL as operations, with what its metadata declares.</summary>
+internal sealed class ILMethod
+{
+    private Dictionary<int, int>? _byOffset;
+
+    /// <summary>The method, as a call names it.</summary>
+    public required CodeMember Member { get; init; }
+
+    public required ClrModule Module { get; init; }
+
+    public required MetadataReader Reader { get; init; }
+
+    public required MethodDefinitionHandle Handle { get; init; }
+
+    public required IReadOnlyList<ILOperation> Operations { get; init; }
+
+    /// <summary>The types of its local variables, by slot.</summary>
+    public required ImmutableArray<DeclaredType> Locals { get; init; }
+
+    public required ImmutableArray<ExceptionRegion> Regions { get; init; }
+
+    public int Token => MetadataTokens.GetToken(Handle);
+
+    /// <summary>How many arguments it has, <c>this</c> included.</summary>
+    public int ArgumentCount => Member.Parameters.Length + (Member.IsStatic ? 0 : 1);
+
+    /// <summary>The name of an argument, counting <c>this</c>.</summary>
+    public string ArgumentName(int index) => Parameter(index) is { } parameter ? parameter.Name : "this";
+
+    /// <summary>The parameter an argument is for, counting <c>this</c>; null for <c>this</c>.</summary>
+    public CodeParameter? Parameter(int index) =>
+        (Member.IsStatic ? index : index - 1) is >= 0 and var parameter && parameter < Member.Parameters.Length ? Member.Parameters[parameter] : null;
+
+    /// <summary>The position of the operation at an IL offset, or of the last one before it; -1 before the first.</summary>
+    public int IndexOf(int offset)
+    {
+        _byOffset ??= Operations.Index().ToDictionary(static o => o.Item.Offset, static o => o.Index);
+        if (_byOffset.TryGetValue(offset, out int exact))
+        {
+            return exact;
+        }
+
+        int before = -1;
+        while (before + 1 < Operations.Count && Operations[before + 1].Offset <= offset)
+        {
+            before++;
+        }
+
+        return before;
+    }
+}

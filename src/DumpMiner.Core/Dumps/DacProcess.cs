@@ -4,6 +4,7 @@
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
+using DumpMiner.Native;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.Utilities;
@@ -338,6 +339,7 @@ internal sealed unsafe class DacProcess : IDisposable
         List<DacFrame> frames = [];
         nint* methods = *(nint**)walk;
         byte* context = stackalloc byte[X64ContextSize];
+        ulong interruption = 0;
         do
         {
             uint size;
@@ -351,6 +353,7 @@ internal sealed unsafe class DacProcess : IDisposable
             ulong explicitFrame = 0;
             if (((delegate* unmanaged<nint, uint, uint, byte*, uint, ulong*, int>)methods[StackWalkRequest])(walk, RequestFrameData, 0, null, sizeof(ulong), &explicitFrame) == S_OK && explicitFrame != 0)
             {
+                interruption = explicitFrame;
                 continue;
             }
 
@@ -364,7 +367,12 @@ internal sealed unsafe class DacProcess : IDisposable
             {
                 List<DacVariable>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex, out bool failed);
                 List<DacVariable>? locals = failed ? null : Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex, out failed);
-                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), failed ? null : arguments, locals, failed));
+                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), failed ? null : arguments, locals, failed)
+                {
+                    Registers = X64Registers.From(*(AMD64Context*)context),
+                    RuntimeFrame = interruption,
+                });
+                interruption = 0;
             }
             finally
             {
@@ -1783,7 +1791,20 @@ internal sealed unsafe class DacProcess : IDisposable
 /// locals or a dump that lacks the header.
 /// </param>
 /// <param name="Failed">Whether the library failed to read one of the variables, when neither list is given.</param>
-internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable>? Arguments, IReadOnlyList<DacVariable>? Locals, bool Failed);
+internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable>? Arguments, IReadOnlyList<DacVariable>? Locals, bool Failed)
+{
+    /// <summary>
+    /// The registers as the library unwinds them to the frame. In a frame that a fault interrupted, all are as they were at
+    /// the instruction that faulted; in any other, only those that a call preserves are the frame's own.
+    /// </summary>
+    public required X64Registers Registers { get; init; }
+
+    /// <summary>
+    /// The address of the runtime's own frame that stands right above this one, such as the one it keeps for an instruction
+    /// that faulted or a method that throws; 0 when none does.
+    /// </summary>
+    public ulong RuntimeFrame { get; init; }
+}
 
 /// <summary>An argument or a local variable of a frame as the runtime's data access library reads it.</summary>
 /// <param name="Name">The parameter's name, or <c>this</c>; empty when the library does not know it, as for every local.</param>

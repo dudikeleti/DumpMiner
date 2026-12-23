@@ -1,0 +1,154 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Reflection.Emit;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Native;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Code;
+
+/// <summary>A method on the stack of a thread that threw, with its IL, its native code and its variables.</summary>
+internal sealed class CrashFrame
+{
+    private readonly DumpSession _session;
+    private readonly ClrRuntime _runtime;
+    private readonly Lazy<ILFlow?> _flow;
+    private readonly Lazy<NativeCode?> _native;
+    private readonly Lazy<NativeFlow?> _nativeFlow;
+    private readonly Lazy<(int Start, int End)?> _statement;
+
+    /// <summary>Creates the frame.</summary>
+    /// <param name="session">The open dump.</param>
+    /// <param name="runtime">The runtime.</param>
+    /// <param name="reader">Reads the method's IL.</param>
+    /// <param name="method">The method that runs.</param>
+    /// <param name="address">The instruction that failed, or for a frame that called another, where the call returns to.</param>
+    /// <param name="faulted">Whether the instruction at <paramref name="address"/> itself failed.</param>
+    /// <param name="live">The frame's registers and variables; null when it is no longer on the stack, or runs on since.</param>
+    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live)
+    {
+        _session = session;
+        _runtime = runtime;
+        Method = method;
+        Address = address;
+        Faulted = faulted;
+        Live = live;
+        _flow = new(() => reader.Method(method) is { } il ? ILFlow.Of(reader, il) : null, LazyThreadSafetyMode.None);
+        _native = new(() => NativeCode.At(session, runtime, method.Type.Module, faulted ? address : address - 1), LazyThreadSafetyMode.None);
+        _nativeFlow = new(Follow, LazyThreadSafetyMode.None);
+        _statement = new(FindStatement, LazyThreadSafetyMode.None);
+    }
+
+    public ClrMethod Method { get; }
+
+    public ulong Address { get; }
+
+    public bool Faulted { get; }
+
+    public DacFrame? Live { get; }
+
+    public ILFlow? Flow => _flow.Value;
+
+    /// <summary>The instruction the frame stopped at: the one that failed, or the call it made; null when the code is not read.</summary>
+    public NativeCode? Native => _native.Value;
+
+    /// <summary>Follows values back from the instruction the frame stopped at; null when the code or the registers are not read.</summary>
+    public NativeFlow? NativeFlow => _nativeFlow.Value;
+
+    /// <summary>The position of that instruction in <see cref="Native"/>; -1 when it is not found.</summary>
+    public int Stop => Native is not { } native ? -1
+        : Faulted && native.IndexOf(Address) is >= 0 and var exact ? exact
+        : native.IndexBefore(Address);
+
+    /// <summary>Whether the compiler optimized the code, and so may have put other methods in it.</summary>
+    public bool IsOptimized => _session.Dac?.CodeOf(Faulted ? Address : Address - 1)?.Tier is not (DacCodeTier.MinOptJitted or DacCodeTier.QuickJitted or DacCodeTier.QuickJittedInstrumented);
+
+    /// <summary>Whether the frame stopped in a handler of an exception, or in the code that runs when a protected region ends.</summary>
+    public bool IsInHandler => Flow is { Method: var method } && _session.Dac?.IlOffset(Faulted ? Address : Address - 1) is >= 0 and var offset
+        && method.Regions.Any(r => offset >= r.HandlerOffset && offset < r.HandlerOffset + r.HandlerLength);
+
+    /// <summary>The first operation of the statement the frame stopped in, and the first after it, by position; null when the IL is not read.</summary>
+    public (int Start, int End)? Statement => _statement.Value;
+
+    /// <summary>What the runtime's data access library reads an argument or a local variable as, where the frame stopped.</summary>
+    public DumpValue Variable(ILExpression variable)
+    {
+        if (Live is null || Flow is not { Method: var method })
+        {
+            return DumpValue.Unknown;
+        }
+
+        (IReadOnlyList<DacVariable>? variables, int index, DeclaredType? declared) = variable switch
+        {
+            ILArgument argument => (Live.Arguments, argument.Index, method.Parameter(argument.Index)?.Type),
+            ILLocal local => (Live.Locals, local.Index, local.Index < method.Locals.Length ? method.Locals[local.Index] : null),
+            _ => (null, 0, null),
+        };
+        return variables is not null && index < variables.Count && variables[index] is { Bytes: { } bytes } read ? Value(read, bytes, declared) : DumpValue.Unknown;
+    }
+
+    private static DumpValue Value(DacVariable variable, byte[] bytes, DeclaredType? declared)
+    {
+        Span<byte> padded = stackalloc byte[sizeof(ulong)];
+        padded.Clear();
+        bytes.AsSpan(0, Math.Min(bytes.Length, sizeof(ulong))).CopyTo(padded);
+        ulong bits = BitConverter.ToUInt64(padded);
+        if ((variable.Flags & (DacValueFlags.Reference | DacValueFlags.String | DacValueFlags.Array)) != 0
+            || declared?.Kind is ClrElementType.Class or ClrElementType.Object or ClrElementType.String or ClrElementType.SZArray or ClrElementType.Array)
+        {
+            return DumpValue.Reference(bits);
+        }
+
+        return declared?.Kind switch
+        {
+            ClrElementType.Struct => variable.Home is { } home ? new DumpValue(DumpValueKind.Struct, home) : DumpValue.Unknown,
+            ClrElementType.Int8 => DumpValue.Number((sbyte)bits),
+            ClrElementType.Int16 => DumpValue.Number((short)bits),
+            ClrElementType.Int32 => DumpValue.Number((int)bits),
+            ClrElementType.UInt8 or ClrElementType.Boolean or ClrElementType.UInt16 or ClrElementType.Char or ClrElementType.UInt32
+                or ClrElementType.Int64 or ClrElementType.UInt64 or ClrElementType.NativeInt or ClrElementType.NativeUInt => new DumpValue(DumpValueKind.Number, bits),
+            // The this of a struct's method is where the struct is.
+            null when (variable.Flags & DacValueFlags.Pointer) != 0 => new DumpValue(DumpValueKind.Struct, bits),
+            _ => DumpValue.Unknown,
+        };
+    }
+
+    private NativeFlow? Follow()
+    {
+        return Native is { } native && Stop is >= 0 and var stop
+            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, Faulted ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop)
+            : null;
+    }
+
+    // The runtime's map gives where the native code of some IL offsets starts, at least of each statement's first.
+    private (int, int)? FindStatement()
+    {
+        if (Flow is not { Method: var method } || _session.Dac is not { } dac)
+        {
+            return null;
+        }
+
+        int all = method.Operations.Count;
+        if (dac.IlOffset(Faulted ? Address : Address - 1) is not { } offset || _session.AsyncMethods?.IsWrapper(Method.MethodDesc) == true)
+        {
+            return null;
+        }
+
+        if (offset < 0)
+        {
+            return (0, all);
+        }
+
+        IEnumerable<int> mapped = Native is { } native
+            ? native.Instructions.Select(i => dac.IlOffset(i.IP) ?? -1)
+            : Method.ILOffsetMap.Select(static e => e.ILOffset);
+        int next = mapped.Where(o => o > offset).DefaultIfEmpty(int.MaxValue).Min();
+        int start = Math.Max(method.IndexOf(offset), 0);
+        int end = next == int.MaxValue ? all : Math.Max(method.IndexOf(next), start + 1);
+
+        // The map can give a call an entry of its own, after the check that its object is not null.
+        return (start, end < all && method.Operations[end].Code is { FlowControl: FlowControl.Call } ? end + 1 : end);
+    }
+}

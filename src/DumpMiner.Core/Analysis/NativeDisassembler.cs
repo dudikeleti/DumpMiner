@@ -95,7 +95,7 @@ internal static class NativeDisassembler
     /// Reads code from the dump; code compiled ahead of time is in its module's image, which a Windows heap dump lacks,
     /// so that code is read from the same build of the module's file instead.
     /// </summary>
-    private static (byte[]? Code, ModuleFileSource? Source) ReadCode(DumpSession session, ClrRuntime runtime, ClrModule module, ModuleSources sources, ulong start, int size)
+    internal static (byte[]? Code, ModuleFileSource? Source) ReadCode(DumpSession session, ClrRuntime runtime, ClrModule module, ModuleSources sources, ulong start, int size)
     {
         byte[] code = new byte[size];
         if (runtime.DataTarget.DataReader.Read(start, code) == size)
@@ -125,7 +125,7 @@ internal static class NativeDisassembler
     /// followed as a stub: a precode (whose data names the method descriptor and points at the method's code once it has
     /// some), a call counting stub, or a jump stub, each read from the dump instruction by instruction.
     /// </summary>
-    private sealed class TargetResolver(ClrRuntime runtime, int bitness, IReadOnlyList<(ulong Start, ulong Size)> regions)
+    internal sealed class TargetResolver(ClrRuntime runtime, int bitness, IReadOnlyList<(ulong Start, ulong Size)> regions)
     {
         /// <summary>Most stubs followed from one call: precode, then call counting stub, then the code.</summary>
         private const int MaxHops = 4;
