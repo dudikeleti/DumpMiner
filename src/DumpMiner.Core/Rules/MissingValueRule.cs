@@ -93,7 +93,7 @@ internal sealed class MissingValueRule : IRule
             }
 
             List<Finding> findings = [];
-            foreach ((ComparedField field, List<Missed> by) in fields.Values)
+            foreach ((ComparedField field, List<Missed> by) in Once(fields.Values))
             {
                 // One object has no others to compare with. Without the one that the code used, nothing may be missing any more.
                 if (field.HasName && field.Count > 1 && (field.CountMissing > 0 || field.Used.Count > 0))
@@ -121,10 +121,37 @@ internal sealed class MissingValueRule : IRule
         }
     }
 
+    /// <summary>
+    /// The fields, each once. An exception whose object the dump does not show is compared with every live object that has
+    /// the field: when those are of one type, they are the ones an exception whose object the dump does show is compared with.
+    /// </summary>
+    private static IEnumerable<(ComparedField Field, List<Missed> By)> Once(IEnumerable<(ComparedField Field, List<Missed> By)> fields)
+    {
+        foreach (var same in fields.GroupBy(static f => (f.Field.Name, f.Field.Derived, f.Field.Path, f.Field.Missing)))
+        {
+            (ComparedField Field, List<Missed> By)[] all = [.. same.OrderByDescending(static f => f.Field.Used.Count)];
+            // That the object the dump shows has a value by now says nothing about the one it does not show.
+            if (all.Length > 1 && !IsSetSince(StatesOfUsed(all[0].Field)))
+            {
+                yield return (all[0].Field, [.. same.SelectMany(static f => f.By)]);
+                continue;
+            }
+
+            foreach (var one in all)
+            {
+                yield return one;
+            }
+        }
+    }
+
+    private static FieldState[] StatesOfUsed(ComparedField field) => [.. Enumerable.Range(0, field.Count).Where(i => field.Used.Contains(field.AddressAt(i))).Select(field.StateAt)];
+
+    private static bool IsSetSince(FieldState[] used) => used.Length > 0 && Array.TrueForAll(used, static state => state == FieldState.Present);
+
     private static Finding Report(RuleContext context, FieldComparer comparer, ComparedField field, List<Missed> by)
     {
-        FieldState[] used = [.. Enumerable.Range(0, field.Count).Where(i => field.Used.Contains(field.AddressAt(i))).Select(field.StateAt)];
-        bool setSince = used.Length > 0 && Array.TrueForAll(used, static state => state == FieldState.Present);
+        FieldState[] used = StatesOfUsed(field);
+        bool setSince = IsSetSince(used);
         long others = field.Count - field.CountNotRead - field.CountMissing;
         NoTraitsReason? none = setSince ? NoTraitsReason.SetSince
             : others == 0 ? NoTraitsReason.AllMissing
@@ -171,7 +198,7 @@ internal sealed class MissingValueRule : IRule
             arguments.AddRange(group == Group.Several ? [trait.Count < field.CountMissing ? HeapFindings.Count(trait.Count) : trait.Count == 2 ? "both" : $"all {missing}", trait.Field, sharing] : [trait.Field, sharing]);
         }
 
-        return Create(context, Sentences[new Sentence(group, field.Missing, trait?.Kind)], arguments, id, source.Name, field.Name, by);
+        return Create(context, Sentences[new Sentence(group, field.Missing, trait?.Kind)], arguments, id, [Subject.Field(source.Name), Subject.Type(field.Name), .. trait is null ? [] : (Subject[])[Subject.Field($"{field.Name}.{trait.Field}")]], by);
     }
 
     private static Finding Report(RuleContext context, ulong collection, ClrType type, long count, long missing, List<Missed> by)
@@ -204,15 +231,15 @@ internal sealed class MissingValueRule : IRule
             _ when missing == count => (Group.AllElements, [HeapFindings.Count(count), name]),
             _ => (Group.SeveralElements, new[] { HeapFindings.Count(missing), HeapFindings.Count(count), name }),
         };
-        return Create(context, Sentences[new Sentence(group, what, null)], arguments, id, name, typeName, by);
+        return Create(context, Sentences[new Sentence(group, what, null)], arguments, id, [Subject.Field(name), Subject.Type(typeName)], by);
     }
 
-    private static Finding Create(RuleContext context, CompositeFormat format, IReadOnlyList<string> arguments, string evidenceId, string field, string type, List<Missed> by) => context.CreateFinding(
+    private static Finding Create(RuleContext context, CompositeFormat format, IReadOnlyList<string> arguments, string evidenceId, IReadOnlyList<Subject> subjects, List<Missed> by) => context.CreateFinding(
         FindingRole.Info,
         Severity.Info,
         Confidence.High,
         arguments: [.. arguments.Select(a => new MessageArgument { Text = a, EvidenceId = evidenceId })],
-        subjects: [Subject.Field(field), Subject.Type(type)],
+        subjects: subjects,
         evidenceIds: [evidenceId, .. by.Select(m => context.AddEvidence(m.Exception)).Distinct(StringComparer.Ordinal)],
         messageFormat: format);
 

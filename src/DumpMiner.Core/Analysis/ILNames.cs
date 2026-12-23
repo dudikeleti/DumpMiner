@@ -273,6 +273,33 @@ internal sealed class ILNames(MetadataReader? metadata, int methodToken) : ISign
         return quoted.Append(text.Length > most ? "\"..." : "\"").ToString();
     }
 
+    /// <summary>
+    /// The name as an expression in C# can hold it. Metadata holds any text as a name, with spaces too; what no name in
+    /// C# has is written as the decompiler writes it, such as <c>unit_0020price</c> for <c>unit price</c>.
+    /// </summary>
+    /// <param name="name">The name of a member, a variable or a type, with its type arguments.</param>
+    internal static string Identifier(string name)
+    {
+        if (name.All(IsOfName))
+        {
+            return name;
+        }
+
+        var written = new StringBuilder();
+        int depth = 0;
+        foreach (char c in name)
+        {
+            depth += c == '<' ? 1 : c == '>' ? -1 : 0;
+            // Type arguments are apart, as in Dictionary<TKey, TValue>.
+            _ = IsOfName(c) || (depth > 0 && (c == ',' || (c == ' ' && written[^1] == ','))) ? written.Append(c) : written.Append(CultureInfo.InvariantCulture, $"_{(int)c:X4}");
+        }
+
+        return written.ToString();
+
+        // Besides the letters: the characters of a type's name, and those of the names that compilers make.
+        static bool IsOfName(char c) => char.IsLetterOrDigit(c) || "_.<>[]`*&@$".Contains(c, StringComparison.Ordinal);
+    }
+
     public string GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode switch
     {
         PrimitiveTypeCode.Void => "void",

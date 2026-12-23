@@ -586,9 +586,9 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
         switch (expression)
         {
             case ILArgument argument:
-                return place.Scope.Passed(argument.Index) is { } passed ? Text(passed, passed.Expression, depth + 1) : place.Scope.Flow.Method.ArgumentName(argument.Index);
+                return place.Scope.Passed(argument.Index) is { } passed ? Text(passed, passed.Expression, depth + 1) : ILNames.Identifier(place.Scope.Flow.Method.ArgumentName(argument.Index));
             case ILLocal local:
-                return LocalName(place.With(local), local) ?? (ExpressionReader.Sources(place.With(local)) is [{ } only] ? Text(only, only.Expression, depth + 1) : "a variable");
+                return LocalName(place.With(local), local) is { } declared ? ILNames.Identifier(declared) : (ExpressionReader.Sources(place.With(local)) is [{ } only] ? Text(only, only.Expression, depth + 1) : "a variable");
             case ILAddress { Of: var of }:
                 return Text(place, of, depth + 1);
             case ILIndirect { Address: var address }:
@@ -598,14 +598,14 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             case ILField { Target: var target, Field: var field }:
                 if (OfStateMachine(field) is { } variable)
                 {
-                    return variable.Groups["local"].Success ? variable.Groups["local"].Value
-                        : variable.Groups["argument"].Success ? variable.Groups["argument"].Value
+                    return variable.Groups["local"].Success ? ILNames.Identifier(variable.Groups["local"].Value)
+                        : variable.Groups["argument"].Success ? ILNames.Identifier(variable.Groups["argument"].Value)
                         : Stored(place, (ILField)expression) is [{ } stored] ? Text(stored, stored.Expression, depth + 1)
                         : field.Name.EndsWith("this", StringComparison.Ordinal) ? "this"
                         : "…";
                 }
 
-                string name = field.SourceName;
+                string name = ILNames.Identifier(field.SourceName);
                 string? holder = target is null ? ShortName(field.Type) : IsThis(place.With(target)) && place.Scope.Caller is null ? null
                     : field.OfClosure ? null : Text(place, target, depth + 1);
                 return holder is null ? name : $"{holder}.{name}";
@@ -618,7 +618,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             case ILCast { Value: var value }:
                 return Text(place, value, depth + 1);
             case ILCall { Creates: true, Arguments: [_, ILFunction { Method: var function }] }:
-                return function.Name.Contains('<', StringComparison.Ordinal) ? "…" : function.Name;
+                return function.Name.Contains('<', StringComparison.Ordinal) ? "…" : ILNames.Identifier(function.Name);
             case ILCall { Creates: true, Method: var constructor }:
                 return $"new {ShortName(constructor.Type)}(…)";
             case ILCall { Arguments: [var converted] } call when ExpressionReader.IsConversion(call.Method):
@@ -630,9 +630,9 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
                 IEnumerable<string> rest = arguments.Skip(method.IsStatic ? 0 : 1).Select(a => Text(place, a, depth + 1));
                 return method.PropertyName switch
                 {
-                    null => $"{on}.{method.Name}({string.Join(", ", rest)})",
+                    null => $"{on}.{ILNames.Identifier(method.Name)}({string.Join(", ", rest)})",
                     "Item" or "Chars" => $"{on}[{string.Join(", ", rest)}]",
-                    var property => on == "this" ? property : $"{on}.{property}",
+                    var property => on == "this" ? ILNames.Identifier(property) : $"{on}.{ILNames.Identifier(property)}",
                 };
             case ILConstant { Value: null }:
                 return "null";
@@ -671,7 +671,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
     {
         int generic = type.IndexOf('<', StringComparison.Ordinal);
         int dot = type.LastIndexOf('.', generic < 0 ? type.Length - 1 : generic);
-        return type[(dot + 1)..].Replace('+', '.');
+        return ILNames.Identifier(type[(dot + 1)..].Replace('+', '.'));
     }
 
     // <name>5__2 is a local variable, <>3__name the argument as it was passed first, and a plain name an argument.

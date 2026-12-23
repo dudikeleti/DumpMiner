@@ -394,11 +394,37 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         // The runtime's method list can miss a method that is on a stack (seen for a finalizer in a Windows .NET 10 dump).
         SubjectKind.Method => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true ||
                               Runtime.Threads.Any(t => Frames(t).Contains(subject.Id)) || AsyncCalls(subject.Id).Any(),
-        SubjectKind.Field => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
-                             (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null ||
-                              t.ThreadStaticFields.Any(f => f.Name == field)),
+        SubjectKind.Field => SplitMember(subject.Id) is var (type, field) &&
+                             (Type(type) is { } t ? HasFieldOrProperty(t, field) : Instantiations(type).Any(i => HasFieldOrProperty(i, field))),
         _ => false,
     };
+
+    private static bool HasFieldOrProperty(ClrType type, string name) =>
+        type.GetStaticFieldByName(name) is not null || type.ThreadStaticFields.Any(f => f.Name == name) ||
+        // The compiler keeps the value of a property, and the parameter of a primary constructor, in a field of its own.
+        ((string[])[name, $"<{name}>k__BackingField", $"<{name}>P"]).Any(f => type.GetFieldByName(f) is not null) ||
+        type.Methods.Any(m => m.Name == $"get_{name}");
+
+    /// <summary>
+    /// The instantiations of a generic type, named with its type parameters as in <c>List&lt;T&gt;</c>, that an object on
+    /// the heap is of, derives from or has a field of.
+    /// </summary>
+    private IEnumerable<ClrType> Instantiations(string definition)
+    {
+        if (!definition.Contains('<', StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        string name = TypeArguments().Replace(definition, string.Empty);
+        return AllObjects().Select(static o => o.Type).OfType<ClrType>().DistinctBy(static t => t.MethodTable)
+            .SelectMany(static t => t.Fields.Select(static f => f.Type).Append(t.ComponentType).Append(t.BaseType).Append(t))
+            .OfType<ClrType>()
+            .Where(t => t.DisplayName is { } displayed && TypeArguments().Replace(displayed, string.Empty) == name);
+    }
+
+    [GeneratedRegex(@"<(?>[^<>]+|(?<open><)|(?<-open>>))*(?(open)(?!))>")]
+    private static partial Regex TypeArguments();
 
     /// <summary>
     /// The locks <paramref name="thread"/> waits for, taken as the locks referenced from its stack that another thread owns.

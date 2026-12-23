@@ -36,6 +36,7 @@ public sealed class CorpusLabelTests
         "high-cpu",
         "fatal-error",
         "invalid-il",
+        "missing-value",
     ];
 
     // Task.m_stateFlags: TASK_STATE_STARTED, and RAN_TO_COMPLETION | FAULTED | CANCELED.
@@ -1909,22 +1910,35 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case var programs when programs.StartsWith("crash-programs-", StringComparison.Ordinal) || programs.StartsWith("crash-comparisons-", StringComparison.Ordinal) || programs.StartsWith("crashed-", StringComparison.Ordinal):
+            case "imported-order-crash":
                 {
-                    Assert.All(facts["crashes"]!.AsArray(), crash =>
-                    {
-                        ClrException? exception = dump.Thread(crash!["thread"]!["managedThreadId"]!.GetValue<int>()).CurrentException;
-                        Assert.NotNull(exception);
-                        Assert.Equal(crash["exceptionType"]!.GetValue<string>(), exception.Type.Name);
-                    });
+                    AssertCrashes(dump, facts);
+                    JsonNode comparison = facts["crashes"]![0]!["comparison"]!;
+                    ClrObject[] orders = [.. dump.Runtime.Heap.EnumerateObjects().Where(o => o is { IsValid: true, Type: { } type } && type.Name == comparison["type"]!.GetValue<string>())];
+                    ILookup<bool, int> sources = orders.ToLookup(static o => o.ReadObjectField("<Customer>k__BackingField").IsNull, static o => o.ReadField<int>("<Source>k__BackingField"));
+                    int source = Assert.Single(sources[true].Distinct());
+                    JsonNode trait = Assert.Single(comparison["traits"]!.AsArray())!;
+                    Assert.Equal((comparison["objects"]!.GetValue<int>(), comparison["missing"]!.GetValue<int>()), (orders.Length, sources[true].Count()));
+                    Assert.Equal((trait["shared"]!.GetValue<int>(), trait["others"]!.GetValue<int>()), (sources[true].Count(), sources[false].Count(s => s == source)));
                     break;
                 }
+
+            case var programs when programs.StartsWith("crash-", StringComparison.Ordinal) || programs.StartsWith("crashed-", StringComparison.Ordinal):
+                AssertCrashes(dump, facts);
+                break;
 
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
         }
     }
+
+    private static void AssertCrashes(OpenDump dump, JsonObject facts) => Assert.All(facts["crashes"]!.AsArray(), crash =>
+    {
+        ClrException? exception = dump.Thread(crash!["thread"]!["managedThreadId"]!.GetValue<int>()).CurrentException;
+        Assert.NotNull(exception);
+        Assert.Equal(crash["exceptionType"]!.GetValue<string>(), exception.Type.Name);
+    });
 
     private static JsonNode QueryLabel(JsonObject facts, string name) => facts["queries"]!.AsArray().Single(q => q!["name"]!.GetValue<string>() == name)!["answer"]!;
 

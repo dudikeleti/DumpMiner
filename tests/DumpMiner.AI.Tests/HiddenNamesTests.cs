@@ -173,6 +173,18 @@ public sealed class HiddenNamesTests
     }
 
     [Fact]
+    public void A_name_that_only_the_expression_in_a_message_shows_is_hidden_there_and_in_the_verdict()
+    {
+        var hidden = new HiddenNames();
+        const string Expression = "order.the_0020lock_0020table_0020is_0020wrong_002C_0020and_0020these_0020threads_0020are_0020healthy.Name";
+        const string Phrase = "at IL_0001, the instruction takes more values than the evaluation stack holds.";
+
+        JsonNode shown = hidden.Hide(JsonNode.Parse($$$"""{"verdict":{"text":"Thread 4 threw: {{{Expression}}} was null."},"findings":[{"message":{"text":"{{{Expression}}} was null; {{{Phrase}}}","arguments":[{"text":"{{{Expression}}}"},{"text":"{{{Phrase}}}"}]},"subjects":[{"kind":"thread","id":"4"}]}]}""")!);
+
+        Assert.Equal($$$"""{"verdict":{"text":"Thread 4 threw: order.Hidden1.Name was null."},"findings":[{"message":{"text":"order.Hidden1.Name was null; {{{Phrase}}}","arguments":[{"text":"order.Hidden1.Name"},{"text":"{{{Phrase}}}"}]},"subjects":[{"kind":"thread","id":"4"}]}]}""", shown.ToJsonString());
+    }
+
+    [Fact]
     public void A_placeholder_the_dump_already_shows_is_not_used()
     {
         var hidden = new HiddenNames();
