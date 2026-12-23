@@ -1,0 +1,89 @@
+{
+  "schemaVersion": "1.2",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "type": "Shop.Order",
+  "derived": true,
+  "path": null,
+  "types": [
+    "Shop.OnlineOrder",
+    "Shop.Order"
+  ],
+  "similarTypes": null,
+  "page": {
+    "total": 4,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "fields": [
+    {
+      "name": "Status",
+      "kinds": [
+        "integer"
+      ],
+      "type": "Shop.OrderStatus",
+      "declaringType": "Shop.Order",
+      "nullable": false,
+      "members": [
+        "Draft",
+        "Paid"
+      ]
+    },
+    {
+      "name": "Total.Amount",
+      "kinds": [
+        "number"
+      ],
+      "type": "System.Decimal",
+      "declaringType": "Shop.Money",
+      "nullable": false,
+      "members": null
+    },
+    {
+      "name": "ExternalKey",
+      "kinds": [
+        "integer",
+        "text"
+      ],
+      "type": "System.Object",
+      "declaringType": "Shop.Order",
+      "nullable": true,
+      "members": null
+    }
+  ],
+  "computedValues": [
+    "size()",
+    "type()"
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_fields",
+      "arguments": {
+        "handle": "abcd-1",
+        "type": "Shop.Order",
+        "cursor": "c2",
+        "maxItems": 3
+      },
+      "reason": "More fields follow."
+    },
+    {
+      "tool": "query_heap",
+      "arguments": {
+        "handle": "abcd-1",
+        "type": "Shop.Order",
+        "derived": true,
+        "groupBy": [
+          "Status"
+        ]
+      },
+      "reason": "Count the objects by Status."
+    }
+  ]
+}

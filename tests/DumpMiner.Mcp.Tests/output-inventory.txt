@@ -159,6 +159,9 @@ CompletionPortView.maxFree               dump-name
 CompletionPortView.maxLimit              dump-name
 CompletionPortView.minLimit              dump-name
 CompletionPortView.total                 dump-name
+ComputedValueInfo.description            generated
+ComputedValueInfo.kind                   generated
+ComputedValueInfo.name                   generated
 CounterEvidence.exactTitle               generated-text
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
@@ -334,6 +337,16 @@ FaultRegister.value                      dump-name        # a general-purpose re
 FieldComparison.declaringType            dump-name
 FieldComparison.equal                    generated
 FieldComparison.name                     dump-name
+FieldListView.computedValues             generated
+FieldListView.derived                    generated
+FieldListView.handle                     generated
+FieldListView.path                       dump-name        # as the caller wrote it
+FieldListView.reasonCode                 generated
+FieldListView.schemaVersion              generated
+FieldListView.similarTypes               dump-name
+FieldListView.status                     generated
+FieldListView.type                       dump-name        # as the caller wrote it
+FieldListView.types                      dump-name
 FinalizableObject.address                dump-name
 FinalizableObject.finalizerSuppressed    generated
 FinalizableObject.generation             generated
@@ -442,6 +455,60 @@ HeapObject.generation                    generated
 HeapObject.live                          generated
 HeapObject.size                          dump-name
 HeapObject.type                          dump-name
+HeapQuery.descending                     generated
+HeapQuery.description                    generated        # as the ready-made query has it
+HeapQuery.groupBy                        dump-name        # as the caller wrote it
+HeapQuery.holders                        generated
+HeapQuery.minCount                       generated
+HeapQuery.name                           generated        # as the ready-made query has it
+HeapQuery.orderBy                        dump-name        # as the caller wrote it
+HeapQuery.show                           dump-name        # as the caller wrote it
+HeapQuery.sum                            dump-name        # as the caller wrote it
+HeapQueryCondition.field                 dump-name        # as the caller wrote it
+HeapQueryCondition.ignoreCase            generated
+HeapQueryCondition.op                    generated
+HeapQueryCondition.value                 dump-name        # as the caller wrote it
+HeapQueryGroup.example                   dump-name
+HeapQueryHolder.bytes                    generated
+HeapQueryHolder.count                    generated
+HeapQueryHolder.name                     dump-name
+HeapQueryHolder.root                     generated
+HeapQueryHolders.skip                    generated
+HeapQueryHolders.total                   generated
+HeapQueryHolders.truncated               generated
+HeapQueryObject.address                  dump-name
+HeapQueryObject.generation               generated
+HeapQueryObject.heldBy                   dump-name
+HeapQueryObject.live                     generated
+HeapQueryObject.size                     generated
+HeapQueryObject.type                     dump-name
+HeapQuerySource.derived                  generated
+HeapQuerySource.generation               generated
+HeapQuerySource.liveness                 generated
+HeapQuerySource.type                     dump-name        # as the caller wrote it
+HeapQueryTotal.bytes                     generated
+HeapQueryTotal.count                     generated
+HeapQueryTotal.summed                    generated
+HeapQueryType.bytes                      generated
+HeapQueryType.count                      generated
+HeapQueryType.name                       dump-name
+HeapQueryTypes.skip                      generated
+HeapQueryTypes.total                     generated
+HeapQueryTypes.truncated                 generated
+HeapQueryValue.kind                      generated
+HeapQueryValue.length                    generated
+HeapQueryValue.member                    dump-name
+HeapQueryValue.text                      dump-name        # a number, a date, a GUID or an address; the text of a string is withheld like dump-contents
+HeapQueryValue.type                      dump-name
+HeapQueryView.derivedNotExamined         generated
+HeapQueryView.distinct                   generated
+HeapQueryView.examined                   generated
+HeapQueryView.handle                     generated
+HeapQueryView.notRead                    generated
+HeapQueryView.reasonCode                 generated
+HeapQueryView.schemaVersion              generated
+HeapQueryView.similarTypes               dump-name
+HeapQueryView.status                     generated
 HeapSegment.address                      dump-name
 HeapSegment.allocated                    dump-name
 HeapSegment.allocatedBytes               dump-name
@@ -900,6 +967,24 @@ ProgramFileNotFound.otherBuildInFolder   generated
 ProgramFiles.folder                      path             # the folder the user gave; its name unless --include-paths
 ProgramFiles.modules                     generated
 ProgramFiles.readable                    generated
+QueryCatalog.schemaVersion               generated
+QueryField.declaringType                 dump-name
+QueryField.kinds                         generated
+QueryField.members                       dump-name
+QueryField.name                          dump-name
+QueryField.nullable                      generated
+QueryField.type                          dump-name
+QueryOperatorInfo.description            generated
+QueryOperatorInfo.kinds                  generated
+QueryOperatorInfo.operator               generated
+QueryParameter.default                   generated
+QueryParameter.description               generated
+QueryParameter.kind                      generated
+QueryParameter.maximum                   generated
+QueryParameter.minimum                   generated
+QueryParameter.name                      generated
+QueryParameter.required                  generated
+QueryParameter.targets                   generated
 QueuedWorkItemView.address               dump-name
 QueuedWorkItemView.delegate              dump-name
 QueuedWorkItemView.exitedOwner           dump-name
@@ -907,6 +992,8 @@ QueuedWorkItemView.kind                  generated
 QueuedWorkItemView.queue                 generated
 QueuedWorkItemView.queueIndex            dump-name
 QueuedWorkItemView.type                  dump-name
+ReadyQuery.description                   generated
+ReadyQuery.title                         generated
 ReadyToRunImage.compiler                 dump-name
 ReadyToRunImage.componentAssemblies      dump-name
 ReadyToRunImage.composite                generated

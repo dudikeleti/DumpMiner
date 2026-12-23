@@ -91,6 +91,51 @@ public sealed class McpCompatibilityTests
         };
     }
 
+    // The CLI's golden document has objects and groups, where a query gives one of them: this one gives objects, and compares no text, as that is withheld.
+    private static HeapQueryView HeapQuerySample(HeapQueryReport report, McpRedactor redactor)
+    {
+        HeapQueryResult result = report.Result!;
+        HeapQuery query = report.Query with
+        {
+            Name = null,
+            Description = null,
+            Where = [.. report.Query.Where!.Where(static c => c.Op != QueryOperator.StartsWith)],
+            GroupBy = null,
+            MinCount = null,
+            OrderBy = null,
+            Descending = null,
+            Show = ["Status", "Note", "ExternalKey", "Buyer", "Discount"],
+        };
+        HeapQueryObject[] objects = [.. result.Objects!.Items.Select(static o => o with { Values = [.. o.Values.Select(static v => v.Kind == QueryValueKind.Text ? v with { Text = null } : v)] })];
+        redactor.WithheldValues(objects.SelectMany(static o => o.Values));
+        return new HeapQueryView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Query = query,
+            Heap = report.Heap,
+            Examined = result.Examined,
+            DerivedNotExamined = result.DerivedNotExamined,
+            SimilarTypes = result.SimilarTypes,
+            NotRead = result.NotRead,
+            Matched = result.Matched,
+            Types = result.Types,
+            Distinct = null,
+            Page = new Page { Total = 42, Truncated = true, NextCursor = "c2" },
+            Objects = objects,
+            Groups = null,
+            Holders = result.Holders,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                Next("query_heap", "More objects follow.", ("type", "Shop.Order"), ("where", new JsonArray([.. query.Where!.Select(static c => (JsonNode)c.Write())])), ("cursor", "c2"), ("maxItems", 1)),
+                Next("get_object", "Show the first object on this page.", ("address", objects[0].Address)),
+            ],
+        };
+    }
+
     // The CLI's golden document of the same data, which the tool's result pages through.
     private static T CliGolden<T>(string name) =>
         (T)JsonSerializer.Deserialize(RepositoryFiles.ReadText($"{Golden}/{AnalysisReport.CurrentSchemaVersion}/{name}.json"), AnalysisJsonContext.Default.GetTypeInfo(typeof(T))!)!;
@@ -332,6 +377,30 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.StringListView),
+            "mcp-field-list" => Serialize(
+                new FieldListView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Type = CliGolden<FieldListReport>("field-list-report").Type,
+                    Derived = true,
+                    Path = null,
+                    Types = CliGolden<FieldListReport>("field-list-report").Types,
+                    SimilarTypes = null,
+                    Page = new Page { Total = 4, Truncated = true, NextCursor = "c2" },
+                    Fields = [.. CliGolden<FieldListReport>("field-list-report").Fields!.Take(3)],
+                    ComputedValues = CliGolden<FieldListReport>("field-list-report").ComputedValues,
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("list_fields", "More fields follow.", ("type", "Shop.Order"), ("cursor", "c2"), ("maxItems", 3)),
+                        Next("query_heap", "Count the objects by Status.", ("type", "Shop.Order"), ("derived", true), ("groupBy", new JsonArray("Status"))),
+                    ],
+                },
+                McpJsonContext.Default.FieldListView),
+            "mcp-heap-query" => Serialize(HeapQuerySample(CliGolden<HeapQueryReport>("heap-query-report"), redactor), McpJsonContext.Default.HeapQueryView),
             "mcp-sync-block-list" => Serialize(
                 new SyncBlockListView
                 {

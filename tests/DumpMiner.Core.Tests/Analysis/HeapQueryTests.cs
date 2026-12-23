@@ -149,6 +149,54 @@ public sealed class HeapQueryTests
     public void A_typed_text_that_is_no_condition_says_what_one_looks_like(string typed, string says) =>
         Assert.Contains(says, Assert.Throws<ArgumentException>(() => HeapQueryCondition.Read(typed)).Message, StringComparison.Ordinal);
 
+    [Theory]
+    [InlineData("Status = 5", "Status = 5")]
+    [InlineData("Status = \"5\"", "Status = \"5\"")]
+    [InlineData("Status ne Paid", "Status != \"Paid\"")]
+    [InlineData("count() ge 1e3", "count() >= 1e3")]
+    [InlineData("Discount eq null", "Discount = null")]
+    [InlineData("Gift != true", "Gift != true")]
+    [InlineData("Name contains 42", "Name contains \"42\"")]
+    [InlineData("Name starts-with \"van  der\\\" \\\\ \\u000a\"", "Name starts-with \"van  der\\\" \\\\ \\n\"")]
+    [InlineData("<Current>k__BackingField = \" < 3 \"", "<Current>k__BackingField = \" < 3 \"")]
+    [InlineData("Status same-as 0x7f3a2c020a18", "Status same-as \"0x7f3a2c020a18\"")]
+    public void A_condition_is_written_as_it_is_read(string typed, string written)
+    {
+        HeapQueryCondition condition = HeapQueryCondition.Read(typed);
+
+        Assert.Equal(written, condition.Write());
+        Assert.Equal(condition, HeapQueryCondition.Read(condition.Write()));
+    }
+
+    [Fact]
+    public void The_objects_of_a_group_match_what_the_query_asks_and_have_the_group_s_values()
+    {
+        HeapQuery query = new()
+        {
+            From = new HeapQuerySource { Type = "Shop.Order", Derived = true },
+            Where = [HeapQueryCondition.Read("Gift = true")],
+            GroupBy = ["Status", "Buyer"],
+            MinCount = 3,
+            Sum = "Units",
+            OrderBy = "bytes",
+        };
+
+        HeapQuery? objects = query.ObjectsOf(Group(Value(QueryValueKind.Integer), Value(QueryValueKind.Null)));
+
+        Assert.Equal(["Gift = true", "Status same-as \"0x10\"", "Buyer = null"], objects!.Where!.Select(static c => c.Write()));
+        Assert.Equal((query.From, "Units", null, null), (objects.From, objects.Sum, objects.OrderBy, objects.MinCount));
+        Assert.Equal(["Status", "Buyer"], objects.Show);
+        HeapQuery.Validate(objects);
+
+        // No condition finds the objects that have no such field, or whose value the dump lacks; nor does one more than a query takes.
+        Assert.Null(query.ObjectsOf(Group(Value(QueryValueKind.Integer), Value(QueryValueKind.Absent))));
+        Assert.Null(query.ObjectsOf(Group(Value(QueryValueKind.Unreadable), Value(QueryValueKind.Null))));
+        Assert.Null((query with { Where = [.. Enumerable.Repeat(HeapQueryCondition.Read("Gift = true"), 15)] }).ObjectsOf(Group(Value(QueryValueKind.Null), Value(QueryValueKind.Null))));
+
+        static HeapQueryGroup Group(params HeapQueryValue[] keys) => new(keys, new HeapQueryTotal(3, 72, null, null), "0x10");
+        static HeapQueryValue Value(QueryValueKind kind) => new() { Kind = kind };
+    }
+
     [Fact]
     public void Any_case_applies_only_to_text()
     {

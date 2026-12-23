@@ -26,6 +26,8 @@ namespace DumpMiner.Mcp;
 [JsonSerializable(typeof(TypeList))]
 [JsonSerializable(typeof(ObjectListView))]
 [JsonSerializable(typeof(StringListView))]
+[JsonSerializable(typeof(FieldListView))]
+[JsonSerializable(typeof(HeapQueryView))]
 [JsonSerializable(typeof(SyncBlockListView))]
 [JsonSerializable(typeof(HeapVerificationView))]
 [JsonSerializable(typeof(OutOfMemoryView))]
@@ -54,6 +56,7 @@ namespace DumpMiner.Mcp;
 [JsonSerializable(typeof(WhatIfView))]
 [JsonSerializable(typeof(DiffView))]
 [JsonSerializable(typeof(RuleCatalog))]
+[JsonSerializable(typeof(QueryCatalog))]
 [JsonSerializable(typeof(ErrorReport))]
 public sealed partial class McpJsonContext : JsonSerializerContext;
 
@@ -76,6 +79,8 @@ public sealed partial class McpJsonContext : JsonSerializerContext;
 [JsonSerializable(typeof(ListTypesArguments))]
 [JsonSerializable(typeof(ListObjectsArguments))]
 [JsonSerializable(typeof(ListStringsArguments))]
+[JsonSerializable(typeof(ListFieldsArguments))]
+[JsonSerializable(typeof(QueryHeapArguments))]
 [JsonSerializable(typeof(ListSyncBlocksArguments))]
 [JsonSerializable(typeof(VerifyHeapArguments))]
 [JsonSerializable(typeof(ListHandlesArguments))]

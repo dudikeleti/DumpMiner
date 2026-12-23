@@ -20,6 +20,11 @@ and this project adheres to
   `dumpminer fields` lists the fields that a query can use for a type. A query
   is a JSON file that can be saved, changed and kept with the code
   ([heap queries](docs/heap-queries.md)).
+- MCP tools for the same: `query_heap`, `list_fields` and `list_queries`. What is
+  in strings stays withheld, and a query that compares it is refused, unless the
+  server runs with `--include-object-contents`. A model that answers a question
+  about a dump (`dumpminer investigate --question`, Ask AI) can use `query_heap` and
+  `list_fields` too.
 - `--program <folder>` in every command that opens a dump, which only `reproduce`
   had: the folder with the program's files, such as its publish folder, for the
   code a dump leaves to them. A dump read on a computer that did not write it now

@@ -26,6 +26,8 @@ public sealed class ToolListTests
         ["list_types"] = McpSchemas.TypeList,
         ["list_objects"] = McpSchemas.ObjectListView,
         ["list_strings"] = McpSchemas.StringListView,
+        ["list_fields"] = McpSchemas.FieldListView,
+        ["query_heap"] = McpSchemas.HeapQueryView,
         ["list_sync_blocks"] = McpSchemas.SyncBlockListView,
         ["verify_heap"] = McpSchemas.HeapVerificationView,
         ["get_out_of_memory"] = McpSchemas.OutOfMemoryView,
@@ -52,6 +54,7 @@ public sealed class ToolListTests
         ["what_if"] = McpSchemas.WhatIfView,
         ["diff_dumps"] = McpSchemas.DiffView,
         ["list_rules"] = PublishedSchema.RuleCatalog,
+        ["list_queries"] = PublishedSchema.QueryCatalog,
         ["close_dump"] = McpSchemas.ClosedDump,
     };
 
@@ -79,7 +82,7 @@ public sealed class ToolListTests
 
             ListedSchemaAssert.Equivalent(Outputs[tool.Name], tool.ProtocolTool.OutputSchema!.Value);
             ToolAnnotations annotations = tool.ProtocolTool.Annotations!;
-            bool readsDump = tool.Name is not ("list_rules" or "close_dump");
+            bool readsDump = tool.Name is not ("list_rules" or "list_queries" or "close_dump");
             Assert.Equal(readsDump, annotations.OpenWorldHint);
             Assert.True(annotations.ReadOnlyHint, tool.Name);
             Assert.False(annotations.DestructiveHint, tool.Name);
@@ -105,12 +108,12 @@ public sealed class ToolListTests
 
         IList<McpClientTool> tools = await server.Client.ListToolsAsync(cancellationToken: TestContext.Current.CancellationToken);
 
-        // 468 KB with every field's description in the output schemas; a client reads it on every start.
+        // 468 KB with every field's description in the output schemas of 41 tools; a client reads it on every start.
         int size = JsonSerializer.SerializeToUtf8Bytes(tools.Select(t => t.ProtocolTool), McpJsonUtilities.DefaultOptions).Length;
         Dictionary<string, int> read = tools.ToDictionary(t => t.Name, t => ReadByModel(t.ProtocolTool));
-        Assert.Equal(41, tools.Count);
+        Assert.Equal(44, tools.Count);
         Assert.InRange(size, 1, 300_000);
-        Assert.InRange(read.Values.Sum(), 1, 70_000);
+        Assert.InRange(read.Values.Sum(), 1, tools.Count * 1_700);
         Assert.DoesNotContain(read, static tool => tool.Value > 3_000);
     }
 

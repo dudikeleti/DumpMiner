@@ -53,7 +53,7 @@ public sealed class OutputInventoryTests
     {
         var properties = new SortedSet<string>(StringComparer.Ordinal);
         var seen = new HashSet<Type>();
-        Type[] roots = [.. McpSchemas.All.Select(s => s.Root), typeof(RuleCatalog), typeof(ErrorReport)];
+        Type[] roots = [.. McpSchemas.All.Select(s => s.Root), typeof(RuleCatalog), typeof(QueryCatalog), typeof(ErrorReport)];
         foreach (Type root in roots)
         {
             Visit(root);
@@ -79,7 +79,8 @@ public sealed class OutputInventoryTests
                 return;
             }
 
-            foreach (JsonPropertyInfo property in info.Properties)
+            // A property that is never written has no getter here.
+            foreach (JsonPropertyInfo property in info.Properties.Where(static p => p.Get is not null))
             {
                 Type declaring = (property.AttributeProvider as MemberInfo)?.DeclaringType ?? type;
                 string name = $"{declaring.Name}.{property.Name}";

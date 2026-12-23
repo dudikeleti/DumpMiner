@@ -74,6 +74,12 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.StringListView"/>, the result of <c>list_strings</c>.</summary>
     public static PublishedSchema StringListView { get; } = new("mcp-string-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_strings result", typeof(StringListView));
 
+    /// <summary>The schema of <see cref="Mcp.FieldListView"/>, the result of <c>list_fields</c>.</summary>
+    public static PublishedSchema FieldListView { get; } = new("mcp-field-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_fields result", typeof(FieldListView));
+
+    /// <summary>The schema of <see cref="Mcp.HeapQueryView"/>, the result of <c>query_heap</c>.</summary>
+    public static PublishedSchema HeapQueryView { get; } = new("mcp-heap-query", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP query_heap result", typeof(HeapQueryView));
+
     /// <summary>The schema of <see cref="Mcp.SyncBlockListView"/>, the result of <c>list_sync_blocks</c>.</summary>
     public static PublishedSchema SyncBlockListView { get; } = new("mcp-sync-block-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_sync_blocks result", typeof(SyncBlockListView));
 
@@ -129,5 +135,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, StringListView, SyncBlockListView, HeapVerificationView, OutOfMemoryView, RuntimeView, WhatIsView, MemoryReadView, ExceptionListView, ThreadPoolView, TimerListView, AsyncListView, ObjectView, SavedObjectView, SavedMemoryView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, StringListView, FieldListView, HeapQueryView, SyncBlockListView, HeapVerificationView, OutOfMemoryView, RuntimeView, WhatIsView, MemoryReadView, ExceptionListView, ThreadPoolView, TimerListView, AsyncListView, ObjectView, SavedObjectView, SavedMemoryView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
 }
