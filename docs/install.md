@@ -454,6 +454,9 @@ not run; on any other system, installing it fails.
 dotnet tool install --global dumpminer
 ```
 
+To run it once without installing it, use `dnx`, which downloads the latest release
+and passes on what follows `--`: `dnx dumpminer --yes -- analyze app.dmp`.
+
 A prerelease, such as a release candidate, installs only when you ask for one:
 
 ```shell

@@ -476,10 +476,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Windows runners take about 9 minutes to build and generate the corpus and took up to 28 for the tests in one part,
-    # so Windows runs them in two: each part runs the tests of every dump on half of the dumps, and the first also runs
-    # the other tests. macOS runs them in one job: about 13 minutes to build and generate the corpus and 22 to 26 for the
-    # tests, which a slow runner took past 45 minutes in all.
+    # In one part, the tests took up to 28 minutes on Windows, after about 9 to build and generate the corpus, and up to
+    # 35 on macOS, after about 13, which a slow runner took past the limit. So both run them in two: each part runs the
+    # tests of every dump on half of the dumps, and the first also runs the other tests.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -491,6 +490,9 @@ jobs:
           - os: windows-latest
             part: 2/2
           - os: macos-latest
+            part: 1/2
+          - os: macos-latest
+            part: 2/2
 
     steps:
       - *checkout
@@ -506,7 +508,7 @@ jobs:
       - *allow-sandbox
 
       - name: Serve the corpus to an agent over MCP
-        run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release ${{ matrix.part == '2/2' && '--filter-class "*.CorpusToolTests" --filter-class "*.ExtractToolTests" --filter-class "*.SaveObjectToolTests" --filter-class "*.CompareObjectsToolTests"' || '' }}
+        run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release ${{ matrix.part == '2/2' && '--filter-class "*.CorpusToolTests" --filter-class "*.ExtractToolTests" --filter-class "*.SaveObjectToolTests" --filter-class "*.CompareObjectsToolTests" --filter-class "*.HeapQueryToolTests"' || '' }}
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
           DUMPMINER_CORPUS_PART: ${{ matrix.part }}
@@ -926,6 +928,7 @@ jobs:
               exit 1
             fi
           done
+          python3 .github/scripts/mcp_server_entry.py "$RUNNER_TEMP/packages/dumpminer.$version.nupkg" --version "$version"
           package="$RUNNER_TEMP/packages/dumpminer.linux-x64.$version.nupkg"
           # Self-contained, with the notices of what it ships, and within nuget.org's limit of 250 MB.
           for file in dumpminer libcoreclr.so System.Private.CoreLib.dll LICENSE.txt NOTICE.txt THIRD-PARTY-NOTICES.txt; do
@@ -969,6 +972,15 @@ jobs:
             exit 1
           fi
           python3 .github/scripts/mcp_handshake.py "$RUNNER_TEMP/tool/dumpminer"
+
+      # As a client starts the server from the MCP Registry or nuget.org's page: dnx downloads the package and runs it,
+      # without installing the tool. In the folder whose global.json chooses the .NET 10 SDK, and without checking the
+      # package's signature, as on macOS, where dnx says so on the output the server answers on unless it is quiet.
+      - name: Serve MCP with dnx
+        working-directory: ${{ runner.temp }}/sdk10
+        env:
+          DOTNET_NUGET_SIGNATURE_VERIFICATION: false
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/mcp_handshake.py" dnx --verbosity quiet "dumpminer@$VERSION" --yes --source "$RUNNER_TEMP/packages" --
 
   # One check that passes when every job the change needs passed and no other job ran. A job left out reports skipped,
   # and a matrix job left out reports under its unexpanded name, so branch protection should require this check.

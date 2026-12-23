@@ -89,6 +89,16 @@ which `gh attestation verify <file> --repo dudikeleti/DumpMiner` checks.
    run again from the Actions tab with the release's tag. nuget.org validates
    and indexes each package before `dotnet tool install` sees it, usually within
    minutes; the workflow waits for that.
+
+   For a final release, the workflow's second job then adds the version to the
+   [MCP Registry](https://registry.modelcontextprotocol.io) as
+   `io.github.dudikeleti/dumpminer`, from the entry in the package
+   ([`.mcp/server.json`](src/DumpMiner.Cli/.mcp/server.json) with the version
+   filled in). It needs no credentials: the registry accepts the workflow's OIDC
+   token for the repository's owner, and the `mcp-name` line in
+   [`PACKAGE.md`](src/DumpMiner.Cli/PACKAGE.md) as proof that the package belongs
+   to the entry. What the registry has of a version cannot be changed, only
+   hidden, and a job that failed can be run again on its own.
 8. **Update the package managers.** For a final release, the
    [Homebrew tap](https://github.com/dudikeleti/homebrew-tap) moves its cask to
    the new version by itself within three hours of publishing: its Update

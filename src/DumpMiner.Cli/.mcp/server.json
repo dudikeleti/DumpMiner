@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.dudikeleti/dumpminer",
+  "title": "DumpMiner",
+  "description": "Explains .NET crash, hang and memory dumps: a verdict with the evidence behind it",
+  "repository": {
+    "url": "https://github.com/dudikeleti/DumpMiner",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/dudikeleti/DumpMiner/blob/master/docs/mcp.md",
+  "version": "$version$",
+  "packages": [
+    {
+      "registryType": "nuget",
+      "registryBaseUrl": "https://api.nuget.org/v3/index.json",
+      "identifier": "dumpminer",
+      "version": "$version$",
+      "transport": { "type": "stdio" },
+      "runtimeHint": "dnx",
+      "runtimeArguments": [
+        { "type": "named", "name": "--verbosity", "value": "quiet" }
+      ],
+      "packageArguments": [
+        { "type": "positional", "value": "mcp" }
+      ]
+    }
+  ]
+}
