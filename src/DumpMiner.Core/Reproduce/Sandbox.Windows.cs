@@ -93,9 +93,12 @@ internal sealed partial class Sandbox
         switch (target)
         {
             case DirectoryInfo folder:
-                DirectorySecurity folderSecurity = folder.GetAccessControl();
-                folderSecurity.AddAccessRule(rule);
-                folder.SetAccessControl(folderSecurity);
+                ChangeAccess(() =>
+                {
+                    DirectorySecurity now = folder.GetAccessControl();
+                    now.AddAccessRule(rule);
+                    folder.SetAccessControl(now);
+                });
                 revoke.Add(() => Undo(() =>
                 {
                     DirectorySecurity now = folder.GetAccessControl();
@@ -104,9 +107,12 @@ internal sealed partial class Sandbox
                 }));
                 break;
             case FileInfo file:
-                FileSecurity fileSecurity = file.GetAccessControl();
-                fileSecurity.AddAccessRule(rule);
-                file.SetAccessControl(fileSecurity);
+                ChangeAccess(() =>
+                {
+                    FileSecurity now = file.GetAccessControl();
+                    now.AddAccessRule(rule);
+                    file.SetAccessControl(now);
+                });
                 revoke.Add(() => Undo(() =>
                 {
                     FileSecurity now = file.GetAccessControl();
@@ -121,11 +127,37 @@ internal sealed partial class Sandbox
         {
             try
             {
-                action();
+                ChangeAccess(action);
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
             }
+        }
+    }
+
+    // An access list is read, changed and written back whole, so two runs that share a folder, such as the program's or
+    // DumpMiner's own, could each write back a list without the other's entry. They take turns, in every process of the
+    // user.
+    [SupportedOSPlatform("windows")]
+    private static void ChangeAccess(Action change)
+    {
+        using var turn = new Mutex(initiallyOwned: false, "DumpMiner.Sandbox.Access", new NamedWaitHandleOptions { CurrentSessionOnly = false });
+        try
+        {
+            turn.WaitOne();
+        }
+        catch (AbandonedMutexException)
+        {
+            // A process ended in its turn, which passes the turn on.
+        }
+
+        try
+        {
+            change();
+        }
+        finally
+        {
+            turn.ReleaseMutex();
         }
     }
 
