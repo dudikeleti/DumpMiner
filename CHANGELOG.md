@@ -8,6 +8,44 @@ and this project adheres to
 
 ## [2.3.0] - Unreleased
 
+### Added
+
+- What was null at a crash. A `NullReferenceException` does not say which
+  reference was null, and a statement often has several. DM0001 and DM0002 now
+  name the expression, as in `order.Customer was null`, the statement that used
+  it, and where the null came from: the field, the element of an array or a
+  collection, the argument or the method that returned it, back through the
+  callers as far as the dump tells. The same goes for a zero that a
+  `DivideByZeroException` stands for, for the argument of an
+  `ArgumentNullException`, and for an empty `T?`. It is read from the values, the
+  IL and the machine code in the dump, so optimized code is read too. Where the
+  dump leaves more than one value possible, none is named
+  ([what was null or zero](docs/analysis-report.md#what-was-null-or-zero)).
+- `faultingValue` of an exception in the JSON reports and in MCP's results, with
+  what in the dump shows it. MCP withholds the text of a string in the expression,
+  such as a dictionary's key, without `--include-object-contents`. The desktop app
+  shows it with the finding and with the exception, and each object that held the
+  value opens from there.
+- `eval` measures this: against cases that label what was null or zero, it gives
+  the share of crashes where the right place was named, a wrong one, and where the
+  value was followed back to its origin
+  ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 51 programs and
+  190 more kinds of statement, each compiled in four ways.
+
+### Changed
+
+- The JSON documents are at `schemaVersion` 1.3, which only adds to 1.2; the
+  schemas of 1.2 stay as 2.2.0 released them, in `schemas/1.2/`. The documents of
+  `eval` are at 0.3.
+
+### Fixed
+
+- `stack`, `get_stack` and the desktop app showed neither arguments nor locals of
+  a frame with an `int`, a `bool` or another number among them, when the dump was a
+  heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of
+  these types. DumpMiner completes it from the types, which the dump does have, and
+  shows all of them. SOS stops at the first one.
+
 ## [2.2.0] - 2026-12-23
 
 DumpMiner 2.2 answers questions about the objects on the heap by the values of
