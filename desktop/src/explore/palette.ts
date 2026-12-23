@@ -12,6 +12,7 @@ import {
     memoryPlace,
     metadataPlace,
     objectPlace,
+    queryPlace,
     runtimeTypePlace,
     tabStart,
     threadPlace,
@@ -21,6 +22,7 @@ import {
     whatIfPlace,
     type Place,
 } from './places';
+import { needsNothing } from './query-settings';
 
 /** The explorer's views in the Ctrl K palette. */
 export function exploreItems(session: ExploreSession | null, go: (place: Place) => void): PaletteItem[] {
@@ -48,11 +50,12 @@ function heapListItems(go: (place: Place) => void): PaletteItem[] {
         { id: 'list-strings', label: 'Duplicate strings: text the heap holds more than once', group: 'Heap', run: () => go(heapListPlace('strings')) },
         { id: 'list-sync-blocks', label: 'The sync block table', group: 'Heap', run: () => go(heapListPlace('sync-blocks')) },
         { id: 'list-heap-check', label: 'Heap check: corruption of the heap', group: 'Heap', run: () => go(heapListPlace('heap-check')) },
+        { id: 'list-queries', label: 'Queries: find objects by what they hold, or count them by it', group: 'Heap', run: () => go(heapListPlace('queries')) },
         { id: 'list-out-of-memory', label: 'Out of memory: allocations that failed', group: 'Heap', run: () => go(heapListPlace('out-of-memory')) },
     ];
 }
 
-/** The threads, types and modules the views have read, so that a few letters of a name go there. */
+/** The queries, and the threads, types and modules the views have read, so that a few letters of a name go there. */
 function namedItems(session: ExploreSession, go: (place: Place) => void, names: Names): PaletteItem[] {
     const items: PaletteItem[] = [];
     const threads = session.answer(ask.threads());
@@ -82,6 +85,14 @@ function namedItems(session: ExploreSession, go: (place: Place) => void, names: 
         }
     }
 
+    const queries = session.answer(ask.queries());
+    if (queries?.status === 'done') {
+        for (const ready of queries.result.queries) {
+            const name = ready.query.name ?? '';
+            items.push({ id: `query-${name}`, label: ready.title, group: 'Query', run: () => go(queryPlace(name, [], needsNothing(ready))) });
+        }
+    }
+
     const types = session.answer(ask.types(100, ''));
     if (types?.status === 'done') {
         for (const item of types.result.types?.items ?? []) {
@@ -108,18 +119,18 @@ export function whatIsValue(query: string): string | null {
     return /^(?:[^\s!]+\.(?:dll|exe)!)?0x[0-9a-f]{4,16}$/i.test(text) ? text.replace(/0x[0-9a-f]+$/i, (hex) => hex.toLowerCase()) : null;
 }
 
-/** Looks up what the typed value is, once the user stops typing; the palette shows the answer when it comes. */
+/** Looks up what the typed value is, once the user stops typing, or which queries there are; the palette shows the answer when it comes. */
 export function lookUpQuery(session: ExploreSession | null, query: string): void {
     const value = whatIsValue(query);
-    if (session !== null && value !== null) {
-        session.ask(ask.whatis(value));
+    if (session !== null && query.trim() !== '') {
+        session.ask(value === null ? ask.queries() : ask.whatis(value));
     }
 }
 
 /**
  * Entries made from what the user typed: an address or a metadata token says what it is in the dump and goes there, two
- * addresses compare their objects, a number shows that thread, and any text looks among the heap's lists and the
- * threads, types and modules read so far. Those wait for a letter, so that the palette opens short.
+ * addresses compare their objects, a number shows that thread, and any text looks among the heap's lists, the
+ * queries, and the threads, types and modules read so far. Those wait for a letter, so that the palette opens short.
  */
 export function queryItems(session: ExploreSession | null, query: string, go: (place: Place) => void, names: Names = csharpNames): PaletteItem[] {
     const text = query.trim();

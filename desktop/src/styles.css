@@ -1678,16 +1678,23 @@ pre.stored-json {
 }
 
 .select-popover {
+    display: flex;
+    flex-direction: column;
     min-inline-size: var(--trigger-width);
     max-block-size: 18rem;
-    overflow: auto;
     background: var(--surface-overlay);
     border: 1px solid var(--rule);
     border-radius: 4px;
     box-shadow: var(--shadow-1);
 }
 
+/*
+ * The list scrolls, not the popover around it: to bring a choice into view, React Aria scrolls the list, and the page when
+ * that is not enough, and a page that scrolls closes the list.
+ */
 .select-popover .react-aria-ListBox {
+    min-block-size: 0;
+    overflow: auto;
     outline: none;
 }
 

@@ -34,6 +34,7 @@
       "parameters": [
         {
           "name": "type",
+          "title": "Type",
           "kind": "type",
           "targets": [
             "from.type"
@@ -46,6 +47,7 @@
         },
         {
           "name": "field",
+          "title": "Field",
           "kind": "field",
           "targets": [
             "where[0].field",
@@ -59,6 +61,7 @@
         },
         {
           "name": "op",
+          "title": "How to compare",
           "kind": "operator",
           "targets": [
             "where[0].op"
@@ -71,6 +74,7 @@
         },
         {
           "name": "value",
+          "title": "Value",
           "kind": "value",
           "targets": [
             "where[0].value"
@@ -83,6 +87,7 @@
         },
         {
           "name": "ignoreCase",
+          "title": "Ignore upper and lower case",
           "kind": "boolean",
           "targets": [
             "where[0].ignoreCase"
@@ -95,6 +100,7 @@
         },
         {
           "name": "derived",
+          "title": "Look at the types that derive from it too",
           "kind": "boolean",
           "targets": [
             "from.derived"
@@ -133,6 +139,7 @@
       "parameters": [
         {
           "name": "type",
+          "title": "Type",
           "kind": "type",
           "targets": [
             "from.type"
@@ -145,6 +152,7 @@
         },
         {
           "name": "field",
+          "title": "Field to group by",
           "kind": "field",
           "targets": [
             "groupBy[0]"
@@ -153,10 +161,11 @@
           "default": null,
           "minimum": null,
           "maximum": null,
-          "description": "The field to group by."
+          "description": "The field to group by: one with few different values, such as Status, says the most."
         },
         {
           "name": "minCount",
+          "title": "Fewest objects with the same value",
           "kind": "integer",
           "targets": [
             "minCount"
@@ -169,6 +178,7 @@
         },
         {
           "name": "derived",
+          "title": "Look at the types that derive from it too",
           "kind": "boolean",
           "targets": [
             "from.derived"
@@ -214,6 +224,7 @@
       "parameters": [
         {
           "name": "type",
+          "title": "Type",
           "kind": "type",
           "targets": [
             "from.type"
@@ -226,6 +237,7 @@
         },
         {
           "name": "key",
+          "title": "Key field",
           "kind": "field",
           "targets": [
             "where[0].field",
@@ -239,6 +251,7 @@
         },
         {
           "name": "copies",
+          "title": "Fewest objects with the same key",
           "kind": "integer",
           "targets": [
             "minCount"
@@ -251,6 +264,7 @@
         },
         {
           "name": "derived",
+          "title": "Look at the types that derive from it too",
           "kind": "boolean",
           "targets": [
             "from.derived"
@@ -291,6 +305,7 @@
       "parameters": [
         {
           "name": "items",
+          "title": "Fewest items",
           "kind": "integer",
           "targets": [
             "where[0].value"
@@ -339,6 +354,7 @@
       "parameters": [
         {
           "name": "capacity",
+          "title": "Room for at least this many items",
           "kind": "integer",
           "targets": [
             "where[0].value"
@@ -351,6 +367,7 @@
         },
         {
           "name": "fillPercent",
+          "title": "Most of the room in use, in percent",
           "kind": "integer",
           "targets": [
             "where[1].value"
@@ -391,6 +408,7 @@
       "parameters": [
         {
           "name": "flag",
+          "title": "Flag",
           "kind": "field",
           "targets": [
             "where[0].field",
@@ -438,6 +456,7 @@
       "parameters": [
         {
           "name": "text",
+          "title": "Text",
           "kind": "text",
           "targets": [
             "where[0].value"
@@ -450,6 +469,7 @@
         },
         {
           "name": "ignoreCase",
+          "title": "Ignore upper and lower case",
           "kind": "boolean",
           "targets": [
             "where[0].ignoreCase"
@@ -490,6 +510,7 @@
       "parameters": [
         {
           "name": "subscribers",
+          "title": "Fewest subscribers",
           "kind": "integer",
           "targets": [
             "where[0].value"
@@ -506,56 +527,67 @@
   "computedValues": [
     {
       "name": "value()",
+      "title": "The value itself",
       "kind": null,
       "description": "The object itself as a value: the text of a string, or the value in a box."
     },
     {
       "name": "size()",
+      "title": "Own size",
       "kind": "integer",
       "description": "The bytes the object takes by itself, with its header, not what it references."
     },
     {
       "name": "type()",
+      "title": "Type",
       "kind": "type",
       "description": "The full name of the object\u0027s type."
     },
     {
       "name": "length()",
+      "title": "Length",
       "kind": "integer",
       "description": "The characters of a string, or the elements of an array."
     },
     {
       "name": "count()",
+      "title": "Items",
       "kind": "integer",
       "description": "The items a collection holds, or the elements of an array of objects or structs that no collection uses inside. An array of numbers, characters or bytes has none."
     },
     {
       "name": "capacity()",
+      "title": "Room for items",
       "kind": "integer",
       "description": "The items a collection has room for without growing, or the length of an array that no collection uses inside."
     },
     {
       "name": "filled()",
+      "title": "Room in use",
       "kind": "integer",
       "description": "How many of the places that capacity() counts are in use: in an array, the elements other than null or zero."
     },
     {
       "name": "fillPercent()",
+      "title": "Percent in use",
       "kind": "number",
       "description": "filled() as a percentage of capacity()."
     },
     {
       "name": "unusedBytes()",
+      "title": "Unused bytes",
       "kind": "integer",
       "description": "The bytes of the places that are not in use."
     },
     {
       "name": "subscribers()",
+      "title": "Subscribers",
       "kind": "integer",
       "description": "The methods a delegate calls: the subscribers of the event that holds it."
     },
     {
       "name": "disposed()",
+      "title": "Disposed",
       "kind": "boolean",
       "description": "Whether a flag of the object says that it was disposed: a bool or int field named _disposed, disposed, _isDisposed, isDisposed, m_disposed, disposedValue, _disposedValue, IsDisposed or Disposed."
     }

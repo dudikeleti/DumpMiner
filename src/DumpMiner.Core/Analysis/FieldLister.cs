@@ -147,7 +147,7 @@ internal sealed class FieldLister(DumpSession session, HeapGraph graph, FieldLis
 
     private void AddComputed(ClrType type, List<ulong> objects)
     {
-        foreach ((string name, ComputedValue function, _, _) in ValuePath.Computed)
+        foreach ((string name, ComputedValue function, _, _, _) in ValuePath.Computed)
         {
             // What an object is as a value says nothing when it is only itself.
             var path = new ValueReader.CompiledPath(new ValuePath(string.Empty, function), null);

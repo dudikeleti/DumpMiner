@@ -26,6 +26,7 @@
   "parameters": [
     {
       "name": "capacity",
+      "title": "Room for at least this many items",
       "kind": "integer",
       "targets": [
         "where[0].value"
@@ -37,6 +38,7 @@
     },
     {
       "name": "fillPercent",
+      "title": "Most of the room in use, in percent",
       "kind": "integer",
       "targets": [
         "where[1].value"

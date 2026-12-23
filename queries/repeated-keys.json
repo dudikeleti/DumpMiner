@@ -22,6 +22,7 @@
   "parameters": [
     {
       "name": "type",
+      "title": "Type",
       "kind": "type",
       "targets": [
         "from.type"
@@ -31,6 +32,7 @@
     },
     {
       "name": "key",
+      "title": "Key field",
       "kind": "field",
       "targets": [
         "where[0].field",
@@ -41,6 +43,7 @@
     },
     {
       "name": "copies",
+      "title": "Fewest objects with the same key",
       "kind": "integer",
       "targets": [
         "minCount"
@@ -52,6 +55,7 @@
     },
     {
       "name": "derived",
+      "title": "Look at the types that derive from it too",
       "kind": "boolean",
       "targets": [
         "from.derived"
