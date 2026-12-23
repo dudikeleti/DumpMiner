@@ -14,6 +14,8 @@ public sealed partial class DumpSession
     private bool _descriptorRead;
     private RuntimeDataDescriptor? _descriptor;
     private string? _descriptorFailure;
+    private RuntimeAsyncMethods? _asyncMethods;
+    private bool _asyncMethodsRead;
 
     /// <summary>
     /// Reads the dumped process's memory as the runtime's data access library reads it: from the dump, and where the dump
@@ -70,6 +72,27 @@ public sealed partial class DumpSession
         lock (_metadataLock)
         {
             return Descriptor(out failure) is { } descriptor ? DynamicILTable.Read(descriptor, ReadWithImages, module.Address, out failure) : null;
+        }
+    }
+
+    /// <summary>
+    /// Which code each method descriptor runs where runtime async gave its method two; null for a runtime before .NET 11,
+    /// and when the dump lacks the runtime's description of its data structures.
+    /// </summary>
+    internal RuntimeAsyncMethods? AsyncMethods
+    {
+        get
+        {
+            lock (_metadataLock)
+            {
+                if (!_asyncMethodsRead)
+                {
+                    _asyncMethodsRead = true;
+                    _asyncMethods = Descriptor(out _) is { } descriptor ? RuntimeAsyncMethods.TryCreate(descriptor, ReadWithImages) : null;
+                }
+
+                return _asyncMethods;
+            }
         }
     }
 

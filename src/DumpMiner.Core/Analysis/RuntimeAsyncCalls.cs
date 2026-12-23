@@ -29,7 +29,7 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
     // Methods of one call: a damaged dump can make the list endless.
     private const int MaxSuspendedMethods = 4096;
 
-    private readonly Dictionary<ulong, (ClrMethod? Method, string Name, int? IlOffset)?> _awaits = [];
+    private readonly Dictionary<ulong, (ClrMethod? Method, string Name, int? IlOffset, bool IsAsync)?> _awaits = [];
     private readonly Dictionary<ulong, ModuleImage?> _images = [];
     private readonly Dictionary<ulong, string?> _names = [];
     private ModuleInfo[]? _modules;
@@ -80,13 +80,13 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
             return new SuspendedMethod(continuation, null, null, state, null);
         }
 
-        if (!_awaits.TryGetValue(resumeInfo, out (ClrMethod? Method, string Name, int? IlOffset)? at))
+        if (!_awaits.TryGetValue(resumeInfo, out (ClrMethod? Method, string Name, int? IlOffset, bool IsAsync)? at))
         {
             _awaits[resumeInfo] = at = AwaitAt(resumeInfo);
         }
 
-        return at is var (method, name, ilOffset)
-            ? new SuspendedMethod(continuation, method, name, state, ilOffset)
+        return at is var (method, name, ilOffset, isAsync)
+            ? new SuspendedMethod(continuation, method, name, state, ilOffset, isAsync)
             : new SuspendedMethod(continuation, null, null, state, null);
     }
 
@@ -166,15 +166,16 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
 
     private static ClrObject Next(ClrObject continuation) => continuation.TryReadObjectField("Next", out ClrObject next) ? next : default;
 
-    private (ClrMethod?, string, int?)? AwaitAt(ulong resumeInfo)
+    private (ClrMethod?, string, int?, bool)? AwaitAt(ulong resumeInfo)
     {
         if (DiagnosticIP(resumeInfo + (uint)runtime.DataTarget.DataReader.PointerSize) is not { } ip || ip == 0)
         {
             return null;
         }
 
-        return runtime.GetMethodByInstructionPointer(ip) is { } method ? (method, NameOf(method), StackReport.IlOffset(method, ip, session?.Dac).Offset)
-            : NameAt(ip) is { } name ? (null, name, null)
+        return runtime.GetMethodByInstructionPointer(ip) is { } method
+            ? (method, NameOf(method), StackReport.IlOffset(method, ip, session).Offset, session?.AsyncMethods?.IsFormOfOtherMethod(method.MethodDesc) != true)
+            : NameAt(ip) is { } name ? (null, name, null, true)
             : null;
     }
 
@@ -267,4 +268,9 @@ internal sealed record RuntimeAsyncCall(ClrObject Task, ClrObject? Leaf, ClrObje
 /// <param name="Name">Its name, as a method subject names it; null when neither the dump nor a file of the same build tells which it is.</param>
 /// <param name="State">The number the runtime gave the await; null when it cannot be read.</param>
 /// <param name="IlOffset">The await's offset in the method's IL; null when the runtime maps the await to none.</param>
-internal readonly record struct SuspendedMethod(ClrObject Continuation, ClrMethod? Method, string? Name, int? State, int? IlOffset);
+/// <param name="IsAsync">
+/// False for a method known not to be async, such as one that returns another call's <c>Task&lt;T&gt;</c> as a <c>Task</c>:
+/// the runtime runs its code in an async form too, and suspends it between the two calls. With state machines, such a
+/// method has returned, so what names a call that waits passes over it, for both forms of a program to read alike.
+/// </param>
+internal readonly record struct SuspendedMethod(ClrObject Continuation, ClrMethod? Method, string? Name, int? State, int? IlOffset, bool IsAsync = true);

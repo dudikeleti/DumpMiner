@@ -323,7 +323,9 @@ export function whereWords(frame: StackFrame, callee: StackFrame | null = null, 
                 ? 'In the epilog, after the method’s last IL instruction'
                 : frame.ilOffsetNote === 'no-map'
                   ? 'At code the runtime maps to no IL, such as a stub'
-                  : 'At an IL offset that is not known';
+                  : frame.ilOffsetNote === 'async-wrapper'
+                    ? 'In the wrapper the runtime writes around an async method, for callers that want its task; it runs none of the method’s IL'
+                    : 'At an IL offset that is not known';
     const call = callee === null ? '' : `, in its call to ${names.member(callee.name)}`;
     if (frame.source !== null) {
         return `${il}, line ${String(frame.source.line)} of ${frame.source.file}${call}.`;
@@ -352,7 +354,9 @@ function plainWhereWords(frame: StackFrame, callee: string | null): string {
                 ? 'At the method’s end, as it returns'
                 : frame.ilOffsetNote === 'no-map'
                   ? 'In code the runtime made for the method, such as a stub'
-                  : null;
+                  : frame.ilOffsetNote === 'async-wrapper'
+                    ? 'In code the runtime made to start the async method'
+                    : null;
     const at = part === null ? call : call === null ? part : `${part}, ${call}`;
     const where = at === null ? null : `${at.charAt(0).toUpperCase()}${at.slice(1)}`;
     if (frame.sourceNote === 'no-sequence-point') {

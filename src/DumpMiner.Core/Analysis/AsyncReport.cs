@@ -74,8 +74,9 @@ public sealed record AsyncReport
 public sealed record AsyncCounts(int Tasks, int StateMachines, int Live, int Chains, int TaskOnlyChains, int RuntimeAsyncTasks, int RuntimeAsyncContinuations)
 {
     /// <summary>
-    /// The methods that runtime async suspended in calls that have not completed, which the chains list; null in a report
-    /// of an earlier version, whose chains do not list them.
+    /// The async methods that runtime async suspended in calls that have not completed, which the chains list; null in a
+    /// report of an earlier version, whose chains do not list them. A method that is not async, which a chain can list
+    /// between two that are, is not counted (<see cref="AsyncFrameKind.RuntimeAsyncMethod"/>).
     /// </summary>
     public int? RuntimeAsyncMethods { get; init; }
 }
@@ -309,7 +310,9 @@ public enum AsyncFrameKind
     /// <summary>
     /// Not a task: one call of an async method that .NET 11's runtime async runs, suspended at an await: the object that
     /// keeps its locals until it resumes. The first of a call's methods waits for what the call awaits, and each other for
-    /// the one before it to return.
+    /// the one before it to return. The runtime also suspends a method that is not async where one that is awaits it, such
+    /// as a method that returns another call's <c>Task&lt;T&gt;</c> as a <c>Task</c>: the chain lists it, and
+    /// <see cref="AsyncReport.Methods"/>, which lists async methods, does not.
     /// </summary>
     RuntimeAsyncMethod,
 
@@ -817,7 +820,7 @@ public sealed class AsyncSnapshot
         }
 
         AsyncFrame[] machines = [.. pending.Values.Where(static t => t.Type?.DisplayName is { } name && ClrTasks.AsyncMethod(name) is not null).Select(t => FrameOf(t.Address, 0))];
-        AsyncFrame[] runtimeMethods = [.. suspended.Values.Where(static m => m.Name is not null).Select(m => FrameOf(m.Continuation.Address, 0))];
+        AsyncFrame[] runtimeMethods = [.. suspended.Values.Where(static m => m is { Name: not null, IsAsync: true }).Select(m => FrameOf(m.Continuation.Address, 0))];
         AsyncMethodGroup[] methods =
         [
             .. machines.Concat(runtimeMethods).GroupBy(static f => (f.Method!, f.StateMachineType ?? string.Empty))
@@ -831,7 +834,7 @@ public sealed class AsyncSnapshot
             pending.Count, machines.Length, pending.Keys.Count(graph.IsLive), chains.Count(static c => c.Item2), chains.Count(static c => !c.Item2),
             runtimeAsyncTasks, instances.Of(InstanceKind.AsyncContinuation).Count)
         {
-            RuntimeAsyncMethods = suspended.Count,
+            RuntimeAsyncMethods = suspended.Values.Count(static m => m.IsAsync),
         };
         return new AsyncSnapshot(dump, null, counts, methods, chains, notes);
     }

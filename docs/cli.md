@@ -387,6 +387,13 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
   older than .NET 5, .NET Framework among them, only have that map read: their
   library can answer with the statement before the instruction, and SOS reads
   their map too.
+- An async method that .NET 11 runs without a state machine (runtime async) can
+  stand in two frames in a row. The inner one runs the method's own code. The
+  outer one is a wrapper the runtime writes around the method, for a caller that
+  wants its task: it has the method's name and a method descriptor of its own,
+  and runs IL that is not the method's. Its `ilOffsetNote` is `async-wrapper`, it
+  has no source line, and `variablesNote`, `async-wrapper` too, says why its
+  locals are not listed.
 - The source line comes from the module's portable PDB, the last line that starts
   at or before the IL offset, as SOS and debuggers choose it. The PDB is looked
   for where the module's debug directory says it was written, next to the module,
@@ -1284,10 +1291,13 @@ the await as `state`), then its task (`runtime-async`, with the name of the
 outermost method), and on to what awaits that task. So one chain runs from a
 socket through `HttpClient` and the program's methods to the server's connection.
 SOS ends its chain at the first of these and starts another at the call's task,
-so in such a dump its numbers differ. A method's name comes from the address of
-its await, which for precompiled code is in the module's file: when neither the
-dump nor this machine has the file, the method has no name, and a note says how
-many. A call that was running, not waiting, has its methods on a thread's stack
+so in such a dump its numbers differ. The runtime also suspends a method that is
+not async when an async one awaits it, such as one that returns another call's
+`Task<T>` as a `Task`: the chain lists it in its place, but `methods` counts async
+methods only, as it does with state machines. A method's name comes from the
+address of its await, which for precompiled code is in the module's file: when
+neither the dump nor this machine has the file, the method has no name, and a note
+says how many. A call that was running, not waiting, has its methods on a thread's stack
 only. A call that awaits a `ValueTask` with no task behind it, such as a read of a
 socket or a channel, starts its own chain, in either form.
 

@@ -27,6 +27,8 @@ internal sealed class HttpClientScenario : Scenario
     private const int QuoteRoutes = 3;
     private const int AnsweredLevels = 25;
     private const int HeldLevels = 5;
+    private const int AnsweredSales = 25;
+    private const int HeldSales = 5;
     private const string ProxyUser = "svc-proxy";
     private const int SharedAnswered = 40;
     private const int SharedHeld = 30;
@@ -98,9 +100,11 @@ internal sealed class HttpClientScenario : Scenario
         "StockClient.GetLevelAsync, on a new StockClient for each request, with an HttpClient of its own that is " +
         "never disposed, reads the warehouse's stock levels over plain HTTP with GetFromJsonAsync: 25 requests " +
         "completed, so their 25 handlers were dropped, and 5 more wait, each in an async method of .NET's that holds " +
-        "the client too. The process never uses a certificate, so the runtime never loaded the type of a handler's " +
+        "the client too. SalesClient.SellAsync makes a new SalesClient for each sale, never disposed either, and awaits its " +
+        "RecordAsync, which is not async: it returns the task of HttpClient.GetStringAsync. 25 sales were recorded and 5 " +
+        "wait for the service. The process never uses a certificate, so the runtime never loaded the type of a handler's " +
         "client certificates, and the dump cannot type that field. No garbage collection ran, so the dropped handlers " +
-        "wait for one: the service should have one handler, shared.",
+        "wait for one: each service should have one handler, shared.",
         Mode.PlainHttp);
 
     public static HttpClientScenario Shared { get; } = new(
@@ -268,7 +272,10 @@ internal sealed class HttpClientScenario : Scenario
         var stock = LoopbackHttpServer.Start();
         Task.WaitAll([.. Enumerable.Range(0, AnsweredLevels).Select(i => new StockClient(stock.Address).GetLevelAsync(Sku(i)))]);
         InFlight.AddRange(Enumerable.Range(0, HeldLevels).Select(i => new StockClient(stock.HeldAddress).GetLevelAsync(Sku(i))));
-        ScenarioContext.WaitUntil(() => stock.Held == HeldLevels, "every held request reached its server");
+        var sales = LoopbackHttpServer.Start();
+        Task.WaitAll([.. Enumerable.Range(0, AnsweredSales).Select(i => SalesClient.SellAsync(sales.Address, Sku(i)))]);
+        InFlight.AddRange(Enumerable.Range(0, HeldSales).Select(i => SalesClient.SellAsync(sales.HeldAddress, Sku(i))));
+        ScenarioContext.WaitUntil(() => stock.Held == HeldLevels && sales.Held == HeldSales, "every held request reached its server");
         ExpectCollections(collections, 0);
         return new JsonObject
         {
@@ -277,6 +284,11 @@ internal sealed class HttpClientScenario : Scenario
             ["stockDropped"] = AnsweredLevels,
             ["stockInUse"] = HeldLevels,
             ["stockHeld"] = HeldLevels,
+            ["salesOrigin"] = sales.Origin,
+            ["salesMethod"] = $"{typeof(SalesClient).FullName}.{nameof(SalesClient.SellAsync)}",
+            ["salesDropped"] = AnsweredSales,
+            ["salesInUse"] = HeldSales,
+            ["salesHeld"] = HeldSales,
         };
     }
 

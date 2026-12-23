@@ -672,6 +672,10 @@
                     "description": "The frame runs a version of the method's native code other than its current one, such as tier-0 code or code compiled to replace a long-running loop on the stack, and the runtime's map of that version could not be read."
                   },
                   {
+                    "const": "async-wrapper",
+                    "description": "The frame runs none of the method's IL: it is the wrapper that .NET 11's runtime writes around an async method, for callers that want its task. The method's own code runs in the frame it called, or ran before."
+                  },
+                  {
                     "type": "null"
                   }
                 ],
@@ -1097,6 +1101,10 @@
                   {
                     "const": "variables-not-read",
                     "description": "The runtime's data access library failed to read a variable of the frame from the dump, so neither was read."
+                  },
+                  {
+                    "const": "async-wrapper",
+                    "description": "The arguments were read, the locals not: the frame is the wrapper that .NET 11's runtime writes around an async method, and what it keeps are locals of its own, not those the method declares."
                   },
                   {
                     "type": "null"

@@ -238,9 +238,9 @@ public static class MarkdownStackWriter
                 writer.WriteLine($"  - Local {VariableText(local)}");
             }
 
-            if (frame.VariablesNote is FrameVariablesNote.LocalsNotRead)
+            if (frame.VariablesNote is FrameVariablesNote.LocalsNotRead or FrameVariablesNote.AsyncWrapper)
             {
-                writer.WriteLine($"  - Locals not read: {NoteText(FrameVariablesNote.LocalsNotRead)}");
+                writer.WriteLine($"  - Locals not read: {NoteText(frame.VariablesNote.Value)}");
             }
             else if (frame is { Arguments.Count: 0, Locals: [] or null })
             {
@@ -289,6 +289,7 @@ public static class MarkdownStackWriter
         FrameVariablesNote.SignatureNotRead => "the runtime's data access library could not read the method's signature from its module's metadata.",
         FrameVariablesNote.LocalsNotRead => "the dump lacks the method's IL header, which lists them.",
         FrameVariablesNote.VariablesNotRead => "the runtime's data access library failed to read them from the dump.",
+        FrameVariablesNote.AsyncWrapper => "this frame is the wrapper that the runtime writes around an async method, and its locals are its own.",
         _ => $"{Words(note)}.",
     };
 
@@ -334,13 +335,14 @@ public static class MarkdownStackWriter
         writer.WriteLine($"{report.Tool.Name} {report.Tool.Version}, report format {report.SchemaVersion}.");
     }
 
-    // "IL_002a", "prolog", "no IL map", "IL map not read", "other code version".
+    // "IL_002a", "prolog", "no IL map", "IL map not read", "other code version", "runtime's async wrapper".
     private static string IlText(ThreadFrame frame) => frame switch
     {
         { IlOffset: { } offset } => string.Create(Invariant, $"IL_{offset:x4}"),
         { IlOffsetNote: IlOffsetNote.NoMap } => "no IL map",
         { IlOffsetNote: IlOffsetNote.MapNotRead } => "IL map not read",
         { IlOffsetNote: IlOffsetNote.OtherCode } => "other code version",
+        { IlOffsetNote: IlOffsetNote.AsyncWrapper } => "runtime's async wrapper",
         { IlOffsetNote: { } note } => Words(note),
         _ => string.Empty,
     };

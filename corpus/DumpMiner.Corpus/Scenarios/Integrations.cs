@@ -235,6 +235,19 @@ internal sealed class StockClient(Uri service)
 
 internal sealed record StockLevel(string Path, decimal Value);
 
+/// <summary>
+/// Reports sales to a service over plain HTTP. RecordAsync is not async: it returns the task of its HttpClient's request,
+/// whose own async methods hold the client. The defect: a new SalesClient, with an HttpClient of its own, for each sale.
+/// </summary>
+internal sealed class SalesClient(Uri service)
+{
+    private readonly HttpClient _client = new() { Timeout = Timeout.InfiniteTimeSpan };
+
+    public Task RecordAsync(string sku) => _client.GetStringAsync(new Uri(service, $"sold/{sku}"));
+
+    public static async Task SellAsync(Uri service, string sku) => await new SalesClient(service).RecordAsync(sku).ConfigureAwait(false);
+}
+
 /// <summary>Quotes from a market-data service. The defect: a new HttpClient, so a new handler, for each request.</summary>
 internal static class MarketDataClient
 {

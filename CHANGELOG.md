@@ -76,6 +76,12 @@ and this project adheres to
   and `DateTime.UtcNow` do, ended at its first frame, with no module or function.
   That code is in a shared object the kernel maps into every process and no list
   of files names (`linux-vdso.so.1`); DumpMiner now reads it from the dump.
+- An async method that .NET 11 runs without a state machine can stand in two
+  frames of a stack in a row: its own code, and a wrapper the runtime writes
+  around it. `stack` gave the wrapper an IL offset that is not the method's, and
+  so could show a wrong source line, and listed the wrapper's own locals under the
+  method's names and types. It now says that the frame is the wrapper, and
+  `method` no longer maps the wrapper's machine code to the method's IL.
 
 ## [2.1.0] - 2026-12-19
 
