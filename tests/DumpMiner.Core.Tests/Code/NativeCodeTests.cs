@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Analysis;
 using DumpMiner.Code;
 using DumpMiner.Tests.TestSupport;
 using Iced.Intel;
@@ -14,6 +15,8 @@ public sealed class NativeCodeTests
 
     // What a heap dump that Windows wrote can hold of a frame's code, to each side of where it stopped.
     private const int Held = 15;
+
+    private static readonly CallTarget s_target = new() { Address = null, Cell = null, Method = new MethodRef { Name = "Shop.Order.Find" }, Helper = null, ThroughStub = false };
 
     [Fact]
     public void Of_part_of_the_code_no_instruction_starts_where_the_code_has_none()
@@ -93,15 +96,34 @@ public sealed class NativeCodeTests
     {
         (byte[] code, List<ulong> starts) = Assembled();
 
-        Assert.Empty(NativeCode.Part(new RangeMemory([]), Start, Start + (ulong)code.Length, starts[4], returns: false, starts: []));
+        Assert.Empty(NativeCode.Part(new RangeMemory([]), Start, Start + (ulong)code.Length, starts[4], returns: false, starts: [], static _ => null));
     }
 
-    private static IReadOnlyList<Instruction> Part(byte[] code, ulong stop, bool returns = false, ulong[]? starts = null)
+    [Fact]
+    public void A_call_that_reaches_a_method_is_a_certain_start()
+    {
+        // The end of the address that the instruction before the call loads also starts a comparison, which hides the call.
+        const int Distance = 0x0089_4810;
+        (byte[] code, List<ulong> starts) = Assembled(static a =>
+        {
+            a.push(rbx);
+            a.mov(rsi, 0x0000_7f81_ba29_2bc7UL);
+            a.db([0xff, 0x15, .. BitConverter.GetBytes(Distance)]);
+            a.mov(rsi, __[rax + 8]);
+            a.ret();
+        });
+        ulong stop = starts[3];
+
+        Assert.Equal(stop, Part(code, stop)[0].IP);
+        Assert.Equal(starts[2], Part(code, stop, targets: i => i.IPRelativeMemoryAddress == stop + Distance ? s_target : null)[0].IP);
+    }
+
+    private static IReadOnlyList<Instruction> Part(byte[] code, ulong stop, bool returns = false, ulong[]? starts = null, Func<Instruction, CallTarget?>? targets = null)
     {
         int first = Math.Max((int)(stop - Start) - Held, 0);
         int last = Math.Min((int)(stop - Start) + Held, code.Length);
         var memory = new RangeMemory(new() { [Start + (ulong)first] = code[first..last] });
-        return [.. NativeCode.Part(memory, Start, Start + (ulong)code.Length, stop, returns, starts ?? []).Where(i => i.NextIP <= Start + (ulong)last)];
+        return [.. NativeCode.Part(memory, Start, Start + (ulong)code.Length, stop, returns, starts ?? [], targets ?? (static _ => null)).Where(i => i.NextIP <= Start + (ulong)last)];
     }
 
     private static (byte[] Code, List<ulong> Starts) Assembled(Action<Assembler>? write = null)
