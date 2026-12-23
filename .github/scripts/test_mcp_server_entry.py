@@ -10,7 +10,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from mcp_server_entry import ENTRY, check, main
+from mcp_server_entry import ENTRY, QUIET, check, main
 
 ROOT = Path(__file__).resolve().parents[2]
 CLI = ROOT / "src" / "DumpMiner.Cli"
@@ -30,8 +30,8 @@ NUSPEC = """<?xml version="1.0" encoding="utf-8"?>
 </package>"""
 
 
-def entry(version: str = "2.2.0", **changes) -> dict:
-    package = {"registryType": "nuget", "identifier": "dumpminer", "version": version}
+def entry(version: str = "2.2.0", runtime: list[dict] = [QUIET], **changes) -> dict:
+    package = {"registryType": "nuget", "identifier": "dumpminer", "version": version, "runtimeHint": "dnx", "runtimeArguments": runtime}
     return {"name": NAME, "title": "DumpMiner", "description": "Explains dumps", "version": version, "packages": [package], **changes}
 
 
@@ -56,6 +56,9 @@ class CheckTests(unittest.TestCase):
     def test_a_readme_without_the_name_on_a_line_of_its_own_fails(self):
         for readme in ("# dumpminer\n", README.replace("dumpminer -->", "DumpMiner -->"), README.replace("dumpminer -->", "dumpminer-->")):
             self.assertRegex(problems(entry(), readme=readme)[0], "README has no line")
+
+    def test_an_entry_that_lets_dnx_write_to_the_servers_output_fails(self):
+        self.assertEqual(problems(entry(runtime=[])), ["the entry does not start the package with dnx --verbosity quiet"])
 
     def test_a_long_description_fails(self):
         self.assertEqual(problems(entry(description="x" * 100)), [])

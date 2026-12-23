@@ -974,10 +974,13 @@ jobs:
           python3 .github/scripts/mcp_handshake.py "$RUNNER_TEMP/tool/dumpminer"
 
       # As a client starts the server from the MCP Registry or nuget.org's page: dnx downloads the package and runs it,
-      # without installing the tool. In the folder whose global.json chooses the .NET 10 SDK.
+      # without installing the tool. In the folder whose global.json chooses the .NET 10 SDK, and without checking the
+      # package's signature, as on macOS, where dnx says so on the output the server answers on unless it is quiet.
       - name: Serve MCP with dnx
         working-directory: ${{ runner.temp }}/sdk10
-        run: python3 "$GITHUB_WORKSPACE/.github/scripts/mcp_handshake.py" dnx "dumpminer@$VERSION" --yes --source "$RUNNER_TEMP/packages" --
+        env:
+          DOTNET_NUGET_SIGNATURE_VERIFICATION: false
+        run: python3 "$GITHUB_WORKSPACE/.github/scripts/mcp_handshake.py" dnx --verbosity quiet "dumpminer@$VERSION" --yes --source "$RUNNER_TEMP/packages" --
 
   # One check that passes when every job the change needs passed and no other job ran. A job left out reports skipped,
   # and a matrix job left out reports under its unexpanded name, so branch protection should require this check.
