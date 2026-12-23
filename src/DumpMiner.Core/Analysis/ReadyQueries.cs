@@ -33,16 +33,17 @@ public sealed record QueryCatalog
     {
         SchemaVersion = AnalysisReport.CurrentSchemaVersion,
         Queries = ReadyQueries.All,
-        ComputedValues = [.. ValuePath.Computed.Select(static c => new ComputedValueInfo(c.Name, c.Kind, c.Description))],
+        ComputedValues = [.. ValuePath.Computed.Select(static c => new ComputedValueInfo(c.Name, c.Title, c.Kind, c.Description))],
         Operators = QueryOperatorInfo.All,
     };
 }
 
 /// <summary>A value a query computes from an object.</summary>
 /// <param name="Name">The name queries use, such as <c>count()</c>. After a field and a dot it is of the object the field references.</param>
+/// <param name="Title">A few words for it, as a table's column is headed.</param>
 /// <param name="Kind">What the value is; null for one that depends on the object.</param>
 /// <param name="Description">What it says.</param>
-public sealed record ComputedValueInfo(string Name, QueryValueKind? Kind, string Description);
+public sealed record ComputedValueInfo(string Name, string Title, QueryValueKind? Kind, string Description);
 
 /// <summary>An operator of a condition.</summary>
 /// <param name="Operator">The operator.</param>
@@ -104,6 +105,9 @@ public sealed record QueryParameter
 {
     /// <summary>The name to give it by.</summary>
     public required string Name { get; init; }
+
+    /// <summary>A few words for it, as a form labels it.</summary>
+    public required string Title { get; init; }
 
     /// <summary>What it takes.</summary>
     public required QueryParameterKind Kind { get; init; }

@@ -15,6 +15,7 @@
   "parameters": [
     {
       "name": "type",
+      "title": "Type",
       "kind": "type",
       "targets": [
         "from.type"
@@ -24,15 +25,17 @@
     },
     {
       "name": "field",
+      "title": "Field to group by",
       "kind": "field",
       "targets": [
         "groupBy[0]"
       ],
       "required": true,
-      "description": "The field to group by."
+      "description": "The field to group by: one with few different values, such as Status, says the most."
     },
     {
       "name": "minCount",
+      "title": "Fewest objects with the same value",
       "kind": "integer",
       "targets": [
         "minCount"
@@ -44,6 +47,7 @@
     },
     {
       "name": "derived",
+      "title": "Look at the types that derive from it too",
       "kind": "boolean",
       "targets": [
         "from.derived"

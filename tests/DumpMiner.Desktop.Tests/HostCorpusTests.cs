@@ -136,6 +136,66 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     }
 
     [Fact]
+    public async Task A_ready_made_query_answers_as_the_command_line_tools_and_a_group_leads_to_its_objects()
+    {
+        string dump = Dump("stored-orders.net11.0");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+        using JsonDocument labels = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(Path.GetDirectoryName(dump)!, "labels.json"), TestContext.Current.CancellationToken));
+        JsonElement[] asked = [.. labels.RootElement.GetProperty("facts").GetProperty("queries").EnumerateArray().Select(q => q.GetProperty("query")).Where(q => q.TryGetProperty("ready", out _))];
+        Assert.NotEmpty(asked);
+
+        int groups = 0;
+        foreach (JsonElement question in asked)
+        {
+            string ready = question.GetProperty("ready").GetString()!;
+            string[] set = [.. question.GetProperty("set").EnumerateObject().Select(p => $"{p.Name}={(p.Value.ValueKind == JsonValueKind.String ? p.Value.GetString() : p.Value.GetRawText())}")];
+            JsonElement result = (await host.ResultAsync("readyQuery", new { handle, ready, set, top = 20 })).GetProperty("result");
+            JsonElement cli = (await RunCliAsync(["query", dump, "--ready", ready, .. set.SelectMany(s => new[] { "--set", s }), "--top", "20", "--json", "--offline"])).GetProperty("result");
+            Assert.True(JsonElement.DeepEquals(cli, result), $"{ready} {string.Join(' ', set)}");
+
+            JsonElement[] listed = result.GetProperty("groups") is { ValueKind: JsonValueKind.Object } answer ? [.. answer.GetProperty("items").EnumerateArray()] : [];
+            foreach (JsonElement group in listed)
+            {
+                JsonElement members = (await host.ResultAsync("readyQuery", new { handle, ready, set, group, top = 1 })).GetProperty("result");
+                Assert.True(JsonElement.DeepEquals(group.GetProperty("objects").GetProperty("count"), members.GetProperty("matched").GetProperty("count")), $"{ready}: {group}");
+                groups++;
+            }
+        }
+
+        Assert.True(groups > 10, $"Only {groups} groups were followed.");
+    }
+
+    [Fact]
+    public async Task What_a_ready_made_query_cannot_be_asked_is_refused_with_the_choices()
+    {
+        string dump = Dump("stored-orders.net11.0");
+        HostProcess host = fixture.Host;
+        string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
+        string[] byStatus = ["type=DumpMiner.Corpus.Scenarios.Marketplace.Order", "field=Status"];
+        string[] byState = [byStatus[0], "field=State"];
+        string[] none = ["items=0"];
+        JsonElement answer = await host.ResultAsync("readyQuery", new { handle, ready = "group-by-field", set = byStatus, top = 1 });
+        JsonElement group = answer.GetProperty("result").GetProperty("groups").GetProperty("items")[0];
+        var keyless = new { keys = Array.Empty<object>(), objects = group.GetProperty("objects"), example = group.GetProperty("example") };
+
+        Assert.Contains("There are objects-by-field, group-by-field", await RefusedAsync(new { handle, ready = "all-objects" }), StringComparison.Ordinal);
+        Assert.Contains("needs type, field", await RefusedAsync(new { handle, ready = "group-by-field" }), StringComparison.Ordinal);
+        Assert.Contains("must be a whole number of 1 or more", await RefusedAsync(new { handle, ready = "biggest-collections", set = none }), StringComparison.Ordinal);
+        Assert.Contains("Status", await RefusedAsync(new { handle, ready = "group-by-field", set = byState }), StringComparison.Ordinal);
+        Assert.Contains("is no group", await RefusedAsync(new { handle, ready = "group-by-field", set = byStatus, group = keyless }), StringComparison.Ordinal);
+        Assert.Contains("is no group", await RefusedAsync(new { handle, ready = "biggest-collections", group }), StringComparison.Ordinal);
+
+        async Task<string> RefusedAsync(object parameters)
+        {
+            JsonElement error = await host.ErrorAsync("readyQuery", parameters);
+            Assert.Equal(JsonRpc.InvalidParams, error.GetProperty("code").GetInt32());
+            Assert.Equal("invalid-arguments", error.GetProperty("data").GetProperty("code").GetString());
+            return error.GetProperty("message").GetString()!;
+        }
+    }
+
+    [Fact]
     public async Task Saving_writes_new_files_in_new_folders_inside_the_one_the_user_chose()
     {
         string dump = Dump("deadlock.net11.0");

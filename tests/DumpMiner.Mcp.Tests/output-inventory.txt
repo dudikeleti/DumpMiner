@@ -162,6 +162,7 @@ CompletionPortView.total                 dump-name
 ComputedValueInfo.description            generated
 ComputedValueInfo.kind                   generated
 ComputedValueInfo.name                   generated
+ComputedValueInfo.title                  generated
 CounterEvidence.exactTitle               generated-text
 CounterEvidence.name                     generated
 CounterEvidence.unit                     generated
@@ -985,6 +986,7 @@ QueryParameter.minimum                   generated
 QueryParameter.name                      generated
 QueryParameter.required                  generated
 QueryParameter.targets                   generated
+QueryParameter.title                     generated
 QueuedWorkItemView.address               dump-name
 QueuedWorkItemView.delegate              dump-name
 QueuedWorkItemView.exitedOwner           dump-name

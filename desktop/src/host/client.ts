@@ -18,9 +18,12 @@ import {
     type Explanation,
     type FinalizerParams,
     type FinalizerQueueReport,
+    type FieldListReport,
+    type FieldsParams,
     type HandleParams,
     type HandleReport,
     type HandlesParams,
+    type HeapQueryReport,
     type HeapVerificationReport,
     type HostInfo,
     type Investigation,
@@ -57,6 +60,8 @@ import {
     type PullProgress,
     type RetainedParams,
     type RetainedReport,
+    type QueryCatalog,
+    type ReadyQueryParams,
     type ReferrerReport,
     type ReferrersParams,
     type RootPathReport,
@@ -377,6 +382,21 @@ export class HostClient {
     /** The last allocation each GC heap could not satisfy for lack of memory, and why. */
     outOfMemory(params: HandleParams, signal?: AbortSignal): Promise<OutOfMemoryReport> {
         return this.#request<OutOfMemoryReport>(Methods.outOfMemory, params, signal).result;
+    }
+
+    /** The heap queries that come with DumpMiner: what each lists and what to fill in, the operators and the computed values. */
+    queries(signal?: AbortSignal): Promise<QueryCatalog> {
+        return this.#request<QueryCatalog>(Methods.queries, undefined, signal).result;
+    }
+
+    /** One of those queries, asked of the open dump: a page of the objects that match, or of the groups they form. */
+    readyQuery(params: ReadyQueryParams, signal?: AbortSignal): Promise<HeapQueryReport> {
+        return this.#request<HeapQueryReport>(Methods.readyQuery, params, signal).result;
+    }
+
+    /** What a query can read of the objects of a type: their fields, and the values computed from them. */
+    fields(params: FieldsParams, signal?: AbortSignal): Promise<FieldListReport> {
+        return this.#request<FieldListReport>(Methods.fields, params, signal).result;
     }
 
     /** The exception objects on the heap, those threads are throwing first. */

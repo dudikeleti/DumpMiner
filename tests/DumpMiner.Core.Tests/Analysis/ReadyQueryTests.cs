@@ -123,6 +123,21 @@ public sealed class ReadyQueryTests
         Assert.Equal(Enum.GetValues<ComputedValue>().Select(ValuePath.NameOf), catalog.ComputedValues.Select(static c => c.Name));
     }
 
+    [Fact]
+    public void Every_parameter_and_computed_value_has_a_short_title_that_tells_it_from_the_others()
+    {
+        QueryCatalog catalog = QueryCatalog.Create();
+
+        Assert.All(catalog.Queries, static query => AssertTitles([query.Title, .. query.Parameters.Select(static p => p.Title)]));
+        AssertTitles([.. catalog.ComputedValues.Select(static c => c.Title)]);
+    }
+
+    private static void AssertTitles(IReadOnlyList<string> titles)
+    {
+        Assert.All(titles, static title => Assert.Matches("^[A-Z][^.]{2,59}$", title));
+        Assert.Equal(titles.Count, titles.Distinct(StringComparer.Ordinal).Count());
+    }
+
     private static string Refused(ReadyQuery query, params (string Name, QueryLiteral Value)[] values) =>
         Assert.Throws<ArgumentException>(() => query.With(values.ToDictionary(static v => v.Name, static v => v.Value, StringComparer.Ordinal))).Message;
 

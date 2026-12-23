@@ -50,6 +50,9 @@ const documents = {
     'sync-block-report': 'SyncBlockReport',
     'heap-verification-report': 'HeapVerificationReport',
     'out-of-memory-report': 'OutOfMemoryReport',
+    'heap-query-report': 'HeapQueryReport',
+    'field-list-report': 'FieldListReport',
+    'query-catalog': 'QueryCatalog',
 };
 
 await mkdir(output, { recursive: true });

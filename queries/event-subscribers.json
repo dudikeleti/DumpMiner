@@ -19,6 +19,7 @@
   "parameters": [
     {
       "name": "subscribers",
+      "title": "Fewest subscribers",
       "kind": "integer",
       "targets": [
         "where[0].value"

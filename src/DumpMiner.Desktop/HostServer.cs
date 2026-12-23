@@ -262,6 +262,11 @@ public sealed class HostServer : IAsyncDisposable
                     return Result(id, DumpsBeside(JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle), HostJsonContext.Default.DumpFolder);
                 case HostProtocol.DumpsIn:
                     return Result(id, DumpsIn(JsonRpc.ReadParams(parameters, HostJsonContext.Default.FolderParams).Folder), HostJsonContext.Default.DumpList);
+                case HostProtocol.Queries:
+                    JsonRpc.ReadParams(parameters, HostJsonContext.Default.Empty);
+                    return Result(id, QueryCatalog.Create(), AnalysisJsonContext.Default.QueryCatalog);
+                case HostProtocol.ReadyQuery:
+                    return Result(id, await ReadyQueryAsync(JsonRpc.ReadParams(parameters, HostJsonContext.Default.ReadyQueryParams), cancellationToken).ConfigureAwait(false), AnalysisJsonContext.Default.HeapQueryReport);
                 case HostProtocol.Close:
                     string closed = JsonRpc.ReadParams(parameters, HostJsonContext.Default.HandleParams).Handle;
                     _reports.TryRemove(closed, out _);
@@ -968,6 +973,38 @@ public sealed class HostServer : IAsyncDisposable
                 return engine.RequestAsync(EngineProtocol.ReadMemory, request, EngineJsonContext.Default.MemoryReadRequest, AnalysisJsonContext.Default.MemoryReadReport, notification: null, budget.Token);
             },
             cancellationToken);
+
+    private Task<HeapQueryReport> ReadyQueryAsync(ReadyQueryParams parameters, CancellationToken cancellationToken)
+    {
+        var request = new QueryRequest { Query = QueryOf(parameters), Skip = parameters.Skip, Top = parameters.Top };
+        return _dumps.UseAsync(
+            parameters.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Query, request, EngineJsonContext.Default.QueryRequest, AnalysisJsonContext.Default.HeapQueryReport, notification: null, budget.Token),
+            cancellationToken);
+    }
+
+    private static HeapQuery QueryOf(ReadyQueryParams parameters)
+    {
+        HeapQuery query;
+        try
+        {
+            query = ReadyQueries.Get(parameters.Ready).With(parameters.Set);
+        }
+        catch (ArgumentException ex)
+        {
+            throw new JsonRpcParamsException(ex.Message);
+        }
+
+        if (parameters.Group is not { } group)
+        {
+            return query;
+        }
+
+        // With a key too few, the query would find the objects of other groups too.
+        return group.Keys.Count == (query.GroupBy?.Count ?? 0) && query.ObjectsOf(group) is { } members
+            ? members
+            : throw new JsonRpcParamsException($"group is no group of {parameters.Ready} whose objects a query can list.");
+    }
 
     /// <summary>A new folder inside the one the user chose, which must be a full path on this machine.</summary>
     private static string NewFolder(string parent, Func<string> create)
