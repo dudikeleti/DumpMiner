@@ -157,6 +157,26 @@ public sealed record ReadyQuery
         ? QueryLiteral.Of(text)
         : QueryLiteral.Read(text);
 
+    /// <summary>The query with what a person typed for its parameters, each as <c>name=value</c>.</summary>
+    /// <exception cref="ArgumentException">One is not a name and a value, or <see cref="With(IReadOnlyDictionary{string, QueryLiteral})"/> refuses them.</exception>
+    public HeapQuery With(IEnumerable<string> settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        Dictionary<string, QueryLiteral> values = new(StringComparer.Ordinal);
+        foreach (string setting in settings)
+        {
+            int equals = setting.IndexOf('=', StringComparison.Ordinal);
+            if (equals <= 0)
+            {
+                throw new ArgumentException($"\"{setting}\" is not a parameter's name and value, as items=5000.");
+            }
+
+            values[setting[..equals]] = Read(setting[..equals], setting[(equals + 1)..]);
+        }
+
+        return With(values);
+    }
+
     /// <summary>The query with <paramref name="values"/> for its parameters.</summary>
     /// <param name="values">A value for each required parameter, and for any other to change, by name.</param>
     /// <exception cref="ArgumentException">A name is no parameter, a required one is missing, or a value is not what its parameter takes.</exception>

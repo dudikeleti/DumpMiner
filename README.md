@@ -280,9 +280,10 @@ Limits worth knowing before you start:
 
 DumpMiner treats agents as first-class users:
 
-- **MCP server.** `dumpminer mcp` serves 37 tools over standard input and
+- **MCP server.** `dumpminer mcp` serves 40 tools over standard input and
   output, and 4 more when it may write files or run code from a dump: open a
-  dump, analyze it, read each finding's evidence, and explore threads, locks,
+  dump, analyze it, read each finding's evidence, query the heap by the values
+  of fields, and explore threads, locks,
   objects, roots, code, modules, memory and dump comparisons
   ([tools and setup](docs/mcp.md)). In Claude Code:
 

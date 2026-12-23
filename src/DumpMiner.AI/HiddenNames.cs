@@ -32,6 +32,9 @@ internal sealed partial class HiddenNames
     public const string Instruction =
         $"A name the dumped program wrote as a sentence shows as {Prefix}1, {Prefix}2, ...: its words are hidden, because code is not named in sentences. Write the placeholder where you mean that name.";
 
+    // The property that a call that failed shows its error in.
+    private const string ErrorProperty = "error";
+
     // Spaces inside a name, other than those after the commas of a list of generic arguments, that make it a sentence.
     // A thread name such as ".NET Long Running Task" has three.
     private const int SentenceSpaces = 5;
@@ -54,7 +57,7 @@ internal sealed partial class HiddenNames
     private static readonly FrozenSet<string> NameProperties = FrozenSet.Create(
         StringComparer.Ordinal,
         "id", "type", "name", "field", "method", "module", "frames", "objectType", "elementType", "declaringType", "enumMember", "entryAssembly", "operationName",
-        "baseType", "interfaces", "function", "symbol");
+        "baseType", "interfaces", "function", "symbol", "member", "members", "heldBy", "types", "similarTypes");
 
     // Properties that hold code, which names what it calls, loads or catches: an IL instruction's operand, a method's
     // signature, an exception clause's catch type.
@@ -321,8 +324,10 @@ internal sealed partial class HiddenNames
     // The values of name properties. A finding's message quotes the names of its subjects, whose IDs are among them; its
     // arguments are not, because DumpMiner writes some as phrases around a name, such as "a lock on Shop.Ledger held by
     // thread 4", which would read as a sentence.
+    // An error's message can list the names a type has, in place of one it has not: those are single words.
     private static IEnumerable<string> Names(JsonNode? node, string? property) => node switch
     {
+        JsonObject error when property == ErrorProperty && error["message"] is JsonValue message && Text(message) is { } text => SentencesRunTogether(text),
         JsonObject obj => obj.SelectMany(p => Names(p.Value, p.Key)),
         JsonArray array => array.SelectMany(item => Names(item, property)),
         JsonValue value when property is not null && NameProperties.Contains(property) && Text(value) is { } text => [text],
@@ -338,12 +343,9 @@ internal sealed partial class HiddenNames
     /// </summary>
     internal static IEnumerable<string> CSharpNames(string source)
     {
-        foreach (Match identifier in Identifier().Matches(source))
+        foreach (string identifier in SentencesRunTogether(source))
         {
-            if (IsRunTogetherSentence(identifier.Value))
-            {
-                yield return identifier.Value;
-            }
+            yield return identifier;
         }
 
         foreach (string segment in CSharpPunctuation().Split(source))
@@ -355,6 +357,8 @@ internal sealed partial class HiddenNames
             }
         }
     }
+
+    private static IEnumerable<string> SentencesRunTogether(string text) => Identifier().Matches(text).Select(static m => m.Value).Where(IsRunTogetherSentence);
 
     // The run without the keywords it starts with, such as "public static void", which are not part of a name.
     private static string WithoutLeadingKeywords(string run)

@@ -26,7 +26,7 @@ public sealed class QueryCommandTests
     [InlineData("--type, --where write a query here, and --ready gives another. Change a ready-made query with --set.", "--ready", "biggest-collections", "--type", "A", "--where", "B = 1")]
     [InlineData("--holders writes a query here, and --file gives another. Change the file.", "--file", "q.json", "--holders")]
     [InlineData("--set changes a ready-made query: name one with --ready.", "--type", "A", "--set", "items=1")]
-    [InlineData("--set items is not a name and a value, as items=5000.", "--ready", "biggest-collections", "--set", "items")]
+    [InlineData("is not a parameter's name and value, as items=5000.", "--ready", "biggest-collections", "--set", "items")]
     [InlineData("biggest-collections has no parameter size. It has items.", "--ready", "biggest-collections", "--set", "size=1")]
     [InlineData("items of biggest-collections must be a whole number of 1 or more, not \"many\".", "--ready", "biggest-collections", "--set", "items=many")]
     [InlineData("objects-by-field needs type, field, value.", "--ready", "objects-by-field")]

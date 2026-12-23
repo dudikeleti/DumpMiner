@@ -138,20 +138,7 @@ internal sealed partial class CliApp
         {
             if (parse.GetValue(ready) is { } name)
             {
-                ReadyQuery chosen = ReadyQueries.Get(name);
-                Dictionary<string, QueryLiteral> values = new(StringComparer.Ordinal);
-                foreach (string pair in parse.GetValue(set) ?? [])
-                {
-                    int equals = pair.IndexOf('=', StringComparison.Ordinal);
-                    if (equals <= 0)
-                    {
-                        throw new ArgumentException($"--set {pair} is not a name and a value, as items=5000.");
-                    }
-
-                    values[pair[..equals]] = chosen.Read(pair[..equals], pair[(equals + 1)..]);
-                }
-
-                return chosen.With(values);
+                return ReadyQueries.Get(name).With(parse.GetValue(set) ?? []);
             }
 
             if (parse.GetValue(file) is { } saved)

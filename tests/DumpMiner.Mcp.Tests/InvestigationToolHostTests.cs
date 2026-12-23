@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Engine;
 using DumpMiner.Mcp;
@@ -10,7 +11,7 @@ using DumpMiner.Mcp;
 namespace DumpMiner.Tests.Mcp;
 
 /// <summary>The MCP tools as an investigating model calls them, in this process, on corpus dumps.</summary>
-public sealed class InvestigationToolHostTests
+public sealed partial class InvestigationToolHostTests
 {
     [Fact]
     public async Task A_missing_dump_is_an_error_that_says_so()
@@ -34,7 +35,7 @@ public sealed class InvestigationToolHostTests
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
 
         Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
-        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks"],
+        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks", "list_fields", "query_heap"],
             host.QuestionTools.Select(t => t.Name));
         Assert.All(host.QuestionTools, t => Assert.False(JsonNode.Parse(t.Arguments.GetRawText())!["properties"]!.AsObject().ContainsKey("handle")));
         Assert.All(host.QuestionTools, t => Assert.DoesNotContain("handle", JsonNode.Parse(t.Arguments.GetRawText())!["required"]!.ToJsonString(), StringComparison.Ordinal));
@@ -157,6 +158,41 @@ public sealed class InvestigationToolHostTests
     }
 
     [Fact]
+    public async Task A_question_about_values_goes_from_the_fields_to_the_groups_to_an_object()
+    {
+        const string Order = "DumpMiner.Corpus.Scenarios.Marketplace.Order";
+        await using InvestigationToolHost host = await Open("stored-orders.net11.0");
+
+        ToolObservation fields = await host.CallAsync("list_fields", new JsonObject { ["type"] = Order }, TestContext.Current.CancellationToken);
+        ToolObservation groups = await host.CallAsync("query_heap", Offered(fields), TestContext.Current.CancellationToken);
+        ToolObservation objects = await host.CallAsync("query_heap", new JsonObject { ["type"] = Order, ["where"] = new JsonArray("Units > 0"), ["ready"] = null }, TestContext.Current.CancellationToken);
+        ToolObservation read = await host.CallAsync("get_object", new JsonObject { ["address"] = groups.Document!["groups"]![0]!["example"]!.DeepClone() }, TestContext.Current.CancellationToken);
+        ToolObservation text = await host.CallAsync("query_heap", new JsonObject { ["type"] = Order, ["where"] = new JsonArray("TenantId = north") }, TestContext.Current.CancellationToken);
+        ToolObservation wrong = await host.CallAsync("query_heap", new JsonObject { ["type"] = Order, ["groupBy"] = new JsonArray("State") }, TestContext.Current.CancellationToken);
+
+        Assert.Equal("Status", groups.Document["query"]!["groupBy"]![0]!.GetValue<string>());
+        Assert.Equal(10, objects.Document!["objects"]!.AsArray().Count);
+        Assert.Null(read.Error);
+        Assert.Equal((ErrorCode.InvalidArguments, ErrorCode.InvalidArguments), (text.Error?.Code, wrong.Error?.Code));
+        Assert.Contains("withheld", text.Error!.Message, StringComparison.Ordinal);
+        Assert.Contains("Status", wrong.Error!.Message, StringComparison.Ordinal);
+
+        // A model can make every call that a result or an error names.
+        string[] offered = [.. host.QuestionTools.Select(static t => t.Name)];
+        Assert.All([fields, groups, objects], o => Assert.All(o.Document!["next"]!.AsArray(), n => Assert.Contains(n!["tool"]!.GetValue<string>(), offered)));
+        Assert.All(ToolNames().Matches($"{wrong.Error.Hint} {host.QuestionTools.Single(static t => t.Name == "query_heap").Description}"), m => Assert.Contains(m.Value, offered));
+
+        static JsonObject Offered(ToolObservation result) =>
+            Without(result.Document!["next"]!.AsArray().Single(static n => n!["tool"]!.GetValue<string>() == "query_heap")!["arguments"]!.DeepClone().AsObject());
+
+        static JsonObject Without(JsonObject arguments)
+        {
+            arguments.Remove("handle");
+            return arguments;
+        }
+    }
+
+    [Fact]
     public async Task A_question_about_a_frame_s_method_reads_its_code_and_suggests_no_call_the_model_cannot_make()
     {
         string pointer;
@@ -260,4 +296,7 @@ public sealed class InvestigationToolHostTests
             ?? throw CorpusToolTests.SkipNoCorpus();
         return InvestigationToolHost.OpenAsync(dump, Settings(), hiddenRules, traceSources, TestContext.Current.CancellationToken);
     }
+
+    [GeneratedRegex("(list|query|get|find|open)_[a-z]+")]
+    private static partial Regex ToolNames();
 }

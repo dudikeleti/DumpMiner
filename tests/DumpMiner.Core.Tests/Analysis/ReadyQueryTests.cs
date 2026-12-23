@@ -93,6 +93,18 @@ public sealed class ReadyQueryTests
     }
 
     [Fact]
+    public void A_setting_is_a_name_and_whatever_follows_its_first_equals_sign()
+    {
+        HeapQuery query = ReadyQueries.Get("text-in-strings").With(["text=a=b", "ignoreCase=false"]);
+
+        HeapQueryCondition condition = Assert.Single(query.Where!);
+        Assert.Equal(("a=b", false), (condition.Value.Text, condition.IgnoreCase));
+        Assert.All(["items", "=5", ""], static setting =>
+            Assert.Contains("items=5000", Assert.Throws<ArgumentException>(() => ReadyQueries.Get("biggest-collections").With([setting])).Message, StringComparison.Ordinal));
+        Assert.Contains("copies", Assert.Throws<ArgumentException>(() => ReadyQueries.Get("repeated-keys").With(["copy=3"])).Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void What_a_person_types_is_text_where_a_parameter_takes_text_and_a_value_where_it_takes_one()
     {
         Assert.Equal(QueryLiteral.Of("42"), ReadyQueries.Get("text-in-strings").Read("text", "42"));

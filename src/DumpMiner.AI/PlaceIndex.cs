@@ -151,6 +151,10 @@ internal sealed partial class PlaceIndex
             case ("object", { } address):
                 Address(address, PlaceKind.HeapObject, address);
                 break;
+            // A value of a field, as a query of the heap shows it.
+            case ("object", null) when Text(obj["text"]) is { } referenced && ObjectReport.TryParseAddress(referenced, out _):
+                Address(referenced, PlaceKind.HeapObject, referenced);
+                break;
         }
 
         string? method = Text(obj["name"]) ?? Text(obj["method"]);
@@ -175,6 +179,11 @@ internal sealed partial class PlaceIndex
         if (Text(obj["address"]) is { } objectAddress && (TypeProperties.Any(p => obj[p] is JsonValue) || property == "arguments"))
         {
             Address(objectAddress, PlaceKind.HeapObject, objectAddress);
+        }
+
+        if (Text(obj["example"]) is { } example && ObjectReport.TryParseAddress(example, out _))
+        {
+            Address(example, PlaceKind.HeapObject, example);
         }
 
         if (Text(obj["imageBase"]) is { } imageBase && Text(obj["name"]) is { } file)

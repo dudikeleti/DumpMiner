@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using DumpMiner.Analysis;
@@ -27,6 +28,27 @@ public sealed class EngineTests
 
         Assert.Equal(EngineInfo.Current, info with { Methods = EngineInfo.Current.Methods });
         Assert.Equal(EngineProtocol.Methods, info.Methods);
+    }
+
+    [Fact]
+    public async Task An_engine_lists_every_method_it_serves()
+    {
+        string[] defined =
+        [
+            .. typeof(EngineProtocol).GetFields(BindingFlags.Public | BindingFlags.Static)
+                .Where(static f => f.IsLiteral && f.Name != nameof(EngineProtocol.Version)).Select(static f => f.GetRawConstantValue()).OfType<string>()
+                .Where(static name => name.All(static c => char.IsAsciiLetterLower(c) || c == '-')),
+        ];
+        Assert.Equal(defined.Order(StringComparer.Ordinal), EngineProtocol.Methods.Order(StringComparer.Ordinal));
+
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        foreach (string method in EngineProtocol.Methods)
+        {
+            Exception? refused = await Record.ExceptionAsync(() => engine.RequestAsync(method, new Empty(), EngineJsonContext.Default.Empty, EngineJsonContext.Default.Empty, null, Cancellation));
+
+            // Without a dump or parameters most fail, but not as a method that does not exist.
+            Assert.DoesNotContain("There is no method", refused?.Message ?? string.Empty, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
@@ -164,6 +186,51 @@ public sealed class EngineTests
         Assert.Equal(
             JsonSerializer.Serialize(all with { Timing = again.Timing }, AnalysisJsonContext.Default.ObjectListReport),
             JsonSerializer.Serialize(again, AnalysisJsonContext.Default.ObjectListReport));
+    }
+
+    [Fact]
+    public async Task A_query_is_answered_as_the_library_answers_it_and_its_pages_need_one_walk()
+    {
+        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        var lengths = new HeapQuery { From = new HeapQuerySource { Type = "System.String" }, GroupBy = ["length()"] };
+        var texts = new HeapQuery { From = new HeapQuerySource { Type = "System.String" }, Show = ["value()"], OrderBy = "length()" };
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Query(engine, new QueryRequest { Query = lengths }));
+        await Open(engine, dump);
+
+        HeapQueryReport all = await Query(engine, new QueryRequest { Query = lengths, Top = 0 });
+        HeapQueryReport page = await Query(engine, new QueryRequest { Query = lengths, Skip = 1, Top = 2 });
+        HeapQueryReport longest = await Query(engine, new QueryRequest { Query = texts, Top = 1, MaxTextLength = 5 });
+        HeapQueryReport withheld = await Query(engine, new QueryRequest { Query = texts, Top = 1, WithholdText = true });
+        FieldListReport fields = await Fields(engine, new FieldListOptions { Type = "System.Exception", Derived = true });
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Query(engine, new QueryRequest { Query = lengths, Skip = -1 }));
+        var negativeLength = await Assert.ThrowsAsync<EngineException>(() => Query(engine, new QueryRequest { Query = texts, MaxTextLength = -1 }));
+        var noField = await Assert.ThrowsAsync<EngineException>(() => Query(engine, new QueryRequest { Query = lengths with { GroupBy = ["Missing"] } }));
+        var noPath = await Assert.ThrowsAsync<EngineException>(() => Fields(engine, new FieldListOptions { Type = "System.Exception", Derived = true, Path = "Missing" }));
+        var compared = await Assert.ThrowsAsync<EngineException>(() => Query(engine, new QueryRequest { Query = lengths with { Where = [HeapQueryCondition.Read("value() contains a")] }, WithholdText = true }));
+        HeapQueryReport expected;
+        FieldListReport expectedFields;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expected = HeapQueryReport.Read(session, lengths, new HeapQueryOptions { Top = 0 }, Cancellation);
+            expectedFields = FieldListReport.Read(session, new FieldListOptions { Type = "System.Exception", Derived = true }, Cancellation);
+        }
+
+        Assert.All([beforeOpen, negative, negativeLength, noField, noPath, compared], error => Assert.Equal(ErrorCode.InvalidArguments, error.Error.Code));
+        Assert.Equal((null, HeapQueryOptions.WithheldHint), (noField.Error.Hint, compared.Error.Hint));
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = all.Tool, Dump = all.Dump, Timing = all.Timing }, AnalysisJsonContext.Default.HeapQueryReport),
+            JsonSerializer.Serialize(all, AnalysisJsonContext.Default.HeapQueryReport));
+        Assert.Equal(
+            JsonSerializer.Serialize(expectedFields with { Tool = fields.Tool, Dump = fields.Dump, Timing = fields.Timing }, AnalysisJsonContext.Default.FieldListReport),
+            JsonSerializer.Serialize(fields, AnalysisJsonContext.Default.FieldListReport));
+
+        Assert.Equal(all.Timing, page.Timing);
+        Assert.Equal(all.Result!.Groups!.Items.Skip(1).Take(2).Select(static g => g.Example), page.Result!.Groups!.Items.Select(static g => g.Example));
+        HeapQueryValue text = longest.Result!.Objects!.Items[0].Values[0];
+        Assert.Equal(5, text.Text!.Length);
+        Assert.Equal(text with { Text = null }, withheld.Result!.Objects!.Items[0].Values[0]);
+        Assert.Equal(longest.Result.Objects.Items[0].Address, withheld.Result.Objects.Items[0].Address);
     }
 
     [Fact]
@@ -830,6 +897,12 @@ public sealed class EngineTests
 
     private static Task<ObjectListReport> Objects(EngineClient engine, ObjectListOptions options) =>
         engine.RequestAsync(EngineProtocol.Objects, options, EngineJsonContext.Default.ObjectListOptions, AnalysisJsonContext.Default.ObjectListReport, null, Cancellation);
+
+    private static Task<HeapQueryReport> Query(EngineClient engine, QueryRequest request) =>
+        engine.RequestAsync(EngineProtocol.Query, request, EngineJsonContext.Default.QueryRequest, AnalysisJsonContext.Default.HeapQueryReport, null, Cancellation);
+
+    private static Task<FieldListReport> Fields(EngineClient engine, FieldListOptions options) =>
+        engine.RequestAsync(EngineProtocol.Fields, options, EngineJsonContext.Default.FieldListOptions, AnalysisJsonContext.Default.FieldListReport, null, Cancellation);
 
     private static Task<TypeReport> Types(EngineClient engine, TypeOptions options) =>
         engine.RequestAsync(EngineProtocol.Types, options, EngineJsonContext.Default.TypeOptions, AnalysisJsonContext.Default.TypeReport, null, Cancellation);

@@ -9,7 +9,8 @@ namespace DumpMiner.Tests.Mcp;
 /// <summary>Checks a tool's listed output schema against the published schema of its result.</summary>
 internal static class ListedSchemaAssert
 {
-    // The listed schema is the published one without the keywords that describe it: it accepts the same documents.
+    // The listed schema is the published one without the keywords that describe it, and with the values that a oneOf
+    // describes one by one in an enum: it accepts the same documents.
     // Its own title and description stay, and name the published file.
     public static void Equivalent(PublishedSchema schema, JsonElement listed)
     {
@@ -34,6 +35,13 @@ internal static class ListedSchemaAssert
         }
 
         string[] kept = [.. published.EnumerateObject().Select(p => p.Name).Where(n => !descriptive.Contains(n) && !(isRoot && n == "$id"))];
+        if (published.TryGetProperty("oneOf", out JsonElement options) && listed.TryGetProperty("enum", out JsonElement values))
+        {
+            Assert.Equal(options.EnumerateArray().Select(ValueOf), values.EnumerateArray().Select(static v => v.GetRawText()));
+            kept = [.. kept.Where(static n => n != "oneOf")];
+            listed = JsonElement.Parse(JsonSerializer.Serialize(listed.EnumerateObject().Where(static p => p.Name != "enum").ToDictionary(static p => p.Name, static p => p.Value)));
+        }
+
         string[] listedNames = [.. listed.EnumerateObject().Select(p => p.Name).Where(n => !(isRoot && n is "title" or "description"))];
         Assert.Equal(kept.Order(), listedNames.Order());
         foreach (string keyword in kept)
@@ -65,5 +73,18 @@ internal static class ListedSchemaAssert
                 Assert.True(JsonElement.DeepEquals(from, to), $"{path}/{keyword}");
             }
         }
+    }
+
+    // The one value that a schema allows, as JSON.
+    private static string ValueOf(JsonElement option)
+    {
+        JsonProperty keyword = Assert.Single(option.EnumerateObject(), static p => p.Name is not ("title" or "description" or "examples" or "$comment"));
+        if (keyword.Name == "const")
+        {
+            return keyword.Value.GetRawText();
+        }
+
+        Assert.Equal(("type", "null"), (keyword.Name, keyword.Value.GetString()));
+        return "null";
     }
 }

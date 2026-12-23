@@ -9,7 +9,7 @@ A query answers a question and judges nothing. The [rules](rules/README.md)
 claim that something is a problem, with fixed thresholds that the corpus
 measures; a query lists what matches the numbers you give it.
 
-There are three ways to ask one:
+There are three ways to ask one on the command line:
 
 ```shell
 dumpminer queries                                  # the queries that come with DumpMiner
@@ -21,6 +21,11 @@ dumpminer query app.dmp --file open-orders.json
 `dumpminer fields app.dmp --type Shop.Order` lists the names a query can use for
 the objects of a type. The options are described in
 [the command-line tool](cli.md#query-dump).
+
+An AI agent asks the same through the [MCP server](mcp.md#tools): `list_queries`
+and `list_fields` give it the names, and `query_heap` takes a ready-made query
+or the parts of its own, written as the options of `dumpminer query`. It has no
+argument for `from.generation`.
 
 ## Ready-made queries
 
@@ -188,3 +193,9 @@ A query can show the text of strings, and a count of the strings that contain a
 guess tells what is in them. `dumpminer query` shows both to you, on your
 machine. Read an answer before you share it, as any report made from a dump
 ([Privacy](privacy.md#sharing-reports-and-logs)).
+
+An AI agent or a model gets neither, unless you start the server with
+`--include-object-contents`: a text shows only its length, and a query that
+compares what is in a text is refused. It can still group by a text, compare it
+with null, and find the objects that have the same text as one it knows
+(`same-as`), which tells how texts repeat and not what they say.
