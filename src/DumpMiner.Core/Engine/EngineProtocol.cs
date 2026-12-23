@@ -182,6 +182,14 @@ public static class EngineProtocol
     public const string Metadata = "metadata";
 
     /// <summary>
+    /// Finds the code of the open dump's modules that sets a member, and uses it without a check: <see cref="UsagesRequest"/>
+    /// in, <see cref="MemberUsageReport"/> out. The answer to the last member is kept, so its pages need no other search. A
+    /// type that no module defines fails with <see cref="ErrorCode.UnknownType"/>, an address that is no method's with
+    /// <see cref="ErrorCode.UnknownMethod"/>, and a member that the type lacks with <see cref="ErrorCode.InvalidArguments"/>.
+    /// </summary>
+    public const string Usages = "usages";
+
+    /// <summary>
     /// Finds the roots that keep one object of the open dump alive: <see cref="RootsRequest"/> in,
     /// <see cref="RootPathReport"/> out. The first request walks the heap; later ones reuse the walk until
     /// <see cref="Close"/>. An address where no object starts fails with <see cref="ErrorCode.UnknownObject"/>.
@@ -261,7 +269,7 @@ public static class EngineProtocol
     /// (<see cref="DumpRegistry.UseAnyAsync{T}"/>).
     /// </summary>
     public static FrozenSet<string> QuickMethods { get; } = FrozenSet.Create(
-        StringComparer.Ordinal, Modules, Threads, Locks, SyncBlocks, OutOfMemory, Stack, Handles, Finalizer, Segments, ThreadPool, Timers, ReadObject, CompareObjects, ReadMethod, Decompile, Metadata, Runtime, WhatIs, ReadMemory);
+        StringComparer.Ordinal, Modules, Threads, Locks, SyncBlocks, OutOfMemory, Stack, Handles, Finalizer, Segments, ThreadPool, Timers, ReadObject, CompareObjects, ReadMethod, Decompile, Metadata, Usages, Runtime, WhatIs, ReadMemory);
 
     /// <summary>Notification from the engine while an analysis runs, with <see cref="AnalyzeProgress"/>.</summary>
     public const string AnalyzeProgressNotification = "analyze/progress";
@@ -296,7 +304,7 @@ public static class EngineProtocol
     public const string OutOfMemoryOnVariable = "DUMPMINER_OUT_OF_MEMORY_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Strings, Query, Fields, SyncBlocks, VerifyHeap, OutOfMemory, Handles, Finalizer, Segments, Exceptions, ThreadPool, Timers, Async, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Runtime, WhatIs, ReadMemory, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Strings, Query, Fields, SyncBlocks, VerifyHeap, OutOfMemory, Handles, Finalizer, Segments, Exceptions, ThreadPool, Timers, Async, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Usages, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Runtime, WhatIs, ReadMemory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -521,6 +529,19 @@ public sealed record DecompileRequest
     public bool WithholdStrings { get; init; }
 }
 
+/// <summary>Parameters of <see cref="EngineProtocol.Usages"/>.</summary>
+public sealed record UsagesRequest
+{
+    /// <summary>The member, as <see cref="MemberUsageReport.Read"/> takes it.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>Number of places of each kind to leave out first.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most places of each kind listed; 0 for all.</summary>
+    public int Top { get; init; } = MemberUsageOptions.DefaultTop;
+}
+
 /// <summary>Parameters of <see cref="EngineProtocol.Runtime"/>.</summary>
 public sealed record RuntimeRequest
 {
@@ -705,6 +726,7 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(StackRequest))]
 [JsonSerializable(typeof(MethodRequest))]
 [JsonSerializable(typeof(DecompileRequest))]
+[JsonSerializable(typeof(UsagesRequest))]
 [JsonSerializable(typeof(MetadataRequest))]
 [JsonSerializable(typeof(RuntimeRequest))]
 [JsonSerializable(typeof(WhatIsRequest))]

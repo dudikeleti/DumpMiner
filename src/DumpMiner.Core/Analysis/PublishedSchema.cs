@@ -102,6 +102,9 @@ public sealed class PublishedSchema
     /// <summary>The schema of <see cref="Analysis.MetadataReport"/>.</summary>
     public static PublishedSchema MetadataReport { get; } = new("metadata-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner metadata report", typeof(MetadataReport));
 
+    /// <summary>The schema of <see cref="Analysis.MemberUsageReport"/>.</summary>
+    public static PublishedSchema MemberUsageReport { get; } = new("member-usage-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner member usage report", typeof(MemberUsageReport));
+
     /// <summary>The schema of <see cref="Analysis.RootPathReport"/>.</summary>
     public static PublishedSchema RootPathReport { get; } = new("root-path-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner root path report", typeof(RootPathReport));
 
@@ -154,7 +157,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, HeapQuery, HeapQueryReport, FieldListReport, QueryCatalog, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, StringReport, SyncBlockReport, HeapVerificationReport, OutOfMemoryReport, RuntimeReport, WhatIsReport, MemoryReadReport, ExceptionListReport, ThreadPoolReport, TimerReport, AsyncReport, ReproduceReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, HeapQuery, HeapQueryReport, FieldListReport, QueryCatalog, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, MemberUsageReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, StringReport, SyncBlockReport, HeapVerificationReport, OutOfMemoryReport, RuntimeReport, WhatIsReport, MemoryReadReport, ExceptionListReport, ThreadPoolReport, TimerReport, AsyncReport, ReproduceReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }

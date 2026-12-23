@@ -363,8 +363,8 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// <summary>
     /// The evidence with exception messages, the message given to <c>Environment.FailFast</c> and the message the C
     /// library recorded before it aborted withheld, each stack cut to <paramref name="maxFrames"/> innermost frames, and
-    /// the source file of an await, of a catch block or of what was null reduced to its name unless paths are included.
-    /// Of a text that objects share only the length is given unless object contents are included.
+    /// the source file of an await, of a catch block, of what was null or of code that uses it reduced to its name unless
+    /// paths are included. Of a text that objects share only the length is given unless object contents are included.
     /// </summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
@@ -377,8 +377,24 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         FatalErrorEvidence fatal when !includeExceptionMessages && (fatal.Message is not null || fatal.AbortMessage is not null || fatal.Fault?.CxxException?.Message is not null) => Withheld(fatal),
         AsyncCallsEvidence calls when !includePaths => calls with { Calls = [.. calls.Calls.Select(Await)] },
         ValueComparisonEvidence comparison when !includeObjectContents => Comparison(comparison),
+        MemberUsageEvidence usage => usage with { Usage = Usage(usage.Usage) },
         _ => evidence,
     };
+
+    /// <summary>
+    /// What the code does with a member, with the source files reduced to their names unless paths are included, and
+    /// without the text of string literals unless object contents are.
+    /// </summary>
+    public MemberUsage Usage(MemberUsage usage)
+    {
+        if (!includeObjectContents)
+        {
+            usage = Redaction.WithoutStringLiterals(usage, out int withheld);
+            _objectContents += withheld;
+        }
+
+        return includePaths ? usage : Redaction.WithoutFolders(usage);
+    }
 
     private ValueComparisonEvidence Comparison(ValueComparisonEvidence comparison)
     {

@@ -82,7 +82,8 @@ public sealed class RuleContext
     /// <param name="member">The member.</param>
     /// <param name="top">The most places listed of each kind.</param>
     /// <param name="except">The code that failed already, whose uses are not told again.</param>
-    internal MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except) => _state.UsagesOf(member, top, except);
+    /// <param name="cancellationToken">Cancels the search.</param>
+    internal MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except, CancellationToken cancellationToken) => _state.UsagesOf(member, top, except, cancellationToken);
 
     /// <summary>
     /// The threads on which the runtime ended the process without an exception that code threw: a stack overflow, a call

@@ -48,7 +48,7 @@ internal sealed class MemberUsageRule : IRule
 
             // Of the results of .NET's own methods, such as FirstOrDefault, one says nothing of another.
             if (first.Origin.Member.Definition is (var module, _, _) && MemberScan.IsProgram(module)
-                && context.UsagesOf(first.Origin.Member, MaxPlaces, [.. by.SelectMany(static m => m.Origin.Failed)]) is { } usage
+                && context.UsagesOf(first.Origin.Member, MaxPlaces, [.. by.SelectMany(static m => m.Origin.Failed)], cancellationToken) is { } usage
                 && Report(context, usage, by) is { } finding)
             {
                 findings.Add(finding);

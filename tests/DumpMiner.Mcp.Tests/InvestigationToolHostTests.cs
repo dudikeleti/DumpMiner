@@ -35,7 +35,7 @@ public sealed partial class InvestigationToolHostTests
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
 
         Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
-        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks", "list_fields", "query_heap"],
+        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks", "list_fields", "query_heap", "find_usages"],
             host.QuestionTools.Select(t => t.Name));
         Assert.All(host.QuestionTools, t => Assert.False(JsonNode.Parse(t.Arguments.GetRawText())!["properties"]!.AsObject().ContainsKey("handle")));
         Assert.All(host.QuestionTools, t => Assert.DoesNotContain("handle", JsonNode.Parse(t.Arguments.GetRawText())!["required"]!.ToJsonString(), StringComparison.Ordinal));

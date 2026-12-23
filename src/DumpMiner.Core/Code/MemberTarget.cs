@@ -35,10 +35,19 @@ internal sealed class MemberTarget
     private readonly HashSet<(ulong Module, EntityHandle Handle)> _readers = [];
     private readonly HashSet<(ulong Module, EntityHandle Handle)> _writers = [];
 
-    private MemberTarget(CodeMember member) => Member = member;
+    private MemberTarget(CodeMember member, ClrModule module, MetadataReader reader, EntityHandle handle) => (Member, Module, Reader, Handle) = (member, module, reader, handle);
 
     /// <summary>The field, or the method.</summary>
     public CodeMember Member { get; }
+
+    /// <summary>The module that defines it.</summary>
+    public ClrModule Module { get; }
+
+    /// <summary>The metadata of the module.</summary>
+    public MetadataReader Reader { get; }
+
+    /// <summary>Its definition in the module.</summary>
+    public EntityHandle Handle { get; }
 
     /// <summary>Whether what it has when it has nothing is the number 0.</summary>
     public bool IsNumber => Member.ValueType.Kind is >= ClrElementType.Char and <= ClrElementType.UInt64 or ClrElementType.NativeInt or ClrElementType.NativeUInt;
@@ -57,13 +66,13 @@ internal sealed class MemberTarget
     /// <param name="member">The member; one whose definition is known.</param>
     public static MemberTarget Of(CodeReader code, CodeMember member)
     {
-        var target = new MemberTarget(member);
-        HashSet<string> names = [member.Name];
         if (member.Definition is not (var module, var reader, var handle))
         {
-            return target;
+            throw new ArgumentException($"The module that defines {member} is not known.", nameof(member));
         }
 
+        var target = new MemberTarget(member, module, reader, handle);
+        HashSet<string> names = [member.Name];
         if (!member.IsField)
         {
             Add(target._readers, names, code, module, reader, (MethodDefinitionHandle)handle);

@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.Metadata.Ecma335;
 using DumpMiner.Analysis;
 
 namespace DumpMiner.Code;
@@ -44,6 +45,9 @@ internal sealed class UsageDescriber(MemberUsages usages, SourceLines sources)
         {
             Member = Name(member),
             Kind = !member.IsField ? MemberKind.Method : member.IsStatic ? MemberKind.Static : MemberKind.Field,
+            Parameters = member.IsField ? null : [.. member.Parameters.Select(static p => p.Type.Name)],
+            Module = CodeTarget.FileName(target.Module),
+            MetadataToken = ILNames.Token(MetadataTokens.GetToken(target.Handle)),
             Type = member.ValueType.Name,
             Missing = !target.CanBeMissing ? null : target.IsNumber ? MissingValue.Zero : MissingValue.Null,
             Sets = sets,
@@ -71,7 +75,7 @@ internal sealed class UsageDescriber(MemberUsages usages, SourceLines sources)
             MetadataToken = ILNames.Token(store.Flow.Method.Token),
             ILOffset = Offset(store.Flow, store.At),
             Source = Line(store.Flow, store.At),
-            Value = value is { } of ? _text.Of(of) : store.Clears ? "null" : null,
+            Expression = value is { } of ? _text.Of(of) : store.Clears ? "null" : null,
             Clears = store.Clears,
             InConstructor = usages.Target.Member.IsStatic ? method.Name == ".cctor" : method.IsConstructor && store.Flow.Inputs(store.At) is [var on, ..] && new CodePlace(new CodeScope(store.Flow), on).IsThis,
             Parameter = value is { } given ? Parameter(given) : null,

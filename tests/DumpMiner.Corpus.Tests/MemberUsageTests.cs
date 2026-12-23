@@ -108,7 +108,7 @@ public sealed class MemberUsageTests
                 // Of a property that only writes the field, the calls of its setter are the places.
                 HashSet<(int Method, int Offset)> found =
                 [
-                    .. MemberUsages.Find(session, runtime, code, target).Stores.Where(s => s.Flow.Method.Module.Address == module.Address && (s.Flow.CallAt(s.At) is not { } call || !target.IsReached(call.Method)))
+                    .. MemberUsages.Find(session, runtime, code, target, Cancellation).Stores.Where(s => s.Flow.Method.Module.Address == module.Address && (s.Flow.CallAt(s.At) is not { } call || !target.IsReached(call.Method)))
                         .Select(static s => (s.Flow.Method.Token, s.Flow.Method.Operations[s.At].Offset)),
                 ];
                 wrong.AddRange(expected.Certain.Except(found).Where(p => !target.IsAccessor(module, MetadataTokens.MethodDefinitionHandle(p.Method & 0xFFFFFF))).Select(p => $"{name} not found in {p.Method:x8} at {p.Offset:x}"));

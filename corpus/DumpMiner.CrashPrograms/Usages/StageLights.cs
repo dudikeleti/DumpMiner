@@ -17,8 +17,6 @@ public sealed class StageLightsProgram : UsageProgram
 
     public override string Title => "A lamp was hung without a switch, and the show calls the switch.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.NullReference, At + ".Show.Start", MissingValue.Null,
         ValueSource.Field(At + ".Lamp.Switch").AsKey());
 
@@ -46,7 +44,9 @@ public sealed class StageLightsProgram : UsageProgram
     public override IReadOnlyList<MemberChange> Makes =>
     [
         new(At + ".Rig.Hang", static () => Rig.Hang().Switch),
-        new(At + ".Rig.HangSpot", static () => Rig.HangSpot(null).Switch),
+
+        // What it hands on is its caller's: the constructor that stores its parameter is the code that sets the switch.
+        new(At + ".Rig.HangSpot", static () => Rig.HangSpot(Rig.Nothing).Switch),
         new(At + ".Rig.Wire", static () => Rig.Wire().Switch),
     ];
 

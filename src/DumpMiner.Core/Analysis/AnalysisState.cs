@@ -161,7 +161,8 @@ internal sealed class AnalysisState : IDisposable
     /// <param name="member">The member.</param>
     /// <param name="top">The most places listed of each kind.</param>
     /// <param name="except">The code that failed already, whose uses are not told again.</param>
-    public MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except) => _faultingValues?.UsagesOf(member, top, except);
+    /// <param name="cancellationToken">Cancels the search.</param>
+    public MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except, CancellationToken cancellationToken) => _faultingValues?.UsagesOf(member, top, except, cancellationToken);
 
     private SourceLines Sources(DumpSession session) => _sources ??= new SourceLines(session);
 

@@ -176,6 +176,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("get_metadata", "Show a module's or a type's metadata",
                 "Show the metadata of a module of an open dump, by its file name: its assembly name, version, MVID and attributes, the assemblies it references and whether the process loaded them, and its types in metadata order, each with its token, C# declaration, base type, member counts and the runtime's method table when the runtime loaded it; or of one type, by its full name or token: its declaration, base type, interfaces, attributes and layout, and its fields (with constants and explicit offsets), methods (with RVA, method descriptor for get_method and decompile, and whether the JIT compiled them), properties, events and nested types, each with its token. Types and members are paged. String constants and string arguments of attributes are withheld unless the user started the server with --include-object-contents.",
                 McpArgumentsContext.Default.GetMetadataArguments, McpSchemas.MetadataView, openWorld: online, GetMetadataAsync),
+            Define("find_usages", "Find the code that sets and uses a field",
+                "Search the IL of an open dump's modules for a field, a property or a method, by name: the code that sets the field and what it stores, the code that creates an object and leaves the field without a value, and the code that uses the value, or what the method returns, without a check for null or zero in the same method, each with its method, its expression and its source line. Use it after a finding names a field that was null: to see where the null can come from and where else the same mistake is. It reads code, so it works without a heap, and says what the code does and not what the program did: reflection, serializers and native code can set a field too, and a caller may have checked it. Methods with too many ways through them are listed as not followed, and modules whose code is not there as not read. The text of string literals is withheld unless the user started the server with --include-object-contents, and source files are reduced to their names unless with --include-paths. Paged.",
+                McpArgumentsContext.Default.FindUsagesArguments, McpSchemas.UsageView, openWorld: online, FindUsagesAsync),
             Define("find_roots", "Find what keeps an object alive",
                 "Find the roots that keep one object of an open dump alive, by address: each root that reaches it (such as a static or thread-static field, a thread's stack, a GC handle or the finalization queue), nearest first, with a shortest chain of references from the root to the object and the field behind each step. A thread's stack counts as one root, with each stack slot or register of its frames that holds a reference leading to the object (frame, method, stack pointer, slot as rbp-0x30), as SOS's gcroot lists them. An object no root reaches is garbage. A chain has the same signature as a finding's object path from the same root through the same types. The first call walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.FindRootsArguments, McpSchemas.RootPathView, openWorld: online, FindRootsAsync),
@@ -343,6 +346,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                     .Select(id => Next("get_finding", arguments.Handle, $"{id} is linked to {finding.Id}.", ("findingId", id))),
                 .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ValueComparisonEvidence>().Where(static c => c is { Query: not null, CountMissing: > 0 })
                     .Select(c => Next("query_heap", arguments.Handle, "List the live objects without the value.", WrittenOut(c.Query!))),
+                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<MemberUsageEvidence>().Where(static e => e.Usage is { Sets.Truncated: true } or { Creations.Truncated: true } or { Uses.Truncated: true })
+                    .Select(e => Next("find_usages", arguments.Handle, "List all the code that sets the field and uses it.", ("target", $"{e.Usage.Module}!{e.Usage.Member}"))),
             ],
         };
         return Success(document, McpJsonContext.Default.FindingDetail, redactor);
@@ -1999,6 +2004,41 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Next = next,
         };
         return Success(document, McpJsonContext.Default.MetadataView, redactor);
+    }
+
+    private async Task<ToolResult> FindUsagesAsync(FindUsagesArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        string target = arguments.Target?.Trim() is { Length: > 0 } text ? text : throw new ArgumentException("target is empty.");
+        string query = $"find_usages\n{arguments.Handle}\n{target}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new UsagesRequest { Target = target, Skip = offset, Top = arguments.MaxItems };
+        MemberUsageReport report = await _dumps.UseAnyAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Usages, request, EngineJsonContext.Default.UsagesRequest, AnalysisJsonContext.Default.MemberUsageReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        var redactor = Redactor();
+        MemberUsage[]? members = report.Members is { } found ? [.. found.Select(redactor.Usage)] : null;
+        int total = (members ?? []).Select(static m => Math.Max(m.Sets?.Total ?? 0, Math.Max(m.Creations?.Total ?? 0, m.Uses?.Total ?? 0))).DefaultIfEmpty().Max();
+        Page? position = members is null ? null : Paging.PageOf(total, offset, arguments.MaxItems, query);
+        var document = new UsageView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Target = report.Target,
+            Page = position,
+            Members = members,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position?.NextCursor is { } cursor ? [Next("find_usages", arguments.Handle, "More places follow.", ("target", target), ("cursor", cursor), ("maxItems", arguments.MaxItems))] : Array.Empty<NextCall>(),
+                .. (members ?? []).SelectMany(static m => (CodeLocation[])[.. m.Sets?.Items.Take(1) ?? [], .. m.Creations?.Items.Take(1) ?? [], .. m.Uses?.Items.Take(1) ?? []]).Take(3)
+                    .DistinctBy(static p => (p.Module, p.MetadataToken))
+                    .Select(p => Next("decompile", arguments.Handle, $"The C# of {p.Method}.", ("target", $"{p.Module}!{p.MetadataToken}"))),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.UsageView, redactor);
     }
 
     private async Task<ToolResult> FindRootsAsync(FindRootsArguments arguments, ToolCall call, CancellationToken cancellationToken)

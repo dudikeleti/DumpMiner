@@ -59,11 +59,12 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
     /// <param name="member">The member, as <see cref="OriginOf"/> gave it.</param>
     /// <param name="top">The most places listed of each kind.</param>
     /// <param name="except">The code that failed already, whose uses are not told again.</param>
-    public MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except)
+    /// <param name="cancellationToken">Cancels the search.</param>
+    public MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except, CancellationToken cancellationToken)
     {
         try
         {
-            return new UsageDescriber(MemberUsages.Find(session, runtime, _code, MemberTarget.Of(_code, member)), sources).Describe(skip: 0, top, except);
+            return new UsageDescriber(MemberUsages.Find(session, runtime, _code, MemberTarget.Of(_code, member), cancellationToken), sources).Describe(skip: 0, top, except);
         }
         catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException or IOException)
         {

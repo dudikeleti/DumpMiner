@@ -20,6 +20,15 @@ public sealed record MemberUsage
     /// <summary>Whether it is a field or a method whose result counts.</summary>
     public required MemberKind Kind { get; init; }
 
+    /// <summary>The types of the method's parameters, as C# writes them, which tell it from others of its name; null for a field.</summary>
+    public required IReadOnlyList<string>? Parameters { get; init; }
+
+    /// <summary>File name of the module that defines it.</summary>
+    public required string Module { get; init; }
+
+    /// <summary>Its token in that module: <c>0x04xxxxxx</c> of a field, <c>0x06xxxxxx</c> of a method.</summary>
+    public required string MetadataToken { get; init; }
+
     /// <summary>The type of the field, or what the method returns, as C# writes its definition.</summary>
     public required string Type { get; init; }
 
@@ -127,7 +136,7 @@ public abstract record CodeLocation
 public sealed record MemberSet : CodeLocation
 {
     /// <summary>What it stores, much as the source writes it; null when it lets another method store through the field's address.</summary>
-    public required string? Value { get; init; }
+    public required string? Expression { get; init; }
 
     /// <summary>Whether it always stores null, or 0 to a number.</summary>
     public required bool Clears { get; init; }

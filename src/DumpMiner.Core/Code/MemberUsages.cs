@@ -74,19 +74,21 @@ internal sealed class MemberUsages
     /// <param name="runtime">Its runtime.</param>
     /// <param name="code">Reads its code.</param>
     /// <param name="target">The member.</param>
-    public static MemberUsages Find(DumpSession session, ClrRuntime runtime, CodeReader code, MemberTarget target)
+    /// <param name="cancellationToken">Cancels the search.</param>
+    public static MemberUsages Find(DumpSession session, ClrRuntime runtime, CodeReader code, MemberTarget target, CancellationToken cancellationToken)
     {
-        MemberScan scan = MemberScan.Run(session, runtime, code, target);
+        MemberScan scan = MemberScan.Run(session, runtime, code, target, cancellationToken);
         var usages = new MemberUsages(code, target, scan, [.. runtime.EnumerateModules().Where(static m => !m.IsDynamic && MemberScan.IsProgram(m)).DistinctBy(static m => m.Address)]);
-        usages.Search();
+        usages.Search(cancellationToken);
         return usages;
     }
 
-    private void Search()
+    private void Search(CancellationToken cancellationToken)
     {
         List<(MemberMethod Method, ILFlow Flow, bool Reads, bool Stores, MemberPathsResult? Paths)> followed = [];
         foreach (MemberMethod method in _scan.Methods)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (_code.Method(method.Module, method.Reader, method.Method) is not { } body || _called.Flow(body) is not { } flow)
             {
                 Skip(method);

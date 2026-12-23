@@ -1336,6 +1336,40 @@ public sealed record MetadataView
 }
 
 /// <summary>
+/// Result of <c>find_usages</c>: the code of the dump that sets a field, leaves it without a value, and uses it, or what a
+/// method returns, without a check for null or zero in the same method, one page of each kind of place.
+/// </summary>
+public sealed record UsageView
+{
+    /// <summary>Version of the JSON format, shared by every JSON document DumpMiner writes.</summary>
+    public required string SchemaVersion { get; init; }
+
+    /// <summary>Handle of the dump.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when none could.</summary>
+    public required AnalysisStatus Status { get; init; }
+
+    /// <summary>Why the code was not searched; null when it was.</summary>
+    public required OutcomeReason? ReasonCode { get; init; }
+
+    /// <summary>The target asked for.</summary>
+    public required string Target { get; init; }
+
+    /// <summary>Where this page is in the longest list of places; the lists are paged together. Null when the code was not searched.</summary>
+    public required Page? Page { get; init; }
+
+    /// <summary>The places on this page by member: one member, or each of the methods that share the name; null when the code was not searched.</summary>
+    public required IReadOnlyList<MemberUsage>? Members { get; init; }
+
+    /// <summary>What was left out of this result to protect personal data or to keep it short.</summary>
+    public required Redactions Redactions { get; init; }
+
+    /// <summary>Calls that usually come next.</summary>
+    public required IReadOnlyList<NextCall> Next { get; init; }
+}
+
+/// <summary>
 /// Result of <c>get_object</c>: one object of the dump's heap, with its fields, one page of an array's elements, or a
 /// string's text.
 /// </summary>

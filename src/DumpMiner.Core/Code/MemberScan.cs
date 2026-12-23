@@ -51,10 +51,10 @@ internal sealed class MemberScan
     /// Searches the program's own modules, and the framework's too when the member is one of theirs: code that does not know
     /// the member cannot name it.
     /// </summary>
-    public static MemberScan Run(DumpSession session, ClrRuntime runtime, CodeReader code, MemberTarget target)
+    public static MemberScan Run(DumpSession session, ClrRuntime runtime, CodeReader code, MemberTarget target, CancellationToken cancellationToken)
     {
         var scan = new MemberScan(session, code, target);
-        bool ofFramework = target.Member.Definition is (var defining, _, _) && !IsProgram(defining);
+        bool ofFramework = !IsProgram(target.Module);
         List<(ClrModule Module, MetadataReader Reader)> modules = [];
         foreach (ClrModule module in runtime.EnumerateModules().Where(m => !m.IsDynamic && (ofFramework || IsProgram(m))).DistinctBy(static m => m.Address))
         {
@@ -72,6 +72,7 @@ internal sealed class MemberScan
 
         foreach ((ClrModule module, MetadataReader reader) in modules)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             scan.Search(module, reader);
         }
 
@@ -97,14 +98,10 @@ internal sealed class MemberScan
     // The types whose objects have the member, with the constructors that make one with the field.
     private void FindOwners(List<(ClrModule Module, MetadataReader Reader)> modules)
     {
-        if (_target.Member.Definition is not (var home, var homeReader, var defined))
-        {
-            return;
-        }
-
-        TypeDefinitionHandle declaring = defined.Kind == HandleKind.FieldDefinition
-            ? homeReader.GetFieldDefinition((FieldDefinitionHandle)defined).GetDeclaringType()
-            : homeReader.GetMethodDefinition((MethodDefinitionHandle)defined).GetDeclaringType();
+        (ClrModule home, MetadataReader homeReader) = (_target.Module, _target.Reader);
+        TypeDefinitionHandle declaring = _target.Handle.Kind == HandleKind.FieldDefinition
+            ? homeReader.GetFieldDefinition((FieldDefinitionHandle)_target.Handle).GetDeclaringType()
+            : homeReader.GetMethodDefinition((MethodDefinitionHandle)_target.Handle).GetDeclaringType();
         AddBaseTypes(home, homeReader, declaring);
         _owners.UnionWith(_target.Member.Parameters.Select(static p => Definition(p.Type.Name)));
 
