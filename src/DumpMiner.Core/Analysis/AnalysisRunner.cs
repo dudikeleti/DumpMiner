@@ -192,7 +192,8 @@ public sealed class AnalysisRunner
             }
         }
 
-        yield return new AnalysisCompleted(recorder.Complete());
+        AnalysisReport report = recorder.Complete();
+        yield return new AnalysisCompleted(state?.Session is { } session ? report with { Dump = report.Dump with { SymbolNotes = session.SymbolNotes } } : report);
     }
 
     private IEnumerable<AnalysisUpdate> OpenAndRun(string dumpPath, AnalysisOptions options, CancellationToken cancellationToken)

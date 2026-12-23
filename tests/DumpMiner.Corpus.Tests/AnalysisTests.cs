@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -9,6 +10,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Engine;
 using DumpMiner.Rules;
+using DumpMiner.Symbols;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -86,6 +88,30 @@ public sealed partial class AnalysisTests
         // so that it can still build one, partial, when the engine crashes or hangs.
         AnalysisRecorder recorder = EngineProgress.Replay(runner.Record(report.Dump, options, TimeSpan.Zero), updates);
         Assert.Equal(EngineProgress.WithoutTimes(report), EngineProgress.WithoutTimes(recorder.Complete()));
+    }
+
+    [Fact]
+    public void The_report_says_which_files_the_rules_looked_for()
+    {
+        var corpusCase = CorpusCase.Load("deadlock.net11.0");
+        string cache = Directory.CreateTempSubdirectory("dumpminer-analysis-").FullName;
+        try
+        {
+            var options = new AnalysisOptions { Dump = corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { CacheDirectory = cache, Offline = true } } };
+
+            List<AnalysisUpdate> updates = [.. new AnalysisRunner([new FileLookupRule()]).Run(corpusCase.DumpPath, options, TestContext.Current.CancellationToken)];
+
+            IReadOnlyList<string> whenOpened = Assert.IsType<DumpOpened>(updates[0].Value).Dump.SymbolNotes;
+            IReadOnlyList<string> inTheReport = Assert.IsType<AnalysisCompleted>(updates[^1].Value).Report.Dump.SymbolNotes;
+            Assert.DoesNotContain(whenOpened, IsOfTheRule);
+            Assert.Single(inTheReport, IsOfTheRule);
+        }
+        finally
+        {
+            Directory.Delete(cache, recursive: true);
+        }
+
+        static bool IsOfTheRule(string note) => note.StartsWith(FileLookupRule.File, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]
@@ -307,4 +333,27 @@ public sealed partial class AnalysisTests
 
     [GeneratedRegex(@"[A-Za-z_][\w`]*(?:[.+][\w`<>\[\],]+)+")]
     private static partial Regex DottedName();
+
+    /// <summary>Looks for a file of the runtime that no computer has.</summary>
+    private sealed class FileLookupRule : IRule
+    {
+        public const string File = "Gone.dll";
+
+        public RuleDescriptor Descriptor { get; } = new()
+        {
+            Id = "DM0001",
+            Title = "File lookup (test stub)",
+            Problem = "file-lookup",
+            Cost = RuleCost.Stacks,
+            HeapAccess = HeapAccess.None,
+            Description = "Looks for a file.",
+            MessageFormat = CompositeFormat.Parse("A file is missing."),
+        };
+
+        public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
+        {
+            Assert.Null(context.Session!.Files.FindPEImage(File, 1, 1, checkProperties: true));
+            return new RuledOut("No file.");
+        }
+    }
 }
