@@ -65,7 +65,7 @@ public sealed class ProbeTests
     {
         CorpusCase corpusCase = CorpusCase.Load(id);
         List<string> lines = [$"#### read {id}"];
-        string[] wanted = ["basket-weight", "invoice-total", "order-discount", "VariableShapes.SecondRound", "VariableShapes.EachOfList", "VariableShapes.EachOfArray", "AccessShapes.AsOfNull"];
+        string[] wanted = ["basket-weight", "invoice-total", "order-discount", "VariableShapes.SecondRound", "VariableShapes.EachOfList", "VariableShapes.EachOfArray", "AccessShapes.AsOfNull", "invoice-email", "card-number", "route-stop", "member-points"];
         using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
         {
             ClrRuntime runtime = session.Runtime!;
@@ -84,13 +84,13 @@ public sealed class ProbeTests
                 {
                     ulong at = frame.Faulted ? frame.Address : frame.Address - 1;
                     lines.Add($"{name} {frame.Method.Type.Name?.Split('.')[^1]}.{frame.Method.Name} {frame.Statement} live {frame.Live is not null} failed {frame.Live?.Failed} il {session.Dac!.IlOffset(at)} clrmd-map {frame.Method.ILOffsetMap.Length}");
-                    lines.Add("   args " + V(frame.Live?.Arguments));
-                    lines.Add("   locals " + V(frame.Live?.Locals));
+                    lines.Add("   args " + V(frame.Live?.ReadArguments));
+                    lines.Add("   locals " + V(frame.Live?.ReadLocals));
                     foreach ((ulong start, ulong size) in NativeCode.Regions(session, at))
                     {
                         var one = new byte[1];
                         lines.Add($"   region {start:x} size {size:x} stop +{(long)(at - start):x} readable {Ranges(Enumerable.Range(0, (int)size).Where(i => session.Target.DataReader.Read(start + (ulong)i, one) == 1))}");
-                        lines.Add($"   mapped {Ranges(Enumerable.Range(0, (int)size).Where(i => session.Dac!.IlOffset(start + (ulong)i) is not null))} : {string.Join(" ", session.Dac!.IlOffsets(start, size).Select(m => $"+{m.Start - start:x}={m.Offset}"))}");
+                        lines.Add($"   mapped {Ranges(Enumerable.Range(0, (int)size).Where(i => session.Dac!.IlOffset(start + (ulong)i) is not null))} : {string.Join(" ", session.Dac!.IlOffsets(start, size, at).Select(m => $"+{m.Start - start:x}={m.Offset}"))}");
                     }
                 }
             }
@@ -101,7 +101,7 @@ public sealed class ProbeTests
             File.AppendAllLines(Environment.GetEnvironmentVariable("PROBE_OUT")!, lines);
         }
 
-        static string V(IReadOnlyList<DacVariable>? variables) => variables is null ? "none" : string.Join(" ; ", variables.Select(v => $"{v.Name} {v.Flags} home {v.Home:x} bytes {(v.Bytes is { } b ? Convert.ToHexString(b) : "-")}"));
+        static string V(IReadOnlyList<DacVariable?>? variables) => variables is null ? "none" : string.Join(" ; ", variables.Select(v => v is null ? "FAILED" : $"{v.Name} {v.Flags} home {v.Home:x} bytes {(v.Bytes is { } b ? Convert.ToHexString(b) : "-")}"));
 
         static string Ranges(IEnumerable<int> offsets)
         {
