@@ -6,7 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.2.0] - Unreleased
+## [2.2.0] - 2026-12-23
+
+DumpMiner 2.2 answers questions about the objects on the heap by the values of
+their fields, opens Linux dumps on Windows with the reports that DumpMiner on
+Linux gives, and follows async calls that .NET 11 runs without a state machine.
+The JSON formats are at `schemaVersion` 1.2, which only adds to 1.1.
 
 ### Added
 
