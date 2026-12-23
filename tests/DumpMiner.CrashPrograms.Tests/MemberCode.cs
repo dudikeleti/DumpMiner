@@ -19,6 +19,8 @@ internal sealed class MemberCode
     private static readonly Dictionary<short, OpCode> OpCodesByValue = typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.Static)
         .Select(static f => (OpCode)f.GetValue(null)!).ToDictionary(static c => c.Value);
 
+    private static ReadOnlySpan<byte> InitObj => [0xFE, 0x15];
+
     private MemberCode(IEnumerable<string> uses, IEnumerable<string> sets, IEnumerable<string> makes)
     {
         Uses = [.. uses.Distinct().Order(StringComparer.Ordinal)];
@@ -113,6 +115,7 @@ internal sealed class MemberCode
     private static string Name(MethodBase method) => SourceMethod.Of(method.DeclaringType!.FullName!, method.Name);
 
     /// <summary>Each instruction of a method that names a field or a method, with the definition of what it names.</summary>
+    /// <remarks>Taking a field's address only to clear the field is a write to it.</remarks>
     private static IEnumerable<(MethodBase Method, OpCode Code, MemberInfo Member)> Members(MethodBase method)
     {
         byte[] il = method.GetMethodBody()?.GetILAsByteArray() ?? [];
@@ -121,6 +124,11 @@ internal sealed class MemberCode
             short value = il[at] == 0xFE ? (short)(0xFE00 | il[at + 1]) : il[at];
             OpCode code = OpCodesByValue[value];
             at += code.Size;
+            if (code.OperandType == OperandType.InlineField && il.AsSpan(at + 4).StartsWith(InitObj))
+            {
+                code = code == OpCodes.Ldsflda ? OpCodes.Stsfld : OpCodes.Stfld;
+            }
+
             if (code.OperandType is OperandType.InlineField or OperandType.InlineMethod or OperandType.InlineTok
                 && method.Module.ResolveMember(BinaryPrimitives.ReadInt32LittleEndian(il.AsSpan(at)), Arguments(method.DeclaringType), method is MethodInfo ? method.GetGenericArguments() : null) is { } member
                 && member is FieldInfo or MethodBase && member.Module.Assembly == method.Module.Assembly)

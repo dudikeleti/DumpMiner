@@ -17,8 +17,6 @@ public sealed class PatientDoctorsProgram : UsageProgram
 
     public override string Title => "A new patient has no doctor yet, and the visit's letter is addressed to the doctor's clinic.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.NullReference, At + ".Letters.Address", MissingValue.Null,
         ValueSource.Field(At + ".Patient.Doctor").AsKey());
 

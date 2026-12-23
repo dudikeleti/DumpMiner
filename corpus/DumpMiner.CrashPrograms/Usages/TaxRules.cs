@@ -18,8 +18,6 @@ public sealed class TaxRulesProgram : UsageProgram
 
     public override string Title => "There is no tax rule for a country, and the invoice reads the rate of the rule it was given.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.NullReference, At + ".Invoices.Tax", MissingValue.Null,
         ValueSource.Return(At + ".TaxBook.RuleFor").AsKey().Or(ValueSource.Return(At + ".ITaxBook.RuleFor")));
 

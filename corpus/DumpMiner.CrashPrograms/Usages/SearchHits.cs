@@ -18,8 +18,6 @@ public sealed class SearchHitsProgram : UsageProgram
 
     public override string Title => "No page has the word that was searched for, and the result shows the page's address.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.NullReference, At + ".Results.Top", MissingValue.Null,
         ValueSource.Return(At + ".Index<T>.First").AsKey());
 

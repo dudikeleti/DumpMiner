@@ -17,8 +17,6 @@ public sealed class MeterScalesProgram : UsageProgram
 
     public override string Title => "A meter was never calibrated, and a reading is divided by its scale.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.DivideByZero, At + ".Readings.Units", MissingValue.Zero,
         ValueSource.Field(At + ".Meter.Scale").AsKey());
 

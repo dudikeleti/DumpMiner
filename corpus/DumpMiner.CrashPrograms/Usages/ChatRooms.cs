@@ -17,8 +17,6 @@ public sealed class ChatRoomsProgram : UsageProgram
 
     public override string Title => "The connection of a chat room was dropped, and a message is written to it.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.NullReference, At + ".ChatRoom.Say", MissingValue.Null,
         ValueSource.Field(At + ".ChatRoom._connection").AsKey());
 

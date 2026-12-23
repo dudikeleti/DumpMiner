@@ -17,8 +17,6 @@ public sealed class ShiftPlansProgram : UsageProgram
 
     public override string Title => "A shift has not ended yet, and the payslip reads the value of its end.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.InvalidOperation, At + ".Payslip.Hours", MissingValue.Null,
         ValueSource.Field(At + ".Shift.End").AsKey());
 

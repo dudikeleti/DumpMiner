@@ -17,8 +17,6 @@ public sealed class MenuRowsProgram : UsageProgram
 
     public override string Title => "A row of the menu has no price, and the bill parses the price's text.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.ArgumentNull, At + ".Bill.Add", MissingValue.Null,
         ValueSource.Field(At + ".Row.Price").AsKey());
 

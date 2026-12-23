@@ -31,24 +31,32 @@ public abstract class UsageProgram : CrashProgram
 
 /// <summary>A method that uses the value of a member.</summary>
 /// <param name="Method">The method, as <c>Namespace.Type.Method</c>; what a lambda, an iterator or an async method does is the work of the method it is written in.</param>
-/// <param name="Run">Runs it to its end, on new data without the value.</param>
-public sealed record MemberUse(string Method, Action Run)
+/// <param name="Runs">
+/// Each runs it to its end on new data without the value. A method that uses the member of more than one object, or that
+/// something else than the member can keep from the use, needs a run for each: without one that gets there, the use would be
+/// labelled as one that is safe.
+/// </param>
+public sealed record MemberUse(string Method, params Action[] Runs)
 {
-    /// <summary>The type of the exception that the method itself throws without the value; null when it throws none.</summary>
+    /// <summary>The type of the exception that the method itself throws without the value in one of the runs; null when it throws none.</summary>
     /// <exception cref="InvalidOperationException">Another method threw an exception, which says nothing about this one.</exception>
     public string? Throws()
     {
-        try
+        foreach (Action run in Runs)
         {
-            Run();
-            return null;
+            try
+            {
+                run();
+            }
+            catch (Exception thrown)
+            {
+                return SourceMethod.ThrowerOf(thrown, run.Method.Module.Assembly) == SourceMethod.WithoutTypeArguments(Method)
+                    ? thrown.GetType().FullName
+                    : throw new InvalidOperationException($"{Method} ran into an exception of another method.", thrown);
+            }
         }
-        catch (Exception thrown)
-        {
-            return SourceMethod.ThrowerOf(thrown, Run.Method.Module.Assembly) == SourceMethod.WithoutTypeArguments(Method)
-                ? thrown.GetType().FullName
-                : throw new InvalidOperationException($"{Method} ran into an exception of another method.", thrown);
-        }
+
+        return null;
     }
 }
 

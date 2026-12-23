@@ -17,8 +17,6 @@ public sealed class DriverLogsProgram : UsageProgram
 
     public override string Title => "A truck was sold without its log, and the next trip is written to it.";
 
-    public override bool HeldOut => true;
-
     public override CrashLabel Label { get; } = new(CrashLabel.NullReference, At + ".Truck.Drive", MissingValue.Null,
         ValueSource.Field(At + ".Vehicle.Log").AsKey());
 
@@ -27,7 +25,7 @@ public sealed class DriverLogsProgram : UsageProgram
         new(At + ".Vehicle.get_HasLog", static () => _ = Sold().HasLog),
         new(At + ".Vehicle.get_Trips", static () => _ = Sold().Trips),
         new(At + ".Truck.Load", static () => Sold().Load(3)),
-        new(At + ".Truck.Tow", static () => Sold().Tow(Sold())),
+        new(At + ".Truck.Tow", static () => Sold().Tow(Sold()), static () => Sold().Tow(Garage.Buy())),
         new(At + ".Van.Drive", static () => new Van().Drive(4)),
         new(At + ".Van.Deliver", static () => new Van().Deliver(4)),
         new(At + ".Van.Park", static () => new Van().Park()),
