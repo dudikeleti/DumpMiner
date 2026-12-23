@@ -30,7 +30,7 @@ internal sealed class ValueReader
         _memory = _heap.Runtime.DataTarget.DataReader;
         _pointerSize = (ulong)_memory.PointerSize;
         _signatures = new FieldSignatures(session);
-        Objects = new ObjectReader(_heap, cancellationToken);
+        Objects = new ObjectReader(_heap, _signatures, cancellationToken);
         Collections = new CollectionReader(_heap);
     }
 
@@ -288,7 +288,7 @@ internal sealed class ValueReader
             }
 
             ClrElementType kind = field.ElementType;
-            ClrType? fieldType = field.Type;
+            ClrType? fieldType = Objects.TypeOf(field);
             if (kind == ClrElementType.Struct && (fieldType is null or { MethodTable: 0 } || Objects.IsOtherLayout(fieldType)) && _signatures.NullablePrimitive(field) is { } primitive)
             {
                 // The flag is one byte, and the value lies at the next place aligned for it, which is as many bytes on as it takes.
@@ -314,7 +314,7 @@ internal sealed class ValueReader
                     guards.Add(offset + has.Offset);
                     offset += value.Offset;
                     kind = value.ElementType;
-                    fieldType = value.Type;
+                    fieldType = Objects.TypeOf(value);
                 }
 
                 if (after is not null && kind == ClrElementType.Struct && fieldType is { IsEnum: false })

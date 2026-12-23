@@ -116,8 +116,8 @@ public sealed class RootIndex : IDisposable
     }
 
     /// <summary>A search for what holds many objects, over this index, which must outlive it. The heap must be measurable.</summary>
-    internal HolderIndex Holders() => _index is { } index
-        ? new HolderIndex(index.ClrHeap, index.Heap, index.Referrers, index.Roots, index.FirstObject)
+    internal HolderIndex Holders(FieldSignatures signatures) => _index is { } index
+        ? new HolderIndex(index.ClrHeap, index.Heap, index.Referrers, index.Roots, index.FirstObject, signatures)
         : throw new InvalidOperationException("The heap was not measured.");
 
     /// <summary>The roots that reach the object that starts at <paramref name="address"/>.</summary>

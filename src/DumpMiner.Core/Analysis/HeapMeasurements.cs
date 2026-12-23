@@ -114,7 +114,7 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
             _query = null;
             HeapGraph heap = Heap(cancellationToken);
             int? keep = onePage && options.Top > 0 ? (int)Math.Min(Array.MaxLength, (long)options.Skip + options.Top) : null;
-            _query = HeapQueryRun.Take(session, query, heap, _live!.Totals, () => Roots(cancellationToken).Holders(), keep, cancellationToken);
+            _query = HeapQueryRun.Take(session, query, heap, _live!.Totals, () => Roots(cancellationToken).Holders(new FieldSignatures(session)), keep, cancellationToken);
         }
 
         return _query.Report(query, options, cancellationToken);
