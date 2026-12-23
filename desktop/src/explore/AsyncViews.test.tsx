@@ -288,6 +288,52 @@ describe('the async calls', () => {
         );
     });
 
+    it('count a call that many chains lead to once, and name the thread that blocks on it once', async () => {
+        const report = goldenAsync as unknown as AsyncReport;
+        const [task, call, wait] = report.chains?.items.find((c) => c.number === 1)?.frames ?? [];
+        if (task === undefined || call === undefined || wait === undefined) {
+            throw new Error('The golden async report has no chain of three frames.');
+        }
+
+        const at = (group: number, i: number) => `0x7f16a9${String(group)}${String(i).padStart(5, '0')}`;
+        // Six orders in two batches of three. One call awaits each batch, and a thread blocks on each of those calls.
+        const orders = (threads: readonly (number | null)[]) =>
+            [0, 1, 2, 3, 4, 5].map((i) => {
+                const batch = Math.floor(i / 3) % threads.length;
+                const thread = threads[batch] ?? null;
+                const frames = [
+                    { ...task, address: at(1, i) },
+                    { ...call, address: at(2, i) },
+                    { ...task, address: at(3, batch), kind: 'when-all' as const, depth: 2 },
+                    { ...call, address: at(4, batch), depth: 3, method: 'Shop.Orders.Checkout.PlaceAllAsync' },
+                    {
+                        ...wait,
+                        address: at(5, batch),
+                        depth: 4,
+                        waitingThread: thread === null ? null : { managedThreadId: thread, osThreadId: 6400 + thread },
+                    },
+                ];
+                return { ...chain(i + 1, []), frames, frameCount: frames.length };
+            });
+        const shown = async (items: AsyncChain[]) => {
+            const { text } = await explorer([ask.async()], { asyncCalls: { ...report, chains: { total: items.length, skip: 0, truncated: false, items } } });
+            return text(<ThreadsLists view="async" skip={0} />);
+        };
+        const each =
+            '6 chains alike (5 links each)a Task<decimal> that its owner completes, such as a TaskCompletionSourceawaited by QuoteClient.GetQuoteAsync, suspended at an await (6 calls)awaited by Task.WhenAll, which completes when all its tasks have';
+
+        expect(await shown(orders([4]))).toContain(
+            `${each}awaited by Checkout.PlaceAllAsync, suspended at an awaitwaited for by thread 4, which blocks until it completes: sync over async, which holds that thread for as long as the awaits take`,
+        );
+        const two = `${each} (2 of them)awaited by Checkout.PlaceAllAsync, suspended at an await (2 calls)waited for by`;
+        expect(await shown(orders([4, 9]))).toContain(`${two} threads 4, 9, which block until it completes: sync over async`);
+        expect(await shown(orders([4, null]))).toContain(
+            `${two} thread 4, which blocks until it completes (and 1 thread the dump does not name): sync over async`,
+        );
+        // One thread that blocks on both, as its stack holds two waits.
+        expect(await shown(orders([4, 4]))).toContain(`${two} thread 4, which blocks until it completes: sync over async`);
+    });
+
     it('say which calls can never go on, and keep chains whose waits differ apart', () => {
         const report = goldenAsync as unknown as AsyncReport;
         const hung = { kind: 'completion-source', verdict: 'hung', reachedFrom: null, field: null } as const;

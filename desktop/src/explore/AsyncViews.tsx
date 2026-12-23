@@ -19,6 +19,7 @@ import {
     firesWords,
     frameWords,
     methodWords,
+    objectsOf,
     poolSummary,
     TIMER_KIND,
     timersSummary,
@@ -873,14 +874,16 @@ function rootedWords(chains: readonly AsyncChain[]): string {
 }
 
 /**
- * Frames that wait alike in words, going to the object of the first: how many there are when `counted`, and every
+ * Frames that wait alike in words, going to the object of the first: how many objects they are when `counted`, and every
  * thread that blocks, which is sync over async when the chain `awaits`. Under the first frame, each awaits the frame
  * above it, or blocks on it.
  */
 function PlainFrame({ nodes, counted, awaits }: { nodes: readonly AwaitNode[]; counted: boolean; awaits: boolean }) {
-    const [{ frame }] = nodes as [AwaitNode];
+    const objects = objectsOf(nodes);
+    const [{ frame }] = objects as [AwaitNode];
     const above = counted ? (frame.kind === 'blocking-wait' ? 'waited for by ' : 'awaited by ') : '';
-    const threads = nodes.map((n) => n.frame.waitingThread?.managedThreadId).filter((id): id is number => id !== undefined);
+    const threads = [...new Set(objects.map((n) => n.frame.waitingThread?.managedThreadId).filter((id): id is number => id !== undefined))];
+    const unnamed = objects.filter((n) => n.frame.waitingThread === null).length;
     if (frame.kind === 'blocking-wait' && threads.length > 0) {
         return (
             <>
@@ -893,15 +896,15 @@ function PlainFrame({ nodes, counted, awaits }: { nodes: readonly AwaitNode[]; c
                     </span>
                 ))}
                 , which {threads.length === 1 ? 'blocks' : 'block'} until it completes
-                {threads.length < nodes.length && ` (and ${plural(nodes.length - threads.length, 'thread')} the dump does not name)`}
+                {unnamed > 0 && ` (and ${plural(unnamed, 'thread')} the dump does not name)`}
                 {awaits && `: sync over async, which holds ${threads.length === 1 ? 'that thread' : 'those threads'} for as long as the awaits take`}
             </>
         );
     }
 
     const many =
-        counted && nodes.length > 1
-            ? ` (${frame.kind === 'state-machine' || frame.kind === 'runtime-async-method' ? plural(nodes.length, 'call') : `${count(nodes.length)} of them`})`
+        counted && objects.length > 1
+            ? ` (${frame.kind === 'state-machine' || frame.kind === 'runtime-async-method' ? plural(objects.length, 'call') : `${count(objects.length)} of them`})`
             : '';
     return (
         <>

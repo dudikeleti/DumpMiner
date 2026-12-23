@@ -45,6 +45,10 @@ and this project adheres to
   heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of
   these types. DumpMiner completes it from the types, which the dump does have, and
   shows all of them. SOS stops at the first one.
+- The desktop app's Async calls, in the plain view, counts a call that many
+  chains lead to once, and names a thread that blocks on it once. With 100 calls
+  under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
+  the method that awaits it, and named the thread that blocks 100 times.
 
 ## [2.2.0] - 2026-12-23
 
