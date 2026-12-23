@@ -1035,7 +1035,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         static ulong StateMachineObject(ClrObject call) =>
             call.Type?.GetFieldByName("StateMachine") is { IsObjectReference: true } && call.TryReadObjectField("StateMachine", out ClrObject machine) && machine.IsValid ? machine.Address : 0;
 
-        // Every method of a runtime-async call waits, each kept by an object of its own; the first of the program's is the call.
+        // Every method of a runtime-async call waits, each kept by an object of its own; the first async one of the program's is the call.
         bool AddMethods(RuntimeAsyncCall? call, bool named)
         {
             if (call?.Leaf is { } leaf)
@@ -1050,7 +1050,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                 {
                     unnamed = true;
                 }
-                else if (!named && ClrTasks.IsProgramMethod(method.Name!))
+                else if (!named && method.IsAsync && ClrTasks.IsProgramMethod(method.Name!))
                 {
                     calls.Add(new Call(method.Name!, method.Continuation.Address, call!.Leaf?.Address ?? 0, method.Method));
                     named = true;

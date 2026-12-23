@@ -325,7 +325,7 @@ internal sealed class HttpClientMisuseRule : IRule
             {
                 for (int i = 0; i < call.Methods.Count; i++)
                 {
-                    if (call.Methods[i] is { Name: { } name } suspended && ClrTasks.IsProgramMethod(name))
+                    if (call.Methods[i] is { Name: { } name, IsAsync: true } suspended && ClrTasks.IsProgramMethod(name))
                     {
                         int position = i;
                         ClrObject? instance = Instance(suspended);
@@ -500,12 +500,13 @@ internal sealed class HttpClientMisuseRule : IRule
         }
 
         // What a method of a runtime-async call awaits, by its position: the methods inside it, while they are of
-        // System.Net.Http or the dump does not name them, then what the innermost of them awaits.
+        // System.Net.Http, are not async, so only return what another call does, or are not named in the dump, then what
+        // the innermost of them awaits.
         void EnqueueAwaited(RuntimeAsyncCall call, int position)
         {
             while (--position >= 0)
             {
-                if (call.Methods[position].Name?.StartsWith(HttpNamespace, StringComparison.Ordinal) == false)
+                if (call.Methods[position] is { Name: { } name, IsAsync: true } && !name.StartsWith(HttpNamespace, StringComparison.Ordinal))
                 {
                     return;
                 }

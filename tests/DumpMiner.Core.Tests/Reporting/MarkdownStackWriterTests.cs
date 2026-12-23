@@ -205,6 +205,7 @@ public sealed class MarkdownStackWriterTests
     [InlineData(SourceNote.PdbNotFound, IlOffsetNote.Epilog, "| epilog | PDB not found |")]
     [InlineData(SourceNote.NoIlOffset, IlOffsetNote.MapNotRead, "| IL map not read | IL offset unknown |")]
     [InlineData(SourceNote.NoIlOffset, IlOffsetNote.OtherCode, "| other code version | IL offset unknown |")]
+    [InlineData(SourceNote.NoIlOffset, IlOffsetNote.AsyncWrapper, "| runtime's async wrapper | IL offset unknown |")]
     [InlineData(SourceNote.WindowsPdb, null, "|  | Windows PDB, not read |")]
     [InlineData(SourceNote.NoSequencePoint, null, "|  | no source line |")]
     public void A_frame_without_a_line_says_why(SourceNote note, IlOffsetNote? ilNote, string cells)

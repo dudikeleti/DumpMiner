@@ -476,7 +476,7 @@
           "type": "integer"
         },
         "runtimeAsyncMethods": {
-          "description": "The methods that runtime async suspended in calls that have not completed, which the chains list; null in a report of an earlier version, whose chains do not list them.",
+          "description": "The async methods that runtime async suspended in calls that have not completed, which the chains list; null in a report of an earlier version, whose chains do not list them. A method that is not async, which a chain can list between two that are, is not counted (RuntimeAsyncMethod).",
           "type": [
             "integer",
             "null"
@@ -688,7 +688,7 @@
                         },
                         {
                           "const": "runtime-async-method",
-                          "description": "Not a task: one call of an async method that .NET 11's runtime async runs, suspended at an await: the object that keeps its locals until it resumes. The first of a call's methods waits for what the call awaits, and each other for the one before it to return."
+                          "description": "Not a task: one call of an async method that .NET 11's runtime async runs, suspended at an await: the object that keeps its locals until it resumes. The first of a call's methods waits for what the call awaits, and each other for the one before it to return. The runtime also suspends a method that is not async where one that is awaits it, such as a method that returns another call's Task<T> as a Task: the chain lists it, and Methods, which lists async methods, does not."
                         },
                         {
                           "const": "other",

@@ -1271,6 +1271,9 @@ public sealed class CorpusLabelTests
                     var stock = HttpPools(dump)[facts["stockOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
                     Assert.Equal(facts["stockDropped"]!.GetValue<int>() + facts["stockInUse"]!.GetValue<int>(), stock.Count);
                     Assert.All(stock, p => Assert.True(IsYoung(p.ManagerGeneration) && !p.Disposed));
+                    var sales = HttpPools(dump)[facts["salesOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
+                    Assert.Equal(facts["salesDropped"]!.GetValue<int>() + facts["salesInUse"]!.GetValue<int>(), sales.Count);
+                    Assert.All(sales, p => Assert.True(IsYoung(p.ManagerGeneration) && !p.Disposed));
                     break;
                 }
 
@@ -1530,6 +1533,7 @@ public sealed class CorpusLabelTests
 
             case "async-method-shapes":
             case "async-composed-waits":
+            case "async-forwarded-calls":
                 {
                     // Every labelled call is alive after a full collection and waits, and so is every task in flight.
                     Dictionary<string, int> calls = facts["canEnd"]!.AsObject().ToDictionary(static m => m.Key, static m => m.Value!.GetValue<int>());

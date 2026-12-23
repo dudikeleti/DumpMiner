@@ -392,6 +392,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   `methods` have an empty `stateMachineType`, and `counts` gives how many there
   are (`runtimeAsyncMethods`). A chain can wait for a `value-task-source`, the
   source of a `ValueTask` with no task behind it.
+- A stack's frame can have the `ilOffsetNote` and `variablesNote` `async-wrapper`:
+  it is the wrapper that .NET 11's runtime writes around an async method.
 - Schemas are published in `schemas/1.2/`. The files of 1.1 stay as DumpMiner
   2.1.0 released them.
 

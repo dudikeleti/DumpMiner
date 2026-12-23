@@ -1,6 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
+using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Reproduce;
@@ -28,6 +31,7 @@ public sealed class StackReportTests
         using OpenDump dump = corpusCase.Open();
         IDataReader memory = dump.Runtime.DataTarget.DataReader;
         int dynamicFrames = 0;
+        Dictionary<ulong, MetadataReader?> metadata = [];
         // The images of the modules, measured as a macOS core's must be: ClrMD reads only their headers' size there.
         (ulong Base, ulong Size)[] modules = [.. dump.Runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, memory)))];
         int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
@@ -225,6 +229,18 @@ public sealed class StackReportTests
                 }
 
                 ulong at = Address(frame.InstructionPointer) - (walked == 0 ? 0UL : 1UL);
+                // The wrapper of an async method runs none of its IL, so a map to IL is to other IL.
+                if (IsAsyncWrapper(session, method, metadata) is { } wrapper)
+                {
+                    Assert.True(wrapper == frame.IlOffsetNote is IlOffsetNote.AsyncWrapper, $"Frame {frame.Index} ({frame.Name}, {frame.Method?.MethodDesc}): {(wrapper ? "a" : "no")} wrapper, the report {frame.IlOffset} {frame.IlOffsetNote}.");
+                }
+
+                if (frame.IlOffsetNote is IlOffsetNote.AsyncWrapper)
+                {
+                    Assert.Equal((null, SourceNote.NoIlOffset), (frame.Source, frame.SourceNote));
+                    return;
+                }
+
                 // Where ClrMD's map of the method's current native code holds the instruction, it gives the same offset.
                 if (method.ILOffsetMap.FirstOrDefault(e => e.StartAddress <= at && at < e.EndAddress) is { StartAddress: not 0 } entry)
                 {
@@ -247,6 +263,30 @@ public sealed class StackReportTests
 
         // The compiled regular expression runs in methods the program made.
         Assert.True(dynamicFrames > 0 || corpusCase.Scenario != "regex-backtracking-compiled" || session.Dac is null, $"No frame of {id} runs a dynamic method.");
+    }
+
+    // Whether a method's descriptor is the wrapper of an async method, by what neither the report nor the runtime's
+    // description of its structures says: a method that its metadata marks as async (0x2000) has two descriptors, and the
+    // one its module maps the definition to returns the task, so it is the wrapper. Null where the module maps the
+    // definition to a descriptor of another type, as for a generic one, or none, and for a generic method.
+    private static bool? IsAsyncWrapper(DumpSession session, ClrMethod method, Dictionary<ulong, MetadataReader?> metadata)
+    {
+        if (session.Dac is not { } dac || MetadataTokens.EntityHandle(method.MetadataToken) is not { Kind: HandleKind.MethodDefinition, IsNil: false } handle
+            || dac.MethodDescOf(method.Type.Module.Address, (uint)method.MetadataToken, method.Type.MethodTable) is not (not 0 and var mapped))
+        {
+            return null;
+        }
+
+        ref MetadataReader? reader = ref CollectionsMarshal.GetValueRefOrAddDefault(metadata, method.Type.Module.Address, out bool known);
+        if (!known)
+        {
+            reader = method.Type.Module.IsDynamic ? null : new ModuleSources(session, method.Type.Module).Metadata()?.Provider.GetMetadataReader();
+        }
+
+        // The module maps a generic method to the descriptor of its definition, which has no code.
+        return reader?.GetMethodDefinition((MethodDefinitionHandle)handle) is not { } definition || definition.GetGenericParameters().Count > 0
+            ? null
+            : mapped == method.MethodDesc && ((int)definition.ImplAttributes & 0x2000) != 0;
     }
 
     // A frame ClrMD reads no method of, or a method of a class that no metadata defines, which the runtime names DynamicClass.
@@ -285,7 +325,9 @@ public sealed class StackReportTests
                 }
 
                 // The arguments are this, then the parameters the signature declares.
-                Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
+                Assert.True(frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead or FrameVariablesNote.AsyncWrapper, $"{where}: {frame.VariablesNote}");
+                Assert.Equal(frame.IlOffsetNote is IlOffsetNote.AsyncWrapper, frame.VariablesNote is FrameVariablesNote.AsyncWrapper);
+                Assert.True(frame.VariablesNote is null || frame.Locals is null, $"{where}: {frame.VariablesNote}, with locals.");
                 // A dynamic method, which ClrMD does not name, is static: the runtime's name of it gives its parameters.
                 ClrMethod? method = dump.Runtime.GetMethodByInstructionPointer(Address(frame.InstructionPointer));
                 string? signature = method is null ? frame.Method?.Signature : method.Signature;
@@ -363,6 +405,14 @@ public sealed class StackReportTests
         Assert.NotEmpty(own);
         Assert.All(own, frame =>
         {
+            // The compiler gives no line to the code that starts an async method's state machine, whose MoveNext it called.
+            if (frame.SourceNote is SourceNote.NoSequencePoint)
+            {
+                int dot = frame.Name.LastIndexOf('.');
+                Assert.Contains(program, f => f.Name.StartsWith($"{frame.Name[..dot]}+<{frame.Name[(dot + 1)..]}>d__", StringComparison.Ordinal) && f.Name.EndsWith(".MoveNext", StringComparison.Ordinal));
+                return;
+            }
+
             SourceLocation source = Assert.IsType<SourceLocation>(frame.Source);
             string file = RepositoryFiles.SourceOf(source.File);
             Assert.True(File.Exists(file), $"{frame.Name} names {source.File}, which does not exist.");

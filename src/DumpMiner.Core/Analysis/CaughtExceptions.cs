@@ -32,7 +32,7 @@ internal static class CaughtExceptions
         {
             if (traced.Method is { MethodDesc: not 0 } through && !passedThrough.ContainsKey(through.MethodDesc))
             {
-                passedThrough.Add(through.MethodDesc, traced.InstructionPointer == 0 ? null : StackReport.IlOffset(through, traced.InstructionPointer - 1, session.Dac).Offset);
+                passedThrough.Add(through.MethodDesc, traced.InstructionPointer == 0 ? null : StackReport.IlOffset(through, traced.InstructionPointer - 1, session).Offset);
             }
         }
 
@@ -52,7 +52,7 @@ internal static class CaughtExceptions
             innermost = false;
             if (frame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method }
                 || !passedThrough.TryGetValue(method.MethodDesc, out int? thrownAt) || thrownAt is not { } through
-                || StackReport.IlOffset(method, ip, session.Dac).Offset is not { } offset
+                || StackReport.IlOffset(method, ip, session).Offset is not { } offset
                 || MethodBodyReader.Read(session, method).IL is not { } il)
             {
                 continue;

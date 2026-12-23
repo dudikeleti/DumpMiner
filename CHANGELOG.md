@@ -117,6 +117,12 @@ and this project adheres to
 - On Windows, `reproduce` could fail when two ran at the same time, saying that
   the program's files could not be read: each could drop the other's permission to
   read a folder that both use. They now take turns to give and take it back.
+- An async method that .NET 11 runs without a state machine can stand in two
+  frames of a stack in a row: its own code, and a wrapper the runtime writes
+  around it. `stack` gave the wrapper an IL offset that is not the method's, and
+  so could show a wrong source line, and listed the wrapper's own locals under the
+  method's names and types. It now says that the frame is the wrapper, and
+  `method` no longer maps the wrapper's machine code to the method's IL.
 
 ## [2.1.0] - 2026-12-19
 

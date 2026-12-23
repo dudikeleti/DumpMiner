@@ -198,7 +198,7 @@ public sealed record StackReport
 
             var (index, unwindNote) = (RuntimeEntry)entries[i];
             ClrStackFrame frame = frames[index];
-            ThreadFrame described = Describe(i, index, frame, walk.RootsOf(frame), sources, session.Dac) with { RootsNote = walk.RootsNoteOf(frame), UnwindNote = unwindNote };
+            ThreadFrame described = Describe(i, index, frame, walk.RootsOf(frame), sources, session) with { RootsNote = walk.RootsNoteOf(frame), UnwindNote = unwindNote };
             if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: var method })
             {
                 // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
@@ -267,8 +267,9 @@ public sealed record StackReport
     internal static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
         root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
-    private static ThreadFrame Describe(int index, int walked, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DacProcess? dac)
+    private static ThreadFrame Describe(int index, int walked, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DumpSession session)
     {
+        DacProcess? dac = session.Dac;
         // A caller's frame stands at the instruction after its call, which can belong to the next line.
         ulong at = walked == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
         if (DynamicMethodAt(dac, frame) is { } dynamic)
@@ -279,7 +280,7 @@ public sealed record StackReport
         Frame mapped = ClrMapping.Frame(frame)!;
         // A runtime frame can name a method, such as the native method an InlinedCallFrame calls, but runs none of its IL.
         ClrMethod? running = frame.Kind == ClrStackFrameKind.ManagedMethod ? frame.Method : null;
-        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, at, dac) : (null, null);
+        (int? ilOffset, IlOffsetNote? ilNote) = running is not null ? IlOffset(running, at, session) : (null, null);
         (SourceLocation? source, SourceNote? sourceNote) = (running, ilOffset) switch
         {
             (null, _) => (null, null),
@@ -434,10 +435,16 @@ public sealed record StackReport
     // The IL offset the runtime maps the instruction at ip to, read as debuggers read it: from the map of the native code
     // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still
     // runs another version, such as tier-0 code or code compiled to replace a long-running loop, lies outside; it is
-    // read when the runtime's library cannot be asked. An entry's end is where the next one starts.
-    internal static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, DacProcess? ilOffsets)
+    // read when the runtime's library cannot be asked. An entry's end is where the next one starts. The wrapper of an
+    // async method, when precompiled, has a map too, to offsets in IL that is not the method's.
+    internal static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, DumpSession? session)
     {
-        if (ilOffsets?.IlOffset(ip) is { } found)
+        if (session?.AsyncMethods?.IsWrapper(method.MethodDesc) == true)
+        {
+            return (null, IlOffsetNote.AsyncWrapper);
+        }
+
+        if (session?.Dac?.IlOffset(ip) is { } found)
         {
             return Mapped(found);
         }
@@ -744,6 +751,12 @@ public enum FrameVariablesNote
 
     /// <summary>The runtime's data access library failed to read a variable of the frame from the dump, so neither was read.</summary>
     VariablesNotRead,
+
+    /// <summary>
+    /// The arguments were read, the locals not: the frame is the wrapper that .NET 11's runtime writes around an async
+    /// method, and what it keeps are locals of its own, not those the method declares.
+    /// </summary>
+    AsyncWrapper,
 }
 
 /// <summary>A line of source.</summary>
@@ -791,6 +804,12 @@ public enum IlOffsetNote
     /// compiled to replace a long-running loop on the stack, and the runtime's map of that version could not be read.
     /// </summary>
     OtherCode,
+
+    /// <summary>
+    /// The frame runs none of the method's IL: it is the wrapper that .NET 11's runtime writes around an async method, for
+    /// callers that want its task. The method's own code runs in the frame it called, or ran before.
+    /// </summary>
+    AsyncWrapper,
 }
 
 /// <summary>Why a frame's source line is not known. New values may be added; treat an unknown one as "not known".</summary>

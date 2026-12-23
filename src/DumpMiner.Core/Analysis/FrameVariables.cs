@@ -107,6 +107,12 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             args.Add(Variable(i, name, type, declared, arguments[i], thisOfStruct: parameter < 0 && ofStruct ? method!.Type : null));
         }
 
+        // The library numbers the wrapper's locals, and the method's IL would name and type them as its own.
+        if (method is not null && session.AsyncMethods?.IsWrapper(method.MethodDesc) == true)
+        {
+            return (args, null, FrameVariablesNote.AsyncWrapper);
+        }
+
         if (found.Locals is not { } slots)
         {
             // The library reads the locals from the method's IL header, as debuggers do: a header without a local

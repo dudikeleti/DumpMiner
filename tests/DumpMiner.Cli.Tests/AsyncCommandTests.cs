@@ -149,6 +149,9 @@ public sealed class AsyncCommandTests
     [InlineData("async-composed-waits.net10.0")]
     [InlineData("async-composed-waits.net11.0")]
     [InlineData("async-composed-waits.net11.0-runtime-async")]
+    [InlineData("async-forwarded-calls.net10.0")]
+    [InlineData("async-forwarded-calls.net11.0")]
+    [InlineData("async-forwarded-calls.net11.0-runtime-async")]
     public void A_call_waits_forever_where_rule_DM0010_finds_it_does(string corpusCase)
     {
         string dump = CorpusDump(corpusCase);
@@ -164,7 +167,7 @@ public sealed class AsyncCommandTests
         Assert.Equal(findings.Length == 0, stuck.Count == 0);
 
         string scenario = corpusCase[..corpusCase.IndexOf('.', StringComparison.Ordinal)];
-        if (scenario is "async-hang" or "async-dropped-feeds" or "async-method-shapes" or "async-composed-waits")
+        if (scenario is "async-hang" or "async-dropped-feeds" or "async-method-shapes" or "async-composed-waits" or "async-forwarded-calls")
         {
             Assert.NotEmpty(findings);
         }
@@ -208,6 +211,7 @@ public sealed class AsyncCommandTests
     [InlineData("async-busy-locks", PooledMethod)]
     [InlineData("async-composed-waits")]
     [InlineData("async-dropped-feeds")]
+    [InlineData("async-forwarded-calls")]
     [InlineData("async-hang")]
     [InlineData("async-live-feeds")]
     [InlineData("async-lock-leak")]

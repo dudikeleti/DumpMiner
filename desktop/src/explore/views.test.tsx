@@ -449,6 +449,13 @@ describe('ThreadsView', () => {
         expect(whereWords({ ...frame, ilOffset: null, ilOffsetNote: 'no-map', source: null, sourceNote: 'no-il-offset' }, enter, csharpNames, false)).toBe(
             'In code the runtime made for the method, such as a stub, in its call to Monitor.Enter.',
         );
+        const wrapper: StackFrame = { ...frame, ilOffset: null, ilOffsetNote: 'async-wrapper', source: null, sourceNote: 'no-il-offset' };
+        expect(whereWords(wrapper, enter)).toBe(
+            'In the wrapper the runtime writes around an async method, for callers that want its task; it runs none of the method’s IL, in its call to Monitor.Enter.',
+        );
+        expect(whereWords(wrapper, null, csharpNames, false)).toBe('In code the runtime made to start the async method.');
+        expect(mapNotes([wrapper])).toEqual([]);
+        expect(frameVariablesNoteWords('async-wrapper')).toContain('its locals are its own, not the method’s');
         const runtime = goldenStack.frames.items[1] as StackFrame;
         expect(calleeOf([runtime, frame, enter], enter)).toBe(frame);
         expect(calleeOf([runtime, frame, enter], frame)).toBeNull();
