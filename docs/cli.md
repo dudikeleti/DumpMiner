@@ -2132,9 +2132,25 @@ or whose diff failed (`failed`) is left out of these counts, as an inconclusive
 rule is left out of a rule's. Series are left out with `--max-cost stacks`,
 because a diff walks the heap, and a corpus of only series is then an error.
 
+When cases label what was null or zero in their crashes, as the corpus's
+[crash programs](../corpus/README.md#crash-programs) do, `eval` also compares that
+with the [`faultingValue`](analysis-report.md#what-was-null-or-zero) of each
+exception, and gives for each scenario, OS and runtime the share of crashes where:
+
+- the analysis named the right place and no wrong one (`right`);
+- it named a place that held a value, or any place for an exception that tells of
+  no missing value, a trap (`wrong`);
+- it also followed the value back to where it came from (`origins`);
+- what it named is true, but not the place that a reader needs (`incomplete`), or
+  it named nothing (`silent`).
+
+The programs that DumpMiner was built with and the ones held out for the
+measurement are counted apart.
+
 The JSON report's `schemaVersion` follows the rules of the
 [analysis report](analysis-report.md#versioning). Version 0.2 counts the tolerated
-labels of a rule's problem in that rule's recall and adds `series`.
+labels of a rule's problem in that rule's recall and adds `series`. Version 0.3
+adds `faultingValues` and each case's `crashes`.
 
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.

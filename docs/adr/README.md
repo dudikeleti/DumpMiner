@@ -29,6 +29,7 @@ supersedes it and links back.
 | [0020](0020-same-reports-on-another-computer.md) | A dump gives the same reports on a computer that did not write it | Accepted |
 | [0021](0021-linux-dumps-on-windows.md) | Read Linux dumps on Windows with Microsoft's own DAC | Accepted |
 | [0022](0022-heap-queries-are-data.md) | A heap query is data, read strictly | Accepted |
+| [0023](0023-what-was-null-is-shown-or-not-said.md) | What was null is shown by the dump, or not said | Accepted |
 
 ## Format
 
