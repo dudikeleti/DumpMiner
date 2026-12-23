@@ -23,10 +23,14 @@ internal sealed class NativeCode
     private readonly Dictionary<ulong, int> _byAddress = [];
     private readonly List<int>[] _before;
     private readonly (int Registers, bool Calls)[] _writes;
-    private readonly NativeDisassembler.TargetResolver _targets;
+    private readonly Func<Instruction, CallTarget?> _targets;
     private readonly int[] _arguments;
 
-    private NativeCode(List<Instruction> instructions, bool windows, NativeDisassembler.TargetResolver targets)
+    /// <summary>Creates the code from its instructions.</summary>
+    /// <param name="instructions">The instructions, by address.</param>
+    /// <param name="windows">Whether it follows the calling convention of Windows, else that of the other systems.</param>
+    /// <param name="targets">What a call reaches; null when that is not known.</param>
+    public NativeCode(IReadOnlyList<Instruction> instructions, bool windows, Func<Instruction, CallTarget?> targets)
     {
         Instructions = instructions;
         Volatile = windows ? WindowsVolatile : UnixVolatile;
@@ -106,7 +110,8 @@ internal sealed class NativeCode
             }
         }
 
-        return new NativeCode(instructions, memory.TargetPlatform == OSPlatform.Windows, new NativeDisassembler.TargetResolver(runtime, 64, regions));
+        var targets = new NativeDisassembler.TargetResolver(runtime, 64, regions);
+        return new NativeCode(instructions, memory.TargetPlatform == OSPlatform.Windows, i => targets.For(i));
     }
 
     /// <summary>The position of the instruction that starts at an address; -1 when none does.</summary>
@@ -137,7 +142,7 @@ internal sealed class NativeCode
     public int? Argument(int index) => index < _arguments.Length ? _arguments[index] : null;
 
     /// <summary>What the call at a position reaches; null when that is not known.</summary>
-    public CallTarget? Target(int index) => _targets.For(Instructions[index]);
+    public CallTarget? Target(int index) => _targets(Instructions[index]);
 
     /// <summary>The number <see cref="X64Registers"/> gives a general-purpose register or a part of it; null for any other register.</summary>
     public static int? Number(Register register) => register.IsGPR() ? register.GetFullRegister() - Register.RAX : null;
