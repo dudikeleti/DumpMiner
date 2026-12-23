@@ -2,9 +2,10 @@
 # SPDX-License-Identifier: Apache-2.0
 """Checks that a built dumpminer serves MCP as a client starts it.
 
-usage: mcp_handshake.py <dumpminer> [<dump>]
+usage: mcp_handshake.py [--dump <dump>] <command>...
 
-Starts `<dumpminer> mcp --offline` and speaks to it over standard input and output as an MCP client does: initialize
+The command is what starts dumpminer: its path, or several arguments, such as `dnx dumpminer --yes --`. The script
+starts `<command>... mcp --offline` and speaks to it over standard input and output as an MCP client does: initialize
 with a protocol version the server supports, notifications/initialized, tools/list (the core tools are there, and the
 tools that need an option of the server are not), and a call of list_rules, which needs no dump. With a dump, also
 open_dump, analyze_dump (the result has a verdict) and close_dump. Then it closes the server's input, as a client that
@@ -13,10 +14,12 @@ quits does, and the server must exit with 0.
 Exits with 0 when every step passed, 1 otherwise. The server's own log goes to standard error.
 """
 
+import argparse
 import json
 import os
 import queue
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -198,12 +201,19 @@ def fail_on(problems: list[str]):
 
 
 def main(arguments: list[str]) -> int:
-    if len(arguments) not in (1, 2):
-        print(__doc__.strip().splitlines()[2], file=sys.stderr)
-        return 2
-    executable, dump = arguments[0], arguments[1] if len(arguments) == 2 else None
+    parser = argparse.ArgumentParser(description="Checks that a built dumpminer serves MCP as a client starts it.")
+    parser.add_argument("--dump", help="a dump to open and analyse")
+    parser.add_argument("command", nargs=argparse.REMAINDER, help="what starts dumpminer")
+    options = parser.parse_args(arguments)
+    if not options.command:
+        parser.error("the command that starts dumpminer is missing")
+    # The full path, with its extension: Windows starts a batch file, as dnx and an installed tool are, only by that.
+    executable = shutil.which(options.command[0])
+    if executable is None:
+        print(f"error: {options.command[0]} was not found", file=sys.stderr)
+        return 1
     try:
-        handshake([executable, "mcp", "--offline"], dump)
+        handshake([executable, *options.command[1:], "mcp", "--offline"], options.dump)
     except (HandshakeError, OSError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 1

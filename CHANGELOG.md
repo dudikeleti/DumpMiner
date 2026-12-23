@@ -58,6 +58,11 @@ and this project adheres to
   `threadpool` names the method that a queued one resumes. A program built with
   state machines and the same program built with runtime async give the same
   findings, which the tests check on every scenario with async methods.
+- The MCP server is in the [MCP Registry](https://registry.modelcontextprotocol.io)
+  as `io.github.dudikeleti/dumpminer`, and nuget.org lists its package among MCP
+  servers. A client that adds servers from either starts it without installing
+  DumpMiner first; it needs the .NET SDK 10 or later
+  ([setting up](docs/mcp.md#setting-up)).
 
 ### Changed
 

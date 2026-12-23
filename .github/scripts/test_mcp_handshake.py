@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: Apache-2.0
 """Tests of mcp_handshake.py, against a fake server: python3 -m unittest discover -s .github/scripts"""
 
+import contextlib
+import io
 import sys
 import unittest
 
 import mcp_handshake
-from mcp_handshake import CORE_TOOLS, HandshakeError, check_rules, check_tools, handshake
+from mcp_handshake import CORE_TOOLS, HandshakeError, check_rules, check_tools, handshake, main
 
 # A server that answers as dumpminer mcp does. Its first argument says how it misbehaves, its second lists its tools.
 FAKE_SERVER = r"""
@@ -106,6 +108,21 @@ class HandshakeTests(unittest.TestCase):
     def test_a_server_that_does_not_start_fails(self):
         with self.assertRaisesRegex(HandshakeError, "closed its output before it answered initialize"):
             handshake([sys.executable, "-I", "-c", "pass"], None, log=lambda line: None)
+
+
+class CommandTests(unittest.TestCase):
+    def test_a_command_of_several_arguments_is_started_with_mcp_after_them(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            code = main(["--dump", "app.dmp", sys.executable, "-I", "-c", FAKE_SERVER, "good", ",".join(CORE_TOOLS)])
+        self.assertEqual(code, 0)
+        self.assertIn("close_dump: closed", output.getvalue())
+
+    def test_a_command_that_is_not_found_fails(self):
+        output = io.StringIO()
+        with contextlib.redirect_stderr(output):
+            self.assertEqual(main(["no-such-dumpminer"]), 1)
+        self.assertIn("no-such-dumpminer was not found", output.getvalue())
 
 
 class CheckTests(unittest.TestCase):
