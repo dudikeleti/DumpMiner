@@ -1,0 +1,31 @@
+{
+  "title": "Disposed objects that are still referenced",
+  "description": "Lists the live objects whose own flag says that they were disposed, and the fields that hold them: a connection that was closed and stays in a list, a handler that is still subscribed.",
+  "query": {
+    "name": "disposed-objects",
+    "where": [
+      {
+        "field": "disposed()",
+        "op": "eq",
+        "value": true
+      }
+    ],
+    "show": [
+      "disposed()"
+    ],
+    "holders": true
+  },
+  "parameters": [
+    {
+      "name": "flag",
+      "kind": "field",
+      "targets": [
+        "where[0].field",
+        "show[0]"
+      ],
+      "required": false,
+      "default": "disposed()",
+      "description": "The flag that says so: disposed() looks for the names programs commonly give it, such as _disposed; name another field for a type that uses another name."
+    }
+  ]
+}

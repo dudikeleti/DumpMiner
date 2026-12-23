@@ -1,0 +1,51 @@
+{
+  "title": "Collections and arrays with much unused room",
+  "description": "Lists the collections and arrays that have room for many items and use little of it, most unused bytes first, and the fields that hold them: a list that was created too large, a dictionary that was emptied and keeps its memory.",
+  "query": {
+    "name": "nearly-empty-collections",
+    "where": [
+      {
+        "field": "capacity()",
+        "op": "ge",
+        "value": 1000
+      },
+      {
+        "field": "fillPercent()",
+        "op": "le",
+        "value": 10
+      }
+    ],
+    "orderBy": "unusedBytes()",
+    "show": [
+      "capacity()",
+      "filled()",
+      "unusedBytes()"
+    ],
+    "holders": true
+  },
+  "parameters": [
+    {
+      "name": "capacity",
+      "kind": "integer",
+      "targets": [
+        "where[0].value"
+      ],
+      "required": false,
+      "default": 1000,
+      "minimum": 1,
+      "description": "Fewest items a collection must have room for to be listed."
+    },
+    {
+      "name": "fillPercent",
+      "kind": "integer",
+      "targets": [
+        "where[1].value"
+      ],
+      "required": false,
+      "default": 10,
+      "minimum": 0,
+      "maximum": 100,
+      "description": "Most of its room, in percent, that a collection may use to be listed."
+    }
+  ]
+}

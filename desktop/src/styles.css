@@ -815,6 +815,18 @@ ul.parts ul.parts {
 
 .owner-tree {
     margin: 0.5rem 0;
+    container-type: inline-size;
+}
+
+/* In a narrow window an owner's size goes under its name, which needs the width. */
+@container (max-inline-size: 30rem) {
+    .owner {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .owner .part-size {
+        text-align: start;
+    }
 }
 
 /*

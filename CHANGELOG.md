@@ -10,6 +10,16 @@ and this project adheres to
 
 ### Added
 
+- Heap queries: `dumpminer query` finds the objects of a type, or of the whole
+  heap, by the values of their fields, or counts them by those values, and says
+  what holds them. Eight queries come with it, whose numbers can be changed:
+  objects by the value of a field, how many objects have each value, a key
+  loaded again and again, the biggest collections, collections that are nearly
+  empty, objects that were disposed and are still alive, a text in strings, and
+  events with many subscribers. `dumpminer queries` lists them, and
+  `dumpminer fields` lists the fields that a query can use for a type. A query
+  is a JSON file that can be saved, changed and kept with the code
+  ([heap queries](docs/heap-queries.md)).
 - `--program <folder>` in every command that opens a dump, which only `reproduce`
   had: the folder with the program's files, such as its publish folder, for the
   code a dump leaves to them. A dump read on a computer that did not write it now

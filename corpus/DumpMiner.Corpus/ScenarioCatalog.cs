@@ -19,7 +19,7 @@ internal static class ScenarioCatalog
             UiSyncOverAsyncScenario.WindowsForms, UiSyncOverAsyncScenario.Wpf, UiSyncOverAsyncScenario.WindowsFormsHang,
             UiSyncOverAsyncScenario.ApplicationContext, UiSyncOverAsyncScenario.FloodedQueue, UiSyncOverAsyncScenario.WaitAll,
             UiSyncOverAsyncScenario.WaitWithTimeout, UiSyncOverAsyncScenario.NoContext, new ObjectHeadersScenario(), new MemoryShapesScenario(),
-            new TypeLayoutsScenario(),
+            new TypeLayoutsScenario(), new StoredOrdersScenario(), new CollectionShapesScenario(), new HeldObjectsScenario(), new ClinicRecordsScenario(),
         ];
 #else
     [
@@ -49,6 +49,10 @@ internal static class ScenarioCatalog
         new ObjectHeadersScenario(),
         new MemoryShapesScenario(),
         new TypeLayoutsScenario(),
+        new StoredOrdersScenario(),
+        new CollectionShapesScenario(),
+        new HeldObjectsScenario(),
+        new ClinicRecordsScenario(),
         new BoundedCacheScenario(),
         new SlowFinalizerScenario(),
         new HandledExceptionScenario(),

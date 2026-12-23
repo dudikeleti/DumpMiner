@@ -60,6 +60,8 @@ COMMANDS = {
     "locks": [],
     "types": [],
     "objects": ["--min-bytes", "20000"],
+    "query": ["--ready", "biggest-collections"],
+    "fields": ["--type", "System.Exception"],
     "handles": [],
     "finalizer": [],
     "segments": [],

@@ -1849,11 +1849,65 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            // HeapQueryTests asks every query of these four and compares the answers. Here a few of the answers are worked out
+            // from the objects without DumpMiner's reader, so that a fault of both the labels and the reader shows.
+            case "stored-orders":
+                {
+                    ClrObject orders = dump.StaticObject("DumpMiner.Corpus.Scenarios.Marketplace.Archive.<Current>k__BackingField").ReadObjectField("<Orders>k__BackingField");
+                    ClrArray items = orders.ReadObjectField("_items").AsArray();
+                    ClrObject[] kept = [.. Enumerable.Range(0, orders.ReadField<int>("_size")).Select(i => items.GetObjectValue(i))];
+                    Assert.Equal(QueryAnswer(facts, "status"), kept.Count(static o => o.ReadField<int>("<Status>k__BackingField") == 5));
+                    Assert.Equal(QueryAnswer(facts, "tenant"), kept.Count(static o => o.ReadObjectField("<TenantId>k__BackingField") is { IsNull: false } tenant && tenant.AsString() == "south"));
+                    Assert.Equal(QueryAnswer(facts, "tenant-null"), kept.Count(static o => o.ReadObjectField("<TenantId>k__BackingField").IsNull));
+                    break;
+                }
+
+            case "collection-shapes":
+                {
+                    ClrObject room = dump.StaticObject("DumpMiner.Corpus.Scenarios.Shelves.Stockroom.<Current>k__BackingField");
+                    foreach (string field in (string[])["PresizedList", "PresizedStructList", "FullList"])
+                    {
+                        ClrObject list = room.ReadObjectField(field);
+                        int size = list.ReadField<int>("_size");
+                        int capacity = list.ReadObjectField("_items").AsArray().Length;
+                        Assert.Equal(size * 10 <= capacity, HasQueryRow(facts, "nearly-empty", capacity, size));
+                        Assert.Equal(size >= 1_000, HasQueryRow(facts, "many-items", size));
+                    }
+
+                    break;
+                }
+
+            case "held-objects":
+                {
+                    ClrObject[] objects = [.. dump.Runtime.Heap.EnumerateObjects().Where(static o => o.IsValid)];
+                    Assert.Equal(QueryAnswer(facts, "disposed-by-field"), objects.Count(static o => o.Type!.GetFieldByName("disposedValue") is not null && o.ReadField<bool>("disposedValue")));
+
+                    // The answer is about the texts the desk holds; the program has the text in others too, such as its literal.
+                    int texts = objects.Count(static o => o.Type!.IsString && o.AsString(int.MaxValue)!.Contains("Floodgate-7", StringComparison.Ordinal));
+                    Assert.InRange(QueryAnswer(facts, "text-inside"), 5, texts - 1);
+                    break;
+                }
+
+            case "clinic-records":
+                {
+                    ClrObject[] visits = [.. dump.Runtime.Heap.EnumerateObjects().Where(static o => o is { IsValid: true, Type: { } type } && type.GetFieldByName("<Urgency>k__BackingField") is not null && type.GetFieldByName("_key") is not null)];
+                    Assert.Equal(QueryAnswer(facts, "key-in-generic-base"), visits.Length);
+                    Assert.Equal(QueryAnswer(facts, "no-notes"), visits.Count(static v => v.ReadObjectField("<Notes>k__BackingField").IsNull));
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;
         }
     }
+
+    private static JsonNode QueryLabel(JsonObject facts, string name) => facts["queries"]!.AsArray().Single(q => q!["name"]!.GetValue<string>() == name)!["answer"]!;
+
+    private static int QueryAnswer(JsonObject facts, string name) => QueryLabel(facts, name)["count"]!.GetValue<int>();
+
+    private static bool HasQueryRow(JsonObject facts, string name, params int[] values) =>
+        QueryLabel(facts, name)["shown"]!.AsArray().Any(row => row!.AsArray().Select(static v => v!["text"]!.GetValue<string>()).SequenceEqual(values.Select(static v => v.ToString(CultureInfo.InvariantCulture))));
 
     /// <summary>
     /// Asserts what the corpus profiler did to the methods of the profiler-rewritten-il scenarios: each labelled method that

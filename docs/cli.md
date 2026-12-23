@@ -21,6 +21,10 @@ dumpminer types app.dmp                     # the live objects by type, most byt
 dumpminer types app.dmp --liveness all --by-method-table  # every object by method table, live and dead, as SOS dumpheap -stat
 dumpminer objects app.dmp --type Shop.CacheEntry  # the live objects of one type, largest first, with their addresses
 dumpminer objects app.dmp --min-bytes 85000 # the largest live objects of every type
+dumpminer query app.dmp --type Shop.Order --where "Status = Paid" --group-by TenantId  # objects by the values of their fields
+dumpminer query app.dmp --ready biggest-collections  # a query that comes with DumpMiner
+dumpminer fields app.dmp --type Shop.Order  # the fields a query can use for the objects of a type
+dumpminer queries                           # the queries that come with DumpMiner, and what can be changed in each
 dumpminer handles app.dmp                   # the GC handles: strong, pinned, weak, dependent, with their objects
 dumpminer finalizer app.dmp                 # the objects whose finalizers are still to run, queued ones first
 dumpminer segments app.dmp                  # the managed heap's segments or regions and the memory each holds
@@ -735,6 +739,78 @@ The command keeps only the objects up to the end of the page, `--skip` plus
 `--top`, however many the type has; `--top 0` keeps every one, in memory or,
 when many, in a temporary file as `retained` keeps its arrays. It takes the same
 DAC and symbol options as `analyze`, and exits like `retained`.
+
+### `query <dump>`
+
+Finds the objects of the heap by the values of their fields, or counts them by
+those values: a query that comes with DumpMiner (`--ready`), one in a file
+(`--file`), or one written with the other options. It lists what matches and
+judges nothing. [Heap queries](heap-queries.md) describes how fields and values
+are named, what counts as equal, and the answer.
+
+```shell
+dumpminer query app.dmp --type Shop.Order --where "Status = Paid" --where "Total.Amount >= 1000" --show Customer.Name
+dumpminer query app.dmp --type Shop.Order --derived --group-by TenantId --group-by Status --sum Total.Amount
+dumpminer query app.dmp --where "value() contains Password=" --holders
+dumpminer query app.dmp --ready repeated-keys --set type=Shop.Product --set key=Id
+```
+
+| Option | Meaning |
+|---|---|
+| `--ready <name>` | A query that comes with DumpMiner, as `queries` lists them. |
+| `--set <name=value>` | A parameter of the ready-made query. Repeat for more. |
+| `--file <file>` | A query in JSON ([`heap-query.schema.json`](../schemas/1.2/heap-query.schema.json)). |
+| `--type <name>` | The full name of the type whose objects to look at. Without it, the objects of every type. |
+| `--derived` | Look at the objects of the types that derive from it, or implement it, too. |
+| `--where <condition>` | What an object must match: a field, an operator and a value. The operators are `=`, `!=`, `<`, `<=`, `>`, `>=`, `contains`, `starts-with`, `ends-with` and `same-as`. Quote text that could be read as another value: `"Code = \"5\""`. Repeat for more; an object must match all. |
+| `--ignore-case` | Compare text without regard to upper and lower case. |
+| `--group-by <field>` | Count the objects by this field instead of listing them. Repeat to count by a combination. |
+| `--min-count <n>` | With `--group-by`, list only values that at least this many objects share. |
+| `--sum <field>` | A number to add up over the objects that match, and over each group. |
+| `--order-by <field>` | What to order by, largest first: a field, `size()` by default; with `--group-by`, `count` (default), `bytes` or `sum`. |
+| `--ascending` | Smallest first. |
+| `--show <field>` | A field to show of each object listed. Repeat for more. |
+| `--holders` | Show the fields and roots that hold the objects, directly or through collections. |
+| `--liveness live\|dead\|all` | Which objects to look at. Default: `live`. |
+| `--generation <part>` | Look at the objects of this part of the heap only: `gen0`, `gen1`, `gen2`, `large`, `pinned` or `frozen`. |
+| `--max-length <n>` | Show at most this many characters of each text; 0 shows all. Default: 200. |
+| `--save-query <file>` | Also write the query, as JSON for `--file`, to this file. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`heap-query-report.schema.json`](../schemas/1.2/heap-query-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+| `--top <n>` | List at most this many objects or groups; 0 lists all. Default: 50. |
+| `--skip <n>` | Leave out this many of the first objects or groups. Default: 0. |
+
+`query` is a [page](#pages-of-a-list) of the objects or groups. It takes the same
+DAC and symbol options as `analyze`, and exits like `retained`. A field that no
+object has, or a value that means nothing for it, exits with 2 and names those
+there are; no match exits with 0.
+
+### `fields <dump> --type <name>`
+
+Lists what a query can read of the objects of a type: the fields by the names
+`query` takes, those of structs they hold too, what each holds in this dump, the
+members of an enum, and the computed values that apply.
+
+| Option | Meaning |
+|---|---|
+| `--type <name>` | The full name of the type, as `types` lists it. Required. |
+| `--exact` | Leave out the fields that only types that derive from it have. |
+| `--path <field>` | A field that references objects, as `Customer` or `Customer.Address`: list the fields of those objects. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`field-list-report.schema.json`](../schemas/1.2/field-list-report.schema.json)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+What a field of type `object` or of a base type holds is read from the first 500
+live objects of each type. It takes the same DAC and symbol options as `analyze`,
+and exits like `retained`.
+
+### `queries`
+
+Lists the queries that come with DumpMiner, with what can be changed in each,
+and the operators and computed values that any query can use; `--json` writes
+them as the [query catalog](../schemas/1.2/query-catalog.schema.json). It reads
+no dump.
 
 ### `handles <dump>`
 
@@ -2092,13 +2168,16 @@ is installed. The name is one of:
   `dump-info`, `error-report`, `module-report`, `explanation`, `memory-report`,
   `diff-report`, `retained-report`, `whatif-report`, `thread-report`,
   `threadpool-report`, `timer-report`, `async-report`, `lock-report`,
-  `type-report`, `object-list-report`, `object-report`, `object-comparison`,
+  `type-report`, `object-list-report`, `heap-query-report`,
+  `field-list-report`, `object-report`, `object-comparison`,
   `stack-report`, `method-report`, `decompile-report`, `metadata-report`,
   `root-path-report`, `referrer-report`, `handle-report`,
   `finalizer-queue-report`, `segment-report`, `runtime-report`, `whatis-report`,
   `exception-list-report`, `string-report`, `sync-block-report`,
   `heap-verification-report`, `out-of-memory-report`, `memory-read-report`,
   `reproduce-report`;
+- the queries that come with DumpMiner, `query-catalog`, and what `query --file`
+  reads, `heap-query`: the one format here that DumpMiner reads and you write;
 - an investigation or an evaluation: `investigation`, `evaluation-report`,
   `investigation-evaluation`;
 - the result of an [MCP tool](mcp.md#tools): `mcp-opened-dump`,
@@ -2137,7 +2216,7 @@ chain in `roots`, which `--max-steps` shortens in the middle, say where with
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `object`, `roots` or `referrers` reads, a rule could not decide because the dump lacks part of the heap or because it does not read the dump's runtime (as on .NET Framework), the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely; a case whose rules only could not decide, as on .NET Framework, still counts as analysed. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `query`, `fields`, `object`, `roots` or `referrers` reads, a rule could not decide because the dump lacks part of the heap or because it does not read the dump's runtime (as on .NET Framework), the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely; a case whose rules only could not decide, as on .NET Framework, still counts as analysed. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, a dump beyond what this version can measure, or DumpMiner ran out of memory. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 

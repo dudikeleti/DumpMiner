@@ -23,6 +23,7 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
     private TypeCensus? _types;
     private ObjectList? _objects;
     private StringCensus? _strings;
+    private HeapQueryRun? _query;
     private RetainedReport? _retained;
     private HeapCensus? _census;
     private HeapCensus? _ownedCensus;
@@ -87,6 +88,46 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         }
 
         return _strings.Report(options);
+    }
+
+    /// <summary>
+    /// The answer to <paramref name="query"/>. The last query's objects or groups serve every page of its answer; another
+    /// query looks at the objects of the marked heap again.
+    /// </summary>
+    /// <param name="query">The query.</param>
+    /// <param name="options">The page.</param>
+    /// <param name="onePage">Whether no other page will be asked for, so that only the objects up to its end are kept.</param>
+    /// <param name="cancellationToken">Cancels the walk.</param>
+    /// <exception cref="ArgumentException">The query is not valid, or not one this dump can answer.</exception>
+    public HeapQueryReport Query(HeapQuery query, HeapQueryOptions options, bool onePage, CancellationToken cancellationToken)
+    {
+        HeapQuery.Validate(query);
+        HeapQueryOptions.Validate(options);
+        if (RetainedAnalysis.Shortfall(session) is { } shortfall)
+        {
+            return HeapQueryRun.NotMeasured(Summary(), query, shortfall, totalMs: 0);
+        }
+
+        if (_query?.Holds(query, options) != true)
+        {
+            _query?.Dispose();
+            _query = null;
+            HeapGraph heap = Heap(cancellationToken);
+            int? keep = onePage && options.Top > 0 ? (int)Math.Min(Array.MaxLength, (long)options.Skip + options.Top) : null;
+            _query = HeapQueryRun.Take(session, query, heap, _live!.Totals, () => Roots(cancellationToken).Holders(), keep, cancellationToken);
+        }
+
+        return _query.Report(query, options, cancellationToken);
+    }
+
+    /// <summary>What a query can read of the objects of a type, from the marked heap.</summary>
+    /// <exception cref="ArgumentException">The type has no name, or the path names no field of it.</exception>
+    public FieldListReport Fields(FieldListOptions options, CancellationToken cancellationToken)
+    {
+        FieldListOptions.Validate(options);
+        return RetainedAnalysis.Shortfall(session) is { } shortfall
+            ? FieldListReport.NotMeasured(Summary(), options, shortfall)
+            : FieldListReport.Of(session, Summary(), Heap(cancellationToken), options, cancellationToken);
     }
 
     /// <summary>
@@ -205,11 +246,13 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         return WhatIfAnalysis.Measure(Summary(), before, GraphMs + _dominators!.Value.Ms, cuts, options, cancellationToken);
     }
 
-    /// <summary>Releases the memory-mapped arrays of the graphs, the dominator tree, the index and the last object list.</summary>
+    /// <summary>Releases the memory-mapped arrays of the graphs, the dominator tree, the index, the last object list and the last query.</summary>
     public void Dispose()
     {
         _objects?.Dispose();
         _objects = null;
+        _query?.Dispose();
+        _query = null;
         _roots?.Dispose();
         _roots = null;
         if (_dominators is var (tree, _))
