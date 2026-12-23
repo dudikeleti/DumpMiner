@@ -308,6 +308,12 @@ export function alike(nodes: readonly AwaitNode[]): AwaitNode[][] {
     return [...groups.values()];
 }
 
+/**
+ * The frames, once for each object. Chains that lead to the same call each list it, and so does a chain that reaches it
+ * in two ways, so frames that wait alike can be fewer objects.
+ */
+export const objectsOf = (nodes: readonly AwaitNode[]): AwaitNode[] => [...new Map(nodes.map((n) => [n.frame.address, n])).values()];
+
 /** What a chain's frames do, which tells chains that wait the same way apart from others. */
 export const chainSignature = (chain: AsyncChain): string =>
     [`${chain.wait?.verdict ?? ''} ${chain.wait?.reachedFrom?.name ?? ''} ${chain.wait?.field ?? ''}`, ...callTree(chain.frames).map(awaitShape)].join('\n');
