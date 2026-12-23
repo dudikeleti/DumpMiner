@@ -59,9 +59,11 @@ internal sealed class CrashStack
             : thread!.EnumerateStackTrace(includeContext: false).FirstOrDefault(f => f.Kind == ClrStackFrameKind.Runtime && f.StackPointer == live[at].RuntimeFrame)?.FrameName;
 
         // The exception keeps the address of the instruction that was refused; of a call, an address inside the call.
-        bool exact = NativeCode.At(session, runtime, thrower.Type.Module, first.InstructionPointer) is { } native
-            ? native.IndexOf(first.InstructionPointer) >= 0
-            : runtimeFrame == "FaultingExceptionFrame";
+        NativeCode? native = NativeCode.At(session, runtime, thrower.Type.Module, first.InstructionPointer + 1, returns: true);
+        bool exact = native is { IsWhole: true } ? native.IndexOf(first.InstructionPointer) >= 0
+            : runtimeFrame is not null ? runtimeFrame == "FaultingExceptionFrame"
+            // Of a part of the code, only that a call ends there can be seen.
+            : native is not null && !(native.IndexBefore(first.InstructionPointer + 1) is >= 0 and var before && native.IsCall(before));
         CrashStop stop = exact ? CrashStop.Fault
             : runtimeFrame is null || runtimeFrame == "SoftwareExceptionFrame" || runtimeFrame.StartsWith("HelperMethodFrame", StringComparison.Ordinal) ? CrashStop.Throw
             : CrashStop.FaultInCall;

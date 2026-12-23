@@ -232,20 +232,27 @@ internal sealed unsafe class DacProcess : IDisposable
     /// -1 for no IL, -2 for the prolog, -3 for the epilog. Null when no method's native code holds the address, or the
     /// runtime's map of that code cannot be read.
     /// </summary>
-    public int? IlOffset(ulong address)
+    public int? IlOffset(ulong address) => IlOffsets(address, 1) is [var (_, offset)] ? offset : null;
+
+    /// <summary>
+    /// What <see cref="IlOffset"/> gives for each byte of a method's native code, as the addresses where it changes, in
+    /// order. Empty when the runtime's map of the code cannot be read.
+    /// </summary>
+    /// <remarks>Unlike the map as a whole, which the runtime gives for a method's current code alone, this is of the code at the address.</remarks>
+    public IReadOnlyList<(ulong Start, int Offset)> IlOffsets(ulong start, ulong size)
     {
         lock (_lock)
         {
             if (_process == 0)
             {
-                return null;
+                return [];
             }
 
             nint* methods = *(nint**)_process;
             ulong handle;
-            if (((delegate* unmanaged<nint, ulong, nint, ulong*, int>)methods[StartEnumMethodInstancesByAddress])(_process, address, 0, &handle) != S_OK)
+            if (((delegate* unmanaged<nint, ulong, nint, ulong*, int>)methods[StartEnumMethodInstancesByAddress])(_process, start, 0, &handle) != S_OK)
             {
-                return null;
+                return [];
             }
 
             try
@@ -255,13 +262,9 @@ internal sealed unsafe class DacProcess : IDisposable
                 {
                     try
                     {
-                        nint* instanceMethods = *(nint**)instance;
-                        uint count;
-                        uint offset;
-                        int result = ((delegate* unmanaged<nint, ulong, uint, uint*, uint*, int>)instanceMethods[GetILOffsetsByAddress])(instance, address, 1, &count, &offset);
-                        if (result == S_OK && count >= 1)
+                        if (IlOffsets(instance, start, size) is { Count: > 0 } found)
                         {
-                            return (int)offset;
+                            return found;
                         }
                     }
                     finally
@@ -270,13 +273,31 @@ internal sealed unsafe class DacProcess : IDisposable
                     }
                 }
 
-                return null;
+                return [];
             }
             finally
             {
                 ((delegate* unmanaged<nint, ulong, int>)methods[EndEnumMethodInstancesByAddress])(_process, handle);
             }
         }
+    }
+
+    private static List<(ulong Start, int Offset)> IlOffsets(nint instance, ulong start, ulong size)
+    {
+        List<(ulong Start, int Offset)> found = [];
+        nint* methods = *(nint**)instance;
+        for (ulong address = start; address < start + size; address++)
+        {
+            uint count;
+            uint offset;
+            if (((delegate* unmanaged<nint, ulong, uint, uint*, uint*, int>)methods[GetILOffsetsByAddress])(instance, address, 1, &count, &offset) == S_OK && count >= 1
+                && (found.Count == 0 || found[^1].Offset != (int)offset))
+            {
+                found.Add((address, (int)offset));
+            }
+        }
+
+        return found;
     }
 
     /// <summary>

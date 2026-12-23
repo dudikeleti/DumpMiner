@@ -33,7 +33,7 @@ public sealed class NativeFlowTests
             new() { ["rdi"] = Order },
             Memory(Order, 0x20));
 
-        (NativeValue pointer, long displacement) = flow.NearNull()!.Value;
+        (NativeValue pointer, long? displacement) = flow.NearNull()!.Value;
 
         Assert.Equal((NativeValueKind.Loaded, 0x18L, 0UL, 0x10L), (pointer.Kind, pointer.Displacement, pointer.Now, displacement));
         Assert.Equal((NativeValueKind.Passed, Rdi, Order), (pointer.Base!.Kind, pointer.Base.Register, pointer.Base.Now));
@@ -100,7 +100,7 @@ public sealed class NativeFlowTests
     {
         NativeFlow flow = Stopped(static a => a.call(Callee), windows: windows);
 
-        (NativeValue pointer, long displacement) = flow.NearNull()!.Value;
+        (NativeValue pointer, long? displacement) = flow.NearNull()!.Value;
 
         Assert.Equal((NativeValueKind.Passed, register, 0L), (pointer.Kind, pointer.Register, displacement));
     }
@@ -223,8 +223,125 @@ public sealed class NativeFlowTests
         Assert.Equal([(NativeValueKind.Loaded, field)], flow.FoundZero().Select(static v => (v.Kind, v.Displacement)));
     }
 
+    [Fact]
+    public void Of_part_of_the_code_a_value_can_have_come_from_elsewhere_too()
+    {
+        NativeValue pointer = Stopped(static a => Part(a), new() { ["rdi"] = Order }, Memory(Order, 0x20), partial: true).NearNull()!.Value.Pointer;
+
+        Assert.Equal([NativeValueKind.Unknown, NativeValueKind.Loaded], pointer.Choices.Select(static c => c.Kind).Order());
+
+        // What the compiler does not optimize it loads right before it uses it.
+        Assert.Equal(NativeValueKind.Loaded, Stopped(static a => Part(a), new() { ["rdi"] = Order }, Memory(Order, 0x20), partial: true, ownRegisters: true).NearNull()!.Value.Pointer.Kind);
+
+        static void Part(Assembler a)
+        {
+            a.mov(rax, __[rdi + 0x18]);
+            a.mov(rcx, __[rax + 0x10]);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Only_at_the_methods_own_start_is_a_register_what_the_caller_passed(bool hasStart)
+    {
+        NativeValue pointer = Stopped(static a => a.mov(rcx, __[rdi + 8]), partial: true, hasStart: hasStart).NearNull()!.Value.Pointer;
+
+        Assert.Equal(hasStart, pointer.Choices.Any(static c => c is { Kind: NativeValueKind.Passed, Register: Rdi }));
+    }
+
+    [Fact]
+    public void Of_part_of_the_code_no_test_shows_what_was_found_to_be_null()
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                Label some = a.CreateLabel();
+                a.test(rax, rax);
+                a.jne(some);
+                a.call(Callee);
+                a.Label(ref some);
+                a.ret();
+            },
+            stop: 2,
+            partial: true);
+
+        Assert.Empty(flow.FoundZero());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_distance_that_the_code_loaded_counts_and_is_not_taken_for_the_object(bool objectFirst)
+    {
+        // Code compiled ahead of time reads from the runtime how far a field of another version's class is.
+        NativeFlow flow = Stopped(a => a.mov(rcx, objectFirst ? __[rsi + rdi + 8] : __[rdi + rsi + 8]), new() { ["rdi"] = 0x28 });
+
+        (NativeValue pointer, long? displacement) = flow.NearNull()!.Value;
+
+        Assert.Equal((Rsi, 0x30L), (pointer.Register, displacement));
+    }
+
+    [Fact]
+    public void A_pointer_that_the_code_moved_on_from_null_is_as_far_as_the_register_says()
+    {
+        NativeFlow flow = Stopped(static a => a.mov(rcx, __[rax + 8]), new() { ["rax"] = 0x10 }, partial: true);
+
+        Assert.Equal(0x18L, flow.NearNull()!.Value.Displacement);
+    }
+
+    [Fact]
+    public void A_check_for_null_belongs_to_the_call_after_it()
+    {
+        Assert.Equal(("Shop.Order.Find", false), Prepared(static a =>
+        {
+            a.cmp(__dword_ptr[rdi], edi);
+            a.mov(rsi, rbx);
+            a.call(Callee);
+        }));
+        Assert.Equal(("Shop.Order.Find", true), Prepared(static a =>
+        {
+            a.mov(rdi, __[rax + 8]);
+            a.cmp(__dword_ptr[rdi], edi);
+            a.call(Callee);
+        }));
+
+        // The call gets another object, or is not the next thing to run.
+        Assert.Null(Prepared(static a =>
+        {
+            a.cmp(__dword_ptr[rdi], edi);
+            a.mov(rdi, rbx);
+            a.call(Callee);
+        }));
+        Assert.Null(Prepared(static a =>
+        {
+            Label other = a.CreateLabel();
+            a.cmp(__dword_ptr[rdi], edi);
+            a.Label(ref other);
+            a.call(Callee);
+            a.jmp(other);
+        }));
+        Assert.Null(Prepared(static a =>
+        {
+            a.cmp(__dword_ptr[rdi], esi);
+            a.call(Callee);
+        }));
+
+        static (string?, bool)? Prepared(Action<Assembler> write) => Stopped(write, stop: 0).Prepared() is var (target, loaded) ? (target.Method?.Name, loaded) : null;
+    }
+
+    [Fact]
+    public void A_check_of_an_objects_type_tells_the_type()
+    {
+        const ulong MethodTable = 0x7f20_0000_0200;
+        Assert.Equal(MethodTable, Stopped(static a => a.cmp(__qword_ptr[rbx], rsi), new() { ["rsi"] = MethodTable }).ComparedWith());
+        Assert.Null(Stopped(static a => a.cmp(__qword_ptr[rbx + 8], rsi), new() { ["rsi"] = MethodTable }).ComparedWith());
+        Assert.Null(Stopped(static a => a.cmp(__dword_ptr[rbx], esi), new() { ["rsi"] = MethodTable }).ComparedWith());
+    }
+
     // The flow of code that stopped at an instruction, the last one unless said otherwise. Registers not given hold 0.
-    private static NativeFlow Stopped(Action<Assembler> write, Dictionary<string, ulong>? holding = null, RangeMemory? memory = null, bool windows = false, int? stop = null)
+    private static NativeFlow Stopped(Action<Assembler> write, Dictionary<string, ulong>? holding = null, RangeMemory? memory = null, bool windows = false, int? stop = null,
+        bool partial = false, bool hasStart = false, bool ownRegisters = false)
     {
         var assembler = new Assembler(64);
         write(assembler);
@@ -245,8 +362,8 @@ public sealed class NativeFlowTests
         }
 
         registers.Set(X64Registers.Rsp, Stack);
-        var code = new NativeCode(instructions, windows, static i => i.NearBranchTarget == Callee ? Target("Shop.Order.Find") : null);
-        return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1);
+        var code = new NativeCode(instructions, windows, static i => i.NearBranchTarget == Callee ? Target("Shop.Order.Find") : null, isWhole: !partial, hasStart);
+        return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1, ownRegisters: !partial || ownRegisters);
     }
 
     private static CallTarget Target(string method) => new()
