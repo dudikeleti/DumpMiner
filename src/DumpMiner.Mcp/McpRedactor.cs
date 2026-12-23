@@ -16,6 +16,7 @@ namespace DumpMiner.Mcp;
 /// </summary>
 internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessages, bool includeObjectContents = false)
 {
+    private readonly HashSet<string> _known = new(StringComparer.Ordinal);
     private int _exceptionMessages;
     private int _frames;
     private int _objectContents;
@@ -175,6 +176,9 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
     /// <summary>Counts string literals that the engine replaced in decompiled code, as it does when object contents are not included.</summary>
     public void WithheldStrings(int count) => _objectContents += count;
+
+    /// <summary>Counts texts among the values of a query that the engine gave only the length of, as it does when object contents are not included.</summary>
+    public void WithheldValues(IEnumerable<HeapQueryValue> values) => _objectContents += values.Count(v => !includeObjectContents && v is { Kind: QueryValueKind.Text, Length: > 0 });
 
     /// <summary>The dump with its own, the runtime's and the DAC's paths reduced to file names, unless paths are included.</summary>
     public DumpSummary Dump(DumpSummary dump) => includePaths ? dump : dump with
@@ -419,12 +423,45 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         };
     }
 
+    /// <summary>
+    /// Keeps the texts a query compares with as the caller wrote them, also where one looks like a path: the calls the
+    /// result offers would ask for something else without them.
+    /// </summary>
+    public void Asked(HeapQuery query, IEnumerable<string> arguments)
+    {
+        _known.UnionWith(arguments);
+        foreach (HeapQueryCondition condition in query.Where ?? [])
+        {
+            _known.Add(condition.Write());
+            _known.Add(condition.Value.Text);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the URL paths and the routes among the values that a query of web requests answers with: <c>/orders/7</c>
+    /// names no file, though it is written as one. With object contents withheld there is no text to keep.
+    /// </summary>
+    public void Answered(HeapQuery query, IEnumerable<IReadOnlyList<HeapQueryValue>> rows)
+    {
+        if (query.From?.Type != "Microsoft.AspNetCore.Http.DefaultHttpContext")
+        {
+            return;
+        }
+
+        IReadOnlyList<string> fields = (query.IsGrouped ? query.GroupBy : query.Show) ?? [];
+        _known.UnionWith(rows
+            .SelectMany(row => fields.Zip(row))
+            .Where(static v => v.First is "_features.Collection.Path" or "_features.Collection.PathBase" or "_features.Collection._endpoint.DisplayName")
+            .Select(static v => v.Second.Text)
+            .OfType<string>());
+    }
+
     /// <summary>Removes paths from every string in <paramref name="node"/>, unless paths are included.</summary>
     public JsonNode Finish(JsonNode node)
     {
         if (!includePaths)
         {
-            Redaction.RemovePaths(node);
+            Redaction.RemovePaths(node, _known);
         }
 
         return node;

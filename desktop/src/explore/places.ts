@@ -1,12 +1,12 @@
-import type { Generation, Liveness, MemoryUnit } from '../host/protocol';
+import type { Generation, HeapQueryGroup, Liveness, MemoryUnit } from '../host/protocol';
 import { csharpNames, type Names } from '../report/format';
 import type { HeapFilter } from './explore-session';
 
 /**
  * Where in the heap view the user is: a type's objects, one object, what cutting references would free, one of the
  * runtime's lists of heap objects: exceptions, the finalizer queue, GC handles, the heap's segments, duplicate strings,
- * the sync block table, the check of the heap for corruption and the allocations that failed for lack of memory, or a
- * range of the process's memory.
+ * the sync block table, the check of the heap for corruption and the allocations that failed for lack of memory, the
+ * heap queries, or a range of the process's memory.
  */
 export type HeapPlace =
     | { readonly kind: 'types' }
@@ -45,8 +45,24 @@ export type HeapPlace =
     | { readonly kind: 'sync-blocks'; readonly skip: number; readonly heldOnly?: true }
     | { readonly kind: 'heap-check'; readonly skip: number }
     | { readonly kind: 'out-of-memory' }
+    /** The heap queries that come with DumpMiner, to pick one from. */
+    | { readonly kind: 'queries' }
+    | QueryPlace
     /** The memory from an address on, shown as `unit`; `mark` marks an object's bytes in it. */
     | { readonly kind: 'memory'; readonly address: string; readonly unit: MemoryUnit; readonly mark?: MemoryMark };
+
+/**
+ * One of the heap queries: `set` is what its form holds, as `name=value`, and `asked` what the answer under it was asked
+ * with; without it the query waits for what it needs. `group` lists the objects of one group of that answer.
+ */
+export interface QueryPlace {
+    readonly kind: 'query';
+    readonly ready: string;
+    readonly set: readonly string[];
+    readonly asked?: readonly string[];
+    readonly group?: HeapQueryGroup;
+    readonly skip: number;
+}
 
 /** An object's bytes, which a memory view marks: from its header word in front of it, as many as its size. */
 export interface MemoryMark {
@@ -58,13 +74,19 @@ export interface MemoryMark {
 /** The heap's lists, which the heap view leads to from each of them. */
 export type HeapList = Extract<
     HeapPlace['kind'],
-    'types' | 'exceptions' | 'finalizer' | 'handles' | 'segments' | 'strings' | 'sync-blocks' | 'heap-check' | 'out-of-memory'
+    'types' | 'exceptions' | 'finalizer' | 'handles' | 'segments' | 'strings' | 'sync-blocks' | 'heap-check' | 'out-of-memory' | 'queries'
 >;
 
 /** Where a list of the heap starts. */
 export const heapListPlace = (list: HeapList): Place => ({
     tab: 'heap',
-    heap: list === 'types' || list === 'segments' || list === 'out-of-memory' ? { kind: list } : { kind: list, skip: 0 },
+    heap: list === 'types' || list === 'segments' || list === 'out-of-memory' || list === 'queries' ? { kind: list } : { kind: list, skip: 0 },
+});
+
+/** One of the heap queries with some of its parameters filled in, asked at once when `ask` says that it needs no more. */
+export const queryPlace = (ready: string, set: readonly string[] = [], ask = false): Place => ({
+    tab: 'heap',
+    heap: { kind: 'query', ready, set, ...(ask ? { asked: set } : {}), skip: 0 },
 });
 
 /** What the threads view shows besides the threads' stacks: the thread pool, the timers, and the chains of async calls. */
@@ -329,6 +351,10 @@ export function describePlace(place: Place, names: Names = csharpNames): string 
                     return 'the check of the heap for corruption';
                 case 'out-of-memory':
                     return 'the allocations that failed for lack of memory';
+                case 'queries':
+                    return 'the queries';
+                case 'query':
+                    return `${place.heap.group === undefined ? '' : 'a group of '}the query ${place.heap.ready.replaceAll('-', ' ')}`;
                 case 'memory':
                     return `the memory at ${place.heap.address}`;
             }

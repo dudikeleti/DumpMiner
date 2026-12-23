@@ -100,6 +100,15 @@ without claiming more than the evidence shows.
    that only a thread-static field keeps alive as live and SOS `-live` does not,
    so SOS can count fewer live objects. `list_strings` gives the text kept more
    than once and the bytes its extra copies take.
+   To find objects by what is in them (orders of one status, sessions of each
+   tenant, a row loaded again for every request, the collections with the most
+   items), call `list_fields(handle, type)` for the names, then
+   `query_heap(handle, type, where, groupBy)`, or `query_heap(handle, ready)`
+   with a query that `list_queries()` describes. An answer lists what matches
+   and does not say that it is a problem; `notRead` counts objects that may
+   match too. Comparing text needs `--include-object-contents`; without it,
+   group by the field, or compare with one object's text by
+   `"TenantId same-as 0x..."`.
    `list_segments` shows how much memory each part of the managed heap has
    committed, `list_handles` the GC handles (pinned ones keep objects from
    moving), and `get_finalizer_queue` the objects waiting for their finalizers:

@@ -169,9 +169,15 @@ public sealed partial class ArgumentBoundsTests : IAsyncLifetime
         }
 
         // Arguments a tool needs one of, which its schema cannot list as required.
-        if (tool switch { "list_objects" => "type", "get_stack" => "thread", _ => null } is { } oneOf)
+        if (tool switch { "list_objects" or "query_heap" => "type", "get_stack" => "thread", _ => null } is { } oneOf)
         {
             arguments[oneOf] = JsonSerializer.SerializeToElement(Required[oneOf]);
+        }
+
+        // A least number of objects is that of a group.
+        if ((tool, property) == ("query_heap", "minCount"))
+        {
+            arguments["groupBy"] = JsonSerializer.SerializeToElement(new JsonArray("type()"));
         }
 
         arguments[property] = JsonSerializer.SerializeToElement(value);

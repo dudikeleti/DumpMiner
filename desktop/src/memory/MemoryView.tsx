@@ -514,6 +514,7 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
 
         return level;
     };
+    const deepest = Math.max(1, ...items.map(depth));
     return (
         <ul className="plain owner-tree">
             {items.map((owner) => {
@@ -521,7 +522,12 @@ function OwnerTree({ items, live }: { items: readonly Owner[]; live: number }) {
                 const level = depth(owner);
                 const name = rootName(owner.root);
                 return (
-                    <li key={owner.signature} className="owner" style={{ paddingInlineStart: `${String(level * 1.25)}rem` }}>
+                    // A chain of owners can be longer than the list is wide: its steps then shrink, so that the deepest row has room.
+                    <li
+                        key={owner.signature}
+                        className="owner"
+                        style={{ paddingInlineStart: `calc(${String(level)} * min(1.25rem, 40% / ${String(deepest)}))` }}
+                    >
                         <span className="owner-name">
                             {level === 0 ? (
                                 <span className="mute">

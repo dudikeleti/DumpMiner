@@ -1,0 +1,233 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.2/heap-query.schema.json",
+  "title": "DumpMiner heap query",
+  "description": "A question about the objects of a dump's heap, as data: which objects, which values they must have, and how to group and order them. It is the format dumpminer query --file reads and the ready-made queries are written in. It holds no code, and it claims nothing: it lists what matches.",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "This schema's address, for editors.",
+      "type": "string"
+    },
+    "name": {
+      "description": "A short name for the query, such as open-orders-by-tenant; the answer repeats it.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "description": {
+      "description": "What the query asks, for people.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "from": {
+      "description": "Which objects to look at; null for the live objects of every type.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "type": {
+          "description": "The full name of a type, as the type report names it; null for the objects of every type.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "derived": {
+          "description": "Whether to look at the objects of the types that derive from Type or implement it too.",
+          "type": "boolean"
+        },
+        "liveness": {
+          "description": "Which objects by whether a root reaches them: the live ones by default.",
+          "oneOf": [
+            {
+              "const": "live",
+              "description": "The live objects: a static or thread-static field, a GC handle, a thread's stack or the finalization queue reaches them."
+            },
+            {
+              "const": "dead",
+              "description": "The dead objects: no root reaches them, so the next collection of their generation frees them, unless they are in a frozen segment, which is never collected."
+            },
+            {
+              "const": "all",
+              "description": "Every object on the heap, live and dead."
+            }
+          ]
+        },
+        "generation": {
+          "description": "The part of the heap to look at; null for the whole heap.",
+          "oneOf": [
+            {
+              "const": "gen0",
+              "description": "Generation 0, where small objects are allocated."
+            },
+            {
+              "const": "gen1",
+              "description": "Generation 1."
+            },
+            {
+              "const": "gen2",
+              "description": "Generation 2, where long-lived small objects end up."
+            },
+            {
+              "const": "large",
+              "description": "The large object heap: objects of 85,000 bytes and more."
+            },
+            {
+              "const": "pinned",
+              "description": "The pinned object heap, of objects allocated pinned (.NET 5 and later)."
+            },
+            {
+              "const": "frozen",
+              "description": "A frozen segment, such as one of string literals, which the garbage collector never frees or moves."
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "x-dumpminer-open": true
+        }
+      },
+      "additionalProperties": false
+    },
+    "where": {
+      "description": "What an object must match, all of it, at most 16 conditions; null or empty for every object of From.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "description": "One thing an object must match: a value of it, compared with a constant.",
+        "type": "object",
+        "properties": {
+          "field": {
+            "description": "The value to compare: a field, a field of a struct it holds or of an object it references as Customer.Name, or a computed value such as count(). An object whose type has no such field does not match.",
+            "type": "string"
+          },
+          "op": {
+            "description": "How to compare it.",
+            "oneOf": [
+              {
+                "const": "eq",
+                "description": "Equal: text by its characters, a boxed value by the value in it, a time by its ticks."
+              },
+              {
+                "const": "ne",
+                "description": "Not equal. A null is not equal to anything but null."
+              },
+              {
+                "const": "lt",
+                "description": "Less than; false for a null, as every comparison but Eq and Ne."
+              },
+              {
+                "const": "le",
+                "description": "At most."
+              },
+              {
+                "const": "gt",
+                "description": "Greater than."
+              },
+              {
+                "const": "ge",
+                "description": "At least."
+              },
+              {
+                "const": "contains",
+                "description": "Text that has the other text in it."
+              },
+              {
+                "const": "starts-with",
+                "description": "Text that starts with the other text."
+              },
+              {
+                "const": "ends-with",
+                "description": "Text that ends with the other text."
+              },
+              {
+                "const": "same-as",
+                "description": "The same value as another object of the dump has there, given by that object's address."
+              }
+            ],
+            "x-dumpminer-open": true
+          },
+          "value": {
+            "description": "What to compare it with: a number, text, true, false or null. An enum's value is the name of a member or a number; a time, a duration or a GUID is text, as 2026-03-01T10:00:00Z or 00:30:00. For SameAs, the address of another object.",
+            "type": [
+              "string",
+              "number",
+              "boolean",
+              "null"
+            ]
+          },
+          "ignoreCase": {
+            "description": "Whether text is compared without regard to upper and lower case.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "field",
+          "op",
+          "value"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "groupBy": {
+      "description": "Values to group the matching objects by, at most four: the answer then counts the objects of each combination of values instead of listing objects. Null or empty lists objects.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "minCount": {
+      "description": "Fewest objects of a group for it to be listed; null for 1. Only with GroupBy.",
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "sum": {
+      "description": "A number to add up over the matching objects, and over each group; null for none.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "orderBy": {
+      "description": "What to order by. Objects: a value of the object, size() when null. Groups: count (when null), bytes, or sum with Sum.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "descending": {
+      "description": "Whether the largest come first, as they do when null.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "show": {
+      "description": "Values to give with each object listed, at most 32; not with GroupBy.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    },
+    "holders": {
+      "description": "Whether to say what holds the matching objects: the fields and roots that reference them, directly or through collections. Only live objects have holders.",
+      "type": "boolean"
+    }
+  },
+  "additionalProperties": false
+}

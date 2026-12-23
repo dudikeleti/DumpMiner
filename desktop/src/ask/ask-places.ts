@@ -198,6 +198,10 @@ export function stepWords(tool: string, args: Readonly<Record<string, unknown>>,
             return 'List the sync block table';
         case 'list_async':
             return text(args.method) !== null ? `List the async calls of ${names.member(String(args.method))}` : 'List the chains of async calls';
+        case 'query_heap':
+            return `${text(args.ready) === null ? 'Query the heap' : `Ask the query ${String(args.ready).replaceAll('-', ' ')}`}${text(args.type) === null ? '' : ` of the ${names.type(String(args.type))} objects`}`;
+        case 'list_fields':
+            return text(args.type) === null ? 'List the fields of a type' : `List the fields of the ${names.type(String(args.type))} objects`;
         case 'get_threadpool':
             return 'Read the thread pool and its queued work';
         case 'list_timers':

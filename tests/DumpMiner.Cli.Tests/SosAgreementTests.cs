@@ -33,7 +33,10 @@ public sealed partial class SosAgreementTests
     private const long LargeObject = 85_000;
 
     // pe for this many exceptions per dump at most.
-    private const int MaxExceptions = 10;
+    private const int MaxExceptions = 25;
+
+    // pe on Windows cuts a longer name of a method after this many characters.
+    private const int CutName = 259;
 
     // dumpmt, and dumpobj where SOS can, for this many objects of different types per dump at most.
     private const int MaxObjects = 12;
@@ -131,9 +134,14 @@ public sealed partial class SosAgreementTests
             AssertSameObject(obj, outputs[next++]);
         }
 
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
         foreach ((ExceptionEntry exception, string output) in exceptions.Exceptions.Items.Zip(outputs[next..]))
         {
-            AssertSameException(exception, output);
+            ClrStackFrame[] recorded = [.. session.Runtime!.Heap.GetObject(Address(exception.Address)).AsException()!.EnumerateExceptionStackTrace()];
+            IReadOnlyList<Frame> thrownThrough = recorded.Length == 0
+                ? []
+                : Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, exception.Address, "--offline").Exception!.Frames;
+            AssertSameException(exception, thrownThrough, recorded, output);
         }
     }
 
@@ -890,8 +898,10 @@ public sealed partial class SosAgreementTests
             report.Segments.Items.Select(s => (Address(s.Address), s.Kind.ToString(), Address(s.Start), Address(s.Allocated), Address(s.Committed))).Order());
     }
 
-    // pe: the exception's type, message, HRESULT and inner exception, and the frames of the stack it was thrown through.
-    private static void AssertSameException(ExceptionEntry exception, string output)
+    // pe: the exception's type, message, HRESULT and inner exception, and the frames of the stack it was thrown through. pe
+    // leaves out, without a word, a frame whose method the data access library does not describe, as in some heap dumps of
+    // .NET 10 on Windows. ClrMD asks the library the same and has no method for it. DumpMiner lists it.
+    private static void AssertSameException(ExceptionEntry exception, IReadOnlyList<Frame> listed, ClrStackFrame[] recorded, string output)
     {
         string[] lines = output.Split('\n');
         string Field(string name) => lines.Single(l => l.StartsWith($"{name}:", StringComparison.Ordinal))[(name.Length + 1)..].Trim();
@@ -903,22 +913,47 @@ public sealed partial class SosAgreementTests
         // "<none>", or "System.IO.IOException, Use printexception 00007FA3302EBE50 to see more."
         string inner = Field("InnerException");
         Assert.Equal(inner.StartsWith('<') ? null : Parse(InnerAddress().Match(inner).Groups[1].Value), exception.InnerException is { } address ? Address(address) : (ulong?)null);
-        Assert.Equal(frames.Length, exception.FrameCount);
-        Assert.Equal(frames.Length > 0, exception.ThrowSite is not null);
-        if (exception.ThrowSite is { } site)
+        Assert.Equal(recorded.Length, exception.FrameCount);
+        Assert.Equal(listed.Count == 0 ? null : listed[0], exception.ThrowSite);
+        int printed = 0;
+        foreach ((Frame frame, ClrStackFrame read) in listed.Zip(recorded))
         {
-            // pe prints the address the runtime recorded: for a call, its return address, which ClrMD moves back a byte
-            // into the call unless the runtime already did, so that it is always in the frame's own method. A method that
-            // threw while the runtime prepared it, as one whose IL the JIT rejected, has no code, and the address is 0.
-            ulong printed = Parse(frames[0][1]);
-            Assert.InRange(Address(site.InstructionPointer), printed == 0 ? 0 : printed - 1, printed);
-            // "Module!Type.Method(...)": the module's file name on Linux and macOS, without its extension on Windows.
-            string printedSite = WithoutGenericArguments(string.Join(' ', frames[0][2..]));
-            int bang = printedSite.IndexOf('!', StringComparison.Ordinal);
-            Assert.True(bang > 0, $"No module in the frame pe printed: {printedSite}");
-            Assert.Equal(WithoutExtension(site.Module), WithoutExtension(printedSite[..bang]));
-            Assert.StartsWith(WithoutGenericArguments($"{site.Name}("), printedSite[(bang + 1)..], StringComparison.Ordinal);
+            if (printed < frames.Length && IsPrinted(frame, read.Method, frames[printed]))
+            {
+                printed++;
+                continue;
+            }
+
+            Assert.True(read.Method is null, $"pe does not print {frame.Name} of {frame.Module} at {frame.InstructionPointer}, but ClrMD reads its method:\n{output}");
         }
+
+        Assert.True(printed == frames.Length || listed.Count < exception.FrameCount, $"DumpMiner does not list frame {printed} of pe:\n{output}");
+    }
+
+    private static bool IsPrinted(Frame frame, ClrMethod? method, string[] printed)
+    {
+        // pe prints the address the runtime recorded: for a call, its return address, which ClrMD moves back a byte into
+        // the call unless the runtime already did, so that it is always in the frame's own method. A method that threw
+        // while the runtime prepared it, as one whose IL the JIT rejected, has no code, and the address is 0.
+        ulong at = Parse(printed[1]);
+        ulong ip = Address(frame.InstructionPointer);
+        // "Module!Type.Method(...)+0x29": the module's file name on Linux and macOS, without its extension on Windows.
+        string site = string.Join(' ', printed[2..]);
+        int bang = site.IndexOf('!', StringComparison.Ordinal);
+        if (ip > at || at - ip > 1 || (frame.Module is not null && (bang <= 0 || WithoutExtension(frame.Module) != WithoutExtension(site[..bang]))))
+        {
+            return false;
+        }
+
+        string whole = site[(bang + 1)..(site.LastIndexOf("+0x", StringComparison.Ordinal) is > 0 and var offset ? offset : site.Length)];
+        string name = WithoutGenericArguments(whole);
+        // The type and the dot after it, where ClrMD tells the method's own name.
+        string type = WithoutGenericArguments(method is { Name: { } own } ? frame.Name[..^own.Length] : frame.Name);
+        return whole.Length == CutName
+            ? name.StartsWith(type, StringComparison.Ordinal) || type.StartsWith(name, StringComparison.Ordinal)
+            : name.StartsWith(WithoutGenericArguments($"{frame.Name}("), StringComparison.Ordinal)
+                // ClrMD leaves the interface out of the name of a generic type's method that implements one explicitly.
+                || (method is { Name: { } last } && name.StartsWith(type, StringComparison.Ordinal) && name.Contains(WithoutGenericArguments($".{last}("), StringComparison.Ordinal));
     }
 
     private static string WithoutExtension(string? module) =>

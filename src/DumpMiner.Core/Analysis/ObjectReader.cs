@@ -11,7 +11,10 @@ using ClrGeneration = Microsoft.Diagnostics.Runtime.Generation;
 namespace DumpMiner.Analysis;
 
 /// <summary>Reads the fields, elements and text of single heap objects for an <see cref="ObjectReport"/>.</summary>
-internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationToken)
+/// <param name="heap">The heap the objects are in.</param>
+/// <param name="signatures">The types of struct fields, and what the metadata declares them as where the runtime's data access library gives none.</param>
+/// <param name="cancellationToken">Cancels reading the elements of a large array.</param>
+internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, CancellationToken cancellationToken)
 {
     /// <summary>How deep the fields of structs held inline are listed: a struct in a struct in a struct, and no deeper.</summary>
     internal const int MaxStructDepth = 3;
@@ -23,6 +26,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     private readonly Dictionary<ClrType, EnumValues?> _enums = [];
     private readonly Dictionary<ClrType, bool> _definitions = [];
     private readonly Dictionary<ClrType, long> _extents = [];
+    private readonly Dictionary<ClrElementType, ClrType?> _primitives = [];
 
     /// <summary>
     /// The object that starts at <paramref name="address"/>, its type and its segment; null when none does, as for an
@@ -216,7 +220,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
             string storedName = storedPrefix + (field.Name ?? fieldName);
             string? stored = storedName == name ? null : storedName;
             string? declaringType = hidden?.Contains(fieldName) == true ? field.ContainingType?.DisplayName : declaredBy;
-            ClrType? fieldType = field.Type;
+            ClrType? fieldType = TypeOf(field);
             ulong at = field.GetAddress(address, interior);
             int offset = (int)(at - start);
             string? token = Hex.Token(field.Token);
@@ -239,6 +243,20 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 // fields fit the bytes the field has: the type it gives can be another instantiation than the field's.
                 ulong room = RoomOf(at, starts, limit);
                 bool described = fieldType is not null && !IsOtherLayout(fieldType) && (room == ulong.MaxValue || Extent(fieldType) <= (long)(room - at));
+                if (!described && depth < MaxStructDepth && signatures.NullablePrimitive(field) is { } number && SizeOf(number) is var width && (room == ulong.MaxValue || room - at >= 2 * (ulong)width))
+                {
+                    // The flag is one byte, and the value lies at the next place aligned for it, which is as many bytes on as it takes.
+                    structs?.Add(new InlineStruct { Name = name, StoredName = stored, DeclaringType = declaringType, Type = null, TypeMethodTable = null, TypeModule = null, Offset = offset, Token = token, Address = Hex.Address(at) });
+                    foreach ((string part, ClrElementType kind, int into) in ((string, ClrElementType, int)[])[("hasValue", ClrElementType.Boolean, 0), ("value", number, width)])
+                    {
+                        ClrType? declared = Primitive(kind);
+                        fields.Add(new ObjectField { Name = $"{name}.{part}", StoredName = stored is null ? null : $"{stored}.{part}", DeclaringType = declaringType, Type = declared?.DisplayName, TypeMethodTable = MethodTableOf(declared), Offset = offset + into, Token = Hex.Token(signatures.NullableFieldToken(part) ?? 0), Kind = ObjectValueKind.Value, StructNote = null, Value = Value(kind, null, at + (ulong)into).Value, EnumMember = null, Address = null, ObjectType = null });
+                        sizes?.Add(SizeOf(kind));
+                    }
+
+                    continue;
+                }
+
                 StructNote? note = !described ? StructNote.TypeNotDescribed
                     : fieldType!.Fields.Length == 0 ? FieldlessNote(fieldType)
                     : depth >= MaxStructDepth ? StructNote.TooDeep
@@ -251,8 +269,8 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 }
                 else
                 {
-                    // A type that does not describe the field is not given.
-                    ClrType? declared = described ? fieldType : null;
+                    // A type that does not describe the field is not given, nor is one that stands for several.
+                    ClrType? declared = described && !FieldSignatures.IsShared(fieldType!) ? fieldType : null;
                     fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.DisplayName, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Struct, StructNote = note, Value = null, EnumMember = null, Address = null, ObjectType = null });
                     sizes?.Add(note == StructNote.NoFields ? EmptyStruct : 0);
                 }
@@ -265,6 +283,28 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
                 sizes?.Add(SizeOf(ValueKind(field.ElementType, fieldType)));
             }
         }
+    }
+
+    /// <inheritdoc cref="FieldSignatures.TypeOf"/>
+    public ClrType? TypeOf(ClrField field) => signatures.TypeOf(field);
+
+    private ClrType? Primitive(ClrElementType kind)
+    {
+        if (!_primitives.TryGetValue(kind, out ClrType? type))
+        {
+            type = heap.Runtime.BaseClassLibrary?.GetTypeByName(kind switch
+            {
+                ClrElementType.Int8 => "System.SByte",
+                ClrElementType.UInt8 => "System.Byte",
+                ClrElementType.Float => "System.Single",
+                ClrElementType.NativeInt => "System.IntPtr",
+                ClrElementType.NativeUInt => "System.UIntPtr",
+                _ => $"System.{kind}",
+            });
+            _primitives.Add(kind, type);
+        }
+
+        return type;
     }
 
     /// <summary>
@@ -305,15 +345,17 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         _extents[type] = 0;
         foreach (ClrInstanceField field in type.Fields)
         {
-            long size = IsReference(field.ElementType) ? _memory.PointerSize
-                : field.ElementType == ClrElementType.Struct && field.Type is { IsEnum: false } inner ? (IsOtherLayout(inner) ? 1 : Extent(inner))
-                : SizeOf(ValueKind(field.ElementType, field.Type));
-            extent = Math.Max(extent, field.Offset + size);
+            extent = Math.Max(extent, field.Offset + Extent(field));
         }
 
         _extents[type] = extent;
         return extent;
     }
+
+    private long Extent(ClrInstanceField field) =>
+        IsReference(field.ElementType) ? _memory.PointerSize
+        : field.ElementType == ClrElementType.Struct && TypeOf(field) is { IsEnum: false } inner ? (IsOtherLayout(inner) ? 1 : Extent(inner))
+        : SizeOf(ValueKind(field.ElementType, field.Type));
 
     /// <summary>
     /// Whether ClrMD gives a struct field its type's generic definition, the method table the module maps the type's
@@ -322,7 +364,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     /// halves of a <c>Vector128&lt;byte&gt;</c>. The definition lays a field of a type parameter out as a reference, so
     /// one with such a field, or with a struct laid out otherwise, does not give the instantiation's offsets and sizes;
     /// one whose fields all have types of their own, as <c>Vector64&lt;T&gt;</c>'s one <c>ulong</c>, gives every
-    /// instantiation's.
+    /// instantiation's, unless only the instantiation keeps the fields in the order declared.
     /// </summary>
     internal bool IsOtherLayout(ClrType type)
     {
@@ -336,7 +378,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         other = type is { MethodTable: not 0, Module: { } module }
             && type.EnumerateGenericParameters().Any()
             && module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable
-            && type.Fields.Any(DependsOnTypeArguments);
+            && (type.Fields.Any(DependsOnTypeArguments) || IsReordered(type));
         _definitions[type] = other;
         return other;
     }
@@ -347,15 +389,42 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     /// </summary>
     private bool DependsOnTypeArguments(ClrInstanceField field) =>
         IsReference(field.ElementType) ? field.ElementType == ClrElementType.Class && field.Type is not { MethodTable: not 0 }
-        : field.ElementType == ClrElementType.Struct ? field.Type is not { MethodTable: not 0 } inner || (!inner.IsEnum && IsOtherLayout(inner))
+        : field.ElementType == ClrElementType.Struct ? TypeOf(field) is not { MethodTable: not 0 } inner || (!inner.IsEnum && IsOtherLayout(inner))
         : field.ElementType is ClrElementType.Var or ClrElementType.MVar;
+
+    /// <summary>
+    /// Whether a generic definition's fields can stand in another order than an instantiation's. The runtime orders the
+    /// fields of every definition as it sees fit, and those of an instantiation only when it holds references or its
+    /// layout is declared automatic; any other keeps the order declared. The two are the same when each field starts
+    /// where the one declared before it ends.
+    /// </summary>
+    private bool IsReordered(ClrType type)
+    {
+        if (type.ContainsPointers || (type.TypeAttributes & TypeAttributes.LayoutMask) == TypeAttributes.AutoLayout)
+        {
+            return false;
+        }
+
+        long end = 0;
+        foreach (ClrInstanceField field in type.Fields.OrderBy(static f => f.Token))
+        {
+            if (field.Offset != end)
+            {
+                return true;
+            }
+
+            end += Extent(field);
+        }
+
+        return false;
+    }
 
     /// <summary>
     /// Why a struct type that lists no fields shows none: it has none, or, without a method table, the runtime never
     /// described it, as for a type ClrMD knows only from metadata.
     /// </summary>
     // A type the dump does not describe counts as generic: nothing says it is not.
-    private static bool IsGeneric(ClrType? type) => type?.DisplayName?.Contains('<', StringComparison.Ordinal) != false;
+    internal static bool IsGeneric(ClrType? type) => type?.DisplayName?.Contains('<', StringComparison.Ordinal) != false;
 
     private static string? MethodTableOf(ClrType? type) => type is { MethodTable: not 0 and var methodTable } ? Hex.Address(methodTable) : null;
 
@@ -410,7 +479,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         (value, value is not null && type is { IsEnum: true } && EnumOf(type) is { } values ? values.Members.GetValueOrDefault(value) : null);
 
     // ClrMD reports an enum as Int32 whatever its underlying type, which the enum's metadata gives when the dump has it.
-    private ClrElementType ValueKind(ClrElementType kind, ClrType? type) =>
+    internal ClrElementType ValueKind(ClrElementType kind, ClrType? type) =>
         type is { IsEnum: true } && EnumOf(type) is { Kind: not ClrElementType.Unknown } values ? values.Kind : kind;
 
     /// <summary>The bytes a value field of kind <paramref name="kind"/> and declared type <paramref name="type"/> takes; 0 for a reference or a struct.</summary>
@@ -426,7 +495,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         _ => 0,
     };
 
-    private EnumValues? EnumOf(ClrType type)
+    internal EnumValues? EnumOf(ClrType type)
     {
         if (!_enums.TryGetValue(type, out EnumValues? values))
         {
@@ -456,7 +525,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
         _ => null,
     };
 
-    private static string Character(char c) =>
+    internal static string Character(char c) =>
         char.IsControl(c) || char.IsSurrogate(c) ? string.Create(CultureInfo.InvariantCulture, $"U+{(int)c:X4}") : c.ToString();
 
     /// <summary>The text with each half of a surrogate pair that has no other half replaced by U+FFFD.</summary>
@@ -487,7 +556,7 @@ internal sealed class ObjectReader(ClrHeap heap, CancellationToken cancellationT
     }
 
     /// <summary>An enum's underlying type and the name of each value, by its invariant text.</summary>
-    private sealed record EnumValues(ClrElementType Kind, Dictionary<string, string> Members)
+    internal sealed record EnumValues(ClrElementType Kind, Dictionary<string, string> Members)
     {
         public static EnumValues Of(ClrEnum type)
         {

@@ -217,7 +217,7 @@ internal sealed class StructShapes(DumpSession session, ObjectReader reader)
             return (_pointer, _pointer, null);
         }
 
-        if (field.ElementType == ClrElementType.Struct && field.Type is { IsEnum: false } inner)
+        if (field.ElementType == ClrElementType.Struct && reader.TypeOf(field) is { IsEnum: false } inner)
         {
             return reader.IsOtherLayout(inner) ? (null, 1, StructSizeNote.OtherLayout) : SizeOf(inner);
         }

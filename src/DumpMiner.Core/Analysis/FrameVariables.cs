@@ -20,7 +20,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 {
     private const uint RowMask = 0x00FFFFFF;
 
-    private readonly ObjectReader _objects = new(runtime.Heap, cancellationToken);
+    private readonly ObjectReader _objects = new(runtime.Heap, new FieldSignatures(session), cancellationToken);
     private readonly Dictionary<ulong, MetadataReaderProvider?> _metadata = [];
     private readonly Dictionary<ulong, Dictionary<int, ulong>> _loaded = [];
     private readonly Dictionary<string, ClrType?> _byName = new(StringComparer.Ordinal);

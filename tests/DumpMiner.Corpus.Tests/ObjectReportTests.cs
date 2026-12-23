@@ -25,6 +25,7 @@ public sealed class ObjectReportTests
         ClrHeap heap = session.Runtime!.Heap;
         int pointerSize = session.Runtime.DataTarget.DataReader.PointerSize;
         ClrObject[] objects = Objects(heap);
+        var signatures = new FieldSignatures(session);
         foreach (ClrObject obj in Sample(objects))
         {
             // All the elements of an array of references, to compare them with ClrMD's; the first 100 of another.
@@ -78,8 +79,9 @@ public sealed class ObjectReportTests
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not { IsEnum: true }))
             {
                 string name = HeapGraph.FieldName(field.Name);
-                StructNote? expected = field.Type is null or { MethodTable: 0 } || IsOtherLayout(field.Type) || !Fits(obj, field, pointerSize) ? StructNote.TypeNotDescribed
-                    : field.Type.Fields.Length == 0 ? StructNote.NoFields
+                bool described = signatures.TypeOf(field) is { MethodTable: not 0 } fieldType && !IsOtherLayout(fieldType, signatures) && Fits(obj, field, pointerSize, signatures);
+                StructNote? expected = !described ? signatures.NullablePrimitive(field) is null ? StructNote.TypeNotDescribed : null
+                    : signatures.TypeOf(field)!.Fields.Length == 0 ? StructNote.NoFields
                     : null;
                 ObjectField[] whole = [.. report.Fields!.Where(f => f.Name == name && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName)];
                 Assert.Equal(expected, whole is [{ } one] ? one.StructNote : null);
@@ -138,10 +140,10 @@ public sealed class ObjectReportTests
             Assert.Throws<UnknownObjectException>(() => ObjectReport.Read(session, obj.Address + (ulong)pointerSize, new ObjectOptions(), TestContext.Current.CancellationToken));
         }
 
-        // Every type's fields lie within its objects, not only the sampled ones'. A struct field ClrMD types as its generic
+        // Every type's fields lie within its objects, not only the sampled ones'. A struct field known only by its generic
         // definition is listed whole when the definition lays a type parameter out as a reference, which is not how the
         // field's instantiation lays it out, and as its fields when every instantiation lays out alike.
-        var reader = new ObjectReader(heap, TestContext.Current.CancellationToken);
+        var reader = new ObjectReader(heap, signatures, TestContext.Current.CancellationToken);
         HashSet<ulong> seen = [];
         foreach (ClrObject obj in objects)
         {
@@ -153,55 +155,83 @@ public sealed class ObjectReportTests
             List<int> sizes = [];
             List<ObjectField> fields = reader.Fields(type, obj.Address, interior: false, sizes);
             AssertCovers(ObjectLayouts.Read(session.Runtime, obj, type, fields, sizes, element: null), obj, pointerSize);
-            foreach (ClrInstanceField field in type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is { IsEnum: false } fieldType && IsGenericDefinition(fieldType)))
+            foreach (ClrInstanceField field in type.Fields.Where(f => f.ElementType == ClrElementType.Struct && signatures.TypeOf(f) is { IsEnum: false } fieldType && IsGenericDefinition(fieldType)))
             {
                 string name = HeapGraph.FieldName(field.Name);
-                if (IsOtherLayout(field.Type!))
+                if (signatures.NullablePrimitive(field) is not null)
+                {
+                    continue;
+                }
+
+                if (IsOtherLayout(signatures.TypeOf(field)!, signatures))
                 {
                     Assert.Contains(fields, f => f.Name == name && f.StructNote == StructNote.TypeNotDescribed && f.Type is null);
                     Assert.DoesNotContain(fields, f => f.Name.StartsWith(name + ".", StringComparison.Ordinal));
                 }
-                else if (Fits(obj, field, pointerSize))
+                else if (Fits(obj, field, pointerSize, signatures))
                 {
                     Assert.DoesNotContain(fields, f => f.Name == name && f.StructNote == StructNote.TypeNotDescribed);
                 }
             }
+
+            // A nullable number reads the same whether the runtime's data access library gives its type or only the metadata does.
+            foreach (ClrInstanceField field in type.Fields.Where(static f => f.ElementType == ClrElementType.Struct))
+            {
+                if (signatures.NullablePrimitive(field) is not { } number)
+                {
+                    continue;
+                }
+
+                string name = HeapGraph.FieldName(field.Name);
+                ulong at = field.GetAddress(obj.Address);
+                int size = reader.ValueSize(number, null);
+                ObjectField[] parts = [.. fields.Where(f => f.Name.StartsWith(name + ".", StringComparison.Ordinal) && (f.DeclaringType ?? field.ContainingType.DisplayName) == field.ContainingType.DisplayName)];
+                Assert.Equal(
+                    [($"{name}.hasValue", field.Offset + pointerSize, reader.ValueAt(ClrElementType.Boolean, null, at).Value), ($"{name}.value", field.Offset + pointerSize + size, reader.ValueAt(number, null, at + (ulong)size).Value)],
+                    parts.Select(static f => (f.Name, f.Offset, f.Value)));
+                Assert.All(parts, static f => Assert.True(f is { Kind: ObjectValueKind.Value, Type: not null, TypeMethodTable: not null, Token: not null }, $"{f}"));
+            }
         }
     }
 
-    // Whether the fields of the struct ClrMD types a field of the object as fit the bytes the field has: up to the next
+    // Whether the fields of the struct a field of the object is typed as fit the bytes the field has: up to the next
     // field, unless the type lays its fields out explicitly, or the object's end.
-    private static bool Fits(ClrObject obj, ClrInstanceField field, int pointerSize)
+    private static bool Fits(ClrObject obj, ClrInstanceField field, int pointerSize, FieldSignatures signatures)
     {
         long end = (long)obj.Size - (2L * pointerSize);
         bool explicitLayout = (obj.Type!.TypeAttributes & System.Reflection.TypeAttributes.ExplicitLayout) != 0;
         long room = (explicitLayout ? end : obj.Type.Fields.Select(f => (long)f.Offset).Where(o => o > field.Offset).DefaultIfEmpty(end).Min()) - field.Offset;
-        return field.Type is { } type && Span(type, pointerSize, 0) <= room;
+        return signatures.TypeOf(field) is { } type && Span(type, pointerSize, signatures, 0) <= room;
     }
 
     // The bytes a struct type's fields span as ClrMD lays them out; a struct of a definition laid out otherwise counts one byte.
-    private static long Span(ClrType type, int pointerSize, int depth) => depth > ObjectReader.MaxStructDepth + 4 ? 0 : type.Fields.Select(f => f.Offset + (
+    private static long Span(ClrType type, int pointerSize, FieldSignatures signatures, int depth) => depth > ObjectReader.MaxStructDepth + 4 ? 0 : type.Fields.Select(f => f.Offset + (
         f.IsObjectReference ? pointerSize
-        : f.ElementType == ClrElementType.Struct && f.Type is { IsEnum: false } inner ? (IsOtherLayout(inner) ? 1 : Span(inner, pointerSize, depth + 1))
+        : f.ElementType == ClrElementType.Struct && signatures.TypeOf(f) is { IsEnum: false } inner ? (IsOtherLayout(inner, signatures) ? 1 : Span(inner, pointerSize, signatures, depth + 1))
         : f.Size)).DefaultIfEmpty(0).Max();
 
-    // ClrMD's type is the generic definition: the method table the module maps the type's token to, of a type with type parameters.
+    // The type is the generic definition: the method table the module maps the type's token to, of a type with type parameters.
     private static bool IsGenericDefinition(ClrType type) =>
         type.Module is { } module
         && type.EnumerateGenericParameters().Any()
         && module.EnumerateTypeDefToMethodTableMap().Any(p => p.Token == type.MetadataToken && p.MethodTable == type.MethodTable);
 
     // A generic definition some instantiation lays out otherwise: it has a field of a type parameter, which ClrMD types as a
-    // class with no method table, or of a struct type with no method table or laid out otherwise.
-    private static bool IsOtherLayout(ClrType type, int depth = 0) =>
+    // class with no method table, or of a struct type with no method table or laid out otherwise, or the instantiation may
+    // keep the order declared, which the definition does not.
+    private static bool IsOtherLayout(ClrType type, FieldSignatures signatures, int depth = 0) =>
         IsGenericDefinition(type)
         && (depth > ObjectReader.MaxStructDepth + 4 || type.Fields.Any(f => f.ElementType switch
         {
             ClrElementType.Class => f.Type is null or { MethodTable: 0 },
-            ClrElementType.Struct => f.Type is null or { MethodTable: 0 } || (!f.Type.IsEnum && IsOtherLayout(f.Type, depth + 1)),
+            ClrElementType.Struct => signatures.TypeOf(f) is not { MethodTable: not 0 } inner || (!inner.IsEnum && IsOtherLayout(inner, signatures, depth + 1)),
             ClrElementType.Var or ClrElementType.MVar => true,
             _ => false,
-        }));
+        }) || (!type.ContainsPointers && (type.TypeAttributes & System.Reflection.TypeAttributes.LayoutMask) != 0 && HasGaps([.. type.Fields.OrderBy(static f => f.Token)], signatures, depth)));
+
+    private static bool HasGaps(ClrInstanceField[] declared, FieldSignatures signatures, int depth) =>
+        declared.Where((f, i) => f.Offset != (i == 0 ? 0 : declared[i - 1].Offset + (
+            declared[i - 1].ElementType == ClrElementType.Struct && signatures.TypeOf(declared[i - 1]) is { IsEnum: false } inner ? Span(inner, IntPtr.Size, signatures, depth + 1) : declared[i - 1].Size))).Any();
 
     /// <summary>
     /// The layout covers the object's bytes from its header slot to its end, part after part, with the bytes the dump
@@ -283,6 +313,66 @@ public sealed class ObjectReportTests
         }
 
         Assert.Equal(fresh, sample.Select(address => Json(ObjectReport.Read(walked, address, new ObjectOptions(), cancellationToken))));
+    }
+
+    // Once a walk of the heap led ClrMD to a struct type, it finds it by its name for a field of that type too. What
+    // describes the field without that lays it out as this type does: the instantiation all reference types share, and,
+    // where the runtime's library gives no type, the definition, unless some instantiation is laid out otherwise.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_struct_field_is_laid_out_as_its_exact_type_is(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrHeap heap = session.Runtime!.Heap;
+        var signatures = new FieldSignatures(session);
+        var reader = new ObjectReader(heap, signatures, TestContext.Current.CancellationToken);
+        HashSet<ulong> seen = [];
+        Queue<ClrType> types = new(heap.EnumerateObjects().Select(static o => o.Type).OfType<ClrType>().Where(t => seen.Add(t.MethodTable)));
+        int byDefinition = 0;
+        HashSet<string> different = [];
+        while (types.TryDequeue(out ClrType? type))
+        {
+            foreach (ClrInstanceField field in type.Fields.Where(static f => f.ElementType == ClrElementType.Struct))
+            {
+                if (signatures.TypeOf(field) is not { IsEnum: false } given)
+                {
+                    continue;
+                }
+
+                if (field.Type is { MethodTable: not 0 } exact && exact.MethodTable != given.MethodTable && exact.MetadataToken == given.MetadataToken && !IsGenericDefinition(exact) && !reader.IsOtherLayout(given))
+                {
+                    Compare(exact, given);
+                }
+
+                if (!IsGenericDefinition(given))
+                {
+                    if (signatures.Definition(field) is { } definition && !reader.IsOtherLayout(definition))
+                    {
+                        Compare(given, definition);
+                        byDefinition += IsGenericDefinition(definition) ? 1 : 0;
+                    }
+
+                    if (seen.Add(given.MethodTable))
+                    {
+                        types.Enqueue(given);
+                    }
+                }
+            }
+        }
+
+        Assert.Empty(different);
+        Assert.True(byDefinition > 0 || session.Runtime.ClrInfo.Flavor == ClrFlavor.Desktop, $"No struct field of {id} is described by a generic definition.");
+
+        void Compare(ClrType exact, ClrType given)
+        {
+            if (!Places(exact).SequenceEqual(Places(given)))
+            {
+                different.Add($"{exact.Name}: [{string.Join(' ', Places(exact))}], described as [{string.Join(' ', Places(given))}]");
+            }
+        }
+
+        static IEnumerable<(string?, int, bool)> Places(ClrType type) => type.Fields.Select(static f => (f.Name, f.Offset, f.ElementType == ClrElementType.Struct));
     }
 
     [Theory]

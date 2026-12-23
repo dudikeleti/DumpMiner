@@ -443,9 +443,8 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
     // The method whose descriptor is at the address. The data access library crashes on some memory read as a method
     // descriptor: a collected dynamic method's, or one whose code data is missing. So with .NET 8 and later (and a .NET
     // whose version the dump does not tell, as on Linux) the descriptor is found among the methods of the method table its
-    // chunk records, which is read as the runtime lays it out: the chunk's header (its method table, the next chunk, and four bytes, aligned to a pointer) comes as many
-    // pointers before the descriptor as the descriptor's byte at offset 2 says. In every runtime the low three bits of the
-    // flags at offset 6 are 7 for a dynamic method, whose type lists collected ones too, so none of those is looked up.
+    // chunk records. In every runtime the low three bits of the flags at offset 6 are 7 for a dynamic method, whose type
+    // lists collected ones too, so none of those is looked up.
     private ClrMethod? MethodByDescriptor(ulong address)
     {
         IDataReader reader = runtime.DataTarget.DataReader;
@@ -460,9 +459,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
             return runtime.GetMethodByHandle(address);
         }
 
-        ulong pointer = (ulong)reader.PointerSize;
-        ulong chunk = address - ((2 * pointer) + 4 + pointer - 1) / pointer * pointer - (start[2] * pointer);
-        return chunk < address && reader.ReadPointer(chunk, out ulong table) && table % pointer == 0 && MayHoldTypeData(table)
+        return ClrCode.MethodTableOf(runtime, address) is { } table && MayHoldTypeData(table)
             && runtime.GetTypeByMethodTable(table) is { } type && type.MethodTable == table
                 ? type.Methods.FirstOrDefault(m => m.MethodDesc == address)
                 : null;

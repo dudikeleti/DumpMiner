@@ -15,6 +15,8 @@
   compare dumps.
 - [What if](whatif-report.md): `dumpminer whatif`, what the garbage collector
   would free if some references were gone, to check a fix before making it.
+- [Heap queries](heap-queries.md): finding and counting objects by the values of
+  their fields, the queries that come with DumpMiner, and the format of your own.
 - [Extracting modules](modules.md): listing a dump's modules and writing them
   back as files, where the bytes come from, and what can be missing.
 - [Explanations by a language model](ai.md): `dumpminer explain`, the supported

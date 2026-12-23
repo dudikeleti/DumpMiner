@@ -7,8 +7,10 @@ import type { DiffReport } from '../generated/diff-report';
 import type { DumpInfo } from '../generated/dump-info';
 import type { ExceptionListReport } from '../generated/exception-list-report';
 import type { Explanation } from '../generated/explanation';
+import type { FieldListReport } from '../generated/field-list-report';
 import type { FinalizerQueueReport } from '../generated/finalizer-queue-report';
 import type { HandleReport } from '../generated/handle-report';
+import type { HeapQueryReport } from '../generated/heap-query-report';
 import type { HeapVerificationReport } from '../generated/heap-verification-report';
 import type { Investigation } from '../generated/investigation';
 import type { LockReport } from '../generated/lock-report';
@@ -21,6 +23,7 @@ import type { ObjectComparison } from '../generated/object-comparison';
 import type { ObjectListReport } from '../generated/object-list-report';
 import type { ObjectReport } from '../generated/object-report';
 import type { OutOfMemoryReport } from '../generated/out-of-memory-report';
+import type { QueryCatalog } from '../generated/query-catalog';
 import type { ReferrerReport } from '../generated/referrer-report';
 import type { RetainedReport } from '../generated/retained-report';
 import type { RootPathReport } from '../generated/root-path-report';
@@ -39,7 +42,7 @@ import type { TimerReport } from '../generated/timer-report';
 import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '22';
+export const PROTOCOL_VERSION = '23';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -63,6 +66,17 @@ export type QueuedWorkItem = NonNullable<ThreadPoolReport['workItems']>['items']
 export type QueuedTimer = NonNullable<TimerReport['timers']>['items'][number];
 export type AsyncChain = NonNullable<AsyncReport['chains']>['items'][number];
 export type AsyncFrame = AsyncChain['frames'][number];
+export type { FieldListReport, HeapQueryReport, QueryCatalog };
+export type ReadyQuery = QueryCatalog['queries'][number];
+export type QueryParameter = ReadyQuery['parameters'][number];
+export type QueryOperator = QueryCatalog['operators'][number];
+export type ComputedValue = QueryCatalog['computedValues'][number];
+export type QueryField = NonNullable<FieldListReport['fields']>[number];
+export type HeapQuery = HeapQueryReport['query'];
+export type HeapQueryResult = NonNullable<HeapQueryReport['result']>;
+export type HeapQueryGroup = NonNullable<HeapQueryResult['groups']>['items'][number];
+export type HeapQueryObject = NonNullable<HeapQueryResult['objects']>['items'][number];
+export type HeapQueryValue = HeapQueryObject['values'][number];
 export type { HeapVerificationReport, OutOfMemoryReport, StringReport, SyncBlockReport };
 export type Liveness = TypeReport['thresholds']['liveness'];
 export type Generation = NonNullable<TypeReport['thresholds']['generation']>;
@@ -248,6 +262,31 @@ export interface VerifyHeapParams {
     skip?: number;
     /** How many corruptions to list after `skip`; 0 for all. */
     top?: number;
+}
+
+/** Parameters of the host's `readyQuery` method on an open dump: one of the queries of the catalog that `queries` returns. */
+export interface ReadyQueryParams {
+    handle: string;
+    /** The query's name. */
+    ready: string;
+    /** Its parameters as text, `items=5000`, which the host reads, so that a number keeps every digit. */
+    set?: string[];
+    /** A group of the query's answer, as the answer lists it, whose objects to list. */
+    group?: HeapQueryGroup;
+    skip?: number;
+    /** How many objects or groups to list after `skip`; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `fields` method on an open dump: what a query can read of the objects of a type. */
+export interface FieldsParams {
+    handle: string;
+    /** The type's full name, as the type report names it. */
+    type: string;
+    /** Whether to list the fields of the types that derive from it too; true when left out. */
+    derived?: boolean;
+    /** A field whose object's fields to list, as `Customer`. */
+    path?: string;
 }
 
 /** Parameters of the engine's `object` method on an open dump. */
@@ -668,6 +707,9 @@ export const Methods = {
     syncBlocks: 'sync-blocks',
     verifyHeap: 'verify-heap',
     outOfMemory: 'out-of-memory',
+    queries: 'queries',
+    readyQuery: 'readyQuery',
+    fields: 'fields',
     exceptions: 'exceptions',
     threadPool: 'threadpool',
     timers: 'timers',

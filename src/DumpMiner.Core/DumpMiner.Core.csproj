@@ -20,6 +20,11 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- The ready-made heap queries, named DumpMiner.Queries/{name}.json. -->
+    <EmbeddedResource Include="../../queries/*.json" LogicalName="DumpMiner.Queries/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- The rules' documentation pages, named DumpMiner.Rules/{id}.md; the rule catalog gives their "What to do" and "When it can be wrong" sections. -->
     <EmbeddedResource Include="../../docs/rules/DM*.md" LogicalName="DumpMiner.Rules/%(Filename)%(Extension)" />
   </ItemGroup>

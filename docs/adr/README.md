@@ -28,6 +28,7 @@ supersedes it and links back.
 | [0019](0019-desktop-page-stack.md) | The desktop page is React with React Aria Components, typed from the schemas | Accepted |
 | [0020](0020-same-reports-on-another-computer.md) | A dump gives the same reports on a computer that did not write it | Accepted |
 | [0021](0021-linux-dumps-on-windows.md) | Read Linux dumps on Windows with Microsoft's own DAC | Accepted |
+| [0022](0022-heap-queries-are-data.md) | A heap query is data, read strictly | Accepted |
 
 ## Format
 

@@ -77,6 +77,19 @@ public sealed class RedactionTests
     }
 
     [Fact]
+    public void A_text_the_reader_knows_stays_and_a_longer_one_that_holds_it_does_not()
+    {
+        JsonNode node = JsonNode.Parse("""{"asked": "/srv/app/x", "list": ["/srv/app/x", "/srv/app/x and /srv/app/y"]}""")!;
+
+        Redaction.RemovePaths(node, new HashSet<string> { "/srv/app/x" });
+
+        Assert.Equal("/srv/app/x", (string?)node["asked"]);
+        Assert.Equal("/srv/app/x", (string?)node["list"]![0]);
+        Assert.Equal("<path>", ((string)node["list"]![1]!)[..6]);
+        Assert.DoesNotContain("/srv", (string)node["list"]![1]!, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_message_given_to_FailFast_is_withheld_from_the_finding_that_quotes_it_and_from_the_verdict()
     {
         AnalysisReport report = SampleReport.WithFailFast();

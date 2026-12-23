@@ -306,8 +306,12 @@ describe('Owners', () => {
 
     it('puts each owner under the owner that holds it', () => {
         const markup = renderToStaticMarkup(<Owners report={retained()} />);
-        const indents = [...markup.matchAll(/<li class="owner" style="padding-inline-start:([\d.]+)rem"/g)].map((m) => Number(m[1]));
-        expect(indents).toEqual([0, 1.25, 2.5]);
+        const indents = [...markup.matchAll(/<li class="owner" style="padding-inline-start:calc\((\d+) \* min\(1\.25rem, 40% \/ (\d+)\)\)"/g)];
+        expect(indents.map(([, level, deepest]) => [level, deepest])).toEqual([
+            ['0', '2'],
+            ['1', '2'],
+            ['2', '2'],
+        ]);
     });
 
     it("in the expert view, gives each owner's signature and its own objects' size, and what SOS has for owners", () => {

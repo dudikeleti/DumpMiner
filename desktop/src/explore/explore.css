@@ -459,6 +459,11 @@ table.stored-clauses thead th {
     margin: 0 0 0.5rem;
 }
 
+/* The list that the page shown is a part of, which the link leads back to. */
+.heap-nav [aria-current='true'] {
+    font-weight: var(--weight-strong);
+}
+
 /* Which objects a heap list counts: live, dead or all, and the part of the heap. */
 .heap-filter {
     display: flex;
