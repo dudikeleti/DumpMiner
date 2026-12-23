@@ -113,8 +113,9 @@ public sealed class CorpusCase
         CorpusDirectory is { } root ? [.. CaseIds(root).Where(static id => id.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal))] : [NoCorpus];
 
     /// <summary>The IDs of the cases of crash programs, which are generated on demand; a single placeholder when there are none.</summary>
-    public static TheoryData<string> CrashIds() =>
-        CorpusDirectory is { } root ? OrNoCrashes(CaseIds(root).Select(Load).Where(static c => c.HasCrashes).Select(static c => c.Id)) : [NoCorpus];
+    /// <param name="scenarios">How the names of their scenarios start.</param>
+    public static TheoryData<string> CrashIds(string scenarios = "") =>
+        CorpusDirectory is { } root ? OrNoCrashes(CaseIds(root).Where(id => id.StartsWith(scenarios, StringComparison.Ordinal)).Select(Load).Where(static c => c.HasCrashes).Select(static c => c.Id)) : [NoCorpus];
 
     /// <summary>IDs of the form <c>case/file</c> for every dump variant of these cases; a single placeholder when there are none.</summary>
     public static TheoryData<string> CrashVariantIds() => CorpusDirectory is { } root

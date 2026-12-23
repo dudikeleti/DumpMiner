@@ -1909,7 +1909,7 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case var programs when programs.StartsWith("crash-programs-", StringComparison.Ordinal) || programs.StartsWith("crashed-", StringComparison.Ordinal):
+            case var programs when programs.StartsWith("crash-programs-", StringComparison.Ordinal) || programs.StartsWith("crash-comparisons-", StringComparison.Ordinal) || programs.StartsWith("crashed-", StringComparison.Ordinal):
                 {
                     Assert.All(facts["crashes"]!.AsArray(), crash =>
                     {
