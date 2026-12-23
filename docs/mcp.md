@@ -23,6 +23,7 @@ command with the argument `mcp`, followed by any of the server's
 | The desktop app, on Windows | `%LOCALAPPDATA%\DumpMiner\host\dumpminer.exe` |
 | The desktop app, on macOS | `/Applications/DumpMiner.app/Contents/Resources/host/dumpminer` |
 | The desktop app, on Linux | `/usr/lib/DumpMiner/host/dumpminer` |
+| Not installed, with the .NET SDK 10 or later | `dnx` with `dumpminer --yes --` before the server's arguments, which downloads the .NET tool's latest release and runs it; on Windows, `cmd` with `/c dnx dumpminer --yes --` |
 
 The examples below use `dumpminer`; put your command in its place.
 
@@ -43,6 +44,12 @@ The examples below use `dumpminer`; put your command in its place.
 - The desktop app's `dumpminer` is updated with the app. On macOS, open the app
   once before a client starts its `dumpminer`, so that macOS has allowed it
   ([The app on macOS](install.md#the-app-on-macos)).
+
+The [MCP Registry](https://registry.modelcontextprotocol.io) lists the server as
+`io.github.dudikeleti/dumpminer`, from version 2.2 on. A client that adds servers
+from the registry, or from the package's page on
+[nuget.org](https://www.nuget.org/packages/dumpminer), starts it with `dnx`, at the
+version it found there.
 
 The server speaks MCP 2026-07-28 and the earlier versions that start with an
 `initialize` handshake, so current and older clients both work.

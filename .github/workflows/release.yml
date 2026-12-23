@@ -17,6 +17,7 @@ on:
       - desktop/**
       - src/**/*.csproj
       - src/DumpMiner.Cli/PACKAGE.md
+      - src/DumpMiner.Cli/.mcp/**
       - src/Directory.Build.props
       - Directory.Build.props
       - Directory.Packages.props
@@ -24,6 +25,7 @@ on:
       - LICENSE
       - NOTICE
       - .github/scripts/mcp_handshake.py
+      - .github/scripts/mcp_server_entry.py
       - .github/scripts/gatekeeper.sh
       - .github/scripts/release_downloads.py
       - .github/workflows/release.yml
@@ -182,6 +184,7 @@ jobs:
           ls -l "$RUNNER_TEMP/packages"
           cp "$RUNNER_TEMP/packages/dumpminer.$RID.$VERSION.nupkg" "$RUNNER_TEMP/cli/"
           if [[ "$RUNNER_OS" == Linux ]]; then
+            python3 .github/scripts/mcp_server_entry.py "$RUNNER_TEMP/packages/dumpminer.$VERSION.nupkg" --version "$VERSION"
             cp "$RUNNER_TEMP/packages/dumpminer.$VERSION.nupkg" "$RUNNER_TEMP/cli/"
           fi
           # nuget.org takes packages of up to 250 MB.
@@ -254,7 +257,7 @@ jobs:
           # Exit code 1: the analysis found a problem, or did not finish every rule; the report is still on its output.
           "$folder/$exe" analyze "$DUMP" --json --offline > "$RUNNER_TEMP/archive-report.json" || [ $? -le 1 ]
           "$python" -c 'import json, sys; report = json.load(open(sys.argv[1], encoding="utf-8")); print("verdict:", report["verdict"]["kind"], report["verdict"]["text"]); assert report["rules"], "no rules ran"' "$RUNNER_TEMP/archive-report.json"
-          "$python" .github/scripts/mcp_handshake.py "$folder/$exe" "$DUMP"
+          "$python" .github/scripts/mcp_handshake.py --dump "$DUMP" "$folder/$exe"
 
       # As `dotnet tool install` installs it from nuget.org, from this system's package and the one that lists them.
       - name: Install the .NET tool and serve the dump over MCP with it
@@ -273,7 +276,9 @@ jobs:
             echo "::error::The installed tool is version $installed, not $VERSION."
             exit 1
           fi
-          "$python" .github/scripts/mcp_handshake.py "$RUNNER_TEMP/tool/$exe" "$DUMP"
+          "$python" .github/scripts/mcp_handshake.py --dump "$DUMP" "$RUNNER_TEMP/tool/$exe"
+          # As a client starts the server from the MCP Registry or nuget.org's page, without installing the tool.
+          "$python" .github/scripts/mcp_handshake.py dnx "dumpminer@$VERSION" --yes --add-source "$RUNNER_TEMP/packages" --
 
       # The app and the tool are signed ad hoc and not notarized. What Gatekeeper does with a downloaded copy goes to
       # the job's summary; the step fails only when they do not run once the quarantine attribute is removed.

@@ -19,6 +19,8 @@
        RuntimeIdentifiers (src/Directory.Build.props), so that restore covers it. -->
   <PropertyGroup Label=".NET tool">
     <PackAsTool>true</PackAsTool>
+    <!-- Beside DotnetTool, which the SDK adds: nuget.org lists the package among MCP servers too. -->
+    <PackageType>McpServer</PackageType>
     <ToolCommandName>dumpminer</ToolCommandName>
     <PackageId>dumpminer</PackageId>
     <ToolPackageRuntimeIdentifiers>win-x64;linux-x64;osx-arm64</ToolPackageRuntimeIdentifiers>
@@ -43,6 +45,18 @@
   <ItemGroup>
     <None Include="PACKAGE.md" Pack="true" PackagePath="/" />
   </ItemGroup>
+
+  <!-- The entry of the MCP Registry, with the package's version in it, goes into the package that lists the systems:
+       nuget.org shows how to add the server from it, and publish-tool.yml publishes it. -->
+  <Target Name="AddMcpServerEntry" BeforeTargets="_GetPackageFiles" Condition="'$(PackAsTool)' == 'true' and '$(RuntimeIdentifier)' == ''">
+    <PropertyGroup>
+      <McpServerEntry>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory).mcp/server.json').Replace('$version$', '$(PackageVersion)'))</McpServerEntry>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(IntermediateOutputPath)server.json" Lines="$([MSBuild]::Escape($(McpServerEntry)))" Overwrite="true" />
+    <ItemGroup>
+      <None Include="$(IntermediateOutputPath)server.json" Pack="true" PackagePath="/.mcp/" />
+    </ItemGroup>
+  </Target>
 
   <!-- With ToolRuntimeIdentifiersToPack, such as linux-x64, a pack makes the package that lists the systems and only
        the packages of the systems named, as each system of a release does for its own. -->
