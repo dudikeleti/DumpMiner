@@ -49,10 +49,12 @@ internal static class FaultingValueText
     {
         string name = Escape(held.Name);
         string of = held.Method is { } method ? $" of {Escape(method)}" : string.Empty;
+        string through = held.Property is { } property ? $", which the property {Escape(property)} returns" : string.Empty;
         return held.Kind switch
         {
-            ValueSourceKind.Field => $"the field {name}{Through(held)}{(held.Holder is { } holder ? $" of the {Escape(holder.Type)} at {holder.Address}" : string.Empty)}",
-            ValueSourceKind.Static => $"the static field {name}{Through(held)}",
+            ValueSourceKind.Field when held.Holder is { } holder => $"the field {name}{(through.Length > 0 ? through + "," : through)} of the {Escape(holder.Type)} at {holder.Address}",
+            ValueSourceKind.Field => $"the field {name}{through}",
+            ValueSourceKind.Static => $"the static field {name}{through}",
             ValueSourceKind.Element => $"the element {name}",
             ValueSourceKind.Argument => $"the argument {name}{of}",
             ValueSourceKind.Local => $"the local variable {name}{of}",
@@ -62,8 +64,6 @@ internal static class FaultingValueText
             var other => $"{Words(other)} {name}{of}",
         };
     }
-
-    private static string Through(ValueSource held) => held.Property is { } property ? $", which the property {Escape(property)} returns," : string.Empty;
 
     private static string Joined(IEnumerable<string> parts) => parts.ToList() switch
     {
