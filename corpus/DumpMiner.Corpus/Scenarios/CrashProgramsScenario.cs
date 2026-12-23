@@ -20,8 +20,21 @@ internal sealed class CrashProgramsScenario : Scenario
     private static readonly List<CrashProgram> Started = [];
 
     private readonly CrashBuild _build;
+    private readonly Func<IReadOnlyList<CrashProgram>> _programs;
+    private readonly string _title;
 
-    private CrashProgramsScenario(CrashBuild build) => _build = build;
+    private CrashProgramsScenario(CrashBuild build)
+        : this(build, "crash-programs-", "Crash programs", build.Programs)
+    {
+    }
+
+    private CrashProgramsScenario(CrashBuild build, string prefix, string title, Func<IReadOnlyList<CrashProgram>> programs)
+    {
+        _build = build;
+        _programs = programs;
+        _title = title;
+        Name = prefix + build.Name;
+    }
 
     public static CrashProgramsScenario Debug { get; } = new(CrashBuild.Debug);
 
@@ -31,9 +44,16 @@ internal sealed class CrashProgramsScenario : Scenario
 
     public static CrashProgramsScenario Hot { get; } = new(CrashBuild.Hot);
 
-    public override string Name => "crash-programs-" + _build.Name;
+    /// <summary>The programs whose crashing object is one of many, in the same four builds.</summary>
+    public static IReadOnlyList<CrashProgramsScenario> Compared { get; } =
+    [
+        .. new[] { CrashBuild.Debug, CrashBuild.Release, CrashBuild.Optimized, CrashBuild.Hot }
+            .Select(static b => new CrashProgramsScenario(b, "crash-comparisons-", "Crash programs whose object is one of many", b.Comparisons)),
+    ];
 
-    public override string Title => $"Crash programs, each held where it crashed: {_build.Title} (on demand)";
+    public override string Name { get; }
+
+    public override string Title => $"{_title}, each held where it crashed: {_build.Title} (on demand)";
 
     public override string Description =>
         "Each program of DumpMiner.CrashPrograms runs on a thread of its own and throws because one value was null or zero, " +
@@ -57,7 +77,7 @@ internal sealed class CrashProgramsScenario : Scenario
         }
 
         JsonArray crashes = [];
-        foreach (CrashProgram program in _build.Programs())
+        foreach (CrashProgram program in _programs())
         {
             program.Arrange();
             Started.Add(program);
@@ -73,7 +93,7 @@ internal sealed class CrashProgramsScenario : Scenario
     /// <summary>Runs repaired programs until the runtime has compiled what they run at the highest tier.</summary>
     private void WarmUp()
     {
-        IReadOnlyList<CrashProgram> programs = _build.Programs();
+        IReadOnlyList<CrashProgram> programs = _programs();
         foreach (CrashProgram program in programs)
         {
             program.Arrange();

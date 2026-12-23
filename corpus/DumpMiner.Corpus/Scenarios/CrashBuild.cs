@@ -26,6 +26,7 @@ internal sealed class CrashBuild
     public static CrashBuild Debug { get; } = new("debug", "a debug build", "The programs are a debug build, whose native code is not optimized either.")
     {
         Programs = DebugBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
+        Comparisons = DebugBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.CreateCompared,
         Shapes = DebugBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
     };
 
@@ -33,6 +34,7 @@ internal sealed class CrashBuild
     public static CrashBuild Release { get; } = new("release", "a release build", "The programs are a release build, whose methods the runtime has only compiled quickly so far.")
     {
         Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
+        Comparisons = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.CreateCompared,
         Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
     };
 
@@ -40,6 +42,7 @@ internal sealed class CrashBuild
     public static CrashBuild Optimized { get; } = new("optimized", "a release build, optimized at once", "The programs are a release build that runs without tiered compilation, so that each method is optimized the first time it runs.")
     {
         Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
+        Comparisons = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.CreateCompared,
         Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
         Environment = new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" },
     };
@@ -48,6 +51,7 @@ internal sealed class CrashBuild
     public static CrashBuild Hot { get; } = new("hot", "a release build that ran for a while", "The programs are a release build whose repaired versions ran many times first, so that the runtime has optimized the methods again with their profile.")
     {
         Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
+        Comparisons = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.CreateCompared,
         Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
         Environment = new Dictionary<string, string> { ["DOTNET_TC_CallCountingDelayMs"] = "0" },
         WarmsUp = true,
@@ -61,6 +65,9 @@ internal sealed class CrashBuild
 
     /// <summary>Makes the programs, new each time.</summary>
     public required Func<IReadOnlyList<CrashProgram>> Programs { get; init; }
+
+    /// <summary>Makes the programs whose crashing object is one of many, new each time.</summary>
+    public required Func<IReadOnlyList<CrashProgram>> Comparisons { get; init; }
 
     /// <summary>The crash shapes.</summary>
     public required Func<IReadOnlyList<CrashShape>> Shapes { get; init; }
@@ -79,8 +86,16 @@ internal static class CrashFacts
 
     private static readonly ConcurrentDictionary<Assembly, FieldGetters> Getters = new();
 
-    public static JsonObject Of(CrashProgram program, int managedThreadId, string exceptionType) =>
-        Crash(program.Name, program.HeldOut, managedThreadId, exceptionType, program.Label, program.GetType().Assembly);
+    public static JsonObject Of(CrashProgram program, int managedThreadId, string exceptionType)
+    {
+        JsonObject crash = Crash(program.Name, program.HeldOut, managedThreadId, exceptionType, program.Label, program.GetType().Assembly);
+        if (program is ComparedProgram compared)
+        {
+            crash["comparison"] = ComparisonFacts.Of(compared);
+        }
+
+        return crash;
+    }
 
     /// <summary>A shape's method is the one that threw, by the runtime's own stack trace.</summary>
     public static JsonObject Of(CrashShape shape, int managedThreadId, Exception exception)
