@@ -1,8 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-extern alias ReleaseBuild;
-
 using System.Collections;
 using System.Globalization;
 using System.Numerics;
@@ -22,7 +20,7 @@ public sealed class ComparedProgramTests
 
     private const double NotLabelled = 0.02;
 
-    private static readonly IReadOnlyList<ComparedProgram> Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.CreateCompared();
+    private static readonly IReadOnlyList<ComparedProgram> Programs = CrashCatalog.Release.CreateCompared();
 
     public static TheoryData<string> Names => [.. Programs.Select(static p => p.Name)];
 

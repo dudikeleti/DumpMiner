@@ -24,7 +24,7 @@ internal sealed class CrashProgramsScenario : Scenario
     private readonly string _title;
 
     private CrashProgramsScenario(CrashBuild build)
-        : this(build, "crash-programs-", "Crash programs", build.Programs)
+        : this(build, "crash-programs-", "Crash programs", build.Catalog.CreatePrograms)
     {
     }
 
@@ -48,7 +48,7 @@ internal sealed class CrashProgramsScenario : Scenario
     public static IReadOnlyList<CrashProgramsScenario> Compared { get; } =
     [
         .. new[] { CrashBuild.Debug, CrashBuild.Release, CrashBuild.Optimized, CrashBuild.Hot }
-            .Select(static b => new CrashProgramsScenario(b, "crash-comparisons-", "Crash programs whose object is one of many", b.Comparisons)),
+            .Select(static b => new CrashProgramsScenario(b, "crash-comparisons-", "Crash programs whose object is one of many", b.Catalog.CreateCompared)),
     ];
 
     public override string Name { get; }

@@ -1,9 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-extern alias DebugBuild;
-extern alias ReleaseBuild;
-
 using System.Reflection;
 using DumpMiner.CrashContract;
 
@@ -14,9 +11,9 @@ public sealed class CrashShapeTests
 {
     private const BindingFlags AnyMember = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Static | BindingFlags.Instance | BindingFlags.FlattenHierarchy;
 
-    private static readonly IReadOnlyList<CrashShape> Release = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create();
+    private static readonly IReadOnlyList<CrashShape> Release = CrashCatalog.Release.CreateShapes();
 
-    private static readonly IReadOnlyList<CrashShape> Debug = DebugBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create();
+    private static readonly IReadOnlyList<CrashShape> Debug = CrashCatalog.Debug.CreateShapes();
 
     public static TheoryData<string> Names => [.. Release.Select(static s => s.Name)];
 
@@ -53,7 +50,7 @@ public sealed class CrashShapeTests
     public void Its_label_names_what_the_programs_have(string name)
     {
         CrashShape shape = Find(Release, name);
-        Assembly programs = typeof(ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog).Assembly;
+        Assembly programs = CrashCatalog.Release.Build;
 
         foreach (ValueSource source in shape.Sources.SelectMany(static s => s.OrAs.Prepend(s)))
         {

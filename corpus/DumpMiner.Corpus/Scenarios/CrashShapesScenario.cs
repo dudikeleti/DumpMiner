@@ -45,7 +45,7 @@ internal sealed class CrashShapesScenario : Scenario
 
     public override JsonObject Arrange(ScenarioContext context)
     {
-        IReadOnlyList<CrashShape> shapes = _build.Shapes();
+        IReadOnlyList<CrashShape> shapes = _build.Catalog.CreateShapes();
         if (_build.WarmsUp)
         {
             WarmUp(shapes);

@@ -1,20 +1,13 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-extern alias DebugBuild;
-extern alias ReleaseBuild;
-
 using DumpMiner.CrashContract;
 
 namespace DumpMiner.Tests.CrashPrograms;
 
 public sealed class FieldGettersTests
 {
-    private static readonly FieldGetters[] Builds =
-    [
-        new(typeof(DebugBuild::DumpMiner.CrashPrograms.CrashShapeCatalog).Assembly),
-        new(typeof(ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog).Assembly),
-    ];
+    private static readonly FieldGetters[] Builds = [new(CrashCatalog.Debug.Build), new(CrashCatalog.Release.Build)];
 
     [Theory]
     [InlineData("DumpMiner.CrashPrograms.Shapes.Order.Customer", "DumpMiner.CrashPrograms.Shapes.Order.get_Customer")]
