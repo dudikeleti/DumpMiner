@@ -47,7 +47,7 @@ internal sealed class ImportedOrderCrashScenario : Scenario
     private static ExpectedFinding Comparison(JsonObject facts)
     {
         ExpectedFinding comparison = CrashFacts.Comparisons(facts).Single();
-        return comparison with { Subjects = [.. comparison.Subjects, Subject.Type(facts["crashes"]![0]!["comparison"]!["type"]!.GetValue<string>())] };
+        return new(comparison.Problem, [.. comparison.Subjects, Subject.Type(facts["crashes"]![0]!["comparison"]!["type"]!.GetValue<string>())]);
     }
 
     private static Subject[] ThreadAndType(JsonObject facts) =>
