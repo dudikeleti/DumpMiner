@@ -337,6 +337,14 @@ Other documents share the report's `schemaVersion` and conventions:
 - the object list, written by `dumpminer objects --json`
   ([`object-list-report.schema.json`](../schemas/1.2/object-list-report.schema.json), described in
   [the command-line tool](cli.md#objects-dump---type-name-objects-dump---min-bytes-n));
+- the heap query report, written by `dumpminer query --json`
+  ([`heap-query-report.schema.json`](../schemas/1.2/heap-query-report.schema.json)),
+  the field list, written by `dumpminer fields --json`
+  ([`field-list-report.schema.json`](../schemas/1.2/field-list-report.schema.json)),
+  and the query catalog, written by `dumpminer queries --json`
+  ([`query-catalog.schema.json`](../schemas/1.2/query-catalog.schema.json)), all
+  described in [heap queries](heap-queries.md), with the format of the query
+  itself ([`heap-query.schema.json`](../schemas/1.2/heap-query.schema.json));
 - the object report, written by `dumpminer object --json`
   ([`object-report.schema.json`](../schemas/1.2/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));

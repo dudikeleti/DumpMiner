@@ -17,7 +17,7 @@ public sealed class ReportSchemaTests
         PublishedSchema schema = Find(name);
 
         string generated = JsonSchemaGenerator.Generate(
-            AnalysisJsonContext.Default.Options,
+            schema.IsInput ? HeapQuery.Strict.Options : AnalysisJsonContext.Default.Options,
             schema.Root,
             schema.Id.ToString(),
             schema.Title,
@@ -71,7 +71,10 @@ public sealed class ReportSchemaTests
             Assert.True(parts is ["schemas", _, _] && parts[2].EndsWith(".schema.json", StringComparison.Ordinal), $"{file} is not schemas/<version>/<name>.schema.json");
             var schema = JsonNode.Parse(RepositoryFiles.ReadText(file))!.AsObject();
             Assert.Equal($"https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/{file}", (string?)schema["$id"]);
-            Assert.Equal(parts[1], (string?)schema["properties"]!["schemaVersion"]!["const"]);
+            if (PublishedSchema.All.FirstOrDefault(s => s.RepositoryPath == file) is not { IsInput: true })
+            {
+                Assert.Equal(parts[1], (string?)schema["properties"]!["schemaVersion"]!["const"]);
+            }
         });
     }
 

@@ -2,9 +2,12 @@ import { HostError, type HostClient } from '../host/client';
 import type {
     DecompileReport,
     ExceptionListReport,
+    FieldListReport,
     FinalizerQueueReport,
     Generation,
     HandleReport,
+    HeapQueryGroup,
+    HeapQueryReport,
     HeapVerificationReport,
     Liveness,
     LockReport,
@@ -17,6 +20,7 @@ import type {
     ObjectListReport,
     ObjectReport,
     OutOfMemoryReport,
+    QueryCatalog,
     ReferrerReport,
     ReproduceReport,
     RootPathReport,
@@ -81,7 +85,16 @@ export type Query =
     | { readonly method: 'read-memory'; readonly address: string; readonly length: number; readonly unit: MemoryUnit }
     | { readonly method: 'threadpool'; readonly skip: number }
     | { readonly method: 'timers'; readonly skip: number }
-    | { readonly method: 'async'; readonly skip: number; readonly tasks: boolean };
+    | { readonly method: 'async'; readonly skip: number; readonly tasks: boolean }
+    | { readonly method: 'queries' }
+    | {
+          readonly method: 'readyQuery';
+          readonly ready: string;
+          readonly set: readonly string[];
+          readonly group: HeapQueryGroup | null;
+          readonly skip: number;
+      }
+    | { readonly method: 'fields'; readonly type: string; readonly derived: boolean; readonly path: string | null };
 
 interface Results {
     threads: ThreadReport;
@@ -113,6 +126,9 @@ interface Results {
     threadpool: ThreadPoolReport;
     timers: TimerReport;
     async: AsyncReport;
+    queries: QueryCatalog;
+    readyQuery: HeapQueryReport;
+    fields: FieldListReport;
 }
 
 export type ResultOf<Q extends Query> = Results[Q['method']];
@@ -211,6 +227,18 @@ export const ask = {
     timers: (skip = 0): QueryOf<'timers'> => ({ method: 'timers', skip }),
     /** A page of the chains of async calls; `tasks` adds the chains with no async method, as `dumpasync --tasks` does. */
     async: (skip = 0, tasks = false): QueryOf<'async'> => ({ method: 'async', skip, tasks }),
+    /** The heap queries that come with DumpMiner, and what to fill in. */
+    queries: (): QueryOf<'queries'> => ({ method: 'queries' }),
+    /** A page of the answer to one of them, with its parameters as `name=value`, or of the objects of one group of the answer. */
+    readyQuery: (ready: string, set: readonly string[], skip = 0, group: HeapQueryGroup | null = null): QueryOf<'readyQuery'> => ({
+        method: 'readyQuery',
+        ready,
+        set,
+        group,
+        skip,
+    }),
+    /** What a query can read of a type's objects, or with a path of the objects that field of theirs references. */
+    fields: (type: string, derived: boolean, path: string | null = null): QueryOf<'fields'> => ({ method: 'fields', type, derived, path }),
 } as const satisfies { [M in Query['method']]: (...args: never[]) => QueryOf<M> };
 
 /** The answer to a query, a new object on every change. */
@@ -466,6 +494,22 @@ export class ExploreSession {
                 return this.#client.timers({ handle, skip: query.skip, top: PAGE }, signal);
             case 'async':
                 return this.#client.asyncCalls({ handle, skip: query.skip, top: PAGE, ...(query.tasks ? { includeTaskOnlyChains: true } : {}) }, signal);
+            case 'queries':
+                return this.#client.queries(signal);
+            case 'readyQuery':
+                return this.#client.readyQuery(
+                    {
+                        handle,
+                        ready: query.ready,
+                        set: [...query.set],
+                        ...(query.group === null ? {} : { group: query.group }),
+                        skip: query.skip,
+                        top: PAGE,
+                    },
+                    signal,
+                );
+            case 'fields':
+                return this.#client.fields({ handle, type: query.type, derived: query.derived, ...(query.path === null ? {} : { path: query.path }) }, signal);
         }
     }
 

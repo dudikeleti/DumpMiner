@@ -147,7 +147,7 @@ public sealed record ObjectReport
         ClrRuntime runtime = session.Runtime!;
         ClrHeap heap = runtime.Heap;
         (ClrObject obj, ClrType type, ClrSegment segment) = ObjectReader.At(heap, address) ?? throw new UnknownObjectException(address);
-        var reader = new ObjectReader(heap, cancellationToken);
+        var reader = new ObjectReader(heap, new FieldSignatures(session), cancellationToken);
         SavedObject? saved = options.Save is { } save ? ObjectFile.Save(runtime.DataTarget.DataReader, obj, type, save, cancellationToken) : null;
         List<InlineStruct>? structs = type.IsString || type.IsArray ? null : [];
         List<int>? sizes = structs is null ? null : [];
@@ -164,7 +164,7 @@ public sealed record ObjectReport
             TypeModule = ClrMapping.FileName(type.Module?.Name),
             TypeToken = Hex.Token(type.MetadataToken),
             Header = ObjectHeaders.Read(session, obj, type),
-            Exception = type.IsException && obj.AsException() is { } exception ? ClrMapping.Exception(exception) : null,
+            Exception = type.IsException && obj.AsException() is { } exception ? ClrMapping.Exception(exception, session.Dac) : null,
             Delegate = DelegateCallReader.Read(obj, type, options),
             Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,
             Saved = saved,

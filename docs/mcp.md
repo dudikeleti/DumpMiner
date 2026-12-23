@@ -255,6 +255,8 @@ agent must not be able to choose one.
 | `list_types` | `handle`, `nameContains`, `minBytes`, `liveness` (`live`, the default, `dead` or `all`), `generation` (`gen0`, `gen1`, `gen2`, `large`, `pinned` or `frozen`; the whole heap when left out), `byMethodTable` (default false), `maxItems`, `cursor` | The types of the live objects, most bytes first, with their object counts and bytes, as `dumpminer types --json` ([schema](../schemas/1.2/mcp-type-list.schema.json)). With `liveness` `dead` or `all`, a `generation` or `byMethodTable`, as SOS `dumpheap -stat` and `dumpgen` count them: the dead objects or all of them (each type with its live and dead objects apart), one part of the heap, or one row for each method table with its module; `allObjects` then counts every object of the heap or part live, dead and as free space. DumpMiner counts an object that only a thread-static field keeps alive as live, which SOS `dumpheap -live` does not ([`types`](cli.md#types-dump)). The first call walks the whole heap, unless `analyze_dump`, `list_objects`, `get_retained`, `diff_dumps`, `find_roots`, `find_referrers` or `what_if` already did; the first with `liveness`, `generation` or `byMethodTable` also walks every segment. |
 | `list_objects` | `handle`, `type` (its full name, exactly as `list_types` gives it), `methodTable` (instead of `type`, as `list_types` with `byMethodTable` gives it), `minBytes` (default 0; above 0 when `type` and `methodTable` are left out), `maxBytes` (at least `minBytes`; no limit when left out), `liveness` and `generation` (as `list_types` takes them), `maxItems`, `cursor` | The live objects of one type, or of every type from `minBytes` on, largest first, each with its address, type, size and the part of the heap it is in, as `dumpminer objects --json` ([schema](../schemas/1.2/mcp-object-list.schema.json)): the addresses that `get_object` and `find_roots` take. The objects of a type listed whole are the live objects `list_types` counts, so `page.total` and `bytes` are the type's count and bytes there; a name no live object has lists none. Each object says whether it is `live`. Listing other objects than the last ones listed walks the whole heap again; the pages of one listing reuse that walk. |
 | `list_strings` | `handle`, `liveness` (as `list_types` takes it), `minCount` (default 2, at least 1), `maxLength` (default 100, at most 4096), `maxItems`, `cursor` | The strings of the heap by value, the values whose copies beyond the first take the most bytes first, as `dumpminer strings --json` and SOS `dumpheap -strings` count them ([schema](../schemas/1.2/mcp-string-list.schema.json)): each value's length, `hash` (the first 16 bytes of the SHA-256 of its UTF-16 characters, the same for the same text in every dump), how many strings hold it, their bytes, `wastedBytes` (all copies but one) and `example`, the address of the first. The text is withheld unless the server runs with `--include-object-contents`. The first call for a `liveness` walks the whole heap. |
+| `list_fields` | `handle`, `type` (its full name, as `list_types` gives it), `path` (a field that references objects, to list the fields of those), `derived` (default true), `nameContains`, `maxItems` (default 100), `cursor` | What `query_heap` can read of the live objects of a type, as `dumpminer fields --json` ([schema](../schemas/1.2/mcp-field-list.schema.json)): one page of the fields by the names a query takes, each with what it holds, its type and, for an enum, its members; the computed values that apply; and, when no object is of the type, types whose names resemble it. |
+| `query_heap` | `handle`; `ready` (the name of a ready-made query) and `set` (its parameters, as `items=5000`); or `type`, `derived` (default false), `where` (up to 16 conditions, as `Status = Paid`), `ignoreCase`, `groupBy` (up to 4 fields), `minCount`, `sum`, `orderBy`, `ascending`, `show`, `holders` and `liveness` (as `list_types` takes it); `maxItems`, `cursor` | The objects whose fields have the values asked for, or how many objects have each value, as `dumpminer query --json` ([schema](../schemas/1.2/mcp-heap-query.schema.json)): the query as it was asked, how many objects were looked at and how many match, their types, what holds them when asked, and one page of the objects or groups. It judges nothing. See [Heap queries](heap-queries.md) for the names, the operators and what counts as equal. Text is withheld ([Privacy](#privacy-and-untrusted-data)). |
 | `list_sync_blocks` | `handle`, `heldOnly` (default false), `maxItems`, `cursor` | Every entry of the runtime's sync block table, as `dumpminer sync-blocks --json` and SOS `syncblk -all` ([schema](../schemas/1.2/mcp-sync-block-list.schema.json)): its index, `SyncBlock` address, object, `monitorHeld` as SOS prints it, recursion, waiters, the thread that holds the monitor (managed and OS thread IDs and its runtime `Thread` object), the `System.Threading.Lock` behind the monitor on .NET 11, and its COM interop data; free entries included. `heldOnly` lists only the entries whose monitor a thread holds, as `syncblk` without `-all`. A dump without the heap gives a `failed` result with `heap-not-in-dump`. |
 | `verify_heap` | `handle`, `maxItems`, `cursor` | The managed heap checked for corruption, as `dumpminer verify-heap --json` and SOS `verifyheap` ([schema](../schemas/1.2/mcp-heap-verification.schema.json)): how many objects (free space included), segments and sync block entries were checked, and one page of the corruptions, each with its object, type, kind, offset and value, part of the heap, segment and, for the sync block table, the index in the header and in the table. The first call walks the whole heap. |
 | `get_out_of_memory` | `handle` | For each GC heap, the last allocation it could not make room for, as `dumpminer out-of-memory --json` and SOS `analyzeoom` ([schema](../schemas/1.2/mcp-out-of-memory.schema.json)): the reason, what the garbage collector failed to get, whether it was for the large object heap (null when the runtime did not record it), the size asked for, the commit space available and the collection it happened in; none when no heap recorded one. |
@@ -282,6 +284,7 @@ agent must not be able to choose one.
 | `get_retained` | `handle`, `list` (`owners`, the default, or `roots`), `minBytes` (default 1 MiB), `maxItems`, `cursor` | What keeps the live objects alive, largest first, as `dumpminer retained --json` ([schema](../schemas/1.2/mcp-retained-view.schema.json)): the owners, each a root and the chain of types by which it holds objects, with the bytes it retains, its own bytes and objects, and a `signature` that is the same for the same ownership in another dump of the same program; or the roots and the bytes each alone retains. Owners nest: an owner's bytes include those of the owners below it, and `parent` names the owner one step up. The first call builds the heap's reference graph and its dominator tree, unless `diff_dumps` with `owners` already did and the call asks for a `minBytes` of at least 1 MiB. |
 | `what_if` | `handle`, `cuts` (1 to 16 of `owner:<signature>`, `root:<name>` or `field:<Type>.<field>`, where an owner's chain gives a step's `field` and the `type` of the step before it), `minBytes` (default 1 MiB), `maxItems` (default 20, at most 200) | The heap as if those references were gone, as `dumpminer whatif --json` ([schema](../schemas/1.2/mcp-whatif-view.schema.json)): how many references each cut matched, the live heap before and after, the objects and bytes the garbage collector would free with the types that free the most, and the owners that keep the rest alive, in one `owners` object with its `total` (where `get_retained` has an `owners` array and a `page`). A cut that matches nothing is `invalid-arguments`. Each call computes the dominators of the heap without the cuts, from the reference graph the handle keeps. |
 | `diff_dumps` | `handles` (2 or more open dumps of one process, in the order they were written: at most 8, and no more than `--max-open-dumps`), `list` (`types`, the default, or `owners`), `owners` (default true), `minBytes` (default 1 MiB), `minCount` (default 1000), `maxItems`, `cursor` | How the live objects changed from each dump to the next, as `dumpminer diff --json` ([schema](../schemas/1.2/mcp-diff-view.schema.json)): a verdict, each dump's live heap or why it was not compared, and the types or owners whose objects changed, growing ones first, with their counts and bytes in every dump. A type or owner grows when it gains, in every interval, its share of `minBytes` or `minCount`. A dump without a whole heap, such as a minidump, is not compared, and the exception message of a failed heap walk is withheld unless the server runs with `--include-exception-messages`. Each dump's engine counts its heap once, with owners when asked, and the server compares the counts; the handles must still be open, so the server's `--max-open-dumps` (default 4) caps how many dumps one call compares, and more handles than that is `invalid-arguments`. |
+| `list_queries` | none | The ready-made heap queries with what can be set in each, and the operators and computed values that any query can use, as `dumpminer queries --json` ([schema](../schemas/1.2/query-catalog.schema.json)). |
 | `list_rules` | none | The rule catalog, as `dumpminer rules --json` ([schema](../schemas/1.2/rule-catalog.schema.json)). |
 | `close_dump` | `handle` | Ends the dump's engine process ([schema](../schemas/1.2/mcp-closed-dump.schema.json)). |
 
@@ -296,19 +299,20 @@ heap, have finished.
 `get_finding` and `get_evidence` read the latest `analyze_dump` result of the
 handle, and run a full analysis first when there is none. Stacks are cut to
 `maxFrames` innermost frames (default 30, at most 200). `list_modules`,
-`list_threads`, `get_stack`, `list_locks`, `list_types`, `list_objects`, `list_handles`, `get_finalizer_queue`, `list_segments`, the slots of `get_runtime`,
+`list_threads`, `get_stack`, `list_locks`, `list_types`, `list_objects`, `list_fields`, `query_heap`, `list_handles`, `get_finalizer_queue`, `list_segments`, the slots of `get_runtime`,
 `list_exceptions`, `get_retained`, `diff_dumps` and the elements of an array or the methods of a delegate in
 `get_object` are paged, and so are the elements that differ in `compare_objects` and the roots of `find_roots` and the referrers of `find_referrers`: `maxItems`
-(default 20, or 10 for `find_roots` and 50 for `find_referrers`, at most 200) and an opaque `cursor`, which
+(default 20, or 10 for `find_roots`, 50 for `find_referrers` and 100 for `list_fields`, at most 200) and an opaque `cursor`, which
 only works with the same query; each page says its `total`, whether it was
 `truncated`, and the `nextCursor`. The engine reads a dump's threads and locks, counts its
 types, builds its reference graph, measures what is retained and takes its
 census for `diff_dumps` once (a census without owners is taken again the first
 time owners are asked for), reads its handle table, finalization queues,
 segments and exceptions once, and walks the heap once for the type and size
-`list_objects` last asked for, so their pages are consistent. `analyze_dump`,
-`list_types`, `list_objects`, `get_retained`, `diff_dumps`, `find_roots`,
-`find_referrers` and `what_if` share these walks as the engine's requests do
+`list_objects` last asked for and for the query `query_heap` last answered, so
+their pages are consistent. `analyze_dump`,
+`list_types`, `list_objects`, `list_fields`, `query_heap`, `get_retained`,
+`diff_dumps`, `find_roots`, `find_referrers` and `what_if` share these walks as the engine's requests do
 ([Shared walks](engine.md#shared-walks)): the heap is marked and its dominator
 tree computed once per handle, so after `analyze_dump` they take seconds even on
 a large dump. `get_retained` lists again only for a smaller `minBytes` than any
@@ -328,7 +332,7 @@ ignored. Each tool's input schema gives every number's `minimum` and `maximum`,
 every list's `minItems` and `maxItems`, and every optional argument's `default`,
 and a value outside them fails with `invalid-arguments`, naming the argument and
 its bounds. Each tool's output schema is the published schema of its result
-without the descriptions of its fields, which keeps the tool list under 200 KB
+without the descriptions of its fields, which keeps the tool list under 300 KB
 with every tool offered; its description links the published file, where every
 field is described. Every tool is marked read-only and idempotent except
 `extract_modules` and `save_object`, which write files, and `reproduce_exception`,
@@ -344,7 +348,7 @@ cancelled analysis does not replace the handle's latest one.
 A result is a DumpMiner JSON document with a `schemaVersion` and a published JSON
 Schema. It is sent twice: as the tool result's structured content, and as its text,
 after one sentence that tells the model that what follows is data. Every result
-except those of `close_dump` and `list_rules` also has:
+except those of `close_dump`, `list_rules` and `list_queries` also has:
 
 - `redactions`: what the server left out (paths, exception messages, frames
   beyond `maxFrames`, object contents), so an agent knows when to ask the user
@@ -362,7 +366,11 @@ except those of `close_dump` and `list_rules` also has:
   yet, `get_object` on the lock the most threads of a `list_locks` page wait
   for, `list_objects` on the type with the most bytes of a `list_types` page,
   `find_roots` on the largest object of a `list_objects` page, `list_types` by
-  the short name when `list_objects` finds no object of a type, `get_object` on
+  the short name when `list_objects` finds no object of a type, `query_heap` by
+  the first enum of a `list_fields` page, the objects of the first group of a
+  `query_heap` page, the same query with the derived types it left out,
+  `find_roots` or `get_object` on the first object it lists, `list_fields` with
+  the closest name when no object is of a type, `get_object` on
   the object of the first handle of a `list_handles` page and on the first
   exception of a `list_exceptions` page, the objects of the type with the most
   objects of a `get_finalizer_queue` page, `find_roots` on its first object, and
@@ -415,7 +423,8 @@ rules as [`explain`](ai.md#what-is-sent):
   `get_method` reads, and the string literals and the text of interpolated
   strings in the C# that `decompile` writes, the string constants and string
   attribute arguments that `get_metadata` reads (as `<withheld>`), the values
-  that `list_strings` lists (as null, with their length and hash), the values
+  that `list_strings` lists (as null, with their length and hash), the text that
+  `query_heap` shows or groups by (as null, with its length), the values
   and ASCII that `read_memory` reads, but for pointers that something of the
   dump is at, and the names of threads in the thread table of `list_threads`
   and in `get_stack` (as null), which the program can set to any string, are
@@ -427,7 +436,15 @@ rules as [`explain`](ai.md#what-is-sent):
   included, and the elements of arrays of references and enums are sent, as
   names and numbers are elsewhere. With `--include-object-contents` but not
   `--include-paths`, paths inside a string's text are replaced too, so the text
-  can be shorter than its `length`.
+  can be shorter than its `length`. What the caller itself gave `query_heap`
+  to compare with stays as it was, a path too, and so do the URL paths and
+  routes that a query of [web requests](heap-queries.md#web-requests) reads,
+  which name no file.
+- A `query_heap` that compares what is in a text, as `contains` or `=` with a
+  text does, is refused with `invalid-arguments` unless the server runs with
+  `--include-object-contents`: how many strings contain a guess tells as much as
+  the text. Comparing a text with null, with another object's (`same-as`) or by
+  its `length()`, and grouping by it, are answered.
 - Names read from the dump, such as types, methods, modules and fields, are sent
   as they are, because an agent needs exact names to cite them. So are the hosts
   and ports that a finding names, such as the origin and proxy of DM0106; a proxy

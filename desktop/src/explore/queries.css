@@ -1,0 +1,51 @@
+/* The heap queries: the list of them, the form of one, and its answer. */
+
+.queries dt {
+    margin-block-start: 0.75rem;
+    font-weight: var(--weight-strong);
+}
+
+.queries dd {
+    margin-inline-start: 0;
+}
+
+.query-form {
+    max-inline-size: 44rem;
+    margin-block: 0.75rem 1rem;
+}
+
+.query-form .number .react-aria-Input {
+    inline-size: 12rem;
+}
+
+.query-form .part-select .select-button {
+    font-family: inherit;
+}
+
+/* The text of a choice from a long list and the button that opens it, as one control. */
+.pick-input {
+    display: flex;
+    gap: 0.25rem;
+}
+
+.pick-input .react-aria-Input {
+    flex: 1 1 auto;
+    min-inline-size: 0;
+}
+
+.pick-input .pick-open {
+    padding: 0.1rem 0.7rem;
+}
+
+/* A choice of a long list: its name, and what it holds under it. */
+.pick-item {
+    display: grid;
+    gap: 0.1rem;
+    font-family: inherit;
+    overflow-wrap: anywhere;
+}
+
+.pick-empty {
+    margin: 0;
+    padding: 0.35rem 0.75rem;
+}

@@ -187,7 +187,7 @@ public sealed class HeapExceptions
             cancellationToken.ThrowIfCancellationRequested();
             if (obj.AsException() is { } exception && heap.GetSegmentByAddress(obj.Address) is { } segment)
             {
-                exceptions.Add((obj.Address, Describe(exception, segment, graph.IsLive(obj.Address), throwing.GetValueOrDefault(obj.Address))));
+                exceptions.Add((obj.Address, Describe(exception, session.Dac, segment, graph.IsLive(obj.Address), throwing.GetValueOrDefault(obj.Address))));
             }
         }
 
@@ -224,13 +224,13 @@ public sealed class HeapExceptions
         };
     }
 
-    private static ExceptionEntry Describe(ClrException exception, ClrSegment segment, bool live, ThreadRef? thread)
+    private static ExceptionEntry Describe(ClrException exception, DacProcess? dac, ClrSegment segment, bool live, ThreadRef? thread)
     {
         Frame? throwSite = null;
         int frames = 0;
-        foreach (ClrStackFrame frame in exception.EnumerateExceptionStackTrace())
+        foreach (ExceptionFrame frame in ExceptionStack.Read(exception, dac))
         {
-            if (ClrMapping.Frame(frame) is not { } mapped)
+            if (frame.Mapped is not { } mapped)
             {
                 continue;
             }

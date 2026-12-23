@@ -4,7 +4,8 @@ import type { Place } from './places';
 
 /** The views of the dump on screen: where a link goes, and the requests the explorer makes. */
 export interface Explorer {
-    readonly go: (place: Place) => void;
+    /** Goes to a place, which takes focus there unless `focus` is false, as for a form that stays on screen. */
+    readonly go: (place: Place, focus?: boolean) => void;
     /** Goes to a place without a step back to the current one, as turning a page of a list does. */
     readonly replace: (place: Place) => void;
     /** Null when the dump cannot be asked any more, as when the host stopped. */

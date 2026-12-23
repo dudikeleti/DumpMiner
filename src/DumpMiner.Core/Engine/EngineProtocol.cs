@@ -17,7 +17,7 @@ namespace DumpMiner.Engine;
 public static class EngineProtocol
 {
     /// <summary>Version of this protocol; a host refuses an engine with another one.</summary>
-    public const string Version = "4";
+    public const string Version = "5";
 
     /// <summary>First request: returns <see cref="EngineInfo"/>.</summary>
     public const string Initialize = "initialize";
@@ -68,6 +68,21 @@ public static class EngineProtocol
     /// heap is walked once per liveness; later requests list the same count with their own options.
     /// </summary>
     public const string Strings = "strings";
+
+    /// <summary>
+    /// Finds the open dump's objects by the values of their fields, or counts them by those values:
+    /// <see cref="QueryRequest"/> in, <see cref="HeapQueryReport"/> out. The engine keeps the answer to the last query, so
+    /// its pages need no other walk. A query that asks for a value no object has, or compares a value with what it cannot
+    /// be, fails with <see cref="ErrorCode.InvalidArguments"/>.
+    /// </summary>
+    public const string Query = "query";
+
+    /// <summary>
+    /// Lists what a query can read of the objects of a type of the open dump: <see cref="FieldListOptions"/> in,
+    /// <see cref="FieldListReport"/> out. A path that names no field of the type fails with
+    /// <see cref="ErrorCode.InvalidArguments"/>.
+    /// </summary>
+    public const string Fields = "fields";
 
     /// <summary>
     /// Reads the open dump's sync block table: <see cref="SyncBlockOptions"/> in, <see cref="SyncBlockReport"/> out. The
@@ -281,7 +296,7 @@ public static class EngineProtocol
     public const string OutOfMemoryOnVariable = "DUMPMINER_OUT_OF_MEMORY_ON";
 
     /// <summary>The request methods an engine of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Strings, SyncBlocks, VerifyHeap, OutOfMemory, Handles, Finalizer, Segments, Exceptions, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Census, Close];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Open, Analyze, Modules, Extract, Threads, Locks, Types, Objects, Strings, Query, Fields, SyncBlocks, VerifyHeap, OutOfMemory, Handles, Finalizer, Segments, Exceptions, ThreadPool, Timers, Async, ReadObject, CompareObjects, Stack, ReadMethod, Decompile, Metadata, Roots, Referrers, Retained, WhatIf, Memory, Reproduce, Runtime, WhatIs, ReadMemory, Census, Close];
 }
 
 /// <summary>What an engine is, returned by <see cref="EngineProtocol.Initialize"/>.</summary>
@@ -420,6 +435,25 @@ public sealed record ReferrersRequest
 
     /// <summary>Most referrers listed; 0 for all.</summary>
     public int Top { get; init; } = ReferrerOptions.DefaultTop;
+}
+
+/// <summary>Parameters of <see cref="EngineProtocol.Query"/>.</summary>
+public sealed record QueryRequest
+{
+    /// <summary>The query, as a file of <c>dumpminer query --file</c> has it.</summary>
+    public required HeapQuery Query { get; init; }
+
+    /// <summary>Number of objects or groups to leave out first.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most objects or groups listed; 0 for all.</summary>
+    public int Top { get; init; } = HeapQueryOptions.DefaultTop;
+
+    /// <summary>Most characters of a text given; 0 for all.</summary>
+    public int MaxTextLength { get; init; } = HeapQueryOptions.DefaultMaxTextLength;
+
+    /// <summary>Whether to leave out what is in strings, and to refuse a query whose answer would tell it.</summary>
+    public bool WithholdText { get; init; }
 }
 
 /// <summary>Parameters of <see cref="EngineProtocol.WhatIf"/>.</summary>
@@ -656,6 +690,8 @@ public sealed record AnalyzeProgress
 [JsonSerializable(typeof(ObjectListOptions))]
 [JsonSerializable(typeof(HandleOptions))]
 [JsonSerializable(typeof(StringOptions))]
+[JsonSerializable(typeof(QueryRequest))]
+[JsonSerializable(typeof(FieldListOptions))]
 [JsonSerializable(typeof(SyncBlockOptions))]
 [JsonSerializable(typeof(HeapVerificationOptions))]
 [JsonSerializable(typeof(FinalizerQueueOptions))]

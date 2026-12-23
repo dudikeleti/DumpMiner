@@ -1,7 +1,8 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import catalog from '../../tests/golden/1.2/query-catalog.json' with { type: 'json' };
 import { bytes, count, csharpMember, csharpName, ordinal, plural } from '../src/report/format';
 import {
     answered,
@@ -23,13 +24,28 @@ import { methodTitle } from '../src/explore/threads';
 import type {
     AnalysisReport,
     FinalizerQueueReport,
+    HeapQueryReport,
+    HeapQueryResult,
+    HeapQueryValue,
     ModuleReport,
     ObjectListReport,
     ObjectReport,
     ReproduceReport,
     SyncBlockReport,
 } from '../src/host/protocol';
-import { analyze, choose, cliJson, corpus, corpusDump, expectAccessible, expectHost, expectKeyboardReachesEverything, expectReadsWell, test } from './support';
+import {
+    analyze,
+    choose,
+    cliJson,
+    corpus,
+    corpusDump,
+    expectAccessible,
+    expectHost,
+    expectKeyboardReachesEverything,
+    expectReadsWell,
+    runCommand,
+    test,
+} from './support';
 
 interface CliReferenceField {
     name: string;
@@ -85,6 +101,24 @@ async function expectReadsWellInChosenThemes(page: Page, state: string): Promise
 
     await choose(null);
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'graphite');
+}
+
+/** What the command-line tool answers to a ready-made query, by a page as long as the page's own. */
+async function cliQuery(dump: string, ready: string, ...set: string[]): Promise<HeapQueryResult> {
+    const { result } = await cliJson<HeapQueryReport>('query', dump, '--ready', ready, '--top', '100', ...set.flatMap((value) => ['--set', value]));
+    if (result === null) {
+        throw new Error(`The command-line tool did not answer ${ready}.`);
+    }
+
+    return result;
+}
+
+/** Checks the sentence that sums up a query's answer. */
+async function expectQueryAnswer(heap: Locator, { examined, matched }: HeapQueryResult): Promise<void> {
+    await expect(heap.locator('p.verdict-line')).toHaveText(
+        `${count(matched.count)} of the ${plural(examined, 'object')} looked at match, ${bytes(matched.bytes)} by themselves.`,
+        { timeout: 60_000 },
+    );
 }
 
 // The host names folders by their full path, which on Windows spells out the short 8.3 names the runner's temp path uses.
@@ -1304,6 +1338,219 @@ test.describe('the explorer', () => {
         const indexes = locks.locks.items.map((l) => l.state?.syncBlockIndex).filter((index) => index != null);
         await expect(lockSection.locator('.sos code')).toHaveText([...new Set(indexes)].sort((a, b) => a - b).map((index) => `syncblk ${String(index)}`));
         await expectReadsWell(page, "the locks' raw state in the expert view");
+    });
+
+    test('stored-orders.net11.0: a query is filled in from what the dump holds, and answers as the command-line tool does, whose command it writes', async ({
+        page,
+    }) => {
+        const dump = corpusDump('stored-orders.net11.0');
+        const type = 'DumpMiner.Corpus.Scenarios.Marketplace.Order';
+        const [paid, everyPaid, inUtrecht] = await Promise.all([
+            cliQuery(dump, 'objects-by-field', `type=${type}`, 'field=Status', 'value=Paid', 'derived=false'),
+            cliQuery(dump, 'objects-by-field', `type=${type}`, 'field=Status', 'value=Paid'),
+            cliQuery(dump, 'objects-by-field', `type=${type}`, 'field=Buyer.Address.City', 'value=Utrecht'),
+            analyze(page, dump),
+        ]);
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        const lists = page.getByRole('navigation', { name: "The heap's lists" });
+        await lists.getByRole('link', { name: 'Queries' }).click();
+        let heap = await answered(page, 'Heap', 'queries');
+        await expect(heap.locator('dl.queries dt')).toHaveText(catalog.queries.map((query) => query.title));
+        await expectReadsWell(page, 'the queries');
+
+        // A part of its name finds the type, and the field, in the lists of what the dump holds.
+        await heap.getByRole('link', { name: 'Objects by the value of a field' }).click();
+        heap = await answered(page, 'Heap', 'query');
+        const run = heap.getByRole('button', { name: 'Run the query' });
+        await expect(run).toBeDisabled();
+        await expect(heap.getByText('Still to fill in: Type, Field, Value.')).toBeVisible();
+        const typed = heap.getByRole('combobox', { name: 'Type' });
+        await typed.fill('Marketplace.Order');
+        const orders = page.getByRole('option', { name: /^DumpMiner\.Corpus\.Scenarios\.Marketplace\.Order [\d,]+ objects$/ });
+        await expect(orders).toBeVisible();
+        await expectAccessible(page, '[role="listbox"]');
+        await orders.click();
+        const field = heap.getByRole('combobox', { name: 'Field', exact: true });
+        await field.fill('stat');
+        await page.keyboard.press('ArrowDown');
+        await expect(page.getByRole('option', { name: /^Status / })).toBeVisible();
+        await expectAccessible(page, '[role="listbox"]');
+        await page.keyboard.press('Enter');
+        await expect(heap.getByText('Still to fill in: Value.')).toBeVisible();
+        await heap.getByRole('button', { name: 'Pick one Value' }).click();
+        await page.getByRole('option', { name: 'Paid', exact: true }).click();
+        await heap.getByText('Look at the types that derive from it too').click();
+        await expectKeyboardReachesEverything(page);
+        await run.click();
+
+        const found = heap.locator('table.query-objects tbody tr');
+        await expectQueryAnswer(heap, paid);
+        await expect(found.locator('th')).toHaveText((paid.objects?.items ?? []).map((item) => item.address));
+        await expect(found.locator('td').first()).toHaveText('Paid (5)');
+        await expectReadsWell(page, 'the orders that are paid');
+
+        // What was left out is one step away, and Back returns to the answer without it.
+        expect(paid.derivedNotExamined).toBeGreaterThan(0);
+        await heap.getByRole('link', { name: 'Look at them too' }).click();
+        await expectQueryAnswer(heap, everyPaid);
+        await page.keyboard.press(backKey);
+        await expectQueryAnswer(heap, paid);
+
+        // The command that the expert view writes, run as it is written, finds the same.
+        await page.getByRole('button', { name: 'Expert view' }).click();
+        const command = await heap.locator('code.command').textContent();
+        expect((await runCommand<HeapQueryReport>(`${command ?? ''} --top 100`)).result).toEqual(paid);
+        await expectReadsWell(page, 'the orders that are paid, in the expert view');
+        await page.getByRole('button', { name: 'Expert view' }).click();
+
+        // A field of an object that a field holds, through two objects; what is typed after a click replaces the choice made.
+        await page.setViewportSize({ width: 1280, height: 900 });
+        await heap.getByText('Look at the types that derive from it too').click();
+        await field.fill('Buyer');
+        await page.getByRole('option', { name: /^Buyer / }).click();
+        await heap.getByRole('combobox', { name: 'Field of Buyer', exact: true }).fill('Address');
+        await page.getByRole('option', { name: /^Address / }).click();
+        await heap.getByRole('combobox', { name: 'Field of Address', exact: true }).click();
+        await page.keyboard.type('City');
+        await page.getByRole('option', { name: /^City / }).click();
+        await heap.getByRole('textbox', { name: 'Value', exact: true }).fill('Utrecht');
+        await expect(heap.getByText('The answer below is to what was asked before the change.')).toBeVisible();
+        await page.keyboard.press('Enter');
+        await expectQueryAnswer(heap, inUtrecht);
+        await expect(found.locator('td:nth-child(2)')).toHaveText((inUtrecht.objects?.items ?? []).map(() => '“Utrecht”'));
+
+        // Who comes to the field from the keyboard, on a page that is scrolled, finds the list open, and the page where it was.
+        await page.evaluate(() => {
+            window.scrollTo(0, 100);
+
+            // The page hears of its scroll with the next frame, and one it hears of after the list opened closes the list.
+            return new Promise(requestAnimationFrame);
+        });
+        await field.fill('Deadline');
+        await page.getByRole('option', { name: /^Deadline / }).click();
+        expect(await page.evaluate(() => window.scrollY)).toBe(100);
+
+        // A value that the field can't hold is an error that says how to write one, not an answer that nothing matches.
+        await heap.getByRole('textbox', { name: 'Value', exact: true }).fill('soon');
+        await page.keyboard.press('Enter');
+        await expect(heap.getByRole('alert')).toContainText('Deadline is a duration, as "00:30:00" or "1.12:00:00", and "soon" is not.');
+        await expectAccessible(page);
+    });
+
+    test('stored-orders.net11.0 and collection-shapes.net11.0: the values of a field with the objects of each, and a query that needs nothing filled in', async ({
+        page,
+    }) => {
+        const dump = corpusDump('stored-orders.net11.0');
+        const type = 'DumpMiner.Corpus.Scenarios.Marketplace.Order';
+        const shapes = corpusDump('collection-shapes.net11.0');
+        const [byTenant, south, emptiest, sized] = await Promise.all([
+            cliQuery(dump, 'group-by-field', `type=${type}`, 'field=TenantId'),
+            cliQuery(dump, 'objects-by-field', `type=${type}`, 'field=TenantId', 'value=south'),
+            cliQuery(shapes, 'nearly-empty-collections'),
+            cliQuery(shapes, 'nearly-empty-collections', 'capacity=5000'),
+            analyze(page, dump),
+        ]);
+
+        // From the objects of a type, with the type filled in.
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        let heap = await answered(page, 'Heap', 'types');
+        await heap.getByRole('searchbox').fill('Marketplace.Order');
+        await heap.getByRole('link', { name: type, exact: true }).click();
+        heap = await answered(page, 'Heap', 'objects');
+        await heap.getByRole('link', { name: 'How many objects have each value' }).click();
+        heap = await answered(page, 'Heap', 'query');
+        await expect(heap.getByRole('combobox', { name: 'Type' })).toHaveValue(type);
+        await heap.getByRole('combobox', { name: 'Field to group by' }).fill('TenantId');
+        await page.getByRole('option', { name: /^TenantId / }).click();
+        await heap.getByRole('button', { name: 'Run the query' }).click();
+        const groups = heap.locator('table.query-groups tbody tr');
+        await expect(groups.locator('td.num:nth-child(2)')).toHaveText((byTenant.groups?.items ?? []).map((group) => count(group.objects.count)));
+        await expect(groups.locator('th')).toHaveText(
+            (byTenant.groups?.items ?? []).map(({ keys: [key] }) => (key?.kind === 'null' ? 'null' : `“${key?.text ?? ''}”`)),
+        );
+        await expectReadsWell(page, 'the tenants of the orders');
+
+        await heap.getByRole('link', { name: 'List them: the objects whose TenantId is “south”', exact: true }).click();
+        heap = await answered(page, 'Heap', 'query');
+        await expect(heap.getByRole('heading', { level: 2 })).toHaveText(/objects whose TenantId is “south”$/);
+        await expect(heap.locator('table.query-objects tbody th')).toHaveText((south.objects?.items ?? []).map((item) => item.address));
+        await expectAccessible(page);
+
+        await analyze(page, shapes);
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'Queries' }).click();
+        heap = await answered(page, 'Heap', 'queries');
+        await heap.getByRole('link', { name: 'Collections and arrays with much unused room' }).click();
+        heap = await answered(page, 'Heap', 'query');
+        await expectQueryAnswer(heap, emptiest);
+        await expect(heap.locator('table.query-objects tbody tr > th')).toHaveText((emptiest.objects?.items ?? []).map((item) => item.address));
+        await expectReadsWell(page, 'the collections that are nearly empty');
+        await heap.getByRole('textbox', { name: 'Room for at least this many items' }).fill('5000');
+        await page.keyboard.press('Enter');
+        await expectQueryAnswer(heap, sized);
+    });
+
+    test('requests-in-flight.net11.0: the web requests that were not answered, and how many of them have each value of a field', async ({ page }) => {
+        const dump = corpusDump('requests-in-flight.net11.0');
+        const path = '_features.Collection.Path';
+        const [requests, byEndpoint, byPath] = await Promise.all([
+            cliQuery(dump, 'web-requests'),
+            cliQuery(dump, 'web-requests-by-endpoint'),
+            cliQuery(dump, 'web-requests-by-endpoint', `by=${path}`),
+            analyze(page, dump),
+        ]);
+        const inWords = (value: HeapQueryValue | undefined) =>
+            value?.kind === 'null' ? 'null' : value?.kind === 'text' ? `“${value.text ?? ''}”` : (value?.text ?? '');
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        await answered(page, 'Heap', 'types');
+        await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'Queries' }).click();
+        let heap = await answered(page, 'Heap', 'queries');
+
+        // Nothing to fill in and nothing to change: the answer is all there is.
+        await heap.getByRole('link', { name: 'Web requests being served', exact: true }).click();
+        heap = await answered(page, 'Heap', 'query');
+        await expectQueryAnswer(heap, requests);
+        await expect(heap.locator('table.query-objects thead th')).toHaveText([
+            'Address',
+            'Method',
+            'Path',
+            'Query string',
+            'Endpoint',
+            'Client is gone',
+            'Own size',
+        ]);
+        await expect(heap.locator('table.query-objects tbody td:nth-child(3)')).toHaveText(
+            (requests.objects?.items ?? []).map((item) => inWords(item.values[1])),
+        );
+        await expect(heap.getByRole('button', { name: 'Run the query' })).toHaveCount(0);
+        await expectReadsWell(page, 'the web requests');
+
+        await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'Queries' }).click();
+        heap = await answered(page, 'Heap', 'queries');
+        await heap.getByRole('link', { name: 'Web requests being served, by endpoint' }).click();
+        heap = await answered(page, 'Heap', 'query');
+        const keys = heap.locator('table.query-groups tbody th');
+        await expect(keys).toHaveText((byEndpoint.groups?.items ?? []).map((group) => inWords(group.keys[0])));
+        await expectReadsWell(page, 'the endpoints of the web requests');
+
+        // Of the requests that wait in one endpoint, what tells them apart is shown too.
+        await heap.getByRole('link', { name: /^List them: .* \/orders / }).click();
+        heap = await answered(page, 'Heap', 'query');
+        await expect(heap.locator('table.query-objects thead th')).toHaveText(['Address', 'Endpoint', 'Method', 'Path', 'Client is gone', 'Own size']);
+        await expect(heap.locator('table.query-objects tbody td:nth-child(4)')).toHaveText(['“/orders”', '“/orders”']);
+        await page.getByRole('button', { name: '← Back' }).click();
+        heap = await answered(page, 'Heap', 'query');
+
+        // The fields people ask by have a title, and every other field is in a list of its own.
+        const by = heap.getByRole('button', { name: /Field to count by$/ });
+        await by.click();
+        await page.getByRole('option', { name: 'Path', exact: true }).click();
+        await heap.getByRole('button', { name: 'Run the query' }).click();
+        await expect(keys).toHaveText((byPath.groups?.items ?? []).map((group) => inWords(group.keys[0])));
+        await by.click();
+        await page.getByRole('option', { name: 'Another field…' }).click();
+        await expect(heap.getByRole('combobox', { name: 'Which field', exact: true })).toBeVisible();
+        await expectAccessible(page);
     });
 
     test('loh-fragmentation-oom.net11.0: the allocation that failed for lack of memory reads as the command-line tool reads it', async ({ page }) => {

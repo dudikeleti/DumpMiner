@@ -1,0 +1,41 @@
+{
+  "$schema": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.2/heap-query.schema.json",
+  "name": "paid-orders-by-tenant",
+  "description": "Which tenant holds the most paid orders.",
+  "from": {
+    "type": "Shop.Order",
+    "derived": true,
+    "generation": "gen2"
+  },
+  "where": [
+    {
+      "field": "Status",
+      "op": "eq",
+      "value": "Paid"
+    },
+    {
+      "field": "Buyer.City",
+      "op": "starts-with",
+      "value": "ut",
+      "ignoreCase": true
+    },
+    {
+      "field": "Discount",
+      "op": "ne",
+      "value": null
+    },
+    {
+      "field": "Total.Amount",
+      "op": "gt",
+      "value": 12.5
+    }
+  ],
+  "groupBy": [
+    "TenantId"
+  ],
+  "minCount": 2,
+  "sum": "Units",
+  "orderBy": "sum",
+  "descending": false,
+  "holders": true
+}

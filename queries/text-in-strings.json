@@ -1,0 +1,46 @@
+{
+  "title": "Strings that contain a text",
+  "description": "Lists the strings that contain a text, and the fields that hold them: who still keeps a customer's name, where a connection string is.",
+  "query": {
+    "name": "text-in-strings",
+    "from": {
+      "type": "System.String"
+    },
+    "where": [
+      {
+        "field": "value()",
+        "op": "contains",
+        "value": null,
+        "ignoreCase": true
+      }
+    ],
+    "show": [
+      "length()",
+      "value()"
+    ],
+    "holders": true
+  },
+  "parameters": [
+    {
+      "name": "text",
+      "title": "Text",
+      "kind": "text",
+      "targets": [
+        "where[0].value"
+      ],
+      "required": true,
+      "description": "The text to look for."
+    },
+    {
+      "name": "ignoreCase",
+      "title": "Ignore upper and lower case",
+      "kind": "boolean",
+      "targets": [
+        "where[0].ignoreCase"
+      ],
+      "required": false,
+      "default": true,
+      "description": "Whether to look for it without regard to upper and lower case."
+    }
+  ]
+}

@@ -207,7 +207,7 @@ internal sealed class InvalidILRule : IRule
                 ? string.Create(CultureInfo.InvariantCulture, $"{thrown.Type} on thread {thread.ManagedThreadId}")
                 : $"{thrown.Type} at {Hex.Address(thrown.Exception.Address)}",
             Thread = thrown.Thread is { } on ? new ThreadRef { ManagedThreadId = on.ManagedThreadId, OSThreadId = on.OSThreadId } : null,
-            Exception = ClrMapping.Exception(thrown.Exception),
+            Exception = ClrMapping.Exception(thrown.Exception, context.Session?.Dac),
         });
         string checkId = context.AddEvidence(check.Evidence);
         string name = check.Evidence.Method.Name;

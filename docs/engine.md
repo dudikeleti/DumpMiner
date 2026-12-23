@@ -28,7 +28,7 @@ started with.
 
 ```json
 {"jsonrpc":"2.0","id":1,"method":"initialize"}
-{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"4","schemaVersion":"1.2","methods":["initialize","open","analyze","modules","extract","threads","locks","types","objects","handles","finalizer","segments","exceptions","threadpool","timers","async","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory","reproduce","census","close"]}}
+{"jsonrpc":"2.0","id":1,"result":{"engineVersion":"2.0.0-dev+b0087c7","protocolVersion":"5","schemaVersion":"1.2","methods":["initialize","open","analyze","modules","extract","threads","locks","types","objects","strings","query","fields","sync-blocks","verify-heap","out-of-memory","handles","finalizer","segments","exceptions","threadpool","timers","async","object","compare-objects","stack","method","decompile","metadata","roots","referrers","retained","whatif","memory","reproduce","runtime","whatis","read-memory","census","close"]}}
 ```
 
 | Method | Parameters | Result |
@@ -43,6 +43,8 @@ started with.
 | `types` | `skip` (default 0), `top` (0 for all; default 50), `minBytes` (default 0), `nameContains`, `liveness` (`live`, `dead` or `all`; default `live`), `generation` (`gen0`, `gen1`, `gen2`, `large`, `pinned` or `frozen`; the whole heap when left out), `byMethodTable` (default false) | The [type report](../schemas/1.2/type-report.schema.json) of `dumpminer types --json`. The engine keeps the first count of the live objects on the open dump (see [Shared walks](#shared-walks)) and lists it again with each request's parameters; a request with another `liveness`, a `generation` or `byMethodTable` walks every segment once and keeps that count instead. |
 | `objects` | `type` (its full name, as the type report names it) or `methodTable` (`0x` and hexadecimal digits), `minBytes` (default 0; above 0 without either), `maxBytes` (at least `minBytes`; no limit when left out), `liveness` and `generation` (as for `types`), `skip` (default 0), `top` (0 for all; default 50) | The [object list](../schemas/1.2/object-list-report.schema.json) of `dumpminer objects --json`. The engine walks the heap once for each new selection of objects and lists the last one's objects again with each request's `skip` and `top`, so a host can page through them with one request per page. |
 | `strings` | `liveness` (as for `types`), `minCount` (1 or more; default 2), `maxLength` (0 to 4096; default 100), `skip` (default 0), `top` (0 for all; default 50) | The [string report](../schemas/1.2/string-report.schema.json) of `dumpminer strings --json`. The engine counts the strings once for each new `liveness` and lists the last count again with each request's other parameters. |
+| `query` | `query` (a [heap query](heap-queries.md#the-format)), `skip` (default 0), `top` (0 for all; default 50), `maxTextLength` (0 for all; default 200), `withholdText` (default false) | The [heap query report](../schemas/1.2/heap-query-report.schema.json) of `dumpminer query --json`. With `withholdText`, texts give only their length, and a query that compares what is in one fails. The engine walks the heap once for each new query and lists the last answer again with each request's other parameters. A name no object has, and a value a field cannot have, fail with `invalid-arguments`, whose message lists what there is. |
+| `fields` | `type` (its full name), `derived` (default true), `path` | The [field list](../schemas/1.2/field-list-report.schema.json) of `dumpminer fields --json`: what `query` can read of the live objects of the type, or of those that the field at `path` references. A `path` that names no field fails with `invalid-arguments`. |
 | `sync-blocks` | `heldOnly` (default false), `skip` (default 0), `top` (0 for all; default 100) | The [sync block report](../schemas/1.2/sync-block-report.schema.json) of `dumpminer sync-blocks --json`. The engine reads the sync block table once per open dump and lists it again with each request's parameters. |
 | `verify-heap` | `skip` (default 0), `top` (0 for all; default 100) | The [heap verification report](../schemas/1.2/heap-verification-report.schema.json) of `dumpminer verify-heap --json`. The engine checks the heap once per open dump and lists the corruptions again with each request's `skip` and `top`. |
 | `out-of-memory` | none | The [out-of-memory report](../schemas/1.2/out-of-memory-report.schema.json) of `dumpminer out-of-memory --json`, read once per open dump. |
@@ -106,8 +108,8 @@ runs a long request.
 
 ## Shared walks
 
-`analyze`, `types`, `objects`, `retained`, `census`, `object` with `retained`,
-`roots`, `referrers` and `whatif` share the walks of the open dump's heap, which
+`analyze`, `types`, `objects`, `query`, `fields`, `retained`, `census`, `object`
+with `retained`, `roots`, `referrers` and `whatif` share the walks of the open dump's heap, which
 take seconds on a large dump. A shared result is the one that the request would
 have got at the time of the walk or measurement it comes from, its timing
 included.

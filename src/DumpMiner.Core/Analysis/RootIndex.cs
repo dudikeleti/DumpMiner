@@ -115,6 +115,11 @@ public sealed class RootIndex : IDisposable
         }
     }
 
+    /// <summary>A search for what holds many objects, over this index, which must outlive it. The heap must be measurable.</summary>
+    internal HolderIndex Holders(FieldSignatures signatures) => _index is { } index
+        ? new HolderIndex(index.ClrHeap, index.Heap, index.Referrers, index.Roots, index.FirstObject, signatures)
+        : throw new InvalidOperationException("The heap was not measured.");
+
     /// <summary>The roots that reach the object that starts at <paramref name="address"/>.</summary>
     /// <param name="address">Where the object starts, as findings, paths and other objects' fields give it.</param>
     /// <param name="options">How many roots, and how many steps of each chain, to list.</param>
@@ -563,7 +568,9 @@ public sealed class RootIndex : IDisposable
 
         public LargeArray<int> Queue => _queue ??= LargeArray<int>.Create(Referrers.NodeCount);
 
-        public GraphRoot Root(int node) => roots[node - 1];
+        public GraphRoot[] Roots { get; } = roots;
+
+        public GraphRoot Root(int node) => Roots[node - 1];
 
         public void Dispose()
         {

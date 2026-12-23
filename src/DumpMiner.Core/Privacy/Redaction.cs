@@ -69,8 +69,11 @@ public static partial class Redaction
         return path[(path.LastIndexOfAny(['/', '\\']) + 1)..];
     }
 
-    /// <summary>Applies <see cref="WithoutPaths(string)"/> to every string value in <paramref name="node"/>, in place. Property names are kept.</summary>
-    public static void RemovePaths(JsonNode? node)
+    /// <summary>
+    /// Applies <see cref="WithoutPaths(string)"/> to every string value in <paramref name="node"/>, in place, but those in
+    /// <paramref name="known"/>, which the reader knows or may see whole. Property names are kept.
+    /// </summary>
+    public static void RemovePaths(JsonNode? node, IReadOnlySet<string>? known = null)
     {
         switch (node)
         {
@@ -79,11 +82,11 @@ public static partial class Redaction
                 {
                     if (obj[key] is JsonValue value && value.TryGetValue(out string? text))
                     {
-                        obj[key] = WithoutPaths(text);
+                        obj[key] = Kept(text);
                     }
                     else
                     {
-                        RemovePaths(obj[key]);
+                        RemovePaths(obj[key], known);
                     }
                 }
 
@@ -93,16 +96,18 @@ public static partial class Redaction
                 {
                     if (array[i] is JsonValue value && value.TryGetValue(out string? text))
                     {
-                        array[i] = WithoutPaths(text);
+                        array[i] = Kept(text);
                     }
                     else
                     {
-                        RemovePaths(array[i]);
+                        RemovePaths(array[i], known);
                     }
                 }
 
                 break;
         }
+
+        string Kept(string text) => known?.Contains(text) == true ? text : WithoutPaths(text);
     }
 
     // A Windows path (drive, UNC, device or file URI) runs to the next character that a path cannot hold, spaces

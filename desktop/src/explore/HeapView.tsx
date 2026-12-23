@@ -14,13 +14,16 @@ import { ExceptionsList, FinalizerList, HandlesList, HeapNav, SegmentsList } fro
 import { MethodTableLink, ObjectLink, PlaceLink } from './links';
 import { MemoryView } from './MemoryView';
 import { ObjectView } from './ObjectView';
-import { filterOf, objectsPlace, PART_WORDS, typeCodePlace, type HeapPlace } from './places';
+import { QueriesList, QueryView } from './QueriesView';
+import { filterOf, objectsPlace, PART_WORDS, queryPlace, typeCodePlace, type HeapPlace } from './places';
+import { typeOf } from './query-settings';
 import { WhatIfView } from './WhatIfView';
 
 /**
  * The heap: its objects by type, a type's objects, one object and what keeps it alive, what a fix would free, the
  * runtime's lists of exceptions, objects to finalize, GC handles and segments, the heap's health: duplicate strings,
- * the sync block table, corruption and allocations that failed for lack of memory, and the raw memory at an address.
+ * the sync block table, corruption and allocations that failed for lack of memory, the queries over its objects, and the
+ * raw memory at an address.
  */
 export function HeapView({ place }: { place: HeapPlace }) {
     return (
@@ -46,6 +49,8 @@ export function HeapView({ place }: { place: HeapPlace }) {
             {place.kind === 'sync-blocks' && <SyncBlocksList skip={place.skip} heldOnly={place.heldOnly === true} />}
             {place.kind === 'heap-check' && <HeapCheckList skip={place.skip} />}
             {place.kind === 'out-of-memory' && <OutOfMemoryList />}
+            {place.kind === 'queries' && <QueriesList />}
+            {place.kind === 'query' && <QueryView place={place} />}
             {place.kind === 'memory' && <MemoryView address={place.address} unit={place.unit} mark={place.mark} />}
         </div>
     );
@@ -246,6 +251,7 @@ function Objects({ place }: { place: Extract<HeapPlace, { kind: 'objects' }> }) 
                 objects
             </h2>
             <TypeFacts type={type} />
+            <TypeQueries type={type} />
             {methodTable !== null && (
                 <p className="small">
                     Of method table <span className="mono">{methodTable}</span> only: the type&apos;s objects of other load contexts are not listed.
@@ -282,6 +288,30 @@ function TypeFacts({ type }: { type: string }) {
             {names.type(type) !== type && <span className="mute mono">{type} </span>}
             {code !== null && <PlaceLink to={code}>Read its C#</PlaceLink>}
         </p>
+    );
+}
+
+/** The queries that ask about the objects of a type, with this one filled in. */
+function TypeQueries({ type }: { type: string }) {
+    const answer = useAnswer(useExplorer()?.session ?? null, ask.queries());
+    const queries = answer.status === 'done' ? answer.result.queries : [];
+    const about = queries.flatMap((ready) => {
+        const parameter = typeOf(ready);
+        return parameter === undefined ? [] : [{ name: ready.query.name ?? '', title: ready.title, set: [`${parameter.name}=${type}`] }];
+    });
+    return (
+        about.length > 0 && (
+            <nav aria-label="Queries about these objects" className="heap-nav small">
+                <p>Ask about the live ones:</p>
+                <ul className="plain">
+                    {about.map(({ name, title, set }) => (
+                        <li key={name}>
+                            <PlaceLink to={queryPlace(name, set)}>{title}</PlaceLink>
+                        </li>
+                    ))}
+                </ul>
+            </nav>
+        )
     );
 }
 

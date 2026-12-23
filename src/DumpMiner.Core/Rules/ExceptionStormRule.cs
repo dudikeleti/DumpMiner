@@ -4,6 +4,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -58,6 +59,7 @@ internal sealed class ExceptionStormRule : IRule
         HeapGraph heap = context.Heap;
         List<ClrException> live = [];
         List<ClrException> dead = [];
+        DacProcess? dac = context.Session?.Dac;
         HashSet<ulong> inner = [];
         foreach (ClrObject obj in context.Instances.Of(InstanceKind.Exception))
         {
@@ -71,7 +73,7 @@ internal sealed class ExceptionStormRule : IRule
 
             // A thrown exception's inner exception is part of its failure; one that code only wraps, as a faulted task
             // does in its AggregateException, still counts by itself.
-            if (exception.Inner is { } held && SiteOf(exception) is not null)
+            if (exception.Inner is { } held && SiteOf(exception, dac) is not null)
             {
                 inner.Add(held.Address);
             }
@@ -84,7 +86,7 @@ internal sealed class ExceptionStormRule : IRule
         foreach (ClrException exception in dead)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (inner.Contains(exception.Address) || SiteOf(exception) is not { } site)
+            if (inner.Contains(exception.Address) || SiteOf(exception, dac) is not { } site)
             {
                 continue;
             }
@@ -118,7 +120,7 @@ internal sealed class ExceptionStormRule : IRule
         foreach (ClrException exception in live)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (!inner.Contains(exception.Address) && types.Contains(exception.Type.DisplayName ?? HeapGraph.UnknownType) && SiteOf(exception) is { } site)
+            if (!inner.Contains(exception.Address) && types.Contains(exception.Type.DisplayName ?? HeapGraph.UnknownType) && SiteOf(exception, dac) is { } site)
             {
                 (CollectionsMarshal.GetValueRefOrAddDefault(referenced, site, out _) ??= []).Add(Hex.Address(exception.Address));
             }
@@ -180,7 +182,7 @@ internal sealed class ExceptionStormRule : IRule
         string sampleId = context.AddEvidence(new ExceptionEvidence
         {
             Title = $"{site.Type} thrown in {site.Method} and dropped",
-            Exception = ClrMapping.Exception(dropped[0]),
+            Exception = ClrMapping.Exception(dropped[0], context.Session?.Dac),
         });
 
         int unscanned = heap.UnscannedThreads.Count;
@@ -229,8 +231,8 @@ internal sealed class ExceptionStormRule : IRule
         + $"garbage collection; a finding needs {Count(MinDropped)} of one type thrown in one method.";
 
     /// <summary>The type of an exception and the method that threw it; null for one that was never thrown.</summary>
-    private static Site? SiteOf(ClrException exception) =>
-        RuleSupport.ThrowingMethod(exception) is { } method ? new Site(exception.Type.DisplayName ?? HeapGraph.UnknownType, method) : null;
+    private static Site? SiteOf(ClrException exception, DacProcess? dac) =>
+        RuleSupport.ThrowingMethod(exception, dac) is { } method ? new Site(exception.Type.DisplayName ?? HeapGraph.UnknownType, method) : null;
 
     private readonly record struct Site(string Type, string Method);
 }

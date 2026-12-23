@@ -10,6 +10,26 @@ and this project adheres to
 
 ### Added
 
+- Heap queries: `dumpminer query` finds the objects of a type, or of the whole
+  heap, by the values of their fields, or counts them by those values, and says
+  what holds them. Ten queries come with it, whose numbers can be changed:
+  objects by the value of a field, how many objects have each value, a key
+  loaded again and again, the biggest collections, collections that are nearly
+  empty, objects that were disposed and are still alive, a text in strings,
+  events with many subscribers, and the web requests that an ASP.NET Core app has
+  not finished, one by one or by endpoint. `dumpminer queries` lists them, and
+  `dumpminer fields` lists the fields that a query can use for a type. A query
+  is a JSON file that can be saved, changed and kept with the code
+  ([heap queries](docs/heap-queries.md)).
+- Queries in the desktop app, under Heap: the same ones, each a form whose types,
+  fields and enum names are picked from what the dump holds, so that no name has
+  to be known. Each value of a field leads to the objects that have it, and the
+  expert view gives the command that asks the same.
+- MCP tools for the same: `query_heap`, `list_fields` and `list_queries`. What is
+  in strings stays withheld, and a query that compares it is refused, unless the
+  server runs with `--include-object-contents`. A model that answers a question
+  about a dump (`dumpminer investigate --question`, Ask AI) can use `query_heap` and
+  `list_fields` too.
 - `--program <folder>` in every command that opens a dump, which only `reproduce`
   had: the folder with the program's files, such as its publish folder, for the
   code a dump leaves to them. A dump read on a computer that did not write it now
@@ -76,6 +96,24 @@ and this project adheres to
   and `DateTime.UtcNow` do, ended at its first frame, with no module or function.
   That code is in a shared object the kernel maps into every process and no list
   of files names (`linux-vdso.so.1`); DumpMiner now reads it from the dump.
+- An `int?` field, or another nullable number, in a Windows dump of .NET 10 is
+  shown with its value in an object's fields, its memory layout and a comparison
+  of two objects, and not as a struct that the dump does not describe. The
+  runtime's library does not name such a type, so DumpMiner reads it from the
+  metadata.
+- The stack an exception was thrown through could lack frames, with nothing to say
+  so, when the dump did not hold what describes their methods, as a Linux heap dump
+  often does not for .NET's own precompiled methods, or when a dynamic method threw.
+  `exceptions`, `object` and the findings now give every frame that the runtime
+  recorded, each with the name the runtime gives its method. SOS's `pe` leaves some
+  of them out of Windows dumps of .NET 10.
+- What DumpMiner shows of a generic struct in a field, such as a
+  `KeyValuePair<string, T>`, could depend on what it had read from the dump
+  before: its fields, or that the dump does not describe the type. It is now the
+  same every time. Where the runtime's library gives only the struct's generic
+  definition, the fields are shown only if every instantiation has them at the
+  same places; before, a struct with fields of several sizes and no references
+  could be read at the wrong ones.
 - An async method that .NET 11 runs without a state machine can stand in two
   frames of a stack in a row: its own code, and a wrapper the runtime writes
   around it. `stack` gave the wrapper an IL offset that is not the method's, and

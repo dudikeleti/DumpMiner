@@ -107,6 +107,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_strings", "List duplicate strings",
                 "List the strings of an open dump's heap by value, the values whose copies waste the most bytes first, as SOS dumpheap -strings counts them: each value's length, a hash of its characters that matches the same text in any dump, how many strings hold it, their bytes, the bytes all copies but one waste, and the address of the first for get_object. Interning such a value, or keeping one copy, saves the wasted bytes. The text is withheld unless the user started the server with --include-object-contents. The first call for a liveness walks the whole heap, which takes a while on a large dump. Paged.",
                 McpArgumentsContext.Default.ListStringsArguments, McpSchemas.StringListView, openWorld: online, ListStringsAsync),
+            Define("list_fields", "List the fields of a type",
+                "List what query_heap can read of the live objects of a type of an open dump: each field by name, also those of structs it holds (Total.Amount), with what it holds (text, integer, time, object...) and an enum's member names; and the computed values that apply, such as count(). With path, the fields of the objects that a field references. Call it before query_heap, so that no name is a guess. The first call walks the heap unless an earlier call did. Paged.",
+                McpArgumentsContext.Default.ListFieldsArguments, McpSchemas.FieldListView, openWorld: online, ListFieldsAsync),
+            WithValues(Define("query_heap", "Find objects by their values",
+                "Find objects of an open dump's heap by the values of their fields, or with groupBy count them by those values: orders still open, sessions per tenant, a row loaded again for each request. Names come from list_fields: a dot goes into a struct or a referenced object (Customer.Name), a name with () is computed, such as count() or a string's value(). Or give ready, a ready-made query. It lists what matches and judges nothing; a wrong name is an error with the choices. Text shows only its length, and comparing it is refused, unless the user started the server with --include-object-contents. Walks the whole heap. Paged.",
+                McpArgumentsContext.Default.QueryHeapArguments, McpSchemas.HeapQueryView, openWorld: online, QueryHeapAsync), "ready", ReadyQueries.All.Select(static q => q.Name)),
             Define("list_sync_blocks", "List the sync block table",
                 "List every entry of an open dump's sync block table, as SOS syncblk -all: its index, the runtime's SyncBlock address, the object, MonitorHeld as SOS prints it, the recursion, the threads waiting, the thread that holds the monitor (its runtime Thread object, managed and OS thread IDs), the System.Threading.Lock behind it from .NET 11, and its COM interop data, with free entries. An object gets an entry for a monitor that was waited for or waited on, a hash code, or interop data; a monitor taken without contention stays in the object's header and has none. list_locks gives the locks threads wait for. Paged.",
                 McpArgumentsContext.Default.ListSyncBlocksArguments, McpSchemas.SyncBlockListView, openWorld: online, ListSyncBlocksAsync),
@@ -191,6 +197,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Define("list_rules", "List the rules",
                 "List DumpMiner's analysis rules: ID, the problem each one finds, its cost and how it decides. No dump needed.",
                 McpArgumentsContext.Default.NoArguments, PublishedSchema.RuleCatalog, openWorld: false, ListRulesAsync),
+            Define("list_queries", "List the ready-made heap queries",
+                "List the heap queries that come with DumpMiner, for ready of query_heap: what each finds and what can be set in it; and the operators and computed values that any query can use. No dump needed.",
+                McpArgumentsContext.Default.NoArguments, PublishedSchema.QueryCatalog, openWorld: false, ListQueriesAsync),
             Define("close_dump", "Close a dump",
                 "Close an open dump and end its engine process. Dumps also close when the server stops.",
                 McpArgumentsContext.Default.HandleArguments, McpSchemas.ClosedDump, openWorld: false, CloseDumpAsync),
@@ -775,6 +784,207 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         };
         return Success(document, McpJsonContext.Default.StringListView, redactor);
     }
+
+    private async Task<ToolResult> ListFieldsAsync(ListFieldsArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        int maxItems = arguments.MaxItems;
+        string query = $"list_fields\n{arguments.Handle}\n{arguments.Type}\n{arguments.Path}\n{arguments.Derived}\n{arguments.NameContains}";
+        int offset = Paging.OffsetOf(arguments.Cursor, query);
+        var request = new FieldListOptions { Type = arguments.Type, Derived = arguments.Derived, Path = arguments.Path };
+        FieldListReport report = await _dumps.UseAsync(
+            arguments.Handle,
+            (_, engine, budget) => engine.RequestAsync(EngineProtocol.Fields, request, EngineJsonContext.Default.FieldListOptions, AnalysisJsonContext.Default.FieldListReport, null, budget.Token),
+            cancellationToken).ConfigureAwait(false);
+        QueryField[] fields = [.. (report.Fields ?? []).Where(f => arguments.NameContains is not { } part || f.Name.Contains(part, StringComparison.OrdinalIgnoreCase))];
+        QueryField[] page = [.. fields.Skip(offset).Take(maxItems)];
+        Page position = Paging.PageOf(fields.Length, offset, page.Length, query);
+        var redactor = Redactor();
+        var document = new FieldListView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Type = report.Type,
+            Derived = report.Derived,
+            Path = report.Path,
+            Types = report.Types,
+            SimilarTypes = report.SimilarTypes,
+            Page = position,
+            Fields = page,
+            ComputedValues = report.ComputedValues,
+            Redactions = redactor.Redactions,
+            Next =
+            [
+                .. position.NextCursor is { } cursor
+                    ? [Next("list_fields", arguments.Handle, "More fields follow.", ("type", arguments.Type), ("path", arguments.Path), ("derived", arguments.Derived ? null : false), ("nameContains", arguments.NameContains), ("cursor", cursor), ("maxItems", maxItems))]
+                    : Array.Empty<NextCall>(),
+                .. report.SimilarTypes is [var similar, ..]
+                    ? [Next("list_fields", arguments.Handle, "No live object is of the type named; this one's name resembles it.", ("type", similar))]
+                    : Array.Empty<NextCall>(),
+                .. page.FirstOrDefault(static f => f.Members is not null) is { } choice
+                    ? [Next("query_heap", arguments.Handle, $"Count the objects by {choice.Name}.", ("type", arguments.Type), ("derived", arguments.Derived ? true : null), ("groupBy", (string[])[choice.Name]))]
+                    : Array.Empty<NextCall>(),
+            ],
+        };
+        return Success(document, McpJsonContext.Default.FieldListView, redactor);
+    }
+
+    private async Task<ToolResult> QueryHeapAsync(QueryHeapArguments arguments, ToolCall call, CancellationToken cancellationToken)
+    {
+        HeapQuery query = QueryOf(arguments);
+        int maxItems = arguments.MaxItems;
+        string page = $"query_heap\n{arguments.Handle}\n{(query with { Name = null, Description = null }).ToJson()}";
+        int offset = Paging.OffsetOf(arguments.Cursor, page);
+        var request = new QueryRequest { Query = query, Skip = offset, Top = maxItems, WithholdText = !_settings.IncludeObjectContents };
+        HeapQueryReport report;
+        try
+        {
+            report = await _dumps.UseAsync(
+                arguments.Handle,
+                (_, engine, budget) => engine.RequestAsync(EngineProtocol.Query, request, EngineJsonContext.Default.QueryRequest, AnalysisJsonContext.Default.HeapQueryReport, null, budget.Token),
+                cancellationToken).ConfigureAwait(false);
+        }
+        catch (EngineException ex) when (ex.Error is { Code: ErrorCode.InvalidArguments, Hint: null })
+        {
+            throw new EngineException(ex.Error with { Hint = "list_fields lists the fields of a type with what each holds." });
+        }
+
+        HeapQueryResult? result = report.Result;
+        IReadOnlyList<HeapQueryObject>? objects = result?.Objects?.Items;
+        IReadOnlyList<HeapQueryGroup>? groups = result?.Groups?.Items;
+        long total = result?.Objects?.Total ?? result?.Groups?.Total ?? 0;
+        Page position = Paging.PageOf((int)Math.Min(total, int.MaxValue), offset, objects?.Count ?? groups?.Count ?? 0, page);
+        var redactor = Redactor();
+        redactor.Asked(query, [.. arguments.Where ?? [], .. arguments.Set ?? []]);
+        IReadOnlyList<HeapQueryValue>[] rows = [.. objects?.Select(static o => o.Values) ?? groups?.Select(static g => g.Keys) ?? []];
+        redactor.Answered(query, rows);
+        redactor.WithheldValues(rows.SelectMany(static row => row));
+        List<NextCall> next = [];
+        if (position.NextCursor is { } cursor)
+        {
+            next.Add(Next("query_heap", arguments.Handle, groups is null ? "More objects follow." : "More groups follow.", [.. Same(arguments), ("cursor", cursor), ("maxItems", maxItems)]));
+        }
+
+        if (result?.SimilarTypes is [var similar, ..])
+        {
+            next.Add(Next("list_fields", arguments.Handle, "No object looked at is of the type named; this one's name resembles it.", ("type", similar)));
+        }
+        else if (result is { DerivedNotExamined: > 0 } && arguments.Ready is null)
+        {
+            next.Add(Next("query_heap", arguments.Handle, "Look at the objects of the types that derive from it too.", [.. Same(arguments with { Derived = true }), ("maxItems", maxItems)]));
+        }
+
+        if (groups is [var group, ..] && (arguments.Ready is { } ready ? ReadyQueries.Get(ready).ObjectsOf(query, group) : query.ObjectsOf(group)) is { } members)
+        {
+            next.Add(Next("query_heap", arguments.Handle, "List the objects of the first group on this page.", WrittenOut(members)));
+        }
+        else if (objects is [var first, ..])
+        {
+            next.Add(first.Live && !query.Holders
+                ? Next("find_roots", arguments.Handle, "Find what keeps the first object on this page alive.", ("address", first.Address))
+                : Next("get_object", arguments.Handle, "Show the first object on this page.", ("address", first.Address)));
+        }
+
+        var document = new HeapQueryView
+        {
+            SchemaVersion = report.SchemaVersion,
+            Handle = arguments.Handle,
+            Status = report.Status,
+            ReasonCode = report.ReasonCode,
+            Query = report.Query,
+            Heap = report.Heap,
+            Examined = result?.Examined,
+            DerivedNotExamined = result?.DerivedNotExamined,
+            SimilarTypes = result?.SimilarTypes,
+            NotRead = result?.NotRead,
+            Matched = result?.Matched,
+            Types = result?.Types,
+            Distinct = result?.Groups?.Distinct,
+            Page = position,
+            Objects = objects,
+            Groups = groups,
+            Holders = result?.Holders,
+            Redactions = redactor.Redactions,
+            Next = next,
+        };
+        return Success(document, McpJsonContext.Default.HeapQueryView, redactor);
+    }
+
+    // The query that the arguments name or write out, checked for what does not depend on the dump.
+    private static HeapQuery QueryOf(QueryHeapArguments arguments)
+    {
+        string[] written = [.. Written(arguments).Where(static a => a.Value is not null).Select(static a => a.Name)];
+        if (arguments.Ready is { } name)
+        {
+            return written.Length == 0
+                ? ReadyQueries.Get(name).With(arguments.Set ?? [])
+                : throw new ArgumentException($"ready gives a query, and {string.Join(", ", written)} {(written.Length == 1 ? "writes" : "write")} another. Change a ready-made query with set.");
+        }
+
+        if (arguments.Set is { Count: > 0 })
+        {
+            throw new ArgumentException("set changes a ready-made query: name one with ready.");
+        }
+
+        var query = new HeapQuery
+        {
+            From = new HeapQuerySource { Type = arguments.Type, Derived = arguments.Derived, Liveness = arguments.Liveness },
+            Where = arguments.Where is { Count: > 0 } conditions ? [.. conditions.Select(c => HeapQueryCondition.Read(c, arguments.IgnoreCase))] : null,
+            GroupBy = arguments.GroupBy is { Count: > 0 } keys ? keys : null,
+            MinCount = arguments.MinCount,
+            Sum = arguments.Sum,
+            OrderBy = arguments.OrderBy,
+            Descending = arguments.Ascending ? false : null,
+            Show = arguments.Show is { Count: > 0 } shown ? shown : null,
+            Holders = arguments.Holders,
+        };
+        HeapQuery.Validate(query);
+        return query;
+    }
+
+    // The arguments that ask the same again.
+    private static (string Name, object? Value)[] Same(QueryHeapArguments arguments) => [("ready", arguments.Ready), ("set", Texts(arguments.Set)), .. Written(arguments)];
+
+    // The arguments that write a query out, null for those that say nothing.
+    private static (string Name, object? Value)[] Written(QueryHeapArguments arguments) =>
+    [
+        ("type", arguments.Type),
+        ("derived", arguments.Derived ? true : null),
+        ("where", Texts(arguments.Where)),
+        ("ignoreCase", arguments.IgnoreCase ? true : null),
+        ("groupBy", Texts(arguments.GroupBy)),
+        ("minCount", arguments.MinCount),
+        ("sum", arguments.Sum),
+        ("orderBy", arguments.OrderBy),
+        ("ascending", arguments.Ascending ? true : null),
+        ("show", Texts(arguments.Show)),
+        ("holders", arguments.Holders ? true : null),
+        ("liveness", LivenessHint(arguments.Liveness)),
+    ];
+
+    // Every query a tool runs compares its texts with one ignoreCase, or has one text to compare.
+    private static (string Name, object? Value)[] WrittenOut(HeapQuery query) => Written(new QueryHeapArguments
+    {
+        Handle = string.Empty,
+        Type = query.From?.Type,
+        Derived = query.From?.Derived ?? false,
+        Where = query.Where is { } conditions ? [.. conditions.Select(static c => c.Write())] : null,
+        IgnoreCase = query.Where?.Any(static c => c.IgnoreCase) ?? false,
+        GroupBy = query.GroupBy,
+        MinCount = query.MinCount,
+        Sum = query.Sum,
+        OrderBy = query.OrderBy,
+        Ascending = query.Descending == false,
+        Show = query.Show,
+        Holders = query.Holders,
+        Liveness = query.From?.Liveness ?? Liveness.Live,
+    });
+
+    private static string[]? Texts(IReadOnlyList<string>? texts) => texts is { Count: > 0 } ? [.. texts] : null;
+
+    private Task<ToolResult> ListQueriesAsync(NoArguments arguments, ToolCall call, CancellationToken cancellationToken) =>
+        Task.FromResult(Success(QueryCatalog.Create(), McpJsonContext.Default.QueryCatalog, Redactor()));
 
     private async Task<ToolResult> ListSyncBlocksAsync(ListSyncBlocksArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
@@ -2417,6 +2627,14 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     {
         JsonObject schema = JsonNode.Parse(tool.InputSchema.GetRawText())!.AsObject();
         schema["properties"]![property]!["maxItems"] = most;
+        return tool with { InputSchema = JsonElement.Parse(schema.ToJsonString()) };
+    }
+
+    // The tool with the values that one of its optional text arguments can be.
+    private static ToolDefinition WithValues(ToolDefinition tool, string property, IEnumerable<string> values)
+    {
+        JsonObject schema = JsonNode.Parse(tool.InputSchema.GetRawText())!.AsObject();
+        schema["properties"]![property]!["enum"] = new JsonArray([.. values.Select(static v => (JsonNode?)v), null]);
         return tool with { InputSchema = JsonElement.Parse(schema.ToJsonString()) };
     }
 

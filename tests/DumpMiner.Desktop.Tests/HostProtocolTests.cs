@@ -30,6 +30,7 @@ public sealed partial class HostProtocolTests
     [Theory]
     [InlineData("initialize")]
     [InlineData("rules")]
+    [InlineData("queries")]
     public async Task Methods_without_parameters_refuse_parameters(string method)
     {
         await using HostProcess host = HostProcess.Start();

@@ -2073,7 +2073,7 @@ describe('HeapView', () => {
         const { render } = await explorer([ask.exceptions(0)]);
         const markup = render(<HeapView place={{ kind: 'exceptions', skip: 0 }} />);
         const shown = textOf(markup);
-        expect(shown).toContain('Objects by typeExceptionsFinalizer queueGC handlesSegments');
+        expect(shown).toContain('Objects by typeQueriesExceptionsFinalizer queueGC handlesSegments');
         expect(markup).toContain('<li aria-current="page"><b>Exceptions</b></li>');
         // By type as C# names them, in full in the expert view.
         expect(shown).toContain('By type, most firstTypeExceptionsStill referencedExecutionEngineException11NullReferenceException11');
@@ -2576,6 +2576,7 @@ describe('the palette', () => {
             'list-strings',
             'list-sync-blocks',
             'list-heap-check',
+            'list-queries',
             'list-out-of-memory',
         ]);
 

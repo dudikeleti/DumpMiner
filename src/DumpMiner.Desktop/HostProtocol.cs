@@ -22,7 +22,7 @@ public static class HostProtocol
     /// Version of the protocol. A new parameter, method or notification that a page depends on comes with a new version;
     /// the page and the host ship together, and the page refuses a host of another version.
     /// </summary>
-    public const string Version = "22";
+    public const string Version = "23";
 
     /// <summary>What the host is: no parameters, <see cref="HostInfo"/> out. Send it first.</summary>
     public const string Initialize = "initialize";
@@ -104,6 +104,19 @@ public static class HostProtocol
     /// </summary>
     public const string SaveMemory = "saveMemory";
 
+    /// <summary>
+    /// The heap queries that come with DumpMiner, with what to fill in, the operators and the computed values: the
+    /// <see cref="QueryCatalog"/> of <c>dumpminer queries --json</c> out.
+    /// </summary>
+    public const string Queries = "queries";
+
+    /// <summary>
+    /// Asks one of the queries of <see cref="Queries"/> of an open dump: <see cref="ReadyQueryParams"/> in, the
+    /// <see cref="HeapQueryReport"/> of <c>dumpminer query --ready --json</c> out. The page sends what was picked or typed
+    /// as text and the host reads it, so that a number keeps every digit, which the page's own numbers do not.
+    /// </summary>
+    public const string ReadyQuery = "readyQuery";
+
     /// <summary>Closes an open dump and ends its engine: <see cref="HandleParams"/> in, <c>{}</c> out.</summary>
     public const string Close = "close";
 
@@ -170,11 +183,11 @@ public static class HostProtocol
         EngineProtocol.Finalizer, EngineProtocol.Segments, EngineProtocol.Exceptions, EngineProtocol.ReadObject, EngineProtocol.CompareObjects, EngineProtocol.Stack,
         EngineProtocol.ReadMethod, EngineProtocol.Decompile, EngineProtocol.Metadata, EngineProtocol.Roots, EngineProtocol.Referrers, EngineProtocol.Retained, EngineProtocol.WhatIf, EngineProtocol.Memory,
         EngineProtocol.Runtime, EngineProtocol.WhatIs, EngineProtocol.ReadMemory, EngineProtocol.ThreadPool, EngineProtocol.Timers, EngineProtocol.Async,
-        EngineProtocol.Strings, EngineProtocol.SyncBlocks, EngineProtocol.VerifyHeap, EngineProtocol.OutOfMemory,
+        EngineProtocol.Strings, EngineProtocol.Fields, EngineProtocol.SyncBlocks, EngineProtocol.VerifyHeap, EngineProtocol.OutOfMemory,
     ];
 
     /// <summary>The request methods a host of this version serves.</summary>
-    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, SaveMemory, DumpsBeside, DumpsIn, Reproduce, Close, .. EngineMethods];
+    public static IReadOnlyList<string> Methods { get; } = [Initialize, Rules, Open, Analyze, Diff, Explain, Ask, Models, PullModel, SaveModules, SaveObject, SaveMemory, DumpsBeside, DumpsIn, Reproduce, Queries, ReadyQuery, Close, .. EngineMethods];
 }
 
 /// <summary>What the host is, returned by <see cref="HostProtocol.Initialize"/>.</summary>
@@ -230,6 +243,28 @@ public sealed record HandleParams
 {
     /// <summary>The handle <see cref="HostProtocol.Open"/> returned.</summary>
     public required string Handle { get; init; }
+}
+
+/// <summary>Parameters of <see cref="HostProtocol.ReadyQuery"/>.</summary>
+public sealed record ReadyQueryParams
+{
+    /// <summary>The handle <see cref="HostProtocol.Open"/> returned.</summary>
+    public required string Handle { get; init; }
+
+    /// <summary>The query's name.</summary>
+    public required string Ready { get; init; }
+
+    /// <summary>Its parameters, as <c>dumpminer query --set</c> takes them: <c>items=5000</c>.</summary>
+    public IReadOnlyList<string> Set { get; init; } = [];
+
+    /// <summary>A group of the query's answer, as the answer lists it, to list its objects; null for the query itself.</summary>
+    public HeapQueryGroup? Group { get; init; }
+
+    /// <summary>Objects or groups left out before those listed.</summary>
+    public int Skip { get; init; }
+
+    /// <summary>Most objects or groups to list; 0 for all.</summary>
+    public int Top { get; init; } = new HeapQueryOptions().Top;
 }
 
 /// <summary>Parameters of <see cref="HostProtocol.DumpsIn"/>.</summary>
@@ -549,6 +584,7 @@ public sealed record AnalysisProgress
 [JsonSerializable(typeof(SaveObjectParams))]
 [JsonSerializable(typeof(SaveMemoryParams))]
 [JsonSerializable(typeof(ReproduceParams))]
+[JsonSerializable(typeof(ReadyQueryParams))]
 [JsonSerializable(typeof(DumpFolder))]
 [JsonSerializable(typeof(FolderParams))]
 [JsonSerializable(typeof(DumpList))]

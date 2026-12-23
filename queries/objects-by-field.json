@@ -1,0 +1,87 @@
+{
+  "title": "Objects by the value of a field",
+  "description": "Lists the objects of a type whose field has a value: the orders that are still open, the sessions of one user, the requests older than an hour.",
+  "query": {
+    "name": "objects-by-field",
+    "from": {
+      "type": null,
+      "derived": true
+    },
+    "where": [
+      {
+        "field": "",
+        "op": "eq",
+        "value": null
+      }
+    ],
+    "show": [
+      ""
+    ]
+  },
+  "parameters": [
+    {
+      "name": "type",
+      "title": "Type",
+      "kind": "type",
+      "targets": [
+        "from.type"
+      ],
+      "required": true,
+      "description": "The full name of the type whose objects to look at."
+    },
+    {
+      "name": "field",
+      "title": "Field",
+      "kind": "field",
+      "targets": [
+        "where[0].field",
+        "show[0]"
+      ],
+      "required": true,
+      "description": "The field to compare: one of the type, of a struct it holds, or of an object it references, as Customer.Name."
+    },
+    {
+      "name": "op",
+      "title": "How to compare",
+      "kind": "operator",
+      "targets": [
+        "where[0].op"
+      ],
+      "required": false,
+      "default": "eq",
+      "description": "How to compare it."
+    },
+    {
+      "name": "value",
+      "title": "Value",
+      "kind": "value",
+      "targets": [
+        "where[0].value"
+      ],
+      "required": true,
+      "description": "What to compare it with: a number, text, true, false, null, the name of an enum's member, a time, a duration or a GUID."
+    },
+    {
+      "name": "ignoreCase",
+      "title": "Ignore upper and lower case",
+      "kind": "boolean",
+      "targets": [
+        "where[0].ignoreCase"
+      ],
+      "required": false,
+      "default": false,
+      "description": "Whether text is compared without regard to upper and lower case."
+    },
+    {
+      "name": "derived",
+      "title": "Look at the types that derive from it too",
+      "kind": "boolean",
+      "targets": [
+        "from.derived"
+      ],
+      "required": false,
+      "default": true,
+      "description": "Whether to look at the objects of the types that derive from it too."
+    }
+  ]
+}

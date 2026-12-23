@@ -4,7 +4,7 @@
 namespace DumpMiner.Analysis;
 
 /// <summary>
-/// The JSON Schema (draft 2020-12) of a JSON document DumpMiner writes. Each version of a schema is published in the
+/// The JSON Schema (draft 2020-12) of a JSON document DumpMiner writes or reads. Each version of a schema is published in the
 /// repository as <c>schemas/{version}/{name}.schema.json</c> and the version a library writes is embedded in it, so a
 /// document's <c>schemaVersion</c> names the exact schema that describes it.
 /// </summary>
@@ -68,6 +68,18 @@ public sealed class PublishedSchema
 
     /// <summary>The schema of <see cref="Analysis.TypeReport"/>.</summary>
     public static PublishedSchema TypeReport { get; } = new("type-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner type report", typeof(TypeReport));
+
+    /// <summary>The schema of <see cref="Analysis.HeapQuery"/>, the format of a saved query.</summary>
+    public static PublishedSchema HeapQuery { get; } = new("heap-query", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap query", typeof(HeapQuery)) { IsInput = true };
+
+    /// <summary>The schema of <see cref="Analysis.HeapQueryReport"/>.</summary>
+    public static PublishedSchema HeapQueryReport { get; } = new("heap-query-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner heap query report", typeof(HeapQueryReport));
+
+    /// <summary>The schema of <see cref="Analysis.FieldListReport"/>.</summary>
+    public static PublishedSchema FieldListReport { get; } = new("field-list-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner field list", typeof(FieldListReport));
+
+    /// <summary>The schema of <see cref="Analysis.QueryCatalog"/>.</summary>
+    public static PublishedSchema QueryCatalog { get; } = new("query-catalog", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner query catalog", typeof(QueryCatalog));
 
     /// <summary>The schema of <see cref="Analysis.ObjectListReport"/>.</summary>
     public static PublishedSchema ObjectListReport { get; } = new("object-list-report", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner object list", typeof(ObjectListReport));
@@ -142,7 +154,7 @@ public sealed class PublishedSchema
     public static PublishedSchema Investigation { get; } = new("investigation", Analysis.AnalysisReport.CurrentSchemaVersion, "DumpMiner investigation", typeof(Investigation));
 
     /// <summary>The schemas of the documents this library writes.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, StringReport, SyncBlockReport, HeapVerificationReport, OutOfMemoryReport, RuntimeReport, WhatIsReport, MemoryReadReport, ExceptionListReport, ThreadPoolReport, TimerReport, AsyncReport, ReproduceReport, Investigation];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [AnalysisReport, RuleCatalog, DumpInfo, ErrorReport, ModuleReport, Explanation, MemoryReport, DiffReport, RetainedReport, WhatIfReport, ThreadReport, LockReport, TypeReport, ObjectListReport, HeapQuery, HeapQueryReport, FieldListReport, QueryCatalog, ObjectReport, ObjectComparison, StackReport, MethodReport, DecompileReport, MetadataReport, RootPathReport, ReferrerReport, HandleReport, FinalizerQueueReport, SegmentReport, StringReport, SyncBlockReport, HeapVerificationReport, OutOfMemoryReport, RuntimeReport, WhatIsReport, MemoryReadReport, ExceptionListReport, ThreadPoolReport, TimerReport, AsyncReport, ReproduceReport, Investigation];
 
     /// <summary>Short name, such as <c>analysis-report</c>.</summary>
     public string Name { get; }
@@ -161,6 +173,12 @@ public sealed class PublishedSchema
 
     /// <summary>The type of the document.</summary>
     public Type Root { get; }
+
+    /// <summary>
+    /// Whether the document is one people and programs write for DumpMiner to read. Such a document has only the
+    /// properties its author needs, no other and no <c>schemaVersion</c>; one that DumpMiner writes has every property.
+    /// </summary>
+    public bool IsInput { get; init; }
 
     /// <summary>Opens the schema of the version this library writes.</summary>
     public Stream Open() =>

@@ -10,8 +10,9 @@ namespace DumpMiner.Mcp;
 
 /// <summary>
 /// The output schema a tool is listed with: its published schema without the keywords that only describe it (each
-/// field's title and description), which validate nothing and are most of its size, so that the tool list stays small.
-/// What it accepts is the published schema's; its own description names the published file, which has every field's.
+/// field's title and description), which validate nothing and are most of its size, and with the values of an
+/// enumeration, which are then only names, in one <c>enum</c>, so that the tool list stays small. What it accepts is the
+/// published schema's; its own description names the published file, which has every field's.
 /// </summary>
 internal static class ListedSchema
 {
@@ -60,6 +61,12 @@ internal static class ListedSchema
                 continue;
             }
 
+            if (keyword == "oneOf" && ValuesOf(value!.AsArray()) is { } values)
+            {
+                copy["enum"] = values;
+                continue;
+            }
+
             copy[keyword] = value switch
             {
                 JsonObject named when NamedSubschemas.Contains(keyword) => new JsonObject(named.Select(p => KeyValuePair.Create(p.Key, (JsonNode?)WithoutDescriptions(p.Value!)))),
@@ -70,5 +77,29 @@ internal static class ListedSchema
         }
 
         return copy;
+    }
+
+    // The values that a list of schemas allows, when each allows one value; null when one allows more.
+    private static JsonArray? ValuesOf(JsonArray options)
+    {
+        var values = new JsonArray();
+        foreach (JsonObject option in options.Select(static o => o!.AsObject()))
+        {
+            string[] keywords = [.. option.Select(static k => k.Key).Where(static k => !Descriptive.Contains(k))];
+            if (keywords is ["const"])
+            {
+                values.Add(option["const"]?.DeepClone());
+            }
+            else if (keywords is ["type"] && option["type"] is JsonValue type && type.TryGetValue(out string? name) && name == "null")
+            {
+                values.Add(null);
+            }
+            else
+            {
+                return null;
+            }
+        }
+
+        return values;
     }
 }

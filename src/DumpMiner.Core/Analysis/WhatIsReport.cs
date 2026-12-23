@@ -141,7 +141,7 @@ public sealed record WhatIsReport
         List<WhatIsMeaning> found = [];
         int unread = 0;
         int more = 0;
-        using var lookup = new TokenLookup(session, runtime);
+        var lookup = new TokenLookup(session, runtime);
         foreach (ClrModule module in modules.OrderBy(m => Rank(m, entry)).ThenBy(static m => CodeTarget.FileName(m), StringComparer.OrdinalIgnoreCase))
         {
             cancellationToken.ThrowIfCancellationRequested();

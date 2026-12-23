@@ -1,0 +1,68 @@
+{
+  "title": "The same key loaded more than once",
+  "description": "Lists the values of a key field that several objects of a type share, most objects first: a row of a database that was loaded again for every request, an entity cached twice.",
+  "query": {
+    "name": "repeated-keys",
+    "from": {
+      "type": null,
+      "derived": true
+    },
+    "where": [
+      {
+        "field": "",
+        "op": "ne",
+        "value": null
+      }
+    ],
+    "groupBy": [
+      ""
+    ],
+    "minCount": 2
+  },
+  "parameters": [
+    {
+      "name": "type",
+      "title": "Type",
+      "kind": "type",
+      "targets": [
+        "from.type"
+      ],
+      "required": true,
+      "description": "The full name of the type whose objects to look at."
+    },
+    {
+      "name": "key",
+      "title": "Key field",
+      "kind": "field",
+      "targets": [
+        "where[0].field",
+        "groupBy[0]"
+      ],
+      "required": true,
+      "description": "The field that tells one thing from another, such as Id."
+    },
+    {
+      "name": "copies",
+      "title": "Fewest objects with the same key",
+      "kind": "integer",
+      "targets": [
+        "minCount"
+      ],
+      "required": false,
+      "default": 2,
+      "minimum": 2,
+      "description": "Fewest objects that must share a key for it to be listed."
+    },
+    {
+      "name": "derived",
+      "title": "Look at the types that derive from it too",
+      "kind": "boolean",
+      "targets": [
+        "from.derived"
+      ],
+      "required": false,
+      "default": true,
+      "description": "Whether to look at the objects of the types that derive from it too."
+    }
+  ]
+}

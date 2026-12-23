@@ -230,6 +230,7 @@ internal sealed partial class CliApp
             parse.GetValue(jsonOption)));
 
         var rulesJsonOption = new Option<bool>("--json") { Description = "Write the rules as JSON." };
+        var queriesJsonOption = new Option<bool>("--json") { Description = "Write JSON instead of text." };
         var rules = new Command("rules", "List the analysis rules of this version.") { rulesJsonOption };
         rules.SetAction(parse => Rules(parse.GetValue(rulesJsonOption)));
 
@@ -268,6 +269,8 @@ internal sealed partial class CliApp
         FormattedCommand locks = CreateLocks(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand types = CreateTypes(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand objects = CreateObjects(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand query = CreateQuery(dumpArgument, dumpOptions, OpenOptions);
+        FormattedCommand fields = CreateFields(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand heapObject = CreateObject(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand compareObjects = CreateCompareObjects(dumpArgument, dumpOptions, OpenOptions);
         FormattedCommand stack = CreateStack(dumpArgument, dumpOptions, OpenOptions);
@@ -294,10 +297,10 @@ internal sealed partial class CliApp
 
         Command mcp = CreateMcp(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption, programOption);
         Command host = CreateHost(noVerifyOption, symbolServerOption, symbolCacheOption, offlineOption);
-        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, heapObject.Command, compareObjects.Command, stack.Command, method.Command, decompile.Command, metadata.Command, roots.Command, referrers.Command, handles.Command, finalizer.Command, segments.Command, strings.Command, syncBlocks.Command, verifyHeap.Command, outOfMemory.Command, runtime.Command, whatIs.Command, read.Command, exceptions.Command, threadPool.Command, timers.Command, asyncCalls.Command, reproduce.Command, rules, schema, eval, evalInvestigate.Command, mcp, host, CreateEngine(), CreateRerun() };
+        var root = new RootCommand("DumpMiner: explained diagnoses from .NET memory dumps.") { analyze, diff.Command, explain.Command, investigate.Command, info, memory.Command, modules, retained.Command, whatIf.Command, threads.Command, locks.Command, types.Command, objects.Command, query.Command, fields.Command, heapObject.Command, compareObjects.Command, stack.Command, method.Command, decompile.Command, metadata.Command, roots.Command, referrers.Command, handles.Command, finalizer.Command, segments.Command, strings.Command, syncBlocks.Command, verifyHeap.Command, outOfMemory.Command, runtime.Command, whatIs.Command, read.Command, exceptions.Command, threadPool.Command, timers.Command, asyncCalls.Command, reproduce.Command, rules, CreateQueries(queriesJsonOption), schema, eval, evalInvestigate.Command, mcp, host, CreateEngine(), CreateRerun() };
         ParseResult parsed = root.Parse(args);
-        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, heapObject, compareObjects, stack, method, decompile, metadata, roots, referrers, handles, finalizer, segments, strings, syncBlocks, verifyHeap, outOfMemory, runtime, whatIs, read, exceptions, threadPool, timers, asyncCalls, reproduce];
-        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
+        FormattedCommand[] formatted = [explain, investigate, evalInvestigate, memory, diff, retained, whatIf, threads, locks, types, objects, query, fields, heapObject, compareObjects, stack, method, decompile, metadata, roots, referrers, handles, finalizer, segments, strings, syncBlocks, verifyHeap, outOfMemory, runtime, whatIs, read, exceptions, threadPool, timers, asyncCalls, reproduce];
+        bool json = Given(parsed, jsonOption) || Given(parsed, analyzeJsonOption) || Given(parsed, rulesJsonOption) || Given(parsed, queriesJsonOption) || Given(parsed, evalJsonOption) || GivenMachineFormat(parsed, formatOption)
             || GivenMachineFormat(parsed, evalFormatOption) || formatted.Any(c => Given(parsed, c.Json) || GivenMachineFormat(parsed, c.Format));
         if (parsed.Errors.Count > 0)
         {

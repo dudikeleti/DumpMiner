@@ -278,6 +278,12 @@ public sealed class EngineServer : IDisposable
                 case EngineProtocol.Strings:
                     await _rpc.WriteResultAsync(id, CountStrings(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.StringOptions), cancellationToken), AnalysisJsonContext.Default.StringReport).ConfigureAwait(false);
                     break;
+                case EngineProtocol.Query:
+                    await _rpc.WriteResultAsync(id, Query(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.QueryRequest), cancellationToken), AnalysisJsonContext.Default.HeapQueryReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Fields:
+                    await _rpc.WriteResultAsync(id, ListFields(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.FieldListOptions), cancellationToken), AnalysisJsonContext.Default.FieldListReport).ConfigureAwait(false);
+                    break;
                 case EngineProtocol.SyncBlocks:
                     await _rpc.WriteResultAsync(id, ListSyncBlocks(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.SyncBlockOptions)), AnalysisJsonContext.Default.SyncBlockReport).ConfigureAwait(false);
                     break;
@@ -539,6 +545,44 @@ public sealed class EngineServer : IDisposable
         }
 
         return Heap().Strings(options, cancellationToken);
+    }
+
+    // The answer to the last query is kept, so a host pages through it, or asks for more of its texts, without another walk.
+    private HeapQueryReport Query(QueryRequest request, CancellationToken cancellationToken)
+    {
+        ThrowIfNegativePage(request.Skip, request.Top);
+        if (request.MaxTextLength < 0)
+        {
+            throw new JsonRpcParamsException("maxTextLength must be 0 or more.");
+        }
+
+        var options = new HeapQueryOptions { Skip = request.Skip, Top = request.Top, MaxTextLength = request.MaxTextLength, WithholdText = request.WithholdText };
+        HeapMeasurements heap = Heap();
+        return OrInvalidQuery(() => OrResourceLimit(() => heap.Query(request.Query, options, onePage: false, cancellationToken)));
+    }
+
+    private FieldListReport ListFields(FieldListOptions options, CancellationToken cancellationToken)
+    {
+        HeapMeasurements heap = Heap();
+        return OrInvalidQuery(() => OrResourceLimit(() => heap.Fields(options, cancellationToken)));
+    }
+
+    // A query says what is wrong with it, for this dump or for any, by an exception of exactly this type; those that
+    // derive from it are bugs, and those from ClrMD a damaged dump.
+    private static T OrInvalidQuery<T>(Func<T> answer)
+    {
+        try
+        {
+            return answer();
+        }
+        catch (WithheldTextException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, ex.Message, HeapQueryOptions.WithheldHint));
+        }
+        catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.InvalidArguments, ex.Message));
+        }
     }
 
     private SyncBlockReport ListSyncBlocks(SyncBlockOptions options)

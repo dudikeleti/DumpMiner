@@ -92,7 +92,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         HeapGraph heap = context.Heap;
         HashSet<ulong> finalizable = [.. context.Runtime.Heap.EnumerateFinalizerRoots().Select(static r => r.Object.Address)];
         return new Detected([.. unobserved.Values
-            .GroupBy(u => FaultOf(context.RuntimeAsync, u))
+            .GroupBy(u => FaultOf(context, u))
             .OrderByDescending(static g => g.Count())
             .ThenBy(static g => g.Key.Origin, StringComparer.Ordinal)
             .Take(MaxFindings)
@@ -154,19 +154,19 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         return removed;
     }
 
-    private static Fault FaultOf(RuntimeAsyncCalls runtimeAsync, Unobserved faulted)
+    private static Fault FaultOf(RuleContext context, Unobserved faulted)
     {
         ClrException exception = faulted.Exception;
         string type = exception.Type?.DisplayName ?? HeapGraph.UnknownType;
-        string? throwing = RuleSupport.ThrowingMethod(exception);
+        string? throwing = RuleSupport.ThrowingMethod(exception, context.Session?.Dac);
         if (faulted.Task.Type is not { } task || !ClrTasks.IsRuntimeAsyncTask(task))
         {
             return new Fault(ClrTasks.Origin(faulted.Task), type, throwing);
         }
 
         // A call that runtime async ran names no method once it completed; its exception's stack does.
-        string? origin = runtimeAsync.Faulted(exception);
-        return new Fault(origin, type, RuleSupport.Thrower(exception) is { } thrower && RuntimeAsyncCalls.NameOf(thrower) == origin ? origin : throwing);
+        string? origin = context.RuntimeAsync.Faulted(exception);
+        return new Fault(origin, type, RuleSupport.Thrower(exception, context.Session?.Dac) is { Frame.Method: { } thrower } && RuntimeAsyncCalls.NameOf(thrower) == origin ? origin : throwing);
     }
 
     /// <summary>
@@ -195,7 +195,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
             Objects = FirstObjects(context.Runtime.Heap, unreachableTasks),
         });
 
-        ExceptionDetail detail = ClrMapping.Exception(tasks[0].Exception);
+        ExceptionDetail detail = ClrMapping.Exception(tasks[0].Exception, context.Session?.Dac);
         string exceptionId = context.AddEvidence(new ExceptionEvidence
         {
             Title = $"{detail.Type} of a faulted task{(fault.Origin is null ? "" : $" of {fault.Origin}")}",

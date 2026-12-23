@@ -1,0 +1,33 @@
+{
+  "title": "Events with many subscribers",
+  "description": "Lists the delegates that call many methods, most first, and the fields that hold them, which are the events: an event that every request subscribes to and none leaves.",
+  "query": {
+    "name": "event-subscribers",
+    "where": [
+      {
+        "field": "subscribers()",
+        "op": "ge",
+        "value": 10
+      }
+    ],
+    "orderBy": "subscribers()",
+    "show": [
+      "subscribers()"
+    ],
+    "holders": true
+  },
+  "parameters": [
+    {
+      "name": "subscribers",
+      "title": "Fewest subscribers",
+      "kind": "integer",
+      "targets": [
+        "where[0].value"
+      ],
+      "required": false,
+      "default": 10,
+      "minimum": 2,
+      "description": "Fewest subscribers of an event for it to be listed."
+    }
+  ]
+}

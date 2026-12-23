@@ -815,6 +815,18 @@ ul.parts ul.parts {
 
 .owner-tree {
     margin: 0.5rem 0;
+    container-type: inline-size;
+}
+
+/* In a narrow window an owner's size goes under its name, which needs the width. */
+@container (max-inline-size: 30rem) {
+    .owner {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    .owner .part-size {
+        text-align: start;
+    }
 }
 
 /*
@@ -1666,16 +1678,23 @@ pre.stored-json {
 }
 
 .select-popover {
+    display: flex;
+    flex-direction: column;
     min-inline-size: var(--trigger-width);
     max-block-size: 18rem;
-    overflow: auto;
     background: var(--surface-overlay);
     border: 1px solid var(--rule);
     border-radius: 4px;
     box-shadow: var(--shadow-1);
 }
 
+/*
+ * The list scrolls, not the popover around it: to bring a choice into view, React Aria scrolls the list, and the page when
+ * that is not enough, and a page that scrolls closes the list.
+ */
 .select-popover .react-aria-ListBox {
+    min-block-size: 0;
+    overflow: auto;
     outline: none;
 }
 
