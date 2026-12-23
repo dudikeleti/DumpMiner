@@ -104,9 +104,9 @@ internal sealed class ValueTaskWaits
     /// </summary>
     public bool IsPending(ClrObject source) =>
         source.Type is { } type && type.DisplayName != "System.Threading.PeriodicTimer+State" &&
-        WaitingFor(source.Address).All(call => Holds(type, source.Address, room: int.MaxValue, interior: false, call.Address, MaxStructDepth));
+        WaitingFor(source.Address).All(call => Holds(type, source.Address, interior: false, call.Address, MaxStructDepth));
 
-    private static bool Holds(ClrType type, ulong address, int room, bool interior, ulong call, int depth)
+    private static bool Holds(ClrType type, ulong address, bool interior, ulong call, int depth)
     {
         if (type.DisplayName is not { } name)
         {
@@ -115,10 +115,8 @@ internal sealed class ValueTaskWaits
 
         if (name.StartsWith("System.Threading.Tasks.Sources.ManualResetValueTaskSourceCore<", StringComparison.Ordinal))
         {
-            // Before .NET 11 a flag says that it completed; since then completing it drops the call. The generic definition
-            // (see ClrTasks.Room) has the references where every instantiation has them, but can have the flag past the end
-            // of the struct: what is there says nothing, and the call still waits as far as the dump tells.
-            return Continues(type) && !(type.GetFieldByName("_completed") is { ElementType: ClrElementType.Boolean } completed && completed.Offset < room && completed.Read<bool>(address, interior));
+            // Before .NET 11 a flag says that it completed; since then completing it drops the call.
+            return Continues(type) && !(type.GetFieldByName("_completed") is { ElementType: ClrElementType.Boolean } completed && completed.Read<bool>(address, interior));
         }
 
         if (name.StartsWith("System.Threading.Channels.", StringComparison.Ordinal) && Continues(type))
@@ -127,7 +125,7 @@ internal sealed class ValueTaskWaits
         }
 
         return depth > 0 && type.Fields.Any(field => field is { ElementType: ClrElementType.Struct, Type: { } inner } &&
-            Holds(inner, field.GetAddress(address, interior), ClrTasks.Room(type, field), interior: true, call, depth - 1));
+            Holds(inner, field.GetAddress(address, interior), interior: true, call, depth - 1));
 
         bool Continues(ClrType holder) =>
             holder.GetFieldByName("_continuationState") is { IsObjectReference: true } state && state.ReadObject(address, interior).Address == call;
