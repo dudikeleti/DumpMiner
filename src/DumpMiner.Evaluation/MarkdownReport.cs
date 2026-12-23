@@ -124,6 +124,8 @@ public static class MarkdownReport
         output.WriteLine(
             "Each crash labels the place whose null or zero made its statement fail. Right: the analysis named that place and no " +
             "wrong one. Wrong: it named a place that held a value, or any place in a trap, whose exception tells of none. " +
+            "Incomplete: what it named is true but not that place, such as only the variable on the way, an element without its " +
+            "index, or a property whose code it could not read. " +
             "Origin: it also followed the value back to where it came from. Held-out programs are those whose results " +
             "nobody looked at while the analysis was built.");
         output.WriteLine();

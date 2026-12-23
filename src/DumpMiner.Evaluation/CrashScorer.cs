@@ -90,6 +90,11 @@ internal static class CrashScorer
     private static Likeness Compare(ValueSource named, CrashSourceLabel label, CrashLabel crash)
     {
         Likeness best = (label.OrAs ?? []).Select(o => Compare(named, o, crash)).DefaultIfEmpty(Likeness.Other).Max();
+        if (best == Likeness.Other && IsGetterOf(named, label))
+        {
+            return Likeness.LessExact;
+        }
+
         if (AnalysisJsonContext.Wire(named.Kind) != label.Kind || (label.Method is { } method && named.Method != method && named.Method != crash.InlinedInto))
         {
             return best;
@@ -98,6 +103,13 @@ internal static class CrashScorer
         bool same = named.Name == label.Name || (named.Property is { } property && string.Concat(named.Name.AsSpan(0, named.Name.LastIndexOf('.') + 1), property) == label.Name);
         return same ? Likeness.Same : IsElementOf(named, label) && best == Likeness.Other ? Likeness.LessExact : best;
     }
+
+    // Whether it is a getter, whose code the analysis did not read, that only returns the labelled field or an element of
+    // the labelled collection.
+    private static bool IsGetterOf(ValueSource named, CrashSourceLabel label) => named.Kind == ValueSourceKind.Return
+        && (label.ReadBy?.Contains(named.Name) == true
+            || (label.Kind == "element" && named.Name.StartsWith("System.Collections.", StringComparison.Ordinal)
+                && (named.Name.EndsWith(".get_Item", StringComparison.Ordinal) || named.Name.EndsWith(".get_Current", StringComparison.Ordinal))));
 
     // Whether it is an element of the labelled collection, without saying which.
     private static bool IsElementOf(ValueSource named, CrashSourceLabel label) => named.Kind == ValueSourceKind.Element && named.Name.EndsWith(UnknownIndex, StringComparison.Ordinal)
