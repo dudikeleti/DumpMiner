@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import goldenInvestigation from '../../../tests/golden/1.2/investigation.json';
-import goldenReport from '../../../tests/golden/1.2/analysis-report.json';
-import goldenCatalog from '../../../tests/golden/1.2/rule-catalog.json';
+import goldenInvestigation from '../../../tests/golden/1.3/investigation.json';
+import goldenReport from '../../../tests/golden/1.3/analysis-report.json';
+import goldenCatalog from '../../../tests/golden/1.3/rule-catalog.json';
 import { DEFAULT_SETTINGS, setAiSettings } from '../ai/settings';
 import { ExploreContext, PlaceContext, type Explorer } from '../explore/context';
 import { objectPlace, threadPlace, typePlace, type Place } from '../explore/places';

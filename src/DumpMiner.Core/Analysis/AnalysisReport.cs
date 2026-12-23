@@ -15,7 +15,7 @@ namespace DumpMiner.Analysis;
 public sealed record AnalysisReport
 {
     /// <summary>Schema version this library writes.</summary>
-    public const string CurrentSchemaVersion = "1.2";
+    public const string CurrentSchemaVersion = "1.3";
 
     /// <summary>
     /// Version of the report format, "MAJOR.MINOR". Before 1.0 a minor version may make breaking changes;

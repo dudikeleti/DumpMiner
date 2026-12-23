@@ -136,14 +136,14 @@ Known limits:
 ## The JSON document
 
 `--json` writes a memory report
-([`memory-report.schema.json`](../schemas/1.2/memory-report.schema.json)). It
+([`memory-report.schema.json`](../schemas/1.3/memory-report.schema.json)). It
 shares the analysis report's `schemaVersion`, `tool` and `dump` properties
 (left out below) and its [versioning rules](analysis-report.md#versioning). This
 one is from the corpus's `native-memory-leak` dump on Linux.
 
 ```json
 {
-  "schemaVersion": "1.2",
+  "schemaVersion": "1.3",
   "status": "complete",
   "reasonCode": null,
   "note": null,

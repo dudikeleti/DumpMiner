@@ -158,7 +158,7 @@ the owners of a compared dump could not be measured.
 
 The report shares `schemaVersion` and the conventions of the
 [analysis report](analysis-report.md); its schema is
-[`diff-report.schema.json`](../schemas/1.2/diff-report.schema.json)
+[`diff-report.schema.json`](../schemas/1.3/diff-report.schema.json)
 (`dumpminer schema diff-report`). The trends are an open enum: new values may be
 added. `verdict.kind` and `status` are closed.
 

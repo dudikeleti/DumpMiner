@@ -1,0 +1,194 @@
+{
+  "schemaVersion": "1.3",
+  "handle": "abcd-1",
+  "status": "complete",
+  "reasonCode": null,
+  "query": {
+    "name": null,
+    "description": null,
+    "from": {
+      "type": "Shop.Order",
+      "derived": true,
+      "liveness": "live",
+      "generation": "gen2"
+    },
+    "where": [
+      {
+        "field": "Status",
+        "op": "eq",
+        "value": "Paid",
+        "ignoreCase": false
+      },
+      {
+        "field": "Discount",
+        "op": "ne",
+        "value": null,
+        "ignoreCase": false
+      },
+      {
+        "field": "Total.Amount",
+        "op": "gt",
+        "value": 12.5,
+        "ignoreCase": false
+      }
+    ],
+    "groupBy": null,
+    "minCount": null,
+    "sum": "Units",
+    "orderBy": null,
+    "descending": null,
+    "show": [
+      "Status",
+      "Note",
+      "ExternalKey",
+      "Buyer",
+      "Discount"
+    ],
+    "holders": true
+  },
+  "heap": {
+    "liveObjects": 888,
+    "liveBytes": 129540,
+    "typeCount": 282,
+    "unscannedThreadStacks": 0
+  },
+  "examined": 96,
+  "derivedNotExamined": 12,
+  "similarTypes": null,
+  "notRead": 1,
+  "matched": {
+    "count": 42,
+    "bytes": 2016,
+    "sum": {
+      "kind": "integer",
+      "text": "1280",
+      "member": null,
+      "type": null,
+      "length": null
+    },
+    "summed": 41
+  },
+  "types": {
+    "total": 2,
+    "skip": 0,
+    "truncated": false,
+    "items": [
+      {
+        "name": "Shop.Order",
+        "count": 40,
+        "bytes": 1920
+      },
+      {
+        "name": "Shop.OnlineOrder",
+        "count": 2,
+        "bytes": 96
+      }
+    ]
+  },
+  "distinct": null,
+  "page": {
+    "total": 42,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "objects": [
+    {
+      "address": "0x7f3a1c02d6e8",
+      "type": "Shop.Order",
+      "size": 48,
+      "generation": "gen2",
+      "live": true,
+      "values": [
+        {
+          "kind": "integer",
+          "text": "5",
+          "member": "Paid",
+          "type": null,
+          "length": null
+        },
+        {
+          "kind": "text",
+          "text": null,
+          "member": null,
+          "type": null,
+          "length": 512
+        },
+        {
+          "kind": "integer",
+          "text": "7",
+          "member": null,
+          "type": "System.Int64",
+          "length": null
+        },
+        {
+          "kind": "object",
+          "text": "0x7f3a1c02d718",
+          "member": null,
+          "type": "Shop.Buyer",
+          "length": null
+        },
+        {
+          "kind": "null",
+          "text": null,
+          "member": null,
+          "type": null,
+          "length": null
+        }
+      ],
+      "heldBy": [
+        "Shop.Archive.Orders"
+      ]
+    }
+  ],
+  "groups": null,
+  "holders": {
+    "total": 2,
+    "skip": 0,
+    "truncated": false,
+    "items": [
+      {
+        "name": "Shop.Archive.Orders",
+        "root": null,
+        "count": 42,
+        "bytes": 2016
+      },
+      {
+        "name": "Shop.Cache.s_last",
+        "root": "static-field",
+        "count": 1,
+        "bytes": 48
+      }
+    ]
+  },
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 1
+  },
+  "next": [
+    {
+      "tool": "query_heap",
+      "arguments": {
+        "handle": "abcd-1",
+        "type": "Shop.Order",
+        "where": [
+          "Status = \"Paid\"",
+          "Discount != null",
+          "Total.Amount > 12.5"
+        ],
+        "cursor": "c2",
+        "maxItems": 1
+      },
+      "reason": "More objects follow."
+    },
+    {
+      "tool": "get_object",
+      "arguments": {
+        "handle": "abcd-1",
+        "address": "0x7f3a1c02d6e8"
+      },
+      "reason": "Show the first object on this page."
+    }
+  ]
+}

@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import goldenFields from '../../../tests/golden/1.2/field-list-report.json';
-import goldenAnswer from '../../../tests/golden/1.2/heap-query-report.json';
-import goldenObjects from '../../../tests/golden/1.2/object-list-report.json';
-import goldenCatalog from '../../../tests/golden/1.2/query-catalog.json';
-import goldenTypes from '../../../tests/golden/1.2/type-report.json';
+import goldenFields from '../../../tests/golden/1.3/field-list-report.json';
+import goldenAnswer from '../../../tests/golden/1.3/heap-query-report.json';
+import goldenObjects from '../../../tests/golden/1.3/object-list-report.json';
+import goldenCatalog from '../../../tests/golden/1.3/query-catalog.json';
+import goldenTypes from '../../../tests/golden/1.3/type-report.json';
 import { setExpert } from '../app/expert';
 import type { HostClient } from '../host/client';
 import type { HeapQueryGroup, HeapQueryReport, HeapQueryResult, HeapQueryValue, QueryCatalog, QueryField, ReadyQuery } from '../host/protocol';
