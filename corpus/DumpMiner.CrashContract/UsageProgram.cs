@@ -1,0 +1,62 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+namespace DumpMiner.CrashContract;
+
+/// <summary>
+/// A <see cref="CrashProgram"/> with more code that sets, makes and uses what was null or zero at its crash, and what a
+/// correct analysis says of that code.
+/// </summary>
+/// <remarks>
+/// The labels are not written down: the living process runs each piece of code and records what it does. So a method that
+/// crashes as the program does is one that does, and not one that its author takes for one.
+/// </remarks>
+public abstract class UsageProgram : CrashProgram
+{
+    /// <summary>
+    /// Every method but the crashing one that reads the member which the label's key names, or calls the method that it
+    /// names. Each runs while the member has no value; the label is the exception that it then throws itself, if any.
+    /// </summary>
+    public abstract IReadOnlyList<MemberUse> Uses { get; }
+
+    /// <summary>Every method that gives the member a value or takes it away. The label is whether it takes it away.</summary>
+    public virtual IReadOnlyList<MemberChange> Sets => [];
+
+    /// <summary>
+    /// Every method that makes an object which has the member. The label is whether the object has no value there when the
+    /// method is done with it.
+    /// </summary>
+    public virtual IReadOnlyList<MemberChange> Makes => [];
+}
+
+/// <summary>A method that uses the value of a member.</summary>
+/// <param name="Method">The method, as <c>Namespace.Type.Method</c>; what a lambda, an iterator or an async method does is the work of the method it is written in.</param>
+/// <param name="Run">Runs it to its end, on new data without the value.</param>
+public sealed record MemberUse(string Method, Action Run)
+{
+    /// <summary>The type of the exception that the method itself throws without the value; null when it throws none.</summary>
+    /// <exception cref="InvalidOperationException">Another method threw an exception, which says nothing about this one.</exception>
+    public string? Throws()
+    {
+        try
+        {
+            Run();
+            return null;
+        }
+        catch (Exception thrown)
+        {
+            return SourceMethod.ThrowerOf(thrown, Run.Method.Module.Assembly) == SourceMethod.WithoutTypeArguments(Method)
+                ? thrown.GetType().FullName
+                : throw new InvalidOperationException($"{Method} ran into an exception of another method.", thrown);
+        }
+    }
+}
+
+/// <summary>A method that sets a member, or makes an object that has it.</summary>
+/// <param name="Method">The method, as for <see cref="MemberUse"/>; a constructor is <c>Namespace.Type..ctor</c>.</param>
+/// <param name="Run">Runs it, and gives what the member of the object it set or made holds then.</param>
+public sealed record MemberChange(string Method, Func<object?> Run)
+{
+    /// <summary>Whether the member holds nothing after it.</summary>
+    public bool LeavesNothing() => Run() is null or 0;
+}

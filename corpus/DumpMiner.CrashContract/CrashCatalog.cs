@@ -21,11 +21,14 @@ public abstract class CrashCatalog
     /// <summary>The assembly of the programs.</summary>
     public Assembly Build => GetType().Assembly;
 
-    /// <summary>A new instance of each program but the compared ones, in the order of their names.</summary>
+    /// <summary>A new instance of each program that is of neither of the kinds below, in the order of their names.</summary>
     public abstract IReadOnlyList<CrashProgram> CreatePrograms();
 
     /// <summary>A new instance of each program whose object is compared with others, in the order of their names.</summary>
     public abstract IReadOnlyList<ComparedProgram> CreateCompared();
+
+    /// <summary>A new instance of each program with more code that uses the missing value, in the order of their names.</summary>
+    public abstract IReadOnlyList<UsageProgram> CreateUsages();
 
     /// <summary>The shapes, in the order of their names.</summary>
     public abstract IReadOnlyList<CrashShape> CreateShapes();

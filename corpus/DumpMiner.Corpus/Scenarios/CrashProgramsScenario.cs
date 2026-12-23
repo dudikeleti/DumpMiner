@@ -19,6 +19,8 @@ internal sealed class CrashProgramsScenario : Scenario
 
     private static readonly List<CrashProgram> Started = [];
 
+    private static IEnumerable<CrashBuild> Builds => [CrashBuild.Debug, CrashBuild.Release, CrashBuild.Optimized, CrashBuild.Hot];
+
     private readonly CrashBuild _build;
     private readonly Func<IReadOnlyList<CrashProgram>> _programs;
     private readonly string _title;
@@ -46,10 +48,11 @@ internal sealed class CrashProgramsScenario : Scenario
 
     /// <summary>The programs whose crashing object is one of many, in the same four builds.</summary>
     public static IReadOnlyList<CrashProgramsScenario> Compared { get; } =
-    [
-        .. new[] { CrashBuild.Debug, CrashBuild.Release, CrashBuild.Optimized, CrashBuild.Hot }
-            .Select(static b => new CrashProgramsScenario(b, "crash-comparisons-", "Crash programs whose object is one of many", b.Catalog.CreateCompared)),
-    ];
+        [.. Builds.Select(static b => new CrashProgramsScenario(b, "crash-comparisons-", "Crash programs whose object is one of many", b.Catalog.CreateCompared))];
+
+    /// <summary>The programs with more code that uses the missing value, in the same four builds.</summary>
+    public static IReadOnlyList<CrashProgramsScenario> Usages { get; } =
+        [.. Builds.Select(static b => new CrashProgramsScenario(b, "crash-usages-", "Crash programs with more code that uses the value", b.Catalog.CreateUsages))];
 
     public override string Name { get; }
 
@@ -79,10 +82,17 @@ internal sealed class CrashProgramsScenario : Scenario
         JsonArray crashes = [];
         foreach (CrashProgram program in _programs())
         {
+            JsonObject? usages = program is UsageProgram usage ? UsageFacts.Of(usage) : null;
             program.Arrange();
             Started.Add(program);
             (int threadId, Exception exception) = CrashHold.Run(program.Name, program.Run, program.HeldAtThrow ? program.Label.Exception : null, program.AfterThrow);
-            crashes.Add((JsonNode)CrashFacts.Of(program, threadId, exception.GetType().FullName!));
+            JsonObject crash = CrashFacts.Of(program, threadId, exception.GetType().FullName!);
+            if (usages is not null)
+            {
+                crash[UsageFacts.Name] = usages;
+            }
+
+            crashes.Add((JsonNode)crash);
         }
 
         return new JsonObject { ["crashes"] = crashes };

@@ -118,6 +118,7 @@ internal static class ScenarioCatalog
         CrashShapesScenario.Optimized,
         CrashShapesScenario.Hot,
         .. CrashProgramsScenario.Compared,
+        .. CrashProgramsScenario.Usages,
         new LargeHeapScenario(),
         new LargeCacheScenario(),
         UiSyncOverAsyncScenario.WindowsForms,

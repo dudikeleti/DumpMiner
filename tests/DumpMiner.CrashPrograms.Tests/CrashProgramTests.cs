@@ -12,6 +12,7 @@ namespace DumpMiner.CrashPrograms.Tests;
 /// where it says, other null values near the statement do not matter, and with the labelled value alone set the same run
 /// finishes.
 /// </summary>
+[Collection(ProgramRuns.Name)]
 public sealed partial class CrashProgramTests
 {
     private const string Programs = "DumpMiner.CrashPrograms.";
@@ -101,7 +102,7 @@ public sealed partial class CrashProgramTests
     private static IReadOnlyList<CrashProgram> Create(string build)
     {
         CrashCatalog catalog = build == "debug" ? CrashCatalog.Debug : CrashCatalog.Release;
-        return [.. catalog.CreatePrograms(), .. catalog.CreateCompared()];
+        return [.. catalog.CreatePrograms(), .. catalog.CreateCompared(), .. catalog.CreateUsages()];
     }
 
     // The state machine of an async method or an iterator runs its code: the label has the method's own name.
