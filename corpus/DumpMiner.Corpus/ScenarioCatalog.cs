@@ -53,6 +53,7 @@ internal static class ScenarioCatalog
         new CollectionShapesScenario(),
         new HeldObjectsScenario(),
         new ClinicRecordsScenario(),
+        new RequestsInFlightScenario(),
         new BoundedCacheScenario(),
         new SlowFinalizerScenario(),
         new HandledExceptionScenario(),

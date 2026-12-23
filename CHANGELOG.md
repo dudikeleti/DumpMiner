@@ -12,15 +12,16 @@ and this project adheres to
 
 - Heap queries: `dumpminer query` finds the objects of a type, or of the whole
   heap, by the values of their fields, or counts them by those values, and says
-  what holds them. Eight queries come with it, whose numbers can be changed:
+  what holds them. Ten queries come with it, whose numbers can be changed:
   objects by the value of a field, how many objects have each value, a key
   loaded again and again, the biggest collections, collections that are nearly
-  empty, objects that were disposed and are still alive, a text in strings, and
-  events with many subscribers. `dumpminer queries` lists them, and
+  empty, objects that were disposed and are still alive, a text in strings,
+  events with many subscribers, and the web requests that an ASP.NET Core app has
+  not finished, one by one or by endpoint. `dumpminer queries` lists them, and
   `dumpminer fields` lists the fields that a query can use for a type. A query
   is a JSON file that can be saved, changed and kept with the code
   ([heap queries](docs/heap-queries.md)).
-- Queries in the desktop app, under Heap: the same eight, each a form whose types,
+- Queries in the desktop app, under Heap: the same ones, each a form whose types,
   fields and enum names are picked from what the dump holds, so that no name has
   to be known. Each value of a field leads to the objects that have it, and the
   expert view gives the command that asks the same.

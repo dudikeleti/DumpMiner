@@ -1,0 +1,48 @@
+{
+  "title": "Web requests being served",
+  "description": "Lists the requests an ASP.NET Core app has not finished, with the method, the path and the endpoint of each, and whether its client is gone: what the app was busy with. A connection that waits for its next request is left out. In an app that IIS hosts, the dump does not say the endpoint and whether the client is gone.",
+  "query": {
+    "name": "web-requests",
+    "from": {
+      "type": "Microsoft.AspNetCore.Http.DefaultHttpContext",
+      "derived": true
+    },
+    "where": [
+      {
+        "field": "_active",
+        "op": "eq",
+        "value": true
+      }
+    ],
+    "show": [
+      "_features.Collection.Method",
+      "_features.Collection.Path",
+      "_features.Collection.QueryString",
+      "_features.Collection._endpoint.DisplayName",
+      "_features.Collection._connectionAborted"
+    ]
+  },
+  "parameters": [],
+  "fieldTitles": [
+    {
+      "field": "_features.Collection.Method",
+      "title": "Method"
+    },
+    {
+      "field": "_features.Collection.Path",
+      "title": "Path"
+    },
+    {
+      "field": "_features.Collection.QueryString",
+      "title": "Query string"
+    },
+    {
+      "field": "_features.Collection._endpoint.DisplayName",
+      "title": "Endpoint"
+    },
+    {
+      "field": "_features.Collection._connectionAborted",
+      "title": "Client is gone"
+    }
+  ]
+}

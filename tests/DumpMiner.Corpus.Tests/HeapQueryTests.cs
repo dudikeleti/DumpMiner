@@ -23,6 +23,15 @@ public sealed class HeapQueryTests
     public static TheoryData<string> Cases =>
         [.. CorpusCase.Ids().Select(static row => row.Data).Where(static id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey(Queries))];
 
+    public static TheoryData<string> WebCases
+    {
+        get
+        {
+            string[] ids = [.. Cases.Select(static row => row.Data).Where(static id => id.StartsWith("requests-in-flight", StringComparison.Ordinal))];
+            return ids.Length > 0 ? [.. ids] : [CorpusCase.NoCorpus];
+        }
+    }
+
     public static TheoryData<string> FieldCases =>
         [.. CorpusCase.Ids().Select(static row => row.Data).Where(static id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey(Fields))];
 
@@ -160,6 +169,37 @@ public sealed class HeapQueryTests
                 orders with { Sum = path },
             ],
             query => Assert.Contains(says, Assert.Throws<ArgumentException>(() => measurements.Query(query, new HeapQueryOptions(), onePage: false, TestContext.Current.CancellationToken)).Message, StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Which object a field declared as an interface holds is up to the program: IIS keeps a request in another type than
+    /// Kestrel, with the same path and no endpoint. What is shown of a request then says what is missing; a condition or
+    /// a group would find nothing, and is refused.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(WebCases))]
+    public void What_an_interface_holds_may_lack_a_field_that_is_shown(string id)
+    {
+        const string Missing = "_features.Collection.NotOfKestrel";
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var measurements = new HeapMeasurements(session);
+        HeapQuery requests = ReadyQueries.Get("web-requests").With([]);
+
+        HeapQueryResult shown = Ask(requests with { Show = ["_features.Collection.Path", Missing] });
+
+        Assert.Equal(26, shown.Matched.Count);
+        Assert.All(shown.Objects!.Items, static r => Assert.Equal([QueryValueKind.Text, QueryValueKind.Absent], r.Values.Select(static v => v.Kind)));
+        Assert.All(
+            [
+                requests with { Show = ["_features.Collection.Path", "_features.Gathered"] },
+                requests with { Show = null, GroupBy = [Missing] },
+                requests with { Show = null, OrderBy = Missing },
+                requests with { Where = [HeapQueryCondition.Read($"{Missing} = null")] },
+            ],
+            query => Assert.Contains("which has no ", Assert.Throws<ArgumentException>(() => Ask(query)).Message, StringComparison.Ordinal));
+
+        HeapQueryResult Ask(HeapQuery query) => measurements.Query(query, new HeapQueryOptions { Top = 0 }, onePage: false, TestContext.Current.CancellationToken).Result!;
     }
 
     /// <summary>

@@ -43,6 +43,8 @@ argument for `from.generation`.
 | `disposed-objects` | The live objects whose own flag says that they were disposed, and what holds them | `flag` |
 | `text-in-strings` | The strings that contain a text, and what holds them | `text`, `ignoreCase` |
 | `event-subscribers` | The delegates that call the most methods, and the events that hold them | `subscribers` (10) |
+| `web-requests` | The requests an ASP.NET Core app has not finished: method, path, endpoint, and whether the client is gone | Nothing |
+| `web-requests-by-endpoint` | How many of them each endpoint serves | `by`, `minCount` |
 
 Each is a file in [`queries/`](../queries/) in the same format as your own
 queries, with the list of what can be changed. To go further than its
@@ -50,6 +52,34 @@ parameters, save it and edit it:
 
 ```shell
 dumpminer query app.dmp --ready repeated-keys --set type=Shop.Product --set key=Id --save-query products.json
+```
+
+### Web requests
+
+`web-requests` reads the objects of `DefaultHttpContext` whose `_active` is
+true, a field that ASP.NET Core keeps for reading dumps; SOS's `dumprequests`
+lists the same ones. A connection keeps the context of a request it answered to
+use it again, and such a context is not active. ASP.NET Core 6 does not mark the
+first request of a connection, so in its dumps those are missing.
+
+What a context says of its request is in `_features.Collection`, whose type
+depends on the server:
+
+- Kestrel, for HTTP/1.1 and HTTP/2 alike: all that these queries read. A method
+  that Kestrel has no name for is `Custom`. A request has no endpoint when no
+  route has its path, and also before routing chose one, as when it waits for a
+  thread. `_connectionAborted` is true when the client is gone: the app still
+  works on an answer that nobody waits for.
+- IIS, for an app it hosts in its own process: the method, the path and the
+  query string. The endpoint and `_connectionAborted` are `no such field`, and
+  counting by the endpoint is refused: count by the path.
+- HTTP.sys: none of them, only that the request is there.
+
+To count the requests whose clients are gone, or those of each path:
+
+```shell
+dumpminer query app.dmp --ready web-requests-by-endpoint --set by=_features.Collection._connectionAborted
+dumpminer query app.dmp --ready web-requests-by-endpoint --set by=_features.Collection.Path
 ```
 
 ## The format
@@ -170,7 +200,10 @@ A name that no object has, a value that means nothing for a field (`Units = many
 and an enum member that does not exist are errors, whose message lists what there
 is. They never give an answer of 0. When every object has a null on the way, as
 in `Buyer.Address` where no order has a buyer, the dump cannot tell whether the
-rest of the name exists, and the value is null.
+rest of the name exists, and the value is null. A field declared as an interface,
+an abstract class or `object` holds what the program put there, so a name after
+it that none of those objects has is no error where it is only shown (`show`):
+the value is `absent`, as in a [web request](#web-requests) under IIS.
 
 ### What holds the objects
 

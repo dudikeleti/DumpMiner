@@ -985,10 +985,12 @@ public sealed class HostServer : IAsyncDisposable
 
     private static HeapQuery QueryOf(ReadyQueryParams parameters)
     {
+        ReadyQuery ready;
         HeapQuery query;
         try
         {
-            query = ReadyQueries.Get(parameters.Ready).With(parameters.Set);
+            ready = ReadyQueries.Get(parameters.Ready);
+            query = ready.With(parameters.Set);
         }
         catch (ArgumentException ex)
         {
@@ -1001,7 +1003,7 @@ public sealed class HostServer : IAsyncDisposable
         }
 
         // With a key too few, the query would find the objects of other groups too.
-        return group.Keys.Count == (query.GroupBy?.Count ?? 0) && query.ObjectsOf(group) is { } members
+        return group.Keys.Count == (query.GroupBy?.Count ?? 0) && ready.ObjectsOf(query, group) is { } members
             ? members
             : throw new JsonRpcParamsException($"group is no group of {parameters.Ready} whose objects a query can list.");
     }
