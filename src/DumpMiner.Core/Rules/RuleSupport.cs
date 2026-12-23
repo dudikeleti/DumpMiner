@@ -105,6 +105,15 @@ internal static class RuleSupport
         return first;
     }
 
+    /// <summary>The exceptions that threads are throwing because a value was null or zero, with the value.</summary>
+    public static IEnumerable<(ExceptionEvidence Exception, FaultingValue Value)> MissingValues(RuleContext context) =>
+        context.Runtime.Threads
+            .Where(t => t.IsAlive && !context.EndedByFatalError(t))
+            .Select(context.ExceptionOf)
+            .OfType<ExceptionEvidence>()
+            .Where(static e => e.Exception.FaultingValue is not null)
+            .Select(static e => (e, e.Exception.FaultingValue!));
+
     /// <summary>
     /// Whether a frame's method, named as <see cref="ClrMapping.MethodName"/> names it, is the program's: outside .NET's
     /// namespaces and modules, which also hold methods outside those namespaces, such as System.Net.Sockets' Interop+Sys.

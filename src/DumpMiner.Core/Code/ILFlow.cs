@@ -23,6 +23,8 @@ internal sealed class ILFlow
     private readonly CodeReader _reader;
     private readonly ImmutableArray<ILExpression>[] _inputs;
     private readonly List<int>[] _before;
+    private int[]? _meetings;
+    private bool[][]? _live;
 
     private ILFlow(CodeReader reader, ILMethod method)
     {
@@ -50,6 +52,21 @@ internal sealed class ILFlow
 
     /// <summary>The field an operation reads, writes or takes the address of; null for any other operation.</summary>
     public CodeMember? FieldAt(int index) => Method.Operations[index] is { Code.OperandType: OperandType.InlineField } operation ? _reader.Member(Method, (int)operation.Operand) : null;
+
+    /// <summary>Whether control does not always come to an operation from the same one: where ways through the method start, meet or go around.</summary>
+    public bool IsMeeting(int index) => OnlyBefore(index) < 0;
+
+    /// <summary>
+    /// The first operation that every way on from a branch comes to; -1 when they end without one. What an exception does
+    /// is left out.
+    /// </summary>
+    public int MeetingAfter(int branch) => (_meetings ??= Meetings())[branch];
+
+    /// <summary>
+    /// Which variables an operation, or one that runs after it, still reads the value of: the arguments, and the local
+    /// variables after them.
+    /// </summary>
+    public ReadOnlySpan<bool> LiveAt(int index) => (_live ??= Live())[index];
 
     /// <summary>Whether control can reach <paramref name="to"/> from the operation at <paramref name="from"/> without passing it again.</summary>
     public bool Reaches(int from, int to)
@@ -89,7 +106,7 @@ internal sealed class ILFlow
     {
         for (int at = index, steps = 0; steps <= Method.Operations.Count; steps++)
         {
-            int before = steps == 0 && from >= 0 ? from : _before[at] is [var only] ? only : -1;
+            int before = steps == 0 && from >= 0 ? from : OnlyBefore(at);
             if (before < 0)
             {
                 yield break;
@@ -103,6 +120,9 @@ internal sealed class ILFlow
             at = before;
         }
     }
+
+    // The one operation that control comes to another from; -1 for the method's first, which the caller comes to as well.
+    private int OnlyBefore(int index) => index > 0 && _before[index] is [var only] ? only : -1;
 
     // What a branch tells of the value or the comparison that it tests when control goes on to an operation.
     private (ILExpression Value, bool IsSet)? Tested(int branch, int to)
@@ -365,6 +385,250 @@ internal sealed class ILFlow
                     }
                 }
             }
+        }
+    }
+
+    private bool[][] Live()
+    {
+        int count = Method.Operations.Count;
+        int variables = Method.ArgumentCount + Method.Locals.Length;
+        var live = new bool[count][];
+        for (int i = 0; i < count; i++)
+        {
+            live[i] = new bool[variables];
+        }
+
+        // The variable that an operation stores to, or -1, and those that it gives a whole new value by their addresses.
+        int[] stores = new int[count];
+        Array.Fill(stores, -1);
+        var fills = new List<int>?[count];
+        HashSet<int> addresses = [];
+        HashSet<int> followed = [];
+
+        // What reads through an address that goes elsewhere is not known.
+        HashSet<int> always = [];
+        for (int i = 0; i < count; i++)
+        {
+            switch (Use(i))
+            {
+                case (VariableUse.LoadArgument or VariableUse.LoadLocal, var variable):
+                    live[i][variable] = true;
+                    break;
+                case (VariableUse.StoreArgument or VariableUse.StoreLocal, var variable):
+                    stores[i] = variable;
+                    break;
+                case (VariableUse.ArgumentAddress or VariableUse.LocalAddress, _):
+                    addresses.Add(i);
+                    break;
+            }
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            ImmutableArray<ILExpression> inputs = _inputs[i].IsDefault ? [] : _inputs[i];
+            for (int j = 0; j < inputs.Length; j++)
+            {
+                if (inputs[j] is not ILAddress { At: var address } || !addresses.Contains(address))
+                {
+                    continue;
+                }
+
+                int variable = Use(address).Variable;
+                if (!followed.Add(address) || Through(i, j) is not { } writes)
+                {
+                    always.Add(variable);
+                }
+                else if (writes)
+                {
+                    (fills[i] ??= []).Add(variable);
+                }
+                else
+                {
+                    live[i][variable] = true;
+                }
+            }
+        }
+
+        always.UnionWith(addresses.Except(followed).Select(a => Use(a).Variable));
+        foreach (bool[] at in live)
+        {
+            foreach (int variable in always)
+            {
+                at[variable] = true;
+            }
+        }
+
+        Dictionary<int, List<int>> blocks = AfterFinally();
+        HashSet<int> handlers = [.. Method.Regions.SelectMany(r => r.Kind == ExceptionRegionKind.Filter ? (int[])[r.FilterOffset, r.HandlerOffset] : [r.HandlerOffset]).Select(Method.IndexOf)];
+        Stack<int> open = new(Enumerable.Range(0, count));
+        while (open.TryPop(out int at))
+        {
+            foreach (int before in blocks.TryGetValue(at, out List<int>? ends) ? _before[at].Concat(ends) : _before[at])
+            {
+                // An operation that throws may not have written yet.
+                List<int>? filled = handlers.Contains(at) ? null : fills[before];
+                bool changed = false;
+                for (int v = 0; v < variables; v++)
+                {
+                    if (live[at][v] && !live[before][v] && v != stores[before] && filled?.Contains(v) != true)
+                    {
+                        live[before][v] = changed = true;
+                    }
+                }
+
+                if (changed)
+                {
+                    open.Push(before);
+                }
+            }
+        }
+
+        return live;
+
+        (VariableUse Kind, int Variable) Use(int index)
+        {
+            if (Method.Operations[index].Code is not { } code || Kind(code) is not (not VariableUse.None and var kind))
+            {
+                return default;
+            }
+
+            int variable = Variable(index) + (kind is VariableUse.LoadLocal or VariableUse.LocalAddress or VariableUse.StoreLocal ? Method.ArgumentCount : 0);
+            return variable < variables ? (kind, variable) : default;
+        }
+
+        // Whether an operation gives the variable, whose address is one of its inputs, a whole new value, or only reads or
+        // changes it; null when it keeps the address.
+        bool? Through(int index, int input)
+        {
+            if (CallAt(index) is { } call)
+            {
+                int parameter = call.Method.IsStatic || call.Creates ? input : input - 1;
+                return parameter < 0 ? call.Method.IsConstructor : call.Method.Parameters[parameter] is { IsRef: true, IsOut: var isOut } ? isOut : null;
+            }
+
+            return Method.Operations[index].Code switch
+            {
+                { } code when code == OpCodes.Initobj || (input == 0 && (code == OpCodes.Stobj || code.Name!.StartsWith("stind", StringComparison.Ordinal))) => true,
+                { } code when code == OpCodes.Ldobj || code == OpCodes.Ldfld || code == OpCodes.Ldflda || (input == 0 && code == OpCodes.Stfld) || code.Name!.StartsWith("ldind", StringComparison.Ordinal) => false,
+                _ => null,
+            };
+        }
+    }
+
+    // Where control goes on after a finally block, with the ends of the blocks that it comes from: at the next such block that
+    // the code leaves, and at last where it wanted to go.
+    private Dictionary<int, List<int>> AfterFinally()
+    {
+        Dictionary<int, List<int>> from = [];
+        ExceptionRegion[] regions = [.. Method.Regions.Where(static r => r.Kind == ExceptionRegionKind.Finally)];
+        foreach (ILOperation leave in regions.Length == 0 ? [] : Method.Operations.Where(static o => o.Code == OpCodes.Leave || o.Code == OpCodes.Leave_S))
+        {
+            int target = leave.Targets[0];
+            int[] next = [.. regions.Where(r => IsIn(leave.Offset, r) && !IsIn(target, r)).Select(static r => r.HandlerOffset), target];
+            for (int i = 0; i < next.Length - 1; i++)
+            {
+                ExceptionRegion block = Array.Find(regions, r => r.HandlerOffset == next[i]);
+                int to = Method.IndexOf(next[i + 1]);
+                if (!from.TryGetValue(to, out List<int>? ends))
+                {
+                    from.Add(to, ends = []);
+                }
+
+                ends.AddRange(Enumerable.Range(0, Method.Operations.Count).Where(o => Method.Operations[o] is { Code: { } code, Offset: var offset } && code == OpCodes.Endfinally
+                    && offset >= block.HandlerOffset && offset < block.HandlerOffset + block.HandlerLength));
+            }
+        }
+
+        return from;
+
+        static bool IsIn(int offset, ExceptionRegion region) => offset >= region.TryOffset && offset < region.TryOffset + region.TryLength;
+    }
+
+    // The operations that control goes to from one, exceptions aside.
+    private List<int> After(int index)
+    {
+        List<int> after = index + 1 < Method.Operations.Count && !EndsPath(Method.Operations[index].Code) ? [index + 1] : [];
+        after.AddRange(Method.Operations[index].Targets.Select(Method.IndexOf).Where(static t => t >= 0));
+        return after;
+    }
+
+    // The nearest operation after each one that lies on every way to an end of the method: the dominators of the graph with
+    // its edges turned around, as Cooper, Harvey and Kennedy compute them.
+    private int[] Meetings()
+    {
+        int count = Method.Operations.Count;
+        List<int>[] after = new List<int>[count + 1];
+        List<int>[] before = new List<int>[count + 1];
+        for (int i = 0; i <= count; i++)
+        {
+            before[i] = [];
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            after[i] = After(i) is { Count: > 0 } next ? next : [count];
+            after[i].ForEach(a => before[a].Add(i));
+        }
+
+        // From the end of the method backwards, each operation after all that lead to it.
+        int[] order = new int[count + 1];
+        Array.Fill(order, -1);
+        List<int> ordered = [];
+        Stack<(int At, int Next)> open = new([(count, 0)]);
+        HashSet<int> seen = [count];
+        while (open.TryPop(out (int At, int Next) top))
+        {
+            if (top.Next == before[top.At].Count)
+            {
+                order[top.At] = ordered.Count;
+                ordered.Add(top.At);
+                continue;
+            }
+
+            open.Push((top.At, top.Next + 1));
+            if (seen.Add(before[top.At][top.Next]))
+            {
+                open.Push((before[top.At][top.Next], 0));
+            }
+        }
+
+        int[] meeting = new int[count + 1];
+        Array.Fill(meeting, -1);
+        meeting[count] = count;
+        for (bool changed = true; changed;)
+        {
+            changed = false;
+            foreach (int at in ordered.AsEnumerable().Reverse().Skip(1))
+            {
+                int common = -1;
+                foreach (int next in after[at].Where(a => meeting[a] >= 0))
+                {
+                    common = common < 0 ? next : Common(common, next);
+                }
+
+                changed |= meeting[at] != common;
+                meeting[at] = common;
+            }
+        }
+
+        return [.. meeting.Select(m => m == count ? -1 : m)];
+
+        int Common(int left, int right)
+        {
+            while (left != right)
+            {
+                while (order[left] < order[right])
+                {
+                    left = meeting[left];
+                }
+
+                while (order[right] < order[left])
+                {
+                    right = meeting[right];
+                }
+            }
+
+            return left;
         }
     }
 
@@ -657,8 +921,8 @@ internal sealed class ILFlow
     // A field reached through the address of a struct is a field of the struct itself.
     private static ILExpression Pointed(ILExpression target) => target is ILAddress { Of: var of } ? of : target;
 
-    // The variable an operation loads or stores: in its operand, or in the operation code itself.
-    private int Variable(int index)
+    /// <summary>The variable that an operation loads, stores or takes the address of: in its operand, or in the operation code itself.</summary>
+    public int Variable(int index)
     {
         OpCode code = Method.Operations[index].Code!.Value;
         return code.OperandType == OperandType.InlineNone ? code.Name![^1] - '0' : (int)Method.Operations[index].Operand;

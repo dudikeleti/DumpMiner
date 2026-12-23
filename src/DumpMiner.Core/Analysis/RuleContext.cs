@@ -75,6 +75,15 @@ public sealed class RuleContext
     /// <summary>Where on the heap the null or the zero of an exception came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
     internal MissingPlace? PlaceOf(FaultingValue value) => _state.PlaceOf(value);
 
+    /// <summary>The field that the null or the zero of an exception came from, or the method that returned it; null for any other place.</summary>
+    internal MissingOrigin? OriginOf(FaultingValue value) => _state.OriginOf(value);
+
+    /// <summary>What the code of the dump does with a member that <see cref="OriginOf"/> gave; null when that cannot be read.</summary>
+    /// <param name="member">The member.</param>
+    /// <param name="top">The most places listed of each kind.</param>
+    /// <param name="except">The code that failed already, whose uses are not told again.</param>
+    internal MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except) => _state.UsagesOf(member, top, except);
+
     /// <summary>
     /// The threads on which the runtime ended the process without an exception that code threw: a stack overflow, a call
     /// to <c>Environment.FailFast</c> or a crash in native code. Found on first use and shared by all rules, so their

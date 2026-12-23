@@ -35,11 +35,8 @@ internal sealed class MissingValueRule : IRule
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
-        List<Missed> missed = [.. context.Runtime.Threads
-            .Where(t => t.IsAlive && !context.EndedByFatalError(t))
-            .Select(context.ExceptionOf)
-            .OfType<ExceptionEvidence>()
-            .Select(e => e.Exception.FaultingValue is { } value && context.PlaceOf(value) is { } place ? new Missed(e, value, place) : null)
+        List<Missed> missed = [.. RuleSupport.MissingValues(context)
+            .Select(m => context.PlaceOf(m.Value) is { } place ? new Missed(m.Exception, m.Value, place) : null)
             .OfType<Missed>()];
         if (missed.Count == 0 || context.Session is not { } session)
         {

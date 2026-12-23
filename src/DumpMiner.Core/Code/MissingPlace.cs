@@ -18,3 +18,18 @@ internal sealed record MissingField(string Path, int Token, ClrType? Declaring, 
 /// <summary>An element of an array or a list.</summary>
 /// <param name="Collection">The address of the array or the list.</param>
 internal sealed record MissingElement(ulong Collection) : MissingPlace;
+
+/// <summary>The member that a null or a zero came from, for a reader that looks for other code that uses it.</summary>
+/// <param name="Member">The field, or the method that returned the value.</param>
+/// <param name="Failed">The code that used the value when the exception was thrown.</param>
+internal sealed record MissingOrigin(CodeMember Member, IReadOnlyList<CodePart> Failed);
+
+/// <summary>A part of a method.</summary>
+/// <param name="Method">The method.</param>
+/// <param name="Start">The position of its first operation.</param>
+/// <param name="End">The position of the first operation after it.</param>
+internal sealed record CodePart(ILMethod Method, int Start, int End)
+{
+    /// <summary>Whether an operation of a method is in it.</summary>
+    public bool Has(ILMethod method, int at) => method.Module.Address == Method.Module.Address && method.Token == Method.Token && at >= Start && at < End;
+}

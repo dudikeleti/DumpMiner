@@ -25,6 +25,7 @@ internal static class BuiltInRules
         new AsyncHangRule(),
         new ExceptionStormRule(),
         new MissingValueRule(),
+        new MemberUsageRule(),
         new EventSubscriberLeakRule(),
         new AppendOnlyCollectionRule(),
         new MemoryCacheWithoutLimitRule(),

@@ -48,20 +48,62 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
             return null;
         }
 
-        var handle = (MethodDefinitionHandle)definition;
-        var key = (module.Address, MetadataTokens.GetToken(handle));
+        return Method(module, reader, (MethodDefinitionHandle)definition);
+    }
+
+    /// <summary>The IL a module defines for one of its methods; null for a method without IL, and when neither the dump nor its files have it.</summary>
+    public ILMethod? Method(ClrModule module, MetadataReader reader, MethodDefinitionHandle method)
+    {
+        var key = (module.Address, MetadataTokens.GetToken(method));
         if (!_methods.TryGetValue(key, out ILMethod? read))
         {
-            if (!_sources.TryGetValue(module.Address, out ModuleSources? sources))
-            {
-                _sources.Add(module.Address, sources = new ModuleSources(session, module));
-            }
-
-            read = MethodBodyReader.ReadCode(session, sources, reader, handle) is { } code ? Create(module, reader, handle, code) : null;
+            read = MethodBodyReader.ReadCode(session, Sources(module), reader, method) is { } code ? Create(module, reader, method, code) : null;
             _methods.Add(key, read);
         }
 
         return read;
+    }
+
+    /// <summary>Where the parts of a module are read from.</summary>
+    public ModuleSources Sources(ClrModule module)
+    {
+        if (!_sources.TryGetValue(module.Address, out ModuleSources? sources))
+        {
+            _sources.Add(module.Address, sources = new ModuleSources(session, module));
+        }
+
+        return sources;
+    }
+
+    /// <summary>The metadata of a module; null when neither the dump nor its files have it.</summary>
+    public MetadataReader? Reader(ClrModule module) => _lookup.Reader(module);
+
+    /// <summary>The method or field that a module defines or refers to, in the module that defines it; null when the dump lacks that module.</summary>
+    public CodeMember? Defined(ClrModule module, MetadataReader reader, EntityHandle member)
+    {
+        try
+        {
+            return _lookup.Member(module, reader, member) is (var definingModule, var definingReader, { IsNil: false } definition) ? Member(definingModule, definingReader, definition) : null;
+        }
+        catch (BadImageFormatException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The definition that a type token of a module leads to; null when the dump lacks the module that defines it.</summary>
+    public (ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type)? Definition(ClrModule module, MetadataReader reader, EntityHandle type)
+    {
+        try
+        {
+            return !type.IsNil && _lookup.Definition(module, reader, type) is (var defining, var token) && _lookup.Reader(defining) is { } definingReader
+                ? (defining, definingReader, (TypeDefinitionHandle)MetadataTokens.EntityHandle(token))
+                : null;
+        }
+        catch (BadImageFormatException)
+        {
+            return null;
+        }
     }
 
     /// <summary>The method or field that a token in a method's IL names; null when the metadata does not tell.</summary>
@@ -243,7 +285,7 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         var types = new DeclaredTypes(reader, reader.GetMethodDefinition(from), module);
         if (_lookup.Member(module, reader, handle) is (var definingModule, var definingReader, { IsNil: false } definition))
         {
-            return Defined(definingModule, definingReader, definition);
+            return Member(definingModule, definingReader, definition);
         }
 
         if (handle.Kind == HandleKind.MethodSpecification)
@@ -291,7 +333,8 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         };
     }
 
-    private static CodeMember Defined(ClrModule module, MetadataReader reader, EntityHandle handle)
+    // A method or a field, by its definition.
+    private static CodeMember Member(ClrModule module, MetadataReader reader, EntityHandle handle)
     {
         if (handle.Kind == HandleKind.FieldDefinition)
         {
