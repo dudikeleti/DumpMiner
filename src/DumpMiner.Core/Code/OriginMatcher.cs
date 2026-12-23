@@ -72,7 +72,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         if (value.Kind == NativeValueKind.Choice)
         {
-            return Best(value.Choices.Select(c => Match(place, c, depth + 1)));
+            // The code can have taken a way that is not followed. The others lead to the instruction as well, so that it uses
+            // the expression only when that can come from one of them.
+            return Best(value.Choices.Where(static c => c.Kind != NativeValueKind.Unknown).Select(c => Match(place, c, depth + 1)));
         }
 
         switch (place.Expression)
@@ -314,8 +316,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             at = outer;
         }
 
-        return value.Kind != NativeValueKind.Loaded ? Agreement.Contradicts
-            : expressions.OffsetOf(place, at) is { } start ? Loaded(place.With(at.Target!), offset + start + ObjectHeader, value, depth)
+        return value.Kind != NativeValueKind.Loaded || (at == field && value.Base?.Now is { } now && expressions.TypeAt(now) is { } type && ExpressionReader.Declares(type, at.Field) == false) ? Agreement.Contradicts
+            : expressions.OffsetOf(place, at) is { } start ? Loaded(place.With(at.Target!), offset + start + ObjectHeader, value, depth, ofObject: at == field)
             : Agreement.Unknown;
     }
 
@@ -389,25 +391,31 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         return null;
     }
 
-    // Whether a value was loaded from a distance into the object that an expression reads.
-    private Agreement Loaded(CodePlace holder, long offset, NativeValue value, int depth)
+    // Whether a value was loaded from a distance into the object or struct that an expression reads.
+    private Agreement Loaded(CodePlace holder, long offset, NativeValue value, int depth, bool ofObject = false)
     {
         if (value.Base is not { } start || value.Index is not null)
         {
             return value.Base is null ? Agreement.Unknown : Agreement.Contradicts;
         }
 
-        // The compiler may have computed part of the distance before.
+        // The compiler may have computed part of the distance before; but optimized code adds all of a field's distance from
+        // the start of its object where it loads the field.
         long distance = value.Displacement;
-        while (start is { Kind: NativeValueKind.Computed, Base: { } inner, Index: null })
+        while (start is { Kind: NativeValueKind.Computed, Base: { } inner, Index: null } && !(ofObject && holder.Scope.Frame.IsOptimized))
         {
             distance += start.Displacement;
             start = inner;
         }
 
-        return distance == offset ? Holder(holder, start, depth) : IsDefinite(start) ? Agreement.Contradicts : Agreement.Unknown;
+        return ofObject && IsComputed(start) ? Agreement.Contradicts
+            : distance == offset ? Holder(holder, start, depth)
+            : ofObject || IsDefinite(start) ? Agreement.Contradicts
+            : Agreement.Unknown;
 
         static bool IsDefinite(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.All(IsDefinite) : from.Kind is not (NativeValueKind.Computed or NativeValueKind.Unknown);
+
+        static bool IsComputed(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.Any(IsComputed) : from.Kind == NativeValueKind.Computed;
     }
 
     // The place inside the object fits: only an object that is certainly another one contradicts it.
@@ -431,7 +439,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         : loaded.Base?.Now is { } start && loaded.Index is null ? start + (ulong)loaded.Displacement
         : null;
 
-    private bool IsMethod(CallTarget? target, CodeMember method) => target?.Method is { MethodDesc: { } descriptor } reached
+    /// <summary>Whether a call in the native code reaches the method that one in the IL names.</summary>
+    public bool IsMethod(CallTarget? target, CodeMember method) => target?.Method is { MethodDesc: { } descriptor } reached
         && ((method.OfArray && reached.Name.EndsWith("]." + method.Name, StringComparison.Ordinal))
             || (runtime.GetMethodByHandle(Address(descriptor)) is { } found && method.Is(found))
             || (method.IsVirtual && reached.Name.EndsWith("." + method.Name, StringComparison.Ordinal)));

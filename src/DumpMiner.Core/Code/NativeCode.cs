@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -10,7 +11,10 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
 
-/// <summary>The x64 instructions of one compiled version of a method, with the ways between them.</summary>
+/// <summary>
+/// The x64 instructions of one compiled version of a method, with the ways between them: all of them, or, where the dump
+/// lacks the rest, those next to where a frame stopped.
+/// </summary>
 internal sealed class NativeCode
 {
     // The registers a call need not preserve, by X64Registers' numbers: rax, rcx, rdx, r8 to r11, and on Unix rsi and rdi.
@@ -18,17 +22,43 @@ internal sealed class NativeCode
     private const int UnixVolatile = WindowsVolatile | 0b1100_0000;
 
     private const uint MaxBytes = 1 << 20;
+    private const int MaxInstructionBytes = 15;
+    private const int MaxPartBytes = 1 << 10;
+
+    // No field, element or variable is further from where an instruction reads it.
+    private const long MaxDisplacement = 1 << 24;
     private const string ThrowHelpers = "Internal.Runtime.CompilerHelpers.ThrowHelpers.";
+
+    private static readonly FrozenSet<Mnemonic> s_basic = FrozenSet.ToFrozenSet(
+    [
+        Mnemonic.Add, Mnemonic.And, Mnemonic.Bsf, Mnemonic.Bsr, Mnemonic.Bswap, Mnemonic.Bt, Mnemonic.Btc, Mnemonic.Btr, Mnemonic.Bts, Mnemonic.Call, Mnemonic.Cdq, Mnemonic.Cdqe,
+        Mnemonic.Cmova, Mnemonic.Cmovae, Mnemonic.Cmovb, Mnemonic.Cmovbe, Mnemonic.Cmove, Mnemonic.Cmovg, Mnemonic.Cmovge, Mnemonic.Cmovl, Mnemonic.Cmovle, Mnemonic.Cmovne,
+        Mnemonic.Cmovno, Mnemonic.Cmovnp, Mnemonic.Cmovns, Mnemonic.Cmovo, Mnemonic.Cmovp, Mnemonic.Cmovs, Mnemonic.Cmp, Mnemonic.Cmpxchg, Mnemonic.Cqo, Mnemonic.Cwd, Mnemonic.Cwde,
+        Mnemonic.Dec, Mnemonic.Div, Mnemonic.Idiv, Mnemonic.Imul, Mnemonic.Inc, Mnemonic.Int3, Mnemonic.Ja, Mnemonic.Jae, Mnemonic.Jb, Mnemonic.Jbe, Mnemonic.Je, Mnemonic.Jg,
+        Mnemonic.Jge, Mnemonic.Jl, Mnemonic.Jle, Mnemonic.Jmp, Mnemonic.Jne, Mnemonic.Jno, Mnemonic.Jnp, Mnemonic.Jns, Mnemonic.Jo, Mnemonic.Jp, Mnemonic.Js, Mnemonic.Lea,
+        Mnemonic.Mov, Mnemonic.Movsd, Mnemonic.Movsq, Mnemonic.Movsx, Mnemonic.Movsxd, Mnemonic.Movzx, Mnemonic.Mul, Mnemonic.Neg, Mnemonic.Nop, Mnemonic.Not, Mnemonic.Or, Mnemonic.Pop,
+        Mnemonic.Push, Mnemonic.Ret, Mnemonic.Rol, Mnemonic.Ror, Mnemonic.Sar, Mnemonic.Seta, Mnemonic.Setae, Mnemonic.Setb, Mnemonic.Setbe, Mnemonic.Sete, Mnemonic.Setg,
+        Mnemonic.Setge, Mnemonic.Setl, Mnemonic.Setle, Mnemonic.Setne, Mnemonic.Setno, Mnemonic.Setnp, Mnemonic.Setns, Mnemonic.Seto, Mnemonic.Setp, Mnemonic.Sets, Mnemonic.Shl,
+        Mnemonic.Shld, Mnemonic.Shr, Mnemonic.Shrd, Mnemonic.Stosd, Mnemonic.Stosq, Mnemonic.Sub, Mnemonic.Test, Mnemonic.Xadd, Mnemonic.Xchg, Mnemonic.Xor,
+    ]);
 
     private readonly Dictionary<ulong, int> _byAddress = [];
     private readonly List<int>[] _before;
     private readonly (int Registers, bool Calls)[] _writes;
-    private readonly NativeDisassembler.TargetResolver _targets;
+    private readonly Func<Instruction, CallTarget?> _targets;
     private readonly int[] _arguments;
 
-    private NativeCode(List<Instruction> instructions, bool windows, NativeDisassembler.TargetResolver targets)
+    /// <summary>Creates the code from its instructions.</summary>
+    /// <param name="instructions">The instructions, by address.</param>
+    /// <param name="windows">Whether it follows the calling convention of Windows, else that of the other systems.</param>
+    /// <param name="targets">What a call reaches; null when that is not known.</param>
+    /// <param name="isWhole">Whether these are all of the method's instructions.</param>
+    /// <param name="hasStart">Whether a part of the instructions has the method's first.</param>
+    public NativeCode(IReadOnlyList<Instruction> instructions, bool windows, Func<Instruction, CallTarget?> targets, bool isWhole = true, bool hasStart = false)
     {
         Instructions = instructions;
+        IsWhole = isWhole;
+        HasStart = isWhole || hasStart;
         Volatile = windows ? WindowsVolatile : UnixVolatile;
         _arguments = windows ? [1, 2, 8, 9] : [7, 6, 2, 1, 8, 9];
         _targets = targets;
@@ -39,7 +69,7 @@ internal sealed class NativeCode
         {
             _byAddress.Add(instructions[i].IP, i);
             _before[i] = [];
-            bool calls = instructions[i].FlowControl is FlowControl.Call or FlowControl.IndirectCall;
+            bool calls = IsCall(instructions[i]);
             int written = calls ? Volatile : 0;
             foreach (UsedRegister used in info.GetInfo(instructions[i]).GetUsedRegisters())
             {
@@ -71,42 +101,184 @@ internal sealed class NativeCode
 
     public IReadOnlyList<Instruction> Instructions { get; }
 
+    /// <summary>Whether these are all of the method's instructions. Of a part, neither the first ones nor any other are known to be reached only from those before them.</summary>
+    public bool IsWhole { get; }
+
+    /// <summary>Whether the first instruction is the method's own first.</summary>
+    public bool HasStart { get; }
+
     /// <summary>The registers a call need not preserve, a bit for each of <see cref="X64Registers"/>' numbers.</summary>
     public int Volatile { get; }
 
     /// <summary>The register that passes a call's first argument.</summary>
     public int FirstArgument => _arguments[0];
 
-    /// <summary>The code that the runtime compiled and that holds an address; null when no method's code does, the dump lacks it, or it is not x64.</summary>
-    public static NativeCode? At(DumpSession session, ClrRuntime runtime, ClrModule module, ulong address)
+    /// <summary>The code that a frame ran, or the part of it that the dump has; null when no method's code holds the address, the dump has none of it, or it is not x64.</summary>
+    /// <param name="session">The open dump.</param>
+    /// <param name="runtime">The runtime.</param>
+    /// <param name="module">The method's module.</param>
+    /// <param name="address">The instruction the frame stopped at, or of a call, where it returns to.</param>
+    /// <param name="returns">Whether a call returns there.</param>
+    public static NativeCode? At(DumpSession session, ClrRuntime runtime, ClrModule module, ulong address, bool returns)
     {
         IDataReader memory = session.Target.DataReader;
-        if (memory.Architecture != Architecture.X64 || session.Dac?.CodeHeaderAt(address) is not { } header || header.Size is 0 or > MaxBytes)
+        ulong inside = returns ? address - 1 : address;
+        if (memory.Architecture != Architecture.X64 || Regions(session, inside) is not { Count: > 0 } regions)
         {
             return null;
         }
 
-        (ulong Start, ulong Size)[] regions = header is { ColdStart: not 0, ColdSize: not 0 }
-            ? [(header.Start, header.HotSize), (header.ColdStart, header.ColdSize)]
-            : [(header.Start, header.Size)];
         var sources = new ModuleSources(session, module);
+        var targets = new NativeDisassembler.TargetResolver(runtime, 64, regions);
+        bool windows = memory.TargetPlatform == OSPlatform.Windows;
         List<Instruction> instructions = [];
         foreach ((ulong start, ulong size) in regions)
         {
             if (NativeDisassembler.ReadCode(session, runtime, module, sources, start, (int)size) is not ({ } code, _))
             {
-                return null;
+                (ulong Start, ulong Size) part = regions.First(r => inside - r.Start < r.Size);
+                return Part(memory, part.Start, part.Start + part.Size, address, returns, [.. session.Dac!.IlOffsets(part.Start, part.Size).Select(static m => m.Start)]) is { Count: > 0 } known
+                    ? new NativeCode(known, windows, i => targets.For(i), isWhole: false, hasStart: known[0].IP == regions[0].Start)
+                    : null;
             }
 
-            var decoder = Decoder.Create(64, new ByteArrayCodeReader(code), start);
-            while (decoder.IP < start + size)
+            instructions.AddRange(Decoded(code, start));
+        }
+
+        return new NativeCode(instructions, windows, i => targets.For(i));
+    }
+
+    /// <summary>Where the native code that holds an address is, its hot part first; empty when no method's code holds it.</summary>
+    public static IReadOnlyList<(ulong Start, ulong Size)> Regions(DumpSession session, ulong address) =>
+        session.Dac?.CodeHeaderAt(address) is not { Size: > 0 and <= MaxBytes } header ? []
+            : header is { ColdStart: not 0, ColdSize: not 0 } ? [(header.Start, header.HotSize), (header.ColdStart, header.ColdSize)]
+            : [(header.Start, header.Size)];
+
+    /// <summary>
+    /// The instructions next to an address where one starts, of which the dump need not have the first bytes: a heap dump
+    /// that Windows wrote can hold the code of a frame only a few bytes to each side of where it stopped.
+    /// </summary>
+    /// <param name="memory">The dump's memory.</param>
+    /// <param name="start">Where the code starts.</param>
+    /// <param name="end">Where it ends.</param>
+    /// <param name="address">The address, or the end of the code.</param>
+    /// <param name="returns">Whether a call returns there.</param>
+    /// <param name="starts">Addresses where an instruction is known to start, such as those of the runtime's map.</param>
+    public static IReadOnlyList<Instruction> Part(IDataReader memory, ulong start, ulong end, ulong address, bool returns, IReadOnlyCollection<ulong> starts)
+    {
+        ulong first = address;
+        ulong last = address;
+        Span<byte> one = stackalloc byte[1];
+        while (first > start && address - first < MaxPartBytes && memory.Read(first - 1, one) == 1)
+        {
+            first--;
+        }
+
+        while (last < end && last - address < MaxPartBytes && memory.Read(last, one) == 1)
+        {
+            last++;
+        }
+
+        byte[] bytes = new byte[last - first];
+        if (memory.Read(first, bytes) != bytes.Length)
+        {
+            return [];
+        }
+
+        ulong from = first == start ? start : starts.Where(s => s >= first && s < address).Append(FirstStart(bytes.AsSpan(0, (int)(address - first)), first, start, end, returns) ?? address).Min();
+        return [.. Decoded(bytes[(int)(from - first)..], from).TakeWhile(static i => !i.IsInvalid)];
+    }
+
+    /// <summary>
+    /// The first address where an instruction surely starts, in bytes that end where one does, but can begin within one.
+    /// Null when there is none.
+    /// </summary>
+    /// <remarks>
+    /// Read from another byte, code gives other instructions, but soon the same again. So where all ways that start further
+    /// back have an instruction start, one does, unless the code's own first start is further on, after the end of a long
+    /// instruction. The compiler writes one of more than eight bytes for hardly anything but to load a number of eight, mostly
+    /// an address, which ends with two zeros.
+    /// </remarks>
+    private static ulong? FirstStart(ReadOnlySpan<byte> bytes, ulong first, ulong start, ulong end, bool returns)
+    {
+        const int MinStart = 5;
+        const int LongestWithoutNumber = 8;
+
+        // Of each byte, how many ways that start there or before it there are, and how many of them have an instruction start there.
+        Span<int> ways = stackalloc int[MaxInstructionBytes];
+        Span<int> starting = stackalloc int[MaxInstructionBytes];
+        ways.Clear();
+        starting.Clear();
+        int length = Math.Min(bytes.Length, MaxInstructionBytes);
+        for (int skipped = 0; skipped < length; skipped++)
+        {
+            List<Instruction> way = [.. Decoded(bytes[skipped..].ToArray(), first + (ulong)skipped)];
+            if (!way.TrueForAll(i => IsCompiled(i, start, end)) || (returns && !IsCall(way[^1])))
             {
-                decoder.Decode(out Instruction instruction);
-                instructions.Add(instruction);
+                continue;
+            }
+
+            for (int i = skipped; i < length; i++)
+            {
+                ways[i]++;
+            }
+
+            foreach (int at in way.Select(i => (int)(i.IP - first)).Where(at => at < length))
+            {
+                starting[at]++;
             }
         }
 
-        return new NativeCode(instructions, memory.TargetPlatform == OSPlatform.Windows, new NativeDisassembler.TargetResolver(runtime, 64, regions));
+        for (int at = MinStart; at < length; at++)
+        {
+            bool afterNumber = false;
+            for (int next = at + 1; next <= Math.Min(LongestWithoutNumber + 1, length); next++)
+            {
+                afterNumber |= bytes[(next - 2)..next] is [0, 0];
+            }
+
+            if (ways[at] > 1 && starting[at] == ways[at] && !afterNumber)
+            {
+                return first + (ulong)at;
+            }
+        }
+
+        return null;
+    }
+
+    // Whether the runtime's compiler can have written an instruction: bytes read from the middle of one often give others.
+    private static bool IsCompiled(in Instruction instruction, ulong start, ulong end)
+    {
+        if (instruction.IsInvalid || instruction.IsPrivileged || instruction.MemoryBase.GetSize() == sizeof(uint) || instruction.MemoryIndex.GetSize() == sizeof(uint)
+            || instruction.SegmentPrefix is not (Register.None or Register.FS or Register.GS)
+            || (instruction.FlowControl == FlowControl.ConditionalBranch && (instruction.NearBranchTarget < start || instruction.NearBranchTarget >= end))
+            || (instruction.Mnemonic != Mnemonic.Lea && instruction is { MemoryBase: not Register.None, IsIPRelativeMemoryOperand: false } && Math.Abs((long)instruction.MemoryDisplacement64) >= MaxDisplacement))
+        {
+            return false;
+        }
+
+        for (int i = 0; i < instruction.OpCount; i++)
+        {
+            if (instruction.GetOpKind(i) == OpKind.Register && instruction.GetOpRegister(i) is var register
+                && (register is Register.AH or Register.BH or Register.CH or Register.DH || register.IsSegmentRegister() || register.IsST() || register.IsMM()))
+            {
+                return false;
+            }
+        }
+
+        // Of the first processors' instructions it uses few; of the later ones, those that work on vectors and bits.
+        return !Array.TrueForAll(instruction.CpuidFeatures, static f => f is <= CpuidFeature.INTEL486 or CpuidFeature.X64 or CpuidFeature.CMOV) || s_basic.Contains(instruction.Mnemonic);
+    }
+
+    private static bool IsCall(in Instruction instruction) => instruction.FlowControl is FlowControl.Call or FlowControl.IndirectCall;
+
+    private static IEnumerable<Instruction> Decoded(byte[] code, ulong start)
+    {
+        var decoder = Decoder.Create(64, new ByteArrayCodeReader(code), start);
+        while (decoder.IP < start + (ulong)code.Length)
+        {
+            yield return decoder.Decode();
+        }
     }
 
     /// <summary>The position of the instruction that starts at an address; -1 when none does.</summary>
@@ -137,7 +309,7 @@ internal sealed class NativeCode
     public int? Argument(int index) => index < _arguments.Length ? _arguments[index] : null;
 
     /// <summary>What the call at a position reaches; null when that is not known.</summary>
-    public CallTarget? Target(int index) => _targets.For(Instructions[index]);
+    public CallTarget? Target(int index) => _targets(Instructions[index]);
 
     /// <summary>The number <see cref="X64Registers"/> gives a general-purpose register or a part of it; null for any other register.</summary>
     public static int? Number(Register register) => register.IsGPR() ? register.GetFullRegister() - Register.RAX : null;

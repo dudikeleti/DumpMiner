@@ -367,7 +367,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
         }
 
         List<CodePlace> possible = [.. places.OfType<CodePlace>()];
-        if (native?.WhenMissing() is { } came)
+        if (native?.WhenMissing() is { } came && !came.Choices.Any(static c => c.Kind == NativeValueKind.Unknown))
         {
             possible = [.. possible.Where(p => origins.Match(p, came) != Agreement.Contradicts)];
 

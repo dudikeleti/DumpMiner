@@ -12,6 +12,8 @@ namespace DumpMiner.Code;
 /// <summary>A method on the stack of a thread that threw, with its IL, its native code and its variables.</summary>
 internal sealed class CrashFrame
 {
+    private const long MaxSampledBytes = 1 << 16;
+
     private readonly DumpSession _session;
     private readonly ClrRuntime _runtime;
     private readonly Lazy<ILFlow?> _flow;
@@ -37,7 +39,7 @@ internal sealed class CrashFrame
         Faulted = faulted;
         Live = live;
         _flow = new(() => reader.Method(method) is { } il ? ILFlow.Of(reader, il) : null, LazyThreadSafetyMode.None);
-        _native = new(() => NativeCode.At(session, runtime, method.Type.Module, faulted ? address : address - 1), LazyThreadSafetyMode.None);
+        _native = new(() => NativeCode.At(session, runtime, method.Type.Module, address, returns: !faulted), LazyThreadSafetyMode.None);
         _nativeFlow = new(Follow, LazyThreadSafetyMode.None);
         _statement = new(FindStatement, LazyThreadSafetyMode.None);
         _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
@@ -147,7 +149,7 @@ internal sealed class CrashFrame
     private NativeFlow? Follow()
     {
         return Native is { } native && Stop is >= 0 and var stop
-            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, Faulted ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop)
+            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, Faulted ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized)
             : null;
     }
 
@@ -170,10 +172,7 @@ internal sealed class CrashFrame
             return (0, all);
         }
 
-        IEnumerable<int> mapped = Native is { } native
-            ? native.Instructions.Select(i => dac.IlOffset(i.IP) ?? -1)
-            : Method.ILOffsetMap.Select(static e => e.ILOffset);
-        int next = mapped.Where(o => o > offset && !Suspends(method.IndexOf(o))).DefaultIfEmpty(int.MaxValue).Min();
+        int next = MappedOffsets(dac).Where(o => o > offset && !Suspends(method.IndexOf(o))).DefaultIfEmpty(int.MaxValue).Min();
         int start = Math.Max(method.IndexOf(offset), 0);
         int end = next == int.MaxValue ? all : Math.Max(method.IndexOf(next), start + 1);
 
@@ -183,5 +182,15 @@ internal sealed class CrashFrame
         // The code that suspends the method, at the end of its native code, has entries too: each in the middle of a statement.
         bool Suspends(int operation) => operation >= 0 && TakesContinuation
             && Flow.CallAt(operation) is { Method: { Type: "System.Runtime.CompilerServices.AsyncHelpers", Name: var name } } && name.Contains("Await", StringComparison.Ordinal);
+    }
+
+    // The IL offsets that the runtime's map has of the code that ran. The map it gives for the method as a whole can be of
+    // another version of its code, or lacking, but asking for each byte of very large code takes long.
+    private IEnumerable<int> MappedOffsets(DacProcess dac)
+    {
+        IReadOnlyList<(ulong Start, ulong Size)> regions = NativeCode.Regions(_session, Faulted ? Address : Address - 1);
+        return regions.Sum(static r => (long)r.Size) <= MaxSampledBytes
+            ? regions.SelectMany(r => dac.IlOffsets(r.Start, r.Size)).Select(static m => m.Offset)
+            : Method.ILOffsetMap.Select(static m => m.ILOffset);
     }
 }

@@ -212,18 +212,33 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// <summary>The field of a type, or of one it derives from, that a member names; null when the runtime does not list it.</summary>
     public static ClrInstanceField? Field(ClrType? type, CodeMember field)
     {
-        for (; type is not null; type = type.BaseType)
+        int token = field.Definition is (_, _, { Kind: HandleKind.FieldDefinition } handle) ? MetadataTokens.GetToken(handle) : 0;
+        return token == 0 ? null : Declaring(type, field)?.Fields.FirstOrDefault(f => f.Token == token);
+    }
+
+    /// <summary>Whether a type, or one it derives from, is the one that declares a member; null when the member's is not known.</summary>
+    public static bool? Declares(ClrType type, CodeMember member) => member.Definition is (not null, not null, _) ? Declaring(type, member) is not null : null;
+
+    private static ClrType? Declaring(ClrType? type, CodeMember member)
+    {
+        if (member.Definition is not ({ } module, { } reader, var handle))
         {
-            if (field.Definition is ({ } module, { } reader, { Kind: HandleKind.FieldDefinition } handle)
-                && type.Module?.Address == module.Address
-                && type.MetadataToken == MetadataTokens.GetToken(reader.GetFieldDefinition((FieldDefinitionHandle)handle).GetDeclaringType()))
-            {
-                int token = MetadataTokens.GetToken(handle);
-                return type.Fields.FirstOrDefault(f => f.Token == token);
-            }
+            return null;
         }
 
-        return null;
+        TypeDefinitionHandle declaring = handle.Kind switch
+        {
+            HandleKind.FieldDefinition => reader.GetFieldDefinition((FieldDefinitionHandle)handle).GetDeclaringType(),
+            HandleKind.MethodDefinition => reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType(),
+            _ => default,
+        };
+        int token = declaring.IsNil ? 0 : MetadataTokens.GetToken(declaring);
+        while (type is not null && (type.Module?.Address != module.Address || type.MetadataToken != token))
+        {
+            type = type.BaseType;
+        }
+
+        return type;
     }
 
     /// <summary>How far the field an expression reads is from the start of the object or struct that holds it; null when the runtime does not say.</summary>

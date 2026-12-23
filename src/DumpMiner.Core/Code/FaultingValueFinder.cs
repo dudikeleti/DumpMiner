@@ -15,7 +15,11 @@ namespace DumpMiner.Code;
 /// <param name="Shape">Whether using it asks for the memory that the instruction asked for.</param>
 /// <param name="Origin">Whether the instruction got its value from where the expression reads it.</param>
 /// <param name="Missing">Whether the dump shows it null or zero; null when it does not show it.</param>
-internal sealed record FaultingCandidate(CodePlace Place, int Frame, Agreement Shape, Agreement Origin, bool? Missing);
+internal sealed record FaultingCandidate(CodePlace Place, int Frame, Agreement Shape, Agreement Origin, bool? Missing)
+{
+    /// <summary>The operation that needed the value; null when it is not known.</summary>
+    public ScopedOperation? By { get; init; }
+}
 
 /// <summary>
 /// Finds which value was null or zero at the statement that threw an exception. Two readings of the crash have to agree:
@@ -135,7 +139,7 @@ internal sealed class FaultingValueFinder
     {
         int at = 0;
         Func<OpCode, bool>? only = null;
-        (NativeValue Pointer, long Displacement)? native = null;
+        (NativeValue Pointer, long? Displacement)? native = null;
         CrashFrame frame = _stack.Frames[0];
         if (_stack.Stop == CrashStop.Throw)
         {
@@ -187,12 +191,13 @@ internal sealed class FaultingValueFinder
 
         Native = native?.Pointer.WhenMissing();
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
-        Decide(Uses(_calls.Statement(failing)), failing, proven: false);
+        (List<FaultingCandidate> uses, bool told) = Uses(_calls.Statement(failing));
+        Decide(uses, failing, proven: told);
         if (Found is null && native is not null && _calls.Method(failing) is { } method)
         {
             // Optimized code can run a part of one statement within another, and the map then names the other one.
-            List<FaultingCandidate> uses = Uses(method);
-            Decide([.. uses.Where(static c => c is { Shape: > Agreement.Unknown, Origin: Agreement.Agrees })], failing, proven: false);
+            (uses, told) = Uses(method);
+            Decide([.. uses.Where(c => c.Shape > Agreement.Unknown && (told || c.Origin == Agreement.Agrees))], failing, proven: told);
             Found ??= OnlyIn(method, uses);
         }
 
@@ -203,7 +208,8 @@ internal sealed class FaultingValueFinder
             for (int i = 0; i < called.Method.ArgumentCount && Found is null; i++)
             {
                 var argument = new ILArgument(Math.Max(called.Method.IndexOf(0), 0), i);
-                if (OriginMatcher.Register(scope, i) == passed && ExpressionReader.Sources(new CodePlace(scope, argument)) is [null])
+                if (called.Method.Parameter(i)?.Type is null or { IsReference: true } or { Kind: ClrElementType.ByRef or ClrElementType.Pointer or ClrElementType.Var or ClrElementType.MVar }
+                    && OriginMatcher.Register(scope, i) == passed && ExpressionReader.Sources(new CodePlace(scope, argument)) is [null])
                 {
                     Found = Weigh(new CodePlace(scope, argument), at, Agreement.Unknown, Native);
                 }
@@ -217,7 +223,7 @@ internal sealed class FaultingValueFinder
             Found = Candidates.FirstOrDefault(c => c.Frame == found.Frame && _expressions.Simplify(c.Place).Is(same)) is { } first ? found with { Place = first.Place } : found;
         }
 
-        List<FaultingCandidate> Uses(IEnumerable<ScopedOperation> operations)
+        (List<FaultingCandidate> Candidates, bool Told) Uses(IReadOnlyList<ScopedOperation> operations)
         {
             List<FaultingCandidate> candidates = [];
             foreach (ScopedOperation operation in operations)
@@ -227,13 +233,41 @@ internal sealed class FaultingValueFinder
                     // A stub is refused only the object of the call.
                     Agreement shape = throughCall ? operation.Code == OpCodes.Callvirt ? Agreement.Agrees : Agreement.Contradicts
                         : only is not null ? Agreement.Agrees
-                        : native is { } used ? Shape(operation, used.Displacement) : Agreement.Unknown;
-                    candidates.Add(Weigh(operation.Place(pointer), at, shape, Native));
+                        : native?.Displacement is { } displacement ? Shape(operation, displacement) : Agreement.Unknown;
+                    candidates.Add(Weigh(operation, pointer, at, shape, Native));
                 }
             }
 
-            return candidates;
+            if (at != 0 || throughCall || frame.NativeFlow is not { } flow || Told(flow, operations) is not { } told || !candidates.Exists(c => told(c)))
+            {
+                return (candidates, false);
+            }
+
+            return ([.. candidates.Select(c => c with { Shape = told(c) ? Agreement.Agrees : Agreement.Contradicts })], true);
         }
+    }
+
+    // What the instruction that failed says of the operation it ran for: the call whose object it checked or loaded, or the
+    // type it checked an object to be of. Null when it says nothing.
+    private Func<FaultingCandidate, bool>? Told(NativeFlow flow, IReadOnlyList<ScopedOperation> operations)
+    {
+        if (flow.Prepared() is var (target, loaded))
+        {
+            if (!loaded)
+            {
+                return c => c.By is { Code: var code } by && code == OpCodes.Callvirt && by.Scope.Flow.CallAt(by.Index) is { } call && _origins.IsMethod(target, call.Method);
+            }
+
+            // The object of the call is a field of the one that was null.
+            CodePlace[] holders = [.. operations.Where(o => o.Scope.Flow.CallAt(o.Index) is { Creates: false, Method.IsStatic: false } call && _origins.IsMethod(target, call.Method))
+                .Select(o => _expressions.Simplify(o.Place(o.Inputs[0]))).Where(static p => p.Expression is ILField { Target: not null, Field.OfStruct: false })
+                .Select(static p => p.With(((ILField)p.Expression).Target!))];
+            return c => c.Shape == Agreement.Agrees && c.By is { Code: var code } && code == OpCodes.Ldfld && Array.Exists(holders, h => h.Is(_expressions.Simplify(c.Place)));
+        }
+
+        return flow.ComparedWith() is not { } compared || _runtime.GetTypeByMethodTable(compared) is not { } type ? null
+            : type.IsValueType ? static c => c.By?.Code is { } code && (code == OpCodes.Unbox || code == OpCodes.Unbox_Any)
+            : c => c.By is { Code: var code } by && code == OpCodes.Callvirt && by.Scope.Flow.CallAt(by.Index) is { } call && ExpressionReader.Declares(type, call.Method) == true;
     }
 
     // A division had a zero divisor.
@@ -261,7 +295,7 @@ internal sealed class FaultingValueFinder
 
             List<FaultingCandidate> Divisors(IReadOnlyList<ScopedOperation> operations) =>
                 [.. operations.Where(static o => o.Code.Name is "div" or "div.un" or "rem" or "rem.un" && o.Inputs is [_, not ILConstant])
-                    .Select(o => Weigh(o.Place(o.Inputs[1]), at, Agreement.Agrees, divisor))];
+                    .Select(o => Weigh(o, o.Inputs[1], at, Agreement.Agrees, divisor))];
         }
 
         // The library divides numbers that no instruction does, such as decimals, with methods of its own.
@@ -275,7 +309,7 @@ internal sealed class FaultingValueFinder
             if (call.Method.Name is "op_Division" or "op_CheckedDivision" or "op_Modulus" or "Divide" or "Remainder" or "Mod" or "DivRem"
                 && call.Method.Type.StartsWith("System.", StringComparison.Ordinal) && call.Method.Parameters.Length >= 2)
             {
-                candidates.Add(Weigh(operation.Place(call.Argument(call.Method.IsStatic ? 1 : 2)!), program, Agreement.Agrees, null));
+                candidates.Add(Weigh(operation, call.Argument(call.Method.IsStatic ? 1 : 2)!, program, Agreement.Agrees, null));
             }
         }
 
@@ -305,7 +339,7 @@ internal sealed class FaultingValueFinder
                 {
                     if (Refused(call, parameter, byProgram: i == program && RuleSupport.IsProgramFrame(operation.Scope.Flow.Method.Member.ToString(), ClrMapping.FileName(operation.Scope.Flow.Method.Module.Name))) is { } passed)
                     {
-                        candidates.Add(Weigh(operation.Place(passed), i, Agreement.Agrees, tested));
+                        candidates.Add(Weigh(operation, passed, i, Agreement.Agrees, tested));
                     }
                 }
 
@@ -405,12 +439,15 @@ internal sealed class FaultingValueFinder
         {
             if (call.Method is { Type: "System.Nullable<T>", Name: "get_Value" or "op_Explicit" } && call.Argument(0) is { } wrapped)
             {
-                candidates.Add(Weigh(operation.Place(wrapped is ILAddress { Of: var of } ? of : wrapped), at, Agreement.Agrees, null));
+                candidates.Add(Weigh(operation, wrapped is ILAddress { Of: var of } ? of : wrapped, at, Agreement.Agrees, null));
             }
         }
 
         Decide(candidates, failing, proven: true);
     }
+
+    private FaultingCandidate Weigh(ScopedOperation by, ILExpression needed, int frame, Agreement shape, NativeValue? native) =>
+        Weigh(by.Place(needed), frame, shape, native) with { By = by };
 
     private FaultingCandidate Weigh(CodePlace place, int frame, Agreement shape, NativeValue? native) =>
         new(place, frame, shape, native is null ? Agreement.Unknown : _origins.Match(place, native), _expressions.Read(place).IsMissing(_session.Target.DataReader, _zero));
@@ -434,9 +471,14 @@ internal sealed class FaultingValueFinder
         {
             Found = only.Missing == true || proven || only.Origin == Agreement.Fits || (only.Shape == Agreement.Agrees && !failing.IsOptimized) ? only : null;
         }
-        else if (distinct is [{ Missing: true } first, ..] && IsStraight(failing))
+        else if (distinct is [{ Missing: true } first, ..] && IsReached(first, failing))
         {
             Found = first;
+        }
+        else if (WithoutCopies([.. distinct.Where(static c => c.Origin == Agreement.Fits)]) is [{ Shape: Agreement.Agrees } fits])
+        {
+            // The instruction got its value from as far into an object as this one is, and nothing says so of the others.
+            Found = fits;
         }
     }
 
@@ -463,8 +505,25 @@ internal sealed class FaultingValueFinder
         return [.. agreeing.Where((_, i) => places[i].Expression is not ILCall call || !call.Arguments.Any(a => places.Any(p => p.Is(_expressions.Simplify(places[i].With(a))))))];
     }
 
-    // Whether a statement's operations run one after the other, so that the first that must fail is the one that did.
-    private bool IsStraight(CrashFrame failing) => _calls.Statement(failing).All(static o => o.Operation.Targets.IsEmpty);
+    // Whether the statement always gets to where a candidate is needed: no operation before that goes on elsewhere. Of
+    // several values that are missing, the first one needed is then the one that failed.
+    private bool IsReached(FaultingCandidate candidate, CrashFrame failing)
+    {
+        foreach (ScopedOperation operation in _calls.Statement(failing))
+        {
+            if (operation == candidate.By)
+            {
+                return true;
+            }
+
+            if (!operation.Operation.Targets.IsEmpty)
+            {
+                return false;
+            }
+        }
+
+        return candidate.By is null;
+    }
 
     // The pointer an operation reads or writes memory through; null for one that does not.
     private static ILExpression? Pointer(ScopedOperation operation)

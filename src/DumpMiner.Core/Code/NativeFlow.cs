@@ -21,7 +21,11 @@ namespace DumpMiner.Code;
 /// </param>
 /// <param name="known">Which of the registers are the method's own there, a bit for each.</param>
 /// <param name="stop">The position of the instruction it stopped at.</param>
-internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop)
+/// <param name="ownRegisters">
+/// Whether a register gets its value next to where it is used: true of code that is whole, and of a part of code that the
+/// compiler did not optimize, which keeps no value in a register from one block to the next.
+/// </param>
+internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop, bool ownRegisters = true)
 {
     /// <summary>Every register is the method's own: where an instruction faulted.</summary>
     public const int AllRegisters = (1 << X64Registers.Count) - 1;
@@ -51,13 +55,14 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     public IReadOnlyDictionary<int, ulong> Passed => _passed ??= FindPassed();
 
     /// <summary>
-    /// The pointer that the instruction the method stopped at used, and how far from it the memory it asked for is; null when
-    /// none of its operands is near address 0, so that something else made it fail.
+    /// The pointer that the instruction the method stopped at used, and how far from it the memory it asked for is, which is
+    /// null when a register that is gone was part of that; null when none of its operands is near address 0, so that
+    /// something else made it fail.
     /// </summary>
-    public (NativeValue Pointer, long Displacement)? NearNull()
+    public (NativeValue Pointer, long? Displacement)? NearNull()
     {
         Instruction instruction = code.Instructions[stop];
-        if (code.IsCall(stop) && IsNearNull(code.FirstArgument, 0))
+        if (code.IsCall(stop) && IsNearNull(code.FirstArgument, 0) && !(NativeCode.Number(instruction.MemoryBase) is { } holder && Value(holder) < NativeFaults.NullPage))
         {
             // A stub or a helper that the call goes through faulted, and the runtime reports that at the call.
             return Flat(Register(code.FirstArgument, stop), 0);
@@ -76,9 +81,22 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
                 return (new NativeValue { Kind = NativeValueKind.Constant, Now = 0 }, (long)fixedAt);
             }
 
-            if (NativeCode.Number(instruction.MemoryBase) is { } register && IsNearNull(register, instruction.MemoryDisplacement64))
+            if (NativeCode.Number(instruction.MemoryBase) is not { } register)
             {
-                return Flat(Register(register, stop), (long)instruction.MemoryDisplacement64);
+                continue;
+            }
+
+            // Code compiled ahead of time adds how far a field is, which it loads, to the object, in either order.
+            int? index = NativeCode.Number(instruction.MemoryIndex);
+            if (index is { } other && instruction.MemoryIndexScale == 1 && Value(other) == 0 && Value(register) is > 0)
+            {
+                (register, index) = (other, register);
+            }
+
+            if (IsNearNull(register, instruction.MemoryDisplacement64))
+            {
+                long? further = index is null ? 0 : Value(index.Value) is { } added ? (long)added * instruction.MemoryIndexScale : null;
+                return Flat(Register(register, stop), (long)instruction.MemoryDisplacement64 + further, Value(register));
             }
         }
 
@@ -98,8 +116,48 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     }
 
     // Whether a register can have held an address so low that nothing is there: true when its value is not known.
-    private bool IsNearNull(int register, ulong displacement) => (known & (1 << register)) == 0 || registers is null || !registers.TryGet(register, out ulong value)
-        || (value < NativeFaults.NullPage && value + displacement < NativeFaults.NullPage);
+    private bool IsNearNull(int register, ulong displacement) =>
+        Value(register) is not { } value || (value < NativeFaults.NullPage && value + displacement < NativeFaults.NullPage);
+
+    // What a register held where the method stopped; null when that is gone.
+    private ulong? Value(int register) => (known & (1 << register)) != 0 && registers is not null && registers.TryGet(register, out ulong value) ? value : null;
+
+    /// <summary>
+    /// The call that the instruction the method stopped at prepared the object of: it read the object only to see that it is
+    /// not null, or loaded it. Null for any other instruction, and when the call is not known.
+    /// </summary>
+    public (CallTarget Target, bool Loaded)? Prepared()
+    {
+        Instruction instruction = code.Instructions[stop];
+        bool loads = instruction is { Mnemonic: Mnemonic.Mov, Op0Kind: OpKind.Register, Op1Kind: OpKind.Memory } && instruction.Op0Register.GetSize() == sizeof(ulong) && IsObject(instruction.Op0Register);
+        if (!loads && !(instruction is { Mnemonic: Mnemonic.Cmp, Op0Kind: OpKind.Memory, Op1Kind: OpKind.Register, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: 0 }
+            && IsObject(instruction.MemoryBase) && IsObject(instruction.Op1Register)))
+        {
+            return null;
+        }
+
+        for (int at = stop + 1; at < code.Instructions.Count && code.Before(at) is [var before] && before == at - 1; at++)
+        {
+            if (code.IsCall(at))
+            {
+                return code.Target(at) is { Method: not null } target ? (target, loads) : null;
+            }
+
+            if (code.Writes(at, code.FirstArgument))
+            {
+                break;
+            }
+        }
+
+        return null;
+
+        bool IsObject(Register register) => NativeCode.Number(register) == code.FirstArgument;
+    }
+
+    /// <summary>The number that the instruction the method stopped at compared the start of an object with; null for any other instruction.</summary>
+    public ulong? ComparedWith() =>
+        code.Instructions[stop] is { Mnemonic: Mnemonic.Cmp, Op0Kind: OpKind.Memory, Op1Kind: OpKind.Register, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: 0 } compared
+            && compared.Op1Register.GetSize() == sizeof(ulong) && NativeCode.Number(compared.Op1Register) is { } register ? Value(register) : null;
 
     /// <summary>The divisor of the division the method stopped at, when it is 0; null when it stopped at another instruction.</summary>
     public NativeValue? ZeroDivisor()
@@ -119,7 +177,7 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     /// <summary>The values that the code found to be null or zero on the only way to where it stopped, the last first.</summary>
     public IEnumerable<NativeValue> FoundZero()
     {
-        for (int at = stop, steps = 0; steps < code.Instructions.Count && code.Before(at) is [var before]; at = before, steps++)
+        for (int at = stop, steps = 0; code.IsWhole && steps < code.Instructions.Count && code.Before(at) is [var before]; at = before, steps++)
         {
             // Equal and not equal, after a test of a value with itself or a comparison with 0.
             Instruction branch = code.Instructions[before];
@@ -142,16 +200,17 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     /// <summary>The value a register has where the instruction at a position starts.</summary>
     public NativeValue Register(int register, int index) => Resolve(new Place(register, 0, sizeof(ulong)), index, 0);
 
-    // A pointer plus a constant is the pointer, further away.
-    private static (NativeValue, long) Flat(NativeValue pointer, long displacement)
+    // A pointer plus a constant is the pointer, further away: as far as what the register held, when that is known.
+    private static (NativeValue, long?) Flat(NativeValue pointer, long? displacement, ulong? held = null)
     {
+        long? distance = displacement + (long?)held;
         while (pointer is { Kind: NativeValueKind.Computed, Base: { } inner, Index: null })
         {
             displacement += pointer.Displacement;
             pointer = inner;
         }
 
-        return (pointer, displacement);
+        return (pointer, distance ?? displacement);
     }
 
     private Dictionary<int, ulong> FindPassed()
@@ -203,9 +262,13 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         HashSet<int> seen = [];
         Stack<int> open = new([index]);
         bool fromStart = false;
+
+        // Of a part of the code, the rest can jump to any of its instructions, with another value.
+        bool fromElsewhere = !code.IsWhole && !(place.IsRegister && ownRegisters);
         while (open.TryPop(out int at))
         {
-            fromStart |= at == 0;
+            fromStart |= at == 0 && code.HasStart;
+            fromElsewhere |= at == 0 && !code.HasStart;
             foreach (int before in code.Before(at))
             {
                 if (!seen.Add(before))
@@ -227,6 +290,11 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         if (fromStart)
         {
             values.Add(new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null });
+        }
+
+        if (fromElsewhere)
+        {
+            values.Add(NativeValue.Unknown);
         }
 
         NativeValue value = Either(values);

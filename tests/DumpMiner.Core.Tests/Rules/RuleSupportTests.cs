@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Globalization;
+using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Rules;
 
@@ -53,6 +55,26 @@ public sealed class RuleSupportTests
 
         Assert.Equal("System.ThrowHelper.ThrowArgumentException", RuleSupport.ThrowingFrame(exception)?.Name);
         Assert.Null(RuleSupport.ThrowingFrame(Exception()));
+    }
+
+    [Theory]
+    [InlineData(MissingValue.Null, "Thread 4 threw E: order.Customer was null.")]
+    [InlineData(MissingValue.Zero, "Thread 4 threw E: order.Customer was zero.")]
+    public void A_sentence_goes_on_to_say_what_was_missing_when_that_is_known(MissingValue missing, string expected)
+    {
+        CompositeFormat known = CompositeFormat.Parse("Thread {0} threw {1}.");
+        var value = new FaultingValue { Missing = missing, Expression = "order.Customer", Method = "Shop.Invoice.Print", Sources = [], Basis = [FaultingValueBasis.Read], SetSince = false };
+
+        CompositeFormat said = RuleSupport.WithMissing(known, value);
+
+        MessageArgument argument = Assert.Single(RuleSupport.MissingArgument(value, "exception-1"));
+        Assert.Equal("exception-1", argument.EvidenceId);
+        Assert.Equal(expected, string.Format(CultureInfo.InvariantCulture, said, "4", "E", argument.Text));
+        // A rule declares every template that it can use.
+        Assert.Contains(said.Format, RuleSupport.EachWithMissing(known).Select(static f => f.Format));
+
+        Assert.Same(known, RuleSupport.WithMissing(known, null));
+        Assert.Empty(RuleSupport.MissingArgument(null, "exception-1"));
     }
 
     private static Frame Frame(FrameKind kind, string name, string? module) => new() { Kind = kind, Name = name, Module = module, InstructionPointer = "0x0" };
