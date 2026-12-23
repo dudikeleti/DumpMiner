@@ -1,0 +1,136 @@
+# Temporary: validates the winget manifest of a DumpMiner release, installs and uninstalls it with winget, and
+# upgrades an installed 2.0.0 to it.
+name: winget manifest check
+
+on:
+  push:
+    branches: [claude/project-thread-qpdrg4-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      MANIFEST: .winget-test/manifests/d/DudiKeleti/DumpMiner/2.2.0
+      ARP: HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\DumpMiner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the latest winget
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $release = Invoke-RestMethod https://api.github.com/repos/microsoft/winget-cli/releases/latest -Headers @{ Authorization = "Bearer $env:GH_TOKEN" }
+          $bundle = $release.assets | Where-Object name -like '*.msixbundle' | Select-Object -First 1
+          $deps = $release.assets | Where-Object name -eq 'DesktopAppInstaller_Dependencies.zip'
+          Invoke-WebRequest $bundle.browser_download_url -OutFile "$env:RUNNER_TEMP\winget.msixbundle"
+          Invoke-WebRequest $deps.browser_download_url -OutFile "$env:RUNNER_TEMP\deps.zip"
+          Expand-Archive "$env:RUNNER_TEMP\deps.zip" "$env:RUNNER_TEMP\deps"
+          Get-ChildItem "$env:RUNNER_TEMP\deps" -Recurse -Include *.appx, *.msix | Where-Object FullName -match 'x64' |
+            ForEach-Object { Add-AppxPackage $_.FullName -ErrorAction SilentlyContinue }
+          Add-AppxPackage "$env:RUNNER_TEMP\winget.msixbundle"
+          winget --version
+          # A local manifest's download gets the Internet zone mark, and Windows then asks before it runs the
+          # installer; the community source marks it trusted. Trust github.com as that source does.
+          $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings\ZoneMap\Domains\github.com'
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name https -Value 2 -PropertyType DWord -Force | Out-Null
+          winget settings --enable LocalManifestFiles
+
+      - name: Validate the manifest
+        shell: pwsh
+        run: |
+          winget validate --manifest $env:MANIFEST --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget validate failed: $LASTEXITCODE" }
+
+      - name: Check the installer's hash
+        shell: pwsh
+        run: |
+          $yaml = Get-Content "$env:MANIFEST\DudiKeleti.DumpMiner.installer.yaml" -Raw
+          $url = [regex]::Match($yaml, 'InstallerUrl: (\S+)').Groups[1].Value
+          $sha = [regex]::Match($yaml, 'InstallerSha256: (\S+)').Groups[1].Value
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\setup.exe"
+          $actual = (Get-FileHash "$env:RUNNER_TEMP\setup.exe" -Algorithm SHA256).Hash
+          "manifest $sha"; "download $actual"
+          if ($actual -ne $sha) { throw 'The manifest hash does not match the installer.' }
+
+      - name: Install with winget
+        shell: pwsh
+        run: |
+          $started = Get-Date
+          winget install --manifest $env:MANIFEST --silent --accept-package-agreements --accept-source-agreements --disable-interactivity
+          if ($LASTEXITCODE -ne 0) { throw "winget install failed: $LASTEXITCODE" }
+          "installed in $([int]((Get-Date) - $started).TotalSeconds) s"
+          $arp = Get-ItemProperty $env:ARP
+          $arp | Select-Object DisplayName, DisplayVersion, Publisher, InstallLocation, UninstallString, QuietUninstallString | Format-List
+          if ($arp.DisplayVersion -ne '2.2.0') { throw "ARP DisplayVersion is $($arp.DisplayVersion)" }
+          if (-not $arp.QuietUninstallString) { throw 'No QuietUninstallString' }
+          $location = $arp.InstallLocation.Trim('"')
+          (Get-Item (Join-Path $location 'dumpminer-desktop.exe')).VersionInfo | Select-Object FileVersion, ProductVersion | Format-List
+          winget list --name DumpMiner --accept-source-agreements --disable-interactivity
+          Get-ChildItem $location -Recurse -Filter dumpminer.exe | ForEach-Object { $_.FullName; & $_.FullName --version }
+
+      - name: Uninstall with winget
+        shell: pwsh
+        run: |
+          $job = Start-Job { winget uninstall --product-code DumpMiner --silent --accept-source-agreements --disable-interactivity; $LASTEXITCODE }
+          if (-not (Wait-Job $job -Timeout 180)) { Stop-Job $job; throw 'winget uninstall did not finish in 180 s (the wizard opened?)' }
+          Receive-Job $job
+          # An NSIS uninstaller runs from a copy in the temporary folder and its first process exits at once, so the
+          # uninstall can finish a moment after winget returns.
+          $waited = 0
+          while ((Test-Path $env:ARP) -and $waited -lt 60) { Start-Sleep 1; $waited++ }
+          "ARP entry gone after $waited s"
+          if (Test-Path $env:ARP) { throw 'The ARP entry is still there.' }
+          if (Test-Path "$env:LOCALAPPDATA\DumpMiner\dumpminer-desktop.exe") { throw 'The app is still installed.' }
+          'uninstalled'
+
+      - name: Install 2.0.0 from its release
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest https://github.com/dudikeleti/DumpMiner/releases/download/v2.0.0/DumpMiner_2.0.0_x64-setup.exe -OutFile "$env:RUNNER_TEMP\setup-2.0.0.exe"
+          $sha = (Get-FileHash "$env:RUNNER_TEMP\setup-2.0.0.exe" -Algorithm SHA256).Hash
+          if ($sha -ne '3A1E956194D170F0F387E6F4E9A7D28C7B437C3836E5AF2B07FAC25F1A82835A') { throw "2.0.0 installer hash $sha" }
+          $p = Start-Process "$env:RUNNER_TEMP\setup-2.0.0.exe" -ArgumentList '/S' -Wait -PassThru
+          "exit $($p.ExitCode)"
+          $arp = Get-ItemProperty $env:ARP
+          if ($arp.DisplayVersion -ne '2.0.0') { throw "ARP DisplayVersion is $($arp.DisplayVersion)" }
+          winget list --name DumpMiner --accept-source-agreements --disable-interactivity
+
+      - name: Upgrade 2.0.0 with winget
+        shell: pwsh
+        run: |
+          $manifest = (Resolve-Path $env:MANIFEST).Path
+          $job = Start-Job { winget install --manifest $using:manifest --silent --accept-package-agreements --accept-source-agreements --disable-interactivity; $LASTEXITCODE }
+          if (-not (Wait-Job $job -Timeout 300)) { Stop-Job $job; throw 'winget install over 2.0.0 did not finish in 300 s (a window opened?)' }
+          Receive-Job $job
+          $arp = Get-ItemProperty $env:ARP
+          $arp | Select-Object DisplayVersion, QuietUninstallString | Format-List
+          if ($arp.DisplayVersion -ne '2.2.0') { throw "ARP DisplayVersion is $($arp.DisplayVersion)" }
+          if (-not $arp.QuietUninstallString) { throw 'No QuietUninstallString' }
+          $version = (Get-Item (Join-Path $arp.InstallLocation.Trim('"') 'dumpminer-desktop.exe')).VersionInfo.ProductVersion
+          "dumpminer-desktop.exe $version"
+          if (-not $version.StartsWith('2.2.0')) { throw "dumpminer-desktop.exe is $version" }
+          $entries = Get-ChildItem 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall' | Where-Object { (Get-ItemProperty $_.PSPath).DisplayName -eq 'DumpMiner' }
+          "ARP entries: $($entries.Count)"
+          if ($entries.Count -ne 1) { throw 'Expected one ARP entry.' }
+          winget list --name DumpMiner --accept-source-agreements --disable-interactivity
+
+      - name: Uninstall the upgrade with winget
+        shell: pwsh
+        run: |
+          $job = Start-Job { winget uninstall --product-code DumpMiner --silent --accept-source-agreements --disable-interactivity; $LASTEXITCODE }
+          if (-not (Wait-Job $job -Timeout 180)) { Stop-Job $job; throw 'winget uninstall did not finish in 180 s (the wizard opened?)' }
+          Receive-Job $job
+          # An NSIS uninstaller runs from a copy in the temporary folder and its first process exits at once, so the
+          # uninstall can finish a moment after winget returns.
+          $waited = 0
+          while ((Test-Path $env:ARP) -and $waited -lt 60) { Start-Sleep 1; $waited++ }
+          "ARP entry gone after $waited s"
+          if (Test-Path $env:ARP) { throw 'The ARP entry is still there.' }
+          'uninstalled'
