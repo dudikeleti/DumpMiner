@@ -15,7 +15,21 @@ import { Pager, useBytes, useSize } from './HeapParts';
 import { ObjectLink, PlaceLink, TypeLink } from './links';
 import { queryPlace, type Place, type QueryPlace } from './places';
 import { QueryForm } from './QueryForm';
-import { askedPlace, canList, changed, derivedOf, groupFields, needsNothing, queryCommand, setOf, settingsOf, typeOf, valueWords } from './query-settings';
+import {
+    askedFor,
+    askedPlace,
+    canList,
+    changed,
+    derivedOf,
+    fieldWords,
+    groupFields,
+    needsNothing,
+    queryCommand,
+    setOf,
+    settingsOf,
+    subjectOf,
+    valueWords,
+} from './query-settings';
 import './queries.css';
 
 const inHeap = (heap: QueryPlace): Place => ({ tab: 'heap', heap });
@@ -89,14 +103,17 @@ function Asked({ place, ready, catalog }: { place: QueryPlace; ready: ReadyQuery
                 {ready.title}
             </h2>
             <p>{ready.description}</p>
-            <QueryForm
-                query={ready}
-                catalog={catalog}
-                settings={settingsOf(place.set)}
-                onChange={(settings) => explorer?.replace(inHeap({ ...place, set: setOf(ready, settings) }))}
-                // The first answer comes under the form it was asked in; another one is a step that Back returns from.
-                onAsk={() => (asked === undefined ? explorer?.replace(inHeap(askedPlace(place))) : explorer?.go(inHeap(askedPlace(place)), false))}
-            />
+            {/* A query with nothing to change is asked once, and its answer is all there is to it. */}
+            {(asked === undefined || askedFor(ready).length > 0) && (
+                <QueryForm
+                    query={ready}
+                    catalog={catalog}
+                    settings={settingsOf(place.set)}
+                    onChange={(settings) => explorer?.replace(inHeap({ ...place, set: setOf(ready, settings) }))}
+                    // The first answer comes under the form it was asked in; another one is a step that Back returns from.
+                    onAsk={() => (asked === undefined ? explorer?.replace(inHeap(askedPlace(place))) : explorer?.go(inHeap(askedPlace(place)), false))}
+                />
+            )}
             {isOld && (
                 <p className="small banner" role="status">
                     The answer below is to what was asked before the change. Run the query to ask what the form says now.
@@ -107,12 +124,15 @@ function Asked({ place, ready, catalog }: { place: QueryPlace; ready: ReadyQuery
     );
 }
 
+/** What the objects of a group have in common, in words. */
+const groupWords = (group: HeapQueryGroup, fields: readonly string[], ready: ReadyQuery): string =>
+    group.keys.map((key, i) => `${fieldWords(ready, fields[i] ?? 'value')} is ${valueWords(key)}`).join(' and ');
+
 /** The objects of one group of an answer, which its values name. */
 function Group({ place, group, ready, catalog }: { place: QueryPlace; group: HeapQueryGroup; ready: ReadyQuery; catalog: QueryCatalog }) {
     const { ready: name, set, asked = set } = place;
     const settings = settingsOf(asked);
-    const type = typeOf(ready);
-    const typeName = type === undefined ? undefined : settings[type.name];
+    const typeName = subjectOf(ready, settings)?.type;
     const fields = groupFields(ready, settings);
     return (
         <>
@@ -126,7 +146,7 @@ function Group({ place, group, ready, catalog }: { place: QueryPlace; group: Hea
             </nav>
             <h2 id="query" tabIndex={-1}>
                 {typeName === undefined ? 'Objects' : <TypeName type={typeName} />} {typeName === undefined ? 'whose' : 'objects whose'}{' '}
-                {group.keys.map((key, i) => `${fields[i] ?? 'value'} is ${valueWords(key)}`).join(' and ')}
+                {groupWords(group, fields, ready)}
             </h2>
             <QueryAnswer key={group.example} place={place} asked={asked} ready={ready} catalog={catalog} />
         </>
@@ -200,11 +220,11 @@ function Result({ place, asked, ready, catalog, query, result }: Answer) {
             )}
             {matched.count > 0 && (
                 <>
-                    {result.groups !== null && <Groups place={place} asked={asked} catalog={catalog} query={query} groups={result.groups} />}
+                    {result.groups !== null && <Groups place={place} asked={asked} ready={ready} catalog={catalog} query={query} groups={result.groups} />}
                     {/* Where each holds one object, the rows of the objects say it all. */}
                     {result.holders !== null && countsSeveral(result.holders.items) && <Holders holders={result.holders} />}
                     {result.objects !== null && result.objects.items.length > 0 && (
-                        <Objects place={place} catalog={catalog} query={query} objects={result.objects} severalTypes={types.total > 1} />
+                        <Objects place={place} ready={ready} catalog={catalog} query={query} objects={result.objects} severalTypes={types.total > 1} />
                     )}
                     {types.total > 1 && countsSeveral(types.items) && <Types types={types} />}
                 </>
@@ -245,12 +265,13 @@ function Lead({ query, result }: { query: HeapQuery; result: HeapQueryResult }) 
     );
 }
 
-/** What heads the column of a value: a field by its name, a computed value in words, or in the expert view as queries write it. */
-function ValueName({ name, catalog }: { name: string; catalog: QueryCatalog }) {
+/** What heads the column of a value: a field by its name or its title, a computed value in words, or in the expert view as queries write it. */
+function ValueName({ name, ready, catalog }: { name: string; ready: ReadyQuery; catalog: QueryCatalog }) {
     const expert = useExpert();
     const computed = catalog.computedValues.find((value) => value.name === name);
-    return computed !== undefined && !expert ? (
-        <span title={computed.description}>{computed.title}</span>
+    const title = computed?.title ?? ready.fieldTitles.find((known) => known.field === name)?.title;
+    return title !== undefined && !expert ? (
+        <span title={computed?.description ?? name}>{title}</span>
     ) : (
         <span className="mono" title={computed?.description}>
             <Breakable text={name} />
@@ -328,10 +349,11 @@ function Value({ value, name, catalog }: { value: HeapQueryValue; name: string; 
 function Groups({
     place,
     asked,
+    ready,
     catalog,
     query,
     groups,
-}: Pick<Answer, 'place' | 'asked' | 'catalog' | 'query'> & { groups: NonNullable<HeapQueryResult['groups']> }) {
+}: Pick<Answer, 'place' | 'asked' | 'ready' | 'catalog' | 'query'> & { groups: NonNullable<HeapQueryResult['groups']> }) {
     const turn = useTurn((skip) => ({ ...place, skip }));
     const size = useSize();
     const fields = query.groupBy ?? [];
@@ -351,7 +373,7 @@ function Groups({
                             <tr>
                                 {fields.map((field) => (
                                     <th key={field} scope="col">
-                                        <ValueName name={field} catalog={catalog} />
+                                        <ValueName name={field} ready={ready} catalog={catalog} />
                                     </th>
                                 ))}
                                 <th scope="col" className="num">
@@ -388,7 +410,7 @@ function Groups({
                                         ) : (
                                             <PlaceLink
                                                 to={inHeap({ kind: 'query', ready: place.ready, set: asked, asked, group, skip: 0 })}
-                                                label={`List them: the objects whose ${group.keys.map((key, i) => `${fields[i] ?? 'value'} is ${valueWords(key)}`).join(' and ')}`}
+                                                label={`List them: the objects whose ${groupWords(group, fields, ready)}`}
                                             >
                                                 List them
                                             </PlaceLink>
@@ -465,11 +487,12 @@ function Holders({ holders }: { holders: NonNullable<HeapQueryResult['holders']>
 
 function Objects({
     place,
+    ready,
     catalog,
     query,
     objects,
     severalTypes,
-}: Pick<Answer, 'place' | 'catalog' | 'query'> & { objects: NonNullable<HeapQueryResult['objects']>; severalTypes: boolean }) {
+}: Pick<Answer, 'place' | 'ready' | 'catalog' | 'query'> & { objects: NonNullable<HeapQueryResult['objects']>; severalTypes: boolean }) {
     const turn = useTurn((skip) => ({ ...place, skip }));
     const size = useSize();
     const show = query.show ?? [];
@@ -483,7 +506,7 @@ function Objects({
                             <th scope="col">Address</th>
                             {show.map((name) => (
                                 <th key={name} scope="col" className={isCounted(name, catalog) ? 'num' : undefined}>
-                                    <ValueName name={name} catalog={catalog} />
+                                    <ValueName name={name} ready={ready} catalog={catalog} />
                                 </th>
                             ))}
                             <th scope="col" className="num">

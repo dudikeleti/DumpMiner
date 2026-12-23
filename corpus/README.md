@@ -105,6 +105,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `collection-shapes` | none (control case); `Stockroom.Current` keeps one collection of each kind .NET programs use, with a known number of items, and collections and arrays with few items in much room, beside near misses | live |
 | `held-objects` | none (control case); objects that say in three ways that they are disposed, events with 40, 25 and 3 subscribers, and a text in strings that fields, a list, an array and a dictionary hold | live |
 | `clinic-records` | none (control case); held out: queries over visits with random values, composite keys, nested structs and generic base types, which measure heap queries and were not used to develop them | live |
+| `requests-in-flight` | none (control case); a minimal API on Kestrel with 26 requests it has not answered, over HTTP/1.1 and HTTP/2, among them three whose clients are gone, three that stream and two whose bodies come slowly, beside connections that wait for another request and requests whose headers came in half | live |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 

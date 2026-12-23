@@ -437,6 +437,25 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         }
     }
 
+    /// <summary>
+    /// Keeps the URL paths and the routes among the values that a query of web requests answers with: <c>/orders/7</c>
+    /// names no file, though it is written as one. With object contents withheld there is no text to keep.
+    /// </summary>
+    public void Answered(HeapQuery query, IEnumerable<IReadOnlyList<HeapQueryValue>> rows)
+    {
+        if (query.From?.Type != "Microsoft.AspNetCore.Http.DefaultHttpContext")
+        {
+            return;
+        }
+
+        IReadOnlyList<string> fields = (query.IsGrouped ? query.GroupBy : query.Show) ?? [];
+        _known.UnionWith(rows
+            .SelectMany(row => fields.Zip(row))
+            .Where(static v => v.First is "_features.Collection.Path" or "_features.Collection.PathBase" or "_features.Collection._endpoint.DisplayName")
+            .Select(static v => v.Second.Text)
+            .OfType<string>());
+    }
+
     /// <summary>Removes paths from every string in <paramref name="node"/>, unless paths are included.</summary>
     public JsonNode Finish(JsonNode node)
     {

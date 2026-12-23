@@ -280,7 +280,7 @@ internal sealed record QueryHeapArguments
     [Description("Full type name from list_types; omit for every type.")]
     public string? Type { get; init; }
 
-    [Description("Also look at types that derive from it.")]
+    [Description("Derived types too.")]
     public bool Derived { get; init; }
 
     [Description("What an object must match, all of it: \"Status = Paid\", \"Customer.Name contains van\", \"Lines.count() >= 9\". Operators: = != < <= > >= contains starts-with ends-with same-as (as the object at an address has).")]
@@ -315,7 +315,7 @@ internal sealed record QueryHeapArguments
     public Liveness Liveness { get; init; }
 
     [Range(1, Limits.MaxItems)]
-    [Description("Most objects or groups to return.")]
+    [Description("Most to return.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page.")]

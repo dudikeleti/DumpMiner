@@ -182,8 +182,7 @@ internal static class Generator
         var stderr = process.StandardError.ReadToEndAsync();
         try
         {
-            string marker = scenario.Trigger == DumpTrigger.Crash ? ScenarioHost.FactsMarker : ScenarioHost.ReadyMarker;
-            JsonObject message = WaitForMessage(process, marker, timeout, stderr);
+            JsonObject message = scenario.Trigger == DumpTrigger.Crash ? WaitForMessage(process, ScenarioHost.FactsMarker, timeout, stderr) : WaitUntilReady(process, timeout, stderr);
             if (scenario.Trigger == DumpTrigger.Crash)
             {
                 if (!process.WaitForExit(timeout))
@@ -254,7 +253,7 @@ internal static class Generator
             int dumps = series.Steps + (series.HasFix ? 1 : 0);
             for (int dump = 1; dump <= dumps; dump++)
             {
-                JsonObject message = WaitForMessage(process, ScenarioHost.ReadyMarker, timeout, stderr);
+                JsonObject message = WaitUntilReady(process, timeout, stderr);
                 string file = dump <= series.Steps ? StepDumpFileName(dump) : AfterFixDumpFileName;
                 TakeDump(message["pid"]!.GetValue<int>(), DumpType.WithHeap, Path.Combine(directory.FullName, file), timeout);
                 var entry = new JsonObject { ["file"] = file, ["facts"] = message["facts"]?.DeepClone() };
@@ -317,6 +316,17 @@ internal static class Generator
                 process.WaitForExit();
             }
         }
+    }
+
+    /// <summary>
+    /// Waits until a process is ready to be dumped. The thread that says so starts to wait right after, which nothing
+    /// outside the process sees, so it is given the time to: a dump could find it on its way there.
+    /// </summary>
+    private static JsonObject WaitUntilReady(Process process, TimeSpan timeout, Task<string> stderr)
+    {
+        JsonObject message = WaitForMessage(process, ScenarioHost.ReadyMarker, timeout, stderr);
+        Thread.Sleep(100);
+        return message;
     }
 
     private static JsonObject WaitForMessage(Process process, string marker, TimeSpan timeout, Task<string> stderr)

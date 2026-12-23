@@ -40,6 +40,7 @@ import {
     missing,
     quoted,
     startCondition,
+    subjectOf,
     typeOf,
     unquoted,
     valueForm,
@@ -124,17 +125,12 @@ function Parameter({ parameter, query, catalog, settings, change }: Part) {
                     }}
                 />
             );
-        case 'field':
+        case 'field': {
+            const Field = query.fieldTitles.length > 0 && conditionOn(query, parameter) === null ? TitledFieldParameter : FieldParameter;
             return (
-                <FieldParameter
-                    key={settings[typeOf(query)?.name ?? '']}
-                    parameter={parameter}
-                    query={query}
-                    catalog={catalog}
-                    settings={settings}
-                    change={change}
-                />
+                <Field key={settings[typeOf(query)?.name ?? '']} parameter={parameter} query={query} catalog={catalog} settings={settings} change={change} />
             );
+        }
         case 'integer':
             return (
                 <NumberField
@@ -292,13 +288,38 @@ function PickInput({ mono = false }: { mono?: boolean }) {
     );
 }
 
+/** The choice that opens the list of every field, beside the ones a query has titles for. */
+const ANOTHER = 'Another field…';
+
+/** Picks one of the fields a query has titles for, or any other from the list the dump gives. */
+function TitledFieldParameter(part: Part) {
+    const { parameter, query, settings, change } = part;
+    const value = valueOf(parameter, settings);
+    const isTitled = query.fieldTitles.some((title) => title.field === value);
+    const [another, setAnother] = useState(!isTitled);
+    return (
+        <>
+            <Pick
+                label={parameter.title}
+                options={[...query.fieldTitles.map(({ field, title }) => [field, title] as const), [ANOTHER, ANOTHER] as const]}
+                value={another ? ANOTHER : value}
+                onChange={(field) => {
+                    setAnother(field === ANOTHER);
+                    if (field !== ANOTHER) {
+                        change({ [parameter.name]: field });
+                    }
+                }}
+            />
+            {another && <FieldParameter {...part} parameter={{ ...parameter, title: 'Which field' }} />}
+        </>
+    );
+}
+
 /** Picks a field of the type picked, and what to compare it with where the query compares it. */
 function FieldParameter({ parameter, query, catalog, settings, change }: Part) {
-    const typeParameter = typeOf(query);
-    const type = typeParameter === undefined ? null : valueOf(typeParameter, settings);
-    const derived = isOn(derivedOf(query), settings);
+    const subject = subjectOf(query, settings);
     const condition = conditionOn(query, parameter);
-    if (type === null) {
+    if (subject === null) {
         return null;
     }
 
@@ -306,8 +327,8 @@ function FieldParameter({ parameter, query, catalog, settings, change }: Part) {
         <FieldPicker
             label={parameter.title}
             description={parameter.description}
-            type={type}
-            derived={derived}
+            type={subject.type}
+            derived={subject.derived}
             path={null}
             itself={null}
             value={valueOf(parameter, settings)}

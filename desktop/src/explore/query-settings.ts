@@ -62,6 +62,17 @@ export const typeOf = (query: ReadyQuery): QueryParameter | undefined => query.p
 /** The parameter that says whether the types that derive from it are looked at too. */
 export const derivedOf = (query: ReadyQuery): QueryParameter | undefined => query.parameters.find((parameter) => parameter.targets.includes('from.derived'));
 
+/** The objects whose fields a query is about: of the type picked, or the one the query itself names; null while there is none. */
+export function subjectOf(query: ReadyQuery, settings: Settings): { readonly type: string; readonly derived: boolean } | null {
+    const parameter = typeOf(query);
+    const derived = derivedOf(query);
+    const type = parameter === undefined ? (query.query.from?.type ?? null) : valueOf(parameter, settings);
+    return type === null ? null : { type, derived: derived === undefined ? query.query.from?.derived === true : isOn(derived, settings) };
+}
+
+/** What to call a field of a query's answer: the title the query has for it, or its name. */
+export const fieldWords = (query: ReadyQuery, field: string): string => query.fieldTitles.find((title) => title.field === field)?.title ?? field;
+
 /**
  * The parameters a form can ask for, in the order to ask: whether to look at derived types comes with the type. A field
  * is picked from those of a type, so a query that names no type cannot offer one, and it stays as the query has it.
@@ -70,7 +81,7 @@ export function askedFor(query: ReadyQuery): readonly QueryParameter[] {
     const type = typeOf(query);
     const derived = derivedOf(query);
     return type === undefined
-        ? query.parameters.filter((parameter) => parameter.kind !== 'field')
+        ? query.parameters.filter((parameter) => parameter.kind !== 'field' || (query.query.from?.type ?? null) !== null)
         : query.parameters.flatMap((parameter) => (parameter === type && derived !== undefined ? [type, derived] : parameter === derived ? [] : [parameter]));
 }
 

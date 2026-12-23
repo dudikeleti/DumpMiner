@@ -368,13 +368,36 @@
                 "description"
               ]
             }
+          },
+          "fieldTitles": {
+            "description": "What to call the fields of the query whose own names say little to a person, which are also those worth seeing of the objects of a group; empty when none needs it.",
+            "type": "array",
+            "items": {
+              "description": "What to call a field for people, as a table's column is headed.",
+              "type": "object",
+              "properties": {
+                "field": {
+                  "description": "The field, as the query names it.",
+                  "type": "string"
+                },
+                "title": {
+                  "description": "A few words for it.",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "field",
+                "title"
+              ]
+            }
           }
         },
         "required": [
           "title",
           "description",
           "query",
-          "parameters"
+          "parameters",
+          "fieldTitles"
         ]
       }
     },

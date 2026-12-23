@@ -34,6 +34,7 @@ import {
     setOf,
     settingsOf,
     startCondition,
+    subjectOf,
     unquoted,
     valueForm,
     type FieldChoice,
@@ -114,7 +115,18 @@ describe('the settings of a query', () => {
             'nearly-empty-collections',
             'disposed-objects',
             'event-subscribers',
+            'web-requests',
+            'web-requests-by-endpoint',
         ]);
+    });
+
+    it('ask for a field of the type a query itself names, where it names one', () => {
+        const byEndpoint = ready('web-requests-by-endpoint');
+        expect(askedFor(byEndpoint).map((parameter) => parameter.name)).toEqual(['by', 'minCount']);
+        expect(subjectOf(byEndpoint, {})).toEqual({ type: 'Microsoft.AspNetCore.Http.DefaultHttpContext', derived: true });
+        expect(subjectOf(ready('group-by-field'), {})).toBeNull();
+        expect(subjectOf(ready('group-by-field'), { type: 'Shop.Order', derived: 'false' })).toEqual({ type: 'Shop.Order', derived: false });
+        expect(subjectOf(ready('biggest-collections'), {})).toBeNull();
     });
 
     it('cover every query there is: the page has a control for each parameter, and shows all that an answer holds', () => {
@@ -441,6 +453,41 @@ describe('the queries view', () => {
         expect(shown).toContain('The same key loaded more than onceone group of it');
         expect(shown).toContain('Order objects whose Id is “north”');
         expect(shown).not.toContain('Run the query');
+    });
+
+    it('heads the values of a web request with a title, and in the expert view as the query names them', async () => {
+        const { show } = ready('web-requests').query;
+        const values = [value('text', 'GET'), value('text', '/seats/7'), value('text', ''), value('null'), value('boolean', 'false')];
+        const objects = { total: 1, skip: 0, truncated: false, items: (answer.result?.objects?.items ?? []).slice(0, 1).map((item) => ({ ...item, values })) };
+        const report = answered({ objects, groups: null }, { show, groupBy: null, holders: false });
+        const { words, render } = await explorer([ask.queries(), ask.readyQuery('web-requests', [])], { ...GOLDEN, readyQuery: report });
+        const shown = words(<HeapView place={place('web-requests', [])} />);
+        expect(shown).toContain(' Address Method Path Query string Endpoint Client is gone Own size ');
+        expect(shown).toContain(' “GET” “/seats/7” “” null false ');
+        // It has nothing to change, so its answer needs no form.
+        expect(shown).not.toContain('Run the query');
+
+        setExpert(true);
+        expect(wordsOf(render(<HeapView place={place('web-requests', [])} />))).toContain('_features.Collection._endpoint.DisplayName');
+    });
+
+    it('counts web requests by a field picked by its title, or by any other from the list of all', async () => {
+        const [method, connection] = ['by=_features.Collection.Method', 'by=_features.Collection.ConnectionIdFeature'];
+        const type = ask.fields('Microsoft.AspNetCore.Http.DefaultHttpContext', true);
+        const { text } = await explorer([ask.queries(), type]);
+        const form = (set: readonly string[]) => text(<HeapView place={{ kind: 'query', ready: 'web-requests-by-endpoint', set, skip: 0 }} />);
+        expect(form([])).toContain('Field to count byEndpoint');
+        expect(form([method])).toContain('Field to count byMethod');
+        expect(form([method])).not.toContain('Which field');
+        expect(form([connection])).toContain('Field to count byAnother field…');
+        expect(form([connection])).toContain('Which field');
+    });
+
+    it('names a group of web requests by the title of what they have in common', async () => {
+        const group: HeapQueryGroup = { keys: [value('text', 'GET')], objects: { count: 30, bytes: 1440, sum: null, summed: null }, example: '0x10' };
+        const set = ['by=_features.Collection.Method'];
+        const { text } = await explorer([ask.queries(), ask.readyQuery('web-requests-by-endpoint', set, 0, group)]);
+        expect(text(<HeapView place={place('web-requests-by-endpoint', set, { group })} />)).toContain('DefaultHttpContext objects whose Method is “GET”');
     });
 
     it("is offered on the page of a type's objects, with the type filled in", async () => {

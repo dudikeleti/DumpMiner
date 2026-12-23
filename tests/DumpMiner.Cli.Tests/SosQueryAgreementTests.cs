@@ -26,6 +26,8 @@ public sealed partial class SosAgreementTests
 
     public static TheoryData<string> SubscriberCases() => Cases(["held-objects"]);
 
+    public static TheoryData<string> RequestCases() => Cases(["requests-in-flight", "aspnetcore-slow-dependency"]);
+
     [Theory]
     [MemberData(nameof(OrderCases))]
     public void A_query_finds_the_objects_whose_fields_dumpobj_prints_with_that_value(string id)
@@ -87,6 +89,25 @@ public sealed partial class SosAgreementTests
 
         Assert.Equal(printed.Select(static p => DelegateRow().Count(p).ToString(CultureInfo.InvariantCulture)), delegates.Select(static d => d.Values[0].Text));
     }
+
+    [Theory]
+    [MemberData(nameof(RequestCases))]
+    public void The_web_requests_are_those_dumprequests_prints(string id)
+    {
+        (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
+        Assert.SkipWhen(OperatingSystem.IsWindows() && Version.Parse(runtime.Version!).Major == 10, "dumprequests of this SOS ends with an error on .NET 10 dumps of Windows, whose runtime library gives a request's method another type than string.");
+        HeapQueryObject[] requests = [.. Read(AnalysisJsonContext.Default.HeapQueryReport, "query", dump, "--offline", "--ready", "web-requests", "--top", "0").Result!.Objects!.Items];
+
+        Match[] printed = RequestRow().Matches(Sos(sos, dump, runtimeDirectory, ["dumprequests"])[0]).ToArray();
+
+        Assert.InRange(requests.Length, 20, int.MaxValue);
+        Assert.Equal(
+            printed.Select(static p => (Address: Parse(p.Groups["address"].Value), Url: p.Groups["url"].Value.TrimEnd())).Order(),
+            requests.Select(static r => (Address: Address(r.Address), Url: r.Values[1].Text + r.Values[2].Text)).Order());
+    }
+
+    [GeneratedRegex(@"^\s*(?<address>[0-9a-f]{8,16})\s+\S+\s+\S+\s+(?<url>/.*?)\r?$", RegexOptions.Multiline)]
+    private static partial Regex RequestRow();
 
     [GeneratedRegex(@"^\s*(?<mt>[0-9a-f]+)\s+[\d,]+\s+[\d,]+ DumpMiner\.Corpus\.Scenarios\.Marketplace\.Order\s*$", RegexOptions.Multiline)]
     private static partial Regex TypeOfOrders();

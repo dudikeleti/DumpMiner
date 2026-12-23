@@ -33,8 +33,11 @@ when a number passes a threshold.
   refuses it.
 - **What the objects cannot answer is an error, and what the dump cannot answer
   is counted.** A field that no object has, or a value that means nothing for a
-  field, is refused with the names there are, and is never an answer of 0. An
-  object whose value the dump lacks is counted apart.
+  field, is refused with the names there are, and is never an answer of 0. Only
+  a value that is shown, of an object that an interface or `object` field holds,
+  may be missing from all of them: what is there differs from program to program,
+  and the answer says that it is missing. An object whose value the dump lacks is
+  counted apart.
 - **Values are compared by what they are.** Two strings with the same text are
   the same value, and so are two equal boxed numbers; an object of a class is
   equal to itself only.
