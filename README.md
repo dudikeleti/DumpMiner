@@ -102,6 +102,12 @@ read what a debugger reads, without its commands:
   a field inside one, a method table, a method descriptor, native code, a stack, a
   GC handle.
 
+**Ask what the heap holds.** Which orders are paid and over 1,000, how many
+objects each tenant has, which key was loaded a thousand times, which collections
+are the biggest or nearly empty, what was disposed and is still alive, which web
+requests have not finished: ten ready-made queries whose numbers you can change,
+and your own by any field ([details](docs/heap-queries.md)).
+
 **Find where memory goes.** The process's committed memory, each byte counted
 once: managed heap, runtime, thread stacks, modules, mapped files, and native
 memory nothing else accounts for ([details](docs/memory.md)). What keeps the heap alive, by root and
