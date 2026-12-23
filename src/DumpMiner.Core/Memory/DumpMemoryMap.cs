@@ -111,6 +111,7 @@ internal sealed class DumpMemoryMap
         ProcessMemoryCounters? counters = null,
         IReadOnlyDictionary<uint, ulong>? threadPointers = null,
         ulong pageSize = DefaultPageSize,
+        ulong? kernelImage = null,
         IEnumerable<(ulong Start, ulong End)>? held = null,
         IReadOnlyDictionary<uint, ThreadCpuTime>? threadTimes = null)
     {
@@ -121,6 +122,7 @@ internal sealed class DumpMemoryMap
         Counters = counters;
         ThreadPointers = threadPointers ?? ReadOnlyDictionary<uint, ulong>.Empty;
         PageSize = pageSize;
+        KernelImage = kernelImage;
         ThreadTimes = threadTimes ?? ReadOnlyDictionary<uint, ThreadCpuTime>.Empty;
     }
 
@@ -191,6 +193,12 @@ internal sealed class DumpMemoryMap
     /// arm64 Mach-O core, otherwise 4 KiB.
     /// </summary>
     public ulong PageSize { get; }
+
+    /// <summary>
+    /// Where the Linux kernel mapped its own shared object, the vDSO, whose code answers calls such as
+    /// <c>clock_gettime</c> without entering the kernel, as an ELF core's auxiliary vector records it; null when none does.
+    /// </summary>
+    public ulong? KernelImage { get; }
 
     /// <summary>Whether the description includes reserved (uncommitted) regions.</summary>
     public bool KnowsReserved => Source == MemoryMapKind.MinidumpMemoryInfo;
@@ -425,6 +433,7 @@ internal sealed class DumpMemoryMap
         var files = new List<(AddressRange Range, string Name)>();
         Dictionary<uint, ulong>? threadPointers = BinaryPrimitives.ReadUInt16LittleEndian(header[18..]) == MachineX64 ? [] : null;
         ulong? pageSize = null;
+        ulong? kernelImage = null;
         var held = new List<(ulong Start, ulong End)>();
         var used = new Dictionary<uint, TimeSpan>();
         uint? processId = null;
@@ -446,8 +455,7 @@ internal sealed class DumpMemoryMap
             else if (type == DumpFormat.ElfNote)
             {
                 byte[] notes = ReadBytes(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[8..])), Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[32..])));
-                ulong? recorded = Notes(notes, files, threadPointers, used, ref processId);
-                pageSize ??= recorded;
+                Notes(notes, files, threadPointers, used, ref processId, ref pageSize, ref kernelImage);
             }
         }
 
@@ -491,18 +499,23 @@ internal sealed class DumpMemoryMap
             times = used.ToDictionary(static t => t.Key, static t => new ThreadCpuTime(t.Value, Started: null));
         }
 
-        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, held: held, threadTimes: times);
+        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, kernelImage: kernelImage, held: held, threadTimes: times);
     }
 
     /// <summary>
     /// Reads NT_FILE (count, page size, count × (start, end, page offset), then count NUL-terminated names), each
-    /// thread's NT_PRSTATUS, for its CPU time and, on x64, its thread pointer, and NT_PRPSINFO, for the process's ID, and
-    /// returns the page size NT_AUXV records, if a valid one.
+    /// thread's NT_PRSTATUS, for its CPU time and, on x64, its thread pointer, NT_PRPSINFO, for the process's ID, and
+    /// NT_AUXV, for the page size, if a valid one, and the kernel's shared object.
     /// </summary>
-    private static ulong? Notes(
-        ReadOnlySpan<byte> notes, List<(AddressRange Range, string Name)> files, Dictionary<uint, ulong>? threadPointers, Dictionary<uint, TimeSpan> used, ref uint? processId)
+    private static void Notes(
+        ReadOnlySpan<byte> notes,
+        List<(AddressRange Range, string Name)> files,
+        Dictionary<uint, ulong>? threadPointers,
+        Dictionary<uint, TimeSpan> used,
+        ref uint? processId,
+        ref ulong? pageSize,
+        ref ulong? kernelImage)
     {
-        ulong? pageSize = null;
         var reader = new ElfNoteReader(notes);
         while (reader.MoveNext())
         {
@@ -512,9 +525,14 @@ internal sealed class DumpMemoryMap
                 for (int offset = 0; offset + 16 <= d.Length; offset += 16)
                 {
                     ulong value = BinaryPrimitives.ReadUInt64LittleEndian(d[(offset + 8)..]);
-                    if (BinaryPrimitives.ReadUInt64LittleEndian(d[offset..]) == DumpFormat.AuxiliaryPageSize && value is >= DefaultPageSize and <= MaxPageSize && ulong.IsPow2(value))
+                    switch (BinaryPrimitives.ReadUInt64LittleEndian(d[offset..]))
                     {
-                        pageSize = value;
+                        case DumpFormat.AuxiliaryPageSize when value is >= DefaultPageSize and <= MaxPageSize && ulong.IsPow2(value):
+                            pageSize = value;
+                            break;
+                        case DumpFormat.AuxiliaryKernelImage when value != 0:
+                            kernelImage = value;
+                            break;
                     }
                 }
             }
@@ -558,7 +576,6 @@ internal sealed class DumpMemoryMap
         }
 
         Require(!reader.Damaged);
-        return pageSize;
 
         // A timeval: 64-bit seconds, then microseconds; null when out of range, which leaves the thread's time unread.
         static TimeSpan? Time(ReadOnlySpan<byte> timeval)

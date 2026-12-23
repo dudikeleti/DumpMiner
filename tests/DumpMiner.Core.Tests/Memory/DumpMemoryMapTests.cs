@@ -319,6 +319,19 @@ public sealed class DumpMemoryMapTests : IDisposable
         Assert.Equal(pageSize, DumpMemoryMap.Read(_file)!.PageSize);
     }
 
+    [Theory]
+    [InlineData(0x7ffd_1234_5000UL, 0x7ffd_1234_5000UL)]
+    [InlineData(0UL, null)]
+    [InlineData(null, null)]
+    public void An_elf_core_says_where_the_kernel_mapped_its_shared_object(ulong? recorded, ulong? expected)
+    {
+        // Pairs of type and value: AT_SYSINFO_EHDR when recorded, then AT_PAGESZ, then AT_NULL.
+        ulong[] vector = recorded is { } image ? [33, image, 6, 0x1000, 0, 0] : [6, 0x1000, 0, 0];
+        Write(ElfCore([(Start: 0x1000, Size: 0x1000, Flags: 4)], Note(6, MemoryMarshal.AsBytes(vector.AsSpan()).ToArray())));
+
+        Assert.Equal(expected, DumpMemoryMap.Read(_file)!.KernelImage);
+    }
+
     [Fact]
     public void Every_note_segment_of_an_elf_core_is_read()
     {

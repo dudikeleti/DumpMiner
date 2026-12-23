@@ -72,6 +72,10 @@ and this project adheres to
   of a file than the one the process loaded, when it read parts the dump lacks from
   a copy that is signed on its own, as those on Microsoft's symbol server are. It
   now shows the dump's, and says that the file is another copy.
+- The native stack of a Linux thread that was reading the clock, as `Stopwatch`
+  and `DateTime.UtcNow` do, ended at its first frame, with no module or function.
+  That code is in a shared object the kernel maps into every process and no list
+  of files names (`linux-vdso.so.1`); DumpMiner now reads it from the dump.
 
 ## [2.1.0] - 2026-12-19
 

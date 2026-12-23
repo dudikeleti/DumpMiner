@@ -10,6 +10,7 @@ namespace DumpMiner.Tests.Dumps;
 public sealed class DumpModulesTests
 {
     private const ulong Base = 0x7f12_3450_0000;
+    private const ulong SegmentSize = 0x1800;
     private static readonly byte[] BuildId = [0x23, 0x1a, 0xb6, 0x5d, 0xd8, 0x67, 0xa1, 0x02, 0x3e, 0x4f];
 
     [Fact]
@@ -17,7 +18,7 @@ public sealed class DumpModulesTests
     {
         var memory = new RangeMemory(new() { [Base] = Elf(type: 3, loadAddress: 0, noteAddress: 0x238) });
 
-        Assert.Equal(BuildId, DumpModules.ReadElf(memory, Base)?.ToArray());
+        Assert.Equal(BuildId, DumpModules.ReadElf(memory, Base)?.BuildId.ToArray());
     }
 
     [Fact]
@@ -26,7 +27,7 @@ public sealed class DumpModulesTests
         const ulong Linked = 0x40_0000;
         var memory = new RangeMemory(new() { [Linked] = Elf(type: 2, loadAddress: Linked, noteAddress: Linked + 0x238) });
 
-        Assert.Equal(BuildId, DumpModules.ReadElf(memory, Linked)?.ToArray());
+        Assert.Equal(BuildId, DumpModules.ReadElf(memory, Linked)?.BuildId.ToArray());
     }
 
     [Fact]
@@ -34,7 +35,7 @@ public sealed class DumpModulesTests
     {
         var memory = new RangeMemory(new() { [Base] = Elf(type: 3, loadAddress: 0x1000, noteAddress: 0x1238) });
 
-        Assert.Equal(BuildId, DumpModules.ReadElf(memory, Base)?.ToArray());
+        Assert.Equal(BuildId, DumpModules.ReadElf(memory, Base)?.BuildId.ToArray());
     }
 
     [Fact]
@@ -42,7 +43,7 @@ public sealed class DumpModulesTests
     {
         var memory = new RangeMemory(new() { [Base] = Elf(type: 3, loadAddress: 0, noteAddress: null) });
 
-        Assert.Equal(0, DumpModules.ReadElf(memory, Base)?.Length);
+        Assert.Equal(0, DumpModules.ReadElf(memory, Base)?.BuildId.Length);
     }
 
     [Fact]
@@ -50,7 +51,18 @@ public sealed class DumpModulesTests
     {
         var memory = new RangeMemory(new() { [Base] = Elf(type: 3, loadAddress: 0, noteAddress: 0x238)[..64] });
 
-        Assert.Equal(0, DumpModules.ReadElf(memory, Base)?.Length);
+        Assert.Equal(0, DumpModules.ReadElf(memory, Base)?.BuildId.Length);
+    }
+
+    [Theory]
+    [InlineData(0UL)]
+    [InlineData(0x1000UL)]
+    public void An_elf_images_size_is_what_its_segments_span_in_memory(ulong loadAddress)
+    {
+        byte[] elf = Elf(type: 3, loadAddress, noteAddress: null);
+
+        Assert.Equal(SegmentSize, DumpModules.ReadElf(new RangeMemory(new() { [Base] = elf }), Base)?.Size);
+        Assert.Equal(0UL, DumpModules.ReadElf(new RangeMemory(new() { [Base] = elf[..64] }), Base)?.Size);
     }
 
     [Theory]
@@ -75,8 +87,8 @@ public sealed class DumpModulesTests
     }
 
     /// <summary>
-    /// The first page of a 64-bit little-endian ELF file: its header, a load segment at <paramref name="loadAddress"/>,
-    /// and a note segment at <paramref name="noteAddress"/>, 0x238 bytes into the page, holding an ABI tag note and
+    /// The first page of a 64-bit little-endian ELF file: its header, a load segment of <see cref="SegmentSize"/> bytes at
+    /// <paramref name="loadAddress"/>, and a note segment at <paramref name="noteAddress"/>, 0x238 bytes into the page, holding an ABI tag note and
     /// then the GNU build ID.
     /// </summary>
     private static byte[] Elf(ushort type, ulong loadAddress, ulong? noteAddress)
@@ -98,6 +110,7 @@ public sealed class DumpModulesTests
         BinaryPrimitives.WriteUInt32LittleEndian(load, 1);
         BinaryPrimitives.WriteUInt64LittleEndian(load[16..], loadAddress);
         BinaryPrimitives.WriteUInt64LittleEndian(load[32..], 0x1000);
+        BinaryPrimitives.WriteUInt64LittleEndian(load[40..], SegmentSize);
 
         Span<byte> notes = p[NoteOffset..];
         int length = Note(notes, "GNU\0"u8, 1, [0, 0, 0, 0, 3, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0]);
