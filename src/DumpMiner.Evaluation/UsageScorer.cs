@@ -20,6 +20,7 @@ internal static partial class UsageScorer
         string[] writers = [.. sets, .. Names(said?.Creations?.Items)];
         string[] setters = [.. label.Sets.Select(static s => Name(s.Method))];
         string[] leaving = [.. label.Sets.Concat(label.Makes).Where(static c => c.LeavesNothing).Select(static c => Name(c.Method)).Distinct(StringComparer.Ordinal)];
+        string[] makers = [.. label.Makes.Where(static c => !c.LeavesNothing).Select(static c => Name(c.Method)).Except(leaving)];
         return new UsageResult
         {
             Silent = said is null,
@@ -32,6 +33,8 @@ internal static partial class UsageScorer
             SettersMissed = [.. setters.Except(sets)],
             Writers = leaving,
             WritersMissed = [.. leaving.Except(writers)],
+            Makers = makers,
+            MakersWrong = [.. makers.Intersect(Names(said?.Creations?.Items.Where(static c => !c.Sometimes)))],
         };
     }
 
@@ -72,6 +75,8 @@ internal static partial class UsageScorer
             SettersFound = all.Sum(static u => u.Setters.Count - u.SettersMissed.Count),
             Writers = all.Sum(static u => u.Writers.Count),
             WritersFound = all.Sum(static u => u.Writers.Count - u.WritersMissed.Count),
+            Makers = all.Sum(static u => u.Makers.Count),
+            MakersWrong = all.Sum(static u => u.MakersWrong.Count),
         };
     }
 

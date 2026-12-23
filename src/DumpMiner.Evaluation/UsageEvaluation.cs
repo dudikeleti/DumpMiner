@@ -68,6 +68,12 @@ public sealed record UsageAccuracy
     /// <summary>How many of these the analysis found.</summary>
     public required int WritersFound { get; init; }
 
+    /// <summary>Methods that make an object which has a value there when they are done with it.</summary>
+    public required int Makers { get; init; }
+
+    /// <summary>How many of these the analysis said leave it without one on every way.</summary>
+    public required int MakersWrong { get; init; }
+
     /// <summary>Share of the methods that fail without the value that were found.</summary>
     public Ratio Use => new(UncheckedFound, Unchecked);
 
@@ -79,6 +85,9 @@ public sealed record UsageAccuracy
 
     /// <summary>Share of the methods that leave the field without a value that were found.</summary>
     public Ratio Writer => new(WritersFound, Writers);
+
+    /// <summary>Share of the methods that make an object with a value that were said to leave it without one.</summary>
+    public Ratio WrongWriter => new(MakersWrong, Makers);
 }
 
 /// <summary>What the analysis found of the code of one labelled crash. Methods are <c>Namespace.Type.Method</c>, without type arguments.</summary>
@@ -107,4 +116,10 @@ public sealed record UsageResult
 
     /// <summary>Of <see cref="Writers"/>, those that the analysis did not find.</summary>
     public required IReadOnlyList<string> WritersMissed { get; init; }
+
+    /// <summary>The methods that make an object which has a value there when they are done with it.</summary>
+    public required IReadOnlyList<string> Makers { get; init; }
+
+    /// <summary>Of <see cref="Makers"/>, those that the analysis said leave it without one on every way.</summary>
+    public required IReadOnlyList<string> MakersWrong { get; init; }
 }

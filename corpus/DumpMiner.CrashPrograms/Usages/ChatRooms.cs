@@ -31,15 +31,22 @@ public sealed class ChatRoomsProgram : UsageProgram
         new(At + ".ChatRoom.History", static () => _ = Dropped().History().ToArray()),
         new(At + ".ChatRoom.Pending", static () => Dropped().Pending(["a", "b"])),
         new(At + ".ChatRoom.get_Online", static () => _ = Dropped().Online),
+        new(At + ".ChatRoom.GreetAsync", static () => Dropped().GreetAsync().GetAwaiter().GetResult()),
     ];
 
     public override IReadOnlyList<MemberChange> Sets =>
     [
         new(At + ".ChatRoom.get_Connection", static () => { ChatRoom room = Dropped(); _ = room.Connection; return room.Online ? room : null; }),
         new(At + ".ChatRoom.Drop", static () => Dropped().Online ? "on" : null),
+        new(At + ".ChatRoom.ConnectAsync", static () => { ChatRoom room = Dropped(); room.ConnectAsync().GetAwaiter().GetResult(); return room.Online ? room : null; }),
     ];
 
-    public override IReadOnlyList<MemberChange> Makes => [new(At + ".Lobby.Open", static () => Lobby.Open("all").Online ? "on" : null)];
+    public override IReadOnlyList<MemberChange> Makes =>
+    [
+        new(At + ".Lobby.Open", static () => Lobby.Open("all").Online ? "on" : null),
+        new(At + ".Lobby.OpenConnectedAsync", static () => Lobby.OpenConnectedAsync("all").GetAwaiter().GetResult().Online ? "on" : null),
+        new(At + ".Lobby.OpenGreetedAsync", static () => Lobby.OpenGreetedAsync("all").GetAwaiter().GetResult().Online ? "on" : null),
+    ];
 
     public override void Arrange() => _room = Dropped();
 
@@ -76,6 +83,22 @@ public static class Lobby
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static ChatRoom Open(string name) => new(name);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static async Task<ChatRoom> OpenConnectedAsync(string name)
+    {
+        var room = new ChatRoom(name);
+        await room.ConnectAsync();
+        return room;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static async Task<ChatRoom> OpenGreetedAsync(string name)
+    {
+        var room = new ChatRoom(name);
+        await room.GreetAsync();
+        return room;
+    }
 }
 
 public sealed class ChatRoom(string name)
@@ -120,6 +143,20 @@ public sealed class ChatRoom(string name)
         }
 
         _connection = null;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public async Task ConnectAsync()
+    {
+        await Task.Yield();
+        _connection = new Connection();
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public async Task GreetAsync()
+    {
+        await Task.Yield();
+        Topic = Online ? "Hello" : "Welcome";
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

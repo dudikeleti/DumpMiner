@@ -108,13 +108,20 @@ internal sealed partial class MemberPaths
         {
             ILFlow? body = state.Frames.Count < MaxFrames && !_tooLong.Contains(called) ? _called.Body(called, byObject) : null;
             bool ofProgram = called.Definition is not (var module, _, _) || MemberScan.IsProgram(module);
-            if (body is not null && !body.Method.IsRuntimeAsync && !state.Frames.Exists(f => ReferenceEquals(f.Flow, body)) && body.Method.ArgumentCount == inputs.Length + (creates ? 1 : 0))
+            if (_called.SetsLater(called))
+            {
+                GiveUp(state);
+                return false;
+            }
+
+            if (body is { Method.IsRuntimeAsync: false } && !state.Frames.Exists(f => ReferenceEquals(f.Flow, body)) && body.Method.ArgumentCount == inputs.Length + (creates ? 1 : 0))
             {
                 Enter(state, open, frame, at, called, inputs, creates, isObject, body, ofProgram, given);
                 return false;
             }
 
-            if (reaches || (given && ofProgram))
+            // An async method keeps the exception of a check in its task, and returns.
+            if (body is not { Method.IsRuntimeAsync: true } && (reaches || (given && ofProgram)))
             {
                 // A check of the member may be in there.
                 GiveUp(state);

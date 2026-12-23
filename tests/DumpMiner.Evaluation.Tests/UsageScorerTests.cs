@@ -27,16 +27,19 @@ public sealed class UsageScorerTests
         Assert.Equal(["Shop.Order.Close", "Shop.Order..ctor"], result.Setters);
         Assert.Equal(["Shop.Order.Close", "Shop.Import.Read"], result.Writers);
         Assert.Equal((0, 0, 0), (result.Wrong.Count, result.SettersMissed.Count, result.WritersMissed.Count));
+        Assert.Equal(["Shop.Import.Open"], result.Makers);
+        Assert.Empty(result.MakersWrong);
     }
 
     [Fact]
     public void A_method_that_checks_or_that_is_not_labelled_is_wrong_and_one_that_throws_something_else_is_neither()
     {
-        UsageResult result = UsageScorer.Score(Crash(1), Customer, Said(["Shop.Invoice.Check", "Shop.Invoice.Refuse", "Shop.Report.Write"], ["Shop.Order..ctor"], []));
+        UsageResult result = UsageScorer.Score(Crash(1), Customer, Said(["Shop.Invoice.Check", "Shop.Invoice.Refuse", "Shop.Report.Write"], ["Shop.Order..ctor"], ["Shop.Import.Open"]));
 
         Assert.Equal(["Shop.Invoice.Check", "Shop.Report.Write"], result.Wrong);
         Assert.Equal(["Shop.Order.Close"], result.SettersMissed);
         Assert.Equal(["Shop.Order.Close", "Shop.Import.Read"], result.WritersMissed);
+        Assert.Equal(["Shop.Import.Open"], result.MakersWrong);
     }
 
     [Fact]
@@ -76,8 +79,8 @@ public sealed class UsageScorerTests
         using var output = new StringWriter();
         MarkdownReport.Write(report, output);
         string markdown = output.ToString().ReplaceLineEndings("\n");
-        Assert.Contains("| held out | crash-usages-debug | linux | net11.0 | 50% (1/2; 9–91%) | 50% (1/2; 9–91%) | 50% (1/2; 9–91%) | 100% (2/2; 34–100%) | 0 |", markdown, StringComparison.Ordinal);
-        Assert.Contains("| crash-usages-debug.net11.0 | a | Shop.Cache.Load | Shop.Invoice.Check | Shop.Order..ctor |  |\n", markdown, StringComparison.Ordinal);
+        Assert.Contains("| held out | crash-usages-debug | linux | net11.0 | 50% (1/2; 9–91%) | 50% (1/2; 9–91%) | 50% (1/2; 9–91%) | 100% (2/2; 34–100%) | 0% (0/1; 0–79%) | 0 |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| crash-usages-debug.net11.0 | a | Shop.Cache.Load | Shop.Invoice.Check | Shop.Order..ctor |  |  |\n", markdown, StringComparison.Ordinal);
 
         static CaseResult Case(string id, params CrashResult[] crashes) => CaseScorer.Score(Labels(id, []), Report([], [])) with { Crashes = crashes };
 

@@ -134,19 +134,21 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
         using (metadata.Provider)
         {
             MetadataReader reader = metadata.Provider.GetMetadataReader();
-            EntityHandle handle = MetadataTokens.EntityHandle(token);
-            int row = MetadataTokens.GetRowNumber(handle);
-            switch (handle.Kind)
+            // A token of no table has no handle.
+            int row = token & 0xFFFFFF;
+            switch ((HandleKind)(token >>> 24))
             {
                 case HandleKind.MethodDefinition when row >= 1 && row <= reader.MethodDefinitions.Count:
-                    MethodDefinition definition = reader.GetMethodDefinition((MethodDefinitionHandle)handle);
+                    MethodDefinitionHandle handle = MetadataTokens.MethodDefinitionHandle(row);
+                    MethodDefinition definition = reader.GetMethodDefinition(handle);
                     string name = $"{FullName(reader, definition.GetDeclaringType())}.{reader.GetString(definition.Name)}";
                     MethodRef? loaded = Loaded(runtime, module, MetadataTokens.GetToken(definition.GetDeclaringType()), token) is { } method ? ClrMapping.Method(method) : null;
                     return new CodeTarget(module, new CodeItem(CodeItemKind.Method, loaded?.Name ?? name, file, ILNames.Token(token), loaded), handle);
                 case HandleKind.MethodDefinition:
                     throw new UnknownMethodException($"{file} has no method with the metadata token {ILNames.Token(token)}.");
                 case HandleKind.TypeDefinition when row >= 1 && row <= reader.TypeDefinitions.Count:
-                    return new CodeTarget(module, new CodeItem(CodeItemKind.Type, FullName(reader, (TypeDefinitionHandle)handle), file, ILNames.Token(token), null), handle);
+                    TypeDefinitionHandle type = MetadataTokens.TypeDefinitionHandle(row);
+                    return new CodeTarget(module, new CodeItem(CodeItemKind.Type, FullName(reader, type), file, ILNames.Token(token), null), type);
                 case HandleKind.TypeDefinition:
                     throw new UnknownTypeException(target, $"{file} has no type with the metadata token {ILNames.Token(token)}.");
                 default:

@@ -53,7 +53,7 @@ public sealed class MemberUsageTests
         CrashResult[] answered = [.. crashes.Where(static c => !c.Usage!.Silent)];
 
         // A program that is held out measures the analysis only as long as nobody has read what the analysis says of it.
-        Assert.Empty(answered.SelectMany(static c => c.Usage!.Wrong.Select(m => c.HeldOut ? "a program held out" : $"{c.Program}: {m}")));
+        Assert.Empty(answered.SelectMany(static c => c.Usage!.Wrong.Concat(c.Usage.MakersWrong).Select(m => c.HeldOut ? "a program held out" : $"{c.Program}: {m}")));
         Assert.Empty(answered.SelectMany(static c => c.Usage!.SettersMissed.Concat(c.Usage.WritersMissed).Select(m => c.HeldOut ? "a program held out" : $"{c.Program}: {m} not found")));
 
         // Registers and arguments are read on x64 only, so elsewhere much of the code says too little to name a value.

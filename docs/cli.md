@@ -1983,7 +1983,7 @@ says what the code does, and not what the program did.
 ``List`1`` or `List<T>` for a generic one, optionally after its module's file name and
 `!`, such as `App.dll!Shop.Order.Customer`. For a property that only gives back a field,
 an automatic one too, it searches for that field, and for any other property for what
-its getter returns. A method's
+its getter returns. A field's token (`App.dll!0x04000012`) names it too. A method's
 name stands for every method of that name; for one of them, give its token
 (`App.dll!0x06000123`), its method descriptor or an address in its native code. A
 member that a type inherits is searched for in the type that defines it.
@@ -2206,7 +2206,9 @@ value, `eval` compares that with what [DM0016](rules/DM0016.md) finds, by method
   a check (`unchecked`, `uncheckedFound`);
 - of the methods that it lists, how many do not fail (`reported`, `wrong`);
 - of the methods that set the field and of those that leave it without a value, how many
-  it lists (`setters`, `writers`).
+  it lists (`setters`, `writers`);
+- of the methods that make an object which has a value there when they are done with it,
+  how many it says leave the object without one (`makers`, `makersWrong`).
 
 The programs that DumpMiner was built with and the ones held out for the
 measurement are counted apart, in all three.

@@ -232,11 +232,12 @@ public static class MarkdownReport
             "and what each did when the living process ran it without the value. Uses: of the methods that fail as the one that " +
             "crashed did, how many the analysis found. Wrong: of the methods that it said use the value without a check, how " +
             "many do not fail. Setters: of the methods that set the field, how many it found. Writers: of the methods that " +
-            "leave the field without a value, how many it found.");
+            "leave the field without a value, how many it found. Wrong writers: of the methods that make an object with a " +
+            "value there, how many it said leave it without one.");
         output.WriteLine();
         Table(
             output,
-            ["Programs", "Scenario", "OS", "Runtime", "Uses", "Wrong", "Setters", "Writers", "Silent"],
+            ["Programs", "Scenario", "OS", "Runtime", "Uses", "Wrong", "Setters", "Writers", "Wrong writers", "Silent"],
             [
                 .. Rows("development", usages.Development, static s => s.Development),
                 .. Rows("held out", usages.HeldOut, static s => s.HeldOut),
@@ -246,14 +247,14 @@ public static class MarkdownReport
         output.WriteLine();
         TableOrNone(
             output,
-            ["Case", "Program", "Uses not found", "Wrong", "Setters not found", "Writers not found"],
+            ["Case", "Program", "Uses not found", "Wrong", "Setters not found", "Writers not found", "Wrong writers"],
             [
                 .. cases.SelectMany(static c => c.Crashes
-                    .Where(static r => r.Usage is { } usage && (usage.Unchecked.Except(usage.Reported).Any() || usage.Wrong.Count + usage.SettersMissed.Count + usage.WritersMissed.Count > 0))
+                    .Where(static r => r.Usage is { } usage && (usage.Unchecked.Except(usage.Reported).Any() || usage.Wrong.Count + usage.SettersMissed.Count + usage.WritersMissed.Count + usage.MakersWrong.Count > 0))
                     .Select(r => (string[])
                     [
                         c.Case, r.Program, string.Join(", ", r.Usage!.Unchecked.Except(r.Usage.Reported)), string.Join(", ", r.Usage.Wrong),
-                        string.Join(", ", r.Usage.SettersMissed), string.Join(", ", r.Usage.WritersMissed),
+                        string.Join(", ", r.Usage.SettersMissed), string.Join(", ", r.Usage.WritersMissed), string.Join(", ", r.Usage.MakersWrong),
                     ])),
             ]);
 
@@ -267,7 +268,7 @@ public static class MarkdownReport
     private static string[] Usage(string programs, string scenario, string os, string framework, UsageAccuracy accuracy) =>
     [
         programs, scenario, os, framework, Percent(accuracy.Use), Percent(accuracy.WrongUse), Percent(accuracy.Setter), Percent(accuracy.Writer),
-        Number(accuracy.Silent),
+        Percent(accuracy.WrongWriter), Number(accuracy.Silent),
     ];
 
     private static void WriteSeries(TextWriter output, SeriesEvaluation series)

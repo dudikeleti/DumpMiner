@@ -400,8 +400,8 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
-  # What was null or zero where a program crashed, and how many other objects are without the value, against the labels of
-  # the crash programs and the crash shapes. Their dumps show the other jobs nothing that the rest of the corpus does not,
+  # What was null or zero where a program crashed, how many other objects are without the value, and which code sets and
+  # uses it, against the labels of the crash programs and the crash shapes. Their dumps show the other jobs nothing that the rest of the corpus does not,
   # so only this job makes them.
   crash-tests:
     name: Crash programs (${{ matrix.os }})
@@ -431,11 +431,14 @@ jobs:
           generate --out "${{ runner.temp }}/crashes" --scenario
           crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
           crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot
+          crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot
           crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
           crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard
 
-      - name: Check what was null or zero, and in how many objects, against the labels
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.AnalysisTests"
+      - name: Check what was null or zero, in how many objects, and which code sets and uses it, against the labels
+        run: >-
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+          --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests"
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
 

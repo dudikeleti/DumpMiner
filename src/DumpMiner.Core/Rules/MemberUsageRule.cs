@@ -22,7 +22,7 @@ internal sealed class MemberUsageRule : IRule
         Title = "Code that sets and uses the value",
         Problem = "missing-value",
         Cost = RuleCost.Stacks,
-        HeapAccess = HeapAccess.None,
+        HeapAccess = HeapAccess.Objects,
         Description =
             "When an exception was thrown because a field was null or zero, lists the code that sets the field and the code "
             + "that creates an object and leaves the field without a value, and the other places that use the field the same "
@@ -78,24 +78,25 @@ internal sealed class MemberUsageRule : IRule
         }
 
         List<string> arguments = [usage.Member];
+        List<Subject> subjects = [usage.Kind == MemberKind.Method ? Subject.Method(usage.Member) : Subject.Field(usage.Member)];
         switch (setBy)
         {
             case SetBy.Cleared or SetBy.ClearedAndLeftOut or SetBy.ClearedAndMayLeaveOut:
-                arguments.Add(Places(cleared, usage.Sets!.Items[0], "places"));
+                Add(cleared, usage.Sets!.Items[0], "places");
                 break;
             case SetBy.OtherValues:
-                arguments.Add(Places(usage.Sets!.Total, usage.Sets.Items[0], "places"));
+                Add(usage.Sets!.Total, usage.Sets.Items[0], "places");
                 break;
         }
 
         if (setBy is SetBy.LeftOut or SetBy.MayLeaveOut or SetBy.ClearedAndLeftOut or SetBy.ClearedAndMayLeaveOut)
         {
-            arguments.Add(Places(usage.Creations!.Total, usage.Creations.Items[0], "places"));
+            Add(usage.Creations!.Total, usage.Creations.Items[0], "places");
         }
 
         if (used)
         {
-            arguments.Add(Places(usage.Uses!.Total, usage.Uses.Items[0], "other places"));
+            Add(usage.Uses!.Total, usage.Uses.Items[0], "other places");
         }
 
         string id = context.AddEvidence(new MemberUsageEvidence
@@ -108,13 +109,20 @@ internal sealed class MemberUsageRule : IRule
             Severity.Info,
             Confidence.High,
             arguments: [.. arguments.Select(a => new MessageArgument { Text = a, EvidenceId = id })],
-            subjects: [usage.Kind == MemberKind.Method ? Subject.Method(usage.Member) : Subject.Field(usage.Member)],
+            subjects: [.. subjects.Distinct()],
             evidenceIds: [id, .. by.Select(m => context.AddEvidence(m.Exception)).Distinct(StringComparer.Ordinal)],
             messageFormat: Sentences[new Sentence(setBy, used, by[0].Missing)]);
-    }
 
-    // One place is told by its method.
-    private static string Places(int count, CodeLocation first, string noun) => count == 1 ? first.Method : $"{HeapFindings.Count(count)} {noun}";
+        // One place is told by its method.
+        void Add(int count, CodeLocation first, string noun)
+        {
+            arguments.Add(count == 1 ? first.Method : $"{HeapFindings.Count(count)} {noun}");
+            if (count == 1)
+            {
+                subjects.Add(Subject.Method(first.Method));
+            }
+        }
+    }
 
     private static FrozenDictionary<Sentence, CompositeFormat> Compose()
     {

@@ -1250,6 +1250,14 @@
               "description": "How many of these the analysis found.",
               "type": "integer"
             },
+            "makers": {
+              "description": "Methods that make an object which has a value there when they are done with it.",
+              "type": "integer"
+            },
+            "makersWrong": {
+              "description": "How many of these the analysis said leave it without one on every way.",
+              "type": "integer"
+            },
             "use": {
               "description": "Share of the methods that fail without the value that were found.",
               "type": [
@@ -1429,6 +1437,51 @@
                 "low",
                 "high"
               ]
+            },
+            "wrongWriter": {
+              "description": "Share of the methods that make an object with a value that were said to leave it without one.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
             }
           },
           "required": [
@@ -1442,10 +1495,13 @@
             "settersFound",
             "writers",
             "writersFound",
+            "makers",
+            "makersWrong",
             "use",
             "wrongUse",
             "setter",
-            "writer"
+            "writer",
+            "wrongWriter"
           ]
         },
         "heldOut": {
@@ -1492,6 +1548,14 @@
               "description": "How many of these the analysis found.",
               "type": "integer"
             },
+            "makers": {
+              "description": "Methods that make an object which has a value there when they are done with it.",
+              "type": "integer"
+            },
+            "makersWrong": {
+              "description": "How many of these the analysis said leave it without one on every way.",
+              "type": "integer"
+            },
             "use": {
               "description": "Share of the methods that fail without the value that were found.",
               "$ref": "#/properties/usages/properties/development/properties/use"
@@ -1507,6 +1571,10 @@
             "writer": {
               "description": "Share of the methods that leave the field without a value that were found.",
               "$ref": "#/properties/usages/properties/development/properties/writer"
+            },
+            "wrongWriter": {
+              "description": "Share of the methods that make an object with a value that were said to leave it without one.",
+              "$ref": "#/properties/usages/properties/development/properties/wrongWriter"
             }
           },
           "required": [
@@ -1520,10 +1588,13 @@
             "settersFound",
             "writers",
             "writersFound",
+            "makers",
+            "makersWrong",
             "use",
             "wrongUse",
             "setter",
-            "writer"
+            "writer",
+            "wrongWriter"
           ]
         },
         "slices": {
@@ -1589,6 +1660,14 @@
                     "description": "How many of these the analysis found.",
                     "type": "integer"
                   },
+                  "makers": {
+                    "description": "Methods that make an object which has a value there when they are done with it.",
+                    "type": "integer"
+                  },
+                  "makersWrong": {
+                    "description": "How many of these the analysis said leave it without one on every way.",
+                    "type": "integer"
+                  },
                   "use": {
                     "description": "Share of the methods that fail without the value that were found.",
                     "$ref": "#/properties/usages/properties/development/properties/use"
@@ -1604,6 +1683,10 @@
                   "writer": {
                     "description": "Share of the methods that leave the field without a value that were found.",
                     "$ref": "#/properties/usages/properties/development/properties/writer"
+                  },
+                  "wrongWriter": {
+                    "description": "Share of the methods that make an object with a value that were said to leave it without one.",
+                    "$ref": "#/properties/usages/properties/development/properties/wrongWriter"
                   }
                 },
                 "required": [
@@ -1617,10 +1700,13 @@
                   "settersFound",
                   "writers",
                   "writersFound",
+                  "makers",
+                  "makersWrong",
                   "use",
                   "wrongUse",
                   "setter",
-                  "writer"
+                  "writer",
+                  "wrongWriter"
                 ]
               },
               "heldOut": {
@@ -1667,6 +1753,14 @@
                     "description": "How many of these the analysis found.",
                     "type": "integer"
                   },
+                  "makers": {
+                    "description": "Methods that make an object which has a value there when they are done with it.",
+                    "type": "integer"
+                  },
+                  "makersWrong": {
+                    "description": "How many of these the analysis said leave it without one on every way.",
+                    "type": "integer"
+                  },
                   "use": {
                     "description": "Share of the methods that fail without the value that were found.",
                     "$ref": "#/properties/usages/properties/development/properties/use"
@@ -1682,6 +1776,10 @@
                   "writer": {
                     "description": "Share of the methods that leave the field without a value that were found.",
                     "$ref": "#/properties/usages/properties/development/properties/writer"
+                  },
+                  "wrongWriter": {
+                    "description": "Share of the methods that make an object with a value that were said to leave it without one.",
+                    "$ref": "#/properties/usages/properties/development/properties/wrongWriter"
                   }
                 },
                 "required": [
@@ -1695,10 +1793,13 @@
                   "settersFound",
                   "writers",
                   "writersFound",
+                  "makers",
+                  "makersWrong",
                   "use",
                   "wrongUse",
                   "setter",
-                  "writer"
+                  "writer",
+                  "wrongWriter"
                 ]
               }
             },
@@ -2209,6 +2310,20 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "makers": {
+                      "description": "The methods that make an object which has a value there when they are done with it.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "makersWrong": {
+                      "description": "Of Makers, those that the analysis said leave it without one on every way.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
@@ -2219,7 +2334,9 @@
                     "setters",
                     "settersMissed",
                     "writers",
-                    "writersMissed"
+                    "writersMissed",
+                    "makers",
+                    "makersWrong"
                   ]
                 }
               },

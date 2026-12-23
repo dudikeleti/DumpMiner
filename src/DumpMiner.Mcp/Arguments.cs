@@ -764,7 +764,7 @@ internal sealed record FindUsagesArguments
     [Description("Handle returned by open_dump.")]
     public required string Handle { get; init; }
 
-    [Description("A field, a property or a method, as Namespace.Type.Member such as Shop.Order.Customer, with Namespace.Outer+Inner for a nested type and List`1 or List<T> for a generic one, optionally after its module's file name and !, such as App.dll!Shop.Order.Customer; or a method by its descriptor (methodDesc of a method reference) or an address in its native code, as 0x and hexadecimal digits.")]
+    [Description("A field, a property or a method, as Namespace.Type.Member such as Shop.Order.Customer, with Namespace.Outer+Inner for a nested type and List`1 or List<T> for a generic one, optionally after its module's file name and !, such as App.dll!Shop.Order.Customer; a field or a method by its metadata token, such as App.dll!0x04000012; or a method by its descriptor (methodDesc of a method reference) or an address in its native code, as 0x and hexadecimal digits.")]
     public required string Target { get; init; }
 
     [Range(1, Limits.MaxItems)]

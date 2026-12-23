@@ -61,13 +61,15 @@ public sealed class MemberUsageReportTests
         CorpusCase corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
         MemberUsage subject = Named(Programs + "OrderContacts.Labels.Copied");
+        MemberUsage field = Named(Contact);
 
         // A property that gives back a field, a member that a type inherits, a type as the source and as the metadata write
-        // it, a method by its token, and spaces that were pasted along.
+        // it, a method and a field by its token, and spaces that were pasted along.
         Assert.Equal(Text(Programs + "HelperChecks.Parcel._carrier"), Text(Programs + "HelperChecks.Parcel.Carrier"));
         Assert.Equal(Text(Programs + "DriverLogs.Vehicle.Log"), Text(Programs + "DriverLogs.Truck.Log"));
         Assert.Equal(Text("System.Collections.Generic.List`1._items"), Text("System.Private.CoreLib.dll!System.Collections.Generic.List<T>._items"));
         Assert.Equal(Json(subject), Text($"{subject.Module}!{subject.MetadataToken}"));
+        Assert.Equal((MemberKind.Field, Json(field)), (field.Kind, Text($"{field.Module}!{field.MetadataToken}")));
         Assert.Equal(Json(subject), Text($" {subject.Module} ! {subject.Member} "));
         Assert.Equal((MemberKind.Method, "System.String", "OrderContacts.Order"), (subject.Kind, subject.Type, Short(Assert.Single(subject.Parameters!))));
 
@@ -116,6 +118,10 @@ public sealed class MemberUsageReportTests
         Fails<ArgumentException>(Programs + "OrderContacts.Order.Contacts", "DumpMiner.CrashPrograms.OrderContacts.Order has no field, property or method named Contacts that has a value. It has Number, Contact, Note.");
         Fails<ArgumentException>(Programs + "OrderContacts.Desk.Assign", "returns nothing");
         Fails<ArgumentException>("DumpMiner.CrashPrograms.dll!0x02000002", "is a type: name one of its members");
+        Fails<ArgumentException>("DumpMiner.CrashPrograms.dll!0x04FFFFFF", "DumpMiner.CrashPrograms.dll has no field with the metadata token 0x04ffffff");
+        Fails<ArgumentException>("DumpMiner.CrashPrograms.dll!0x04000000", "has no field with the metadata token 0x04000000");
+        Fails<ArgumentException>("DumpMiner.CrashPrograms.dll!0xFF000001", "0xff000001 is neither a method (0x06…) nor a type (0x02…) token");
+        Fails<UnknownTypeException>("NoSuchModule.dll!0x04000001", "no module named NoSuchModule.dll");
         Fails<UnknownTypeException>(Programs + "OrderContacts.Ordr.Contact", "Types with a similar name: DumpMiner.CrashPrograms.OrderContacts.Order");
         Fails<UnknownTypeException>("NoSuchModule.dll!Shop.Order.Contact", "no module named NoSuchModule.dll");
         Fails<UnknownMethodException>("0x10", "0x10");
@@ -151,7 +157,7 @@ public sealed class MemberUsageReportTests
             "DumpMiner.CrashPrograms.OrderImports.Order.Customer can be left null by the code that creates the object in DumpMiner.CrashPrograms.OrderImports.LateImportProgram.Arrange. "
             + "No other code was found that uses it without a check for null.",
             finding.Message.Text);
-        Assert.Equal([Subject.Field("DumpMiner.CrashPrograms.OrderImports.Order.Customer")], finding.Subjects);
+        Assert.Equal([Subject.Field("DumpMiner.CrashPrograms.OrderImports.Order.Customer"), Subject.Method("DumpMiner.CrashPrograms.OrderImports.LateImportProgram.Arrange")], finding.Subjects);
         MemberUsage usage = Assert.IsType<MemberUsageEvidence>(report.Evidence[finding.EvidenceIds[0]]).Usage;
         Assert.Equal(["LateImportProgram.Arrange", "LateImportProgram.Repair"], usage.Sets!.Items.Select(static s => Short(s.Method)));
         Assert.Equal(Json(Assert.Single(Read(id, Programs + "OrderImports.Order.Customer").Members!).Sets!), Json(usage.Sets));

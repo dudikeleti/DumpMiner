@@ -44,8 +44,8 @@ public sealed record MemberUsageReport
     /// <summary>Searches the code of an open dump for a member.</summary>
     /// <param name="session">The open dump; it stays open.</param>
     /// <param name="target">
-    /// A field, a property or a method as <c>Namespace.Type.Member</c>, optionally after <c>Module.dll!</c>, or a method's
-    /// descriptor or an address in its native code.
+    /// A field, a property or a method as <c>Namespace.Type.Member</c>, optionally after <c>Module.dll!</c>, any of them
+    /// as <c>Module.dll!</c> and its metadata token, or a method's descriptor or an address in its native code.
     /// </param>
     /// <param name="options">Which places to list.</param>
     /// <param name="cancellationToken">Cancels the search.</param>

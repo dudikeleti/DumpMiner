@@ -22,13 +22,21 @@ internal sealed class CalledCode(CodeReader code, MemberTarget target, MemberSca
     private const int MaxCalls = 3;
 
     private readonly HashSet<(ulong, EntityHandle)> _naming = [.. scan.Methods.Where(static m => m.Uses).Select(static m => (m.Module.Address, (EntityHandle)m.Method))];
-    private readonly Dictionary<(ulong, EntityHandle), (int Calls, bool Reaches)> _reaching = [];
+    private readonly Dictionary<(ulong, EntityHandle, bool Sets), (int Calls, bool Reaches)> _reaching = [];
     private readonly Dictionary<(ulong, EntityHandle), bool> _returning = [];
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private Dictionary<(string Name, int Parameters), List<CodeMember>>? _virtual;
 
     /// <summary>Whether a call of a method can read or set the member, itself or through the methods that it calls.</summary>
-    public bool Reaches(CodeMember method) => Reaches(method, MaxCalls);
+    public bool Reaches(CodeMember method) => Reaches(method, sets: false, MaxCalls);
+
+    /// <summary>
+    /// Whether a call of a method can set the member once the method has returned: an iterator runs when it is enumerated,
+    /// and an async method goes on after what it waits for.
+    /// </summary>
+    public bool SetsLater(CodeMember method) => method.Definition is (var module, var reader, { Kind: HandleKind.MethodDefinition } handle)
+        && (StateMachine(module, reader, (MethodDefinitionHandle)handle) is not null || code.Method(method) is { IsRuntimeAsync: true })
+        && Reaches(method, sets: true, MaxCalls);
 
     /// <summary>Whether the code of a method can come to an end: a method that only throws cannot.</summary>
     public bool Returns(CodeMember method) => method.IsVirtual || Returns(method, MaxCalls);
@@ -63,15 +71,16 @@ internal sealed class CalledCode(CodeReader code, MemberTarget target, MemberSca
         return flow;
     }
 
-    private bool Reaches(CodeMember method, int calls)
+    // Whether a call of a method can come to code that names the member, or with sets, to code that stores to it.
+    private bool Reaches(CodeMember method, bool sets, int calls)
     {
         if (method.IsField || method.Definition is not (var module, var reader, var handle))
         {
             return false;
         }
 
-        var key = (module.Address, handle);
-        if (_naming.Contains(key) || target.IsReached(method))
+        bool names = _naming.Contains((module.Address, handle));
+        if (sets ? target.Access(method, OpCodes.Call) == MemberAccess.Write || (names && Stores(method)) : names || target.IsReached(method))
         {
             return true;
         }
@@ -82,18 +91,22 @@ internal sealed class CalledCode(CodeReader code, MemberTarget target, MemberSca
             return false;
         }
 
+        var key = (module.Address, handle, sets);
         if (_reaching.TryGetValue(key, out (int Calls, bool Reaches) known) && (known.Reaches || known.Calls >= calls))
         {
             return known.Reaches;
         }
 
         _reaching[key] = (calls, false);
-        bool reaches = (method.IsVirtual && Overrides(method).Exists(o => Reaches(o, calls)))
-            || (code.Method(method) is { } body && Calls(body).Any(c => Reaches(c, calls - 1)))
-            || StateMachine(module, reader, (MethodDefinitionHandle)handle) is { } machine && Reaches(machine, calls);
+        bool reaches = (method.IsVirtual && Overrides(method).Exists(o => Reaches(o, sets, calls)))
+            || (code.Method(method) is { } body && Calls(body).Any(c => Reaches(c, sets, calls - 1)))
+            || (StateMachine(module, reader, (MethodDefinitionHandle)handle) is { } machine && Reaches(machine, sets, calls));
         _reaching[key] = (calls, reaches);
         return reaches;
     }
+
+    private bool Stores(CodeMember method) => code.Method(method) is { } body && body.Operations.Any(o =>
+        o.Code is { OperandType: OperandType.InlineField } operation && code.Member(body, (int)o.Operand) is { } named && target.Access(named, operation) is MemberAccess.Write or MemberAccess.Address);
 
     // The methods that a method calls, makes delegates of, or constructs objects with.
     private IEnumerable<CodeMember> Calls(ILMethod body) => body.Operations.Where(static o => o.Code is { OperandType: OperandType.InlineMethod })
@@ -110,9 +123,9 @@ internal sealed class CalledCode(CodeReader code, MemberTarget target, MemberSca
             {
                 foreach (MethodDefinitionHandle part in reader.GetTypeDefinition(nested).GetMethods())
                 {
-                    if (reader.StringComparer.Equals(reader.GetMethodDefinition(part).Name, "MoveNext") && code.Defined(module, reader, part) is { } machine && _naming.Contains((module.Address, part)))
+                    if (reader.StringComparer.Equals(reader.GetMethodDefinition(part).Name, "MoveNext"))
                     {
-                        return machine;
+                        return code.Defined(module, reader, part);
                     }
                 }
             }
