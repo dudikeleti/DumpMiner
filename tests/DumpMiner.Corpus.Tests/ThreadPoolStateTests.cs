@@ -238,7 +238,7 @@ public sealed class ThreadPoolStateTests
         Assert.True(counters.UsingPortableThreadPool);
         Assert.Null(counters.CompletionPorts);
         Assert.Null(counters.LegacyWorkRequests);
-        Assert.Equal(counters.TotalWorkerThreads, workers.Length);
+        Assert.InRange(workers.Length, counters.TotalWorkerThreads - WorkersBeingStarted(dump), counters.TotalWorkerThreads);
         Assert.InRange(counters.MinThreads, 1, counters.MaxThreads);
         Assert.InRange(counters.CpuUtilization, 0, 100);
         Assert.All(workers, w => Assert.Equal(".NET TP Worker", w.Name));
@@ -319,7 +319,7 @@ public sealed class ThreadPoolStateTests
             StackWords(w.Thread).Any(returns.Contains),
             $"The stack of worker {w.Thread.ManagedThreadId}, which has no registers in the dump, holds no address {blockingMethod} goes on from."));
         int blocked = unwalked.Length + workers.Except(unwalked).Count(w => OpenDump.Frames(w.Thread).Contains(blockingMethod));
-        Assert.Equal(state.Counters!.ActiveWorkerThreads, blocked);
+        Assert.InRange(blocked, state.Counters!.ActiveWorkerThreads - WorkersBeingStarted(dump), state.Counters.ActiveWorkerThreads);
         Assert.Equal(corpusCase.Facts["queuedWorkItems"]!.GetValue<int>(), state.Queues!.Count + blocked);
         QueuedWorkItem[] items = [.. state.Queues.Items];
         Assert.All(items, item => Assert.Equal(WorkQueueKind.Global, item.Queue.Kind));
@@ -334,6 +334,13 @@ public sealed class ThreadPoolStateTests
         Assert.Equal(method.Type.DisplayName, target.Type?.DisplayName);
         Assert.All(callbacks, c => Assert.False(c.State.IsValid));
     }
+
+    /// <summary>
+    /// The workers whose threads do not run yet: the pool counts a worker before it starts its thread, and a dump can be
+    /// taken in between. The thread that starts one is in <c>MaybeAddWorkingWorker</c> until the new one runs.
+    /// </summary>
+    private static int WorkersBeingStarted(OpenDump dump) =>
+        dump.Runtime.Threads.Count(static t => OpenDump.Frames(t).Contains("System.Threading.PortableThreadPool+WorkerThread.MaybeAddWorkingWorker"));
 
     // The words of a thread's stack from the innermost frame the runtime reports references of, which it finds without the
     // thread's registers, to the end of the memory the dump holds there.
