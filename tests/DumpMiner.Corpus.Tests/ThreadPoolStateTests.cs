@@ -302,15 +302,22 @@ public sealed class ThreadPoolStateTests
         ThreadPoolState state = ThreadPoolState.Read(dump.Runtime, TestContext.Current.CancellationToken);
 
         // Each worker took a request and blocks in it, so the requests it did not take still wait. A Windows dump can lack
-        // the registers of the worker the starved pool started last, while the dump was written: the runtime's library
-        // then walks none of its frames, yet the references the runtime reports for its stack still come from frames of
-        // the blocking method.
+        // the registers of the worker the starved pool started last, while the dump was written, and the runtime's library
+        // then walks none of its frames. Its stack still holds the address the blocking method goes on from, which is the
+        // same in every worker. The references the runtime reports for that stack cannot show the method: it reports none
+        // of a frame whose code has no GC information in the dump, as a .NET 10 heap dump on Windows lacks it.
         ThreadPoolThread[] workers = [.. state.Threads.Where(t => t.Role == ThreadPoolThreadRole.Worker)];
         ThreadPoolThread[] unwalked = [.. workers.Where(w => ThreadRegisters.Read(dump.Runtime.DataTarget.DataReader, w.Thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is null)];
         Assert.InRange(unwalked.Length, 0, 1);
-        Assert.All(unwalked, w => Assert.Contains(
-            blockingMethod,
-            w.Thread.EnumerateStackRoots().Select(r => dump.Runtime.GetMethodByInstructionPointer(r.StackFrame?.InstructionPointer ?? 0)).OfType<ClrMethod>().Select(OpenDump.SourceName)));
+        ulong[] returns =
+        [
+            .. workers.Except(unwalked).SelectMany(w => w.Thread.EnumerateStackTrace())
+                .Where(f => f.Method is { } method && OpenDump.SourceName(method) == blockingMethod)
+                .Select(f => f.InstructionPointer).Distinct(),
+        ];
+        Assert.All(unwalked, w => Assert.True(
+            StackWords(w.Thread).Any(returns.Contains),
+            $"The stack of worker {w.Thread.ManagedThreadId}, which has no registers in the dump, holds no address {blockingMethod} goes on from."));
         int blocked = unwalked.Length + workers.Except(unwalked).Count(w => OpenDump.Frames(w.Thread).Contains(blockingMethod));
         Assert.Equal(state.Counters!.ActiveWorkerThreads, blocked);
         Assert.Equal(corpusCase.Facts["queuedWorkItems"]!.GetValue<int>(), state.Queues!.Count + blocked);
@@ -326,5 +333,18 @@ public sealed class ThreadPoolStateTests
         ClrObject target = Assert.Single(callbacks.Select(c => c.Target).DistinctBy(t => t.Address));
         Assert.Equal(method.Type.DisplayName, target.Type?.DisplayName);
         Assert.All(callbacks, c => Assert.False(c.State.IsValid));
+    }
+
+    // The words of a thread's stack from the innermost frame the runtime reports references of, which it finds without the
+    // thread's registers, to the end of the memory the dump holds there.
+    private static IEnumerable<ulong> StackWords(ClrThread thread)
+    {
+        IDataReader memory = thread.Runtime.DataTarget.DataReader;
+        ulong at = thread.EnumerateStackRoots().Select(r => r.StackFrame?.StackPointer ?? 0).Where(sp => sp != 0).Min();
+        while (memory.ReadPointer(at, out ulong word))
+        {
+            yield return word;
+            at += (ulong)memory.PointerSize;
+        }
     }
 }

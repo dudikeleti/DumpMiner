@@ -137,7 +137,7 @@ internal sealed class NativeCode
             if (NativeDisassembler.ReadCode(session, runtime, module, sources, start, (int)size) is not ({ } code, _))
             {
                 (ulong Start, ulong Size) part = regions.First(r => inside - r.Start < r.Size);
-                return Part(memory, part.Start, part.Start + part.Size, address, returns, [.. session.Dac!.IlOffsets(part.Start, part.Size).Select(static m => m.Start)]) is { Count: > 0 } known
+                return Part(memory, part.Start, part.Start + part.Size, address, returns, [.. session.Dac!.IlOffsets(part.Start, part.Size).Select(static m => m.Start)], i => targets.For(i)) is { Count: > 0 } known
                     ? new NativeCode(known, windows, i => targets.For(i), isWhole: false, hasStart: known[0].IP == regions[0].Start)
                     : null;
             }
@@ -164,7 +164,9 @@ internal sealed class NativeCode
     /// <param name="address">The address, or the end of the code.</param>
     /// <param name="returns">Whether a call returns there.</param>
     /// <param name="starts">Addresses where an instruction is known to start, such as those of the runtime's map.</param>
-    public static IReadOnlyList<Instruction> Part(IDataReader memory, ulong start, ulong end, ulong address, bool returns, IReadOnlyCollection<ulong> starts)
+    /// <param name="targets">What a call reaches; null when that is not known.</param>
+    public static IReadOnlyList<Instruction> Part(
+        IDataReader memory, ulong start, ulong end, ulong address, bool returns, IReadOnlyCollection<ulong> starts, Func<Instruction, CallTarget?> targets)
     {
         ulong first = address;
         ulong last = address;
@@ -185,7 +187,20 @@ internal sealed class NativeCode
             return [];
         }
 
-        ulong from = first == start ? start : starts.Where(s => s >= first && s < address).Append(FirstStart(bytes.AsSpan(0, (int)(address - first)), first, start, end, returns) ?? address).Min();
+        ulong from;
+        if (first == start)
+        {
+            from = start;
+        }
+        else
+        {
+            // Other bytes than a call's do not name a method or a helper of the runtime.
+            byte[] before = bytes[..(int)(address - first)];
+            IEnumerable<ulong> calls = Enumerable.Range(0, before.Length).Select(at => Decoded(before[at..], first + (ulong)at).First())
+                .Where(i => IsCall(i) && targets(i) is { Method: not null } or { Helper: not null }).Select(static i => i.IP);
+            from = starts.Where(s => s >= first && s < address).Concat(calls).Append(FirstStart(before, first, start, end, returns) ?? address).Min();
+        }
+
         return [.. Decoded(bytes[(int)(from - first)..], from).TakeWhile(static i => !i.IsInvalid)];
     }
 
