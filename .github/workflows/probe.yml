@@ -1,0 +1,61 @@
+name: Probe
+
+# A narrow run of one branch: how the crash corpus does on Windows. It never reaches the default branch.
+on:
+  push:
+    branches: [claude/project-thread-w6wn9a-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  crashes:
+    name: Crash corpus (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: |
+          dotnet restore --locked-mode
+          dotnet build corpus/DumpMiner.Corpus --no-restore -c Release
+          dotnet build tests/DumpMiner.Corpus.Tests --no-restore -c Release
+          dotnet build src/DumpMiner.Cli --no-restore -c Release
+
+      - name: Generate
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build -c Release -f net11.0 -- generate --out "$RUNNER_TEMP/corpus"
+          --scenario crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
+          crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
+
+      # Held-out programs are measured once, at the end: nothing of them may show here.
+      - name: Take the held-out programs out of the labels
+        run: |
+          python - <<'PY'
+          import json, os, pathlib
+          for path in pathlib.Path(os.environ["RUNNER_TEMP"], "corpus").glob("*/labels.json"):
+              labels = json.loads(path.read_text(encoding="utf-8"))
+              crashes = labels["facts"]["crashes"]
+              held = {str(c["thread"]["managedThreadId"]) for c in crashes if c["heldOut"]}
+              labels["facts"]["crashes"] = [c for c in crashes if not c["heldOut"]]
+              labels["expected"] = [e for e in labels["expected"] if not any(s["kind"] == "thread" and str(s["id"]) in held for s in e["subjects"])]
+              path.write_text(json.dumps(labels), encoding="utf-8")
+          PY
+
+      - name: Measure
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/corpus" | sed -n '/What was null or zero/,$p'
+
+      - name: Test
+        if: success() || failure()
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build -c Release -- --filter-class "*FaultingValueTests"
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
