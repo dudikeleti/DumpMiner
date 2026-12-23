@@ -43,7 +43,7 @@ internal sealed class MissingValueRule : IRule
             .OfType<Missed>()];
         if (missed.Count == 0 || context.Session is not { } session)
         {
-            return new NotApplicable("No thread was throwing an exception for a null or a zero that a field of an object or an element of an array or a list held.");
+            return new RuledOut("No thread was throwing an exception for a null or a zero that a field of an object or an element of an array or a list held.");
         }
 
         if (context.HeapShortfall(HeapAccess.Objects) is { } shortfall)
