@@ -16,6 +16,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 |---|---|---|
 | `idle` | none (control case: any finding is a false positive); the waiting worker's stack points into a buffer of numbers at an element that holds the method table of `System.Object`, where no object starts, and is all that references the worker's work item | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
+| `imported-order-crash` | `NullReferenceException` in `Greeting.For`, which reads the name of the customer of an order that has none; three of the program's 420 orders have none, and all three were imported, as were five of the others: a [crash program](#programs-with-many-objects), compiled as a release build | crash dump written by the runtime |
 | `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
 | `stack-overflow` | Linux and Windows only: on the `MenuBuilder` thread, `Breadcrumbs.Trail` and `Breadcrumbs.Prefix` call each other until the stack runs out, because a category was moved under its own child | crash dump written by the runtime |
 | `fail-fast` | Linux and Windows only: on the `LedgerPoster` thread, `LedgerBook.Post` calls `Environment.FailFast` with a message and an `InvalidDataException`, because a journal batch is out of balance | crash dump written by the runtime |
@@ -225,6 +226,11 @@ and how many of the `others`. The living process counts these from its own
 objects. The tests check that the objects share nothing else: they go through
 every field of them.
 
+The finding of these comparisons, `missing-value`, is tolerated in the labels and
+not expected: how many it finds is measured against `comparison`. The scenario
+`imported-order-crash`, which every tool's tests read, is one of these programs in
+a process of its own, and its labels expect the finding.
+
 11 of the 31 are held out like those above.
 
 Each scenario other than the UI ones runs once per target framework of the
@@ -416,6 +422,7 @@ Problem categories:
 | `async-hang` | async calls wait forever for tasks that nothing else can complete |
 | `exception-storm` | many exceptions of one type, thrown at one place, were caught and dropped since the last garbage collection |
 | `high-cpu` | threads run code of the program and wait for nothing, so each keeps a processor busy: a loop that never ends, a spin, a regular expression that backtracks without end |
+| `missing-value` | an exception was thrown for a null or a zero in a field or an element, and other objects of the type, or other elements, can be compared with it |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
 `after-fix.dmp` for a series with a fix, and `series.json` instead of

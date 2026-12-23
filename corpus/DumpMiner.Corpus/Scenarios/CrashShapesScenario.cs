@@ -63,6 +63,8 @@ internal sealed class CrashShapesScenario : Scenario
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => CrashFacts.Findings(facts, Problem);
 
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => CrashFacts.Comparisons(facts);
+
     /// <summary>Runs the shapes until the runtime has compiled them at the highest tier.</summary>
     private static void WarmUp(IReadOnlyList<CrashShape> shapes)
     {

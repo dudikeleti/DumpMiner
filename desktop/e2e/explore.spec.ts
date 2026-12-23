@@ -1529,6 +1529,44 @@ test.describe('the explorer', () => {
         await expectQueryAnswer(heap, sized);
     });
 
+    test('imported-order-crash.net11.0: a crash on a missing value says how many other objects are without it and what they share, and lists them', async ({
+        page,
+    }) => {
+        const dump = corpusDump('imported-order-crash.net11.0');
+        const [report] = await Promise.all([cliJson<AnalysisReport>('analyze', dump), analyze(page, dump)]);
+        const finding = report.findings.find((f) => f.problem === 'missing-value');
+        const compared = Object.values(report.evidence).find((e) => e.kind === 'value-comparison');
+        const [trait, ...others] = compared?.traits ?? [];
+        if (finding === undefined || compared === undefined || trait === undefined) {
+            throw new Error('The command-line tool compares no objects.');
+        }
+
+        expect(others).toEqual([]);
+        await page
+            .getByRole('region', { name: 'Other findings' })
+            .getByRole('listitem')
+            .filter({ hasText: finding.message.text })
+            .getByRole('button')
+            .first()
+            .click();
+        const drawer = page.getByRole('dialog');
+        await expect(drawer.getByRole('columnheader')).toHaveText([
+            'What they share',
+            `Of the ${count(compared.countMissing)} with null`,
+            `Of the ${count(compared.count - compared.countMissing)} others`,
+            'The one that the code used',
+        ]);
+        await expect(drawer.getByRole('rowheader')).toHaveText(`${trait.field} is ${trait.value?.member ?? ''} (${trait.value?.text ?? ''})`);
+        await expect(drawer.locator('tbody td')).toHaveText([count(trait.count), count(trait.countOfOthers), 'yes']);
+        await expectAccessible(page);
+
+        await drawer.getByRole('link', { name: `List the ${count(compared.countMissing)} without it` }).click();
+        const heap = await answered(page, 'Heap', 'query');
+        await expect(heap.locator('table.query-objects tbody tr')).toHaveCount(compared.countMissing);
+        await expect(heap.locator('table.query-objects tbody')).toContainText(compared.used[0]?.address ?? '');
+        await expectAccessible(page);
+    });
+
     test('requests-in-flight.net11.0: the web requests that were not answered, and how many of them have each value of a field', async ({ page }) => {
         const dump = corpusDump('requests-in-flight.net11.0');
         const path = '_features.Collection.Path';

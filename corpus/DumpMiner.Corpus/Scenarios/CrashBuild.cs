@@ -59,6 +59,9 @@ internal static class CrashFacts
     // The library whose frames an analysis does not blame for an exception.
     private const string CoreLibrary = "System.Private.CoreLib";
 
+    /// <summary>The problem category of a comparison with other objects.</summary>
+    public const string MissingValueProblem = "missing-value";
+
     private static readonly ConcurrentDictionary<Assembly, FieldGetters> Getters = new();
 
     public static JsonObject Of(CrashProgram program, int managedThreadId, string exceptionType)
@@ -90,6 +93,35 @@ internal static class CrashFacts
            group Subject.Thread(crash!["thread"]!["managedThreadId"]!.GetValue<int>()) by (Type: crash["exceptionType"]!.GetValue<string>(), Method: crash["method"]!.GetValue<string>()) into threads
            select new ExpectedFinding(problem, [.. threads, Subject.Type(threads.Key.Type)]),
     ];
+
+    /// <summary>
+    /// A finding for each field, and each collection, that held the null or the zero of a crash: it is true that others can
+    /// be compared with it. Whether they are compared right is measured against <c>comparison</c>, not by these.
+    /// </summary>
+    public static IReadOnlyList<ExpectedFinding> Comparisons(JsonObject facts) =>
+    [
+        .. facts["crashes"]!.AsArray()
+            .Where(static crash => crash!["comparison"]?["objects"]?.GetValue<int>() != 0)
+            .SelectMany(static crash => crash!["sources"]!.AsArray())
+            .SelectMany(static source => source!["orAs"]!.AsArray().Prepend(source))
+            .Select(static source => PlaceOnHeap(source!))
+            .OfType<string>()
+            .Distinct()
+            .Select(static place => new ExpectedFinding(MissingValueProblem, [Subject.Field(place)])),
+    ];
+
+    /// <summary>The field, or the array or list of an element; null for a place that no other object has.</summary>
+    private static string? PlaceOnHeap(JsonNode source)
+    {
+        string name = source["name"]!.GetValue<string>();
+        return source["kind"]!.GetValue<string>() switch
+        {
+            // The runtime keeps the length of an array beside its elements, not in a field.
+            "field" when name != "System.Array.Length" => name,
+            "element" => name[..name.LastIndexOf('[')],
+            _ => null,
+        };
+    }
 
     private static JsonObject Crash(string name, bool heldOut, int managedThreadId, string exceptionType, CrashLabel label, Assembly build) => exceptionType != label.Exception
         ? throw new InvalidOperationException($"{name} threw {exceptionType}, not {label.Exception}.")
