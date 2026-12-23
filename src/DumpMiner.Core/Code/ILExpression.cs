@@ -86,6 +86,9 @@ internal sealed record ILCast(int At, ILExpression Value, DeclaredType Type, boo
 {
     /// <summary>Whether the type is a class that is no instantiation, so that its name tells whether an object is one.</summary>
     public bool ToPlainClass { get; init; }
+
+    /// <summary>Whether the type is an interface that is no instantiation.</summary>
+    public bool ToPlainInterface { get; init; }
 }
 
 /// <summary>A value as another representation of it: boxed, unboxed, wider or narrower.</summary>
@@ -101,8 +104,11 @@ internal sealed record ILArithmetic(int At, OpCode Operation, ILExpression Left,
 /// <summary>A constant: null, a number or a string.</summary>
 internal sealed record ILConstant(int At, object? Value) : ILExpression(At);
 
-/// <summary>One of several values, by the way the method took.</summary>
-internal sealed record ILChoice(int At, ImmutableArray<ILExpression> Values) : ILExpression(At);
+/// <summary>One of several values, by the way the method took to an operation.</summary>
+/// <param name="At">The operation.</param>
+/// <param name="Values">The values.</param>
+/// <param name="From">For each of them, the operation that control came from; -1 when it can have come from several.</param>
+internal sealed record ILChoice(int At, ImmutableArray<ILExpression> Values, ImmutableArray<int> From) : ILExpression(At);
 
 /// <summary>The address of a method's code, as a delegate is made of.</summary>
 internal sealed record ILFunction(int At, CodeMember Method) : ILExpression(At);

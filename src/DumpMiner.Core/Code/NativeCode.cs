@@ -18,6 +18,7 @@ internal sealed class NativeCode
     private const int UnixVolatile = WindowsVolatile | 0b1100_0000;
 
     private const uint MaxBytes = 1 << 20;
+    private const string ThrowHelpers = "Internal.Runtime.CompilerHelpers.ThrowHelpers.";
 
     private readonly Dictionary<ulong, int> _byAddress = [];
     private readonly List<int>[] _before;
@@ -56,7 +57,7 @@ internal sealed class NativeCode
         {
             Instruction instruction = instructions[i];
             if (instruction.FlowControl is not (FlowControl.UnconditionalBranch or FlowControl.IndirectBranch or FlowControl.Return or FlowControl.Interrupt or FlowControl.Exception)
-                && i + 1 < instructions.Count && instructions[i + 1].IP == instruction.NextIP)
+                && i + 1 < instructions.Count && instructions[i + 1].IP == instruction.NextIP && !Throws(i))
             {
                 _before[i + 1].Add(i);
             }
@@ -140,4 +141,11 @@ internal sealed class NativeCode
 
     /// <summary>The number <see cref="X64Registers"/> gives a general-purpose register or a part of it; null for any other register.</summary>
     public static int? Number(Register register) => register.IsGPR() ? register.GetFullRegister() - Register.RAX : null;
+
+    // Code that is not optimized calls what throws, such as for an index out of range, right behind the branch that skips the call.
+    private bool Throws(int index)
+    {
+        return index > 0 && IsCall(index) && Instructions[index - 1] is { FlowControl: FlowControl.ConditionalBranch } skips && skips.NearBranchTarget == Instructions[index].NextIP
+            && Target(index)?.Method?.Name.StartsWith(ThrowHelpers, StringComparison.Ordinal) == true;
+    }
 }

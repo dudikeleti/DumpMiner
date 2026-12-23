@@ -32,8 +32,10 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     public IReadOnlyList<ScopedOperation>? Method(CrashFrame frame) => StatementOperations.OfMethod(frame, expressions);
 
     /// <summary>The calls in the statement a frame stopped in, in the order they run.</summary>
-    public IEnumerable<(ScopedOperation Operation, ILCall Call)> Calls(CrashFrame frame) =>
-        Statement(frame).Select(static o => (Operation: o, Call: o.Scope.Flow.CallAt(o.Index)!)).Where(static c => c.Call is not null);
+    public IEnumerable<(ScopedOperation Operation, ILCall Call)> Calls(CrashFrame frame) => Calls(Statement(frame));
+
+    private static IEnumerable<(ScopedOperation Operation, ILCall Call)> Calls(IReadOnlyList<ScopedOperation> operations) =>
+        operations.Select(static o => (Operation: o, Call: o.Scope.Flow.CallAt(o.Index)!)).Where(static c => c.Call is not null);
 
     /// <summary>
     /// The expression that the caller of a frame passed as one of its arguments, counting <c>this</c>; null when the caller's
@@ -48,17 +50,33 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             return null;
         }
 
-        List<(ScopedOperation Operation, ILCall Call)> made = [.. Calls(caller).Where(c => IsCallTo(c.Call, called)).DistinctBy(static c => (c.Operation.Scope, c.Call.At))];
+        List<(ScopedOperation Operation, ILCall Call)> made = CallsTo(called, Statement(caller));
+        if (made.Count == 0)
+        {
+            // A method that ends with a call can leave the stack before it, and the compiler of the library puts short ones into others.
+            made = CallsTo(called, StatementOperations.WithCalled(caller, expressions));
+        }
+
         if (made.Count > 1)
         {
             // Of several calls to the method in one statement, one that passes what the code did not is not the one.
             made = [.. made.Where(c => Passes(caller, called, c))];
         }
 
+        // A method that calls its own base with the same arguments passes the same.
+        if (made.Count > 1 && made.Select(c => Expression(c.Call, called, argument) is { } e ? expressions.Simplify(c.Operation.Place(e)) : (CodePlace?)null).ToList() is [{ } first, .. var others]
+            && others.All(o => o is { } other && other.Is(first)))
+        {
+            made = [made[0]];
+        }
+
         return made is [var (operation, call)] && Expression(call, called, argument) is { } expression
             ? new PassedValue(operation.Place(expression), at, Native(caller, called, argument))
             : null;
     }
+
+    private static List<(ScopedOperation Operation, ILCall Call)> CallsTo(CrashFrame called, IReadOnlyList<ScopedOperation> operations) =>
+        [.. Calls(operations).Where(c => IsCallTo(c.Call, called)).DistinctBy(static c => (c.Operation.Scope, c.Call.At))];
 
     // Whether everything the caller's native code left in the registers of the call can be what the IL's call passes.
     private bool Passes(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made)

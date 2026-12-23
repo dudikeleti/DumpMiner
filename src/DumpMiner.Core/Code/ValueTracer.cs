@@ -29,9 +29,6 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
 {
     private const int MaxSteps = 24;
 
-    // The names the compiler gives the types it makes for captured variables and for methods that stop and go on.
-    private const string ClosureType = "<>c__DisplayClass";
-
     // Whether the last step reached where the value came from.
     private bool _ends;
 
@@ -101,8 +98,9 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
                 return (place.With(address), frame, null);
             case ILCall { Arguments: [var converted] } call when ExpressionReader.IsConversion(call.Method):
                 return (place.With(converted), frame, native);
-            case ILChoice { Values: var values }:
-                return Pick([.. values.Select(v => (CodePlace?)place.With(v))], native) is { } chosen ? (chosen, frame, native) : null;
+            case ILChoice choice:
+                return Pick([.. choice.Values.Zip(choice.From).Where(v => !IsRuledOut(place.With(v.First), choice.At, v.Second)).Select(v => (CodePlace?)place.With(v.First))], native) is { } chosen
+                    ? (chosen, frame, native) : null;
             case ILArgument argument:
                 return Argument(place, argument, frame, native, found);
             case ILLocal local:
@@ -111,7 +109,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
                     found.Add(new ValueSource { Kind = ValueSourceKind.Local, Name = name, Method = MethodName(place.Scope) });
                 }
 
-                return Pick(ExpressionReader.Sources(place), native) is { } written ? (written, frame, native) : null;
+                return Written(place, native) is { } written ? (written, frame, native) : null;
             case ILField field:
                 return Field(place, field, null, frame, native, found);
             case ILElement element:
@@ -167,13 +165,95 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             found.Add(new ValueSource { Kind = ValueSourceKind.Argument, Name = name, Method = MethodName(place.Scope) });
         }
 
-        return written is not [null] ? Pick(written, native) is { } chosen ? (chosen, frame, native) : null
+        return written is not [null] ? Written(place, native) is { } chosen ? (chosen, frame, native) : null
             : passed is not { } given ? null
             : (given.Place, given.Frame, given.Native);
     }
 
+    // What wrote the variable last, on a way that the method can have taken with the variable missing.
+    private CodePlace? Written(CodePlace variable, NativeValue? native)
+    {
+        IReadOnlyList<CodePlace?> written = ExpressionReader.Sources(variable, (tested, set) => (set && ILExpression.Same(tested, variable.Expression)) || IsImpossible(variable.With(tested), set));
+        return Pick([.. written.Where(v => v is not { } value || value.Expression.At < 0 || !IsRuledOut(value, value.Expression.At, -1))], native);
+    }
+
+    // Whether the method went another way than the one a value came by, or found on that way that the value was not missing.
+    private bool IsRuledOut(CodePlace value, int at, int from)
+    {
+        ILFlow flow = value.Scope.Flow;
+        ILExpression expression = value.Expression.Unconverted;
+        return flow.Conditions(at, from).Any(c => IsImpossible(value.With(c.Value), c.IsSet)
+            || (c.IsSet && ILExpression.Same(c.Value, expression) && (c.Value.At == expression.At || flow.HasOneValue(expression))));
+    }
+
+    // Whether what a branch tested shows in the dump the other way. Only variables that had one value can still tell.
+    private bool IsImpossible(CodePlace tested, bool set)
+    {
+        return IsStable(tested.Expression) && expressions.Read(tested) is { Kind: not (DumpValueKind.Unknown or DumpValueKind.Struct) } now
+            && (now.Kind == DumpValueKind.Something || now.Bits != 0) != set;
+
+        bool IsStable(ILExpression expression) => expression switch
+        {
+            ILConstant => true,
+            ILArgument or ILLocal => tested.Scope.Flow.HasOneValue(expression),
+            ILConversion { Value: var value } => IsStable(value),
+            ILArithmetic { Left: var left, Right: { } right } => IsStable(left) && IsStable(right),
+            _ => false,
+        };
+    }
+
+    // The task or the like whose result an expression waits for; null for any other expression.
+    private static CodePlace? Awaited(CodePlace place)
+    {
+        if (place.Expression is not ILCall { Arguments: [var waited, ..], Method: var method }
+            || !(method is { Name: "GetResult", Type: var awaiter } && awaiter.StartsWith("System.Runtime.CompilerServices.", StringComparison.Ordinal))
+                && method is not ({ Name: "Await", Type: "System.Runtime.CompilerServices.AsyncHelpers" } or { Name: "get_Result", Type: "System.Threading.Tasks.Task<TResult>" or "System.Threading.Tasks.ValueTask<TResult>" }))
+        {
+            return null;
+        }
+
+        CodePlace at = place.With(waited);
+        for (int step = 0; step < MaxSteps; step++)
+        {
+            switch (at.Expression)
+            {
+                case ILAddress { Of: var of }:
+                    at = at.With(of);
+                    continue;
+                case ILCall { Method.Name: "GetAwaiter" or "ConfigureAwait" or "AsTask", Arguments: [var inner, ..] }:
+                    at = at.With(inner);
+                    continue;
+                case ILLocal:
+                    // The awaiter comes back from the state machine when the method went on after a wait.
+                    CodePlace[] sources = [.. ExpressionReader.Sources(at).OfType<CodePlace>().Where(static s => s.Expression is not ILField { Field.Name: ['<', '>', 'u', ..] })];
+                    if (sources is [var only])
+                    {
+                        at = only;
+                        continue;
+                    }
+
+                    return at;
+                default:
+                    return at;
+            }
+        }
+
+        return at;
+    }
+
     private (CodePlace, int, NativeValue?)? Returned(CodePlace place, ILCall call, int frame, NativeValue? native, List<ValueSource> found)
     {
+        if (Awaited(place) is { } awaited)
+        {
+            if (awaited.Expression is ILCall { Creates: false, Method: var waitedFor })
+            {
+                found.Add(new ValueSource { Kind = ValueSourceKind.Return, Name = MethodName(waitedFor) });
+                _ends = true;
+            }
+
+            return null;
+        }
+
         CodePlace simple = expressions.Simplify(place);
         if (simple.Expression is ILCall)
         {
@@ -193,13 +273,12 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
 
     private (CodePlace, int, NativeValue?)? Field(CodePlace place, ILField field, CodeMember? through, int frame, NativeValue? native, List<ValueSource> found)
     {
-        string type = field.Field.Type[(field.Field.Type.LastIndexOf('+') + 1)..];
-        if (type.StartsWith(ClosureType, StringComparison.Ordinal))
+        if (field.Field.OfClosure)
         {
             return Captured(place, field, frame, found);
         }
 
-        if (type.StartsWith('<') && StateMachineField().Match(field.Field.Name) is { Success: true } variable)
+        if (OfStateMachine(field.Field) is { } variable)
         {
             // The variables of a method that stops and goes on are fields of its state machine.
             string method = MethodName(place.Scope);
@@ -212,14 +291,19 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
                 found.Add(new ValueSource { Kind = ValueSourceKind.Argument, Name = variable.Groups["argument"].Value, Method = method });
             }
 
-            CodePlace?[] stored = [.. place.Scope.Flow.Stored(field.Target, field.Field).Select(v => (CodePlace?)place.With(v))];
-            return Pick(stored, native) is { } written ? (written, frame, native) : null;
+            return Pick(Stored(place, field), native) is { } written ? (written, frame, native) : null;
         }
 
-        if (ElementOf(place, field) is { } element)
+        if (ElementOf(place, field, native) is { } element)
         {
             found.Add(new ValueSource { Kind = ValueSourceKind.Element, Name = element });
             _ends = true;
+            return null;
+        }
+
+        // How the library works inside means nothing to a reader, unless its code is where the value was used.
+        if (found.Count > 0 && !IsProgram(field.Field) && !IsProgram(place.Scope) && (place.Scope.Caller is not { } caller || !IsProgram(caller)))
+        {
             return null;
         }
 
@@ -234,6 +318,11 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
         _ends = true;
         return null;
     }
+
+    private static CodePlace?[] Stored(CodePlace place, ILField field) => [.. place.Scope.Flow.StoredLast(Math.Max(field.At, 0), field.Field).Select(v => (CodePlace?)place.With(v))];
+
+    // The variable of a method that stops and goes on that a field of its state machine is; null for any other field.
+    private static Match? OfStateMachine(CodeMember field) => field.OfStateMachine && StateMachineField().Match(field.Name) is { Success: true } variable ? variable : null;
 
     // A captured variable is a field of an object that the method which declares the variable made.
     private (CodePlace, int, NativeValue?)? Captured(CodePlace place, ILField field, int frame, List<ValueSource> found)
@@ -287,32 +376,36 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
     {
         IEnumerable<string> indexes = element.Indexes.Select((index, i) => expressions.Read(place.With(index)) is { Kind: DumpValueKind.Number } read
             ? read.AsNumber.ToString(CultureInfo.InvariantCulture)
-            : i == 0 && element.Indexes.Length == 1 && IndexOf(place.With(element.Array), native) is { } traced ? traced.ToString(CultureInfo.InvariantCulture) : "?");
+            : i == 0 && element.Indexes.Length == 1 && IndexOf(native) is { } traced ? traced.ToString(CultureInfo.InvariantCulture) : "?");
         return $"{CollectionName(place.With(element.Array))}[{string.Join(", ", indexes)}]";
     }
 
-    // The index of the element that an instruction loaded, by its address.
-    private long? IndexOf(CodePlace array, NativeValue? native)
+    // The index of the element that an instruction loaded: by its address, or as the only one without a value.
+    private long? IndexOf(NativeValue? native)
     {
         while (native is { Kind: NativeValueKind.Choice })
         {
             native = native.Choices.FirstOrDefault(c => c.Kind == NativeValueKind.Loaded && c.Index is not null);
         }
 
-        if (native is not { Kind: NativeValueKind.Loaded, Base.Now: { } start } || (native.Index is not null && native.Index.Now is null))
+        if (native is not { Kind: NativeValueKind.Loaded, Base: { Now: { } start } from })
         {
             return null;
         }
 
-        ulong address = start + (ulong)native.Displacement + ((native.Index?.Now ?? 0) * (ulong)native.Scale);
-        ulong? known = expressions.Read(array).Object ?? start;
-        return known is { } at && expressions.TypeAt(at) is { IsArray: true, ComponentSize: > 0 } type && address >= type.GetArrayElementAddress(at, 0)
-            ? (long)(address - type.GetArrayElementAddress(at, 0)) / type.ComponentSize
-            : null;
+        if (native.Index is null or { Now: not null })
+        {
+            ulong address = start + (ulong)native.Displacement + ((native.Index?.Now ?? 0) * (ulong)native.Scale);
+            return expressions.ArrayAround(address) is { } array && array.Type.ComponentSize > 0 && array.Type.GetArrayElementAddress(array.Address, 0) is var first && address >= first
+                ? (long)(address - first) / array.Type.ComponentSize
+                : null;
+        }
+
+        return zero ? null : expressions.OnlyMissing(start, from is { Kind: NativeValueKind.Loaded, Base.Now: { } holder } ? holder : null);
     }
 
     // An enumerator of a collection holds the element it stands at; the reader knows the collection.
-    private string? ElementOf(CodePlace place, ILField field)
+    private string? ElementOf(CodePlace place, ILField field, NativeValue? native)
     {
         if (field.Field.PropertyName is null && !field.Field.Name.Contains("current", StringComparison.OrdinalIgnoreCase)
             || !field.Field.Type.StartsWith("System.", StringComparison.Ordinal) || !field.Field.Type.EndsWith("Enumerator", StringComparison.Ordinal) || field.Target is not { } enumerator)
@@ -343,8 +436,9 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
         }
 
         // The enumerator's index is already at the next element.
-        DumpValue next = expressions.Read(place.With(enumerator)) is var holder ? expressions.Member(holder, "_index") : default;
-        return $"{CollectionName(at.With(collection))}[{(next.Kind == DumpValueKind.Number ? (next.AsNumber - 1).ToString(CultureInfo.InvariantCulture) : "?")}]";
+        DumpValue next = expressions.Beside(place.With(enumerator), field.Field, "_index");
+        long? index = next.Kind == DumpValueKind.Number ? next.AsNumber - 1 : IndexOf(native);
+        return $"{CollectionName(at.With(collection))}[{index?.ToString(CultureInfo.InvariantCulture) ?? "?"}]";
     }
 
     // What the reader knows a collection by: the field that holds it, else the variable or the method it came from.
@@ -358,6 +452,14 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             {
                 case ILField { Target: { } target, Field: { IsField: true } inside } when inside.Type.StartsWith("System.Collections.", StringComparison.Ordinal):
                     at = at.With(target);
+                    continue;
+                case ILField { Field: var field } variable when OfStateMachine(field) is not null:
+                    if (Stored(at, variable) is not [{ } from])
+                    {
+                        return Text(at, at.Expression, 0);
+                    }
+
+                    at = from;
                     continue;
                 case ILField { Field: var field }:
                     return $"{field.Type}.{field.SourceName}";
@@ -404,6 +506,8 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
 
     private static bool IsThis(CodePlace place) => place.Expression is ILArgument { Index: 0 } && !place.Scope.Flow.Method.Member.IsStatic;
 
+    private static bool IsProgram(CodeMember field) => field.Definition is not ({ } module, _, _) || RuleSupport.IsProgramFrame(field.ToString(), ClrMapping.FileName(module.Name));
+
     private static bool IsProgram(CodeScope scope) => scope.Caller is null
         ? CrashStack.IsProgram(scope.Frame)
         : RuleSupport.IsProgramFrame(scope.Flow.Method.Member.ToString(), ClrMapping.FileName(scope.Flow.Method.Module.Name));
@@ -433,11 +537,18 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             case ILConversion { Value: var value }:
                 return Text(place, value, depth + 1);
             case ILField { Target: var target, Field: var field }:
-                string name = StateMachineField().Match(field.Name) is { Success: true } variable && field.Type.Contains("+<", StringComparison.Ordinal)
-                    ? variable.Groups["local"].Success ? variable.Groups["local"].Value : variable.Groups["argument"].Value
-                    : field.SourceName;
+                if (OfStateMachine(field) is { } variable)
+                {
+                    return variable.Groups["local"].Success ? variable.Groups["local"].Value
+                        : variable.Groups["argument"].Success ? variable.Groups["argument"].Value
+                        : Stored(place, (ILField)expression) is [{ } stored] ? Text(stored, stored.Expression, depth + 1)
+                        : field.Name.EndsWith("this", StringComparison.Ordinal) ? "this"
+                        : "…";
+                }
+
+                string name = field.SourceName;
                 string? holder = target is null ? ShortName(field.Type) : IsThis(place.With(target)) && place.Scope.Caller is null ? null
-                    : field.Type.Contains(ClosureType, StringComparison.Ordinal) ? null : Text(place, target, depth + 1);
+                    : field.OfClosure ? null : Text(place, target, depth + 1);
                 return holder is null ? name : $"{holder}.{name}";
             case ILElement { Array: var array, Indexes: var indexes }:
                 return $"{Text(place, array, depth + 1)}[{string.Join(", ", indexes.Select(i => Text(place, i, depth + 1)))}]";
@@ -453,6 +564,8 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
                 return $"new {ShortName(constructor.Type)}(…)";
             case ILCall { Arguments: [var converted] } call when ExpressionReader.IsConversion(call.Method):
                 return Text(place, converted, depth + 1);
+            case ILCall when Awaited(place.With(expression)) is { } awaited:
+                return $"(await {Text(awaited, awaited.Expression, depth + 1)})";
             case ILCall { Method: var method, Arguments: var arguments }:
                 string on = method.IsStatic || arguments.IsEmpty ? ShortName(method.Type) : Text(place, arguments[0], depth + 1);
                 IEnumerable<string> rest = arguments.Skip(method.IsStatic ? 0 : 1).Select(a => Text(place, a, depth + 1));

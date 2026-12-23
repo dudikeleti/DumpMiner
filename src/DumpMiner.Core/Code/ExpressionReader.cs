@@ -23,16 +23,12 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private readonly FieldSignatures _signatures = new(session);
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
-    private readonly Dictionary<(CrashFrame Frame, int Index), ulong> _learned = [];
 
     /// <summary>
     /// Finds what the caller of a frame passed as an argument, for one that the frame no longer keeps; null when nothing
     /// looks for it.
     /// </summary>
     public Func<CrashFrame, int, CodePlace?>? Calls { get; set; }
-
-    /// <summary>Keeps what the native code shows an argument of a frame was, for when the library does not read it.</summary>
-    public void Learn(CrashFrame frame, int argument, ulong value) => _learned[(frame, argument)] = value;
 
     /// <summary>
     /// The place an expression reads its value from, written with the variables of the frame: through conversions, the
@@ -86,9 +82,64 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// The expressions that the value of a variable or an argument came from, one for each that wrote it last; null for the
     /// value it had when the method started. Empty for any other expression.
     /// </summary>
-    public static IReadOnlyList<CodePlace?> Sources(CodePlace place) => place.Expression is ILLocal or ILArgument
-        ? [.. place.Scope.Flow.Values(place.Expression, Math.Max(place.Expression.At, 0)).Select(v => v is null ? (CodePlace?)null : place.With(v))]
+    /// <param name="place">The variable or argument.</param>
+    /// <param name="impossible">Tells the ways that the method cannot have taken, as <see cref="ILFlow.Values"/> asks for.</param>
+    public static IReadOnlyList<CodePlace?> Sources(CodePlace place, Func<ILExpression, bool, bool>? impossible = null) => place.Expression is ILLocal or ILArgument
+        ? [.. place.Scope.Flow.Values(place.Expression, Math.Max(place.Expression.At, 0), impossible).Select(v => v is null ? (CodePlace?)null : place.With(v))]
         : [];
+
+    /// <summary>
+    /// The values that a field of a struct in a local variable can have: those that the struct's constructor and the methods
+    /// called on the variable store there. Null when code that is not read may store others.
+    /// </summary>
+    public IReadOnlyList<CodePlace>? StoresOf(CodePlace place) => place.Expression is ILField { Field.OfStruct: true, Target: { } target } field ? StoresOf(place.With(target), field.Field, 0) : null;
+
+    private List<CodePlace>? StoresOf(CodePlace holder, CodeMember field, int depth)
+    {
+        switch (holder.Expression)
+        {
+            case ILAddress { Of: var of } when depth < MaxDepth:
+                return StoresOf(holder.With(of), field, depth + 1);
+            case ILArgument argument when depth < MaxDepth && holder.Scope.Passed(argument.Index) is { } passed && Sources(holder) is [null]:
+                return StoresOf(passed, field, depth + 1);
+            case ILCall { Creates: true } made when depth < MaxDepth:
+                return Enter(holder.Scope, made) is { } constructor ? Written(constructor) : null;
+            case ILCall { Creates: false } call when depth < MaxDepth && Enter(holder.Scope, call) is { } maker:
+                return Returned(maker).ToList() is [var only] ? StoresOf(only, field, depth + 1) : null;
+            case ILLocal when depth < MaxDepth:
+                List<CodePlace> stores = [];
+                foreach (CodePlace? source in Sources(holder))
+                {
+                    if (source is not { } written || StoresOf(written, field, depth + 1) is not { } from)
+                    {
+                        return null;
+                    }
+
+                    stores.AddRange(from);
+                }
+
+                ILFlow flow = holder.Scope.Flow;
+                for (int i = 0; i < flow.Method.Operations.Count; i++)
+                {
+                    if (flow.Reaches(i, Math.Max(holder.Expression.At, 0)) && flow.CallAt(i) is { Creates: false, Method: { IsStatic: false, IsConstructor: false }, Arguments: [ILAddress { Of: var on }, ..] } changing && ILExpression.Same(on, holder.Expression))
+                    {
+                        if (Enter(holder.Scope, changing) is not { } method)
+                        {
+                            return null;
+                        }
+
+                        stores.AddRange(Written(method));
+                    }
+                }
+
+                return stores;
+            default:
+                return null;
+        }
+
+        List<CodePlace> Written(CodeScope method) =>
+            [.. method.Flow.StoredIn(field).Where(static s => s.Holder is ILArgument { Index: 0 }).Select(s => new CodePlace(method, s.Value))];
+    }
 
     /// <summary>What an expression holds in the dump, which may have been written since it was computed.</summary>
     public DumpValue Read(CodePlace place) => Read(place, 0);
@@ -96,13 +147,43 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// <summary>The type of the object at an address; null when no object starts there.</summary>
     public ClrType? TypeAt(ulong address) => ObjectAt(address)?.Type;
 
-    /// <summary>What a field of a struct or an object holds, by the field's name.</summary>
-    public DumpValue Member(DumpValue holder, string name)
+    /// <summary>The array that an address is in; null when it is in no array.</summary>
+    public ClrArray? ArrayAround(ulong address)
     {
-        ClrType? type = holder.Object is { } address ? TypeAt(address) : holder is { Kind: DumpValueKind.Struct, Type: var given } ? given : null;
-        ClrInstanceField? field = type?.Fields.FirstOrDefault(f => f.Name == name);
-        return field is null ? DumpValue.Unknown
-            : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)field.Offset : field.GetAddress(holder.Bits), field.ElementType, StructOf(field));
+        ClrObject found = ObjectAt(address) ?? runtime.Heap.FindPreviousObjectOnSegment(address);
+        return found is { IsValid: true, IsArray: true } && address - found.Address < found.Size ? found.AsArray() : null;
+    }
+
+    /// <summary>
+    /// The one element without a value among those that a collection uses of its array; null when there are more, and when
+    /// it is not known how many elements it uses.
+    /// </summary>
+    /// <param name="array">The array.</param>
+    /// <param name="holder">The object the array was loaded from; null when it is not known.</param>
+    public int? OnlyMissing(ulong array, ulong? holder)
+    {
+        if (ObjectAt(array) is not { IsArray: true, Type.ComponentType.IsObjectReference: true } found || found.AsArray() is not { Rank: 1 } elements
+            || holder is not { } owner || ObjectAt(owner) is not { Type: { Name: { } type } } from)
+        {
+            return null;
+        }
+
+        // A list keeps more places than it uses; what other collections of the library do is not known here.
+        int used = type.StartsWith("System.Collections.Generic.List<", StringComparison.Ordinal) ? from.ReadField<int>("_size")
+            : type.StartsWith("System.Collections.", StringComparison.Ordinal) ? 0
+            : elements.Length;
+        int[] missing = [.. Enumerable.Range(0, Math.Min(used, elements.Length)).Where(i => elements.GetObjectValue(i).IsNull).Take(2)];
+        return missing is [var only] ? only : null;
+    }
+
+    /// <summary>What another field of the struct or the object that holds a field holds, by its name.</summary>
+    public DumpValue Beside(CodePlace target, CodeMember field, string name)
+    {
+        DumpValue holder = Read(target);
+        ClrType? type = holder.Object is { } address ? TypeAt(address) : holder is { Kind: DumpValueKind.Struct, Type: var given } ? given ?? LayoutOf(target, field) : null;
+        ClrInstanceField? found = type?.Fields.FirstOrDefault(f => f.Name == name);
+        return found is null ? DumpValue.Unknown
+            : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)found.Offset : found.GetAddress(holder.Bits), found.ElementType, StructOf(found));
     }
 
     /// <summary>The field of a type, or of one it derives from, that a member names; null when the runtime does not list it.</summary>
@@ -131,8 +212,37 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             { Kind: DumpValueKind.Struct, Type: { } type } => type,
             _ => null,
         } : null;
-        return (Field(holder, field.Field) ?? Field(code.DeclaringType(field.Field), field.Field))?.Offset;
+        return (Field(holder, field.Field) ?? (field.Target is { } from ? Field(LayoutOf(place.With(from), field.Field), field.Field) : null))?.Offset;
     }
+
+    // The type to take a field's place from when the object or struct that holds it is not read: the definition, when every
+    // instantiation that can be there has its layout.
+    private ClrType? LayoutOf(CodePlace holder, CodeMember field) =>
+        code.HasOneLayout(field) || IsOverReferences(holder) ? code.DeclaringType(field) : null;
+
+    // Whether the code declares an expression as an instantiation over reference types alone.
+    private static bool IsOverReferences(CodePlace place, int depth = 0) => DeclaredTypeOf(place) is { } type && depth < MaxDepth
+        && (type.OverReferences || (type.OverParameters && place.Expression switch
+        {
+            // Its type parameters are those of what holds it.
+            ILField { Target: { } target } => IsOverReferences(place.With(target), depth + 1),
+            ILCall { Method: { IsStatic: false }, Creates: false, Arguments: [var on, ..] } => IsOverReferences(place.With(on), depth + 1),
+            ILArgument argument when place.Scope.Passed(argument.Index) is { } passed => IsOverReferences(passed, depth + 1),
+            ILAddress { Of: var of } => IsOverReferences(place.With(of), depth + 1),
+            _ => false,
+        }));
+
+    // What the code declares the type of an expression as; null for one whose type it does not say.
+    private static DeclaredType? DeclaredTypeOf(CodePlace place) => place.Expression switch
+    {
+        ILLocal { Index: var slot } when slot < place.Scope.Flow.Method.Locals.Length => place.Scope.Flow.Method.Locals[slot],
+        ILArgument argument => place.Scope.Flow.Method.Parameter(argument.Index)?.Type ?? (place.Scope.Passed(argument.Index) is { } passed ? DeclaredTypeOf(passed) : null),
+        ILField { Field.ValueType: var type } => type,
+        ILCall { Creates: false, Method.ValueType: var type } => type,
+        ILAddress { Of: var of } => DeclaredTypeOf(place.With(of)),
+        ILConversion { Value: var value } => DeclaredTypeOf(place.With(value)),
+        _ => null,
+    };
 
     /// <summary>Where a static field is; null when the runtime has not made it, and for a field of each thread its own.</summary>
     public ulong? AddressOf(CodeMember field)
@@ -187,7 +297,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             case ILAddress { Of: var of } address:
                 CodePlace held = Simplify(place.With(of), depth + 1);
                 return held.With(address with { Of = held.Expression });
-            case ILField { Target: { } target } field:
+            // What a state machine's field holds is found in the code of the state machine alone.
+            case ILField { Target: { } target, Field.OfStateMachine: false } field:
                 CodePlace holder = Simplify(place.With(target), depth + 1);
                 return holder.With(field with { Target = holder.Expression is ILAddress { Of: var pointedTo } ? pointedTo : holder.Expression });
             case ILElement element when Together(place, [element.Array, .. element.Indexes], depth) is (var scope, [var array, .. var indexes]):
@@ -301,7 +412,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             case ILField { Target: null, Field: var field }:
                 return AddressOf(field) is { } at ? Value(at, field.ValueType.Kind, null) : DumpValue.Unknown;
             case ILField { Target: { } target, Field: var field }:
-                return Field(Read(place.With(target), depth + 1), field);
+                return Field(Read(place.With(target), depth + 1), field, place.With(target));
             case ILElement { Array: var array, Indexes: [var index] }:
                 return Element(Read(place.With(array), depth + 1), Read(place.With(index), depth + 1));
             case ILLength { Array: var measured }:
@@ -336,14 +447,12 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             return read;
         }
 
-        if (place is { Scope.Caller: null, Expression: ILArgument { Index: var learned } } && _learned.TryGetValue((place.Scope.Frame, learned), out ulong value))
-        {
-            return DumpValue.Reference(value);
-        }
-
         return Sources(place) switch
         {
             [{ } only] => Read(only, depth + 1),
+            // The library names no place for an argument the code no longer uses, though a register may still hold it.
+            [null] when place is { Scope: { Caller: null } scope, Expression: ILArgument kept } && OriginMatcher.Register(scope, kept.Index) is { } register
+                && scope.Frame.Passed(register, kept) is { Kind: not DumpValueKind.Unknown } value => value,
             [null] when place.Expression is ILArgument argument
                 && (place.Scope.Caller is null ? Calls?.Invoke(place.Scope.Frame, argument.Index) : place.Scope.Passed(argument.Index)) is { } passed => Read(passed, depth + 1),
             _ => DumpValue.Unknown,
@@ -380,14 +489,14 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
     private ClrType? StructOf(ClrField field) => field.ElementType == ClrElementType.Struct ? _signatures.TypeOf(field) : null;
 
-    private DumpValue Field(DumpValue holder, CodeMember field)
+    private DumpValue Field(DumpValue holder, CodeMember field, CodePlace from)
     {
         if (holder.Object is { } address)
         {
             return Field(TypeAt(address), field) is { } found ? Value(found.GetAddress(address), found.ElementType, StructOf(found)) : DumpValue.Unknown;
         }
 
-        return holder is { Kind: DumpValueKind.Struct, Bits: var at } && Field(holder.Type ?? code.DeclaringType(field), field) is { } inner
+        return holder is { Kind: DumpValueKind.Struct, Bits: var at } && Field(holder.Type ?? LayoutOf(from, field), field) is { } inner
             ? Value(at + (ulong)inner.Offset, inner.ElementType, StructOf(inner))
             : DumpValue.Unknown;
     }
@@ -447,8 +556,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             return value;
         }
 
-        // Only the type itself and those it derives from are compared: whether it implements an interface is not read.
-        for (ClrType? type = TypeAt(address); type is not null; type = type.BaseType)
+        // An instantiation may convert to another one, which its name does not tell.
+        ClrType? actual = TypeAt(address);
+        for (ClrType? type = actual; type is not null; type = type.BaseType)
         {
             if (type.Name == cast.Type.Name)
             {
@@ -456,7 +566,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             }
         }
 
-        return cast.ToPlainClass ? DumpValue.Null : DumpValue.Unknown;
+        return cast.ToPlainClass && actual is not null ? DumpValue.Null
+            : cast.ToPlainInterface && actual?.EnumerateInterfaces().ToList() is { Count: > 0 } implemented ? implemented.Any(i => i.Name == cast.Type.Name) ? value : DumpValue.Null
+            : DumpValue.Unknown;
     }
 
     private static DumpValue Compute(OpCode operation, DumpValue left, DumpValue right)
@@ -476,6 +588,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             "rem" when b is not (0 or -1) => DumpValue.Number(a % b),
             "and" => DumpValue.Number(a & b),
             "or" => DumpValue.Number(a | b),
+            "ceq" => DumpValue.Number(a == b ? 1 : 0),
+            "clt" => DumpValue.Number(a < b ? 1 : 0),
+            "cgt" => DumpValue.Number(a > b ? 1 : 0),
             _ => DumpValue.Unknown,
         });
     }

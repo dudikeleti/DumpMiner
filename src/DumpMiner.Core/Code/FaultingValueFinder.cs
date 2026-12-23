@@ -4,6 +4,7 @@
 using System.Reflection.Emit;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
@@ -116,7 +117,7 @@ internal sealed class FaultingValueFinder
             basis.Add(FaultingValueBasis.Exception);
         }
 
-        return trace.Sources.Count == 0 ? null : new FaultingValue
+        return new FaultingValue
         {
             Missing = _zero ? MissingValue.Zero : MissingValue.Null,
             Expression = trace.Expression,
@@ -133,19 +134,26 @@ internal sealed class FaultingValueFinder
     private void Dereferenced()
     {
         int at = 0;
-        bool thrownByHelper = _stack.Stop == CrashStop.Throw;
-        if (thrownByHelper && !IsHelper(_stack.Frames[0], "ThrowNullReferenceException"))
-        {
-            // Code that throws the exception itself says nothing of a value.
-            return;
-        }
-
         Func<OpCode, bool>? only = null;
         (NativeValue Pointer, long Displacement)? native = null;
         CrashFrame frame = _stack.Frames[0];
-        if (thrownByHelper)
+        if (_stack.Stop == CrashStop.Throw)
         {
-            at = 1;
+            if (IsHelper(frame, "ThrowNullReferenceException"))
+            {
+                at = 1;
+            }
+            else if (frame is { NativeFlow: { } calling, Native: { } calls } && calls.Target(frame.Stop)?.Method?.Name.Contains("].", StringComparison.Ordinal) == true)
+            {
+                // The runtime's own method that reads or writes an element of an array with several dimensions.
+                only = static code => code == OpCodes.Call;
+                native = (calling.Register(calls.FirstArgument, frame.Stop), 0);
+            }
+            else
+            {
+                // Code that throws the exception itself says nothing of a value.
+                return;
+            }
         }
         else if (frame.Method.Type.Name == "System.Runtime.CompilerServices.CastHelpers")
         {
@@ -183,7 +191,30 @@ internal sealed class FaultingValueFinder
         if (Found is null && native is not null && _calls.Method(failing) is { } method)
         {
             // Optimized code can run a part of one statement within another, and the map then names the other one.
-            Decide([.. Uses(method).Where(static c => c is { Shape: > Agreement.Unknown, Origin: Agreement.Agrees })], failing, proven: false);
+            List<FaultingCandidate> uses = Uses(method);
+            Decide([.. uses.Where(static c => c is { Shape: > Agreement.Unknown, Origin: Agreement.Agrees })], failing, proven: false);
+            Found ??= OnlyIn(method, uses);
+        }
+
+        // Whatever the method uses the pointer for: an argument that came in the register is null.
+        if (Found is null && !throughCall && Native is { Kind: NativeValueKind.Passed, Register: { } passed } && failing.Flow is { } called)
+        {
+            var scope = new CodeScope(failing, called);
+            for (int i = 0; i < called.Method.ArgumentCount && Found is null; i++)
+            {
+                var argument = new ILArgument(Math.Max(called.Method.IndexOf(0), 0), i);
+                if (OriginMatcher.Register(scope, i) == passed && ExpressionReader.Sources(new CodePlace(scope, argument)) is [null])
+                {
+                    Found = Weigh(new CodePlace(scope, argument), at, Agreement.Unknown, Native);
+                }
+            }
+        }
+
+        // An object that is used twice was missing at the first use: what a method gives back of it only says it longer.
+        if (Found is { } found)
+        {
+            CodePlace same = _expressions.Simplify(found.Place);
+            Found = Candidates.FirstOrDefault(c => c.Frame == found.Frame && _expressions.Simplify(c.Place).Is(same)) is { } first ? found with { Place = first.Place } : found;
         }
 
         List<FaultingCandidate> Uses(IEnumerable<ScopedOperation> operations)
@@ -220,16 +251,17 @@ internal sealed class FaultingValueFinder
             }
 
             Native = divisor;
-            foreach (ScopedOperation operation in _calls.Statement(failing))
+            Decide(Divisors(_calls.Statement(failing)), failing, proven: false);
+            if (Found is null && divisor is not null && _calls.Method(failing) is { } method)
             {
-                if (operation.Code.Name is "div" or "div.un" or "rem" or "rem.un" && operation.Inputs is [_, var right] && right is not ILConstant)
-                {
-                    candidates.Add(Weigh(operation.Place(right), at, Agreement.Agrees, divisor));
-                }
+                Found = OnlyIn(method, Divisors(method));
             }
 
-            Decide(candidates, failing, proven: false);
             return;
+
+            List<FaultingCandidate> Divisors(IReadOnlyList<ScopedOperation> operations) =>
+                [.. operations.Where(static o => o.Code.Name is "div" or "div.un" or "rem" or "rem.un" && o.Inputs is [_, not ILConstant])
+                    .Select(o => Weigh(o.Place(o.Inputs[1]), at, Agreement.Agrees, divisor))];
         }
 
         // The library divides numbers that no instruction does, such as decimals, with methods of its own.
@@ -256,35 +288,60 @@ internal sealed class FaultingValueFinder
         _refused = true;
         int program = Program();
         int last = program < 0 ? _stack.Frames.Count - 1 : program;
-        for (int i = 0; parameter is not null && i <= Math.Min(last + 3, _stack.Frames.Count - 1); i++)
+        for (int i = 0; i <= Math.Min(last + 3, _stack.Frames.Count - 1) && Found is null; i++)
         {
-            if (_stack.Frames[i] is { Flow: { Method: var method } flow, Statement: (var start, var end) } && IndexOf(method, parameter) is { } index)
+            // The code that throws, or calls what throws, runs where a value was found to be null.
+            CrashFrame frame = _stack.Frames[i];
+            NativeValue? tested = frame.NativeFlow?.FoundZero().FirstOrDefault();
+            if (!string.IsNullOrEmpty(parameter))
             {
-                var argument = new ILArgument(start, index);
-                FaultingCandidate candidate = Weigh(new CodePlace(new CodeScope(_stack.Frames[i], flow), argument), i, Agreement.Agrees, null);
-                bool tested = i == 0 && Enumerable.Range(start, end - start).Any(o => method.Operations[o].Code == OpCodes.Throw && flow.RunsWhenNull(o, argument));
-                if (candidate.Missing == true || (candidate.Missing is null && tested))
+                Named(parameter, i, tested);
+            }
+
+            if (Found is null && i <= last)
+            {
+                List<FaultingCandidate> candidates = [];
+                foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(frame))
                 {
-                    Candidates = [candidate];
-                    Found = candidate;
-                    return;
+                    if (Refused(call, parameter, byProgram: i == program && RuleSupport.IsProgramFrame(operation.Scope.Flow.Method.Member.ToString(), ClrMapping.FileName(operation.Scope.Flow.Method.Module.Name))) is { } passed)
+                    {
+                        candidates.Add(Weigh(operation.Place(passed), i, Agreement.Agrees, tested));
+                    }
                 }
+
+                Decide(candidates, frame, proven: true);
+            }
+
+            if (Found is not null)
+            {
+                Native = tested;
+            }
+        }
+    }
+
+    // The parameters of that name of a frame's method and of those whose code can be in it.
+    private void Named(string parameter, int at, NativeValue? tested)
+    {
+        CrashFrame frame = _stack.Frames[at];
+        List<FaultingCandidate> candidates = [];
+        foreach (IGrouping<CodeScope, ScopedOperation> operations in _calls.Statement(frame).GroupBy(static o => o.Scope))
+        {
+            CodeScope scope = operations.Key;
+            if (IndexOf(scope.Flow.Method, parameter) is not { } index)
+            {
+                continue;
+            }
+
+            var argument = new ILArgument(scope.Caller is null ? operations.First().Index : 0, index);
+            FaultingCandidate candidate = Weigh(new CodePlace(scope, argument), at, Agreement.Agrees, tested);
+            bool refuses = at == 0 && operations.Any(o => o.Code == OpCodes.Throw && scope.Flow.RunsWhenNull(o.Index, argument));
+            if (candidate.Missing == true || candidate.Origin == Agreement.Agrees || (candidate.Missing is null && refuses))
+            {
+                candidates.Add(candidate);
             }
         }
 
-        for (int i = 0; i <= last && Found is null; i++)
-        {
-            List<FaultingCandidate> candidates = [];
-            foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(_stack.Frames[i]))
-            {
-                if (Refused(call, parameter, byProgram: i == program) is { } passed)
-                {
-                    candidates.Add(Weigh(operation.Place(passed), i, Agreement.Agrees, null));
-                }
-            }
-
-            Decide(candidates, _stack.Frames[i], proven: true);
-        }
+        Decide(candidates, frame, proven: true);
     }
 
     // The argument of a call that the method called refuses when it is null, with an exception that names the parameter so.
@@ -313,6 +370,15 @@ internal sealed class FaultingValueFinder
             ? call.Arguments.FirstOrDefault(a => a.Unconverted is ILField { Field.SourceName: var field } && field == parameter)
             : null;
     }
+
+    // The one candidate that a whole method has: nothing else in it, or in what the compiler can have put there, fits.
+    private FaultingCandidate? OnlyIn(IReadOnlyList<ScopedOperation> method, List<FaultingCandidate> uses) =>
+        Distinct(uses.Where(static c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && c.Missing != false)) is [{ Shape: Agreement.Agrees } only]
+            // The end of a foreach disposes a struct, which has no object that decides what runs.
+            && !method.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { IsVirtual: true, Name: var name } } call && !(name == "Dispose" && call.Arguments is [ILAddress])
+                && _expressions.Enter(o.Scope, call) is null)
+                ? only
+                : null;
 
     // The value of a T? that has none was asked for.
     private void Unwrapped()

@@ -18,6 +18,7 @@ internal sealed class CrashFrame
     private readonly Lazy<NativeCode?> _native;
     private readonly Lazy<NativeFlow?> _nativeFlow;
     private readonly Lazy<(int Start, int End)?> _statement;
+    private readonly Lazy<bool> _optimized;
 
     /// <summary>Creates the frame.</summary>
     /// <param name="session">The open dump.</param>
@@ -39,6 +40,7 @@ internal sealed class CrashFrame
         _native = new(() => NativeCode.At(session, runtime, method.Type.Module, faulted ? address : address - 1), LazyThreadSafetyMode.None);
         _nativeFlow = new(Follow, LazyThreadSafetyMode.None);
         _statement = new(FindStatement, LazyThreadSafetyMode.None);
+        _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
     }
 
     public ClrMethod Method { get; }
@@ -63,7 +65,10 @@ internal sealed class CrashFrame
         : native.IndexBefore(Address);
 
     /// <summary>Whether the compiler optimized the code, and so may have put other methods in it.</summary>
-    public bool IsOptimized => _session.Dac?.CodeOf(Faulted ? Address : Address - 1)?.Tier is not (DacCodeTier.MinOptJitted or DacCodeTier.QuickJitted or DacCodeTier.QuickJittedInstrumented);
+    public bool IsOptimized => _optimized.Value;
+
+    /// <summary>Whether the runtime itself suspends the method, and so gives it the continuation to go on from.</summary>
+    public bool TakesContinuation => _session.AsyncMethods?.TakesContinuation(Method.MethodDesc) == true;
 
     /// <summary>Whether the frame stopped in a handler of an exception, or in the code that runs when a protected region ends.</summary>
     public bool IsInHandler => Flow is { Method: var method } && _session.Dac?.IlOffset(Faulted ? Address : Address - 1) is >= 0 and var offset
@@ -89,31 +94,55 @@ internal sealed class CrashFrame
         return variables is not null && index < variables.Count && variables[index] is { Bytes: { } bytes } read ? Value(read, bytes, declared) : DumpValue.Unknown;
     }
 
-    private static DumpValue Value(DacVariable variable, byte[] bytes, DeclaredType? declared)
+    /// <summary>What an argument that came in a register was, when the frame still has it in some register or on its stack.</summary>
+    public DumpValue Passed(int register, ILArgument argument)
+    {
+        if (Flow is not { Method: var method } || NativeFlow?.Passed.TryGetValue(register, out ulong value) != true)
+        {
+            return DumpValue.Unknown;
+        }
+
+        DeclaredType? declared = method.Parameter(argument.Index)?.Type;
+        return declared is null ? method.Member.OfStruct ? new DumpValue(DumpValueKind.Struct, value) : DumpValue.Reference(value)
+            : declared.IsReference ? DumpValue.Reference(value)
+            : declared.Kind == ClrElementType.ByRef ? new DumpValue(DumpValueKind.Struct, value)
+            : Number(value, declared.Kind);
+    }
+
+    private DumpValue Value(DacVariable variable, byte[] bytes, DeclaredType? declared)
     {
         Span<byte> padded = stackalloc byte[sizeof(ulong)];
         padded.Clear();
         bytes.AsSpan(0, Math.Min(bytes.Length, sizeof(ulong))).CopyTo(padded);
         ulong bits = BitConverter.ToUInt64(padded);
         if ((variable.Flags & (DacValueFlags.Reference | DacValueFlags.String | DacValueFlags.Array)) != 0
-            || declared?.Kind is ClrElementType.Class or ClrElementType.Object or ClrElementType.String or ClrElementType.SZArray or ClrElementType.Array)
+            || declared?.IsReference == true)
         {
             return DumpValue.Reference(bits);
         }
 
         return declared?.Kind switch
         {
-            ClrElementType.Struct => variable.Home is { } home ? new DumpValue(DumpValueKind.Struct, home) : DumpValue.Unknown,
-            ClrElementType.Int8 => DumpValue.Number((sbyte)bits),
-            ClrElementType.Int16 => DumpValue.Number((short)bits),
-            ClrElementType.Int32 => DumpValue.Number((int)bits),
-            ClrElementType.UInt8 or ClrElementType.Boolean or ClrElementType.UInt16 or ClrElementType.Char or ClrElementType.UInt32
-                or ClrElementType.Int64 or ClrElementType.UInt64 or ClrElementType.NativeInt or ClrElementType.NativeUInt => new DumpValue(DumpValueKind.Number, bits),
+            // Of optimized code, the library can name a place on the stack where the struct is not.
+            ClrElementType.Struct => variable.Home is { } home && !IsOptimized ? new DumpValue(DumpValueKind.Struct, home) : DumpValue.Unknown,
             // The this of a struct's method is where the struct is.
-            null when (variable.Flags & DacValueFlags.Pointer) != 0 => new DumpValue(DumpValueKind.Struct, bits),
-            _ => DumpValue.Unknown,
+            null => (variable.Flags & DacValueFlags.Pointer) != 0 ? new DumpValue(DumpValueKind.Struct, bits) : DumpValue.Unknown,
+            { } kind => Number(bits, kind),
         };
     }
+
+    // A register or a slot of the stack holds more than a small number.
+    private static DumpValue Number(ulong bits, ClrElementType kind) => kind switch
+    {
+        ClrElementType.Int8 => DumpValue.Number((sbyte)bits),
+        ClrElementType.Int16 => DumpValue.Number((short)bits),
+        ClrElementType.Int32 => DumpValue.Number((int)bits),
+        ClrElementType.UInt8 or ClrElementType.Boolean => DumpValue.Number((byte)bits),
+        ClrElementType.UInt16 or ClrElementType.Char => DumpValue.Number((ushort)bits),
+        ClrElementType.UInt32 => DumpValue.Number((uint)bits),
+        ClrElementType.Int64 or ClrElementType.UInt64 or ClrElementType.NativeInt or ClrElementType.NativeUInt => new DumpValue(DumpValueKind.Number, bits),
+        _ => DumpValue.Unknown,
+    };
 
     private NativeFlow? Follow()
     {

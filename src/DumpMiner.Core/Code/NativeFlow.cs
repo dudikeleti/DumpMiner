@@ -31,6 +31,7 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     private const ulong NoFramePointer = NoStackPointer + (1UL << 40);
 
     private const int Rax = 0;
+    private const int Rdx = 2;
     private const int Rsi = 6;
     private const int Rdi = 7;
     private const int MaxDepth = 24;
@@ -41,6 +42,10 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     private readonly Dictionary<(Place Place, int Index), NativeValue?> _resolved = [];
     private readonly Dictionary<int, HashSet<int>> _after = [];
     private HashSet<ulong>? _exposed;
+    private Dictionary<int, ulong>? _passed;
+
+    /// <summary>The values that registers had when the method started, of those that a register or the method's stack still holds, by register.</summary>
+    public IReadOnlyDictionary<int, ulong> Passed => _passed ??= FindPassed();
 
     /// <summary>
     /// The pointer that the instruction the method stopped at used, and how far from it the memory it asked for is; null when
@@ -57,8 +62,18 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
 
         for (int operand = 0; operand < instruction.OpCount; operand++)
         {
-            if (instruction.GetOpKind(operand) == OpKind.Memory && instruction.Mnemonic != Mnemonic.Lea && StackAddress(instruction) is null
-                && NativeCode.Number(instruction.MemoryBase) is { } register && IsNearNull(register, instruction.MemoryDisplacement64))
+            if (instruction.GetOpKind(operand) != OpKind.Memory || instruction.Mnemonic == Mnemonic.Lea || StackAddress(instruction) is not null)
+            {
+                continue;
+            }
+
+            if (instruction is { MemoryBase: Iced.Intel.Register.None, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: < NativeFaults.NullPage and var fixedAt })
+            {
+                // The compiler knew that the value is null, as of a readonly field that was null when it compiled.
+                return (new NativeValue { Kind = NativeValueKind.Constant, Now = 0 }, (long)fixedAt);
+            }
+
+            if (NativeCode.Number(instruction.MemoryBase) is { } register && IsNearNull(register, instruction.MemoryDisplacement64))
             {
                 return Flat(Register(register, stop), (long)instruction.MemoryDisplacement64);
             }
@@ -98,6 +113,29 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         return divisor.Now is { } now && Truncated(now, instruction.Op0Kind == OpKind.Memory ? instruction.MemorySize.GetSize() : instruction.Op0Register.GetSize()) != 0 ? null : divisor;
     }
 
+    /// <summary>The values that the code found to be null or zero on the only way to where it stopped, the last first.</summary>
+    public IEnumerable<NativeValue> FoundZero()
+    {
+        for (int at = stop, steps = 0; steps < code.Instructions.Count && code.Before(at) is [var before]; at = before, steps++)
+        {
+            // Equal and not equal, after a test of a value with itself or a comparison with 0.
+            Instruction branch = code.Instructions[before];
+            if (branch.Mnemonic is not (Mnemonic.Je or Mnemonic.Jne) || code.Before(before) is not [var test] || branch.NearBranchTarget == branch.NextIP
+                || (branch.Mnemonic == Mnemonic.Je) != (code.Instructions[at].IP == branch.NearBranchTarget))
+            {
+                continue;
+            }
+
+            Instruction tested = code.Instructions[test];
+            bool withZero = tested.Mnemonic == Mnemonic.Test ? tested.Op1Kind == OpKind.Register && tested.Op0Register == tested.Op1Register
+                : tested.Mnemonic == Mnemonic.Cmp && IsImmediate(tested.Op1Kind) && tested.GetImmediate(1) == 0;
+            if (withZero)
+            {
+                yield return Source(tested, 0, test, 0);
+            }
+        }
+    }
+
     /// <summary>The value a register has where the instruction at a position starts.</summary>
     public NativeValue Register(int register, int index) => Resolve(new Place(register, 0, sizeof(ulong)), index, 0);
 
@@ -111,6 +149,36 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         }
 
         return (pointer, displacement);
+    }
+
+    private Dictionary<int, ulong> FindPassed()
+    {
+        Dictionary<int, ulong> passed = [];
+        if (registers is null)
+        {
+            return passed;
+        }
+
+        foreach (int register in Enumerable.Range(0, X64Registers.Count).Where(static r => r is not (X64Registers.Rsp or X64Registers.Rbp)))
+        {
+            Keep(Register(register, stop));
+        }
+
+        foreach (ulong slot in code.Instructions.Where(static i => i is { Mnemonic: Mnemonic.Mov, Op0Kind: OpKind.Memory, Op1Kind: OpKind.Register } && i.MemorySize.GetSize() == sizeof(ulong))
+            .Select(i => StackAddress(i)).OfType<ulong>().Distinct())
+        {
+            Keep(Resolve(new Place(-1, slot, sizeof(ulong)), stop, 0));
+        }
+
+        return passed;
+
+        void Keep(NativeValue value)
+        {
+            if (value is { Kind: NativeValueKind.Passed, Register: { } came, Now: { } now })
+            {
+                passed.TryAdd(came, now);
+            }
+        }
     }
 
     private NativeValue Resolve(Place place, int index, int depth)
@@ -271,8 +339,9 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         Instruction instruction = code.Instructions[index];
         if (code.IsCall(index))
         {
-            return place is { IsRegister: true, Register: Rax }
-                ? new NativeValue { Kind = NativeValueKind.Returned, Target = code.Target(index), At = index }
+            // A struct of two registers comes back in rax and, but on Windows, in rdx.
+            return place is { IsRegister: true, Register: Rax or Rdx }
+                ? new NativeValue { Kind = NativeValueKind.Returned, Target = code.Target(index), At = index, Displacement = place.Register == Rax ? 0 : sizeof(ulong) }
                 : place.IsRegister ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Exposed, Target = code.Target(index), At = index };
         }
 

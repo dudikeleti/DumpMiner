@@ -19,6 +19,10 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
     private readonly Dictionary<ulong, ILMethod?> _running = [];
     private readonly Dictionary<(ulong Module, int Token, int Method), CodeMember?> _members = [];
     private readonly Dictionary<(ulong Module, int Token), ulong> _loaded = [];
+    private readonly Dictionary<(ulong Module, int Token), bool> _oneLayout = [];
+
+    /// <summary>Tells how the runtime compiled the methods.</summary>
+    public CompiledCode Compiled { get; } = new(session);
 
     /// <summary>The IL the runtime compiled a method from; null when neither the dump nor its files have it, and for a method made while the program ran.</summary>
     public ILMethod? Method(ClrMethod method)
@@ -101,11 +105,12 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         }
     }
 
-    /// <summary>Whether a token in a method's IL names a class that is neither an interface nor an instantiation of a generic one.</summary>
-    public bool IsPlainClass(ILMethod from, int token) => TokenLookup.Has(from.Reader, token)
+    /// <summary>Whether the type that a token in a method's IL names is an interface; null for an instantiation of a generic type, and when it is not found.</summary>
+    public bool? IsPlainInterface(ILMethod from, int token) => TokenLookup.Has(from.Reader, token)
         && MetadataTokens.EntityHandle(token) is { Kind: HandleKind.TypeDefinition or HandleKind.TypeReference } named
         && _lookup.Definition(from.Module, from.Reader, named) is (var defining, var definition) && _lookup.Reader(defining) is { } reader
-        && (reader.GetTypeDefinition((TypeDefinitionHandle)MetadataTokens.EntityHandle(definition)).Attributes & TypeAttributes.Interface) == 0;
+            ? (reader.GetTypeDefinition((TypeDefinitionHandle)MetadataTokens.EntityHandle(definition)).Attributes & TypeAttributes.Interface) != 0
+            : null;
 
     /// <summary>The method that a type's object runs when code calls <paramref name="called"/> through it; <paramref name="called"/> itself when nothing overrides it, null when that is not known.</summary>
     public CodeMember? Override(CodeMember called, ClrType type)
@@ -157,6 +162,37 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         }
 
         return methodTable == 0 ? null : runtime.GetTypeByMethodTable(methodTable);
+    }
+
+    /// <summary>
+    /// Whether the fields of the type that declares a member are at the same places in every instantiation of it: it is not
+    /// generic, or keeps its type parameters behind references alone.
+    /// </summary>
+    public bool HasOneLayout(CodeMember member)
+    {
+        if (member.Definition is not (var module, { } reader, { Kind: HandleKind.FieldDefinition } handle))
+        {
+            return false;
+        }
+
+        TypeDefinitionHandle declaring = reader.GetFieldDefinition((FieldDefinitionHandle)handle).GetDeclaringType();
+        TypeDefinition type = reader.GetTypeDefinition(declaring);
+        if (type.GetGenericParameters().Count == 0)
+        {
+            return true;
+        }
+
+        var key = (module.Address, MetadataTokens.GetToken(declaring));
+        if (!_oneLayout.TryGetValue(key, out bool same))
+        {
+            var types = new DeclaredTypes(reader, type.GetGenericParameters(), default, module);
+            same = type.BaseType.Kind != HandleKind.TypeSpecification && type.GetFields().Select(reader.GetFieldDefinition)
+                .Where(static f => (f.Attributes & FieldAttributes.Static) == 0)
+                .All(f => f.DecodeSignature(types, null) is var declared && declared.Kind is not ClrElementType.Var && !(declared.Kind == ClrElementType.Struct && declared.Name.Contains('<', StringComparison.Ordinal)));
+            _oneLayout.Add(key, same);
+        }
+
+        return same;
     }
 
     // ECMA-335 II.23.1.16: ELEMENT_TYPE_VALUETYPE and ELEMENT_TYPE_CLASS.

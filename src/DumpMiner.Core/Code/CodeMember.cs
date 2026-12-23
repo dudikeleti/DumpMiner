@@ -53,6 +53,15 @@ internal sealed record CodeMember
         : Name.LastIndexOf(".get_", StringComparison.Ordinal) is > 0 and var explicitly ? Name[(explicitly + ".get_".Length)..]
         : null;
 
+    /// <summary>Whether it is a field of an object that the compiler makes for the variables a lambda or a local function captures.</summary>
+    public bool OfClosure => IsField && Declaring.StartsWith("<>c__DisplayClass", StringComparison.Ordinal);
+
+    /// <summary>Whether it is a field of the state machine that the compiler makes of a method that stops and goes on.</summary>
+    public bool OfStateMachine => IsField && Declaring is ['<', not '>', ..];
+
+    // The last part of the name of a nested type.
+    private ReadOnlySpan<char> Declaring => Type.AsSpan(Type.LastIndexOf('+') + 1);
+
     public bool IsConstructor => Name == ".ctor";
 
     public override string ToString() => $"{Type}.{Name}";

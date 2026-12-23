@@ -71,6 +71,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return Created(constructor, value);
             case ILCall { Arguments: [var given] } conversion when ExpressionReader.IsConversion(conversion.Method):
                 return Match(place.With(given), value, depth + 1);
+            case ILCall { Method: { Name: "Await", Type: "System.Runtime.CompilerServices.AsyncHelpers" }, Arguments: [var awaited] } when IsAsync(value):
+                return Match(place.With(awaited), value, depth + 1);
             case ILCall call:
                 return Call(place, call, value, depth);
             case ILWritten { Call: var writer, Argument: var argument }:
@@ -79,11 +81,13 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                     : expressions.Enter(place.Scope, writer) is { } writing ? Best(writing.Flow.StoredThrough(writer.Creates ? argument + 1 : argument).Select(s => Match(new CodePlace(writing, s), value, depth + 1)))
                     : Agreement.Unknown;
             case ILIndirect { Address: var address }:
-                return value.Kind == NativeValueKind.Loaded ? Loaded(place.With(address), 0, value, depth) : Agreement.Unknown;
+                return PointedTo(place.With(address)) is { } pointed ? Match(pointed, value, depth + 1)
+                    : value.Kind == NativeValueKind.Loaded ? Loaded(place.With(address), 0, value, depth)
+                    : Agreement.Unknown;
             case ILField { Target: null, Field: var field }:
                 return Static(field, value);
-            case ILField field:
-                return Field(place, field, value, depth);
+            case ILField:
+                return Field(expressions.Simplify(place), value, depth);
             case ILElement element:
                 return Element(place, element, value, depth);
             case ILLength { Array: var measured }:
@@ -93,31 +97,38 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
     }
 
+    // Code that the runtime suspends calls the form of a method that returns the result, not the task.
+    private static bool IsAsync(NativeValue value) => value is { Kind: NativeValueKind.Returned, Target.Method: { } method } && !method.Name.StartsWith("System.Runtime.CompilerServices.AsyncHelpers.", StringComparison.Ordinal);
+
+    // The variable, field or element whose address an expression is, when it is written in the method.
+    private static CodePlace? PointedTo(CodePlace address) => address.Expression switch
+    {
+        ILAddress { Of: var of } => address.With(of),
+        ILLocal when ExpressionReader.Sources(address) is [{ Expression: ILAddress { Of: var of } } only] => only.With(of),
+        ILArgument argument when ExpressionReader.Sources(address) is [null] && address.Scope.Passed(argument.Index) is { } passed => PointedTo(passed),
+        _ => null,
+    };
+
     private Agreement Variable(CodePlace place, NativeValue value, int depth) =>
         Best(ExpressionReader.Sources(place).Select(source => source is { } written ? Match(written, value, depth + 1)
             : place.Expression is not ILArgument argument ? (value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees : Agreement.Contradicts)
             : place.Scope.Passed(argument.Index) is { } passed ? Match(passed, value, depth + 1)
             : Argument(place.Scope, argument.Index, value)));
 
-    private Agreement Argument(CodeScope scope, int index, NativeValue value)
+    private static Agreement Argument(CodeScope scope, int index, NativeValue value)
     {
         if (value.Kind != NativeValueKind.Passed)
         {
             return value.Kind is NativeValueKind.Loaded or NativeValueKind.Returned ? Agreement.Contradicts : Agreement.Unknown;
         }
 
-        if (Register(scope, index) is not { } register || value.Register is not { } came)
+        if (Register(scope, index) is not { } register)
         {
-            return Agreement.Unknown;
+            // Past the last register, arguments come on the stack, whose places are not told apart.
+            return value.Register is null && scope.Frame.Native?.Argument(index) is null ? Agreement.Fits : Agreement.Unknown;
         }
 
-        if (came == register && value.Now is { } now && scope.Flow.Method.Parameter(index)?.Type.Kind is null or ClrElementType.Class or ClrElementType.Object or ClrElementType.String
-            or ClrElementType.SZArray && !scope.Flow.Method.Member.OfStruct)
-        {
-            expressions.Learn(scope.Frame, index, now);
-        }
-
-        return came == register ? Agreement.Agrees : Agreement.Contradicts;
+        return value.Register is not { } came || came != register ? Agreement.Contradicts : Agreement.Agrees;
     }
 
     /// <summary>
@@ -127,20 +138,57 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     public static int? Register(CodeScope scope, int index)
     {
         ILMethod method = scope.Flow.Method;
-        bool shifted = scope.Frame.Native is null || method.Member.ValueType.Kind is ClrElementType.Struct or ClrElementType.GenericInstantiation or ClrElementType.Var or ClrElementType.MVar
-            || method.Reader.GetMethodDefinition(method.Handle).GetGenericParameters().Count > 0 || (method.Member.IsStatic && method.Member.Type.Contains('<', StringComparison.Ordinal));
-        for (int i = 0; i <= index && !shifted; i++)
+        if (scope.Frame.Native is not { } native || Generic(scope) is not (var context, var references) || !IsPlain(method.Member.ValueType))
         {
-            shifted = method.Parameter(i)?.Type.Kind is ClrElementType.Struct or ClrElementType.Float or ClrElementType.Double or ClrElementType.GenericInstantiation
-                or ClrElementType.Var or ClrElementType.MVar;
+            return null;
         }
 
-        return shifted ? null : scope.Frame.Native!.Argument(index);
+        for (int i = 0; i <= index; i++)
+        {
+            if (method.Parameter(i) is { Type: var type } && !IsPlain(type))
+            {
+                return null;
+            }
+        }
+
+        // The runtime's own arguments come after this.
+        int own = (context ? 1 : 0) + (scope.Frame.TakesContinuation ? 1 : 0);
+        return native.Argument(method.Member.IsStatic || index > 0 ? index + own : index);
+
+        bool IsPlain(DeclaredType type) => type.Kind is not (ClrElementType.Struct or ClrElementType.Float or ClrElementType.Double)
+            && (references || type.Kind is not (ClrElementType.Var or ClrElementType.MVar));
+    }
+
+    // Whether the runtime passes the code of a method what its type parameters are, as it does to code that instantiations
+    // over reference types share, and whether all of them are reference types there. Null when that is not known.
+    private static (bool Context, bool References)? Generic(CodeScope scope)
+    {
+        const string Shared = "System.__Canon";
+        ILMethod method = scope.Flow.Method;
+        MethodDefinition definition = method.Reader.GetMethodDefinition(method.Handle);
+        int ofMethod = definition.GetGenericParameters().Count;
+        int ofType = method.Reader.GetTypeDefinition(definition.GetDeclaringType()).GetGenericParameters().Count;
+        if (ofMethod == 0 && ofType == 0)
+        {
+            return (false, false);
+        }
+
+        if (scope.Caller is not null)
+        {
+            return null;
+        }
+
+        int sharedOfMethod = ofMethod == 0 ? 0 : Count(scope.Frame.Method.Name);
+        int sharedOfType = ofType == 0 ? 0 : Count(scope.Frame.Method.Type.Name);
+        bool context = sharedOfMethod > 0 || (sharedOfType > 0 && (method.Member.IsStatic || method.Member.OfStruct));
+        return (context, sharedOfMethod == ofMethod && sharedOfType == ofType);
+
+        static int Count(string? name) => name is null ? 0 : (name.Length - name.Replace(Shared, string.Empty, StringComparison.Ordinal).Length) / Shared.Length;
     }
 
     private Agreement Call(CodePlace place, ILCall call, NativeValue value, int depth)
     {
-        if (value.Kind == NativeValueKind.Returned && value.Target is not null && IsMethod(value.Target, call.Method))
+        if (value.Kind == NativeValueKind.Returned && value.Displacement == 0 && value.Target is not null && IsMethod(value.Target, call.Method))
         {
             return Agreement.Agrees;
         }
@@ -149,7 +197,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         bool inlined = place.Scope.Frame.IsOptimized;
         if (value.Kind == NativeValueKind.Returned && value.Target?.Method is null && value.Target?.Helper is null)
         {
-            return Agreement.Unknown;
+            // A call through a stub or a pointer.
+            return call.ByObject ? Agreement.Fits : Agreement.Unknown;
         }
 
         return !inlined ? Agreement.Contradicts
@@ -186,8 +235,13 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         return Address(value) is { } from && expressions.AddressOf(field) is { } address ? from == address ? Agreement.Agrees : Agreement.Contradicts : Agreement.Unknown;
     }
 
-    private Agreement Field(CodePlace place, ILField field, NativeValue value, int depth)
+    private Agreement Field(CodePlace place, NativeValue value, int depth)
     {
+        if (place.Expression is not ILField { Target: not null } field)
+        {
+            return Match(place, value, depth + 1);
+        }
+
         if (value.Kind is NativeValueKind.Exposed or NativeValueKind.Constant)
         {
             return Agreement.Unknown;
@@ -204,16 +258,15 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             }
 
             offset += inside;
-            if (at.Target is ILArgument { Index: 0 } self && !place.Scope.Flow.Method.Member.IsStatic && place.Scope.Caller is null)
+            if (at.Target is ILArgument passed && place.Scope.Caller is null && place.Scope.Flow.Method.Parameter(passed.Index)?.Type.Kind is null or ClrElementType.ByRef)
             {
-                // The method of a struct has the struct's address.
-                return value.Kind == NativeValueKind.Loaded ? Loaded(place.With(self), offset, value, depth) : Agreement.Contradicts;
+                // The method of a struct has the struct's address, as one that takes it by reference.
+                return value.Kind == NativeValueKind.Loaded ? Loaded(place.With(passed), offset, value, depth) : Agreement.Contradicts;
             }
 
             if (at.Target is not ILField { Target: not null } outer)
             {
-                // A struct in a variable, in an array or behind a pointer: the compiler may keep its fields in registers.
-                return Agreement.Unknown;
+                return InVariable(place.With(at), offset, value, depth);
             }
 
             at = outer;
@@ -224,11 +277,39 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             : Agreement.Unknown;
     }
 
+    // The field of a struct in a local variable, whose fields the compiler may keep in registers: what was stored there.
+    private Agreement InVariable(CodePlace place, long offset, NativeValue value, int depth)
+    {
+        CodePlace holder = place.With(((ILField)place.Expression).Target!);
+        for (int step = 0; step < MaxDepth && ExpressionReader.Sources(holder) is [{ } only]; step++)
+        {
+            holder = only;
+        }
+
+        if (holder.Expression is ILCall { Creates: false } call && value.Kind == NativeValueKind.Returned && value.Target is not null && IsMethod(value.Target, call.Method))
+        {
+            // Two registers bring a small struct back.
+            return value.Displacement == offset ? Agreement.Agrees : Agreement.Unknown;
+        }
+
+        // Nothing contradicts: the struct can also have been read from the stack or copied as a whole.
+        return expressions.StoresOf(place) is { Count: > 0 } stores && Best(stores.Select(s => Match(s, value, depth + 1))) is var best and > Agreement.Contradicts ? best : Agreement.Unknown;
+    }
+
     private Agreement Element(CodePlace place, ILElement element, NativeValue value, int depth)
     {
         if (value.Kind is not NativeValueKind.Loaded)
         {
-            return value.Kind is NativeValueKind.Passed or NativeValueKind.Returned ? Agreement.Contradicts : Agreement.Unknown;
+            // The runtime makes a method of each type of array with several dimensions, which reads an element.
+            return value.Kind == NativeValueKind.Returned && element.Indexes.Length > 1 && value.Target?.Method?.Name.EndsWith("].Get", StringComparison.Ordinal) != false ? Agreement.Agrees
+                : value.Kind is NativeValueKind.Passed or NativeValueKind.Returned ? Agreement.Contradicts
+                : Agreement.Unknown;
+        }
+
+        if (value.Index is null && value.Displacement < ElementsOffset && Start(value.Base) is ({ } array, >= ElementsOffset))
+        {
+            // A loop moves a pointer from element to element.
+            return Holder(place.With(element.Array), array, depth) == Agreement.Contradicts ? Agreement.Contradicts : Agreement.Fits;
         }
 
         if (value.Index is null && value.Displacement < ElementsOffset)
@@ -238,6 +319,32 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return value.Base is { } start && value.Displacement >= ElementsOffset ? Holder(place.With(element.Array), start, depth) : Agreement.Unknown;
+    }
+
+    // Where a pointer that a loop moves started: an object and how far into it.
+    private static (NativeValue From, long Distance)? Start(NativeValue? pointer)
+    {
+        long distance = 0;
+        for (int depth = 0; pointer is not null && depth < MaxDepth; depth++)
+        {
+            switch (pointer)
+            {
+                case { Kind: NativeValueKind.Computed, Base: { } inner, Index: null }:
+                    distance += pointer.Displacement;
+                    pointer = inner;
+                    break;
+                case { Kind: NativeValueKind.Choice, Choices: var choices }:
+                    // What the last round left is the same pointer, further on.
+                    (NativeValue From, long Distance)[] starts = [.. choices.Select(Start).OfType<(NativeValue, long)>()];
+                    return starts is [var only] || (starts.Length > 1 && starts.All(s => ReferenceEquals(s.From, starts[0].From))) ? (starts[0].From, starts[0].Distance) : null;
+                case { Kind: NativeValueKind.Loaded or NativeValueKind.Passed or NativeValueKind.Returned }:
+                    return (pointer, distance);
+                default:
+                    return null;
+            }
+        }
+
+        return null;
     }
 
     // Whether a value was loaded from a distance into the object that an expression reads.
@@ -256,7 +363,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             start = inner;
         }
 
-        return distance != offset ? start.Kind is NativeValueKind.Computed or NativeValueKind.Unknown or NativeValueKind.Choice ? Agreement.Unknown : Agreement.Contradicts : Holder(holder, start, depth);
+        return distance == offset ? Holder(holder, start, depth) : IsDefinite(start) ? Agreement.Contradicts : Agreement.Unknown;
+
+        static bool IsDefinite(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.All(IsDefinite) : from.Kind is not (NativeValueKind.Computed or NativeValueKind.Unknown);
     }
 
     // The place inside the object fits: only an object that is certainly another one contradicts it.
@@ -281,7 +390,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         : null;
 
     private bool IsMethod(CallTarget? target, CodeMember method) => target?.Method is { MethodDesc: { } descriptor } reached
-        && ((runtime.GetMethodByHandle(ulong.Parse(descriptor.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)) is { } found && method.Is(found))
+        && ((method.OfArray && reached.Name.EndsWith("]." + method.Name, StringComparison.Ordinal))
+            || (runtime.GetMethodByHandle(ulong.Parse(descriptor.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)) is { } found && method.Is(found))
             || (method.IsVirtual && reached.Name.EndsWith("." + method.Name, StringComparison.Ordinal)));
 
     private static bool IsCastHelper(CallTarget? target) => target?.Method?.Name.StartsWith("System.Runtime.CompilerServices.CastHelpers.", StringComparison.Ordinal) == true

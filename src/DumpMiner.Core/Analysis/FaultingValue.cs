@@ -27,6 +27,7 @@ public sealed record FaultingValue
     /// <summary>
     /// The places that held it, from the one the statement used back to where it came from, as far as the dump tells: a
     /// local variable, the argument it was copied from, the field that the caller passed.
+    /// Empty when the expression is no such place and the dump does not tell which part of it was missing.
     /// </summary>
     public required IReadOnlyList<ValueSource> Sources { get; init; }
 

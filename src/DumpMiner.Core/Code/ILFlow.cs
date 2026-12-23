@@ -76,41 +76,90 @@ internal sealed class ILFlow
     }
 
     /// <summary>Whether control gets to an operation only when a value was found to be null.</summary>
-    public bool RunsWhenNull(int index, ILExpression value)
+    public bool RunsWhenNull(int index, ILExpression value) =>
+        Conditions(index).Where(c => ILExpression.Same(c.Value, value)).Select(static c => !c.IsSet).FirstOrDefault();
+
+    /// <summary>
+    /// What the method found out on the only way that leads to an operation, the last first: values that it tested, and
+    /// whether each was something other than null, false or zero.
+    /// </summary>
+    /// <param name="index">The operation.</param>
+    /// <param name="from">The operation that control came from; -1 when it is not known.</param>
+    public IEnumerable<(ILExpression Value, bool IsSet)> Conditions(int index, int from = -1)
     {
-        for (int at = index, steps = 0; steps <= Method.Operations.Count && _before[at] is [var before]; at = before, steps++)
+        for (int at = index, steps = 0; steps <= Method.Operations.Count; steps++)
         {
-            if (Method.Operations[before] is not { Code: { FlowControl: FlowControl.Cond_Branch } code } || Inputs(before) is not [var tested])
+            int before = steps == 0 && from >= 0 ? from : _before[at] is [var only] ? only : -1;
+            if (before < 0)
             {
-                continue;
+                yield break;
             }
 
-            bool whenTrue = code.Name!.StartsWith("brtrue", StringComparison.Ordinal) != (at == before + 1);
-            if (ILExpression.Same(tested.Unconverted, value))
+            if (Tested(before, at) is { } tested)
             {
-                return !whenTrue;
+                yield return tested;
             }
 
-            bool? equal = tested switch
-            {
-                ILArithmetic { Operation.Name: "ceq", Left: var left, Right: ILConstant { Value: null } } when ILExpression.Same(left.Unconverted, value) => true,
-                ILArithmetic { Operation.Name: "cgt.un", Left: var left, Right: ILConstant { Value: null } } when ILExpression.Same(left.Unconverted, value) => false,
-                _ => null,
-            };
-            if (equal is { } isNull)
-            {
-                return isNull == whenTrue;
-            }
+            at = before;
+        }
+    }
+
+    // What a branch tells of the value or the comparison that it tests when control goes on to an operation.
+    private (ILExpression Value, bool IsSet)? Tested(int branch, int to)
+    {
+        if (Method.Operations[branch] is not { Code: { FlowControl: FlowControl.Cond_Branch } code, Targets: [var target] } || Method.IndexOf(target) == branch + 1)
+        {
+            return null;
         }
 
-        return false;
+        string name = code.Name!.Split('.')[0];
+        (OpCode? compares, bool whenTrue) = name switch
+        {
+            "brtrue" => ((OpCode?)null, true),
+            "brfalse" => (null, false),
+            "beq" => (OpCodes.Ceq, true),
+            "bne" => (OpCodes.Ceq, false),
+            "blt" => (OpCodes.Clt, true),
+            "bge" => (OpCodes.Clt, false),
+            "bgt" => (OpCodes.Cgt, true),
+            "ble" => (OpCodes.Cgt, false),
+            _ => (null, false),
+        };
+        if (code.Name.Contains(".un", StringComparison.Ordinal) && name != "bne")
+        {
+            // Numbers without a sign, and fractions that are none, compare another way.
+            return null;
+        }
+
+        ILExpression? value = (Inputs(branch), compares) switch
+        {
+            ([var single], null) => single,
+            ([var first, var second], { } compared) => new ILArithmetic(branch, compared, first, second),
+            _ => null,
+        };
+        if (value is null)
+        {
+            return null;
+        }
+
+        bool set = whenTrue != (to == branch + 1);
+        while (value.Unconverted is ILArithmetic { Operation.Name: "ceq" or "cgt.un", Left: var left, Right: ILConstant { Value: null or 0L } } comparison)
+        {
+            set ^= comparison.Operation.Name == "ceq";
+            value = left;
+        }
+
+        return (value.Unconverted, set);
     }
 
     /// <summary>
     /// The values that a local variable or an argument can have where the operation at <paramref name="index"/> starts: one for
     /// each operation that wrote it last on some path, and null for the value the method started with.
     /// </summary>
-    public IReadOnlyList<ILExpression?> Values(ILExpression variable, int index)
+    /// <param name="variable">The variable.</param>
+    /// <param name="index">The operation.</param>
+    /// <param name="impossible">Whether a value that a branch tested cannot have been, or not have been, null, false or zero there: then the branch went another way.</param>
+    public IReadOnlyList<ILExpression?> Values(ILExpression variable, int index, Func<ILExpression, bool, bool>? impossible = null)
     {
         List<ILExpression?> values = [];
         HashSet<int> seen = [];
@@ -125,7 +174,7 @@ internal sealed class ILFlow
 
             foreach (int before in _before[at])
             {
-                if (!seen.Add(before))
+                if ((impossible is not null && Tested(before, at) is (var tested, var set) && impossible(tested, set)) || !seen.Add(before))
                 {
                     continue;
                 }
@@ -149,6 +198,16 @@ internal sealed class ILFlow
         }
 
         return values;
+    }
+
+    /// <summary>
+    /// Whether a variable has had one value since it had any: an argument that nothing writes, or a local variable that one
+    /// operation writes, once.
+    /// </summary>
+    public bool HasOneValue(ILExpression variable)
+    {
+        int[] writes = [.. Enumerable.Range(0, Method.Operations.Count).Where(i => Write(i, variable).Written)];
+        return variable is ILArgument ? writes is [] : variable is ILLocal && writes is [var only] && !Reaches(only, only);
     }
 
     /// <summary>The values that the method stores where one of its arguments points to.</summary>
@@ -184,17 +243,39 @@ internal sealed class ILFlow
         }
     }
 
-    /// <summary>The values that the method stores in a field of an object it reaches as <paramref name="target"/>, wherever it does.</summary>
-    public IEnumerable<ILExpression> Stored(ILExpression? target, CodeMember field)
+    /// <summary>
+    /// The values that a field of the state machine can have where an operation starts, in a method that stops and goes on:
+    /// those that it stored there last, in the same run or before it stopped.
+    /// </summary>
+    public IReadOnlyList<ILExpression> StoredLast(int index, CodeMember field)
     {
-        for (int i = 0; i < Method.Operations.Count; i++)
+        int[] stops = [.. Enumerable.Range(0, Method.Operations.Count).Where(i =>
+            CallAt(i)?.Method.Name is "AwaitUnsafeOnCompleted" or "AwaitOnCompleted" || (Method.Operations[i].Code == OpCodes.Stfld && FieldAt(i)?.Name == "<>2__current"))];
+        List<ILExpression> values = [];
+        HashSet<int> seen = [];
+        Stack<int> open = new([index]);
+        while (open.TryPop(out int at))
         {
-            if (Method.Operations[i].Code is { } code && (code == OpCodes.Stfld || code == OpCodes.Stsfld) && !_inputs[i].IsDefaultOrEmpty
-                && _reader.Member(Method, (int)Method.Operations[i].Operand)?.Is(field) == true && (code == OpCodes.Stsfld || ILExpression.Same(_inputs[i][0], target)))
+            // The method goes on at its start.
+            foreach (int before in at == 0 ? [.. _before[at], .. stops] : _before[at])
             {
-                yield return _inputs[i][^1];
+                if (!seen.Add(before))
+                {
+                    continue;
+                }
+
+                if (Method.Operations[before].Code == OpCodes.Stfld && Inputs(before) is [ILArgument { Index: 0 }, var value] && FieldAt(before)?.Is(field) == true)
+                {
+                    values.Add(value);
+                }
+                else
+                {
+                    open.Push(before);
+                }
             }
         }
+
+        return values;
     }
 
     // What an operation writes to a variable, if it does, and whether it always does.
@@ -295,17 +376,17 @@ internal sealed class ILFlow
     private void Run()
     {
         IReadOnlyList<ILOperation> operations = Method.Operations;
-        Dictionary<int, ImmutableStack<ILExpression>> entries = [];
+        Dictionary<int, StackEntry> entries = [];
         foreach (ExceptionRegion region in Method.Regions)
         {
             if (region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter)
             {
-                entries[region.HandlerOffset] = [new ILOther(Method.IndexOf(region.HandlerOffset))];
+                entries[region.HandlerOffset] = new([new ILOther(Method.IndexOf(region.HandlerOffset))], -1);
             }
 
             if (region.Kind == ExceptionRegionKind.Filter)
             {
-                entries[region.FilterOffset] = [new ILOther(Method.IndexOf(region.FilterOffset))];
+                entries[region.FilterOffset] = new([new ILOther(Method.IndexOf(region.FilterOffset))], -1);
             }
         }
 
@@ -313,9 +394,9 @@ internal sealed class ILFlow
         for (int i = 0; i < operations.Count; i++)
         {
             ILOperation operation = operations[i];
-            if (entries.TryGetValue(operation.Offset, out ImmutableStack<ILExpression>? entry))
+            if (entries.TryGetValue(operation.Offset, out StackEntry entry))
             {
-                stack = stack is null ? entry : Merge(i, stack, entry);
+                stack = stack is null ? entry.Stack : Merge(i, new(stack, i - 1), entry).Stack;
             }
 
             stack ??= [];
@@ -346,7 +427,7 @@ internal sealed class ILFlow
                 ImmutableStack<ILExpression> passed = code == OpCodes.Leave || code == OpCodes.Leave_S ? [] : stack;
                 if (target > operation.Offset)
                 {
-                    entries[target] = entries.TryGetValue(target, out ImmutableStack<ILExpression>? other) ? Merge(Method.IndexOf(target), other, passed) : passed;
+                    entries[target] = entries.TryGetValue(target, out StackEntry other) ? Merge(Method.IndexOf(target), other, new(passed, i)) : new(passed, i);
                 }
             }
 
@@ -357,22 +438,46 @@ internal sealed class ILFlow
         }
     }
 
-    private static ImmutableStack<ILExpression> Merge(int at, ImmutableStack<ILExpression> left, ImmutableStack<ILExpression> right)
+    private static StackEntry Merge(int at, StackEntry left, StackEntry right)
     {
-        ILExpression[] first = [.. left.Reverse()];
-        ILExpression[] second = [.. right.Reverse()];
+        ILExpression[] first = [.. left.Stack.Reverse()];
+        ILExpression[] second = [.. right.Stack.Reverse()];
         ImmutableStack<ILExpression> merged = [];
         for (int i = 0; i < Math.Min(first.Length, second.Length); i++)
         {
-            merged = merged.Push(ILExpression.Same(first[i], second[i])
-                ? first[i]
-                : new ILChoice(at, [.. Values(first[i]), .. Values(second[i]).Where(v => !Values(first[i]).Any(f => ILExpression.Same(f, v)))]));
+            if (ILExpression.Same(first[i], second[i]))
+            {
+                merged = merged.Push(first[i]);
+                continue;
+            }
+
+            List<(ILExpression Value, int From)> values = [.. Values(first[i], left.From)];
+            foreach ((ILExpression value, int from) in Values(second[i], right.From))
+            {
+                int same = values.FindIndex(v => ILExpression.Same(v.Value, value));
+                if (same < 0)
+                {
+                    values.Add((value, from));
+                }
+                else
+                {
+                    values[same] = (value, -1);
+                }
+            }
+
+            merged = merged.Push(new ILChoice(at, [.. values.Select(static v => v.Value)], [.. values.Select(static v => v.From)]));
         }
 
-        return merged;
+        return new(merged, -1);
 
-        static ImmutableArray<ILExpression> Values(ILExpression value) => value is ILChoice choice ? choice.Values : [value];
+        // The ways to an earlier meeting of ways say nothing of the way from there.
+        IEnumerable<(ILExpression, int)> Values(ILExpression value, int from) => value is not ILChoice choice ? [(value, from)]
+            : choice.At == at ? choice.Values.Zip(choice.From)
+            : choice.Values.Select(static v => (v, -1));
     }
+
+    // The evaluation stack where control comes to an operation, and the operation it came from; -1 for several.
+    private readonly record struct StackEntry(ImmutableStack<ILExpression> Stack, int From);
 
     private int Takes(OpCode code, ILOperation operation, CodeMember? member)
     {
@@ -546,7 +651,7 @@ internal sealed class ILFlow
     }
 
     private ILExpression Cast(int at, ILExpression value, int token, bool orNull) => _reader.Type(Method, token) is { } type
-        ? new ILCast(at, value, type, orNull) { ToPlainClass = _reader.IsPlainClass(Method, token) }
+        ? new ILCast(at, value, type, orNull) { ToPlainClass = _reader.IsPlainInterface(Method, token) == false, ToPlainInterface = _reader.IsPlainInterface(Method, token) == true }
         : new ILOther(at);
 
     // A field reached through the address of a struct is a field of the struct itself.

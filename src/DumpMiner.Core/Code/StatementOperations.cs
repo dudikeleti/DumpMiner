@@ -32,12 +32,17 @@ internal static class StatementOperations
     private const int MaxOperations = 4000;
 
     /// <summary>The operations of the statement a frame stopped in, with those of the methods the compiler may have put there.</summary>
-    public static IReadOnlyList<ScopedOperation> Of(CrashFrame frame, ExpressionReader expressions)
+    public static IReadOnlyList<ScopedOperation> Of(CrashFrame frame, ExpressionReader expressions) => Of(frame, expressions, frame.IsOptimized ? MaxInlinedDepth : 0);
+
+    /// <summary>The operations of the statement a frame stopped in, with those of the methods it calls, wherever their code is.</summary>
+    public static IReadOnlyList<ScopedOperation> WithCalled(CrashFrame frame, ExpressionReader expressions) => Of(frame, expressions, MaxInlinedDepth);
+
+    private static List<ScopedOperation> Of(CrashFrame frame, ExpressionReader expressions, int depth)
     {
         List<ScopedOperation> found = [];
         if (frame is { Flow: { } flow, Statement: (var start, var end) })
         {
-            Add(new CodeScope(frame, flow), start, end, frame.IsOptimized ? MaxInlinedDepth : 0, expressions, found);
+            Add(new CodeScope(frame, flow), start, end, depth, expressions, found);
         }
 
         return found;
