@@ -147,7 +147,7 @@ public sealed record ObjectReport
         ClrRuntime runtime = session.Runtime!;
         ClrHeap heap = runtime.Heap;
         (ClrObject obj, ClrType type, ClrSegment segment) = ObjectReader.At(heap, address) ?? throw new UnknownObjectException(address);
-        var reader = new ObjectReader(heap, cancellationToken);
+        var reader = new ObjectReader(heap, new FieldSignatures(session), cancellationToken);
         SavedObject? saved = options.Save is { } save ? ObjectFile.Save(runtime.DataTarget.DataReader, obj, type, save, cancellationToken) : null;
         List<InlineStruct>? structs = type.IsString || type.IsArray ? null : [];
         List<int>? sizes = structs is null ? null : [];

@@ -96,12 +96,24 @@ and this project adheres to
   and `DateTime.UtcNow` do, ended at its first frame, with no module or function.
   That code is in a shared object the kernel maps into every process and no list
   of files names (`linux-vdso.so.1`); DumpMiner now reads it from the dump.
+- An `int?` field, or another nullable number, in a Windows dump of .NET 10 is
+  shown with its value in an object's fields, its memory layout and a comparison
+  of two objects, and not as a struct that the dump does not describe. The
+  runtime's library does not name such a type, so DumpMiner reads it from the
+  metadata.
 - The stack an exception was thrown through could lack frames, with nothing to say
   so, when the dump did not hold what describes their methods, as a Linux heap dump
   often does not for .NET's own precompiled methods, or when a dynamic method threw.
   `exceptions`, `object` and the findings now give every frame that the runtime
   recorded, each with the name the runtime gives its method. SOS's `pe` leaves some
   of them out of Windows dumps of .NET 10.
+- What DumpMiner shows of a generic struct in a field, such as a
+  `KeyValuePair<string, T>`, could depend on what it had read from the dump
+  before: its fields, or that the dump does not describe the type. It is now the
+  same every time. Where the runtime's library gives only the struct's generic
+  definition, the fields are shown only if every instantiation has them at the
+  same places; before, a struct with fields of several sizes and no references
+  could be read at the wrong ones.
 
 ## [2.1.0] - 2026-12-19
 

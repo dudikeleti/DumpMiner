@@ -150,7 +150,7 @@ public sealed record RuntimeReport
         int? major = Version.TryParse(version?.Split('-', 2)[0], out Version? parsed) ? parsed.Major : null;
         bool net9 = major >= 9;
         bool beforeNet9 = major < 9;
-        var objects = new ObjectReader(runtime.Heap, cancellationToken);
+        var objects = new ObjectReader(runtime.Heap, new FieldSignatures(session), cancellationToken);
         var values = new StaticReader(runtime, objects, cancellationToken);
         string[]? map = table is null ? null : InterfaceMap(runtime, type.MethodTable, type.DisplayName ?? Hex.Address(type.MethodTable), table);
         string[] interfaces = map ?? InterfacesOf(type);
@@ -459,23 +459,25 @@ public sealed record RuntimeReport
         {
             cancellationToken.ThrowIfCancellationRequested();
             List<StaticValue> values = [];
+            ClrType? structType = null;
             foreach (ClrAppDomain domain in runtime.AppDomains)
             {
                 ulong at = field.GetAddress(domain);
-                values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } && at != 0 ? field.ReadStruct(domain).Address : 0) with
+                values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } && at != 0 ? field.ReadStruct(domain).Address : 0, ref structType) with
                 {
                     Domain = Hex.Address(domain.Address),
                     Initialized = field.IsInitialized(domain),
                 });
             }
 
-            return Field(field, values);
+            return Field(field, structType, values);
         }
 
         public StaticField ThreadStatic(ClrThreadStaticField field)
         {
             cancellationToken.ThrowIfCancellationRequested();
             List<StaticValue> values = [];
+            ClrType? structType = null;
             foreach (ClrThread thread in runtime.Threads)
             {
                 ulong at = field.GetAddress(thread);
@@ -484,7 +486,7 @@ public sealed record RuntimeReport
                     continue;
                 }
 
-                values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } ? field.ReadStruct(thread).Address : 0) with
+                values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } ? field.ReadStruct(thread).Address : 0, ref structType) with
                 {
                     ManagedThreadId = thread.ManagedThreadId,
                     OSThreadId = thread.OSThreadId,
@@ -495,15 +497,20 @@ public sealed record RuntimeReport
                 }
             }
 
-            return Field(field, values);
+            return Field(field, structType, values);
         }
 
         // A reference has no declared type, as an object's fields have none: ClrMD names some, such as an interface's,
         // as Object. The referenced object's own type is exact.
-        private static StaticField Field(ClrField field, List<StaticValue> values) =>
-            new(HeapGraph.FieldName(field.Name ?? string.Empty), Kind(field) == ObjectValueKind.Reference ? null : field.Type?.DisplayName, Hex.Token(field.Token), values);
+        private StaticField Field(ClrField field, ClrType? structType, List<StaticValue> values) =>
+            new(HeapGraph.FieldName(field.Name ?? string.Empty), Kind(field) switch
+            {
+                ObjectValueKind.Reference => null,
+                ObjectValueKind.Struct => (structType ?? objects.TypeOf(field)) is { } type && !FieldSignatures.IsShared(type) ? type.DisplayName : null,
+                _ => field.Type?.DisplayName,
+            }, Hex.Token(field.Token), values);
 
-        private StaticValue Read(ClrField field, ulong at, ulong structAt)
+        private StaticValue Read(ClrField field, ulong at, ulong structAt, ref ClrType? structType)
         {
             var value = new StaticValue
             {
@@ -535,10 +542,13 @@ public sealed record RuntimeReport
                         ObjectType = target.Address == 0 ? null : target.Type?.DisplayName ?? HeapGraph.UnknownType,
                     };
                 case ObjectValueKind.Struct:
+                    // The runtime keeps a static struct as a boxed object, whose method table says exactly which type it is.
+                    ClrType? type = structAt == 0 ? null : runtime.Heap.GetObjectType(structAt - (uint)runtime.DataTarget.DataReader.PointerSize) ?? objects.TypeOf(field);
+                    structType ??= type;
                     return value with
                     {
                         Kind = ObjectValueKind.Struct,
-                        Fields = structAt == 0 || field.Type is not { } structType ? null : objects.Fields(structType, structAt, interior: true),
+                        Fields = type is null ? null : objects.Fields(type, structAt, interior: true),
                     };
                 default:
                     (string? text, string? member) = objects.ValueAt(field.ElementType, field.Type, at);

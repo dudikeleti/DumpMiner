@@ -213,7 +213,7 @@ public sealed class HeapQueryTests
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         var signatures = new FieldSignatures(session);
-        var objects = new ObjectReader(session.Runtime!.Heap, TestContext.Current.CancellationToken);
+        var objects = new ObjectReader(session.Runtime!.Heap, signatures, TestContext.Current.CancellationToken);
         int declared = 0;
         foreach (ClrInstanceField field in session.Runtime.Heap.EnumerateObjects().Select(static o => o.Type!).Distinct().SelectMany(static t => t.Fields).Where(static f => f.ElementType == ClrElementType.Struct))
         {
