@@ -13,10 +13,10 @@ namespace DumpMiner.CrashContract;
 public abstract class CrashCatalog
 {
     /// <summary>The programs as a debug build compiles them.</summary>
-    public static CrashCatalog Debug { get; } = Of("DumpMiner.CrashPrograms.Debug");
+    public static CrashCatalog Debug => field ??= Of("DumpMiner.CrashPrograms.Debug");
 
     /// <summary>The programs as a release build compiles them.</summary>
-    public static CrashCatalog Release { get; } = Of("DumpMiner.CrashPrograms");
+    public static CrashCatalog Release => field ??= Of("DumpMiner.CrashPrograms");
 
     /// <summary>The assembly of the programs.</summary>
     public Assembly Build => GetType().Assembly;

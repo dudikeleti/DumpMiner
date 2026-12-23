@@ -20,28 +20,20 @@ internal sealed class CrashBuild
     }
 
     /// <summary>A debug build: neither compiler optimizes.</summary>
-    public static CrashBuild Debug { get; } = new("debug", "a debug build", "The programs are a debug build, whose native code is not optimized either.")
-    {
-        Catalog = CrashCatalog.Debug,
-    };
+    public static CrashBuild Debug { get; } = new("debug", "a debug build", "The programs are a debug build, whose native code is not optimized either.");
 
     /// <summary>A release build that has only just started: the runtime's quick, first version of each method.</summary>
-    public static CrashBuild Release { get; } = new("release", "a release build", "The programs are a release build, whose methods the runtime has only compiled quickly so far.")
-    {
-        Catalog = CrashCatalog.Release,
-    };
+    public static CrashBuild Release { get; } = new("release", "a release build", "The programs are a release build, whose methods the runtime has only compiled quickly so far.");
 
     /// <summary>A release build whose native code is optimized from the start.</summary>
     public static CrashBuild Optimized { get; } = new("optimized", "a release build, optimized at once", "The programs are a release build that runs without tiered compilation, so that each method is optimized the first time it runs.")
     {
-        Catalog = CrashCatalog.Release,
         Environment = new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" },
     };
 
     /// <summary>A release build that has run for a while: optimized again with what the runtime learned from the runs.</summary>
     public static CrashBuild Hot { get; } = new("hot", "a release build that ran for a while", "The programs are a release build whose repaired versions ran many times first, so that the runtime has optimized the methods again with their profile.")
     {
-        Catalog = CrashCatalog.Release,
         Environment = new Dictionary<string, string> { ["DOTNET_TC_CallCountingDelayMs"] = "0" },
         WarmsUp = true,
     };
@@ -52,7 +44,8 @@ internal sealed class CrashBuild
 
     public string Description { get; }
 
-    public required CrashCatalog Catalog { get; init; }
+    /// <summary>The programs and the shapes, loaded only when asked for: the dumps of the other scenarios do not hold them.</summary>
+    public CrashCatalog Catalog => this == Debug ? CrashCatalog.Debug : CrashCatalog.Release;
 
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
 
