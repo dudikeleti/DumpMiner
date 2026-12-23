@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Serialization;
 using DumpMiner.Analysis;
 
 namespace DumpMiner.Evaluation;
@@ -40,12 +41,19 @@ public sealed record FactsLabel
 /// <param name="Value"><c>null</c> or <c>zero</c>; <c>none</c> for a trap.</param>
 /// <param name="Sources">
 /// The places that held the null or the zero, from the expression the statement used back to where it came from; empty for a
-/// trap, whose exception tells of no value.
+/// trap, whose exception tells of no value, and for a value that no place held.
 /// </param>
 public sealed record CrashLabel(string Program, bool HeldOut, CrashThreadLabel Thread, string Value, IReadOnlyList<CrashSourceLabel> Sources)
 {
     /// <summary>The caller that the program's method can be a part of in optimized code; null when it cannot.</summary>
     public string? InlinedInto { get; init; }
+
+    /// <summary>What was null or zero, as the source has it, when it was computed and no place held it; null otherwise.</summary>
+    public string? Expression { get; init; }
+
+    /// <summary>Whether the exception tells of no value, so that naming any is wrong.</summary>
+    [JsonIgnore]
+    public bool IsTrap => Value == "none";
 }
 
 /// <summary>The thread of a crash.</summary>

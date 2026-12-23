@@ -23,18 +23,18 @@ internal static class CrashScorer
     {
         IReadOnlyList<ValueSource> named = value?.Sources ?? [];
         var places = named.Select(n => (Named: n, Match: label.Sources.Select(s => Compare(n, s, label)).DefaultIfEmpty(Likeness.Other).Max())).ToList();
-        bool trap = label.Sources.Count == 0;
-        bool wrong = value is not null && (trap || AnalysisJsonContext.Wire(value.Missing) != label.Value || places.Exists(static p => p.Match == Likeness.Other));
+        bool wrong = value is not null && (label.IsTrap || AnalysisJsonContext.Wire(value.Missing) != label.Value || places.Exists(static p => p.Match == Likeness.Other)
+            || (label.Expression is { } computed && value.Expression != computed));
         return new CrashResult
         {
             Program = label.Program,
             HeldOut = label.HeldOut,
-            Trap = trap,
+            Trap = label.IsTrap,
             Verdict = value is null ? CrashVerdict.Silent
                 : wrong ? CrashVerdict.Wrong
-                : label.Sources.Where(static s => s.Key).Any(IsNamed) ? CrashVerdict.Right
+                : label.Expression is not null || label.Sources.Any(s => s.Key && IsNamed(s)) ? CrashVerdict.Right
                 : CrashVerdict.Incomplete,
-            OriginFound = !wrong && !trap && IsNamed(label.Sources[^1]),
+            OriginFound = value is not null && !wrong && (label.Sources is not [.., var origin] || IsNamed(origin)),
             Expression = value?.Expression,
             Named = [.. named.Select(Text)],
             Unexpected = [.. places.Where(static p => p.Match == Likeness.Other).Select(static p => Text(p.Named))],

@@ -1,0 +1,214 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Runtime.CompilerServices;
+using DumpMiner.CrashContract;
+
+namespace DumpMiner.CrashPrograms.Shapes;
+
+/// <summary>Calls on null, calls that return null, and arguments that are null.</summary>
+public sealed class CallShapes : ShapeSet
+{
+    public override IReadOnlyList<CrashShape> All { get; }
+
+    public CallShapes() => All =
+    [
+        Null(nameof(VirtualCall), () => VirtualCall(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(PlainCall), () => PlainCall(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(InterfaceCall), () => InterfaceCall(new Node()), Field("Node.Show").AsKey()),
+        Null(nameof(CallOnLast), () => CallOnLast(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallBetweenCalls), () => CallBetweenCalls(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(DelegateField), () => DelegateField(new Node()), Field("Node.Callback").AsKey()),
+        Null(nameof(DelegateProperty), () => DelegateProperty(Order.Sample()), Field("Order.Price").AsKey()),
+        Null(nameof(EventWithoutHandlers), () => EventWithoutHandlers(new Node()), Field("Node.Changed").AsKey()),
+        Null(nameof(ToStringOfNull), () => ToStringOfNull(Order.Sample()), Field("Order.Tag").AsKey()),
+        Null(nameof(GetTypeOfNull), () => GetTypeOfNull(Order.Sample()), Field("Order.Tag").AsKey()),
+        Null(nameof(InterfaceProperty), () => InterfaceProperty(new Node { Show = new Shower() }), Return("IShow.get_Inner").Or(Return("Shower.get_Inner")), Field("Shower.Hidden").AsKey()),
+        Null(nameof(ReturnedNull), () => ReturnedNull(new Node(), 2), Return("Node.Find").AsKey()),
+        Null(nameof(ReturnedField), () => ReturnedField(new Box<Node>()), Return("Box<T>.Get"), Field("Box<T>.Value").AsKey()),
+        Null(nameof(InsideVirtual), () => InsideVirtual(new Leaf()), Field("Leaf.Extra").AsKey()),
+        Null(nameof(InsideGetter), () => InsideGetter(new Node()), Field("Node.Name").AsKey()),
+        Null(nameof(InsideGeneric), () => InsideGeneric(new Box<Node>()), Field("Box<T>.Value").AsKey()),
+        Null(nameof(InsideToString), () => InsideToString(new Customer { Name = "z" }), Field("Customer.Address").AsKey()),
+        Null(nameof(AbstractResult), () => AbstractResult(new OrderRepository()), Return("Repository<T>.Get").Or(Return("Repository<T>.Load"), Return("OrderRepository.Load")).AsKey()),
+        Null(nameof(InjectedNull), () => InjectedNull(new Service(null, new Settings())), Field("Service._log").AsKey()),
+        Null(nameof(InjectedWithoutRegion), () => InjectedWithoutRegion(new Service(new Log(), new Settings())), Field("Settings.Region").AsKey()),
+        Null(nameof(SecondInjectedNull), () => SecondInjectedNull(new Service(new Log(), null)), Field("Service._settings").AsKey()),
+        Null(nameof(PrimaryConstructor), () => PrimaryConstructor(new Primary(null, "x")), Field("Primary.inner").Or(Captured("inner")).AsKey()),
+        Null(nameof(ConstrainedCall), () => ConstrainedCall(new Node()), Argument("value", nameof(TextOf)).AsKey(), Field("Node.Next")),
+        Null(nameof(EighthArgument), () => EighthArgument(new Node()), Argument("h", nameof(Eight)).AsKey(), Field("Node.Next")),
+        Null(nameof(ArgumentOfComparer), () => ArgumentOfComparer(new Node()), Argument("right", nameof(Compare)).AsKey(), Field("Node.Next")),
+        Null(nameof(SecondArgument), () => SecondArgument(new Customer(), null), Argument("other").AsKey()),
+        Null(nameof(ArgumentFromCaller), () => ArgumentFromCaller(new Node(), new Node().Next), Argument("other").AsKey(), Field("Node.Next")),
+        Null(nameof(ArgumentFromReturn), ArgumentFromReturn, Argument("node", nameof(NameOf)).AsKey(), Return("CallShapes.Nothing")),
+        Null(nameof(ArgumentOfDelegate), () => ArgumentOfDelegate(new Node()), Argument("d", nameof(Two)).AsKey(), Field("Node.Next")),
+        Null(nameof(ArgumentOfExtension), () => ArgumentOfExtension(new Line()), Argument("text", "Extensions.Shout"), Field("Line.Note").AsKey()),
+        Null(nameof(ReferenceToField), ReferenceToNext, Argument("node").AsKey(), Field("Node.Next")),
+        Null(nameof(Recursive), () => Recursive(new Tree { Left = new Tree() }), Argument("tree").AsKey(), Field("Tree.Left")),
+        Null(nameof(RecursiveField), () => RecursiveField(new Tree { Left = new Tree { Value = 1 } }), Field("Tree.Right").AsKey()),
+        NullArgument(nameof(GuardWithThrow), () => GuardWithThrow(new Node()), Argument("node", "Guard..ctor").AsKey(), Field("Node.Next")),
+        NullArgument(nameof(GuardWithThrowIfNull), () => GuardWithThrowIfNull(new Node()), Argument("argument", "System.ArgumentNullException.ThrowIfNull"), Argument("node", "Guard..ctor").AsKey(), Field("Node.Next")),
+        NullArgument(nameof(GuardWithIf), () => GuardWithIf(new Node()), Argument("node", "Guard..ctor").AsKey(), Field("Node.Next")),
+        NullArgument(nameof(GuardOfTwo), () => GuardOfTwo(new Order()), Argument("customer", nameof(Check)).AsKey(), Field("Order.Customer")),
+    ];
+
+    [MethodImpl(OnTheStack)]
+    private static string VirtualCall(Node node) => node.Next.Title();
+
+    [MethodImpl(OnTheStack)]
+    private static string PlainCall(Node node) => node.Next.Plain();
+
+    [MethodImpl(OnTheStack)]
+    private static string InterfaceCall(Node node) => node.Show.Show();
+
+    [MethodImpl(OnTheStack)]
+    private static string CallOnLast(Node node) => node.Next.Self().Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallBetweenCalls(Node node) => node.Self().Next.Self().Name;
+
+    [MethodImpl(OnTheStack)]
+    private static void DelegateField(Node node) => node.Callback();
+
+    [MethodImpl(OnTheStack)]
+    private static int DelegateProperty(Order order) => order.Price(order) + 1;
+
+    [MethodImpl(OnTheStack)]
+    private static void EventWithoutHandlers(Node node) => node.Raise();
+
+    [MethodImpl(OnTheStack)]
+    private static string ToStringOfNull(Order order) => order.Tag.ToString();
+
+    [MethodImpl(OnTheStack)]
+    private static string GetTypeOfNull(Order order) => order.Tag.GetType().Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string InterfaceProperty(Node node) => node.Show.Inner.Show();
+
+    [MethodImpl(OnTheStack)]
+    private static string ReturnedNull(Node node, int i) => node.Find(i).Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string ReturnedField(Box<Node> box) => box.Get().Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string InsideVirtual(Node node) => node.Title();
+
+    [MethodImpl(OnTheStack)]
+    private static string InsideGetter(Node node) => node.Text;
+
+    [MethodImpl(OnTheStack)]
+    private static string InsideGeneric(Box<Node> box) => box.Text();
+
+    [MethodImpl(OnTheStack)]
+    private static string InsideToString(Customer customer) => $"customer {customer}";
+
+    [MethodImpl(OnTheStack)]
+    private static string AbstractResult(OrderRepository repository) => repository.Describe(1);
+
+    [MethodImpl(OnTheStack)]
+    private static void InjectedNull(Service service) => service.Work(1);
+
+    [MethodImpl(OnTheStack)]
+    private static void InjectedWithoutRegion(Service service) => service.Work(5);
+
+    [MethodImpl(OnTheStack)]
+    private static string SecondInjectedNull(Service service) => service.Region();
+
+    [MethodImpl(OnTheStack)]
+    private static string PrimaryConstructor(Primary primary) => primary.Go();
+
+    [MethodImpl(OnTheStack)]
+    private static string ConstrainedCall(Node node) => TextOf(node.Next);
+
+    [MethodImpl(OnTheStack)]
+    private static string TextOf<T>(T value) => value.ToString();
+
+    [MethodImpl(OnTheStack)]
+    private static string EighthArgument(Node node) => Eight(node, node, node, node, node, node, node, node.Next);
+
+    [MethodImpl(OnTheStack)]
+    private static string Eight(Node a, Node b, Node c, Node d, Node e, Node f, Node g, Node h) => a.Name + h.Name;
+
+    [MethodImpl(OnTheStack)]
+    private static void ArgumentOfComparer(Node node) => Compare(node, node.Next);
+
+    [MethodImpl(OnTheStack)]
+    private static int Compare(Node left, Node right) => left.Count.CompareTo(right.Count);
+
+    [MethodImpl(OnTheStack)]
+    private static int SecondArgument(Customer customer, Customer other) => customer.Level.CompareTo(other.Level);
+
+    [MethodImpl(OnTheStack)]
+    private static int ArgumentFromCaller(Node node, Node other) => node.Count + other.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static void ArgumentFromReturn() => NameOf(Nothing());
+
+    [MethodImpl(OnTheStack)]
+    private static Node Nothing() => null;
+
+    [MethodImpl(OnTheStack)]
+    private static string NameOf(Node node) => node.Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string ArgumentOfDelegate(Node node)
+    {
+        Func<Node, Node, string> two = Two;
+        return two(node, node.Next);
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string Two(Node c, Node d) => c.Name + d.Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string ArgumentOfExtension(Line line) => line.Note.Shout();
+
+    private static void ReferenceToNext()
+    {
+        var node = new Node();
+        ReferenceToField(ref node.Next);
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string ReferenceToField(ref Node node) => node.Name;
+
+    [MethodImpl(OnTheStack)]
+    private static int Recursive(Tree tree) => tree.Value + Recursive(tree.Left);
+
+    [MethodImpl(OnTheStack)]
+    private static int RecursiveField(Tree tree) => tree.Value switch
+    {
+        5 => 1,
+        1 => tree.Right.Value,
+        _ => RecursiveField(tree.Left),
+    };
+
+    [MethodImpl(OnTheStack)]
+    private static Guard GuardWithThrow(Node node) => new(node.Next);
+
+    [MethodImpl(OnTheStack)]
+    private static Guard GuardWithThrowIfNull(Node node) => new(node.Next, 1);
+
+    [MethodImpl(OnTheStack)]
+    private static Guard GuardWithIf(Node node) => new(node.Next, 1L);
+
+    [MethodImpl(OnTheStack)]
+    private static void GuardOfTwo(Order order) => Check(order.Customer, 4);
+
+    [MethodImpl(OnTheStack)]
+    private static void Check(Customer customer, int count)
+    {
+        ArgumentNullException.ThrowIfNull(customer);
+        if (count == 0)
+        {
+            throw new ArgumentNullException(nameof(count));
+        }
+    }
+}
+
+internal static class Extensions
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static string Shout(this string text) => text.ToUpperInvariant() + "!";
+}

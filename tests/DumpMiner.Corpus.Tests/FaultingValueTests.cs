@@ -6,11 +6,11 @@ using DumpMiner.Evaluation;
 
 namespace DumpMiner.Tests.Corpus;
 
-/// <summary>What the analysis says was null or zero in the crash programs, against the labels, which the programs' own run proves.</summary>
+/// <summary>What the analysis says was null or zero in the crash programs and the crash shapes, against their labels.</summary>
 public sealed class FaultingValueTests
 {
     /// <summary>
-    /// The least share of a dump's crashes, by how the programs were compiled, whose value must be named right and followed
+    /// The least share of a dump's crashes, by how their code was compiled, whose value must be named right and followed
     /// back to where it came from. Naming a wrong one is never allowed.
     /// </summary>
     private static readonly Dictionary<string, (double Right, double Origin)> Floors = new(StringComparer.Ordinal)
@@ -19,6 +19,10 @@ public sealed class FaultingValueTests
         ["crash-programs-release"] = (0.95, 0.80),
         ["crash-programs-optimized"] = (0.90, 0.60),
         ["crash-programs-hot"] = (0.85, 0.60),
+        ["crash-shapes-debug"] = (0.98, 0.95),
+        ["crash-shapes-release"] = (0.98, 0.95),
+        ["crash-shapes-optimized"] = (0.95, 0.90),
+        ["crash-shapes-hot"] = (0.85, 0.80),
     };
 
     public static TheoryData<string> Cases => CorpusCase.CrashIds();
@@ -63,7 +67,7 @@ public sealed class FaultingValueTests
 
         CaseResult result = Assert.Single(evaluation.Cases);
         Assert.Null(result.Error);
-        Assert.DoesNotContain(result.Crashes, static c => c.Verdict == CrashVerdict.Wrong);
+        Assert.Empty(result.Crashes.Where(static c => c.Verdict == CrashVerdict.Wrong).Select(static c => $"{c.Program}: {c.Expression}, from {string.Join(", ", c.Named)}"));
         return result.Crashes;
     }
 }

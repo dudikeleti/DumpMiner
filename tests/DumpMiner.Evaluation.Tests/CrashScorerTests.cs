@@ -90,6 +90,19 @@ public sealed class CrashScorerTests
     }
 
     [Fact]
+    public void A_value_that_no_place_held_is_right_by_its_expression()
+    {
+        CrashLabel label = Crash() with { Expression = "order.Customer" };
+
+        CrashResult right = CrashScorer.Score(label, Value());
+
+        Assert.Equal((false, CrashVerdict.Right, true), (right.Trap, right.Verdict, right.OriginFound));
+        Assert.Equal(CrashVerdict.Wrong, CrashScorer.Score(label, Value(Local("customer"))).Verdict);
+        Assert.Equal(CrashVerdict.Wrong, CrashScorer.Score(label with { Expression = "(first - second)" }, Value()).Verdict);
+        Assert.Equal((CrashVerdict.Silent, false), (CrashScorer.Score(label, null).Verdict, CrashScorer.Score(label, null).OriginFound));
+    }
+
+    [Fact]
     public void Of_a_trap_any_value_is_wrong_and_none_is_right()
     {
         CrashLabel trap = Crash() with { Value = "none" };

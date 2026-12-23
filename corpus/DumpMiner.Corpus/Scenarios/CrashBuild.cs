@@ -4,6 +4,8 @@
 extern alias DebugBuild;
 extern alias ReleaseBuild;
 
+using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json.Nodes;
 using DumpMiner.CrashContract;
 
@@ -23,18 +25,21 @@ internal sealed class CrashBuild
     public static CrashBuild Debug { get; } = new("debug", "a debug build", "The programs are a debug build, whose native code is not optimized either.")
     {
         Programs = DebugBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
+        Shapes = DebugBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
     };
 
     /// <summary>A release build that has only just started: the runtime's quick, first version of each method.</summary>
     public static CrashBuild Release { get; } = new("release", "a release build", "The programs are a release build, whose methods the runtime has only compiled quickly so far.")
     {
         Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
+        Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
     };
 
     /// <summary>A release build whose native code is optimized from the start.</summary>
     public static CrashBuild Optimized { get; } = new("optimized", "a release build, optimized at once", "The programs are a release build that runs without tiered compilation, so that each method is optimized the first time it runs.")
     {
         Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
+        Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
         Environment = new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" },
     };
 
@@ -42,6 +47,7 @@ internal sealed class CrashBuild
     public static CrashBuild Hot { get; } = new("hot", "a release build that ran for a while", "The programs are a release build whose repaired versions ran many times first, so that the runtime has optimized the methods again with their profile.")
     {
         Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
+        Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
         Environment = new Dictionary<string, string> { ["DOTNET_TC_CallCountingDelayMs"] = "0" },
         WarmsUp = true,
     };
@@ -55,31 +61,33 @@ internal sealed class CrashBuild
     /// <summary>Makes the programs, new each time.</summary>
     public required Func<IReadOnlyList<CrashProgram>> Programs { get; init; }
 
+    /// <summary>The crash shapes.</summary>
+    public required Func<IReadOnlyList<CrashShape>> Shapes { get; init; }
+
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
 
-    /// <summary>Whether repaired programs run first, many times.</summary>
+    /// <summary>Whether the code runs first, many times.</summary>
     public bool WarmsUp { get; init; }
 }
 
-/// <summary>What the labels say of each crash program, in <c>facts.crashes</c>.</summary>
+/// <summary>What the labels say of each crash program or shape, in <c>facts.crashes</c>.</summary>
 internal static class CrashFacts
 {
-    public static JsonObject Of(CrashProgram program, int managedThreadId, string exceptionType)
+    // The library whose frames an analysis does not blame for an exception.
+    private const string CoreLibrary = "System.Private.CoreLib";
+
+    public static JsonObject Of(CrashProgram program, int managedThreadId, string exceptionType) =>
+        Crash(program.Name, program.HeldOut, managedThreadId, exceptionType, program.Label);
+
+    /// <summary>A shape's method is the one that threw, by the runtime's own stack trace.</summary>
+    public static JsonObject Of(CrashShape shape, int managedThreadId, Exception exception)
     {
-        CrashLabel label = program.Label;
-        return exceptionType != label.Exception
-            ? throw new InvalidOperationException($"{program.Name} threw {exceptionType}, not {label.Exception}.")
-            : new()
-            {
-                ["program"] = program.Name,
-                ["heldOut"] = program.HeldOut,
-                ["thread"] = new JsonObject { ["name"] = program.Name, ["managedThreadId"] = managedThreadId },
-                ["exceptionType"] = label.Exception,
-                ["method"] = label.Method,
-                ["inlinedInto"] = label.InlinedInto,
-                ["value"] = Text(label.Value),
-                ["sources"] = new JsonArray([.. label.Sources.Select(static s => (JsonNode)Source(s, withKey: true))]),
-            };
+        List<DiagnosticMethodInfo> frames = [.. new StackTrace(exception).GetFrames().Select(static f => DiagnosticMethodInfo.Create(f)).OfType<DiagnosticMethodInfo>()];
+        DiagnosticMethodInfo thrower = frames.Find(static f => new AssemblyName(f.DeclaringAssemblyName).Name != CoreLibrary) ?? frames[0];
+        CrashLabel label = new(shape.Exception, $"{thrower.DeclaringTypeName}.{thrower.Name}", shape.Value, shape.Sources);
+        JsonObject crash = Crash(shape.Name, heldOut: false, managedThreadId, exception.GetType().FullName!, label);
+        crash["expression"] = shape.Expression;
+        return crash;
     }
 
     /// <summary>One finding of <paramref name="problem"/> for the crashes of each exception type and method, which names their threads and the type.</summary>
@@ -89,6 +97,20 @@ internal static class CrashFacts
            group Subject.Thread(crash!["thread"]!["managedThreadId"]!.GetValue<int>()) by (Type: crash["exceptionType"]!.GetValue<string>(), Method: crash["method"]!.GetValue<string>()) into threads
            select new ExpectedFinding(problem, [.. threads, Subject.Type(threads.Key.Type)]),
     ];
+
+    private static JsonObject Crash(string name, bool heldOut, int managedThreadId, string exceptionType, CrashLabel label) => exceptionType != label.Exception
+        ? throw new InvalidOperationException($"{name} threw {exceptionType}, not {label.Exception}.")
+        : new()
+        {
+            ["program"] = name,
+            ["heldOut"] = heldOut,
+            ["thread"] = new JsonObject { ["name"] = name, ["managedThreadId"] = managedThreadId },
+            ["exceptionType"] = label.Exception,
+            ["method"] = label.Method,
+            ["inlinedInto"] = label.InlinedInto,
+            ["value"] = Text(label.Value),
+            ["sources"] = new JsonArray([.. label.Sources.Select(static s => (JsonNode)Source(s, withKey: true))]),
+        };
 
     private static JsonObject Source(ValueSource source, bool withKey)
     {

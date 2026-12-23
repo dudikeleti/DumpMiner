@@ -17,9 +17,6 @@ internal sealed class CrashProgramsScenario : Scenario
     private const int WarmUpRounds = 6;
     private const int WarmUpRuns = 200;
 
-    // A dump holds each stack whole: the default 8 MB each would make this one the size of all the others.
-    private const int StackSize = 512 << 10;
-
     private static readonly List<CrashProgram> Started = [];
 
     private readonly CrashBuild _build;
@@ -48,6 +45,8 @@ internal sealed class CrashProgramsScenario : Scenario
     // A CI job of its own reads these dumps, which show other analyses nothing that the other dumps do not.
     public override bool OnDemand => true;
 
+    public override bool HasAsyncMethods => true;
+
     public override IReadOnlyDictionary<string, string> ProcessEnvironment => _build.Environment;
 
     public override JsonObject Arrange(ScenarioContext context)
@@ -62,7 +61,8 @@ internal sealed class CrashProgramsScenario : Scenario
         {
             program.Arrange();
             Started.Add(program);
-            crashes.Add((JsonNode)Hold(program));
+            (int threadId, Exception exception) = CrashHold.Run(program.Name, program.Run, program.HeldAtThrow ? program.Label.Exception : null, program.AfterThrow);
+            crashes.Add((JsonNode)CrashFacts.Of(program, threadId, exception.GetType().FullName!));
         }
 
         return new JsonObject { ["crashes"] = crashes };
@@ -96,48 +96,5 @@ internal sealed class CrashProgramsScenario : Scenario
 
         // The exceptions that a program catches in every run are no part of the crashes.
         GC.Collect();
-    }
-
-    /// <summary>Runs a program on a thread of its own until its exception is held, and returns the program's label.</summary>
-    private static JsonObject Hold(CrashProgram program)
-    {
-        var never = new ManualResetEventSlim();
-        Exception? held = null;
-        int threadId = 0;
-        bool Wait(Exception exception)
-        {
-            program.AfterThrow();
-            threadId = Environment.CurrentManagedThreadId;
-            Volatile.Write(ref held, exception);
-            never.Wait();
-            return false;
-        }
-
-        // The context of the thread flows to the pool's threads that go on with its async methods.
-        AsyncLocal<CrashProgram> running = new();
-        if (program.HeldAtThrow)
-        {
-            AppDomain.CurrentDomain.FirstChanceException += (_, thrown) =>
-            {
-                if (running.Value == program && thrown.Exception.GetType().FullName == program.Label.Exception)
-                {
-                    Wait(thrown.Exception);
-                }
-            };
-        }
-
-        ScenarioContext.StartThread(program.Name, () =>
-        {
-            running.Value = program;
-            try
-            {
-                program.Run();
-            }
-            catch (Exception exception) when (Wait(exception))
-            {
-            }
-        }, StackSize);
-        ScenarioContext.WaitUntil(() => Volatile.Read(ref held) is not null, $"{program.Name} crashes");
-        return CrashFacts.Of(program, threadId, held!.GetType().FullName!);
     }
 }
