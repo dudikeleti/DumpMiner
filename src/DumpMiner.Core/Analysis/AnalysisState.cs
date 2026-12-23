@@ -130,7 +130,7 @@ internal sealed class AnalysisState : IDisposable
             return null;
         }
 
-        ExceptionDetail detail = ClrMapping.Exception(exception);
+        ExceptionDetail detail = ClrMapping.Exception(exception, Session?.Dac);
         ThreadRef threadRef = ClrMapping.Thread(thread);
         evidence = new ExceptionEvidence
         {
