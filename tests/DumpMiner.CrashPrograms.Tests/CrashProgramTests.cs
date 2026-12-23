@@ -1,9 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-extern alias DebugBuild;
-extern alias ReleaseBuild;
-
 using System.Diagnostics;
 using System.Text.RegularExpressions;
 using DumpMiner.CrashContract;
@@ -101,9 +98,7 @@ public sealed partial class CrashProgramTests
         return program;
     }
 
-    private static IReadOnlyList<CrashProgram> Create(string build) => build == "debug"
-        ? DebugBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create()
-        : ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create();
+    private static IReadOnlyList<CrashProgram> Create(string build) => (build == "debug" ? CrashCatalog.Debug : CrashCatalog.Release).CreatePrograms();
 
     // The state machine of an async method or an iterator runs its code: the label has the method's own name.
     private static string SourceMethod(string method) => StateMachine().Replace(WithoutTypeArguments(method), ".$1");

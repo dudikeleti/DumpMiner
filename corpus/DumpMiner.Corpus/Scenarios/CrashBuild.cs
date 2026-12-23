@@ -1,9 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-extern alias DebugBuild;
-extern alias ReleaseBuild;
-
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
@@ -25,30 +22,26 @@ internal sealed class CrashBuild
     /// <summary>A debug build: neither compiler optimizes.</summary>
     public static CrashBuild Debug { get; } = new("debug", "a debug build", "The programs are a debug build, whose native code is not optimized either.")
     {
-        Programs = DebugBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
-        Shapes = DebugBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
+        Catalog = CrashCatalog.Debug,
     };
 
     /// <summary>A release build that has only just started: the runtime's quick, first version of each method.</summary>
     public static CrashBuild Release { get; } = new("release", "a release build", "The programs are a release build, whose methods the runtime has only compiled quickly so far.")
     {
-        Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
-        Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
+        Catalog = CrashCatalog.Release,
     };
 
     /// <summary>A release build whose native code is optimized from the start.</summary>
     public static CrashBuild Optimized { get; } = new("optimized", "a release build, optimized at once", "The programs are a release build that runs without tiered compilation, so that each method is optimized the first time it runs.")
     {
-        Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
-        Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
+        Catalog = CrashCatalog.Release,
         Environment = new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" },
     };
 
     /// <summary>A release build that has run for a while: optimized again with what the runtime learned from the runs.</summary>
     public static CrashBuild Hot { get; } = new("hot", "a release build that ran for a while", "The programs are a release build whose repaired versions ran many times first, so that the runtime has optimized the methods again with their profile.")
     {
-        Programs = ReleaseBuild::DumpMiner.CrashPrograms.CrashProgramCatalog.Create,
-        Shapes = ReleaseBuild::DumpMiner.CrashPrograms.CrashShapeCatalog.Create,
+        Catalog = CrashCatalog.Release,
         Environment = new Dictionary<string, string> { ["DOTNET_TC_CallCountingDelayMs"] = "0" },
         WarmsUp = true,
     };
@@ -59,11 +52,7 @@ internal sealed class CrashBuild
 
     public string Description { get; }
 
-    /// <summary>Makes the programs, new each time.</summary>
-    public required Func<IReadOnlyList<CrashProgram>> Programs { get; init; }
-
-    /// <summary>The crash shapes.</summary>
-    public required Func<IReadOnlyList<CrashShape>> Shapes { get; init; }
+    public required CrashCatalog Catalog { get; init; }
 
     public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>();
 

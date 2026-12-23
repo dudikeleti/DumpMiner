@@ -14,7 +14,7 @@ internal sealed class CrashProgramScenario(CrashBuild build, CrashProgram progra
 
     public static IEnumerable<CrashProgramScenario> All =>
         from build in new[] { CrashBuild.Debug, CrashBuild.Release, CrashBuild.Optimized }
-        from program in build.Programs()
+        from program in build.Catalog.CreatePrograms()
         select new CrashProgramScenario(build, program);
 
     public override string Name => $"crashed-{build.Name}-{program.Name}";

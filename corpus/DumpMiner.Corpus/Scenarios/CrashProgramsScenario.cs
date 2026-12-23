@@ -57,7 +57,7 @@ internal sealed class CrashProgramsScenario : Scenario
         }
 
         JsonArray crashes = [];
-        foreach (CrashProgram program in _build.Programs())
+        foreach (CrashProgram program in _build.Catalog.CreatePrograms())
         {
             program.Arrange();
             Started.Add(program);
@@ -73,7 +73,7 @@ internal sealed class CrashProgramsScenario : Scenario
     /// <summary>Runs repaired programs until the runtime has compiled what they run at the highest tier.</summary>
     private void WarmUp()
     {
-        IReadOnlyList<CrashProgram> programs = _build.Programs();
+        IReadOnlyList<CrashProgram> programs = _build.Catalog.CreatePrograms();
         foreach (CrashProgram program in programs)
         {
             program.Arrange();
