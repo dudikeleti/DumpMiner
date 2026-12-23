@@ -34,6 +34,7 @@ public sealed class RuntimeAsyncMethodsTests
         HashSet<ulong> seen = [];
         int wrappers = 0;
         int forms = 0;
+        int compiledForms = 0;
         foreach (ClrModule module in session.Runtime!.EnumerateModules().Where(static m => !m.IsDynamic))
         {
             using MetadataReaderProvider? provider = new ModuleSources(session, module).Metadata()?.Provider;
@@ -65,17 +66,21 @@ public sealed class RuntimeAsyncMethodsTests
                 }
 
                 wrappers += wrapper ? 1 : 0;
+                forms += form ? 1 : 0;
                 if (form && method.CompilationType != MethodCompilationType.None && !method.ILOffsetMap.IsDefaultOrEmpty && MethodBodyReader.Read(session, method).IL is { } il)
                 {
                     HashSet<int> starts = [.. il.Instructions.Select(static i => i.Offset)];
                     Assert.All(method.ILOffsetMap.Where(static e => e.ILOffset >= 0), e => Assert.True(starts.Contains(e.ILOffset), $"{name} maps to {e.ILOffset}, which is no instruction of its IL."));
-                    forms++;
+                    compiledForms++;
                 }
             }
         }
 
-        Assert.True(wrappers > 0, $"{id} has no wrapper.");
-        Assert.True(forms > 0 || corpusCase.Scenario != "async-forwarded-calls", $"{id} has no compiled async form of a method that is not async.");
+        // .NET's core library has methods that return a task and are not async, so every program has some of their forms. The
+        // only async method that async-void-crash runs returns no task: whether it has a wrapper depends on the types .NET loads.
+        Assert.True(forms > 0, $"{id} has no async form of a method that is not async.");
+        Assert.True(wrappers > 0 || corpusCase.Scenario == "async-void-crash", $"{id} has no wrapper.");
+        Assert.True(compiledForms > 0 || corpusCase.Scenario != "async-forwarded-calls", $"{id} has no compiled async form of a method that is not async.");
     }
 
     // A thread sleeps in ScanAsync, which SortAsync awaits through CountAsync, which is not async and returns ScanAsync's
