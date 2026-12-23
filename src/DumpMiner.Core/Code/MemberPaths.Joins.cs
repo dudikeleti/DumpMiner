@@ -130,17 +130,9 @@ internal sealed partial class MemberPaths
             }
         }
 
-        foreach (SymbolicDoubt doubt in other.Doubts.Except(one.Doubts))
+        foreach (SymbolicDoubt doubt in other.Doubts)
         {
-            int known = joined.Doubts.FindIndex(d => d.Depth == doubt.Depth && d.Meeting == doubt.Meeting && d.About == doubt.About);
-            if (known >= 0)
-            {
-                joined.Doubts[known] = doubt with { Known = [] };
-            }
-            else
-            {
-                joined.Doubts.Add(doubt);
-            }
+            Add(joined.Doubts, doubt);
         }
 
         return joined;

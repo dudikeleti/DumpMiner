@@ -19,7 +19,10 @@ public sealed partial class FieldGetters(Assembly program)
 
     private readonly ILookup<FieldInfo, string> _ofProgram = Of(program.GetTypes());
 
-    /// <summary>The getters, as <c>Namespace.Type.get_Name</c>, that only read the field a label names.</summary>
+    /// <summary>
+    /// The getters, as <c>Namespace.Type.get_Name</c>, that only read the field a label names, and what they override or
+    /// implement.
+    /// </summary>
     /// <param name="field">The field, or a property that only reads it, as <c>Namespace.Type.Name</c>.</param>
     public IReadOnlyList<string> Of(string field)
     {
@@ -36,6 +39,27 @@ public sealed partial class FieldGetters(Assembly program)
         return read is null ? [] : [.. type.Assembly == program ? _ofProgram[read] : Of([type])[read]];
     }
 
+    /// <summary>A method, the ones it overrides, and those of the interfaces that it implements: code can call it as any of them.</summary>
+    public static IEnumerable<MethodInfo> CalledAs(MethodInfo method)
+    {
+        yield return method;
+        for (Type? type = method.IsVirtual ? method.DeclaringType!.BaseType : null; type is not null; type = type.BaseType)
+        {
+            if (type.GetMethods(Declared).FirstOrDefault(m => m.GetBaseDefinition() == method.GetBaseDefinition()) is { } overridden)
+            {
+                yield return overridden;
+            }
+        }
+
+        foreach (InterfaceMapping map in method.DeclaringType!.IsValueType || method.IsStatic ? [] : method.DeclaringType.GetInterfaces().Select(method.DeclaringType.GetInterfaceMap))
+        {
+            if (Array.IndexOf(map.TargetMethods, method) is >= 0 and var at)
+            {
+                yield return map.InterfaceMethods[at];
+            }
+        }
+    }
+
     private static ILookup<FieldInfo, string> Of(IEnumerable<Type> types) =>
         (from type in types
          from property in type.GetProperties(Declared)
@@ -43,7 +67,8 @@ public sealed partial class FieldGetters(Assembly program)
          where getter is not null
          let read = Read(getter)
          where read is not null
-         select (Field: read, Name: $"{Name(type)}.{getter.Name}")).ToLookup(static r => r.Field, static r => r.Name);
+         from called in CalledAs(getter)
+         select (Field: read, Name: $"{Name(called.DeclaringType!)}.{called.Name}")).ToLookup(static r => r.Field, static r => r.Name);
 
     // The field whose value a getter returns, when it does nothing else, or returns what such a getter of its type does.
     private static FieldInfo? Read(MethodInfo getter)

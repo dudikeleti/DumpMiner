@@ -18,6 +18,7 @@ public sealed class TagJoinsProgram : UsageProgram
     public override string Title => "A post has no tags, and the page joins them.";
 
     public override CrashLabel Label { get; } = new(CrashLabel.ArgumentNull, At + ".Page.Tags", MissingValue.Null,
+        ValueSource.Argument("value", "System.String.Join"),
         ValueSource.Field(At + ".Post.Tags").AsKey());
 
     public override IReadOnlyList<MemberUse> Uses =>

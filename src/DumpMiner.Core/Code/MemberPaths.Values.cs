@@ -627,10 +627,15 @@ internal sealed partial class MemberPaths
     // Drops what is known of values that nothing can name any more, so that ways which differ only in those are one.
     private void Forget(SymbolicState state)
     {
-        if (state.Fields.Count == 0 && state.Facts.Count == 0 && state.Made.Count == 0)
+        if (state.Fields.Count + state.Facts.Count + state.Made.Count + state.Doubts.Count == 0)
         {
             return;
         }
+
+        // What a call gave the last time cannot be had again once nothing holds it. But a missing value does not tell whose it
+        // is: while one is held, its object may be any that is still known.
+        bool holdsMissing = state.Frames.Exists(static f => f.Variables.Any(static v => v.IsMissing) || f.Stack.Exists(static v => v.IsMissing))
+            || state.Fields.Any(static f => f.Key.Field != TheMember && f.Value.IsMissing);
 
         HashSet<int> named = [];
         foreach (SymbolicFrame frame in state.Frames)
@@ -651,24 +656,14 @@ internal sealed partial class MemberPaths
             }
         }
 
+        AddHeld();
+        state.Doubts.RemoveAll(d => d.About.Kind == SymbolicKind.Unknown || (d.About.Symbol is { } asked && !IsNamed(asked)));
         foreach (SymbolicValue value in state.Doubts.SelectMany(static d => d.Known))
         {
             Add(value);
         }
 
-        int before;
-        do
-        {
-            before = named.Count;
-            foreach (((int holder, _), SymbolicValue value) in state.Fields)
-            {
-                if (value.Symbol is not null && IsNamed(holder))
-                {
-                    Add(value);
-                }
-            }
-        }
-        while (named.Count > before);
+        AddHeld();
 
         foreach (int made in state.Made.Where(m => !IsNamed(m)).ToArray())
         {
@@ -686,8 +681,23 @@ internal sealed partial class MemberPaths
             state.Facts.Remove(symbol);
         }
 
-        state.Doubts.RemoveAll(static d => d.About.Kind == SymbolicKind.Unknown);
-        state.Doubts.RemoveAll(d => d.About.Symbol is { } asked && !IsNamed(asked));
+        // What the fields of the objects named hold, and those of these.
+        void AddHeld()
+        {
+            int before;
+            do
+            {
+                before = named.Count;
+                foreach (((int holder, _), SymbolicValue value) in state.Fields)
+                {
+                    if (value.Symbol is not null && IsNamed(holder))
+                    {
+                        Add(value);
+                    }
+                }
+            }
+            while (named.Count > before);
+        }
 
         void Add(SymbolicValue value)
         {
@@ -704,11 +714,12 @@ internal sealed partial class MemberPaths
             }
         }
 
-        bool IsNamed(int symbol) => named.Contains(symbol) || _symbols[symbol] is
+        bool IsNamed(int symbol) => named.Contains(symbol) || (_symbols[symbol] is var of && (of.Kind switch
         {
-            Kind: SymbolKind.Statics or SymbolKind.Present or SymbolKind.Field or SymbolKind.Element or SymbolKind.Target or SymbolKind.Call or SymbolKind.Answer or SymbolKind.Operation
-                or SymbolKind.IsType or SymbolKind.FieldAddress or SymbolKind.ElementAddress or SymbolKind.Promise,
-            Of: var parts,
-        } && parts.All(p => p.Symbol is not { } part || IsNamed(part));
+            SymbolKind.Statics or SymbolKind.Present or SymbolKind.Field or SymbolKind.Element or SymbolKind.Target or SymbolKind.Call or SymbolKind.Operation
+                or SymbolKind.IsType or SymbolKind.FieldAddress or SymbolKind.ElementAddress or SymbolKind.Promise => true,
+            SymbolKind.Answer => holdsMissing,
+            _ => false,
+        }) && of.Of.All(p => p.Symbol is not { } part || IsNamed(part)));
     }
 }

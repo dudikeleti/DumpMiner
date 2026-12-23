@@ -65,28 +65,7 @@ internal sealed class MemberCode
 
         // The accessor that does nothing but read or write the field, so that its calls are what counts, and what it implements.
         HashSet<MemberInfo> Accessor(string prefix, params OpCode[] codes) => [.. all.Where(a => a.Member == field && a.Method.Name.StartsWith(prefix, StringComparison.Ordinal) && codes.Contains(a.Code)
-            && ((MethodInfo)a.Method).ReturnType is var returned && (returned == field.FieldType || returned == typeof(void)) && a.Method.GetMethodBody()!.GetILAsByteArray()!.Length <= 12 && Members(a.Method).Count() == 1).SelectMany(static a => Implemented((MethodInfo)a.Method))];
-    }
-
-    /// <summary>A method, the ones it overrides, and those of the interfaces that it implements: code can call it as any of them.</summary>
-    private static IEnumerable<MemberInfo> Implemented(MethodInfo method)
-    {
-        yield return method;
-        for (Type? type = method.IsVirtual ? method.DeclaringType!.BaseType : null; type is not null; type = type.BaseType)
-        {
-            if (type.GetMethods(Declared).FirstOrDefault(m => m != method && m.GetBaseDefinition() == method.GetBaseDefinition()) is { } overridden)
-            {
-                yield return overridden;
-            }
-        }
-
-        foreach (InterfaceMapping map in method.DeclaringType!.IsValueType || method.IsStatic ? [] : method.DeclaringType.GetInterfaces().Select(method.DeclaringType.GetInterfaceMap))
-        {
-            if (Array.IndexOf(map.TargetMethods, method) is >= 0 and var at)
-            {
-                yield return map.InterfaceMethods[at];
-            }
-        }
+            && ((MethodInfo)a.Method).ReturnType is var returned && (returned == field.FieldType || returned == typeof(void)) && a.Method.GetMethodBody()!.GetILAsByteArray()!.Length <= 12 && Members(a.Method).Count() == 1).SelectMany(static a => FieldGetters.CalledAs((MethodInfo)a.Method))];
     }
 
     // Reading a field of a struct in place, or calling a method on it, takes the address of the struct first.

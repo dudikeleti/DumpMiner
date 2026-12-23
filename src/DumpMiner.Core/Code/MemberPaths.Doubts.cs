@@ -20,10 +20,28 @@ internal sealed partial class MemberPaths
     {
         foreach (SymbolicValue asked in ToldFrom(tested))
         {
-            if (!state.Doubts.Exists(d => d.About == asked && d.Meeting < 0))
+            if (meeting < 0)
             {
-                state.Doubts.Add(meeting < 0 ? Lasting(asked) : new SymbolicDoubt(state.Frames.Count, meeting, asked, Known(state, meeting)));
+                Last(state, asked);
             }
+            else if (!state.Doubts.Contains(Lasting(asked)))
+            {
+                Add(state.Doubts, new SymbolicDoubt(state.Frames.Count, meeting, asked, Known(state, meeting)));
+            }
+        }
+    }
+
+    // A test that runs again, in a loop, adds nothing: when something changed since the last time, the ways do not meet as they parted.
+    private static void Add(List<SymbolicDoubt> doubts, SymbolicDoubt doubt)
+    {
+        int same = doubts.FindIndex(d => d.Depth == doubt.Depth && d.Meeting == doubt.Meeting && d.About == doubt.About);
+        if (same < 0)
+        {
+            doubts.Add(doubt);
+        }
+        else if (!doubts[same].Equals(doubt))
+        {
+            doubts[same] = doubt with { Known = [] };
         }
     }
 
