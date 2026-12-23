@@ -173,11 +173,15 @@ internal sealed class CrashFrame
         IEnumerable<int> mapped = Native is { } native
             ? native.Instructions.Select(i => dac.IlOffset(i.IP) ?? -1)
             : Method.ILOffsetMap.Select(static e => e.ILOffset);
-        int next = mapped.Where(o => o > offset).DefaultIfEmpty(int.MaxValue).Min();
+        int next = mapped.Where(o => o > offset && !Suspends(method.IndexOf(o))).DefaultIfEmpty(int.MaxValue).Min();
         int start = Math.Max(method.IndexOf(offset), 0);
         int end = next == int.MaxValue ? all : Math.Max(method.IndexOf(next), start + 1);
 
         // The map can give a call an entry of its own, after the check that its object is not null.
         return (start, end < all && method.Operations[end].Code is { FlowControl: FlowControl.Call } ? end + 1 : end);
+
+        // The code that suspends the method, at the end of its native code, has entries too: each in the middle of a statement.
+        bool Suspends(int operation) => operation >= 0 && TakesContinuation
+            && Flow.CallAt(operation) is { Method: { Type: "System.Runtime.CompilerServices.AsyncHelpers", Name: var name } } && name.Contains("Await", StringComparison.Ordinal);
     }
 }

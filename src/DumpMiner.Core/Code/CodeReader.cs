@@ -15,6 +15,7 @@ namespace DumpMiner.Code;
 internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
 {
     private readonly TokenLookup _lookup = new(session, runtime);
+    private readonly Dictionary<ulong, ModuleSources> _sources = [];
     private readonly Dictionary<(ulong Module, int Token), ILMethod?> _methods = [];
     private readonly Dictionary<ulong, ILMethod?> _running = [];
     private readonly Dictionary<(ulong Module, int Token, int Method), CodeMember?> _members = [];
@@ -51,7 +52,12 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         var key = (module.Address, MetadataTokens.GetToken(handle));
         if (!_methods.TryGetValue(key, out ILMethod? read))
         {
-            read = MethodBodyReader.ReadCode(session, module, reader.GetMethodDefinition(handle)) is { } code ? Create(module, reader, handle, code) : null;
+            if (!_sources.TryGetValue(module.Address, out ModuleSources? sources))
+            {
+                _sources.Add(module.Address, sources = new ModuleSources(session, module));
+            }
+
+            read = MethodBodyReader.ReadCode(session, sources, reader, handle) is { } code ? Create(module, reader, handle, code) : null;
             _methods.Add(key, read);
         }
 

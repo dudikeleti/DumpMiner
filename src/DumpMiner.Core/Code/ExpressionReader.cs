@@ -83,8 +83,14 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         return flow is null ? null : new CodeScope(caller, flow, arguments);
     }
 
-    /// <summary>The expressions a method returns, one for each place it returns at.</summary>
-    public static IEnumerable<CodePlace> Returned(CodeScope scope)
+    /// <summary>
+    /// The expressions a method returns, one for each place it returns at; none for a method that the runtime suspends,
+    /// whose caller gets a task instead.
+    /// </summary>
+    public static IEnumerable<CodePlace> Returned(CodeScope scope) => scope.Flow.Method.IsRuntimeAsync ? [] : Results(scope);
+
+    /// <summary>The expressions a method returns: for one that the runtime suspends, the result of its task.</summary>
+    public static IEnumerable<CodePlace> Results(CodeScope scope)
     {
         for (int i = 0; i < scope.Flow.Method.Operations.Count; i++)
         {

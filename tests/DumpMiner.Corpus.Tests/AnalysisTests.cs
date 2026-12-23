@@ -254,9 +254,20 @@ public sealed partial class AnalysisTests
         {
             AnalysisReport report = runner.Analyze(of.DumpPath, new AnalysisOptions { Dump = of.OpenOptions }, TestContext.Current.CancellationToken);
             return report.Rules.ToDictionary(static r => r.RuleId, r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
-                .Select(static f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(static s => s.Kind == SubjectKind.Thread ? "Thread" : $"{s.Kind}:{s.Id}"))}]")
+                .Select(static f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(Named))}]")
                 .Order(StringComparer.Ordinal))));
         }
+
+        // An await of no task fails in the method that awaits when a state machine runs it. Otherwise it fails in the runtime's
+        // own method, or in the one that returned no task when that is compiled into it.
+        static string Named(Subject subject) => subject.Kind switch
+        {
+            SubjectKind.Thread => "Thread",
+            SubjectKind.Method when subject.Id.StartsWith("System.Runtime.CompilerServices.AsyncHelpers.", StringComparison.Ordinal)
+                || subject.Id.Contains(".FlowShapes.NoTask", StringComparison.Ordinal)
+                || subject.Id.EndsWith(".FlowShapes.LoadNoTask", StringComparison.Ordinal) => "Await of no task",
+            _ => $"{subject.Kind}:{subject.Id}",
+        };
     }
 
     private static (Dictionary<string, (RuleOutcome Outcome, OutcomeReason? Reason, string Findings)> Rules, HashSet<string> Traces) Results(

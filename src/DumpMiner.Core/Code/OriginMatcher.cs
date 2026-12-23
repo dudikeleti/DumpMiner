@@ -126,7 +126,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         _ when depth > MaxDepth => Agreement.Unknown,
         ILCall { Method.Name: "ConfigureAwait", Arguments: [var configured, ..] } => Awaited(task.With(configured), value, depth + 1),
         ILCall call when IsMethod(value.Target, call.Method) => ReturnsResult(value.Target) == true ? Agreement.Agrees : Agreement.Unknown,
-        ILCall call when task.Scope.Frame.IsOptimized && expressions.Enter(task.Scope, call) is { } callee => Best(ExpressionReader.Returned(callee).Select(r => Awaited(r, value, depth + 1))),
+        ILCall call when task.Scope.Frame.IsOptimized && expressions.Enter(task.Scope, call) is { } callee => Best(callee.Flow.Method.IsRuntimeAsync
+            ? ExpressionReader.Results(callee).Select(r => Match(r, value, depth + 1))
+            : ExpressionReader.Returned(callee).Select(r => Awaited(r, value, depth + 1))),
         _ => Agreement.Unknown,
     };
 

@@ -20,6 +20,11 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
     private const int MaxMetadataBytes = 1 << 28;
     private bool _looked;
     private ModuleFile? _file;
+    private bool _opened;
+    private PEReader? _contents;
+    private (PEHeaders Headers, ImageLayout Layout)? _headers;
+
+    public ClrModule Module => module;
 
     /// <summary>Why <see cref="File"/> found nothing, as the end of a sentence; empty before it is called or when it found a file.</summary>
     public string FileNote { get; private set; } = string.Empty;
@@ -63,6 +68,38 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
             && session.Target.EnumerateModules().Any(m => m.ImageBase == module.ImageBase)
             ? ImageLayout.Loaded
             : null);
+
+    /// <summary>The headers of the module's image in the dump, and how it is laid out; null when the dump lacks them, as a heap dump on Windows can.</summary>
+    public (PEHeaders Headers, ImageLayout Layout)? Headers()
+    {
+        if (_headers is null && module.ImageBase != 0 && !module.IsDynamic)
+        {
+            try
+            {
+                _headers = PeImageRebuilder.ReadHeaders(session.ReadWithImages, module.ImageBase, Layout());
+            }
+            catch (InvalidDataException)
+            {
+                // Not a PE image the dump holds.
+            }
+        }
+
+        return _headers;
+    }
+
+    /// <summary>The file that <see cref="File"/> finds, for reading many of its methods; null when it finds none.</summary>
+    /// <exception cref="IOException">The file cannot be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file cannot be opened.</exception>
+    public PEReader? Contents()
+    {
+        if (!_opened)
+        {
+            _opened = true;
+            _contents = File() is { } file ? new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(System.IO.File.ReadAllBytes(file.Path))) : null;
+        }
+
+        return _contents;
+    }
 
     /// <summary>
     /// The module's PE file: rebuilt from the dump when it holds every page of the image, else the same build of the file
