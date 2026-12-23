@@ -337,8 +337,13 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Evidence = Evidence(report, cited, maxFrames, redactor),
             Links = links,
             Redactions = redactor.Redactions,
-            Next = [.. links.Select(l => l.From == finding.Id ? l.To : l.From).Distinct(StringComparer.Ordinal)
-                .Select(id => Next("get_finding", arguments.Handle, $"{id} is linked to {finding.Id}.", ("findingId", id)))],
+            Next =
+            [
+                .. links.Select(l => l.From == finding.Id ? l.To : l.From).Distinct(StringComparer.Ordinal)
+                    .Select(id => Next("get_finding", arguments.Handle, $"{id} is linked to {finding.Id}.", ("findingId", id))),
+                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ValueComparisonEvidence>().Where(static c => c is { Query: not null, CountMissing: > 0 })
+                    .Select(c => Next("query_heap", arguments.Handle, "List the live objects without the value.", WrittenOut(c.Query!))),
+            ],
         };
         return Success(document, McpJsonContext.Default.FindingDetail, redactor);
     }

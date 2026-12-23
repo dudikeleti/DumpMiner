@@ -11,7 +11,7 @@ namespace DumpMiner.Privacy;
 // Free text that the dumped program wrote and a finding quotes: the message given to Environment.FailFast, the message
 // the C library recorded before it aborted, or a C++ exception's message, which a fatal-error finding quotes from its
 // evidence. It is withheld as exception messages are. The string literals of an expression that was null or zero are the
-// program's strings, and are withheld where those are.
+// program's strings, and are withheld where those are, and so are the texts that objects without a value share.
 public static partial class Redaction
 {
     /// <summary>What a message that the dumped program wrote is replaced with.</summary>
@@ -76,6 +76,20 @@ public static partial class Redaction
             Sources = [.. value.Sources.Select(static s => s with { Name = WithoutStringLiterals(s.Name) })],
         };
         return (kept.Expression, kept.From) == (value.Expression, value.From) && kept.Sources.SequenceEqual(value.Sources) ? value : kept;
+    }
+
+    /// <summary>
+    /// The comparison with the texts that objects share replaced with their lengths: they are the program's strings.
+    /// <paramref name="withheld"/> counts them.
+    /// </summary>
+    public static ValueComparisonEvidence WithoutTexts(ValueComparisonEvidence comparison, out int withheld)
+    {
+        ArgumentNullException.ThrowIfNull(comparison);
+        withheld = comparison.Traits.Count(static t => t.Value is { Kind: QueryValueKind.Text, Text.Length: > 0 });
+        return withheld == 0 ? comparison : comparison with
+        {
+            Traits = [.. comparison.Traits.Select(static t => t.Value is { Kind: QueryValueKind.Text, Text: { Length: > 0 } text } value ? t with { Value = value with { Text = null, Length = value.Length ?? text.Length } } : t)],
+        };
     }
 
     private static Finding Rebuilt(Finding finding, Func<MessageArgument, string> textOf, out int changed)

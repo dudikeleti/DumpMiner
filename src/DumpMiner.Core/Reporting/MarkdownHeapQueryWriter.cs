@@ -203,7 +203,8 @@ public static class MarkdownHeapQueryWriter
         }
     }
 
-    private static string Value(HeapQueryValue value)
+    /// <summary>A value as a report shows it: texts in quotes, an enum's value by its name.</summary>
+    internal static string Value(HeapQueryValue value)
     {
         string text = value.Kind switch
         {

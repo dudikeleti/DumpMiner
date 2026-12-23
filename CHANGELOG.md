@@ -26,10 +26,19 @@ and this project adheres to
   such as a dictionary's key, without `--include-object-contents`. The desktop app
   shows it with the finding and with the exception, and each object that held the
   value opens from there.
-- `eval` measures this: against cases that label what was null or zero, it gives
+- DM0015, a new rule: how many other objects are without that value. It reads the
+  same field of every live object of the type and says, for example, that 38 of 420
+  orders have no `Customer`, and that `Source` is the same in all 38 and in 5 of
+  the others. That tells a field that nothing ever sets from a case that the code
+  does not handle and from one odd object. It names only what chance would give in
+  fewer than one comparison of 200, and says that things go together, never that one
+  caused the other. Its evidence has the heap query that lists the objects, and MCP
+  withholds the texts that they share without `--include-object-contents`.
+- `eval` measures both: against cases that label what was null or zero, it gives
   the share of crashes where the right place was named, a wrong one, and where the
-  value was followed back to its origin
-  ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 51 programs and
+  value was followed back to its origin, and the share where the numbers of the
+  comparison are right and what the objects have in common was found
+  ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 82 programs and
   190 more kinds of statement, each compiled in four ways.
 
 ### Changed

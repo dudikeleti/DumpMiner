@@ -1203,6 +1203,11 @@ SegmentListView.regions                  generated
 SegmentListView.schemaVersion            generated
 SegmentListView.server                   generated
 SegmentListView.status                   generated
+SharedTrait.count                        generated
+SharedTrait.countOfOthers                generated
+SharedTrait.field                        dump-name
+SharedTrait.kind                         generated
+SharedTrait.used                         generated
 SourceLocation.column                    dump-name        # read from the module's PDB
 SourceLocation.file                      path             # the path the compiler recorded in the PDB
 SourceLocation.line                      dump-name        # read from the module's PDB
@@ -1410,6 +1415,15 @@ TypeList.schemaVersion                   generated
 TypeList.status                          generated
 TypeModule.address                       dump-name
 TypeModule.file                          dump-name
+ValueComparisonEvidence.compared         generated
+ValueComparisonEvidence.count            generated
+ValueComparisonEvidence.countMissing     generated
+ValueComparisonEvidence.countNotRead     generated
+ValueComparisonEvidence.field            dump-name
+ValueComparisonEvidence.missing          generated
+ValueComparisonEvidence.noTraits         generated
+ValueComparisonEvidence.property         dump-name
+ValueComparisonEvidence.type             dump-name
 ValueSource.kind                         generated
 ValueSource.method                       dump-name
 ValueSource.name                         dump-name        # string literals withheld as in expression

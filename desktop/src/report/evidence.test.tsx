@@ -157,6 +157,81 @@ describe('what was null or zero', () => {
     });
 });
 
+describe('how an object compares with the others of its type', () => {
+    type Compared = Extract<Evidence, { kind: 'value-comparison' }>;
+    const text = (value: string) => ({ kind: 'text' as const, text: value, member: null, type: null, length: null });
+    const comparison: Compared = {
+        kind: 'value-comparison',
+        title: '3 of 1,420 live Shop.Account objects have null in Owner',
+        missing: 'null',
+        field: 'Shop.Account.Owner',
+        property: null,
+        type: 'Shop.Account',
+        compared: 'type',
+        count: 1420,
+        countMissing: 3,
+        countNotRead: 0,
+        used: [{ address: '0x7f1000', type: 'Shop.Account' }],
+        traits: [
+            { kind: 'value', field: 'Source', value: text('import of 14 March'), count: 3, countOfOthers: 1005, used: true },
+            { kind: 'value', field: 'State', value: { ...text('4'), kind: 'integer', member: 'Frozen' }, count: 3, countOfOthers: 12, used: true },
+            { kind: 'type', field: 'Bank', value: { ...text('Shop.OldBank'), kind: 'type' }, count: 3, countOfOthers: 0, used: true },
+            { kind: 'empty', field: 'Entries', value: null, count: 3, countOfOthers: 31, used: false },
+        ],
+        noTraits: null,
+        query: {
+            name: null,
+            description: null,
+            from: { type: 'Shop.Account', derived: false, liveness: 'live', generation: null },
+            where: [{ field: 'Owner', op: 'eq', value: null, ignoreCase: false }],
+            groupBy: null,
+            minCount: null,
+            sum: null,
+            orderBy: null,
+            descending: null,
+            show: ['Source'],
+            holders: false,
+        },
+    };
+    const textWith = (change: Partial<Compared>): string => textOf(renderToStaticMarkup(<EvidenceBody evidence={{ ...comparison, ...change }} />));
+
+    it('puts what the objects without the value share beside the others, and leads to all of them', () => {
+        expect(textWith({})).toBe(
+            'The code used Account 0x7f1000.' +
+                'What they shareOf the 3 with nullOf the 1,417 othersThe one that the code used' +
+                'Source is “import of 14 March”31,005yes' +
+                'State is Frozen (4)312yes' +
+                'Bank is an object of OldBank30yes' +
+                'Entries is empty331no' +
+                'Chance alone rarely gives this, but it does not say that one caused the other.' +
+                'List the 3 without it',
+        );
+    });
+
+    it('says when it compares every object that has the field, and does not say what the unknown one has', () => {
+        const others = comparison.traits.slice(0, 1).map((trait) => ({ ...trait, used: null }));
+        const all = textWith({ compared: 'derived-types', missing: 'zero', used: [], traits: others, countNotRead: 2 });
+        expect(all).toContain(
+            'The dump does not show which object the code used, so these are all the live objects that have the field, those of the types that derive from Account too.' +
+                'The dump lacks the field of 2 objects.' +
+                'What they shareOf the 3 with 0Of the 1,415 othersSource is',
+        );
+        expect(all).not.toContain('The code used');
+    });
+
+    it('says why nothing is shared, and lists only what is there', () => {
+        expect(textWith({ traits: [] })).toBe(
+            'The code used Account 0x7f1000.Nothing in their other fields sets them apart from the others.List the 3 without it',
+        );
+        expect(textWith({ traits: [], noTraits: 'too-few-objects' })).toContain('There are too few objects to tell');
+        expect(textWith({ traits: [], noTraits: 'all-missing', countMissing: 1420 })).toBe('The code used Account 0x7f1000.List the 1,420 without it');
+        expect(textWith({ traits: [], noTraits: 'set-since', countMissing: 0 })).toBe(
+            'The code used Account 0x7f1000.The one that the code used has a value in the dump, so the program set one after the exception was thrown.',
+        );
+        expect(textWith({ traits: [], noTraits: 'elements', compared: 'elements', query: null })).toBe('The elements are those of Account 0x7f1000.');
+    });
+});
+
 describe('the calls of an async hang', () => {
     const calls = evidence('E8') as Extract<Evidence, { kind: 'async-calls' }>;
 

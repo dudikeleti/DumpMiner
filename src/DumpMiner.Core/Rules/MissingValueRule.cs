@@ -142,7 +142,7 @@ internal sealed class MissingValueRule : IRule
         string without = What(field.Missing);
         string id = context.AddEvidence(new ValueComparisonEvidence
         {
-            Title = string.Create(CultureInfo.InvariantCulture, $"{field.CountMissing} of {field.Count} live {field.Name} objects {(field.CountMissing == 1 ? "has" : "have")} {without} in {field.Path}"),
+            Title = string.Create(CultureInfo.InvariantCulture, $"{field.CountMissing:N0} of {field.Count:N0} live {field.Name} objects {(field.CountMissing == 1 ? "has" : "have")} {without} in {field.Path}"),
             Missing = field.Missing,
             Field = source.Name,
             Property = source.Property,
@@ -157,8 +157,8 @@ internal sealed class MissingValueRule : IRule
             Query = field.Query([.. traits.Select(static t => t.Field)]),
         });
 
-        string count = Number(field.Count);
-        string missing = Number(field.CountMissing);
+        string count = HeapFindings.Count(field.Count);
+        string missing = HeapFindings.Count(field.CountMissing);
         List<string> arguments = group switch
         {
             Group.SetSince => [field.Name, field.Path, field.CountMissing == 0 ? "none" : missing, count],
@@ -167,8 +167,8 @@ internal sealed class MissingValueRule : IRule
         };
         if (trait is not null)
         {
-            string sharing = trait.CountOfOthers == 0 ? "none" : Number(trait.CountOfOthers);
-            arguments.AddRange(group == Group.Several ? [trait.Count < field.CountMissing ? Number(trait.Count) : trait.Count == 2 ? "both" : $"all {missing}", trait.Field, sharing] : [trait.Field, sharing]);
+            string sharing = trait.CountOfOthers == 0 ? "none" : HeapFindings.Count(trait.CountOfOthers);
+            arguments.AddRange(group == Group.Several ? [trait.Count < field.CountMissing ? HeapFindings.Count(trait.Count) : trait.Count == 2 ? "both" : $"all {missing}", trait.Field, sharing] : [trait.Field, sharing]);
         }
 
         return Create(context, Sentences[new Sentence(group, field.Missing, trait?.Kind)], arguments, id, source.Name, field.Name, by);
@@ -184,7 +184,7 @@ internal sealed class MissingValueRule : IRule
         string name = element[..element.LastIndexOf('[')];
         string id = context.AddEvidence(new ValueComparisonEvidence
         {
-            Title = string.Create(CultureInfo.InvariantCulture, $"{missing} of {count} elements of {name} {(missing == 1 ? "is" : "are")} {What(what)}"),
+            Title = string.Create(CultureInfo.InvariantCulture, $"{missing:N0} of {count:N0} elements of {name} {(missing == 1 ? "is" : "are")} {What(what)}"),
             Missing = what,
             Field = name,
             Type = typeName,
@@ -199,10 +199,10 @@ internal sealed class MissingValueRule : IRule
         });
         (Group group, string[] arguments) = missing switch
         {
-            0 => (Group.NoElement, [Number(count), name]),
-            1 => (Group.OnlyElement, [Number(count), name]),
-            _ when missing == count => (Group.AllElements, [Number(count), name]),
-            _ => (Group.SeveralElements, new[] { Number(missing), Number(count), name }),
+            0 => (Group.NoElement, [HeapFindings.Count(count), name]),
+            1 => (Group.OnlyElement, [HeapFindings.Count(count), name]),
+            _ when missing == count => (Group.AllElements, [HeapFindings.Count(count), name]),
+            _ => (Group.SeveralElements, new[] { HeapFindings.Count(missing), HeapFindings.Count(count), name }),
         };
         return Create(context, Sentences[new Sentence(group, what, null)], arguments, id, name, typeName, by);
     }
@@ -215,8 +215,6 @@ internal sealed class MissingValueRule : IRule
         subjects: [Subject.Field(field), Subject.Type(type)],
         evidenceIds: [evidenceId, .. by.Select(m => context.AddEvidence(m.Exception)).Distinct(StringComparer.Ordinal)],
         messageFormat: format);
-
-    private static string Number(long value) => value.ToString(CultureInfo.InvariantCulture);
 
     private static string What(MissingValue missing) => missing == MissingValue.Zero ? "0" : "null";
 

@@ -108,6 +108,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `clinic-records` | none (control case); held out: queries over visits with random values, composite keys, nested structs and generic base types, which measure heap queries and were not used to develop them | live |
 | `requests-in-flight` | none (control case); a minimal API on Kestrel with 26 requests it has not answered, over HTTP/1.1 and HTTP/2, among them three whose clients are gone, three that stream and two whose bodies come slowly, beside connections that wait for another request and requests whose headers came in half | live |
 | `crash-programs-debug`, `crash-programs-release`, `crash-programs-optimized`, `crash-programs-hot` | on demand: 51 small [crash programs](#crash-programs) in one process, each on a thread of its own, held where it threw; the labels say what was null or zero in each | live |
+| `crash-comparisons-debug`, `crash-comparisons-release`, `crash-comparisons-optimized`, `crash-comparisons-hot` | on demand: 31 [crash programs](#programs-with-many-objects) in which the object without the value is one of many; the labels also say how many others lack it and what those share | live |
 | `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`, `crash-shapes-hot` | on demand: 190 single statements that crash, in one process like the crash programs, with the same labels | live |
 | `crashed-<build>-<program>` | on demand: one crash program in a process that its exception ends, compiled as `<build>` says: `debug`, `release` or `optimized` | crash dump written by the runtime |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
@@ -202,6 +203,29 @@ when the analysis names a value that was not null or zero, or too few that were.
 ```shell
 dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build -- generate --out artifacts/crashes --scenario crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
 ```
+
+#### Programs with many objects
+
+31 more programs, in the scenarios `crash-comparisons-debug`,
+`crash-comparisons-release`, `crash-comparisons-optimized` and
+`crash-comparisons-hot`, hold many objects of the type whose field was null or
+zero, or an array or a list with many elements. They measure
+[DM0015](../docs/rules/DM0015.md), which compares them. Most objects without the
+value share something that the others do not: a value, a null, an object of one
+type, an empty collection or a negative number. In the rest there is nothing to
+find: the nulls are at random, every object is unusual in something, there are
+too few objects to tell, none has a value, or the value was in no object at all.
+
+`comparison` of the program's entry in `facts.crashes` has `elements` (whether
+elements were compared and not objects), the `type`, how many `objects` there are
+and how many are `missing` the value, the same two of every object that has the
+field (`objectsWithField`, `missingWithField`), and the `traits` they share: the
+`kind`, the `field`, how many of the objects without the value have it (`shared`)
+and how many of the `others`. The living process counts these from its own
+objects. The tests check that the objects share nothing else: they go through
+every field of them.
+
+11 of the 31 are held out like those above.
 
 Each scenario other than the UI ones runs once per target framework of the
 generator (currently .NET 10 and .NET 11), so every problem is captured on each

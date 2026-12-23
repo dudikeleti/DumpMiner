@@ -13,6 +13,7 @@ import { codePlace, threadsListPlace, typeCodePlace } from '../explore/places';
 import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
 import { symbolFromWords } from '../explore/native-names';
+import { Comparison } from './Comparison';
 import { CountedObjects, counterSos, leadOf } from './counted';
 import { MissingValue } from './MissingValue';
 import { NativeFaultFacts, nativeLocation } from './NativeFault';
@@ -876,6 +877,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     )}
                 </>
             );
+        case 'value-comparison':
+            return <Comparison evidence={evidence} />;
         case 'activity':
             return (
                 <dl className="facts">
