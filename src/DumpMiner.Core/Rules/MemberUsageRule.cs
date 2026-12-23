@@ -40,6 +40,7 @@ internal sealed class MemberUsageRule : IRule
             .Select(m => context.OriginOf(m.Value) is { } origin ? new Missed(m.Exception, m.Value.Missing, origin) : null)
             .OfType<Missed>()];
         List<Finding> findings = [];
+        Inconclusive? undecided = null;
         while (missed is [var first, ..])
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -48,16 +49,31 @@ internal sealed class MemberUsageRule : IRule
 
             // Of the results of .NET's own methods, such as FirstOrDefault, one says nothing of another.
             if (first.Origin.Member.Definition is (var module, _, _) && MemberScan.IsProgram(module)
-                && context.UsagesOf(first.Origin.Member, MaxPlaces, [.. by.SelectMany(static m => m.Origin.Failed)], cancellationToken) is { } usage
-                && Report(context, usage, by) is { } finding)
+                && context.UsagesOf(first.Origin.Member, MaxPlaces, [.. by.SelectMany(static m => m.Origin.Failed)], cancellationToken) is { } usage)
             {
-                findings.Add(finding);
+                if (NotSearched(usage) is { } inconclusive)
+                {
+                    undecided ??= inconclusive;
+                }
+                else if (Report(context, usage, by) is { } finding)
+                {
+                    findings.Add(finding);
+                }
             }
         }
 
-        return findings.Count > 0 ? new Detected(findings)
+        return findings.Count > 0 ? new Detected(findings) : undecided is not null ? undecided
             : new RuledOut("No thread was throwing an exception for a null or a zero of the program's own field, or of a method whose result other code uses without a check.");
     }
+
+    /// <summary>What to say when nothing was found and there was code that could not be searched; null otherwise.</summary>
+    internal static Inconclusive? NotSearched(MemberUsage usage) =>
+        usage is { ModulesNotRead: { Count: > 0 } modules, Sets: null or { Total: 0 }, Creations: null or { Total: 0 }, Uses: null or { Total: 0 } }
+            ? new Inconclusive(
+                OutcomeReason.ImageNotFound,
+                $"Neither the dump nor this machine has the code of {RuleSupport.List(modules)}, so the code that "
+                + $"{(usage.Kind == MemberKind.Method ? $"uses the result of {usage.Member}" : $"sets and uses {usage.Member}")} was not found.")
+            : null;
 
     private static Finding? Report(RuleContext context, MemberUsage usage, List<Missed> by)
     {
@@ -134,8 +150,8 @@ internal sealed class MemberUsageRule : IRule
             Add(SetBy.MayLeaveOut, $"{{0}} can be left {what} by the code that creates the object in {{1}}.", 2);
             Add(SetBy.ClearedAndLeftOut, $"{{0}} is set to {what} in {{1}}, and left {what} by the code that creates the object in {{2}}.", 3);
             Add(SetBy.ClearedAndMayLeaveOut, $"{{0}} is set to {what} in {{1}}, and can be left {what} by the code that creates the object in {{2}}.", 3);
-            Add(SetBy.OtherValues, $"{{0}} is set in {{1}}, and nowhere to a constant {what}.", 2);
-            Add(SetBy.Nothing, "No code of the program sets {0}.", 1);
+            Add(SetBy.OtherValues, $"{{0}} is set in {{1}}, and not to a constant {what} there.", 2);
+            Add(SetBy.Nothing, "No code was found that sets {0}.", 1);
             sentences.Add(new Sentence(SetBy.Result, Used: true, missing), CompositeFormat.Parse($"The result of {{0}} is also used in {{1}} without a check for {what} there."));
 
             void Add(SetBy setBy, string text, int next)
