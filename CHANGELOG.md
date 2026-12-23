@@ -120,6 +120,11 @@ and this project adheres to
   so could show a wrong source line, and listed the wrapper's own locals under the
   method's names and types. It now says that the frame is the wrapper, and
   `method` no longer maps the wrapper's machine code to the method's IL.
+- In a Windows dump of .NET 10, `async` could name an await that was already over
+  as the one a call waits at, and no object that it waits for, and DM0010 did not
+  report such a call that waits forever. This happened after an await of a
+  `ValueTask` of a number or a `bool`, as in `HttpClient`'s own methods, because
+  the runtime's library gives no type for its awaiter.
 
 ## [2.1.0] - 2026-12-19
 

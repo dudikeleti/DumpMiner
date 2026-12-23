@@ -27,7 +27,8 @@ public sealed partial class SosAgreementTests
 
         AssertSamePool(pool, outputs[0]);
         AssertSameTimers(timers, outputs[1]);
-        AssertSameChains(calls, outputs[2], (tables, collected) =>
+        using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+        AssertSameChains(calls, outputs[2], session.Runtime!.DataTarget.DataReader.ReadPointer, (tables, collected) =>
         {
             (HashSet<ulong> reached, MemoryRange[] segments) = WalkedWithoutCare(dump);
             MemoryRange? SegmentOf(ulong address) => segments.Select(static r => (MemoryRange?)r).FirstOrDefault(r => r!.Value.Contains(address));
@@ -134,7 +135,7 @@ public sealed partial class SosAgreementTests
     // is not one), the type, and for a task that runs a delegate its method in braces. A chain that starts at a state
     // machine box first shows what it awaits: "<< Awaiting: address method-table type >>", which indents the frames one
     // level more.
-    private static void AssertSameChains(AsyncReport calls, string output, Func<IEnumerable<string>, HashSet<ulong>, HashSet<ulong>> withinReach)
+    private static void AssertSameChains(AsyncReport calls, string output, Func<ulong, ulong> pointerAt, Func<IEnumerable<string>, HashSet<ulong>, HashSet<ulong>> withinReach)
     {
         List<(ulong Address, ulong MethodTable)?> awaiting = [];
         List<List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)>> stacks = [];
@@ -172,7 +173,7 @@ public sealed partial class SosAgreementTests
                 $"\n{output}");
             for (int i = 0; i < chains.Length; i++)
             {
-                AssertSameStack(chains[i], stacks[i], awaiting[i]);
+                AssertSameStack(chains[i], stacks[i], awaiting[i], pointerAt);
             }
 
             return;
@@ -209,7 +210,7 @@ public sealed partial class SosAgreementTests
         {
             AsyncFrame first = chain.Frames[0];
             Assert.True(startsStack.TryGetValue(Address(first.Address), out int i), $"dumpasync prints no stack from {first.Address} {first.StateMachineType ?? first.Type}, the first object of chain {chain.Number}.");
-            AssertSameStack(chain, stacks[i], awaiting[i], collected);
+            AssertSameStack(chain, stacks[i], awaiting[i], pointerAt, collected);
             compared++;
         }
 
@@ -256,12 +257,20 @@ public sealed partial class SosAgreementTests
         }).OrderBy(static c => Address(c.Frames[0].Address))];
     }
 
-    private static void AssertSameStack(AsyncChain chain, List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)> stack, (ulong Address, ulong MethodTable)? awaiting, HashSet<ulong>? collected = null)
+    private static void AssertSameStack(AsyncChain chain, List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)> stack, (ulong Address, ulong MethodTable)? awaiting, Func<ulong, ulong> pointerAt, HashSet<ulong>? collected = null)
     {
         Assert.Equal(stack, chain.Frames.Select(f => Row(f, collected)));
         if (awaiting is { } awaited)
         {
             AsyncAwaiter awaiter = Assert.IsType<AsyncAwaiter>(chain.Frames[0].Awaiter);
+            // dumpasync, too, takes the first awaiter that is not all zeros, but reads as many bytes as the awaiter's type
+            // has. Where that is the generic definition, which can be larger than the awaiter (.NET 10 on Windows), it can
+            // print the awaiter of an await that is over: the compiler cleared what it held, its first field.
+            if (awaited.Address != Address(awaiter.Address) && chain.Frames[0].Awaits is not null && pointerAt(awaited.Address) == 0)
+            {
+                return;
+            }
+
             Assert.Equal(awaited, (Address(awaiter.Address), Address(awaiter.MethodTable)));
         }
     }
