@@ -100,18 +100,18 @@ a `dumpminer` installed another way, which downloads again what it needs.
 
 Each release on the
 [releases page](https://github.com/dudikeleti/DumpMiner/releases) holds these
-files. In the names below, replace `2.1.0` with the version you download.
+files. In the names below, replace `2.2.0` with the version you download.
 
 | File | What it is |
 |---|---|
-| `DumpMiner_2.1.0_x64-setup.exe` | The desktop app's installer for Windows x64. |
-| `DumpMiner_2.1.0_aarch64.dmg` | The desktop app for macOS on Apple silicon. |
-| `DumpMiner_2.1.0_amd64.deb` | The desktop app for Debian, Ubuntu and their derivatives (x64). |
-| `DumpMiner-2.1.0-1.x86_64.rpm` | The desktop app for Fedora and other RPM-based distributions (x64). |
-| `dumpminer-2.1.0-win-x64.zip` | The command-line tool for Windows x64. |
-| `dumpminer-2.1.0-linux-x64.tar.gz` | The command-line tool for Linux x64. |
-| `dumpminer-2.1.0-osx-arm64.tar.gz` | The command-line tool for macOS on Apple silicon. |
-| `dumpminer.2.1.0.nupkg` and `dumpminer.<system>.2.1.0.nupkg` | The [.NET tool](#the-net-tool)'s packages, the files nuget.org serves. |
+| `DumpMiner_2.2.0_x64-setup.exe` | The desktop app's installer for Windows x64. |
+| `DumpMiner_2.2.0_aarch64.dmg` | The desktop app for macOS on Apple silicon. |
+| `DumpMiner_2.2.0_amd64.deb` | The desktop app for Debian, Ubuntu and their derivatives (x64). |
+| `DumpMiner-2.2.0-1.x86_64.rpm` | The desktop app for Fedora and other RPM-based distributions (x64). |
+| `dumpminer-2.2.0-win-x64.zip` | The command-line tool for Windows x64. |
+| `dumpminer-2.2.0-linux-x64.tar.gz` | The command-line tool for Linux x64. |
+| `dumpminer-2.2.0-osx-arm64.tar.gz` | The command-line tool for macOS on Apple silicon. |
+| `dumpminer.2.2.0.nupkg` and `dumpminer.<system>.2.2.0.nupkg` | The [.NET tool](#the-net-tool)'s packages, the files nuget.org serves. |
 | `SHA256SUMS` | The SHA-256 checksum of every other file, to [check a download](#checking-a-download). |
 
 Releases after 2.0.0 hold each desktop installer a second time, the same file
@@ -150,7 +150,7 @@ sha256sum --check --ignore-missing SHA256SUMS
 On macOS, name the file you downloaded:
 
 ```shell
-grep ' dumpminer-2.1.0-osx-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c
+grep ' dumpminer-2.2.0-osx-arm64.tar.gz$' SHA256SUMS | shasum -a 256 -c
 ```
 
 Each command prints the file's name followed by `OK` when the file is intact.
@@ -158,8 +158,8 @@ Each command prints the file's name followed by `OK` when the file is intact.
 On Windows, in PowerShell:
 
 ```powershell
-Get-FileHash .\DumpMiner_2.1.0_x64-setup.exe
-Select-String -Path .\SHA256SUMS -Pattern DumpMiner_2.1.0_x64-setup.exe -SimpleMatch
+Get-FileHash .\DumpMiner_2.2.0_x64-setup.exe
+Select-String -Path .\SHA256SUMS -Pattern DumpMiner_2.2.0_x64-setup.exe -SimpleMatch
 ```
 
 The first command prints the file's hash in capital letters, the second the line
@@ -177,7 +177,7 @@ To check a file, use the [GitHub CLI](https://cli.github.com), signed in with
 `gh auth login`:
 
 ```shell
-gh attestation verify DumpMiner_2.1.0_amd64.deb --repo dudikeleti/DumpMiner
+gh attestation verify DumpMiner_2.2.0_amd64.deb --repo dudikeleti/DumpMiner
 ```
 
 It succeeds only when the file is byte for byte one that a workflow of
@@ -190,7 +190,7 @@ It succeeds only when the file is byte for byte one that a workflow of
 The installer installs DumpMiner for your user account only, into
 `%LOCALAPPDATA%\DumpMiner`, without administrator rights.
 
-1. Download `DumpMiner_2.1.0_x64-setup.exe`.
+1. Download `DumpMiner_2.2.0_x64-setup.exe`.
 2. Your browser may warn that the file is not commonly downloaded:
    - In Microsoft Edge, the download says the file "isn't commonly downloaded".
      Open the downloads list, point at the file, select "..." (More actions),
@@ -245,7 +245,7 @@ you allow it once in System Settings. Since macOS Sequoia 15, Control-clicking
 the app and choosing "Open" no longer does this. [Homebrew](#homebrew-on-macos)
 installs it without these steps.
 
-1. Download `DumpMiner_2.1.0_aarch64.dmg`.
+1. Download `DumpMiner_2.2.0_aarch64.dmg`.
 2. [Check the download](#checking-a-download).
 3. Open the `.dmg` file, and drag DumpMiner to the Applications folder in its
    window.
@@ -295,13 +295,13 @@ distribution whose C library (glibc) is that version's or newer.
 On Debian, Ubuntu and their derivatives:
 
 ```shell
-sudo apt install ./DumpMiner_2.1.0_amd64.deb
+sudo apt install ./DumpMiner_2.2.0_amd64.deb
 ```
 
 On Fedora and other distributions that install with `dnf`:
 
 ```shell
-sudo dnf install ./DumpMiner-2.1.0-1.x86_64.rpm
+sudo dnf install ./DumpMiner-2.2.0-1.x86_64.rpm
 ```
 
 The package manager also installs the packages the app depends on, such as
@@ -327,7 +327,7 @@ installing the package did. See [Updates](desktop.md#updates).
 
 ## The command-line archives
 
-Each archive holds one folder, `dumpminer-2.1.0-<system>/` (`win-x64`,
+Each archive holds one folder, `dumpminer-2.2.0-<system>/` (`win-x64`,
 `linux-x64` or `osx-arm64`), with the self-contained `dumpminer` (`dumpminer.exe`
 on Windows), DumpMiner's license and the notices of the components it ships.
 Keep the folder's files together.
@@ -341,15 +341,15 @@ In PowerShell, in the folder that holds the download:
    extract do not carry it:
 
    ```powershell
-   Unblock-File .\dumpminer-2.1.0-win-x64.zip
+   Unblock-File .\dumpminer-2.2.0-win-x64.zip
    ```
 
 3. Extract the archive, and give the folder a name without the version, so that
    an update can replace it:
 
    ```powershell
-   Expand-Archive .\dumpminer-2.1.0-win-x64.zip -DestinationPath "$env:LOCALAPPDATA\Programs"
-   Rename-Item "$env:LOCALAPPDATA\Programs\dumpminer-2.1.0-win-x64" dumpminer
+   Expand-Archive .\dumpminer-2.2.0-win-x64.zip -DestinationPath "$env:LOCALAPPDATA\Programs"
+   Rename-Item "$env:LOCALAPPDATA\Programs\dumpminer-2.2.0-win-x64" dumpminer
    ```
 
 4. Add the folder to your user `PATH`:
@@ -376,8 +376,8 @@ If Smart App Control blocks `dumpminer.exe`, see
 
    ```shell
    mkdir -p ~/.local/lib
-   tar -xzf dumpminer-2.1.0-linux-x64.tar.gz -C ~/.local/lib
-   mv ~/.local/lib/dumpminer-2.1.0-linux-x64 ~/.local/lib/dumpminer
+   tar -xzf dumpminer-2.2.0-linux-x64.tar.gz -C ~/.local/lib
+   mv ~/.local/lib/dumpminer-2.2.0-linux-x64 ~/.local/lib/dumpminer
    ```
 
 3. Add the folder to `PATH` in your shell's startup file, here Bash's:
@@ -401,8 +401,8 @@ extracted it.
 1. Download the archive and `SHA256SUMS` with `curl`, or with your browser:
 
    ```shell
-   curl -LO https://github.com/dudikeleti/DumpMiner/releases/download/v2.1.0/dumpminer-2.1.0-osx-arm64.tar.gz
-   curl -LO https://github.com/dudikeleti/DumpMiner/releases/download/v2.1.0/SHA256SUMS
+   curl -LO https://github.com/dudikeleti/DumpMiner/releases/download/v2.2.0/dumpminer-2.2.0-osx-arm64.tar.gz
+   curl -LO https://github.com/dudikeleti/DumpMiner/releases/download/v2.2.0/SHA256SUMS
    ```
 
 2. [Check the download](#checking-a-download).
@@ -410,8 +410,8 @@ extracted it.
 
    ```shell
    mkdir -p ~/.local/lib
-   tar -xzf dumpminer-2.1.0-osx-arm64.tar.gz -C ~/.local/lib
-   mv ~/.local/lib/dumpminer-2.1.0-osx-arm64 ~/.local/lib/dumpminer
+   tar -xzf dumpminer-2.2.0-osx-arm64.tar.gz -C ~/.local/lib
+   mv ~/.local/lib/dumpminer-2.2.0-osx-arm64 ~/.local/lib/dumpminer
    ```
 
 4. If you downloaded the archive with a browser, remove the mark from the folder
