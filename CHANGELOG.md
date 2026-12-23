@@ -114,6 +114,9 @@ and this project adheres to
   definition, the fields are shown only if every instantiation has them at the
   same places; before, a struct with fields of several sizes and no references
   could be read at the wrong ones.
+- On Windows, `reproduce` could fail when two ran at the same time, saying that
+  the program's files could not be read: each could drop the other's permission to
+  read a folder that both use. They now take turns to give and take it back.
 - An async method that .NET 11 runs without a state machine can stand in two
   frames of a stack in a row: its own code, and a wrapper the runtime writes
   around it. `stack` gave the wrapper an IL offset that is not the method's, and
