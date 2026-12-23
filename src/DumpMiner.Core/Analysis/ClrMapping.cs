@@ -58,11 +58,15 @@ internal static class ClrMapping
         _ => null,
     };
 
-    public static ExceptionDetail Exception(ClrException exception) => Exception(exception, depth: 0);
+    /// <summary>
+    /// An exception and the stack it was thrown through; <paramref name="dac"/> names the methods of that stack that ClrMD
+    /// does not read.
+    /// </summary>
+    public static ExceptionDetail Exception(ClrException exception, DacProcess? dac) => Exception(exception, dac, depth: 0);
 
-    private static ExceptionDetail Exception(ClrException exception, int depth)
+    private static ExceptionDetail Exception(ClrException exception, DacProcess? dac, int depth)
     {
-        Stack stack = ReadStack(exception.EnumerateExceptionStackTrace(), signature: null);
+        Stack stack = ReadStack(ExceptionStack.Read(exception, dac).Select(static f => f.Mapped), signature: null);
         return new ExceptionDetail
         {
             Address = Hex.Address(exception.Address),
@@ -72,7 +76,7 @@ internal static class ClrMapping
             Frames = stack.Frames,
             FrameCount = stack.FrameCount,
             FrameCountIsLowerBound = stack.FrameCountIsLowerBound,
-            InnerException = exception.Inner is { } inner && depth < MaxInnerExceptionDepth ? Exception(inner, depth + 1) : null,
+            InnerException = exception.Inner is { } inner && depth < MaxInnerExceptionDepth ? Exception(inner, dac, depth + 1) : null,
         };
     }
 
@@ -83,19 +87,23 @@ internal static class ClrMapping
     /// Maps the frames of a stack as <see cref="StackReport.MappedFrame"/> does, naming the dynamic methods that
     /// <paramref name="dac"/> finds; <paramref name="signature"/>, when given, receives every frame name read.
     /// </summary>
-    public static Stack ReadStack(IEnumerable<ClrStackFrame> frames, IncrementalHash? signature, DacProcess? dac)
+    public static Stack ReadStack(IEnumerable<ClrStackFrame> frames, IncrementalHash? signature, DacProcess? dac) =>
+        ReadStack(frames.Select(frame => StackReport.MappedFrame(dac, frame)), signature);
+
+    // Null stands for what was read and is no frame.
+    private static Stack ReadStack(IEnumerable<Frame?> frames, IncrementalHash? signature)
     {
         List<Frame> kept = [];
         int read = 0;
         int count = 0;
-        foreach (ClrStackFrame frame in frames)
+        foreach (Frame? frame in frames)
         {
             if (++read > MaxStackDepth)
             {
                 return new Stack(kept, count, FrameCountIsLowerBound: true);
             }
 
-            if (StackReport.MappedFrame(dac, frame) is not { } mapped)
+            if (frame is null)
             {
                 continue;
             }
@@ -103,12 +111,12 @@ internal static class ClrMapping
             count++;
             if (signature is not null)
             {
-                AppendLine(signature, mapped.Name);
+                AppendLine(signature, frame.Name);
             }
 
             if (kept.Count < MaxFrames)
             {
-                kept.Add(mapped);
+                kept.Add(frame);
             }
         }
 

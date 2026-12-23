@@ -95,6 +95,12 @@ and this project adheres to
   and `DateTime.UtcNow` do, ended at its first frame, with no module or function.
   That code is in a shared object the kernel maps into every process and no list
   of files names (`linux-vdso.so.1`); DumpMiner now reads it from the dump.
+- The stack an exception was thrown through could lack frames, with nothing to say
+  so, when the dump did not hold what describes their methods, as a Linux heap dump
+  often does not for .NET's own precompiled methods, or when a dynamic method threw.
+  `exceptions`, `object` and the findings now give every frame that the runtime
+  recorded, each with the name the runtime gives its method. SOS's `pe` leaves some
+  of them out of Windows dumps of .NET 10.
 
 ## [2.1.0] - 2026-12-19
 
