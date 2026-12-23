@@ -25,6 +25,7 @@ import pathlib
 import re
 import subprocess
 import sys
+import tempfile
 
 # Cases that between them hold a crash in managed, unmanaged and runtime code, waits of every kind, async calls, code a
 # profiler wrote, delegates, and every shape of object, on both runtimes.
@@ -89,13 +90,49 @@ TIMEOUT = 600
 
 def run(tool: str, command: str, arguments: list[str], target: pathlib.Path) -> int:
     """Runs a command that writes JSON and keeps what it wrote; returns its exit code."""
-    done = subprocess.run(
-        ["dotnet", tool, command, *arguments, "--json"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TIMEOUT, check=False
+    process = subprocess.Popen(
+        ["dotnet", tool, command, *arguments, "--json"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace"
     )
-    target.write_text(done.stdout, encoding="utf-8", newline="\n")
-    if done.returncode not in (0, 1):
-        print(f"{target.name}: exit code {done.returncode}: {done.stderr.strip()[-500:]}", flush=True)
-    return done.returncode
+    try:
+        stdout, stderr = process.communicate(timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        print(f"::group::{target.name}: no answer within {TIMEOUT} s\n{stacks(tool, process.pid)}\n::endgroup::", flush=True)
+        process.kill()
+        process.communicate()
+        raise
+    target.write_text(stdout, encoding="utf-8", newline="\n")
+    if process.returncode not in (0, 1):
+        print(f"{target.name}: exit code {process.returncode}: {stderr.strip()[-500:]}", flush=True)
+    return process.returncode
+
+
+def stacks(tool: str, command: int) -> str:
+    """What a command that does not end waits for, and the engine process it reads the dump in: their threads and async
+    calls, as dumpminer itself reads them from dumps of the two processes. On Linux alone."""
+    if sys.platform != "linux":
+        return "The stacks are read only on Linux."
+
+    def output(*arguments: str) -> str:
+        try:
+            done = subprocess.run(arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", timeout=120, check=False)
+            return done.stdout.strip()
+        except (OSError, subprocess.TimeoutExpired) as error:
+            return str(error)
+
+    engines = output("pgrep", "--parent", str(command)).split()
+    shown = []
+    with tempfile.TemporaryDirectory() as folder:
+        for process in [str(command), *engines]:
+            maps = pathlib.Path("/proc", process, "maps")
+            runtime = re.search(r"\S+(?=/libcoreclr\.so$)", maps.read_text(encoding="utf-8"), re.MULTILINE) if maps.exists() else None
+            if runtime is None:
+                shown.append(f"Process {process} has no .NET runtime, or ended.")
+                continue
+            dump = str(pathlib.Path(folder, f"{process}.dmp"))
+            shown.append(output("sudo", f"{runtime[0]}/createdump", "--withheap", "--name", dump, process))
+            output("sudo", "chmod", "a+r", dump)
+            shown += [output("dotnet", tool, view, dump, "--offline") for view in ("threads", "async")]
+    return "\n".join(shown)
 
 
 def read_json(path: pathlib.Path) -> dict:
