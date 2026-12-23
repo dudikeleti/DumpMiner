@@ -23,6 +23,7 @@
   "parameters": [
     {
       "name": "text",
+      "title": "Text",
       "kind": "text",
       "targets": [
         "where[0].value"
@@ -32,6 +33,7 @@
     },
     {
       "name": "ignoreCase",
+      "title": "Ignore upper and lower case",
       "kind": "boolean",
       "targets": [
         "where[0].ignoreCase"

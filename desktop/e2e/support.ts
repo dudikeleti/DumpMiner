@@ -1,6 +1,6 @@
 import AxeBuilder from '@axe-core/playwright';
 import { expect, test as base, type Locator, type Page } from '@playwright/test';
-import { execFile } from 'node:child_process';
+import { exec, execFile } from 'node:child_process';
 import { existsSync, readdirSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
@@ -42,8 +42,9 @@ export function expectHost(): void {
     expect(existsSync(host), 'Set DUMPMINER_HOST to the built dumpminer executable.').toBe(true);
 }
 
-async function checkWithAxe(page: Page): Promise<void> {
-    const { violations } = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
+async function checkWithAxe(page: Page, part?: string): Promise<void> {
+    const axe = new AxeBuilder({ page });
+    const { violations } = await (part === undefined ? axe : axe.include(part)).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
     expect(violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.target.join(' ')).join(', ')}`)).toEqual([]);
     await expectWholeNames(page);
 }
@@ -69,8 +70,12 @@ async function expectWholeNames(page: Page): Promise<void> {
     }
 }
 
-export async function expectAccessible(page: Page): Promise<void> {
-    await checkWithAxe(page);
+/**
+ * Checks a state of the page with axe, or only a part of it: an open list hides the rest of the page from assistive
+ * technology while it is open, whose buttons axe reports although Tab closes the list before it reaches any.
+ */
+export async function expectAccessible(page: Page, part?: string): Promise<void> {
+    await checkWithAxe(page, part);
     await saveInEachScheme(page);
 }
 
@@ -81,6 +86,22 @@ export function cliJson<T>(command: string, ...args: string[]): Promise<T> {
             // A report the tool could only partly measure still comes as JSON; no JSON is an error.
             if (error !== null && stdout.trim() === '') {
                 reject(new Error(`${error.message}\n${stderr}`));
+                return;
+            }
+
+            resolve(JSON.parse(stdout) as T);
+        });
+    });
+}
+
+/** The JSON of a command that the page shows, run as it is written in the shell that this system's users have. */
+export function runCommand<T>(command: string): Promise<T> {
+    const tool = command.replace(/^dumpminer /, `"${host}" `);
+    expect(tool, 'the command starts with the name of the tool').not.toBe(command);
+    return new Promise((resolve, reject) => {
+        exec(`${tool} --json --offline`, { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 }, (error, stdout) => {
+            if (error !== null) {
+                reject(error);
                 return;
             }
 
@@ -249,10 +270,14 @@ export async function choose(scope: Locator, name: string): Promise<void> {
     await scope.getByRole('radio', { name, exact: true }).locator('xpath=ancestor::label[1]').click();
 }
 
-/** Tab alone must reach every control on the page; in a group of radio buttons, Tab reaches the checked one and arrows the others. */
+/**
+ * Tab alone must reach every control on the page; in a group of radio buttons, Tab reaches the checked one and arrows the
+ * others, and the button that opens the list of a combo box is passed over, since the arrow keys open it from the text.
+ */
 export async function expectKeyboardReachesEverything(page: Page): Promise<void> {
     const reachable = page
         .locator('button:not([disabled]), [role="button"], a[href], input, summary, [tabindex="0"]')
+        .and(page.locator(':not([role="combobox"] ~ button)'))
         .and(page.locator(':not([role="radiogroup"] [role="radio"]:not([aria-checked="true"]), [role="radiogroup"] input[type="radio"]:not(:checked))'));
     // A page can still be laying out after a resize, as a graph that fits its boxes to the new width and scrolls to
     // where its chains start, adding and removing the buttons that show what is out of view. Counted before they hold

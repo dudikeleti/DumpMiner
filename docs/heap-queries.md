@@ -22,6 +22,10 @@ dumpminer query app.dmp --file open-orders.json
 the objects of a type. The options are described in
 [the command-line tool](cli.md#query-dump).
 
+The [desktop app](desktop.md) has the ready-made queries under Heap, in Queries:
+each is a form that offers the dump's own types, fields and enum names to pick
+from. Its expert view gives the command for what the form asks.
+
 An AI agent asks the same through the [MCP server](mcp.md#tools): `list_queries`
 and `list_fields` give it the names, and `query_heap` takes a ready-made query
 or the parts of its own, written as the options of `dumpminer query`. It has no

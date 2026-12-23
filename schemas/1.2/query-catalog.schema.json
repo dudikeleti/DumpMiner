@@ -279,6 +279,10 @@
                   "description": "The name to give it by.",
                   "type": "string"
                 },
+                "title": {
+                  "description": "A few words for it, as a form labels it.",
+                  "type": "string"
+                },
                 "kind": {
                   "description": "What it takes.",
                   "oneOf": [
@@ -354,6 +358,7 @@
               },
               "required": [
                 "name",
+                "title",
                 "kind",
                 "targets",
                 "required",
@@ -382,6 +387,10 @@
         "properties": {
           "name": {
             "description": "The name queries use, such as count(). After a field and a dot it is of the object the field references.",
+            "type": "string"
+          },
+          "title": {
+            "description": "A few words for it, as a table's column is headed.",
             "type": "string"
           },
           "kind": {
@@ -456,6 +465,7 @@
         },
         "required": [
           "name",
+          "title",
           "kind",
           "description"
         ]

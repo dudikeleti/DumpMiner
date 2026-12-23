@@ -72,11 +72,11 @@ export function AnalysisScreen({
             setCompare(session.compare());
         }
     };
-    // A link, the palette, back and forward take focus to the view they went to; a tab keeps it.
-    const go = (to: Place) => {
+    // A link, the palette, back and forward take focus to the view they went to; a tab, or a form that stays, keeps it.
+    const go = (to: Place, focus = true) => {
         prepare(to);
         setEvidence(null);
-        navigation.go(to);
+        navigation.go(to, focus);
     };
     const show = (key: Key) => {
         if (isTab(key)) {

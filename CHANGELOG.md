@@ -20,6 +20,10 @@ and this project adheres to
   `dumpminer fields` lists the fields that a query can use for a type. A query
   is a JSON file that can be saved, changed and kept with the code
   ([heap queries](docs/heap-queries.md)).
+- Queries in the desktop app, under Heap: the same eight, each a form whose types,
+  fields and enum names are picked from what the dump holds, so that no name has
+  to be known. Each value of a field leads to the objects that have it, and the
+  expert view gives the command that asks the same.
 - MCP tools for the same: `query_heap`, `list_fields` and `list_queries`. What is
   in strings stays withheld, and a query that compares it is refused, unless the
   server runs with `--include-object-contents`. A model that answers a question

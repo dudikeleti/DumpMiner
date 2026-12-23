@@ -18,6 +18,7 @@
   "parameters": [
     {
       "name": "flag",
+      "title": "Flag",
       "kind": "field",
       "targets": [
         "where[0].field",
