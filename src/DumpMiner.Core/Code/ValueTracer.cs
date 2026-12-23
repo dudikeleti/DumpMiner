@@ -29,6 +29,9 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
 {
     private const int MaxSteps = 24;
 
+    // Most characters of a string literal in an expression: a key of a dictionary fits, a query of a database does not.
+    private const int MaxLiteral = 60;
+
     // Whether the last step reached where the value came from.
     private bool _ends;
 
@@ -585,7 +588,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             case ILConstant { Value: null }:
                 return "null";
             case ILConstant { Value: string text }:
-                return $"\"{ObjectReader.Sanitize(text)}\"";
+                return ILNames.Quote(text, MaxLiteral);
             case ILConstant { Value: var number }:
                 return Convert.ToString(number, CultureInfo.InvariantCulture)!;
             case ILArithmetic { Left: var left, Right: { } right, Operation: var operation } when Operator(operation.Name!) is { } sign:

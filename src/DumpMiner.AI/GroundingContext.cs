@@ -347,9 +347,11 @@ internal sealed class GroundingContext : IGrounding
             return Redaction.WithoutExceptionMessage(message);
         }
 
-        // A finding of a fatal error, and the verdict, can quote the message given to Environment.FailFast.
+        // A finding of a fatal error, and the verdict, can quote the message given to Environment.FailFast. One of an
+        // exception can quote an expression, whose string literals are the program's own strings and are never sent.
         public Finding Finding(Finding finding, AnalysisReport report)
         {
+            finding = Redaction.WithoutStringLiterals(finding, report.Evidence, out _);
             if (includeExceptionMessages)
             {
                 return finding;
@@ -362,12 +364,13 @@ internal sealed class GroundingContext : IGrounding
 
         public Verdict Verdict(AnalysisReport report)
         {
+            Verdict verdict = Redaction.WithoutStringLiterals(report.Verdict, report.Findings, report.Evidence, out _);
             if (includeExceptionMessages)
             {
-                return report.Verdict;
+                return verdict;
             }
 
-            Verdict kept = Redaction.WithoutProgramText(report.Verdict, report.Findings, report.Evidence, out bool withheld);
+            Verdict kept = Redaction.WithoutProgramText(verdict, report.Findings, report.Evidence, out bool withheld);
             WithheldMessages += withheld ? 1 : 0;
             return kept;
         }
@@ -460,7 +463,7 @@ internal sealed class GroundingContext : IGrounding
             node["frameCountIsLowerBound"] = exception.FrameCountIsLowerBound;
             if (exception.FaultingValue is { } value)
             {
-                JsonObject missing = Node(value);
+                JsonObject missing = Node(Redaction.WithoutStringLiterals(value));
                 if (value.Source is { } source)
                 {
                     missing["source"] = new JsonObject { ["file"] = Redaction.FileNameOf(source.File), ["line"] = source.Line };

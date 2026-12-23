@@ -335,6 +335,12 @@ FaultPointerOrigin.value                 dump-name        # a pointer-sized regi
 FaultRegister.name                       generated
 FaultRegister.pointsTo                   generated-text
 FaultRegister.value                      dump-name        # a general-purpose register of the faulting code, never memory contents
+FaultingValue.basis                      generated
+FaultingValue.expression                 dump-name        # names of the program's code; the text of string literals in it is <withheld> unless --include-object-contents
+FaultingValue.from                       dump-name        # as expression
+FaultingValue.method                     dump-name
+FaultingValue.missing                    generated
+FaultingValue.setSince                   generated
 FieldComparison.declaringType            dump-name
 FieldComparison.equal                    generated
 FieldComparison.name                     dump-name
@@ -1404,6 +1410,10 @@ TypeList.schemaVersion                   generated
 TypeList.status                          generated
 TypeModule.address                       dump-name
 TypeModule.file                          dump-name
+ValueSource.kind                         generated
+ValueSource.method                       dump-name
+ValueSource.name                         dump-name        # string literals withheld as in expression
+ValueSource.property                     dump-name
 Verdict.findingIds                       generated
 Verdict.kind                             generated
 Verdict.text                             generated-text

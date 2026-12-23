@@ -84,7 +84,8 @@ contains:
 - the status and the verdict;
 - the findings, their links, and the outcome, message and reason code of every
   rule, including the problems it ruled out;
-- the evidence those findings and rules cite: thread groups, exceptions, lock
+- the evidence those findings and rules cite: thread groups, exceptions (with
+  the expression that was null or zero and where its value came from), lock
   tables, object paths, counters, GC state, crash details (the crashing
   thread, signal and exception code), fatal errors (what ended the process,
   the methods of a stack overflow's recursion and whether they were read from
@@ -110,8 +111,11 @@ them, it also leaves out:
   as the missing file of a `FileNotFoundException`; that message also needs
   `--include-exception-messages`.
 
-Type, method and module names, thread IDs and object addresses are sent: the
-explanation is about them. So are the hosts and ports that a finding names, such
+The string literals of an expression that was null are never sent:
+`rates["EUR"]` goes as `rates["<withheld>"]`.
+
+Type, method, field, variable and module names, thread IDs and object addresses
+are sent: the explanation is about them. So are the hosts and ports that a finding names, such
 as the origin and proxy of DM0106 (a proxy without its user and password), and
 the trace IDs and operation names of activities. If your code's names or your
 network's host names are confidential, use a model on your own machine.

@@ -55,6 +55,19 @@ public sealed class GroundingContextTests
     }
 
     [Fact]
+    public void What_was_null_is_sent_without_the_programs_strings_and_folders()
+    {
+        JsonNode sent = JsonNode.Parse(GroundingContext.Build(SampleReport.WithMissingValue(), All with { IncludeExceptionMessages = true, IncludePaths = true }).Json)!;
+
+        const string Sentence = "Thread 4 was throwing System.InvalidOperationException: quotas[\"<withheld>\"].Limit was null.";
+        Assert.Equal(Sentence, (string?)sent["verdict"]!["text"]);
+        Assert.Contains(sent["findings"]!.AsArray(), f => (string?)f!["message"] == Sentence);
+        JsonNode value = sent["evidence"]!["E6"]!["exception"]!["faultingValue"]!;
+        Assert.Equal("quotas[\"<withheld>\"].Limit", (string?)value["expression"]);
+        Assert.Equal("""{"file":"Cache.cs","line":42}""", value["source"]!.ToJsonString());
+    }
+
+    [Fact]
     public void The_message_given_to_FailFast_is_withheld_from_findings_verdict_and_evidence_unless_asked_for()
     {
         AnalysisReport report = SampleReport.WithFailFast();
@@ -206,16 +219,16 @@ public sealed class GroundingContextTests
     {
         string[] reviewed =
         [
-            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "call", "caller", "calls", "catchType", "caughtBy", "code",
-            "confidence", "count", "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
-            "failFast", "fault", "faultAccess", "faultAddress", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound",
-            "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "hResult", "heapCount", "heapFailure", "id", "inRuntime", "innerException", "instruction", "instructionAddress",
-            "isArgument", "isServerGC", "kind", "limits", "line", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld",
-            "method", "module", "name", "nativeMethod", "notChecked", "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner",
-            "parentSpanId", "pointerOrigin", "problem", "problems", "protection", "reasonCode", "recordedIn", "recursion", "recursionSource", "relation", "register", "registers", "returnAddresses", "role", "root", "ruleId",
-            "rules", "runtimes", "severity", "signal", "signalCode", "sizeBytes",
-            "spanId", "startTime", "status", "steps", "subjects", "symbolFrom", "text", "thread", "threads", "title", "to", "traceId", "type", "unhandled",
-            "unit", "unverifiable", "value", "verdict", "version", "waiters", "waitsAt",
+            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "basis", "call", "caller", "calls", "catchType", "caughtBy", "code", "confidence",
+            "count", "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
+            "expression", "failFast", "fault", "faultAccess", "faultAddress", "faultingValue", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings",
+            "frameCount", "frameCountIsLowerBound", "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "heapCount", "heapFailure", "holder",
+            "hResult", "id", "innerException", "inRuntime", "instruction", "instructionAddress", "isArgument", "isServerGC", "kind", "limits", "line", "links", "location",
+            "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "missing", "module", "name", "nativeMethod", "notChecked",
+            "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner", "parentSpanId", "pointerOrigin", "problem", "problems", "property", "protection",
+            "reasonCode", "recordedIn", "recursion", "recursionSource", "register", "registers", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes",
+            "setSince", "severity", "signal", "signalCode", "sizeBytes", "source", "sources", "spanId", "startTime", "status", "steps", "subjects", "symbolFrom", "text",
+            "thread", "threads", "title", "to", "traceId", "type", "unhandled", "unit", "unverifiable", "value", "verdict", "version", "waiters", "waitsAt",
         ];
         AnalysisReport sample = SampleReport.WithFailFast();
         var fatal = (FatalErrorEvidence)sample.Evidence["E9"];

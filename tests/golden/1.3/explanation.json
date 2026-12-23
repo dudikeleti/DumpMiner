@@ -391,6 +391,7 @@
           ],
           "frameCount": 3,
           "frameCountIsLowerBound": false,
+          "faultingValue": null,
           "innerException": {
             "address": "0x7f6000",
             "type": "System.OutOfMemoryException",
@@ -399,6 +400,7 @@
             "frames": [],
             "frameCount": 0,
             "frameCountIsLowerBound": false,
+            "faultingValue": null,
             "innerException": null
           }
         },

@@ -422,7 +422,8 @@ rules as [`explain`](ai.md#what-is-sent):
   Booleans that `get_object` reads, the string literals of the IL that
   `get_method` reads, and the string literals and the text of interpolated
   strings in the C# that `decompile` writes, the string constants and string
-  attribute arguments that `get_metadata` reads (as `<withheld>`), the values
+  attribute arguments that `get_metadata` reads (as `<withheld>`), those in an
+  expression that was null or zero (`rates["<withheld>"]`), the values
   that `list_strings` lists (as null, with their length and hash), the text that
   `query_heap` shows or groups by (as null, with its length), the values
   and ASCII that `read_memory` reads, but for pointers that something of the

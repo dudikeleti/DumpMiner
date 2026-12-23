@@ -142,6 +142,41 @@
         ],
         "frameCount": 3,
         "frameCountIsLowerBound": false,
+        "faultingValue": {
+          "missing": "null",
+          "expression": "quotas[\"<withheld>\"].Limit",
+          "method": "Shop.Cache.Add",
+          "source": {
+            "file": "Cache.cs",
+            "line": 42,
+            "column": 21
+          },
+          "sources": [
+            {
+              "kind": "local",
+              "name": "limit",
+              "property": null,
+              "method": "Shop.Cache.Add",
+              "holder": null
+            },
+            {
+              "kind": "field",
+              "name": "Shop.Quota._limit",
+              "property": "Limit",
+              "method": null,
+              "holder": {
+                "address": "0x7f7000",
+                "type": "Shop.Quota"
+              }
+            }
+          ],
+          "from": null,
+          "basis": [
+            "read",
+            "instruction"
+          ],
+          "setSince": false
+        },
         "innerException": {
           "address": "0x7f6000",
           "type": "System.OutOfMemoryException",
@@ -150,6 +185,7 @@
           "frames": [],
           "frameCount": 0,
           "frameCountIsLowerBound": false,
+          "faultingValue": null,
           "innerException": null
         }
       },
@@ -212,7 +248,7 @@
     "paths": true,
     "exceptionMessages": 1,
     "frames": 2,
-    "objectContents": 0
+    "objectContents": 1
   },
   "next": []
 }

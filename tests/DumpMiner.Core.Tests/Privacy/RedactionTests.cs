@@ -106,6 +106,42 @@ public sealed class RedactionTests
     }
 
     [Fact]
+    public void String_literals_are_withheld_from_the_finding_and_the_verdict_that_quote_an_expression()
+    {
+        AnalysisReport report = SampleReport.WithMissingValue();
+
+        Finding finding = Redaction.WithoutStringLiterals(report.Findings[^1], report.Evidence, out int withheld);
+        Verdict verdict = Redaction.WithoutStringLiterals(report.Verdict, report.Findings, report.Evidence, out bool verdictWithheld);
+
+        const string expected = "Thread 4 was throwing System.InvalidOperationException: quotas[\"<withheld>\"].Limit was null.";
+        Assert.Equal(expected, finding.Message.Text);
+        Assert.Equal(1, withheld);
+        Assert.Equal(expected, verdict.Text);
+        Assert.True(verdictWithheld);
+        Assert.Same(report.Findings[0], Redaction.WithoutStringLiterals(report.Findings[0], report.Evidence, out int none));
+        Assert.Equal(0, none);
+    }
+
+    [Theory]
+    [InlineData("""rates["EUR"].Value""", """rates["<withheld>"].Value""")]
+    [InlineData("""Find("a \"quoted\" key", 3)["b\\"].Next""", """Find("<withheld>", 3)["<withheld>"].Next""")]
+    [InlineData("order.Customer", "order.Customer")]
+    public void Each_string_literal_of_an_expression_is_withheld_whole(string expression, string expected)
+    {
+        FaultingValue value = ((ExceptionEvidence)SampleReport.Create().Evidence["E6"]).Exception.FaultingValue! with
+        {
+            Expression = expression,
+            From = expression,
+            Sources = [new ValueSource { Kind = ValueSourceKind.Element, Name = expression }],
+        };
+
+        FaultingValue kept = Redaction.WithoutStringLiterals(value);
+
+        Assert.Equal((expected, expected, expected), (kept.Expression, kept.From, Assert.Single(kept.Sources).Name));
+        Assert.Equal(expression == expected, ReferenceEquals(value, kept));
+    }
+
+    [Fact]
     public void A_finding_that_quotes_no_text_of_the_program_is_kept_as_it_is()
     {
         AnalysisReport report = SampleReport.WithFailFast();

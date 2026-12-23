@@ -918,6 +918,204 @@
                     "description": "True when reading stopped at 4096 frames: the stack is deeper than FrameCount.",
                     "type": "boolean"
                   },
+                  "faultingValue": {
+                    "description": "The value that was null or zero where the exception was thrown, and where it came from; null when the exception is not about one, or the dump does not show which it was.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "missing": {
+                        "description": "What was found where a value was needed.",
+                        "oneOf": [
+                          {
+                            "const": "null",
+                            "description": "A null reference, or a T? without a value."
+                          },
+                          {
+                            "const": "zero",
+                            "description": "The number 0, as a divisor."
+                          }
+                        ],
+                        "x-dumpminer-open": true
+                      },
+                      "expression": {
+                        "description": "The expression that held it, much as the source writes it: order.Customer.",
+                        "type": "string"
+                      },
+                      "method": {
+                        "description": "The method whose statement used it, Namespace.Type.Method. The compiler may have put its code into the method that the stack shows.",
+                        "type": "string"
+                      },
+                      "source": {
+                        "description": "Where the source uses it; null when there is no debug information.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "file": {
+                            "description": "The source file's path, as the compiler recorded it in the PDB.",
+                            "type": "string"
+                          },
+                          "line": {
+                            "description": "The line, from 1.",
+                            "type": "integer"
+                          },
+                          "column": {
+                            "description": "The column, from 1.",
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "file",
+                          "line",
+                          "column"
+                        ]
+                      },
+                      "sources": {
+                        "description": "The places that held it, from the one the statement used back to where it came from, as far as the dump tells: a local variable, the argument it was copied from, the field that the caller passed. Empty when the expression is no such place and the dump does not tell which part of it was missing.",
+                        "type": "array",
+                        "items": {
+                          "description": "A place that held the null or the zero.",
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "description": "What kind of place it is.",
+                              "oneOf": [
+                                {
+                                  "const": "field",
+                                  "description": "A field of an object or of a struct."
+                                },
+                                {
+                                  "const": "static",
+                                  "description": "A static field."
+                                },
+                                {
+                                  "const": "element",
+                                  "description": "An element of an array or a list."
+                                },
+                                {
+                                  "const": "argument",
+                                  "description": "A parameter of a method."
+                                },
+                                {
+                                  "const": "local",
+                                  "description": "A local variable."
+                                },
+                                {
+                                  "const": "captured",
+                                  "description": "A variable that a lambda or a local function captured."
+                                },
+                                {
+                                  "const": "return",
+                                  "description": "What a method returned, or left in an out variable."
+                                },
+                                {
+                                  "const": "cast",
+                                  "description": "The as of an object that is of another type."
+                                }
+                              ],
+                              "x-dumpminer-open": true
+                            },
+                            "name": {
+                              "description": "Its name: Namespace.Type.Field for a field, with the property's name for the field behind an automatic one; the collection's name and the index for an element, Namespace.Type.Items[4]; the variable's own name; Namespace.Type.Method for what a method returned; the type for a cast.",
+                              "type": "string"
+                            },
+                            "property": {
+                              "description": "The property the code read the field through, when its name is another; null otherwise.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "method": {
+                              "description": "The method whose variable it is, Namespace.Type.Method; null for a place that belongs to no method.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "holder": {
+                              "description": "The object that holds the field; null for other places, and when the dump does not show it.",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "address": {
+                                  "description": "The object's address.",
+                                  "type": "string"
+                                },
+                                "type": {
+                                  "description": "Full name of the object's type.",
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "address",
+                                "type"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "name",
+                            "property",
+                            "method",
+                            "holder"
+                          ]
+                        }
+                      },
+                      "from": {
+                        "description": "The expression that the last of them got it from, when the dump does not tell which part of it was missing; null when the sources end where the value came from, or nothing more is known.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "basis": {
+                        "description": "What shows it, at least one.",
+                        "type": "array",
+                        "items": {
+                          "description": "What shows that a value was null or zero. New ones may be added.",
+                          "oneOf": [
+                            {
+                              "const": "read",
+                              "description": "The dump still shows the expression null or zero."
+                            },
+                            {
+                              "const": "instruction",
+                              "description": "The instruction that failed got its null or zero from where the expression reads it."
+                            },
+                            {
+                              "const": "exception",
+                              "description": "The exception itself says that a value was refused, and only this one can be meant."
+                            },
+                            {
+                              "const": "only-candidate",
+                              "description": "Nothing else in the statement can throw this exception."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        }
+                      },
+                      "setSince": {
+                        "description": "Whether the expression has a value in the dump, so that the program wrote one after the exception was thrown.",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "missing",
+                      "expression",
+                      "method",
+                      "source",
+                      "sources",
+                      "from",
+                      "basis",
+                      "setSince"
+                    ]
+                  },
                   "innerException": {
                     "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
                     "type": [
@@ -956,6 +1154,10 @@
                         "description": "True when reading stopped at 4096 frames: the stack is deeper than FrameCount.",
                         "type": "boolean"
                       },
+                      "faultingValue": {
+                        "description": "The value that was null or zero where the exception was thrown, and where it came from; null when the exception is not about one, or the dump does not show which it was.",
+                        "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/faultingValue"
+                      },
                       "innerException": {
                         "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
                         "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/innerException"
@@ -969,6 +1171,7 @@
                       "frames",
                       "frameCount",
                       "frameCountIsLowerBound",
+                      "faultingValue",
                       "innerException"
                     ]
                   }
@@ -981,6 +1184,7 @@
                   "frames",
                   "frameCount",
                   "frameCountIsLowerBound",
+                  "faultingValue",
                   "innerException"
                 ]
               },

@@ -252,10 +252,11 @@ internal sealed class ILNames(MetadataReader? metadata, int methodToken) : ISign
         };
     }
 
-    private static string Quote(string text)
+    /// <summary>The text as C# writes it in a string literal, on one line, cut to its first <paramref name="most"/> characters.</summary>
+    internal static string Quote(string text, int most = MaxStringLength)
     {
         var quoted = new StringBuilder("\"");
-        foreach (char c in text.Length > MaxStringLength ? text[..MaxStringLength] : text)
+        foreach (char c in text.Length > most ? text[..most] : text)
         {
             quoted.Append(c switch
             {
@@ -269,7 +270,7 @@ internal sealed class ILNames(MetadataReader? metadata, int methodToken) : ISign
             });
         }
 
-        return quoted.Append(text.Length > MaxStringLength ? "\"..." : "\"").ToString();
+        return quoted.Append(text.Length > most ? "\"..." : "\"").ToString();
     }
 
     public string GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode switch

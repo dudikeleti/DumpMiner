@@ -363,7 +363,7 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
     /// <summary>
     /// The evidence with exception messages, the message given to <c>Environment.FailFast</c> and the message the C
     /// library recorded before it aborted withheld, each stack cut to <paramref name="maxFrames"/> innermost frames, and
-    /// the source file of an await or of a catch block reduced to its name unless paths are included.
+    /// the source file of an await, of a catch block or of what was null reduced to its name unless paths are included.
     /// </summary>
     public Evidence Evidence(Evidence evidence, int maxFrames) => evidence switch
     {
@@ -385,31 +385,43 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
 
     /// <summary>
     /// The finding with the message it quotes from the dumped program withheld, such as the message given to
-    /// <c>Environment.FailFast</c>, unless exception messages are included.
+    /// <c>Environment.FailFast</c>, unless exception messages are included, and the string literals of the expression it
+    /// quotes, unless object contents are.
     /// </summary>
     public Finding Finding(Finding finding, AnalysisReport report)
     {
-        if (includeExceptionMessages)
+        if (!includeExceptionMessages)
         {
-            return finding;
+            finding = Redaction.WithoutProgramText(finding, report.Evidence, out int withheld);
+            _exceptionMessages += withheld;
         }
 
-        Finding kept = Redaction.WithoutProgramText(finding, report.Evidence, out int withheld);
-        _exceptionMessages += withheld;
-        return kept;
+        if (!includeObjectContents)
+        {
+            finding = Redaction.WithoutStringLiterals(finding, report.Evidence, out int withheld);
+            _objectContents += withheld;
+        }
+
+        return finding;
     }
 
-    /// <summary>The verdict with the messages it quotes from the dumped program withheld, unless exception messages are included.</summary>
+    /// <summary>The verdict with what <see cref="Finding"/> withholds from the findings it quotes.</summary>
     public Verdict Verdict(AnalysisReport report)
     {
-        if (includeExceptionMessages)
+        Verdict verdict = report.Verdict;
+        if (!includeExceptionMessages)
         {
-            return report.Verdict;
+            verdict = Redaction.WithoutProgramText(verdict, report.Findings, report.Evidence, out bool withheld);
+            _exceptionMessages += withheld ? 1 : 0;
         }
 
-        Verdict kept = Redaction.WithoutProgramText(report.Verdict, report.Findings, report.Evidence, out bool withheld);
-        _exceptionMessages += withheld ? 1 : 0;
-        return kept;
+        if (!includeObjectContents)
+        {
+            verdict = Redaction.WithoutStringLiterals(verdict, report.Findings, report.Evidence, out bool withheld);
+            _objectContents += withheld ? 1 : 0;
+        }
+
+        return verdict;
     }
 
     private FatalErrorEvidence Withheld(FatalErrorEvidence fatal)
@@ -467,7 +479,11 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         return node;
     }
 
-    /// <summary>The exception with its messages withheld, unless exception messages are included, and each stack cut to <paramref name="maxFrames"/> innermost frames.</summary>
+    /// <summary>
+    /// The exception with its messages withheld, unless exception messages are included, each stack cut to
+    /// <paramref name="maxFrames"/> innermost frames, and what was null or zero without string literals and paths, unless
+    /// those are included.
+    /// </summary>
     public ExceptionDetail Exception(ExceptionDetail exception, int maxFrames)
     {
         string? message = exception.Message;
@@ -481,8 +497,16 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         {
             Message = message,
             Frames = Frames(exception.Frames, maxFrames),
+            FaultingValue = exception.FaultingValue is { } value ? Value(value) : null,
             InnerException = exception.InnerException is { } inner ? Exception(inner, maxFrames) : null,
         };
+    }
+
+    private FaultingValue Value(FaultingValue value)
+    {
+        FaultingValue kept = includeObjectContents ? value : Redaction.WithoutStringLiterals(value);
+        _objectContents += ReferenceEquals(kept, value) ? 0 : 1;
+        return includePaths || kept.Source is not { } source ? kept : kept with { Source = source with { File = Redaction.FileNameOf(source.File) } };
     }
 
     private IReadOnlyList<Frame> Frames(IReadOnlyList<Frame> frames, int maxFrames)

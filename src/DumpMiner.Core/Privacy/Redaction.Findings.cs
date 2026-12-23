@@ -3,14 +3,15 @@
 
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 
 namespace DumpMiner.Privacy;
 
 // Free text that the dumped program wrote and a finding quotes: the message given to Environment.FailFast, the message
 // the C library recorded before it aborted, or a C++ exception's message, which a fatal-error finding quotes from its
-// evidence. It is
-// withheld as exception messages are.
+// evidence. It is withheld as exception messages are. The string literals of an expression that was null or zero are the
+// program's strings, and are withheld where those are.
 public static partial class Redaction
 {
     /// <summary>What a message that the dumped program wrote is replaced with.</summary>
@@ -25,16 +26,7 @@ public static partial class Redaction
     {
         ArgumentNullException.ThrowIfNull(finding);
         ArgumentNullException.ThrowIfNull(evidence);
-        FindingMessage message = finding.Message;
-        withheld = message.Arguments.Count(a => QuotesProgramText(a, evidence));
-        if (withheld == 0)
-        {
-            return finding;
-        }
-
-        MessageArgument[] arguments = [.. message.Arguments.Select(a => QuotesProgramText(a, evidence) ? a with { Text = MessagePlaceholder } : a)];
-        string text = string.Format(CultureInfo.InvariantCulture, CompositeFormat.Parse(message.Template), [.. arguments.Select(static a => (object?)a.Text)]);
-        return finding with { Message = message with { Text = text, Arguments = arguments } };
+        return Rebuilt(finding, a => QuotesProgramText(a, evidence) ? MessagePlaceholder : a.Text, out withheld);
     }
 
     /// <summary>
@@ -46,21 +38,79 @@ public static partial class Redaction
     {
         ArgumentNullException.ThrowIfNull(verdict);
         ArgumentNullException.ThrowIfNull(findings);
-        string text = verdict.Text;
-        foreach (Finding finding in findings)
+        return Rebuilt(verdict, findings.Select(f => (f, WithoutProgramText(f, evidence, out _))), out withheld);
+    }
+
+    /// <summary>
+    /// The finding with the text of the string literals in an expression that was null or zero, such as
+    /// <c>prices["EUR"]</c>, replaced with "&lt;withheld&gt;", and its sentence rebuilt with it.
+    /// <paramref name="withheld"/> counts the arguments changed.
+    /// </summary>
+    public static Finding WithoutStringLiterals(Finding finding, IReadOnlyDictionary<string, Evidence> evidence, out int withheld)
+    {
+        ArgumentNullException.ThrowIfNull(finding);
+        ArgumentNullException.ThrowIfNull(evidence);
+        return Rebuilt(finding, a => QuotesExpression(a, evidence) ? WithoutStringLiterals(a.Text) : a.Text, out withheld);
+    }
+
+    /// <summary>
+    /// The verdict with the sentence of each finding in <paramref name="findings"/> that quotes such an expression replaced
+    /// with the sentence <see cref="WithoutStringLiterals(Finding, IReadOnlyDictionary{string, Evidence}, out int)"/> rebuilds.
+    /// <paramref name="withheld"/> is true when the verdict changed.
+    /// </summary>
+    public static Verdict WithoutStringLiterals(Verdict verdict, IReadOnlyList<Finding> findings, IReadOnlyDictionary<string, Evidence> evidence, out bool withheld)
+    {
+        ArgumentNullException.ThrowIfNull(verdict);
+        ArgumentNullException.ThrowIfNull(findings);
+        return Rebuilt(verdict, findings.Select(f => (f, WithoutStringLiterals(f, evidence, out _))), out withheld);
+    }
+
+    /// <summary>What was null or zero, with the text of each string literal in its expressions replaced with "&lt;withheld&gt;"; the same instance when there is none.</summary>
+    public static FaultingValue WithoutStringLiterals(FaultingValue value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        FaultingValue kept = value with
         {
-            Finding kept = WithoutProgramText(finding, evidence, out int quoted);
-            if (quoted > 0)
-            {
-                text = text.Replace(finding.Message.Text, kept.Message.Text, StringComparison.Ordinal);
-            }
+            Expression = WithoutStringLiterals(value.Expression),
+            From = value.From is { } from ? WithoutStringLiterals(from) : null,
+            Sources = [.. value.Sources.Select(static s => s with { Name = WithoutStringLiterals(s.Name) })],
+        };
+        return (kept.Expression, kept.From) == (value.Expression, value.From) && kept.Sources.SequenceEqual(value.Sources) ? value : kept;
+    }
+
+    private static Finding Rebuilt(Finding finding, Func<MessageArgument, string> textOf, out int changed)
+    {
+        FindingMessage message = finding.Message;
+        MessageArgument[] arguments = [.. message.Arguments.Select(a => a with { Text = textOf(a) })];
+        changed = arguments.Zip(message.Arguments).Count(static p => p.First.Text != p.Second.Text);
+        if (changed == 0)
+        {
+            return finding;
         }
 
-        withheld = text != verdict.Text;
-        return withheld ? verdict with { Text = text } : verdict;
+        string text = string.Format(CultureInfo.InvariantCulture, CompositeFormat.Parse(message.Template), [.. arguments.Select(static a => (object?)a.Text)]);
+        return finding with { Message = message with { Text = text, Arguments = arguments } };
     }
+
+    private static Verdict Rebuilt(Verdict verdict, IEnumerable<(Finding Finding, Finding Kept)> findings, out bool changed)
+    {
+        string text = findings.Aggregate(verdict.Text, static (text, f) =>
+            ReferenceEquals(f.Finding, f.Kept) ? text : text.Replace(f.Finding.Message.Text, f.Kept.Message.Text, StringComparison.Ordinal));
+        changed = text != verdict.Text;
+        return changed ? verdict with { Text = text } : verdict;
+    }
+
+    private static string WithoutStringLiterals(string expression) => StringLiteral().Replace(expression, $"\"{DecompileReport.WithheldString}\"");
 
     private static bool QuotesProgramText(MessageArgument argument, IReadOnlyDictionary<string, Evidence> evidence) =>
         argument.EvidenceId is { } id && evidence.TryGetValue(id, out Evidence? cited) && cited is FatalErrorEvidence fatal
         && (fatal.Message == argument.Text || fatal.AbortMessage == argument.Text || fatal.Fault?.CxxException?.Message == argument.Text);
+
+    private static bool QuotesExpression(MessageArgument argument, IReadOnlyDictionary<string, Evidence> evidence) =>
+        argument.EvidenceId is { } id && evidence.TryGetValue(id, out Evidence? cited) && cited is ExceptionEvidence exception
+        && exception.Exception.FaultingValue?.Expression == argument.Text;
+
+    // As ILNames.Quote writes one: a quote or a backslash inside it has a backslash before it.
+    [GeneratedRegex(@"""(?:[^""\\]|\\.)*""", RegexOptions.CultureInvariant)]
+    private static partial Regex StringLiteral();
 }
