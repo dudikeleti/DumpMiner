@@ -70,26 +70,11 @@ jobs:
               print(*key, "|", *cases)
           PY
 
-      - name: Show the code around some crashes
+      - name: Show what the dumps have of the code
         if: success() || failure()
         run: |
-          python - <<'PY'
-          import json, os, subprocess
-          def tool(*args):
-              return subprocess.run(["dotnet", "src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll", *args], capture_output=True, text=True, encoding="utf-8").stdout
-          for case in ("crash-shapes-debug.net10.0", "crash-shapes-optimized.net10.0"):
-              dump = os.path.join(os.environ["RUNNER_TEMP"], "corpus", case, "dump.dmp")
-              thrown = json.loads(tool("exceptions", dump, "--json", "--top", "0"))["exceptions"]["items"]
-              for name in ("AccessShapes.Property", "AccessShapes.SecondOperand", "VariableShapes.NeverAssigned", "VariableShapes.Plain"):
-                  for e in thrown:
-                      if (e.get("throwSite") or {}).get("name", "").endswith("Shapes." + name):
-                          print("=====", case, name, e["throwSite"], e["frameCount"])
-                          print(tool("stack", dump, "--thread", str(e["thread"]["managedThreadId"]), "--top", "6"))
-                          print(tool("method", dump, e["throwSite"]["instructionPointer"]))
-          PY
-
-      - name: Test
-        if: success() || failure()
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build -c Release -- --filter-class "*FaultingValueTests" | grep -E "failed|Collection|total|Actual|Expected" | cut -c1-400
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build -c Release -- --filter-class "*ProbeTests" | tail -5
+          cut -c1-330 "$RUNNER_TEMP/probe.txt"
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          PROBE_OUT: ${{ runner.temp }}/probe.txt
