@@ -73,6 +73,9 @@ public sealed record CrashSourceLabel(string Kind, string Name)
 
     /// <summary>Other correct ways to name the same place.</summary>
     public IReadOnlyList<CrashSourceLabel>? OrAs { get; init; }
+
+    /// <summary>The getters that only read this field, as <c>Namespace.Type.get_Name</c>: to name one is true, though less exact.</summary>
+    public IReadOnlyList<string>? ReadBy { get; init; }
 }
 
 /// <summary>The scenario a case reproduces.</summary>

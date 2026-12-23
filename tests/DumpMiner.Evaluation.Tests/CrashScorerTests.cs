@@ -68,6 +68,32 @@ public sealed class CrashScorerTests
     }
 
     [Fact]
+    public void A_property_that_only_reads_the_labelled_field_is_incomplete_and_any_other_method_is_wrong()
+    {
+        CrashLabel label = Crash(new CrashSourceLabel("field", "Shop.Order.Customer") { Key = true, ReadBy = ["Shop.Order.get_Customer", "Shop.Order.get_Buyer"] });
+
+        Assert.Equal((CrashVerdict.Incomplete, false), Score("Shop.Order.get_Customer"));
+        Assert.Equal((CrashVerdict.Incomplete, false), Score("Shop.Order.get_Buyer"));
+        Assert.Equal((CrashVerdict.Wrong, false), Score("Shop.Order.get_Seller"));
+        Assert.Equal((CrashVerdict.Wrong, false), Score("Shop.Order.FindCustomer"));
+
+        (CrashVerdict, bool) Score(string method) =>
+            CrashScorer.Score(label, Value(new ValueSource { Kind = ValueSourceKind.Return, Name = method })) is var result ? (result.Verdict, result.OriginFound) : default;
+    }
+
+    [Theory]
+    [InlineData("System.Collections.Generic.List<T>.get_Item", CrashVerdict.Incomplete)]
+    [InlineData("System.Collections.Generic.List<T>+Enumerator.get_Current", CrashVerdict.Incomplete)]
+    [InlineData("System.Collections.Generic.List<T>.Find", CrashVerdict.Wrong)]
+    [InlineData("Shop.Basket.get_Item", CrashVerdict.Wrong)]
+    public void What_a_collection_of_the_library_returned_is_an_element_of_some_collection(string method, CrashVerdict verdict)
+    {
+        CrashLabel label = Crash(new CrashSourceLabel("element", "Shop.Basket.Items[2]") { Key = true });
+
+        Assert.Equal(verdict, CrashScorer.Score(label, Value(new ValueSource { Kind = ValueSourceKind.Return, Name = method })).Verdict);
+    }
+
+    [Fact]
     public void A_variable_counts_only_in_its_method_or_in_the_caller_the_method_is_compiled_into()
     {
         CrashLabel label = Crash(new CrashSourceLabel("local", "customer") { Method = Method, Key = true }) with { InlinedInto = "Shop.Pricing.Total" };
@@ -151,6 +177,33 @@ public sealed class CrashScorerTests
             Thread = new ThreadRef { ManagedThreadId = thread, OSThreadId = 1 },
             Exception = new ExceptionDetail { Address = "0x2", Type = "System.NullReferenceException", HResult = 0, Frames = [], FrameCount = 0, FrameCountIsLowerBound = false, FaultingValue = value },
         };
+    }
+
+    [Fact]
+    public void The_report_lists_the_crashes_that_were_not_named_right()
+    {
+        CaseResult[] cases =
+        [
+            Case(
+                "crash-programs-debug.net11.0",
+                CrashScorer.Score(OrderDiscount, Value(Local("customer"), Field("Shop.Order.Customer"))),
+                CrashScorer.Score(OrderDiscount with { Program = "half" }, Value(Local("customer"))),
+                CrashScorer.Score(OrderDiscount with { Program = "other" }, Value(Field("Shop.Order.Lines"))),
+                CrashScorer.Score(Crash() with { Program = "trap", Value = "none" }, null)),
+        ];
+
+        using var output = new StringWriter();
+        MarkdownReport.Write(Evaluator.Summarize(cases, [], Tool), output);
+        string markdown = output.ToString().ReplaceLineEndings("\n");
+
+        Assert.Contains("| development | crash-programs-debug | linux | net11.0 | 33% (1/3; 6–79%) | 25% (1/4; 5–70%) | 33% (1/3; 6–79%) | 1 | 0 | 1 |", markdown, StringComparison.Ordinal);
+        Assert.Contains(
+            "| --- | --- | --- | --- | --- | --- |\n"
+                + "| crash-programs-debug.net11.0 | half | incomplete | order.Customer | local customer of Shop.Pricing.DiscountFor |  |\n"
+                + "| crash-programs-debug.net11.0 | other | wrong | order.Customer | field Shop.Order.Lines | field Shop.Order.Lines |\n\n",
+            markdown,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("held out |", markdown, StringComparison.Ordinal);
     }
 
     private static CaseResult Case(string id, params CrashResult[] crashes) => CaseScorer.Score(Labels(id, []), Report([], [])) with { Crashes = crashes };

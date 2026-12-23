@@ -4,6 +4,7 @@
 extern alias DebugBuild;
 extern alias ReleaseBuild;
 
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json.Nodes;
@@ -76,8 +77,10 @@ internal static class CrashFacts
     // The library whose frames an analysis does not blame for an exception.
     private const string CoreLibrary = "System.Private.CoreLib";
 
+    private static readonly ConcurrentDictionary<Assembly, FieldGetters> Getters = new();
+
     public static JsonObject Of(CrashProgram program, int managedThreadId, string exceptionType) =>
-        Crash(program.Name, program.HeldOut, managedThreadId, exceptionType, program.Label);
+        Crash(program.Name, program.HeldOut, managedThreadId, exceptionType, program.Label, program.GetType().Assembly);
 
     /// <summary>A shape's method is the one that threw, by the runtime's own stack trace.</summary>
     public static JsonObject Of(CrashShape shape, int managedThreadId, Exception exception)
@@ -85,7 +88,7 @@ internal static class CrashFacts
         List<DiagnosticMethodInfo> frames = [.. new StackTrace(exception).GetFrames().Select(static f => DiagnosticMethodInfo.Create(f)).OfType<DiagnosticMethodInfo>()];
         DiagnosticMethodInfo thrower = frames.Find(static f => new AssemblyName(f.DeclaringAssemblyName).Name != CoreLibrary) ?? frames[0];
         CrashLabel label = new(shape.Exception, $"{thrower.DeclaringTypeName}.{thrower.Name}", shape.Value, shape.Sources);
-        JsonObject crash = Crash(shape.Name, heldOut: false, managedThreadId, exception.GetType().FullName!, label);
+        JsonObject crash = Crash(shape.Name, heldOut: false, managedThreadId, exception.GetType().FullName!, label, shape.Run.Method.Module.Assembly);
         crash["expression"] = shape.Expression;
         return crash;
     }
@@ -98,7 +101,7 @@ internal static class CrashFacts
            select new ExpectedFinding(problem, [.. threads, Subject.Type(threads.Key.Type)]),
     ];
 
-    private static JsonObject Crash(string name, bool heldOut, int managedThreadId, string exceptionType, CrashLabel label) => exceptionType != label.Exception
+    private static JsonObject Crash(string name, bool heldOut, int managedThreadId, string exceptionType, CrashLabel label, Assembly build) => exceptionType != label.Exception
         ? throw new InvalidOperationException($"{name} threw {exceptionType}, not {label.Exception}.")
         : new()
         {
@@ -109,10 +112,12 @@ internal static class CrashFacts
             ["method"] = label.Method,
             ["inlinedInto"] = label.InlinedInto,
             ["value"] = Text(label.Value),
-            ["sources"] = new JsonArray([.. label.Sources.Select(static s => (JsonNode)Source(s, withKey: true))]),
+            ["sources"] = new JsonArray([.. label.Sources.Select(s => (JsonNode)Source(s, build))]),
         };
 
-    private static JsonObject Source(ValueSource source, bool withKey)
+    /// <param name="source">The place.</param>
+    /// <param name="build">The programs, for a place of the label; null for another name of one.</param>
+    private static JsonObject Source(ValueSource source, Assembly? build)
     {
         JsonObject json = new() { ["kind"] = Text(source.Kind), ["name"] = source.Name };
         if (source.Method is { } method)
@@ -120,10 +125,14 @@ internal static class CrashFacts
             json["method"] = method;
         }
 
-        if (withKey)
+        if (build is not null)
         {
             json["key"] = source.Key;
-            json["orAs"] = new JsonArray([.. source.OrAs.Select(static s => (JsonNode)Source(s, withKey: false))]);
+            json["orAs"] = new JsonArray([.. source.OrAs.Select(static s => (JsonNode)Source(s, build: null))]);
+            if (source.Kind is SourceKind.Field or SourceKind.Static)
+            {
+                json["readBy"] = new JsonArray([.. Getters.GetOrAdd(build, static b => new FieldGetters(b)).Of(source.Name)]);
+            }
         }
 
         return json;
