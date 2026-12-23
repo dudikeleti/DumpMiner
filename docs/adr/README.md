@@ -10,7 +10,7 @@ supersedes it and links back.
 | [0001](0001-rewrite-in-place.md) | Rewrite DumpMiner 2.0 in this repository and preserve 1.x | Accepted |
 | [0002](0002-license-and-contributions.md) | Apache License 2.0, with a Developer Certificate of Origin | Accepted |
 | [0003](0003-local-first.md) | Local-first: dumps never leave the user's machine | Accepted |
-| [0004](0004-supported-runtimes-and-hosts.md) | Supported runtimes and hosts, including .NET Framework on Windows | Accepted |
+| [0004](0004-supported-runtimes-and-hosts.md) | Supported runtimes and hosts, including .NET Framework on Windows | Accepted; Linux dumps on Windows superseded by 0021 |
 | [0005](0005-no-bundled-debuggers.md) | Do not redistribute debuggers | Accepted |
 | [0006](0006-platform-and-dependencies.md) | Build on .NET 11, ClrMD and the MCP C# SDK | Accepted |
 | [0007](0007-deterministic-rule-engine.md) | A deterministic rule engine is the source of every finding | Accepted |
@@ -27,6 +27,7 @@ supersedes it and links back.
 | [0018](0018-desktop-host-protocol.md) | The desktop page talks to a .NET host through the shell | Accepted |
 | [0019](0019-desktop-page-stack.md) | The desktop page is React with React Aria Components, typed from the schemas | Accepted |
 | [0020](0020-same-reports-on-another-computer.md) | A dump gives the same reports on a computer that did not write it | Accepted |
+| [0021](0021-linux-dumps-on-windows.md) | Read Linux dumps on Windows with Microsoft's own DAC | Accepted |
 
 ## Format
 

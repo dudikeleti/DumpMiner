@@ -1,6 +1,7 @@
 # 0004. Supported runtimes and hosts, including .NET Framework on Windows
 
-- Status: Accepted
+- Status: Accepted; its rule against cross-OS analysis is superseded by
+  [0021](0021-linux-dumps-on-windows.md) for Linux dumps on Windows
 - Date: 2026-12-05
 
 ## Context

@@ -264,7 +264,7 @@ public sealed class MethodReportTests
                 if (method.GetILInfo() is { Address: not 0 } info)
                 {
                     // Where the runtime says the IL is: the address computed for the IL the dump lacks must be the same.
-                    Assert.Equal(Hex.Address(info.Address), Hex.Address(MethodBodyReader.CodeAddress(module, layout, pe, definition.RelativeVirtualAddress) ?? 0));
+                    Assert.Equal(Hex.Address(info.Address), Hex.Address(MethodBodyReader.CodeAddress(module, layout, pe, definition.RelativeVirtualAddress, definition.RelativeVirtualAddress) ?? 0));
                     located++;
                     continue;
                 }
@@ -287,7 +287,7 @@ public sealed class MethodReportTests
                 Assert.Null(note);
                 MethodIL found = Assert.IsType<MethodIL>(il, exactMatch: true);
                 Assert.Equal(file.Source, found.Source);
-                Assert.Equal(Hex.Address(MethodBodyReader.CodeAddress(module, layout, pe, definition.RelativeVirtualAddress) ?? 0), found.Address);
+                Assert.Equal(Hex.Address(MethodBodyReader.CodeAddress(module, layout, pe, definition.RelativeVirtualAddress, definition.RelativeVirtualAddress) ?? 0), found.Address);
                 Assert.Equal(pe.GetMethodBody(definition.RelativeVirtualAddress).GetILBytes()!.Length, found.SizeBytes);
                 AssertInstructionsCoverTheCode(found);
                 AssertStoredAsDecoded(found);

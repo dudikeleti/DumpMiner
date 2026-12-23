@@ -217,7 +217,7 @@
                 "oneOf": [
                   {
                     "const": "cross-platform",
-                    "description": "The dump comes from another operating system, whose DAC cannot run on this machine."
+                    "description": "The dump comes from another operating system, and no DAC that reads it runs on this machine's."
                   },
                   {
                     "const": "cross-architecture",
@@ -1012,7 +1012,7 @@
                     "type": "string"
                   },
                   "rva": {
-                    "description": "Where its IL starts, relative to the image; null for a method with no IL.",
+                    "description": "Where its IL starts, relative to the image; null for a method with no IL, and when the notes say that the file read does not tell.",
                     "type": [
                       "string",
                       "null"

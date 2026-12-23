@@ -18,6 +18,11 @@ and this project adheres to
   `open_dump` takes it as `programFolder`, and `mcp --program` sets it for every
   dump. The desktop app names the files that are missing under the verdict and
   offers to choose their folder.
+- Linux dumps open on Windows, in the desktop app, the command line and MCP, with
+  nothing to set up: the DAC that Microsoft builds for this is downloaded from its
+  symbol server. The reports are the ones DumpMiner on Linux gives. Dumps from
+  Alpine and Arm64 Linux open there too. It needs a .NET that Microsoft built, not
+  one from a distribution's own packages.
 - `programFiles` in the JSON of every report about a dump, in `info` and in
   `open_dump`'s result: how many of the program's assemblies there are, how many
   can be read, and which files are missing or are another build.
@@ -51,6 +56,22 @@ and this project adheres to
   compressed with LZMA instead of zlib.
 - The app, the release archives and the .NET tool no longer carry the XML
   documentation files of DumpMiner's own assemblies.
+
+### Fixed
+
+- On a computer without the dump's .NET, the machine code of some of .NET's own
+  methods could be that of another system's build, and stack frames in them could
+  lose their names. About a fifth of .NET's assemblies have the same timestamp and
+  size for Linux and macOS, and Microsoft's symbol server keeps one file for both.
+  DumpMiner now recognizes the other one and takes the right file out of
+  Microsoft's package of the runtime on nuget.org.
+- On Windows, DumpMiner processes that downloaded the same file at the same time
+  into one symbol cache could fail to read it, so that a report lacked what the
+  file holds. They now take turns, and a file is downloaded once.
+- `modules --image` could show the checksum and the signature size of another copy
+  of a file than the one the process loaded, when it read parts the dump lacks from
+  a copy that is signed on its own, as those on Microsoft's symbol server are. It
+  now shows the dump's, and says that the file is another copy.
 
 ## [2.1.0] - 2026-12-19
 

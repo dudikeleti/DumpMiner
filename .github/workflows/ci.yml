@@ -820,6 +820,15 @@ jobs:
           cp -r corpus/DumpMiner.Corpus/bin/Release other-computer/program
           python3 .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/writer
 
+      # The system's own libraries that the processes loaded, as their user copies them from the image one ran in: no
+      # symbol server has them, and the names of their functions are in the files alone.
+      - name: Add the system's libraries to the program's files
+        run: |
+          mkdir other-computer/program/system
+          jq -r '.nativeLibraries[].path' other-computer/writer/*.modules.json | grep -E '^/(usr/)?lib' | grep -v /dotnet/ | sort -u | tee libraries.txt
+          test -s libraries.txt
+          xargs -I {} cp -L {} other-computer/program/system/ < libraries.txt
+
       - name: Name the cache
         id: key
         run: echo "key=other-computer-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
@@ -840,7 +849,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest]
+        os: [ubuntu-latest, windows-latest]
 
     steps:
       - *checkout
@@ -866,7 +875,7 @@ jobs:
       - name: Compare with the reports of the computer that wrote the dumps
         shell: bash
         run: |
-          python .github/scripts/other_computer.py compare other-computer/writer other-computer/reader > comparison.txt || code=$?
+          python .github/scripts/other_computer.py compare other-computer/writer other-computer/reader ${{ runner.os != 'Linux' && '--other-system' || '' }} > comparison.txt || code=$?
           cat comparison.txt
           sed '/^$/,$d' comparison.txt >> "$GITHUB_STEP_SUMMARY"
           exit "${code:-0}"

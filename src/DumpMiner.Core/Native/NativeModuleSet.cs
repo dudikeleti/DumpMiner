@@ -67,7 +67,7 @@ internal sealed class NativeModuleSet : IDisposable
     {
         string? path = module.Kind switch
         {
-            ModuleKind.PortableExecutable => files.FindImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize)?.Path,
+            ModuleKind.PortableExecutable => files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true),
             ModuleKind.Elf => files.FindElfImage(module.FileName, module.BuildId)?.Path,
             _ => null,
         };

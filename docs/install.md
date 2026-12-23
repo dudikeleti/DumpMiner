@@ -14,10 +14,10 @@ command-line tool, so none of them needs .NET on the machine:
 - The **.NET tool**: `dotnet tool install --global dumpminer`, for people who
   already have the .NET SDK 10 or later, on the same three systems.
 
-DumpMiner opens a dump on the operating system it was taken on
-([Opening dumps](dump-access.md)), so install it where you will read the dump. A
-dump of a Linux process needs DumpMiner on Linux; a container or a virtual
-machine works, as long as its Linux uses glibc (see [Downloads](#downloads)).
+DumpMiner opens a dump on the operating system it was taken on, and
+[Linux dumps on Windows](dump-access.md#linux-dumps-on-windows) too. For any other
+pair, install it on the system the dump comes from. A container or a virtual machine
+works, as long as its Linux uses glibc (see [Downloads](#downloads)).
 
 ## Which to choose
 
