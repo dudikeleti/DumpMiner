@@ -102,10 +102,10 @@ internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
     /// <summary>Sends facts to the generator before a crash.</summary>
     public void ReportFacts(JsonObject facts) => reportFacts(facts);
 
-    /// <summary>Starts a named background thread.</summary>
-    public static Thread StartThread(string name, Action body)
+    /// <summary>Starts a named background thread, whose stack is of the system's default size when <paramref name="maxStackSize"/> is 0.</summary>
+    public static Thread StartThread(string name, Action body, int maxStackSize = 0)
     {
-        var thread = new Thread(() => body()) { Name = name, IsBackground = true };
+        var thread = new Thread(() => body(), maxStackSize) { Name = name, IsBackground = true };
         thread.Start();
         return thread;
     }
