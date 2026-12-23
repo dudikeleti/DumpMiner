@@ -62,11 +62,15 @@ internal sealed class MemberUsageRule : IRule
     private static Finding? Report(RuleContext context, MemberUsage usage, List<Missed> by)
     {
         int cleared = usage.Sets?.CountClearing ?? 0;
-        SetBy setBy = usage.Sets is not { } sets ? SetBy.Result
-            : cleared > 0 ? usage.Creations is { Total: > 0 } ? SetBy.ClearedAndLeftOut : SetBy.Cleared
-            : usage.Creations is { Total: > 0 } ? SetBy.LeftOut
-            : sets.Total > 0 ? SetBy.OtherValues
-            : SetBy.Nothing;
+        // The places that always leave the field without a value come first.
+        SetBy setBy = (usage.Sets, usage.Creations) switch
+        {
+            (null, _) => SetBy.Result,
+            (_, { Items: [{ Sometimes: false }, ..] }) => cleared > 0 ? SetBy.ClearedAndLeftOut : SetBy.LeftOut,
+            (_, { Total: > 0 }) => cleared > 0 ? SetBy.ClearedAndMayLeaveOut : SetBy.MayLeaveOut,
+            ({ Total: > 0 }, _) => cleared > 0 ? SetBy.Cleared : SetBy.OtherValues,
+            _ => SetBy.Nothing,
+        };
         bool used = usage.Uses is { Total: > 0 };
         if (setBy == SetBy.Result && !used)
         {
@@ -76,7 +80,7 @@ internal sealed class MemberUsageRule : IRule
         List<string> arguments = [usage.Member];
         switch (setBy)
         {
-            case SetBy.Cleared or SetBy.ClearedAndLeftOut:
+            case SetBy.Cleared or SetBy.ClearedAndLeftOut or SetBy.ClearedAndMayLeaveOut:
                 arguments.Add(Places(cleared, usage.Sets!.Items[0], "places"));
                 break;
             case SetBy.OtherValues:
@@ -84,7 +88,7 @@ internal sealed class MemberUsageRule : IRule
                 break;
         }
 
-        if (setBy is SetBy.LeftOut or SetBy.ClearedAndLeftOut)
+        if (setBy is SetBy.LeftOut or SetBy.MayLeaveOut or SetBy.ClearedAndLeftOut or SetBy.ClearedAndMayLeaveOut)
         {
             arguments.Add(Places(usage.Creations!.Total, usage.Creations.Items[0], "places"));
         }
@@ -119,7 +123,9 @@ internal sealed class MemberUsageRule : IRule
         {
             Add(SetBy.Cleared, $"{{0}} is set to {what} in {{1}}.", 2);
             Add(SetBy.LeftOut, $"{{0}} is left {what} by the code that creates the object in {{1}}.", 2);
+            Add(SetBy.MayLeaveOut, $"{{0}} can be left {what} by the code that creates the object in {{1}}.", 2);
             Add(SetBy.ClearedAndLeftOut, $"{{0}} is set to {what} in {{1}}, and left {what} by the code that creates the object in {{2}}.", 3);
+            Add(SetBy.ClearedAndMayLeaveOut, $"{{0}} is set to {what} in {{1}}, and can be left {what} by the code that creates the object in {{2}}.", 3);
             Add(SetBy.OtherValues, $"{{0}} is set in {{1}}, and nowhere to a constant {what}.", 2);
             Add(SetBy.Nothing, "No code of the program sets {0}.", 1);
             sentences.Add(new Sentence(SetBy.Result, Used: true, missing), CompositeFormat.Parse($"The result of {{0}} is also used in {{1}} without a check for {what} there."));
@@ -144,7 +150,9 @@ internal sealed class MemberUsageRule : IRule
     {
         Cleared,
         LeftOut,
+        MayLeaveOut,
         ClearedAndLeftOut,
+        ClearedAndMayLeaveOut,
         OtherValues,
         Nothing,
         Result,

@@ -38,7 +38,7 @@ internal sealed class ImportedOrderCrashScenario : Scenario
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts)
     {
         ExpectedFinding thrown = new("exception-in-flight", ThreadAndType(facts));
-        return ComparisonIsExpected ? [thrown] : [thrown, Comparison(facts)];
+        return [thrown, .. CrashFacts.MissingValues(facts)];
     }
 
     // An analysis reads the registers of x64 only, so it cannot always tell elsewhere which value was null.

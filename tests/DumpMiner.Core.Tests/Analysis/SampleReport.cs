@@ -330,7 +330,7 @@ internal static class SampleReport
         Parameters = null,
         Module = "Shop.dll",
         MetadataToken = "0x04000012",
-        Type = "Customer",
+        Type = "Shop.Customer",
         Missing = MissingValue.Null,
         Sets = new MemberSets(
             Total: 2,
@@ -345,7 +345,7 @@ internal static class SampleReport
             Total: 1,
             Skip: 0,
             Truncated: false,
-            [new MemberCreation { Method = "Shop.Import.Read", Module = "Shop.Import.dll", MetadataToken = "0x06000003", ILOffset = 26, Source = null, Type = "Account", Sometimes = true }]),
+            [new MemberCreation { Method = "Shop.Import.Read", Module = "Shop.Import.dll", MetadataToken = "0x06000003", ILOffset = 26, Source = null, Type = "Shop.Account", Sometimes = true }]),
         Uses = new MemberUses(
             Total: 14,
             Skip: 0,

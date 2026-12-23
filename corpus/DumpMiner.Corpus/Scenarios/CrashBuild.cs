@@ -95,20 +95,49 @@ internal static class CrashFacts
     ];
 
     /// <summary>
-    /// A finding for each field, and each collection, that held the null or the zero of a crash: it is true that others can
-    /// be compared with it. Whether they are compared right is measured against <c>comparison</c>, not by these.
+    /// A finding for each field and each collection that held the null or the zero of a crash, and each method of the
+    /// program that returned it: it is true that others can be compared with it, and that code sets and uses it. Whether
+    /// what is said of them is right is measured against <c>comparison</c> and <c>usages</c>, not by these.
+    /// </summary>
+    public static IReadOnlyList<ExpectedFinding> MissingValues(JsonObject facts) =>
+    [
+        .. Comparisons(facts).SelectMany(static c => c.Subjects)
+            .Concat(Sources(facts["crashes"]!.AsArray()).SelectMany(ProgramMember))
+            .Distinct()
+            .Select(static subject => new ExpectedFinding(MissingValueProblem, [subject])),
+    ];
+
+    /// <summary>
+    /// A finding for each field, and each collection, that held the null or the zero of a crash and that other objects have
+    /// too.
     /// </summary>
     public static IReadOnlyList<ExpectedFinding> Comparisons(JsonObject facts) =>
     [
-        .. facts["crashes"]!.AsArray()
-            .Where(static crash => crash!["comparison"]?["objects"]?.GetValue<int>() != 0)
-            .SelectMany(static crash => crash!["sources"]!.AsArray())
-            .SelectMany(static source => source!["orAs"]!.AsArray().Prepend(source))
-            .Select(static source => PlaceOnHeap(source!))
+        .. Sources(facts["crashes"]!.AsArray().Where(static crash => crash!["comparison"]?["objects"]?.GetValue<int>() != 0))
+            .Select(PlaceOnHeap)
             .OfType<string>()
             .Distinct()
             .Select(static place => new ExpectedFinding(MissingValueProblem, [Subject.Field(place)])),
     ];
+
+    /// <summary>The places that held the null or the zero, by every name that is right.</summary>
+    private static IEnumerable<JsonNode> Sources(IEnumerable<JsonNode?> crashes) => crashes
+        .SelectMany(static crash => crash!["sources"]!.AsArray())
+        .SelectMany(static source => source!["orAs"]!.AsArray().Prepend(source))
+        .OfType<JsonNode>();
+
+    /// <summary>The program's own field or method, and nothing for any other place.</summary>
+    private static Subject[] ProgramMember(JsonNode source)
+    {
+        string name = source["name"]!.GetValue<string>();
+        return source["kind"]!.GetValue<string>() switch
+        {
+            _ when name.StartsWith("System.", StringComparison.Ordinal) => [],
+            "field" or "static" => [Subject.Field(name)],
+            "return" => [Subject.Method(name)],
+            _ => [],
+        };
+    }
 
     /// <summary>The field, or the array or list of an element; null for a place that no other object has.</summary>
     private static string? PlaceOnHeap(JsonNode source)

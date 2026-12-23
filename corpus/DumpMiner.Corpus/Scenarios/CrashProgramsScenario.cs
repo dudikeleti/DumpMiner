@@ -100,7 +100,7 @@ internal sealed class CrashProgramsScenario : Scenario
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => CrashFacts.Findings(facts, Problem);
 
-    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => CrashFacts.Comparisons(facts);
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => CrashFacts.MissingValues(facts);
 
     /// <summary>Runs repaired programs until the runtime has compiled what they run at the highest tier.</summary>
     private void WarmUp()

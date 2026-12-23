@@ -20,7 +20,7 @@ public sealed record MemberUsage
     /// <summary>Whether it is a field or a method whose result counts.</summary>
     public required MemberKind Kind { get; init; }
 
-    /// <summary>The types of the method's parameters, as C# writes them, which tell it from others of its name; null for a field.</summary>
+    /// <summary>The types of the method's parameters, written as <see cref="Type"/> is, which tell it from others of its name; null for a field.</summary>
     public required IReadOnlyList<string>? Parameters { get; init; }
 
     /// <summary>File name of the module that defines it.</summary>

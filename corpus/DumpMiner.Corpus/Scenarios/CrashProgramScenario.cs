@@ -62,7 +62,7 @@ internal sealed class CrashProgramScenario(CrashBuild build, CrashProgram progra
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => CrashFacts.Findings(facts, Problem);
 
-    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => [.. CrashFacts.Findings(facts, "exception-in-flight"), .. CrashFacts.Comparisons(facts)];
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => [.. CrashFacts.Findings(facts, "exception-in-flight"), .. CrashFacts.MissingValues(facts)];
 
     private void Crash()
     {

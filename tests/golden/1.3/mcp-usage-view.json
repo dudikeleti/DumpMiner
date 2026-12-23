@@ -16,7 +16,7 @@
       "parameters": null,
       "module": "Shop.dll",
       "metadataToken": "0x04000012",
-      "type": "Customer",
+      "type": "Shop.Customer",
       "missing": "null",
       "sets": {
         "total": 2,
@@ -62,7 +62,7 @@
         "truncated": false,
         "items": [
           {
-            "type": "Account",
+            "type": "Shop.Account",
             "sometimes": true,
             "method": "Shop.Import.Read",
             "module": "Shop.Import.dll",

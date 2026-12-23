@@ -3650,7 +3650,7 @@
                     "x-dumpminer-open": true
                   },
                   "parameters": {
-                    "description": "The types of the method's parameters, as C# writes them, which tell it from others of its name; null for a field.",
+                    "description": "The types of the method's parameters, written as Type is, which tell it from others of its name; null for a field.",
                     "type": [
                       "array",
                       "null"

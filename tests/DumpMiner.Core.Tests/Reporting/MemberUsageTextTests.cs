@@ -41,7 +41,7 @@ public sealed class MemberUsageTextTests
 
         | Method | At | Creates |
         |---|---|---|
-        | Shop.Import.Read | IL_001a in Shop.Import.dll | Account, on some ways through the method |
+        | Shop.Import.Read | IL_001a in Shop.Import.dll | Shop.Account, on some ways through the method |
 
         Code that uses it without a check for null in the same method, 2 of 14 places:
 
@@ -78,8 +78,8 @@ public sealed class MemberUsageTextTests
 
     [Fact]
     public void A_value_that_is_never_missing_needs_no_check() => Assert.Contains(
-        "A bool is never null, so no code has to check it.",
-        Written(Unused with { Type = "bool", Missing = null, Uses = null }),
+        "A System.Boolean is never null, so no code has to check it.",
+        Written(Unused with { Type = "System.Boolean", Missing = null, Uses = null }),
         StringComparison.Ordinal);
 
     [Theory]
@@ -121,7 +121,7 @@ public sealed class MemberUsageTextTests
             Status = AnalysisStatus.Complete,
             ReasonCode = null,
             Target = "Shop.Ledger.Find",
-            Members = [method with { Parameters = ["int"] }, method with { Parameters = ["string", "bool"], CountReaders = 1200 }],
+            Members = [method with { Parameters = ["System.Int32"] }, method with { Parameters = ["System.String", "System.Boolean"], CountReaders = 1200 }],
         };
         using var writer = new StringWriter { NewLine = "\n" };
 
@@ -129,8 +129,8 @@ public sealed class MemberUsageTextTests
 
         string text = writer.ToString();
         Assert.StartsWith("# Shop.Ledger.Find in the code of shop.dmp\n\n- Dump: /dumps/shop.dmp (Linux, X64)\n- Status: complete\n", text, StringComparison.Ordinal);
-        Assert.Contains("\n## Shop.Ledger.Find(int)\n\nA method that returns Account, defined in Shop.dll. 1 method calls it.\n", text, StringComparison.Ordinal);
-        Assert.Contains("\n## Shop.Ledger.Find(string, bool)\n\nA method that returns Account, defined in Shop.dll. 1,200 methods call it.\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n## Shop.Ledger.Find(System.Int32)\n\nA method that returns Account, defined in Shop.dll. 1 method calls it.\n", text, StringComparison.Ordinal);
+        Assert.Contains("\n## Shop.Ledger.Find(System.String, System.Boolean)\n\nA method that returns Account, defined in Shop.dll. 1,200 methods call it.\n", text, StringComparison.Ordinal);
         Assert.EndsWith("\nDumpMiner 2.0.0-test, report format 1.3.\n", text, StringComparison.Ordinal);
     }
 

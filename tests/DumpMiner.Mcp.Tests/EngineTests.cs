@@ -335,6 +335,41 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task Usages_match_the_library_and_a_page_leaves_places_out()
+    {
+        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        const string account = "DumpMiner.Corpus.dll!DumpMiner.Corpus.Scenarios.Banking.Account.";
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = account + "Guard" }));
+        await Open(engine, dump);
+        MemberUsageReport expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expected = MemberUsageReport.Read(session, account + "Balance", new MemberUsageOptions(), Cancellation);
+        }
+
+        MemberUsageReport actual = await Usages(engine, new UsagesRequest { Target = account + "Balance" });
+        MemberUsageReport rest = await Usages(engine, new UsagesRequest { Target = account + "Balance", Skip = 1, Top = 1 });
+        var noType = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = "DumpMiner.Corpus.Scenarios.NoSuchType.Balance" }));
+        var noMember = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = account + "Color" }));
+        var noMethod = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = "0x10" }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = account + "Balance", Skip = -1 }));
+
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.MemberUsageReport),
+            JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.MemberUsageReport));
+        MemberSets sets = actual.Members![0].Sets!;
+        Assert.True(sets.Total > 1, $"{sets.Total} places set it.");
+        MemberSets page = rest.Members![0].Sets!;
+        Assert.Equal((sets.Total, 1), (page.Total, page.Skip));
+        Assert.Equal([sets.Items[1]], page.Items);
+        Assert.Equal(
+            [ErrorCode.InvalidArguments, ErrorCode.UnknownType, ErrorCode.InvalidArguments, ErrorCode.UnknownMethod, ErrorCode.InvalidArguments],
+            ((EngineException[])[beforeOpen, noType, noMember, noMethod, negative]).Select(static e => e.Error.Code));
+        Assert.Equal(MemberUsageReport.TargetHint, noType.Error.Hint);
+    }
+
+    [Fact]
     public async Task Locks_and_segments_are_read_once_and_listed_a_page_at_a_time_as_the_library_lists_them()
     {
         string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock-three-way.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
@@ -891,6 +926,9 @@ public sealed class EngineTests
 
     private static Task<MetadataReport> Metadata(EngineClient engine, MetadataRequest request) =>
         engine.RequestAsync(EngineProtocol.Metadata, request, EngineJsonContext.Default.MetadataRequest, AnalysisJsonContext.Default.MetadataReport, null, Cancellation);
+
+    private static Task<MemberUsageReport> Usages(EngineClient engine, UsagesRequest request) =>
+        engine.RequestAsync(EngineProtocol.Usages, request, EngineJsonContext.Default.UsagesRequest, AnalysisJsonContext.Default.MemberUsageReport, null, Cancellation);
 
     private static Task<ObjectReport> ReadObject(EngineClient engine, ObjectRequest request) =>
         engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, Cancellation);
