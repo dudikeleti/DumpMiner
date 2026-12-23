@@ -99,8 +99,8 @@ internal static class VerdictBuilder
             .ThenByDescending(f => f.Severity)
             .First();
         // Another rule's finding about exactly the lead's subjects, such as one exception seen by two rules, is the same
-        // problem: counting it would send the reader looking for a second one.
-        string others = findings.Count(f => f != best && !SameSubjects(f, best)) switch
+        // problem: counting it would send the reader looking for a second one. So would a fact about what another finding found.
+        string others = findings.Count(f => f != best && !SameSubjects(f, best) && !IsFactAboutAnother(f, findings)) switch
         {
             0 => string.Empty,
             1 => " There is 1 other finding.",
@@ -172,6 +172,9 @@ internal static class VerdictBuilder
 
     private static bool SameSubjects(Finding a, Finding b) =>
         a.Subjects.Count > 0 && a.Subjects.ToHashSet().SetEquals(b.Subjects);
+
+    private static bool IsFactAboutAnother(Finding fact, IReadOnlyList<Finding> findings) =>
+        fact.Role == FindingRole.Info && findings.Any(f => f.Role != FindingRole.Info && f.EvidenceIds.Intersect(fact.EvidenceIds, StringComparer.Ordinal).Any());
 
     // A cause the rule is not sure of is still the likely one: "inconclusive" before it read as if the checks knew nothing.
     private static string LeadOf(Finding lead) => lead.Role == FindingRole.Cause ? "Likely cause" : "Best lead";

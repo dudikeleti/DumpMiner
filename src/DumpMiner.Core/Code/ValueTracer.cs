@@ -22,6 +22,9 @@ internal sealed record ValueTrace
     public required IReadOnlyList<ValueSource> Sources { get; init; }
 
     public required string? From { get; init; }
+
+    /// <summary>Where on the heap the last of the sources is; null when it is no field of an object and no element, or the dump does not show which.</summary>
+    public required MissingPlace? Place { get; init; }
 }
 
 /// <summary>Follows a null or a zero from the expression a statement used back to the place it came from, and names the places.</summary>
@@ -34,6 +37,9 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
 
     // Whether the last step reached where the value came from.
     private bool _ends;
+
+    // Where on the heap that is.
+    private MissingPlace? _place;
 
     /// <summary>The places that held the value, the one used first.</summary>
     /// <param name="place">The expression.</param>
@@ -68,6 +74,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             Source = Location(used),
             Sources = found,
             From = _ends ? null : From(last),
+            Place = _ends ? _place : null,
         };
     }
 
@@ -117,6 +124,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
                 return Field(place, field, null, frame, native, found);
             case ILElement element:
                 found.Add(new ValueSource { Kind = ValueSourceKind.Element, Name = ElementName(place, element, native) });
+                _place = Element(place.With(element.Array));
                 _ends = true;
                 return null;
             case ILLength { Array: var array }:
@@ -302,9 +310,10 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             return Pick(Stored(place, field), native) is { } written ? (written, frame, native) : null;
         }
 
-        if (ElementOf(place, field, native) is { } element)
+        if (ElementOf(place, field, native) is (var element, var collection))
         {
             found.Add(new ValueSource { Kind = ValueSourceKind.Element, Name = element });
+            _place = Element(collection);
             _ends = true;
             return null;
         }
@@ -323,6 +332,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
             Property = property,
             Holder = field.Target is { } target ? Holder(place.With(target)) : null,
         });
+        _place = OnHeap(place, field);
         _ends = true;
         return null;
     }
@@ -415,7 +425,7 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
     }
 
     // An enumerator of a collection holds the element it stands at; the reader knows the collection.
-    private string? ElementOf(CodePlace place, ILField field, NativeValue? native)
+    private (string Name, CodePlace Collection)? ElementOf(CodePlace place, ILField field, NativeValue? native)
     {
         if (field.Field.PropertyName is null && !field.Field.Name.Contains("current", StringComparison.OrdinalIgnoreCase)
             || !field.Field.Type.StartsWith("System.", StringComparison.Ordinal) || !field.Field.Type.EndsWith("Enumerator", StringComparison.Ordinal) || field.Target is not { } enumerator)
@@ -448,7 +458,46 @@ internal sealed partial class ValueTracer(CrashStack stack, CallSites calls, Exp
         // The enumerator's index is already at the next element.
         DumpValue next = expressions.Beside(place.With(enumerator), field.Field, "_index");
         long? index = next.Kind == DumpValueKind.Number ? next.AsNumber - 1 : IndexOf(native);
-        return $"{CollectionName(at.With(collection))}[{index?.ToString(CultureInfo.InvariantCulture) ?? "?"}]";
+        return ($"{CollectionName(at.With(collection))}[{index?.ToString(CultureInfo.InvariantCulture) ?? "?"}]", at.With(collection));
+    }
+
+    // The field in the object that holds it, itself or in a struct inside it.
+    private MissingField? OnHeap(CodePlace place, ILField field)
+    {
+        string path = HeapGraph.FieldName(field.Field.Name);
+        ILField outer = field;
+        while (outer.Field.OfStruct)
+        {
+            ILExpression? target = outer.Target;
+            while (target is ILAddress or ILConversion)
+            {
+                target = target is ILAddress { Of: var of } ? of : ((ILConversion)target).Value;
+            }
+
+            if (target is not ILField holder)
+            {
+                return null;
+            }
+
+            path = $"{HeapGraph.FieldName(holder.Field.Name)}.{path}";
+            outer = holder;
+        }
+
+        return outer is { Target: { } on, Field: { OfClosure: false, OfStateMachine: false } } && field.Field.Definition is (_, _, var handle)
+            ? new MissingField(path, MetadataTokens.GetToken(handle), expressions.DeclaringType(outer.Field), expressions.Read(place.With(on)).Object)
+            : null;
+    }
+
+    // The array, or the list that keeps its items in it.
+    private MissingElement? Element(CodePlace place)
+    {
+        CodePlace at = expressions.Simplify(place);
+        while (at.Expression is ILField { Target: { } target, Field: { IsField: true } inside } && inside.Type.StartsWith("System.Collections.", StringComparison.Ordinal))
+        {
+            at = expressions.Simplify(at.With(target));
+        }
+
+        return expressions.Read(at).Object is { } collection ? new MissingElement(collection) : null;
     }
 
     // What the reader knows a collection by: the field that holds it, else the variable or the method it came from.

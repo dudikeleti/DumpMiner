@@ -22,6 +22,8 @@ public sealed class BranchManagerProgram : ComparedProgram
 
     public override IReadOnlyList<object> Objects => [.. _sites.OfType<Branch>()];
 
+    public override IReadOnlyList<object> ObjectsWithField => _sites;
+
     public override void Arrange()
     {
         for (int i = 0; i < 104; i++)

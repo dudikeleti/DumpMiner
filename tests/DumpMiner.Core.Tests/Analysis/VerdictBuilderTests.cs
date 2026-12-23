@@ -253,6 +253,21 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
+    public void A_fact_about_what_another_finding_found_is_not_counted_as_another_finding()
+    {
+        Finding lead = Finding("F1", FindingRole.Symptom, Confidence.High, Severity.Critical) with { EvidenceIds = ["E1"] };
+        Finding second = Finding("F2", FindingRole.Symptom, Confidence.High, Severity.High) with { EvidenceIds = ["E2"] };
+        Finding fact = Finding("F3", FindingRole.Info, Confidence.High, Severity.Info) with { EvidenceIds = ["E3", "E1"] };
+        Finding factOfSecond = Finding("F4", FindingRole.Info, Confidence.High, Severity.Info) with { EvidenceIds = ["E4", "E2"] };
+        Finding apart = Finding("F5", FindingRole.Info, Confidence.High, Severity.Info) with { EvidenceIds = ["E5"] };
+        const string Lead = "Best lead, not proven: Sentence F1. It shows what went wrong, but no check found the cause.";
+
+        Assert.Equal(Lead, VerdictBuilder.Build([lead, fact], [], OneRuntime).Text);
+        Assert.Equal($"{Lead} There is 1 other finding.", VerdictBuilder.Build([lead, second, fact, factOfSecond], [], OneRuntime).Text);
+        Assert.Equal($"{Lead} There is 1 other finding.", VerdictBuilder.Build([lead, fact, apart], [], OneRuntime).Text);
+    }
+
+    [Fact]
     public void An_unproven_cause_is_inconclusive_and_named_as_the_likely_cause()
     {
         var verdict = VerdictBuilder.Build([Finding("F1", FindingRole.Cause, Confidence.Low, Severity.Critical), Finding("F2", FindingRole.Cause, Confidence.Medium, Severity.Medium)], [], OneRuntime);

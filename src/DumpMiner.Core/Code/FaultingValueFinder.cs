@@ -101,9 +101,12 @@ internal sealed class FaultingValueFinder
         return finder;
     }
 
-    /// <summary>What was found, for a reader: the expression, the places that held the value, and what shows it. Null when nothing was found.</summary>
+    /// <summary>
+    /// What was found, for a reader: the expression, the places that held the value, and what shows it, with where on the
+    /// heap it came from when the dump shows that. Null when nothing was found.
+    /// </summary>
     /// <param name="sources">The debug information of the dump's modules, for the names of variables.</param>
-    public FaultingValue? Describe(SourceLines sources)
+    public (FaultingValue Value, MissingPlace? Place)? Describe(SourceLines sources)
     {
         if (Found is not { } found)
         {
@@ -128,7 +131,7 @@ internal sealed class FaultingValueFinder
             basis.Add(FaultingValueBasis.Exception);
         }
 
-        return new FaultingValue
+        var value = new FaultingValue
         {
             Missing = _zero ? MissingValue.Zero : MissingValue.Null,
             Expression = trace.Expression,
@@ -139,6 +142,7 @@ internal sealed class FaultingValueFinder
             Basis = basis.Count == 0 ? [FaultingValueBasis.OnlyCandidate] : basis,
             SetSince = found.Missing == false,
         };
+        return (value, trace.Place);
     }
 
     // An instruction read or wrote memory through a pointer that was null.

@@ -12,7 +12,6 @@ internal sealed class FieldLister(DumpSession session, HeapGraph graph, FieldLis
     /// <summary>Objects read of each type to learn what its references hold.</summary>
     private const int SampledPerType = 500;
 
-    private const int MaxStructDepth = 3;
     private const int CancellationInterval = 1 << 12;
 
     private readonly ClrHeap _heap = session.Runtime!.Heap;
@@ -47,10 +46,7 @@ internal sealed class FieldLister(DumpSession session, HeapGraph graph, FieldLis
             cancellationToken.ThrowIfCancellationRequested();
             _types.Add(type.DisplayName ?? HeapGraph.UnknownType);
             AddComputed(type, objects);
-            if (type is { IsArray: false, IsString: false })
-            {
-                AddFields(type, type, objects, string.Empty, prefix, seenAs, depth: 0, guards: 0);
-            }
+            AddFields(type, objects, prefix, seenAs);
         }
     }
 
@@ -159,24 +155,10 @@ internal sealed class FieldLister(DumpSession session, HeapGraph graph, FieldLis
         }
     }
 
-    private void AddFields(ClrType type, ClrType holder, List<ulong> objects, string within, string prefix, string? seenAs, int depth, int guards)
+    private void AddFields(ClrType type, List<ulong> objects, string prefix, string? seenAs)
     {
-        foreach (string name in holder.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal))
+        foreach ((string path, ValueReader.FieldAccess access, _) in _reader.Paths(type, seenAs))
         {
-            string path = within + name;
-            ValueReader.FieldAccess access = _reader.Resolve(type, path, seenAs);
-            if (access.Problem == ValueForm.Absent)
-            {
-                continue;
-            }
-
-            ClrType? inner = access is { Form: ValueForm.Struct, Type.Fields.Length: > 0 } && depth < MaxStructDepth ? access.Type : null;
-            if (inner is not null && access.HasValue.Length == guards)
-            {
-                AddFields(type, inner, objects, path + ".", prefix, seenAs, depth + 1, guards);
-                continue;
-            }
-
             if (!_fields.TryGetValue(prefix + path, out Found? found))
             {
                 ClrType? declared = access.Type ?? access.Field?.Type;
@@ -204,12 +186,6 @@ internal sealed class FieldLister(DumpSession session, HeapGraph graph, FieldLis
             else
             {
                 AddKinds(type, objects, path, seenAs, access, found);
-            }
-
-            // A nullable struct is listed itself, as what can be null, and then its fields.
-            if (inner is not null)
-            {
-                AddFields(type, inner, objects, path + ".", prefix, seenAs, depth + 1, access.HasValue.Length);
             }
         }
     }

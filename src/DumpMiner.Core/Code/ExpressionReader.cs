@@ -209,6 +209,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)found.Offset : found.GetAddress(holder.Bits), found.ElementType, StructOf(found));
     }
 
+    /// <summary>The type that declares a member; null when the runtime does not list it.</summary>
+    public ClrType? DeclaringType(CodeMember member) => code.DeclaringType(member);
+
     /// <summary>The field of a type, or of one it derives from, that a member names; null when the runtime does not list it.</summary>
     public static ClrInstanceField? Field(ClrType? type, CodeMember field)
     {

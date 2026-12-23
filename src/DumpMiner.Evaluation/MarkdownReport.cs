@@ -97,6 +97,11 @@ public static class MarkdownReport
             WriteFaultingValues(output, values, report.Cases);
         }
 
+        if (report.Comparisons is { } comparisons)
+        {
+            WriteComparisons(output, comparisons, report.Cases);
+        }
+
         if (corpus.Failed > 0)
         {
             output.WriteLine("## Failed cases");
@@ -162,6 +167,54 @@ public static class MarkdownReport
     private static string[] Values(string programs, string scenario, string os, string framework, FaultingValueAccuracy accuracy) =>
     [
         programs, scenario, os, framework, Percent(accuracy.RightValue), Percent(accuracy.WrongValue), Percent(accuracy.Origin),
+        Number(accuracy.Incomplete), Number(accuracy.Silent), Number(accuracy.Traps),
+    ];
+
+    private static void WriteComparisons(TextWriter output, ComparisonEvaluation comparisons, IReadOnlyList<CaseResult> cases)
+    {
+        output.WriteLine("## Compared with the other objects");
+        output.WriteLine();
+        output.WriteLine(
+            "Each crash labels how many objects have the type of the one whose value was missing, how many of them are without " +
+            "it too, and what sets those apart, as the living process counted them. Right: every number is right, and what the " +
+            "objects share is what the label says. Wrong: a number is wrong, something is said to be shared that is not " +
+            "labelled, or a trap, which has nothing to compare, was compared. Incomplete: every number is right, but something " +
+            "shared was not found, or the numbers are of every type with the field. Shared: of what is labelled as shared, how " +
+            "much was found, where the analysis followed the value back to its field.");
+        output.WriteLine();
+        Table(
+            output,
+            ["Programs", "Scenario", "OS", "Runtime", "Right", "Wrong", "Shared", "Incomplete", "Silent", "Traps"],
+            [
+                .. Rows("development", comparisons.Development, static s => s.Development),
+                .. Rows("held out", comparisons.HeldOut, static s => s.HeldOut),
+            ]);
+
+        output.WriteLine("### Not compared right");
+        output.WriteLine();
+        TableOrNone(
+            output,
+            ["Case", "Program", "Verdict", "Shared", "Found", "Mistakes"],
+            [
+                .. cases.SelectMany(static c => c.Crashes
+                    .Where(static r => r.Comparison is { } compared && compared.Verdict != (compared.Trap ? ComparisonVerdict.Silent : ComparisonVerdict.Right))
+                    .Select(r => (string[])
+                    [
+                        c.Case, r.Program, r.Comparison!.Verdict.ToString().ToLowerInvariant() + (r.Comparison.Trap ? " (trap)" : ""),
+                        string.Join(", ", r.Comparison.Traits), string.Join(", ", r.Comparison.Found), string.Join(" ", r.Comparison.Mistakes),
+                    ])),
+            ]);
+
+        IEnumerable<string[]> Rows(string programs, ComparisonAccuracy all, Func<ComparisonSlice, ComparisonAccuracy> of) => all.Crashes + all.Traps == 0 ? [] :
+        [
+            Comparison(programs, "all", "", "", all),
+            .. comparisons.Slices.Where(s => of(s).Crashes + of(s).Traps > 0).Select(s => Comparison(programs, s.Scenario, s.Os, s.TargetFramework, of(s))),
+        ];
+    }
+
+    private static string[] Comparison(string programs, string scenario, string os, string framework, ComparisonAccuracy accuracy) =>
+    [
+        programs, scenario, os, framework, Percent(accuracy.RightComparison), Percent(accuracy.WrongComparison), Percent(accuracy.Trait),
         Number(accuracy.Incomplete), Number(accuracy.Silent), Number(accuracy.Traps),
     ];
 

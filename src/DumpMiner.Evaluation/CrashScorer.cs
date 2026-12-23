@@ -16,7 +16,11 @@ internal static class CrashScorer
             .Where(static e => e.Thread is not null)
             .GroupBy(static e => e.Thread!.ManagedThreadId)
             .ToDictionary(static g => g.Key, static g => g.First().Exception.FaultingValue);
-        return [.. (labels.Facts?.Crashes ?? []).Select(c => Score(c, values.GetValueOrDefault(c.Thread.ManagedThreadId)))];
+        IReadOnlyDictionary<int, ValueComparisonEvidence> compared = ComparisonScorer.ByThread(report);
+        return [.. (labels.Facts?.Crashes ?? []).Select(c => Score(c, values.GetValueOrDefault(c.Thread.ManagedThreadId)) with
+        {
+            Comparison = c.Comparison is { } comparison ? ComparisonScorer.Score(comparison, compared.GetValueOrDefault(c.Thread.ManagedThreadId)) : null,
+        })];
     }
 
     public static CrashResult Score(CrashLabel label, FaultingValue? value)
@@ -38,6 +42,7 @@ internal static class CrashScorer
             Expression = value?.Expression,
             Named = [.. named.Select(Text)],
             Unexpected = [.. places.Where(static p => p.Match == Likeness.Other).Select(static p => Text(p.Named))],
+            Comparison = null,
         };
 
         bool IsNamed(CrashSourceLabel source) => named.Any(n => Compare(n, source, label) == Likeness.Same);
@@ -53,22 +58,24 @@ internal static class CrashScorer
             HeldOut = Accuracy(labelled, heldOut: true),
             Slices =
             [
-                .. labelled
-                    .GroupBy(static c => (c.Scenario, c.Os, c.TargetFramework))
-                    .OrderBy(static g => g.Key.Scenario, StringComparer.Ordinal)
-                    .ThenBy(static g => g.Key.Os, StringComparer.Ordinal)
-                    .ThenBy(static g => g.Key.TargetFramework, StringComparer.Ordinal)
-                    .Select(static g => new FaultingValueSlice
-                    {
-                        Scenario = g.Key.Scenario,
-                        Os = g.Key.Os,
-                        TargetFramework = g.Key.TargetFramework,
-                        Development = Accuracy(g, heldOut: false),
-                        HeldOut = Accuracy(g, heldOut: true),
-                    }),
+                .. Slices(labelled).Select(static g => new FaultingValueSlice
+                {
+                    Scenario = g.Key.Scenario,
+                    Os = g.Key.Os,
+                    TargetFramework = g.Key.TargetFramework,
+                    Development = Accuracy(g, heldOut: false),
+                    HeldOut = Accuracy(g, heldOut: true),
+                }),
             ],
         };
     }
+
+    /// <summary>The cases of each scenario, operating system and target framework, ordered by these.</summary>
+    public static IEnumerable<IGrouping<(string Scenario, string Os, string TargetFramework), CaseResult>> Slices(IEnumerable<CaseResult> cases) => cases
+        .GroupBy(static c => (c.Scenario, c.Os, c.TargetFramework))
+        .OrderBy(static g => g.Key.Scenario, StringComparer.Ordinal)
+        .ThenBy(static g => g.Key.Os, StringComparer.Ordinal)
+        .ThenBy(static g => g.Key.TargetFramework, StringComparer.Ordinal);
 
     private static FaultingValueAccuracy Accuracy(IEnumerable<CaseResult> cases, bool heldOut)
     {

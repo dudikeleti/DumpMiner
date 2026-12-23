@@ -51,10 +51,33 @@ public sealed record CrashLabel(string Program, bool HeldOut, CrashThreadLabel T
     /// <summary>What was null or zero, as the source has it, when it was computed and no place held it; null otherwise.</summary>
     public string? Expression { get; init; }
 
+    /// <summary>What a correct analysis says of the other objects of the type, or of the other elements; null when the program was not made to compare any.</summary>
+    public ComparisonLabel? Comparison { get; init; }
+
     /// <summary>Whether the exception tells of no value, so that naming any is wrong.</summary>
     [JsonIgnore]
     public bool IsTrap => Value == "none";
 }
+
+/// <summary>The objects that the one whose value was missing is compared with, as the living process counted them.</summary>
+/// <param name="Elements">Whether they are the elements of an array or a list, and not objects of a type.</param>
+/// <param name="Objects">How many there are, that one included; 0 when there is nothing to compare, so that comparing anything is wrong.</param>
+/// <param name="Missing">How many of them are without the value.</param>
+/// <param name="ObjectsWithField">How many objects of any type have the field.</param>
+/// <param name="MissingWithField">How many of those are without the value.</param>
+/// <param name="Traits">What the ones without the value have in common and the others do not.</param>
+public sealed record ComparisonLabel(bool Elements, long Objects, long Missing, long ObjectsWithField, long MissingWithField, IReadOnlyList<TraitLabel> Traits)
+{
+    /// <summary>The type of the objects; null for elements, and when there is nothing to compare.</summary>
+    public string? Type { get; init; }
+}
+
+/// <summary>Something the objects without a value have in common.</summary>
+/// <param name="Kind">What they share, such as <c>value</c>: the names of <see cref="TraitKind"/>.</param>
+/// <param name="Field">The field it is about.</param>
+/// <param name="Shared">How many of the objects without the value have it.</param>
+/// <param name="Others">How many of the others do.</param>
+public sealed record TraitLabel(string Kind, string Field, long Shared, long Others);
 
 /// <summary>The thread of a crash.</summary>
 /// <param name="ManagedThreadId">Its managed ID.</param>

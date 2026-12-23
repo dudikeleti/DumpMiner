@@ -151,6 +151,9 @@ internal sealed class AnalysisState : IDisposable
     public ExceptionDetail Describe(ClrException exception, ClrThread? thread) =>
         ClrMapping.Exception(exception, Session?.Dac, Session is { } session ? e => (_faultingValues ??= new FaultingValues(session, Runtime, Sources(session))).Of(e, thread) : null);
 
+    /// <summary>Where on the heap the null or the zero of an exception came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
+    public MissingPlace? PlaceOf(FaultingValue value) => _faultingValues?.PlaceOf(value);
+
     private SourceLines Sources(DumpSession session) => _sources ??= new SourceLines(session);
 
     public HeapGraph Heap { get => _heap.Value; internal init => _heap = new(value); }

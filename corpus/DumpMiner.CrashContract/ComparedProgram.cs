@@ -20,6 +20,12 @@ public abstract class ComparedProgram : CrashProgram
     public abstract IReadOnlyList<object?> Objects { get; }
 
     /// <summary>
+    /// Every live object that has the field, of the types that share the base class which declares it too: those to compare
+    /// when a dump does not show which object the value was missing in.
+    /// </summary>
+    public virtual IReadOnlyList<object?> ObjectsWithField => Objects;
+
+    /// <summary>
     /// What the objects that miss the value have in common and the others do not. Empty where nothing does, where there
     /// are too few objects to tell it from chance, and for elements.
     /// </summary>

@@ -20,6 +20,8 @@ public sealed class DocumentOwnerProgram : ComparedProgram
 
     public override IReadOnlyList<object> Objects => [.. _entities.OfType<Document>()];
 
+    public override IReadOnlyList<object> ObjectsWithField => _entities;
+
     public override void Arrange()
     {
         string[] owners = ["ana", "ben", "cleo"];

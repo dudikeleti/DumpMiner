@@ -14,27 +14,26 @@ namespace DumpMiner.Corpus.Scenarios;
 /// </summary>
 internal static class ComparisonFacts
 {
-    /// <returns>Null when there is nothing to compare.</returns>
-    public static JsonObject? Of(ComparedProgram program)
+    /// <returns>No objects when there is nothing to compare.</returns>
+    public static JsonObject Of(ComparedProgram program)
     {
         IReadOnlyList<object?> objects = program.Objects;
-        if (objects.Count == 0)
-        {
-            return null;
-        }
-
         ValueSource key = program.Label.Sources.Single(static s => s.Key);
         bool elements = key.Kind == SourceKind.Element;
         ObjectMember? member = elements ? null : new ObjectMember(key.Name[(key.Name.LastIndexOf('.') + 1)..]);
-        ILookup<bool, object?> byMissing = objects.ToLookup(o => IsMissing(member is null ? o : member.Of(o!)));
+        ILookup<bool, object?> byMissing = objects.ToLookup(Misses);
         return new JsonObject
         {
             ["elements"] = elements,
-            ["type"] = elements ? null : TypeName(objects[0]!.GetType()),
+            ["type"] = elements || objects.Count == 0 ? null : TypeName(objects[0]!.GetType()),
             ["objects"] = objects.Count,
             ["missing"] = byMissing[true].Count(),
+            ["objectsWithField"] = program.ObjectsWithField.Count,
+            ["missingWithField"] = program.ObjectsWithField.Count(Misses),
             ["traits"] = new JsonArray([.. program.Traits.Select(t => (JsonNode)Of(t, [.. byMissing[true]!], [.. byMissing[false]!]))]),
         };
+
+        bool Misses(object? of) => IsMissing(member is null ? of : member.Of(of!));
     }
 
     private static JsonObject Of(Trait trait, IReadOnlyList<object> missing, IReadOnlyList<object> others)
