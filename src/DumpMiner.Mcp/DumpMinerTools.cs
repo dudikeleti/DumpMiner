@@ -857,7 +857,9 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         Page position = Paging.PageOf((int)Math.Min(total, int.MaxValue), offset, objects?.Count ?? groups?.Count ?? 0, page);
         var redactor = Redactor();
         redactor.Asked(query, [.. arguments.Where ?? [], .. arguments.Set ?? []]);
-        redactor.WithheldValues(objects?.SelectMany(static o => o.Values) ?? groups?.SelectMany(static g => g.Keys) ?? []);
+        IReadOnlyList<HeapQueryValue>[] rows = [.. objects?.Select(static o => o.Values) ?? groups?.Select(static g => g.Keys) ?? []];
+        redactor.Answered(query, rows);
+        redactor.WithheldValues(rows.SelectMany(static row => row));
         List<NextCall> next = [];
         if (position.NextCursor is { } cursor)
         {
@@ -873,7 +875,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             next.Add(Next("query_heap", arguments.Handle, "Look at the objects of the types that derive from it too.", [.. Same(arguments with { Derived = true }), ("maxItems", maxItems)]));
         }
 
-        if (groups is [var group, ..] && query.ObjectsOf(group) is { } members)
+        if (groups is [var group, ..] && (arguments.Ready is { } ready ? ReadyQueries.Get(ready).ObjectsOf(query, group) : query.ObjectsOf(group)) is { } members)
         {
             next.Add(Next("query_heap", arguments.Handle, "List the objects of the first group on this page.", WrittenOut(members)));
         }

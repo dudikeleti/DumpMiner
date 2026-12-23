@@ -1,0 +1,65 @@
+{
+  "title": "Web requests being served, by endpoint",
+  "description": "Counts the requests an ASP.NET Core app has not finished by the endpoint that serves them, most requests first: the controller action or the route they wait in. Null counts those without an endpoint: no route has their path, or routing has not chosen one yet. For an app that IIS hosts, count by the path.",
+  "query": {
+    "name": "web-requests-by-endpoint",
+    "from": {
+      "type": "Microsoft.AspNetCore.Http.DefaultHttpContext",
+      "derived": true
+    },
+    "where": [
+      {
+        "field": "_active",
+        "op": "eq",
+        "value": true
+      }
+    ],
+    "groupBy": [
+      "_features.Collection._endpoint.DisplayName"
+    ],
+    "minCount": 1
+  },
+  "parameters": [
+    {
+      "name": "by",
+      "title": "Field to count by",
+      "kind": "field",
+      "targets": [
+        "groupBy[0]"
+      ],
+      "required": false,
+      "default": "_features.Collection._endpoint.DisplayName",
+      "description": "What to count the requests by: the name of the endpoint, or another field of _features.Collection, the request as Kestrel keeps it, such as its Path or Method."
+    },
+    {
+      "name": "minCount",
+      "title": "Fewest requests with the same value",
+      "kind": "integer",
+      "targets": [
+        "minCount"
+      ],
+      "required": false,
+      "default": 1,
+      "minimum": 1,
+      "description": "Fewest requests that must share a value for it to be listed."
+    }
+  ],
+  "fieldTitles": [
+    {
+      "field": "_features.Collection._endpoint.DisplayName",
+      "title": "Endpoint"
+    },
+    {
+      "field": "_features.Collection.Method",
+      "title": "Method"
+    },
+    {
+      "field": "_features.Collection.Path",
+      "title": "Path"
+    },
+    {
+      "field": "_features.Collection._connectionAborted",
+      "title": "Client is gone"
+    }
+  ]
+}

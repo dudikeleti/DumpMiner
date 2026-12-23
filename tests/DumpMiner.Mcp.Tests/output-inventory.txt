@@ -348,6 +348,8 @@ FieldListView.similarTypes               dump-name
 FieldListView.status                     generated
 FieldListView.type                       dump-name        # as the caller wrote it
 FieldListView.types                      dump-name
+FieldTitle.field                         generated
+FieldTitle.title                         generated
 FinalizableObject.address                dump-name
 FinalizableObject.finalizerSuppressed    generated
 FinalizableObject.generation             generated

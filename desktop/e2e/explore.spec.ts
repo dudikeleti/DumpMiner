@@ -26,6 +26,7 @@ import type {
     FinalizerQueueReport,
     HeapQueryReport,
     HeapQueryResult,
+    HeapQueryValue,
     ModuleReport,
     ObjectListReport,
     ObjectReport,
@@ -1487,6 +1488,69 @@ test.describe('the explorer', () => {
         await heap.getByRole('textbox', { name: 'Room for at least this many items' }).fill('5000');
         await page.keyboard.press('Enter');
         await expectQueryAnswer(heap, sized);
+    });
+
+    test('requests-in-flight.net11.0: the web requests that were not answered, and how many of them have each value of a field', async ({ page }) => {
+        const dump = corpusDump('requests-in-flight.net11.0');
+        const path = '_features.Collection.Path';
+        const [requests, byEndpoint, byPath] = await Promise.all([
+            cliQuery(dump, 'web-requests'),
+            cliQuery(dump, 'web-requests-by-endpoint'),
+            cliQuery(dump, 'web-requests-by-endpoint', `by=${path}`),
+            analyze(page, dump),
+        ]);
+        const inWords = (value: HeapQueryValue | undefined) =>
+            value?.kind === 'null' ? 'null' : value?.kind === 'text' ? `“${value.text ?? ''}”` : (value?.text ?? '');
+        await page.getByRole('tab', { name: 'Heap' }).click();
+        await answered(page, 'Heap', 'types');
+        await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'Queries' }).click();
+        let heap = await answered(page, 'Heap', 'queries');
+
+        // Nothing to fill in and nothing to change: the answer is all there is.
+        await heap.getByRole('link', { name: 'Web requests being served', exact: true }).click();
+        heap = await answered(page, 'Heap', 'query');
+        await expectQueryAnswer(heap, requests);
+        await expect(heap.locator('table.query-objects thead th')).toHaveText([
+            'Address',
+            'Method',
+            'Path',
+            'Query string',
+            'Endpoint',
+            'Client is gone',
+            'Own size',
+        ]);
+        await expect(heap.locator('table.query-objects tbody td:nth-child(3)')).toHaveText(
+            (requests.objects?.items ?? []).map((item) => inWords(item.values[1])),
+        );
+        await expect(heap.getByRole('button', { name: 'Run the query' })).toHaveCount(0);
+        await expectReadsWell(page, 'the web requests');
+
+        await page.getByRole('navigation', { name: "The heap's lists" }).getByRole('link', { name: 'Queries' }).click();
+        heap = await answered(page, 'Heap', 'queries');
+        await heap.getByRole('link', { name: 'Web requests being served, by endpoint' }).click();
+        heap = await answered(page, 'Heap', 'query');
+        const keys = heap.locator('table.query-groups tbody th');
+        await expect(keys).toHaveText((byEndpoint.groups?.items ?? []).map((group) => inWords(group.keys[0])));
+        await expectReadsWell(page, 'the endpoints of the web requests');
+
+        // Of the requests that wait in one endpoint, what tells them apart is shown too.
+        await heap.getByRole('link', { name: /^List them: .* \/orders / }).click();
+        heap = await answered(page, 'Heap', 'query');
+        await expect(heap.locator('table.query-objects thead th')).toHaveText(['Address', 'Endpoint', 'Method', 'Path', 'Client is gone', 'Own size']);
+        await expect(heap.locator('table.query-objects tbody td:nth-child(4)')).toHaveText(['“/orders”', '“/orders”']);
+        await page.getByRole('button', { name: '← Back' }).click();
+        heap = await answered(page, 'Heap', 'query');
+
+        // The fields people ask by have a title, and every other field is in a list of its own.
+        const by = heap.getByRole('button', { name: /Field to count by$/ });
+        await by.click();
+        await page.getByRole('option', { name: 'Path', exact: true }).click();
+        await heap.getByRole('button', { name: 'Run the query' }).click();
+        await expect(keys).toHaveText((byPath.groups?.items ?? []).map((group) => inWords(group.keys[0])));
+        await by.click();
+        await page.getByRole('option', { name: 'Another field…' }).click();
+        await expect(heap.getByRole('combobox', { name: 'Which field', exact: true })).toBeVisible();
+        await expectAccessible(page);
     });
 
     test('loh-fragmentation-oom.net11.0: the allocation that failed for lack of memory reads as the command-line tool reads it', async ({ page }) => {

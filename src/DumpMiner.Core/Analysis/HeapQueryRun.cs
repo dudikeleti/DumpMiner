@@ -454,7 +454,9 @@ internal sealed class HeapQueryRun : IDisposable
             return;
         }
 
-        if (_notFound.Find(static p => p.IsMisnamed) is { } misnamed)
+        // A value shown says itself that an object has no such field, and what a field declared as an interface holds is up
+        // to the program: a query of web requests shows less of them under a server that keeps less.
+        if (_notFound.Find(p => p.IsMisnamed && !(p.DependsOnProgram && _show.Contains(p))) is { } misnamed)
         {
             throw new ArgumentException(Misnamed(misnamed));
         }

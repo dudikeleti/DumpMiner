@@ -111,7 +111,8 @@
           "maximum": null,
           "description": "Whether to look at the objects of the types that derive from it too."
         }
-      ]
+      ],
+      "fieldTitles": []
     },
     {
       "title": "How many objects have each value",
@@ -189,7 +190,8 @@
           "maximum": null,
           "description": "Whether to look at the objects of the types that derive from it too."
         }
-      ]
+      ],
+      "fieldTitles": []
     },
     {
       "title": "The same key loaded more than once",
@@ -275,7 +277,8 @@
           "maximum": null,
           "description": "Whether to look at the objects of the types that derive from it too."
         }
-      ]
+      ],
+      "fieldTitles": []
     },
     {
       "title": "Collections with many items",
@@ -316,7 +319,8 @@
           "maximum": null,
           "description": "Fewest items of a collection for it to be listed."
         }
-      ]
+      ],
+      "fieldTitles": []
     },
     {
       "title": "Collections and arrays with much unused room",
@@ -378,7 +382,8 @@
           "maximum": 100,
           "description": "Most of its room, in percent, that a collection may use to be listed."
         }
-      ]
+      ],
+      "fieldTitles": []
     },
     {
       "title": "Disposed objects that are still referenced",
@@ -420,7 +425,8 @@
           "maximum": null,
           "description": "The flag that says so: disposed() looks for the names programs commonly give it, such as _disposed; name another field for a type that uses another name."
         }
-      ]
+      ],
+      "fieldTitles": []
     },
     {
       "title": "Strings that contain a text",
@@ -480,7 +486,8 @@
           "maximum": null,
           "description": "Whether to look for it without regard to upper and lower case."
         }
-      ]
+      ],
+      "fieldTitles": []
     },
     {
       "title": "Events with many subscribers",
@@ -520,6 +527,142 @@
           "minimum": 2,
           "maximum": null,
           "description": "Fewest subscribers of an event for it to be listed."
+        }
+      ],
+      "fieldTitles": []
+    },
+    {
+      "title": "Web requests being served",
+      "description": "Lists the requests an ASP.NET Core app has not finished, with the method, the path and the endpoint of each, and whether its client is gone: what the app was busy with. A connection that waits for its next request is left out. In an app that IIS hosts, the dump does not say the endpoint and whether the client is gone.",
+      "query": {
+        "name": "web-requests",
+        "description": null,
+        "from": {
+          "type": "Microsoft.AspNetCore.Http.DefaultHttpContext",
+          "derived": true,
+          "liveness": "live",
+          "generation": null
+        },
+        "where": [
+          {
+            "field": "_active",
+            "op": "eq",
+            "value": true,
+            "ignoreCase": false
+          }
+        ],
+        "groupBy": null,
+        "minCount": null,
+        "sum": null,
+        "orderBy": null,
+        "descending": null,
+        "show": [
+          "_features.Collection.Method",
+          "_features.Collection.Path",
+          "_features.Collection.QueryString",
+          "_features.Collection._endpoint.DisplayName",
+          "_features.Collection._connectionAborted"
+        ],
+        "holders": false
+      },
+      "parameters": [],
+      "fieldTitles": [
+        {
+          "field": "_features.Collection.Method",
+          "title": "Method"
+        },
+        {
+          "field": "_features.Collection.Path",
+          "title": "Path"
+        },
+        {
+          "field": "_features.Collection.QueryString",
+          "title": "Query string"
+        },
+        {
+          "field": "_features.Collection._endpoint.DisplayName",
+          "title": "Endpoint"
+        },
+        {
+          "field": "_features.Collection._connectionAborted",
+          "title": "Client is gone"
+        }
+      ]
+    },
+    {
+      "title": "Web requests being served, by endpoint",
+      "description": "Counts the requests an ASP.NET Core app has not finished by the endpoint that serves them, most requests first: the controller action or the route they wait in. Null counts those without an endpoint: no route has their path, or routing has not chosen one yet. For an app that IIS hosts, count by the path.",
+      "query": {
+        "name": "web-requests-by-endpoint",
+        "description": null,
+        "from": {
+          "type": "Microsoft.AspNetCore.Http.DefaultHttpContext",
+          "derived": true,
+          "liveness": "live",
+          "generation": null
+        },
+        "where": [
+          {
+            "field": "_active",
+            "op": "eq",
+            "value": true,
+            "ignoreCase": false
+          }
+        ],
+        "groupBy": [
+          "_features.Collection._endpoint.DisplayName"
+        ],
+        "minCount": 1,
+        "sum": null,
+        "orderBy": null,
+        "descending": null,
+        "show": null,
+        "holders": false
+      },
+      "parameters": [
+        {
+          "name": "by",
+          "title": "Field to count by",
+          "kind": "field",
+          "targets": [
+            "groupBy[0]"
+          ],
+          "required": false,
+          "default": "_features.Collection._endpoint.DisplayName",
+          "minimum": null,
+          "maximum": null,
+          "description": "What to count the requests by: the name of the endpoint, or another field of _features.Collection, the request as Kestrel keeps it, such as its Path or Method."
+        },
+        {
+          "name": "minCount",
+          "title": "Fewest requests with the same value",
+          "kind": "integer",
+          "targets": [
+            "minCount"
+          ],
+          "required": false,
+          "default": 1,
+          "minimum": 1,
+          "maximum": null,
+          "description": "Fewest requests that must share a value for it to be listed."
+        }
+      ],
+      "fieldTitles": [
+        {
+          "field": "_features.Collection._endpoint.DisplayName",
+          "title": "Endpoint"
+        },
+        {
+          "field": "_features.Collection.Method",
+          "title": "Method"
+        },
+        {
+          "field": "_features.Collection.Path",
+          "title": "Path"
+        },
+        {
+          "field": "_features.Collection._connectionAborted",
+          "title": "Client is gone"
         }
       ]
     }

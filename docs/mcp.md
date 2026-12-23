@@ -437,7 +437,9 @@ rules as [`explain`](ai.md#what-is-sent):
   names and numbers are elsewhere. With `--include-object-contents` but not
   `--include-paths`, paths inside a string's text are replaced too, so the text
   can be shorter than its `length`. What the caller itself gave `query_heap`
-  to compare with stays as it was, a path too.
+  to compare with stays as it was, a path too, and so do the URL paths and
+  routes that a query of [web requests](heap-queries.md#web-requests) reads,
+  which name no file.
 - A `query_heap` that compares what is in a text, as `contains` or `=` with a
   text does, is refused with `invalid-arguments` unless the server runs with
   `--include-object-contents`: how many strings contain a guess tells as much as

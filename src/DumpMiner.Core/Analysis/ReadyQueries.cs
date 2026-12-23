@@ -131,6 +131,11 @@ public sealed record QueryParameter
     public required string Description { get; init; }
 }
 
+/// <summary>What to call a field for people, as a table's column is headed.</summary>
+/// <param name="Field">The field, as the query names it.</param>
+/// <param name="Title">A few words for it.</param>
+public sealed record FieldTitle(string Field, string Title);
+
 /// <summary>
 /// A heap query that comes with DumpMiner: a <see cref="HeapQuery"/> with places to fill in. It answers a question and
 /// claims nothing, so every number in it can be changed.
@@ -152,6 +157,27 @@ public sealed record ReadyQuery
 
     /// <summary>What to fill in or change, in the order to ask.</summary>
     public required IReadOnlyList<QueryParameter> Parameters { get; init; }
+
+    /// <summary>
+    /// What to call the fields of the query whose own names say little to a person, which are also those worth seeing of
+    /// the objects of a group; empty when none needs it.
+    /// </summary>
+    public IReadOnlyList<FieldTitle> FieldTitles { get; init; } = [];
+
+    /// <summary>
+    /// The query for the objects that <paramref name="group"/> of this query's answer counts, as
+    /// <see cref="HeapQuery.ObjectsOf"/> writes it, that also shows the fields this query has a title for.
+    /// </summary>
+    /// <param name="query">This query with its parameters, whose answer has the group.</param>
+    /// <param name="group">One of the groups of that answer.</param>
+    public HeapQuery? ObjectsOf(HeapQuery query, HeapQueryGroup group)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        HeapQuery? objects = query.ObjectsOf(group);
+        return objects is null || FieldTitles.Count == 0
+            ? objects
+            : objects with { Show = [.. (objects.Show ?? []).Union(FieldTitles.Select(static t => t.Field), StringComparer.Ordinal)] };
+    }
 
     /// <summary>
     /// What a person typed for the parameter called <paramref name="name"/>: as it is for a parameter that takes text or
@@ -290,6 +316,8 @@ public static class ReadyQueries
         "disposed-objects",
         "text-in-strings",
         "event-subscribers",
+        "web-requests",
+        "web-requests-by-endpoint",
     ];
 
     /// <summary>The queries, in the order to offer them.</summary>

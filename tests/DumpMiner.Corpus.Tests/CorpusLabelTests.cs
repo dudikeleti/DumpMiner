@@ -1896,6 +1896,14 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "requests-in-flight":
+                {
+                    ClrObject[] contexts = [.. dump.Runtime.Heap.EnumerateObjects().Where(static o => o is { IsValid: true, Type.Name: "Microsoft.AspNetCore.Http.DefaultHttpContext" })];
+                    Assert.Equal(QueryAnswer(facts, "ready-web-requests"), contexts.Count(static c => c.ReadField<bool>("_active")));
+                    Assert.True(contexts.Length > QueryAnswer(facts, "ready-web-requests"), "No context of an answered request is left, so nothing tells a query that counts them all from the right one.");
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;

@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Diagnostics.CodeAnalysis;
+using System.Reflection;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -64,7 +65,9 @@ internal sealed class ValueReader
             }
 
             current = next;
+            FieldAccess held = access;
             access = path.In(next, access.Rest, this);
+            path.Entered(held, access);
         }
     }
 
@@ -281,7 +284,7 @@ internal sealed class ValueReader
             offset += field.Offset + (interior ? 0 : (int)_pointerSize);
             if (ObjectReader.IsReference(field.ElementType) || IsUnloadedReference(field))
             {
-                return new FieldAccess { Form = ValueForm.Object, Offset = offset, HasValue = [.. guards], Rest = after, Field = field };
+                return new FieldAccess { Form = ValueForm.Object, Offset = offset, HasValue = [.. guards], Rest = after, Field = field, HoldsAnyType = HoldsAnyType(field.Type) };
             }
 
             ClrElementType kind = field.ElementType;
@@ -327,6 +330,9 @@ internal sealed class ValueReader
                 : FieldAccess.Unreadable;
         }
     }
+
+    // An interface is abstract too.
+    private static bool HoldsAnyType(ClrType? declared) => declared is not null && (declared.TypeAttributes.HasFlag(TypeAttributes.Abstract) || declared.DisplayName == "System.Object");
 
     private static string? KindOf(FieldAccess? held) => held is null ? null : $" ({AnalysisJsonContext.Wire(ValueWriter.KindOf(held.Form))})";
 
@@ -459,6 +465,12 @@ internal sealed class ValueReader
         /// </summary>
         public bool IsMisnamed => !Found && !_types.Values.Any(static l => l is { Stopped: true, Why: null });
 
+        /// <summary>
+        /// Whether the path went on into an object that has none of its next field, through a field that can hold an object
+        /// of any type: which type that is, and so which fields it has, differs from program to program.
+        /// </summary>
+        public bool DependsOnProgram { get; private set; }
+
         /// <summary>Why the path leads nowhere past the first of its fields, as a sentence; null when no object has that one.</summary>
         public string? Why => _types.Values.Select(static l => l.Why).FirstOrDefault(static w => w is not null);
 
@@ -492,6 +504,9 @@ internal sealed class ValueReader
 
             return access;
         }
+
+        /// <summary>Keeps what going on from a field told: <paramref name="access"/> is where the path leads in the object that <paramref name="field"/> holds.</summary>
+        public void Entered(FieldAccess field, FieldAccess access) => DependsOnProgram |= field.HoldsAnyType && access.Problem == ValueForm.Absent;
 
         /// <summary>Keeps what reading the value of an object told of the path's names.</summary>
         /// <param name="lead">Where the path leads from the object's type.</param>
@@ -577,6 +592,9 @@ internal sealed class ValueReader
 
         /// <summary>The path in the referenced object; null when it ends here.</summary>
         public string? Rest { get; init; }
+
+        /// <summary>Whether the field, a reference, is declared as an interface, an abstract class or object, so that the type of the object it holds is up to the program.</summary>
+        public bool HoldsAnyType { get; init; }
 
         // Of a DateTimeOffset: where its time and its offset are in it.
         public int First { get; init; }

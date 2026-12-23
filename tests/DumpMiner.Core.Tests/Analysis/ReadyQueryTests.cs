@@ -22,6 +22,15 @@ public sealed class ReadyQueryTests
         Assert.Equal(files, QueryCatalog.Create().Queries.Select(static q => q.Name).Order(StringComparer.Ordinal));
     }
 
+    /// <summary>The app's page is tested with the golden catalog, so a query that is missing there is one the page was never tested with.</summary>
+    [Fact]
+    public void The_golden_catalog_has_every_query_as_it_is()
+    {
+        string catalog = JsonSerializer.Serialize(QueryCatalog.Create(), AnalysisJsonContext.Default.QueryCatalog);
+
+        SchemaSnapshot.AssertMatches(catalog.ReplaceLineEndings("\n") + "\n", $"tests/golden/{AnalysisReport.CurrentSchemaVersion}/query-catalog.json");
+    }
+
     [Theory]
     [MemberData(nameof(Names))]
     public void A_query_says_what_it_is_and_can_be_asked_once_what_it_requires_is_given(string name)
@@ -32,7 +41,6 @@ public sealed class ReadyQueryTests
 
         Assert.EndsWith(".", ready.Description, StringComparison.Ordinal);
         Assert.Equal(name, query.Name);
-        Assert.NotEmpty(ready.Parameters);
         Assert.All(ready.Parameters, static p => Assert.EndsWith(".", p.Description, StringComparison.Ordinal));
         Assert.All(ready.Parameters, static p => Assert.NotEqual(p.Required, p.Default is not null));
         HeapQuery.Validate(query);
@@ -67,6 +75,46 @@ public sealed class ReadyQueryTests
             changed[p.Name] = p.Required ? QueryLiteral.Of("Other") : values[p.Name];
             Assert.NotEqual(before, ready.With(changed).ToJson());
         });
+    }
+
+    /// <summary>A title that no field of the query has would never be seen, and a query may count by a field it does not show.</summary>
+    [Theory]
+    [MemberData(nameof(Names))]
+    public void A_title_is_of_a_field_the_query_shows_or_may_count_by(string name)
+    {
+        ReadyQuery ready = ReadyQueries.Get(name);
+        string[] shown = [.. ready.Query.Show ?? [], .. ready.Query.GroupBy ?? []];
+
+        Assert.Equal(ready.FieldTitles.Count, ready.FieldTitles.Select(static t => t.Field).Distinct(StringComparer.Ordinal).Count());
+        Assert.All(ready.FieldTitles, t => Assert.True(shown.Contains(t.Field) || ready.Parameters.Any(static p => p.Targets.Contains("groupBy[0]")), t.Field));
+    }
+
+    [Fact]
+    public void The_objects_of_a_group_show_what_they_have_in_common_and_the_fields_with_a_title()
+    {
+        const string Request = "_features.Collection.";
+        ReadyQuery byEndpoint = ReadyQueries.Get("web-requests-by-endpoint");
+        ReadyQuery byField = ReadyQueries.Get("group-by-field");
+        var group = new HeapQueryGroup([Key(QueryValueKind.Text)], new HeapQueryTotal(2, 272, null, null), "0x10");
+
+        HeapQuery byPath = byEndpoint.ObjectsOf(byEndpoint.With([$"by={Request}Path"]), group)!;
+        HeapQuery byConnection = byEndpoint.ObjectsOf(byEndpoint.With([$"by={Request}ConnectionIdFeature"]), group)!;
+
+        Assert.Equal([$"{Request}Path", $"{Request}_endpoint.DisplayName", $"{Request}Method", $"{Request}_connectionAborted"], byPath.Show!);
+        Assert.Equal([$"{Request}ConnectionIdFeature", .. byEndpoint.FieldTitles.Select(static t => t.Field)], byConnection.Show!);
+        Assert.Equal(["TenantId"], byField.ObjectsOf(byField.With(["type=Shop.Order", "field=TenantId"]), group)!.Show!);
+        Assert.Null(byEndpoint.ObjectsOf(byEndpoint.With([]), group with { Keys = [Key(QueryValueKind.Unreadable)] }));
+
+        static HeapQueryValue Key(QueryValueKind kind) => new() { Kind = kind };
+    }
+
+    /// <summary>A query that asks about types that every program has, or that DumpMiner knows by name, needs no list to choose from.</summary>
+    [Fact]
+    public void The_queries_that_answer_without_anything_filled_in()
+    {
+        Assert.Equal(
+            ["biggest-collections", "nearly-empty-collections", "disposed-objects", "event-subscribers", "web-requests", "web-requests-by-endpoint"],
+            ReadyQueries.All.Where(static q => q.Parameters.All(static p => !p.Required)).Select(static q => q.Name));
     }
 
     [Fact]
@@ -124,11 +172,12 @@ public sealed class ReadyQueryTests
     }
 
     [Fact]
-    public void Every_parameter_and_computed_value_has_a_short_title_that_tells_it_from_the_others()
+    public void What_people_read_has_a_short_title_that_tells_it_from_the_others()
     {
         QueryCatalog catalog = QueryCatalog.Create();
 
         Assert.All(catalog.Queries, static query => AssertTitles([query.Title, .. query.Parameters.Select(static p => p.Title)]));
+        Assert.All(catalog.Queries, static query => AssertTitles([.. query.FieldTitles.Select(static t => t.Title)]));
         AssertTitles([.. catalog.ComputedValues.Select(static c => c.Title)]);
     }
 
