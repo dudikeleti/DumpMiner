@@ -118,6 +118,22 @@ public sealed class NativeCodeTests
         Assert.Equal(starts[2], Part(code, stop, targets: i => i.IPRelativeMemoryAddress == stop + Distance ? s_target : null)[0].IP);
     }
 
+    [Fact]
+    public void A_relative_call_among_other_bytes_is_no_start()
+    {
+        // The part begins in the first instruction, whose last five bytes read as a call into the same code.
+        (byte[] code, List<ulong> starts) = Assembled(static a =>
+        {
+            a.mov(__dword_ptr[rbp - 0x18], -1);
+            a.lea(rdi, __[rbp - 0x20]);
+            a.db([0xff, 0x15, 0xff, 0xff, 0x00, 0x00]);
+            a.mov(rsi, __[rax + 8]);
+            a.ret();
+        });
+
+        Assert.Contains(Part(code, starts[3], targets: static _ => s_target)[0].IP, starts);
+    }
+
     private static IReadOnlyList<Instruction> Part(byte[] code, ulong stop, bool returns = false, ulong[]? starts = null, Func<Instruction, CallTarget?>? targets = null)
     {
         int first = Math.Max((int)(stop - Start) - Held, 0);

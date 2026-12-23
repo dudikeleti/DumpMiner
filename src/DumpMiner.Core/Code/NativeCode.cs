@@ -25,6 +25,9 @@ internal sealed class NativeCode
     private const int MaxInstructionBytes = 15;
     private const int MaxPartBytes = 1 << 10;
 
+    // The first byte of a call through a cell.
+    private const byte IndirectCall = 0xff;
+
     // No field, element or variable is further from where an instruction reads it.
     private const long MaxDisplacement = 1 << 24;
     private const string ThrowHelpers = "Internal.Runtime.CompilerHelpers.ThrowHelpers.";
@@ -194,10 +197,12 @@ internal sealed class NativeCode
         }
         else
         {
-            // Other bytes than a call's do not name a method or a helper of the runtime.
+            // Other bytes than those of a call through a cell do not lead to a cell with a method or a helper of the runtime.
+            // A relative call is no such sign: the bytes of a small negative number give one into the code next to it. Bytes
+            // that read as a prefix can come before a call, so each is tried on its own.
             byte[] before = bytes[..(int)(address - first)];
-            IEnumerable<ulong> calls = Enumerable.Range(0, before.Length).Select(at => Decoded(before[at..], first + (ulong)at).First())
-                .Where(i => IsCall(i) && targets(i) is { Method: not null } or { Helper: not null }).Select(static i => i.IP);
+            IEnumerable<ulong> calls = Enumerable.Range(0, before.Length).Where(at => before[at] == IndirectCall).Select(at => Decoded(before[at..], first + (ulong)at).First())
+                .Where(i => i is { FlowControl: FlowControl.IndirectCall, IsIPRelativeMemoryOperand: true } && targets(i) is { Method: not null } or { Helper: not null }).Select(static i => i.IP);
             from = starts.Where(s => s >= first && s < address).Concat(calls).Append(FirstStart(before, first, start, end, returns) ?? address).Min();
         }
 
