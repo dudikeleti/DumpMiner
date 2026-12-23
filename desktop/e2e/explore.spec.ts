@@ -19,10 +19,12 @@ import {
     expectModules,
     expectThreads,
 } from './explorer';
+import { frameWords } from '../src/explore/async-words';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
 import type {
     AnalysisReport,
+    AsyncReport,
     FinalizerQueueReport,
     HeapQueryReport,
     HeapQueryResult,
@@ -258,15 +260,6 @@ interface CliTimers {
     timers: { total: number; items: { address: string }[] } | null;
 }
 
-interface CliAsync {
-    counts: { stateMachines: number; chains: number; runtimeAsyncMethods: number | null };
-    methods: unknown[];
-    chains: {
-        total: number;
-        items: { number: number; frames: { address: string; kind: string; method: string | null; waitingThread: { managedThreadId: number } | null }[] }[];
-    } | null;
-}
-
 interface CliExceptions {
     types: unknown[];
     exceptions: { total: number } | null;
@@ -334,6 +327,52 @@ interface CliOutOfMemory {
 
 /** How many items of a list the page shows on its first page. */
 const firstPage = (total: number): number => Math.min(total, 100);
+
+/**
+ * The page's words count each call, each Task.WhenAll and every other object that awaits once, however many of the
+ * chains they group lead to it, and name each thread that blocks once: as the command-line tool lists the objects of
+ * the same chains.
+ */
+async function expectAwaitsCountedOnce(panel: Locator, report: AsyncReport): Promise<void> {
+    const groups = await panel.locator('.async-chain').evaluateAll((items) =>
+        items.map((item) => ({
+            numbers: (item.getAttribute('data-chains') ?? '').split(' ').map(Number),
+            lines: [...item.querySelectorAll('.async-frames li')].map((line) =>
+                [...line.childNodes]
+                    .filter((n) => n.nodeName !== 'UL')
+                    .map((n) => n.textContent)
+                    .join(''),
+            ),
+        })),
+    );
+    for (const { numbers, lines } of groups) {
+        // How a call that runs without a state machine awaits is an object of its own, which the words leave out.
+        const frames = (report.chains?.items ?? [])
+            .filter((c) => numbers.includes(c.number))
+            .flatMap((c) => c.frames)
+            .filter((f) => f.kind !== 'runtime-async-continuation');
+        const shown = new Map<string, number>();
+        for (const line of lines) {
+            const [, words, many = '1'] = /^awaited by (.+?)(?: \(([\d,]+) (?:calls|of them)\))?$/.exec(line) ?? [];
+            if (words !== undefined && !words.endsWith(' (listed above)')) {
+                shown.set(words, (shown.get(words) ?? 0) + Number(many.replaceAll(',', '')));
+            }
+        }
+
+        const where = `chains ${numbers.join(', ')}`;
+        for (const [words, many] of shown) {
+            const objects = new Set(frames.filter((f) => f.depth > 0 && frameWords(f) === words).map((f) => f.address));
+            expect(many, `awaited by ${words}, in ${where}`).toBe(objects.size);
+        }
+
+        const threads = new Set(frames.flatMap((f) => f.waitingThread?.managedThreadId ?? []));
+        const named = lines.flatMap((l) => /^waited for by threads? ([\d, ]+), which/.exec(l)?.[1]?.split(', ').map(Number) ?? []);
+        expect(
+            named.sort((a, b) => a - b),
+            `the threads that block in ${where}`,
+        ).toEqual([...threads].sort((a, b) => a - b));
+    }
+}
 
 interface CliWhatIf {
     status: string;
@@ -1581,7 +1620,7 @@ test.describe('the explorer', () => {
         const [pool, timers, chains] = await Promise.all([
             cliJson<CliThreadPool>('threadpool', dump, '--top', '100'),
             cliJson<CliTimers>('timers', dump, '--top', '100'),
-            cliJson<CliAsync>('async', dump, '--top', '100'),
+            cliJson<AsyncReport>('async', dump, '--top', '100'),
             analyze(page, dump),
         ]);
         const palette = page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
@@ -1636,6 +1675,7 @@ test.describe('the explorer', () => {
 
         await page.getByRole('button', { name: 'Expert view' }).click();
         await expect(panel.locator('p.verdict-line')).toContainText(`in ${plural(chains.counts.chains, 'chain')} of awaits`);
+        await expectAwaitsCountedOnce(panel, chains);
         const waiting = chains.chains?.items.flatMap((c) => c.frames).find((f) => f.waitingThread !== null)?.waitingThread?.managedThreadId;
         if (waiting !== undefined) {
             await panel
@@ -1657,8 +1697,8 @@ test.describe('the explorer', () => {
         const [pool, timers, chains, next] = await Promise.all([
             cliJson<CliThreadPool>('threadpool', dump),
             cliJson<CliTimers>('timers', dump, '--top', '100'),
-            cliJson<CliAsync>('async', dump, '--top', '100'),
-            cliJson<CliAsync>('async', dump, '--top', '100', '--skip', '100'),
+            cliJson<AsyncReport>('async', dump, '--top', '100'),
+            cliJson<AsyncReport>('async', dump, '--top', '100', '--skip', '100'),
             analyze(page, dump),
         ]);
         await page.getByRole('tab', { name: 'Threads' }).click();
@@ -1688,11 +1728,13 @@ test.describe('the explorer', () => {
                 .split(' ')
                 .map(Number);
         expect((await shown()).sort((a, b) => a - b)).toEqual((chains.chains?.items ?? []).map((c) => c.number).sort((a, b) => a - b));
+        await expectAwaitsCountedOnce(panel, chains);
         await expectReadsWell(page, 'the async calls');
         if ((chains.chains?.total ?? 0) > 100) {
             await panel.getByRole('button', { name: /^Next/ }).click();
             await expect(panel.locator('.pager [role="status"]')).toContainText('Chains 101 to');
             await expect.poll(async () => (await shown()).sort((a, b) => a - b)).toEqual((next.chains?.items ?? []).map((c) => c.number).sort((a, b) => a - b));
+            await expectAwaitsCountedOnce(panel, next);
         }
 
         // Chains of tasks alone come in too, from the first page again.
@@ -1709,7 +1751,7 @@ test.describe('the explorer', () => {
         page,
     }) => {
         const dump = corpusDump('async-dropped-feeds.net11.0-runtime-async');
-        const [chains] = await Promise.all([cliJson<CliAsync>('async', dump, '--top', '100'), analyze(page, dump)]);
+        const [chains] = await Promise.all([cliJson<AsyncReport>('async', dump, '--top', '100'), analyze(page, dump)]);
         const suspended = chains.counts.runtimeAsyncMethods ?? 0;
         expect(suspended).toBeGreaterThan(0);
         await page.getByRole('tab', { name: 'Threads' }).click();
@@ -1719,6 +1761,7 @@ test.describe('the explorer', () => {
         await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
         const tree = panel.locator('.async-chains');
         await expect(tree).toContainText('awaited by SessionFeed.WaitForUpdateAsync, suspended at an await');
+        await expectAwaitsCountedOnce(panel, chains);
         await expect(tree).toContainText('that nothing but calls that wait references, so no code can complete it: they wait forever.');
         await expectReadsWell(page, 'the calls that runtime async runs');
 

@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.3.0] - Unreleased
+
+### Fixed
+
+- The desktop app's Async calls, in the plain view, counts a call that many
+  chains lead to once, and names a thread that blocks on it once. With 100 calls
+  under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
+  the method that awaits it, and named the thread that blocks 100 times.
+
 ## [2.2.0] - 2026-12-23
 
 DumpMiner 2.2 answers questions about the objects on the heap by the values of
