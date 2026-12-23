@@ -4,8 +4,8 @@
 
 | Version | Supported |
 |---|---|
-| 2.1, the latest release, and `master` | Yes |
-| 2.0 | No |
+| 2.2, the latest release, and `master` | Yes |
+| 2.0 and 2.1 | No |
 | 1.x (`legacy/wpf`) | No |
 
 ## Reporting a vulnerability
