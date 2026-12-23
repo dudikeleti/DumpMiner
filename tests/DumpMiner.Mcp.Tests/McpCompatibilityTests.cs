@@ -1002,6 +1002,24 @@ public sealed class McpCompatibilityTests
                     ],
                 },
                 McpJsonContext.Default.MetadataView),
+            "mcp-usage-view" => Serialize(
+                new UsageView
+                {
+                    SchemaVersion = report.SchemaVersion,
+                    Handle = Handle,
+                    Status = report.Status,
+                    ReasonCode = null,
+                    Target = "Shop.Account.Owner",
+                    Page = new Page { Total = 14, Truncated = true, NextCursor = "c6" },
+                    Members = [redactor.Usage(SampleReport.Usage)],
+                    Redactions = redactor.Redactions,
+                    Next =
+                    [
+                        Next("find_usages", "More places follow.", ("target", "Shop.Account.Owner"), ("cursor", "c6"), ("maxItems", 2)),
+                        Next("decompile", "The C# of Shop.Ledger.Release.", ("target", "Shop.dll!0x06000021")),
+                    ],
+                },
+                McpJsonContext.Default.UsageView),
             "mcp-root-path-view" => Serialize(
                 new RootPathView
                 {

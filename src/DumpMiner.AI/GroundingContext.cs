@@ -245,6 +245,7 @@ internal sealed class GroundingContext : IGrounding
     {
         JsonObject node = Node<Evidence>(evidence with { Usage = Redaction.WithoutFolders(Redaction.WithoutStringLiterals(evidence.Usage, out int _)) });
         JsonObject usage = node["usage"]!.AsObject();
+        usage.Remove("metadataToken");
         foreach (string kind in (ReadOnlySpan<string>)["sets", "creations", "uses"])
         {
             if (usage[kind] is not JsonObject list)
@@ -252,6 +253,7 @@ internal sealed class GroundingContext : IGrounding
                 continue;
             }
 
+            list.Remove("skip");
             JsonArray places = list["items"]!.AsArray();
             list["truncated"] = list["truncated"]!.GetValue<bool>() || places.Count > PlacesPerKind;
             while (places.Count > PlacesPerKind)

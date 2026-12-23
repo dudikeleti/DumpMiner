@@ -3612,6 +3612,463 @@
               "noTraits",
               "query"
             ]
+          },
+          {
+            "description": "The code that sets, leaves out and uses the field, or uses the result of the method, that an exception was thrown for because it was null or zero. The statement that failed is not among the uses.",
+            "properties": {
+              "kind": {
+                "const": "member-usage"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "usage": {
+                "description": "The code, the first places of each kind.",
+                "type": "object",
+                "properties": {
+                  "member": {
+                    "description": "The field or the method, Namespace.Type.Name, with the property's name for the field behind an automatic one.",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "Whether it is a field or a method whose result counts.",
+                    "oneOf": [
+                      {
+                        "const": "field",
+                        "description": "A field of an object or of a struct."
+                      },
+                      {
+                        "const": "static",
+                        "description": "A static field."
+                      },
+                      {
+                        "const": "method",
+                        "description": "A method, by what it returns."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "parameters": {
+                    "description": "The types of the method's parameters, as C# writes them, which tell it from others of its name; null for a field.",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "module": {
+                    "description": "File name of the module that defines it.",
+                    "type": "string"
+                  },
+                  "metadataToken": {
+                    "description": "Its token in that module: 0x04xxxxxx of a field, 0x06xxxxxx of a method.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "The type of the field, or what the method returns, as C# writes its definition.",
+                    "type": "string"
+                  },
+                  "missing": {
+                    "description": "What it is when it has no value: null, or 0 for a number, which only a division refuses. Null for a value that code never needs to check, such as a bool.",
+                    "oneOf": [
+                      {
+                        "const": "null",
+                        "description": "A null reference, or a T? without a value."
+                      },
+                      {
+                        "const": "zero",
+                        "description": "The number 0, as a divisor."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "sets": {
+                    "description": "The places that store to the field, by property setters and object initializers too, or let another method store through its address. Null for a method.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "total": {
+                        "description": "Number of places.",
+                        "type": "integer"
+                      },
+                      "countClearing": {
+                        "description": "Number of places that always store null, or 0 to a number.",
+                        "type": "integer"
+                      },
+                      "skip": {
+                        "description": "Number of places before Items, in this order.",
+                        "type": "integer"
+                      },
+                      "truncated": {
+                        "description": "Whether places follow Items.",
+                        "type": "boolean"
+                      },
+                      "items": {
+                        "description": "The places.",
+                        "type": "array",
+                        "items": {
+                          "description": "A place that gives a field its value.",
+                          "type": "object",
+                          "properties": {
+                            "expression": {
+                              "description": "What it stores, much as the source writes it; null when it lets another method store through the field's address.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "clears": {
+                              "description": "Whether it always stores null, or 0 to a number.",
+                              "type": "boolean"
+                            },
+                            "inConstructor": {
+                              "description": "Whether it is in a constructor of the object, or for a static field in the type's static constructor.",
+                              "type": "boolean"
+                            },
+                            "parameter": {
+                              "description": "The method's parameter whose value it stores as it came; null when it stores anything else.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "method": {
+                              "description": "The method that the source has the code in, Namespace.Type.Method; for a lambda or a local function, the one that it is written in.",
+                              "type": "string"
+                            },
+                            "module": {
+                              "description": "File name of the module that has the code.",
+                              "type": "string"
+                            },
+                            "metadataToken": {
+                              "description": "The token of the compiled method in its module (0x06xxxxxx): of a lambda, an iterator or an async method, the one that the compiler made for the code.",
+                              "type": "string"
+                            },
+                            "ilOffset": {
+                              "description": "Where in the method's IL.",
+                              "type": "integer"
+                            },
+                            "source": {
+                              "description": "Where the source has it; null when there is no debug information.",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "file": {
+                                  "description": "The source file's path, as the compiler recorded it in the PDB.",
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "description": "The line, from 1.",
+                                  "type": "integer"
+                                },
+                                "column": {
+                                  "description": "The column, from 1.",
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "file",
+                                "line",
+                                "column"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "expression",
+                            "clears",
+                            "inConstructor",
+                            "parameter",
+                            "method",
+                            "module",
+                            "metadataToken",
+                            "ilOffset",
+                            "source"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "total",
+                      "countClearing",
+                      "skip",
+                      "truncated",
+                      "items"
+                    ]
+                  },
+                  "creations": {
+                    "description": "The places that make an object and leave the field without a value, on some way through the method at least: neither the constructor nor the method that calls it stores one. Null for a method, a static field and a field of a struct.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "total": {
+                        "description": "Number of places.",
+                        "type": "integer"
+                      },
+                      "skip": {
+                        "description": "Number of places before Items, in this order.",
+                        "type": "integer"
+                      },
+                      "truncated": {
+                        "description": "Whether places follow Items.",
+                        "type": "boolean"
+                      },
+                      "items": {
+                        "description": "The places.",
+                        "type": "array",
+                        "items": {
+                          "description": "A place that makes an object and leaves its field without a value.",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "description": "The type of the object, as C# writes its definition.",
+                              "type": "string"
+                            },
+                            "sometimes": {
+                              "description": "Whether some ways through the method leave the field without a value and others do not, or may not.",
+                              "type": "boolean"
+                            },
+                            "method": {
+                              "description": "The method that the source has the code in, Namespace.Type.Method; for a lambda or a local function, the one that it is written in.",
+                              "type": "string"
+                            },
+                            "module": {
+                              "description": "File name of the module that has the code.",
+                              "type": "string"
+                            },
+                            "metadataToken": {
+                              "description": "The token of the compiled method in its module (0x06xxxxxx): of a lambda, an iterator or an async method, the one that the compiler made for the code.",
+                              "type": "string"
+                            },
+                            "ilOffset": {
+                              "description": "Where in the method's IL.",
+                              "type": "integer"
+                            },
+                            "source": {
+                              "description": "Where the source has it; null when there is no debug information.",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "file": {
+                                  "description": "The source file's path, as the compiler recorded it in the PDB.",
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "description": "The line, from 1.",
+                                  "type": "integer"
+                                },
+                                "column": {
+                                  "description": "The column, from 1.",
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "file",
+                                "line",
+                                "column"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "sometimes",
+                            "method",
+                            "module",
+                            "metadataToken",
+                            "ilOffset",
+                            "source"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "total",
+                      "skip",
+                      "truncated",
+                      "items"
+                    ]
+                  },
+                  "uses": {
+                    "description": "The places that need the value, on a way through the method on which nothing found out whether there is one. When the code leaves that open, such as with a delegate that may check, the place is not listed. Null when Missing is.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "total": {
+                        "description": "Number of places.",
+                        "type": "integer"
+                      },
+                      "skip": {
+                        "description": "Number of places before Items, in this order.",
+                        "type": "integer"
+                      },
+                      "truncated": {
+                        "description": "Whether places follow Items.",
+                        "type": "boolean"
+                      },
+                      "items": {
+                        "description": "The places.",
+                        "type": "array",
+                        "items": {
+                          "description": "A place that needs a value and does not check for one.",
+                          "type": "object",
+                          "properties": {
+                            "expression": {
+                              "description": "The expression that holds the value there, much as the source writes it: order.Customer, or the variable it was copied to.",
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "What needs the value.",
+                              "oneOf": [
+                                {
+                                  "const": "dereferenced",
+                                  "description": "It reads or calls something of the object, or locks it."
+                                },
+                                {
+                                  "const": "divided",
+                                  "description": "It divides by the number."
+                                },
+                                {
+                                  "const": "unwrapped",
+                                  "description": "It asks a T? for its value."
+                                },
+                                {
+                                  "const": "passed",
+                                  "description": "It passes the value to a method that uses it without a check, or that throws for it."
+                                }
+                              ],
+                              "x-dumpminer-open": true
+                            },
+                            "target": {
+                              "description": "The field or the method of the value that the code asks for, or the method that it passes the value to, Namespace.Type.Name; null for any other use.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "method": {
+                              "description": "The method that the source has the code in, Namespace.Type.Method; for a lambda or a local function, the one that it is written in.",
+                              "type": "string"
+                            },
+                            "module": {
+                              "description": "File name of the module that has the code.",
+                              "type": "string"
+                            },
+                            "metadataToken": {
+                              "description": "The token of the compiled method in its module (0x06xxxxxx): of a lambda, an iterator or an async method, the one that the compiler made for the code.",
+                              "type": "string"
+                            },
+                            "ilOffset": {
+                              "description": "Where in the method's IL.",
+                              "type": "integer"
+                            },
+                            "source": {
+                              "description": "Where the source has it; null when there is no debug information.",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "file": {
+                                  "description": "The source file's path, as the compiler recorded it in the PDB.",
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "description": "The line, from 1.",
+                                  "type": "integer"
+                                },
+                                "column": {
+                                  "description": "The column, from 1.",
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "file",
+                                "line",
+                                "column"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "expression",
+                            "kind",
+                            "target",
+                            "method",
+                            "module",
+                            "metadataToken",
+                            "ilOffset",
+                            "source"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "total",
+                      "skip",
+                      "truncated",
+                      "items"
+                    ]
+                  },
+                  "countReaders": {
+                    "description": "Number of methods that read the field or call the method, with a check or without.",
+                    "type": "integer"
+                  },
+                  "notFollowed": {
+                    "description": "Those of them whose code is not there to read or has too many ways through it to follow; their uses are not listed.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "countModules": {
+                    "description": "Number of modules whose code was searched.",
+                    "type": "integer"
+                  },
+                  "modulesNotRead": {
+                    "description": "The modules that could name the member and whose code neither the dump nor this machine has: there can be more places than those listed.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "member",
+                  "kind",
+                  "parameters",
+                  "module",
+                  "metadataToken",
+                  "type",
+                  "missing",
+                  "sets",
+                  "creations",
+                  "uses",
+                  "countReaders",
+                  "notFollowed",
+                  "countModules",
+                  "modulesNotRead"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "usage"
+            ]
           }
         ]
       }

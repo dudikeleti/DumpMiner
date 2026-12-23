@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using static DumpMiner.Reporting.Markdown;
 
 namespace DumpMiner.Reporting;
@@ -32,7 +33,7 @@ internal static class MemberUsageText
                 sets.Items,
                 "Stores",
                 static set => set.Expression is not { } value ? "whatever a method stores that it passes the field's address to"
-                    : value == "…" ? "a computed value"
+                    : value == ExpressionText.Unnamed ? "a computed value"
                     : set.Parameter is { } parameter && parameter == value ? $"{Escape(value)}, its parameter"
                     : Escape(value));
         }

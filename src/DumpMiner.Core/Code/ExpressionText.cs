@@ -16,10 +16,13 @@ internal sealed partial class ExpressionText(SourceLines sources)
     // Most characters of a string literal in an expression: a key of a dictionary fits, a query of a database does not.
     private const int MaxLiteral = 60;
 
+    /// <summary>What an expression is written as that has no name in the source.</summary>
+    public const string Unnamed = "…";
+
     /// <summary>What a local variable is called that has no name in the debug information and more than one value.</summary>
     public const string Nameless = "a variable";
 
-    /// <summary>The expression, much as the source writes it; what has no name there is written as "…" or "a variable".</summary>
+    /// <summary>The expression, much as the source writes it; what has no name there is written as <see cref="Unnamed"/> or <see cref="Nameless"/>.</summary>
     public string Of(CodePlace place) => Text(place, place.Expression, 0);
 
     /// <summary>The name that debug information gives a local variable of the program's own code; null when there is none.</summary>
@@ -38,7 +41,7 @@ internal sealed partial class ExpressionText(SourceLines sources)
     {
         if (depth > MaxDepth)
         {
-            return "…";
+            return Unnamed;
         }
 
         switch (expression)
@@ -60,7 +63,7 @@ internal sealed partial class ExpressionText(SourceLines sources)
                         : variable.Groups["argument"].Success ? ILNames.Identifier(variable.Groups["argument"].Value)
                         : Stored(place, (ILField)expression) is [{ } stored] ? Text(stored, stored.Expression, depth + 1)
                         : field.Name.EndsWith("this", StringComparison.Ordinal) ? "this"
-                        : "…";
+                        : Unnamed;
                 }
 
                 string name = ILNames.Identifier(field.SourceName);
@@ -76,7 +79,7 @@ internal sealed partial class ExpressionText(SourceLines sources)
             case ILCast { Value: var value }:
                 return Text(place, value, depth + 1);
             case ILCall { Creates: true, Arguments: [_, ILFunction { Method: var function }] }:
-                return function.Name.Contains('<', StringComparison.Ordinal) ? "…" : ILNames.Identifier(function.Name);
+                return function.Name.Contains('<', StringComparison.Ordinal) ? Unnamed : ILNames.Identifier(function.Name);
             case ILCall { Creates: true, Method: var constructor }:
                 return $"new {ShortName(constructor.Type)}(…)";
             case ILCall { Arguments: [var converted] } call when ExpressionReader.IsConversion(call.Method):
@@ -103,9 +106,9 @@ internal sealed partial class ExpressionText(SourceLines sources)
             case ILChoice { Values: var values }:
                 // A delegate made once and kept in a field is one of two values, and neither has a name in the source.
                 string[] texts = [.. values.Select(v => Text(place, v, depth + 1)).Distinct()];
-                return texts is [var same] ? same : texts.Contains("…") ? "…" : $"({string.Join(" or ", texts)})";
+                return texts is [var same] ? same : texts.Contains(Unnamed) ? Unnamed : $"({string.Join(" or ", texts)})";
             default:
-                return "…";
+                return Unnamed;
         }
     }
 

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Reflection;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using DumpMiner.AI;
@@ -13,6 +15,7 @@ namespace DumpMiner.Tests.AI;
 
 public sealed class GroundingContextTests
 {
+    private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly ExplanationRequest All = new() { FindingIds = [], IncludeExceptionMessages = false, IncludePaths = false };
 
     [Fact]
@@ -219,17 +222,19 @@ public sealed class GroundingContextTests
     {
         string[] reviewed =
         [
-            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "basis", "call", "caller", "calls", "catchType", "caughtBy", "code", "compared",
-            "confidence", "count", "countMissing", "countNotRead", "countOfOthers", "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error",
-            "evidence", "evidenceIds", "exception", "exceptionCode", "explanation", "expression", "failFast", "fault", "faultAccess", "faultAddress", "faultingValue",
-            "faultLocation", "field", "file", "fileVersion", "findingIds", "findings", "frameCount", "frameCountIsLowerBound", "frames", "from", "function", "generation",
-            "generations", "guardCheckedTarget", "heapCount", "heapFailure", "holder", "hResult", "id", "innerException", "inRuntime", "instruction", "instructionAddress",
-            "isArgument", "isServerGC", "kind", "length", "limits", "line", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "member",
-            "message", "messageWithheld", "method", "missing", "module", "name", "nativeMethod", "notChecked", "noTraits", "offset", "operationName", "origin", "os",
-            "osThreadId", "outcome", "owner", "parentSpanId", "pointerOrigin", "problem", "problems", "property", "protection", "reasonCode", "recordedIn", "recursion",
-            "recursionSource", "register", "registers", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "setSince", "severity", "signal",
-            "signalCode", "sizeBytes", "source", "sources", "spanId", "startTime", "status", "steps", "subjects", "symbolFrom", "text", "thread", "threads", "title", "to",
-            "traceId", "traits", "type", "unhandled", "unit", "unverifiable", "used", "value", "verdict", "version", "waiters", "waitsAt",
+            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "basis", "call", "caller", "calls", "catchType", "caughtBy", "clears", "code",
+            "compared", "confidence", "count", "countClearing", "countMissing", "countModules", "countNotRead", "countOfOthers", "countReaders", "creations",
+            "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
+            "expression", "failFast", "fault", "faultAccess", "faultAddress", "faultingValue", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings",
+            "frameCount", "frameCountIsLowerBound", "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "heapCount", "heapFailure", "holder",
+            "hResult", "id", "inConstructor", "innerException", "inRuntime", "instruction", "instructionAddress", "isArgument", "isServerGC", "items", "kind", "length",
+            "limits", "line", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "member", "message", "messageWithheld",
+            "method", "missing", "module", "modulesNotRead", "name", "nativeMethod", "notChecked", "notFollowed", "noTraits", "offset", "operationName", "origin", "os",
+            "osThreadId", "outcome", "owner", "parameter", "parameters", "parentSpanId", "pointerOrigin", "problem", "problems", "property", "protection", "reasonCode",
+            "recordedIn", "recursion", "recursionSource", "register", "registers", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "sets",
+            "setSince", "severity", "signal", "signalCode", "sizeBytes", "sometimes", "source", "sources", "spanId", "startTime", "status", "steps", "subjects",
+            "symbolFrom", "target", "text", "thread", "threads", "title", "to", "total", "traceId", "traits", "truncated", "type", "unhandled", "unit", "unverifiable",
+            "usage", "used", "uses", "value", "verdict", "version", "waiters", "waitsAt",
         ];
         AnalysisReport sample = SampleReport.WithFailFast();
         var fatal = (FatalErrorEvidence)sample.Evidence["E9"];
@@ -274,8 +279,9 @@ public sealed class GroundingContextTests
                     Limits = "ILVerify stopped at a stack deeper than the body's maxstack at IL_0009, so it did not check the code it had not reached.",
                 },
                 ["E12"] = SampleReport.Comparison,
+                ["E13"] = SampleReport.WithUsage().Evidence["E9"],
             },
-            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10", "E11", "E12"] }],
+            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10", "E11", "E12", "E13"] }],
         };
         Assert.Equal(
             typeof(Evidence).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType).OrderBy(t => t.Name),
@@ -330,6 +336,31 @@ public sealed class GroundingContextTests
         Assert.Equal(SampleReport.SharedText.Length, sent["traits"]![0]!["value"]!["length"]!.GetValue<int>());
         Assert.Equal("Frozen", sent["traits"]![1]!["value"]!["member"]!.GetValue<string>());
         Assert.Null(sent["query"]);
+    }
+
+    [Fact]
+    public void Code_that_uses_a_field_is_sent_without_the_texts_it_quotes_and_with_the_first_places_only()
+    {
+        AnalysisReport sample = SampleReport.WithUsage();
+        MemberUsage usage = SampleReport.Usage;
+        MemberUse[] places = [.. Enumerable.Range(1, 9).Select(line => usage.Uses!.Items[0] with { Source = new SourceLocation("/src/Shop/Mail.cs", line, 1) })];
+        AnalysisReport many = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E9"] = new MemberUsageEvidence { Title = "Code", Usage = usage with { Uses = new MemberUses(9, 0, false, places) } },
+            },
+        };
+
+        string json = GroundingContext.Build(sample, All with { IncludeExceptionMessages = true, IncludePaths = true }).Json;
+        JsonNode sent = JsonNode.Parse(json)!["evidence"]!["E9"]!["usage"]!;
+        JsonNode first = JsonNode.Parse(GroundingContext.Build(many, All).Json)!["evidence"]!["E9"]!["usage"]!["uses"]!;
+
+        Assert.DoesNotContain(SampleReport.QuotedText, json, StringComparison.Ordinal);
+        Assert.Equal("""{"expression":"account.Owner","kind":"dereferenced","target":"Shop.Customer.Name","method":"Shop.Mail.Greet","source":{"file":"Mail.cs","line":23}}""", sent["uses"]!["items"]![0]!.ToJsonString(Readable));
+        Assert.Equal((14, true), (sent["uses"]!["total"]!.GetValue<int>(), sent["uses"]!["truncated"]!.GetValue<bool>()));
+        Assert.Equal(Enumerable.Range(1, 8), first["items"]!.AsArray().Select(static p => p!["source"]!["line"]!.GetValue<int>()));
+        Assert.Equal((9, true), (first["total"]!.GetValue<int>(), first["truncated"]!.GetValue<bool>()));
     }
 
     [Fact]

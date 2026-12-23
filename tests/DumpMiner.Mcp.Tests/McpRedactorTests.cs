@@ -149,6 +149,27 @@ public sealed class McpRedactorTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void Code_that_uses_a_field_keeps_its_folders_and_quoted_texts_only_when_they_are_included(bool paths, bool contents)
+    {
+        AnalysisReport report = SampleReport.WithUsage();
+        var redactor = new McpRedactor(paths, includeExceptionMessages: false, contents);
+
+        MemberUsage usage = Assert.IsType<MemberUsageEvidence>(redactor.Evidence(report.Evidence["E9"], maxFrames: 2)).Usage;
+
+        Assert.Equal(paths ? "/src/Shop/Ledger.cs" : "Ledger.cs", usage.Sets!.Items[0].Source!.File);
+        Assert.Null(usage.Creations!.Items[0].Source);
+        Assert.Equal(paths ? "/src/Shop/Mail.cs" : "Mail.cs", usage.Uses!.Items[1].Source!.File);
+        Assert.Equal(contents, usage.Uses.Items[1].Expression.Contains(SampleReport.QuotedText, StringComparison.Ordinal));
+        Assert.Equal(("account.Owner", "owner"), (usage.Uses.Items[0].Expression, usage.Sets.Items[1].Expression));
+        Assert.Equal(contents ? 0 : 1, redactor.Redactions.ObjectContents);
+        Assert.Equal(paths && contents, SampleReport.Usage.Uses!.Items.SequenceEqual(usage.Uses.Items));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void A_text_that_objects_share_is_withheld_unless_object_contents_are_included(bool include)

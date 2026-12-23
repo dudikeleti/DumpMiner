@@ -25,9 +25,15 @@ public static class MarkdownMemberUsageWriter
             writer.WriteLine();
             writer.WriteLine($"## {Escape(usage.Member)}{(usage.Parameters is { } parameters ? $"({string.Join(", ", parameters.Select(Escape))})" : string.Empty)}");
             writer.WriteLine();
+            (string what, string reads, string read) = usage.Kind switch
+            {
+                MemberKind.Method => ("A method that returns", "calls", "call"),
+                MemberKind.Static => ("A static field of type", "reads", "read"),
+                _ => ("A field of type", "reads", "read"),
+            };
             writer.WriteLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{(usage.Kind switch { MemberKind.Method => "A method that returns", MemberKind.Static => "A static field of type", _ => "A field of type" })} {Escape(usage.Type)}, defined in {Escape(usage.Module)}. {usage.CountReaders:N0} {(usage.CountReaders == 1 ? "method reads" : "methods read")} it."));
+                $"{what} {Escape(usage.Type)}, defined in {Escape(usage.Module)}. {usage.CountReaders:N0} {(usage.CountReaders == 1 ? $"method {reads}" : $"methods {read}")} it."));
             MemberUsageText.Write(usage, writer);
         }
 

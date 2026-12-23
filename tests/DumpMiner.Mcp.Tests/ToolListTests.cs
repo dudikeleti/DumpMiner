@@ -112,7 +112,7 @@ public sealed class ToolListTests
         // 468 KB with every field's description in the output schemas of 41 tools; a client reads it on every start.
         int size = JsonSerializer.SerializeToUtf8Bytes(tools.Select(t => t.ProtocolTool), McpJsonUtilities.DefaultOptions).Length;
         Dictionary<string, int> read = tools.ToDictionary(t => t.Name, t => ReadByModel(t.ProtocolTool));
-        Assert.Equal(44, tools.Count);
+        Assert.Equal(45, tools.Count);
         Assert.InRange(size, 1, 300_000);
         Assert.InRange(read.Values.Sum(), 1, tools.Count * 1_700);
         Assert.DoesNotContain(read, static tool => tool.Value > 3_000);

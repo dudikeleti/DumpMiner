@@ -130,6 +130,10 @@ CodeItem.kind                      generated
 CodeItem.metadataToken             dump-name
 CodeItem.module                    dump-name
 CodeItem.name                      dump-name
+CodeLocation.ilOffset                    generated
+CodeLocation.metadataToken               dump-name
+CodeLocation.method                      dump-name
+CodeLocation.module                      dump-name
 CodeManager.address                      dump-name
 CodeRange.end                            dump-name
 CodeRange.start                          dump-name
@@ -624,6 +628,36 @@ LockState.storage                        generated
 LockState.syncBlock                      dump-name
 LockState.syncBlockIndex                 dump-name
 LockState.waiting                        dump-name
+MemberCreation.sometimes                 generated
+MemberCreation.type                      dump-name
+MemberCreations.skip                     generated
+MemberCreations.total                    generated
+MemberCreations.truncated                generated
+MemberSet.clears                         generated
+MemberSet.expression                     dump-name        # names of the program's code; the text of string literals in it is <withheld> unless --include-object-contents
+MemberSet.inConstructor                  generated
+MemberSet.parameter                      dump-name
+MemberSets.countClearing                 generated
+MemberSets.skip                          generated
+MemberSets.total                         generated
+MemberSets.truncated                     generated
+MemberUsage.countModules                 generated
+MemberUsage.countReaders                 generated
+MemberUsage.kind                         generated
+MemberUsage.member                       dump-name
+MemberUsage.metadataToken                dump-name
+MemberUsage.missing                      generated
+MemberUsage.module                       dump-name
+MemberUsage.modulesNotRead               dump-name
+MemberUsage.notFollowed                  dump-name
+MemberUsage.parameters                   dump-name
+MemberUsage.type                         dump-name
+MemberUse.expression                     dump-name        # names of the program's code; the text of string literals in it is <withheld> unless --include-object-contents
+MemberUse.kind                           generated
+MemberUse.target                         dump-name
+MemberUses.skip                          generated
+MemberUses.total                         generated
+MemberUses.truncated                     generated
 MemoryCategoryNode.bytes                 generated
 MemoryCategoryNode.category              generated
 MemoryCategoryNode.count                 generated
@@ -1415,6 +1449,11 @@ TypeList.schemaVersion                   generated
 TypeList.status                          generated
 TypeModule.address                       dump-name
 TypeModule.file                          dump-name
+UsageView.handle                         generated
+UsageView.reasonCode                     generated
+UsageView.schemaVersion                  generated
+UsageView.status                         generated
+UsageView.target                         generated        # the target the caller gave
 ValueComparisonEvidence.compared         generated
 ValueComparisonEvidence.count            generated
 ValueComparisonEvidence.countMissing     generated

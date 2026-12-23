@@ -40,6 +40,7 @@ dumpminer referrers app.dmp 0x7f3a2c01d2e8  # what references one object: roots,
 dumpminer method app.dmp 0x7f3a80586868     # one method by a frame's address: its IL, exception clauses, locals and native instructions
 dumpminer decompile app.dmp 0x7f3a80586868  # the C# of that method; a type by its name; a module with --project <folder>
 dumpminer metadata app.dmp App.dll          # a module's references and types; a type's members with App.dll!Namespace.Type
+dumpminer usages app.dmp Shop.Order.Customer  # the code that sets a field, and that uses it without a check for null
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -93,7 +94,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `stack`, `locks`, `types`, `objects`, `object`, `compare-objects`, `method`, `decompile`, `metadata`, `roots`, `referrers`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `stack`, `locks`, `types`, `objects`, `object`, `compare-objects`, `method`, `decompile`, `metadata`, `usages`, `roots`, `referrers`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -1961,6 +1962,51 @@ and a report whose status says why when no runtime could be opened, another
 runtime could not be, or the module's image was not found; and with 2 for
 `unknown-type`, a method or an address, or a type name two modules define.
 
+### `usages <dump> <member>`
+
+Searches the code of the dump's modules for a field, a property or a method, and
+lists
+
+- the code that sets the field, with the expression it stores, those that store null
+  or 0 first; a property setter, an object initializer and a constructor count as much
+  as an assignment;
+- the code that makes an object and leaves the field without a value;
+- the code that uses the value, or what the method returns, without a check for null
+  or 0 in the same method: it reads or calls something of it, locks it, divides by it,
+  asks a `T?` for its value, or passes it to a method that needs it.
+
+[DM0016](rules/DM0016.md) does this for a value that an exception was thrown for, and
+says what counts as a check and when the answer can be wrong. It needs no heap. It
+says what the code does, and not what the program did.
+
+`<member>` is `Namespace.Type.Member`, with `Outer+Inner` for a nested type and
+``List`1`` or `List<T>` for a generic one, optionally after its module's file name and
+`!`, such as `App.dll!Shop.Order.Customer`. For a property that only gives back a field,
+an automatic one too, it searches for that field, and for any other property for what
+its getter returns. A method's
+name stands for every method of that name; for one of them, give its token
+(`App.dll!0x06000123`), its method descriptor or an address in its native code. A
+member that a type inherits is searched for in the type that defines it.
+
+| Option | Meaning |
+|---|---|
+| `--top <n>` | List at most this many places of each kind; 0 lists all. Default: 100. |
+| `--skip <n>` | Leave out this many places of each kind first. Default: 0. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`member-usage-report.schema.json`](../schemas/1.3/member-usage-report.schema.json), [explained](analysis-report.md#code-that-sets-and-uses-a-value)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+Every module of the dump that can name the member is searched, .NET's own included. A
+module whose code neither the dump nor this machine has is named in the report, as is a
+method with too many ways through it to follow. A field that thousands of methods read
+takes some seconds.
+
+It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
+and a report whose status says why when no runtime could be opened or another
+runtime could not be; and with 2 for `unknown-type`, `unknown-method`, a member that
+the type does not have, and a type that several modules define; the message lists the
+choices.
+
 ### `roots <dump> <address>`
 
 Shows why one object of the heap is alive: each root that reaches it, such as a
@@ -2153,13 +2199,22 @@ number is, when it names something that the labels do not, or when it compares
 where there is nothing to compare with; and `silent` when it compares nothing.
 `trait` is the share found of what the objects have in common.
 
+When the labels say what the program's other code does with the member that had no
+value, `eval` compares that with what [DM0016](rules/DM0016.md) finds, by method:
+
+- of the methods that fail without the value too, how many it lists as using it without
+  a check (`unchecked`, `uncheckedFound`);
+- of the methods that it lists, how many do not fail (`reported`, `wrong`);
+- of the methods that set the field and of those that leave it without a value, how many
+  it lists (`setters`, `writers`).
+
 The programs that DumpMiner was built with and the ones held out for the
-measurement are counted apart, in both.
+measurement are counted apart, in all three.
 
 The JSON report's `schemaVersion` follows the rules of the
 [analysis report](analysis-report.md#versioning). Version 0.2 counts the tolerated
 labels of a rule's problem in that rule's recall and adds `series`. Version 0.3
-adds `faultingValues`, `comparisons` and each case's `crashes`.
+adds `faultingValues`, `comparisons`, `usages` and each case's `crashes`.
 
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
@@ -2206,7 +2261,7 @@ is installed. The name is one of:
   `type-report`, `object-list-report`, `heap-query-report`,
   `field-list-report`, `object-report`, `object-comparison`,
   `stack-report`, `method-report`, `decompile-report`, `metadata-report`,
-  `root-path-report`, `referrer-report`, `handle-report`,
+  `member-usage-report`, `root-path-report`, `referrer-report`, `handle-report`,
   `finalizer-queue-report`, `segment-report`, `runtime-report`, `whatis-report`,
   `exception-list-report`, `string-report`, `sync-block-report`,
   `heap-verification-report`, `out-of-memory-report`, `memory-read-report`,
@@ -2226,7 +2281,7 @@ is installed. The name is one of:
   `mcp-heap-verification`, `mcp-out-of-memory`,
   `mcp-object-view`, `mcp-saved-object`, `mcp-memory-read-view`,
   `mcp-saved-memory`, `mcp-object-comparison`, `mcp-stack`, `mcp-method-view`,
-  `mcp-decompile-view`, `mcp-metadata-view`, `mcp-root-path-view`,
+  `mcp-decompile-view`, `mcp-metadata-view`, `mcp-usage-view`, `mcp-root-path-view`,
   `mcp-referrer-view`, `mcp-memory-view`, `mcp-retained-view`,
   `mcp-whatif-view`, `mcp-diff-view`, `mcp-reproduction`.
 
@@ -2289,8 +2344,8 @@ program that expects JSON always gets it:
 | `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` or `--project` is not empty or cannot be written. |
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `unknown-object` | No object of the heap starts at the address given to `object`, `roots` or `referrers`: it is inside an object, in free space, or outside the heap. |
-| `unknown-method` | The address given to `method` or `decompile` is neither a method descriptor nor in a method's native code. |
-| `unknown-type` | No module of the dump defines a type of the name or token given to `decompile` or `metadata`, or the dump's runtime has no module of the name given; or no type has its method table at the address given to `runtime`, or no loaded type has the name. |
+| `unknown-method` | The address given to `method`, `decompile` or `usages` is neither a method descriptor nor in a method's native code. |
+| `unknown-type` | No module of the dump defines a type of the name or token given to `decompile`, `metadata` or `usages`, or the dump's runtime has no module of the name given; or no type has its method table at the address given to `runtime`, or no loaded type has the name. |
 | `unknown-thread` | The runtime has no thread with the managed ID given to `stack`. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |

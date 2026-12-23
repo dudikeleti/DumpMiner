@@ -30,6 +30,7 @@ public sealed class DocumentCompatibilityTests
         ["heap-verification-report"] = AnalysisJsonContext.Default.HeapVerificationReport,
         ["investigation"] = AnalysisJsonContext.Default.Investigation,
         ["lock-report"] = AnalysisJsonContext.Default.LockReport,
+        ["member-usage-report"] = AnalysisJsonContext.Default.MemberUsageReport,
         ["memory-report"] = AnalysisJsonContext.Default.MemoryReport,
         ["metadata-report"] = AnalysisJsonContext.Default.MetadataReport,
         ["method-report"] = AnalysisJsonContext.Default.MethodReport,

@@ -21,6 +21,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0013](DM0013.md) | Fatal error | `fatal-error` | stacks | none |
 | [DM0014](DM0014.md) | Invalid IL | `invalid-il` | heap | objects |
 | [DM0015](DM0015.md) | Other objects without the value | `missing-value` | heap | objects |
+| [DM0016](DM0016.md) | Code that sets and uses the value | `missing-value` | stacks | none |
 | [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
 | [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |

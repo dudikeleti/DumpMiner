@@ -120,7 +120,7 @@ internal sealed class UsageDescriber(MemberUsages usages, SourceLines sources)
             Source = Line(flow, use.At),
 
             // A variable without a name, or a value inside a struct, is told by the member it came from.
-            Expression = held is null or "…" or ExpressionText.Nameless ? $"{ExpressionText.ShortName(member.Type)}.{member.SourceName}{(member.IsField || member.PropertyName is not null ? string.Empty : "(…)")}" : held,
+            Expression = held is null or ExpressionText.Unnamed or ExpressionText.Nameless ? $"{ExpressionText.ShortName(member.Type)}.{member.SourceName}{(member.IsField || member.PropertyName is not null ? string.Empty : "(…)")}" : held,
             Kind = use.Kind,
             Target = use.Kind switch
             {
