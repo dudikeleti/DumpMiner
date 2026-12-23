@@ -440,7 +440,7 @@ jobs:
       - name: Measure
         if: success() || failure()
         shell: bash
-        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" >> "$GITHUB_STEP_SUMMARY"
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" | tee -a "$GITHUB_STEP_SUMMARY"
 
   corpus-tool-tests:
     name: Tool tests on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})

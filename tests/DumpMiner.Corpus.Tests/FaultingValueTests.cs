@@ -21,8 +21,20 @@ public sealed class FaultingValueTests
         ["crash-programs-hot"] = (0.85, 0.60),
         ["crash-shapes-debug"] = (0.98, 0.95),
         ["crash-shapes-release"] = (0.98, 0.95),
-        ["crash-shapes-optimized"] = (0.95, 0.90),
-        ["crash-shapes-hot"] = (0.85, 0.80),
+        ["crash-shapes-optimized"] = (0.95, 0.94),
+        ["crash-shapes-hot"] = (0.88, 0.87),
+    };
+
+    /// <summary>
+    /// The floors that are lower for the heap dumps that .NET 10 writes on Windows. They hold a method's machine code only
+    /// next to where a frame stopped, so what an instruction before that did is not known.
+    /// </summary>
+    private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithPartOfTheCode = new(StringComparer.Ordinal)
+    {
+        ["crash-shapes-debug"] = (0.96, 0.94),
+        ["crash-shapes-release"] = (0.96, 0.94),
+        ["crash-shapes-optimized"] = (0.88, 0.87),
+        ["crash-shapes-hot"] = (0.83, 0.82),
     };
 
     public static TheoryData<string> Cases => CorpusCase.CrashIds();
@@ -40,8 +52,11 @@ public sealed class FaultingValueTests
         // Registers and arguments are read on x64 only, so elsewhere much of the code says too little to name a value.
         if (crashes.Count > 0 && corpusCase.Architecture == "x64")
         {
-            (double right, double origin) = Floors.GetValueOrDefault(corpusCase.Scenario, (1, 1));
-            string missed = string.Join("; ", crashes.Where(static c => c is not { Verdict: CrashVerdict.Right, OriginFound: true }).Select(static c => $"{c.Program} {c.Verdict}: {c.Expression ?? "nothing"}"));
+            bool partOfTheCode = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion == 10;
+            (double right, double origin) = partOfTheCode && FloorsWithPartOfTheCode.TryGetValue(corpusCase.Scenario, out (double Right, double Origin) lower)
+                ? lower
+                : Floors.GetValueOrDefault(corpusCase.Scenario, (1, 1));
+            string missed = string.Join("; ", crashes.Where(static c => c is not { Verdict: CrashVerdict.Right, OriginFound: true }).Select(static c => Shown(c, $"{c.Verdict}: {c.Expression ?? "nothing"}")));
             Assert.True(crashes.Count(static c => c.Verdict == CrashVerdict.Right) >= right * crashes.Count, $"Too few of {crashes.Count} named right. {missed}");
             Assert.True(crashes.Count(static c => c.OriginFound) >= origin * crashes.Count, $"Too few of {crashes.Count} followed back. {missed}");
         }
@@ -67,7 +82,10 @@ public sealed class FaultingValueTests
 
         CaseResult result = Assert.Single(evaluation.Cases);
         Assert.Null(result.Error);
-        Assert.Empty(result.Crashes.Where(static c => c.Verdict == CrashVerdict.Wrong).Select(static c => $"{c.Program}: {c.Expression}, from {string.Join(", ", c.Named)}"));
+        Assert.Empty(result.Crashes.Where(static c => c.Verdict == CrashVerdict.Wrong).Select(static c => Shown(c, $"{c.Expression}, from {string.Join(", ", c.Named)}")));
         return result.Crashes;
     }
+
+    // A program that is held out measures the analysis only as long as nobody has read what the analysis says of it.
+    private static string Shown(CrashResult crash, string found) => crash.HeldOut ? "a program held out" : $"{crash.Program} {found}";
 }

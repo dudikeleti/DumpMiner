@@ -24,9 +24,10 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
         {
             return FaultingValueFinder.Search(session, runtime, _code, exception, thread)?.Describe(sources);
         }
-        catch (Exception ex) when (ex is BadImageFormatException or SearchTooLongException)
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException or IOException or SearchTooLongException)
         {
-            // Damaged metadata or code, or code with too many ways through it: the exception itself is still worth showing.
+            // Damaged metadata or code, a value that ClrMD refuses because the dump lacks its type, or code with too many ways
+            // through it: the exception itself is still worth showing.
             return null;
         }
     }
