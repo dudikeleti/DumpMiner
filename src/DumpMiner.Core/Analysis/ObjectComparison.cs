@@ -120,7 +120,7 @@ public sealed record ObjectComparison
         ClrHeap heap = session.Runtime!.Heap;
         (ClrObject leftObject, ClrType leftType, ClrSegment leftSegment) = ObjectReader.At(heap, left) ?? throw new UnknownObjectException(left);
         (ClrObject rightObject, ClrType rightType, ClrSegment rightSegment) = ObjectReader.At(heap, right) ?? throw new UnknownObjectException(right);
-        var comparer = new ObjectComparer(heap, options, cancellationToken);
+        var comparer = new ObjectComparer(heap, new FieldSignatures(session), options, cancellationToken);
         ComparedContent compared = ObjectComparer.Comparable(leftType, rightType, heap.Runtime.DataTarget.DataReader.PointerSize);
         (long? differences, long? notCompared, IReadOnlyList<FieldComparison>? fields, ElementComparison? elements, TextComparison? text) = compared switch
         {
@@ -259,13 +259,13 @@ public sealed record ComparisonOptions
 }
 
 /// <summary>Compares the contents of two heap objects byte by byte, for an <see cref="ObjectComparison"/>.</summary>
-internal sealed class ObjectComparer(ClrHeap heap, ComparisonOptions options, CancellationToken cancellationToken)
+internal sealed class ObjectComparer(ClrHeap heap, FieldSignatures signatures, ComparisonOptions options, CancellationToken cancellationToken)
 {
     /// <summary>How much of each array or string is read at once.</summary>
     private const int ChunkBytes = 1 << 16;
 
     private readonly IDataReader _memory = heap.Runtime.DataTarget.DataReader;
-    private readonly ObjectReader _reader = new(heap, cancellationToken);
+    private readonly ObjectReader _reader = new(heap, signatures, cancellationToken);
 
     /// <summary>What two objects of these types compare by.</summary>
     public static ComparedContent Comparable(ClrType left, ClrType right, int pointerSize) => (left, right) switch

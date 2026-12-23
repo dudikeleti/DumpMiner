@@ -16,7 +16,8 @@ namespace DumpMiner.Analysis;
 /// <param name="referrers">Who references each node.</param>
 /// <param name="roots">The root nodes, from node 1.</param>
 /// <param name="firstObject">The node of the first object.</param>
-internal sealed class HolderIndex(ClrHeap clrHeap, HeapGraph heap, CompressedGraph referrers, IReadOnlyList<GraphRoot> roots, int firstObject)
+/// <param name="signatures">The types of struct fields.</param>
+internal sealed class HolderIndex(ClrHeap clrHeap, HeapGraph heap, CompressedGraph referrers, IReadOnlyList<GraphRoot> roots, int firstObject, FieldSignatures signatures)
 {
     private const string LinkedListNode = "System.Collections.Generic.LinkedListNode<";
 
@@ -239,7 +240,7 @@ internal sealed class HolderIndex(ClrHeap clrHeap, HeapGraph heap, CompressedGra
             {
                 fields.Add((start + field.Offset, Number(null, name)));
             }
-            else if (field.ElementType == ClrElementType.Struct && depth <= ObjectReader.MaxStructDepth && field.Type is { IsEnum: false } inner)
+            else if (field.ElementType == ClrElementType.Struct && depth <= ObjectReader.MaxStructDepth && signatures.TypeOf(field) is { IsEnum: false } inner)
             {
                 AddFields(inner, start + field.Offset, name, fields, depth + 1);
             }

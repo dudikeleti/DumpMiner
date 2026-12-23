@@ -15,9 +15,9 @@ namespace DumpMiner.Analysis;
 /// <summary>
 /// What a metadata token names in a module of the dump, for <see cref="WhatIsReport"/>: a definition, a reference
 /// followed to the definition it names in the module that defines it (through the assemblies that forward it), a
-/// signature decoded, or a string. Keeps the metadata it opens until disposed.
+/// signature decoded, or a string.
 /// </summary>
-internal sealed partial class TokenLookup(DumpSession session, ClrRuntime runtime) : IDisposable
+internal sealed partial class TokenLookup(DumpSession session, ClrRuntime runtime)
 {
     /// <summary>The most characters of a string literal a meaning gives.</summary>
     public const int MaxText = 10_000;
@@ -25,28 +25,20 @@ internal sealed partial class TokenLookup(DumpSession session, ClrRuntime runtim
     // References lead through at most this many assemblies or base types: more is a cycle.
     private const int MaxSteps = 16;
 
-    private readonly Dictionary<ulong, MetadataReaderProvider?> _opened = [];
+    private readonly Dictionary<ulong, MetadataReader?> _opened = [];
     private readonly Dictionary<MetadataReader, Dictionary<(string Namespace, string Name), TypeDefinitionHandle>> _types = [];
     private Dictionary<string, ClrModule>? _assemblies;
 
     /// <summary>The metadata of a module; null when neither the dump nor this machine holds it.</summary>
     public MetadataReader? Reader(ClrModule module)
     {
-        if (!_opened.TryGetValue(module.ImageBase, out MetadataReaderProvider? provider))
+        if (!_opened.TryGetValue(module.Address, out MetadataReader? reader))
         {
-            provider = new ModuleSources(session, module).Metadata()?.Provider;
-            _opened[module.ImageBase] = provider;
+            reader = module.IsDynamic ? null : new ModuleSources(session, module).Metadata()?.Provider.GetMetadataReader();
+            _opened[module.Address] = reader;
         }
 
-        return provider?.GetMetadataReader();
-    }
-
-    public void Dispose()
-    {
-        foreach (MetadataReaderProvider? provider in _opened.Values)
-        {
-            provider?.Dispose();
-        }
+        return reader;
     }
 
     /// <summary>What the token names in the module; null when the module's metadata has no such row.</summary>
@@ -572,6 +564,12 @@ internal sealed partial class TokenLookup(DumpSession session, ClrRuntime runtim
         HandleKind.MethodDefinition => at.Names.Operand(MetadataTokens.GetToken(scope), OperandType.InlineMethod),
         _ => at.Names.Type(scope),
     };
+
+    /// <summary>The module that defines the type a type token leads to, and its token there; null when the dump's modules do not lead to it.</summary>
+    public (ClrModule Module, int Token)? Definition(ClrModule module, MetadataReader reader, EntityHandle type) =>
+        ResolveType(new Place(module, reader, CodeTarget.FileName(module), new ILNames(reader, 0)), type, [], 0) is { } found
+            ? (found.Module, MetadataTokens.GetToken(found.Type))
+            : null;
 
     // A type definition a type token leads to, in the module that defines it.
     private (ClrModule Module, MetadataReader Reader, string File, TypeDefinitionHandle Type, Func<EntityHandle, string> Value)? ResolveType(Place at, EntityHandle handle, List<WhatIsLink> links, int steps)
