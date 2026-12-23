@@ -52,10 +52,44 @@ jobs:
           PY
 
       - name: Measure
-        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/corpus" | sed -n '/What was null or zero/,$p'
+        run: |
+          tool="src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"
+          dotnet $tool eval "$RUNNER_TEMP/corpus" --json --output "$RUNNER_TEMP/eval.json"
+          python - <<'PY'
+          import collections, json, os
+          report = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "eval.json"), encoding="utf-8"))
+          assert report["faultingValues"]["heldOut"]["crashes"] == 0
+          for s in report["faultingValues"]["slices"]:
+              print(s["scenario"], s["targetFramework"], {k: v for k, v in s["development"].items() if not isinstance(v, dict)})
+          found = collections.defaultdict(list)
+          for case in report["cases"]:
+              for r in case["crashes"]:
+                  if r["verdict"] == "wrong" or not r["trap"] and r["verdict"] != "right":
+                      found[r["verdict"], r["program"], r.get("expression"), "; ".join(r["named"]), "; ".join(r["unexpected"])].append(case["case"])
+          for key, cases in sorted(found.items(), key=str):
+              print(*key, "|", *cases)
+          PY
+
+      - name: Show the code around some crashes
+        if: success() || failure()
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          def tool(*args):
+              return subprocess.run(["dotnet", "src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll", *args], capture_output=True, text=True, encoding="utf-8").stdout
+          for case in ("crash-shapes-debug.net10.0", "crash-shapes-optimized.net10.0"):
+              dump = os.path.join(os.environ["RUNNER_TEMP"], "corpus", case, "dump.dmp")
+              thrown = json.loads(tool("exceptions", dump, "--json", "--top", "0"))["exceptions"]["items"]
+              for name in ("AccessShapes.Property", "AccessShapes.SecondOperand", "VariableShapes.NeverAssigned", "VariableShapes.Plain"):
+                  for e in thrown:
+                      if (e.get("throwSite") or {}).get("name", "").endswith("Shapes." + name):
+                          print("=====", case, name, e["throwSite"], e["frameCount"])
+                          print(tool("stack", dump, "--thread", str(e["thread"]["managedThreadId"]), "--top", "6"))
+                          print(tool("method", dump, e["throwSite"]["instructionPointer"]))
+          PY
 
       - name: Test
         if: success() || failure()
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build -c Release -- --filter-class "*FaultingValueTests"
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build -c Release -- --filter-class "*FaultingValueTests" | grep -E "failed|Collection|total|Actual|Expected" | cut -c1-400
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
