@@ -83,13 +83,7 @@ jobs:
         if: success() || failure()
         run: |
           dotnet test --project tests/DumpMiner.Corpus.Tests --no-build -c Release -- --filter-class "*ProbeTests" | tail -5
-          cut -c1-420 "$RUNNER_TEMP/probe.txt"
+          cut -c1-900 "$RUNNER_TEMP/probe.txt"
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
           PROBE_OUT: ${{ runner.temp }}/probe.txt
-
-      - name: Test
-        if: success() || failure()
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build -c Release -- --filter-class "*FaultingValueTests" | grep -E "failed|Collection|total|Actual|Expected" | cut -c1-400
-        env:
-          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
