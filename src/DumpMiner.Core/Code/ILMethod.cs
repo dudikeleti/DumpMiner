@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using DumpMiner.Analysis;
@@ -31,6 +32,9 @@ internal sealed class ILMethod
     public required ImmutableArray<ExceptionRegion> Regions { get; init; }
 
     public int Token => MetadataTokens.GetToken(Handle);
+
+    /// <summary>Whether the runtime suspends the method: its IL returns the result of the task that its signature returns.</summary>
+    public bool IsRuntimeAsync => (Reader.GetMethodDefinition(Handle).ImplAttributes & MethodImplAttributes.Async) != 0;
 
     /// <summary>How many arguments it has, <c>this</c> included.</summary>
     public int ArgumentCount => Member.Parameters.Length + (Member.IsStatic ? 0 : 1);
