@@ -103,6 +103,42 @@ public sealed class ILVerificationTests
     }
 
     [Fact]
+    public void A_token_ILVerify_cannot_resolve_and_does_not_name_is_no_problem_where_the_metadata_lacks_tokens()
+    {
+        (byte[] metadata, MethodDefinitionHandle method, _) = Module();
+        using MetadataReaderProvider provider = MetadataReaderProvider.FromMetadataImage(ImmutableArray.Create(metadata));
+
+        // A tiny header for 6 bytes: call a method the table has no row for, ret.
+        VerificationResult result = Assert.Single(Verify(SyntheticImage.Build(metadata, provider.GetMetadataReader(), method, [0x1A, 0x28, 0x63, 0x00, 0x00, 0x06, 0x2A]), method));
+        ILProblem problem = Assert.IsType<ILProblem>(ILVerification.Problem(result, ILStructureTests.Body()));
+
+        Assert.Null(problem.Token);
+        Assert.True(ILVerification.OfUnread(problem, new HashSet<string> { "0x06000063" }));
+        Assert.False(ILVerification.OfUnread(problem, new HashSet<string>()));
+    }
+
+    [Theory]
+    [InlineData(0x2B, 3, 0, ExceptionClauseKind.Catch, "BranchOutOfTry")]
+    [InlineData(0x2B, 0, 3, ExceptionClauseKind.Catch, "BranchIntoTry")]
+    [InlineData(0x2B, 11, 15, ExceptionClauseKind.Catch, "BranchOutOfHandler")]
+    [InlineData(0x2B, 11, 15, ExceptionClauseKind.Finally, "BranchOutOfFinally")]
+    [InlineData(0x2B, 7, 15, ExceptionClauseKind.Filter, "BranchOutOfFilter")]
+    [InlineData(0x2B, 0, 2, ExceptionClauseKind.Catch, null)]
+    [InlineData(0xDE, 3, 15, ExceptionClauseKind.Catch, null)]
+    public void Only_leave_crosses_the_edge_of_a_block_other_than_to_the_start_of_a_protected_one(byte opCode, int from, int to, ExceptionClauseKind kind, string? expected)
+    {
+        // The protected block is 2..6, the filter 6..10 and the handler 10..14; all but the branch is nop.
+        byte[] code = new byte[16];
+        (code[from], code[from + 1]) = (opCode, (byte)(to - from - 2));
+        MethodIL il = ILStructureTests.Body(size: code.Length, clauses:
+            [ILStructureTests.Clause(kind, 2, 4, 10, 4) with { FilterOffset = kind == ExceptionClauseKind.Filter ? 6 : null }]);
+
+        (int?, string, string?)[] problems = [.. ILVerification.Branches(il, code).Select(p => (p.Offset, p.Code, p.Exception))];
+
+        Assert.Equal(expected is null ? [] : [(from, expected, "System.InvalidProgramException")], problems);
+    }
+
+    [Fact]
     public void ILVerify_goes_on_past_a_type_mismatch_but_not_past_calli_or_a_stack_underflow()
     {
         MethodIL il = ILStructureTests.Body(size: 7, instructions: [ILStructureTests.Op(0, "pop"), ILStructureTests.Op(1, "calli"), ILStructureTests.Op(6, "ret")]);

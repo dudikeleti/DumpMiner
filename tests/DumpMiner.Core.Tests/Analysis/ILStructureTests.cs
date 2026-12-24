@@ -66,11 +66,11 @@ public sealed class ILStructureTests : IDisposable
     [Fact]
     public void A_local_signature_that_decodes_has_no_problem()
     {
-        Assert.Empty(ILStructure.Locals(Body(locals: "0x11000001"), _metadata));
-        Assert.Empty(ILStructure.Locals(Body(locals: null), _metadata));
+        Assert.Empty(Locals("0x11000001"));
+        Assert.Empty(Locals(null));
 
         // ECMA-335 asks for at least one local; the runtime compiles none, as the methods Reflection.Emit writes.
-        Assert.Empty(ILStructure.Locals(Body(locals: "0x11000004"), _metadata));
+        Assert.Empty(Locals("0x11000004"));
     }
 
     [Theory]
@@ -81,7 +81,7 @@ public sealed class ILStructureTests : IDisposable
     [InlineData("0x11000003", "does not decode")]
     public void A_local_signature_the_runtime_cannot_read_is_a_bad_image(string token, string why)
     {
-        ILProblem problem = Assert.Single(ILStructure.Locals(Body(locals: token), _metadata));
+        ILProblem problem = Assert.Single(Locals(token));
 
         Assert.Equal(("LocalSignature", ILProblemEffect.Rejected, "System.BadImageFormatException", token), (problem.Code, problem.Effect, problem.Exception, problem.Token));
         Assert.Null(problem.Offset);
@@ -119,11 +119,12 @@ public sealed class ILStructureTests : IDisposable
     [Fact]
     public void A_token_past_the_file_metadata_is_unread_rather_than_bad_where_the_runtime_metadata_was_not_read()
     {
-        MethodIL il = Body(instructions: [new(0, "call", null, "0x0a000002", "280200000a"), new(5, "ldstr", null, "0x70ffffff", "72ffffff70")]);
+        MethodIL il = Body(instructions: [new(0, "call", null, "0x0a000002", "280200000a"), new(5, "ldstr", null, "0x70ffffff", "72ffffff70")], locals: "0x11000077");
         List<string> unread = [];
 
+        Assert.Empty(ILStructure.Locals(il, _metadata, rowsWhenRead: false, unread.Add));
         Assert.Empty(ILStructure.Tokens(il, _metadata, rowsWhenRead: false, unread.Add));
-        Assert.Equal(["0x0a000002", "0x70ffffff"], unread);
+        Assert.Equal(["0x11000077", "0x0a000002", "0x70ffffff"], unread);
     }
 
     [Fact]
@@ -276,7 +277,10 @@ public sealed class ILStructureTests : IDisposable
         Assert.Empty(ILStructure.Clauses(Body(size: 4, clauses: [Clause(ExceptionClauseKind.Finally, 0, 2, 2, 9)])));
     }
 
-    private static ExceptionClause Clause(ExceptionClauseKind kind, int tryOffset, int tryLength, int handlerOffset, int handlerLength) =>
+    private IEnumerable<ILProblem> Locals(string? token) =>
+        ILStructure.Locals(Body(locals: token), _metadata, rowsWhenRead: true, _ => Assert.Fail("Every row was read."));
+
+    internal static ExceptionClause Clause(ExceptionClauseKind kind, int tryOffset, int tryLength, int handlerOffset, int handlerLength) =>
         new(kind, tryOffset, tryLength, handlerOffset, handlerLength, null, null, (int)kind, kind == ExceptionClauseKind.Catch ? "0x01000001" : null, Fat: false, string.Empty);
 
     internal static ILInstruction Op(int offset, string opCode, int? operand = null) => new(offset, opCode, operand?.ToString(System.Globalization.CultureInfo.InvariantCulture), null, string.Empty);

@@ -1807,10 +1807,11 @@ method with no IL, such as an abstract method or one the runtime implements, has
 can write: the body's header and the local variables' signature, as the
 runtime reads them before it compiles the method; every token against the end
 of its table; how the exception clauses lie and nest (ECMA-335 I.12.4.2.7 and
-II.19); and, with ILVerify, the evaluation stack and the types on it at every
-instruction and what every token names, against the assemblies the process
-loaded. Each problem in `ilCheck.problems` has its IL offset, ILVerify's or
-DumpMiner's code for it, a message, the types found and expected where they
+II.19), and that no branch other than `leave` crosses their edges; and, with
+ILVerify, the evaluation stack and the types on it at every instruction and what
+every token names, against the assemblies the process loaded. Each problem in
+`ilCheck.problems` has its IL offset, ILVerify's or DumpMiner's code for it, a
+message, the types found and expected where they
 apply, the token, and its `effect`: what the runtime does with it and, in
 `exception`, what it throws:
 

@@ -58,8 +58,10 @@ internal static class ILStructure
     /// <summary>
     /// The problems of the signature of the local variables: a token of another table or past its end, or a blob that is
     /// no local signature. The runtime rejects such a method with <c>BadImageFormatException</c>, "Bad IL format.".
+    /// Without <paramref name="rowsWhenRead"/>, a token past the end of its table goes to <paramref name="unread"/>, as in
+    /// <see cref="Tokens"/>.
     /// </summary>
-    public static IEnumerable<ILProblem> Locals(MethodIL il, MetadataReader metadata)
+    public static IEnumerable<ILProblem> Locals(MethodIL il, MetadataReader metadata, bool rowsWhenRead, Action<string> unread)
     {
         if (il.LocalSignature is not { } text)
         {
@@ -74,6 +76,12 @@ internal static class ILStructure
         }
         else if ((token & 0xFFFFFF) is var row && (row == 0 || row > metadata.GetTableRowCount(TableIndex.StandAloneSig)))
         {
+            if (row != 0 && !rowsWhenRead)
+            {
+                unread(text);
+                yield break;
+            }
+
             problem = $"The local variables' signature token {text} is past the end of the StandAloneSig table, which has {metadata.GetTableRowCount(TableIndex.StandAloneSig)} rows.";
         }
         else
