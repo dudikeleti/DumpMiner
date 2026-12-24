@@ -2143,7 +2143,7 @@ test.describe('the explorer', () => {
             for (const [k, variable] of variables.entries()) {
                 await expect(rows.nth(k).locator('th')).toHaveText(variable.name ?? variable.slot);
                 const value = !variable.available
-                    ? 'not kept here'
+                    ? 'no location recorded'
                     : variable.kind === 'reference'
                       ? (variable.address ?? 'null')
                       : variable.kind === 'value'
