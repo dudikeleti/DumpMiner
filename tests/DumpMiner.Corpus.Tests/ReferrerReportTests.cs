@@ -10,6 +10,7 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>
 /// Lists the referrers of objects of corpus dumps with <see cref="RootIndex"/> and checks them against a reverse map
 /// built here from ClrMD's references of every live object, and each named field or element against the dump's memory.
+/// The same references check which objects are live.
 /// </summary>
 public sealed class ReferrerReportTests
 {
@@ -32,6 +33,7 @@ public sealed class ReferrerReportTests
         // Who references each live object, from ClrMD's references. The runtime's arrays of static fields are the
         // exception: the slots of the static fields that the roots name are not references, which only the marking knows.
         Dictionary<ulong, HashSet<ulong>> referrersOf = [];
+        List<string> dead = [];
         foreach (ClrObject obj in objects.Where(o => live.IsLive(o.Address)))
         {
             var children = new Children();
@@ -50,8 +52,16 @@ public sealed class ReferrerReportTests
                 {
                     (referrersOf.TryGetValue(reference, out HashSet<ulong>? set) ? set : referrersOf[reference] = []).Add(obj.Address);
                 }
+                else if (reference != obj.Address && heap.GetObject(reference) is { IsValid: true, IsFree: false } target)
+                {
+                    dead.Add($"{target} of {obj}");
+                }
             }
         }
+
+        // What a live object references is live, also through a dependent handle, such as a ConditionalWeakTable's, whose
+        // key it is. Live or dead decides what every report of the heap counts, so it is checked for every object.
+        Assert.True(dead.Count == 0, $"{dead.Count} objects count as garbage though a live object references them, such as {string.Join(", ", dead.Take(5))}");
 
         // Many referrers first, so that types with several referrers and long pages are checked too.
         ClrObject[] targets = [.. objects.Where(o => live.IsLive(o.Address)).OrderByDescending(o => referrersOf.GetValueOrDefault(o.Address)?.Count ?? 0).Take(Samples / 2),

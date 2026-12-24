@@ -49,7 +49,7 @@ describe('Composition', () => {
             'Each thread has its own size, which the program or the runtime chose when the thread started, so this total does not tell what one thread costs.',
         );
         expect(text).not.toMatch(/ each\. It counts/);
-        expect(text).toContain('It counts every thread of the process, native ones too, where the Report counts the 3 threads .NET knows.');
+        expect(text).toContain('It counts every thread of the process, native ones too, where the Report counts the 3 live .NET threads.');
         expect(text).toContain('On Linux a stack counts in full');
         const windows = memory();
         windows.dump.os = 'windows';

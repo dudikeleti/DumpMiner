@@ -198,6 +198,11 @@ from the dump or a file of the same build, and names those it cannot; `--program
 gives the folder that holds them
 ([A dump from another computer](dump-access.md#a-dump-from-another-computer)).
 
+`threads` is the number of live .NET threads, the ones that
+[`threads`](#threads-dump) groups by stack. The runtime also lists threads that have
+ended and those not started yet, which are not counted; SOS's `clrthreads` counts
+them in its `ThreadCount`.
+
 `managedHeapCoverage` is the share of the managed heap's objects that the dump
 holds, from 0 to 1. A dump written without the heap (for example a crash dump of
 type Normal) still lists every heap segment, so `managedHeapBytes` looks normal;
@@ -2055,6 +2060,8 @@ static fields, which here is the static field's root, and a ref into an object
 or onto the stack, which the heap walk does not take for a reference.
 
 The address is where the object starts, as for [`object`](#object-dump-address).
+A chain follows an object's references and, from the key of a dependent handle, such
+as the key of a `ConditionalWeakTable` entry, the handle to the object it keeps alive.
 An object that no root reaches is not live (`live` false): it is garbage, which
 a collection of its generation frees, after running its finalizer if it has
 one. Objects in frozen segments, such as string literals, are the exception: the

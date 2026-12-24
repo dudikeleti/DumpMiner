@@ -61,6 +61,7 @@ internal sealed class HeapGraph
     private readonly int _pointerSize;
     private readonly ObjectMarks _marks;
     private readonly ulong[] _staticSlots;
+    private readonly HashSet<ulong> _dependentKeys;
     private readonly ulong[] _chunk = new ulong[ArrayChunk];
     private readonly List<HeapRoot> _roots = [];
     private readonly List<HeapRoot> _rootReferences = [];
@@ -117,6 +118,7 @@ internal sealed class HeapGraph
         _pointerSize = _reader.PointerSize;
         _cancellationToken = cancellationToken;
         _marks = new ObjectMarks(_heap.Segments.Select(static s => s.ObjectRange), _pointerSize);
+        _dependentKeys = [.. runtime.EnumerateHandles().Where(static h => h.HandleKind == ClrHandleKind.Dependent).Select(static h => h.Object.Address)];
 
         _threadStatics = new ThreadStaticDefinitions([], [], []);
         List<(HeapRoot Root, ulong Slot)> statics = [.. StaticRoots(runtime, _threadStatics, cancellationToken)];
@@ -208,8 +210,9 @@ internal sealed class HeapGraph
     internal IReadOnlyList<HeapCollection> Collections => _collections;
 
     /// <summary>
-    /// True when exactly one reference to the object exists: from one field or array element of a live object, from
-    /// one static field, GC handle or stack word, or from the finalization queue.
+    /// True when exactly one reference to the object exists: from one field or array element of a live object, from a
+    /// dependent handle whose key is live, from one static field, GC handle or stack word, or from the finalization
+    /// queue.
     /// </summary>
     internal bool HasSingleReferrer(ulong address) => _marks.IsSingle(address);
 
@@ -286,7 +289,7 @@ internal sealed class HeapGraph
                 long size = (long)obj.Size;
                 CollectionsMarshal.GetValueRefOrAddDefault(bytesByType, type, out _) += size;
                 frame.Bytes = size;
-                if (!type.ContainsPointers)
+                if (!HasReferences(obj, type))
                 {
                     stack[index] = frame with { Next = Done };
                     continue;
@@ -328,7 +331,7 @@ internal sealed class HeapGraph
         while (pending.TryDequeue(out ulong current))
         {
             ClrObject obj = _heap.GetObject(current);
-            if (obj.Type is not { ContainsPointers: true })
+            if (obj.Type is not { } type || !HasReferences(obj, type))
             {
                 continue;
             }
@@ -374,7 +377,7 @@ internal sealed class HeapGraph
         while (found == 0 && pending.TryDequeue(out ulong current))
         {
             ClrObject obj = _heap.GetObject(current);
-            if (obj.Type is not { ContainsPointers: true })
+            if (obj.Type is not { } type || !HasReferences(obj, type))
             {
                 continue;
             }
@@ -811,7 +814,7 @@ internal sealed class HeapGraph
                 }
 
                 Record(obj, size, type, root, frame.Referrer);
-                if (!type.ContainsPointers)
+                if (!HasReferences(obj, type))
                 {
                     continue;
                 }
@@ -848,7 +851,7 @@ internal sealed class HeapGraph
     internal void VisitChildren<TVisitor>(ClrObject obj, ref TVisitor visitor)
         where TVisitor : struct, IChildVisitor
     {
-        if (obj.Type is not { IsFree: false, ContainsPointers: true } type)
+        if (obj.Type is not { IsFree: false } type || !HasReferences(obj, type))
         {
             return;
         }
@@ -890,9 +893,13 @@ internal sealed class HeapGraph
         return _chunk.AsSpan(0, count);
     }
 
-    // Null for an array of references, whose elements ReadElements reads directly.
+    // The key of a dependent handle, such as that of a ConditionalWeakTable entry, keeps the handle's other object alive
+    // as a field of its own would, also when its type has no reference fields, as a plain object made to be a key.
+    private bool HasReferences(ClrObject obj, ClrType type) => type.ContainsPointers || _dependentKeys.Contains(obj.Address);
+
+    // Null for an array of references, whose elements ReadElements reads directly, unless a dependent handle adds one.
     private IEnumerator<ulong>? ReferencesOf(ClrObject obj, ClrType type) =>
-        ShapeOf(type).ReferenceArray ? null : obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true).GetEnumerator();
+        ShapeOf(type).ReferenceArray && !_dependentKeys.Contains(obj.Address) ? null : obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true).GetEnumerator();
 
     /// <summary>
     /// The next references at <paramref name="cursor"/>, at most a chunk, and moves it past them: every reference, null
@@ -906,7 +913,7 @@ internal sealed class HeapGraph
         if (cursor.Next == Unvisited)
         {
             ClrObject obj = _heap.GetObject(cursor.Address);
-            cursor = obj.Type is { IsFree: false, ContainsPointers: true } type
+            cursor = obj.Type is { IsFree: false } type && HasReferences(obj, type)
                 ? ReferenceCursor.At(obj, ReferencesOf(obj, type))
                 : ReferenceCursor.After(obj.Address);
         }

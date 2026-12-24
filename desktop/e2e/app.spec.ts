@@ -8,6 +8,7 @@ import { crashAfterRule, hangTimeLimitSeconds, hostArgs } from '../playwright.co
 import { LONGEST_TIME_LIMIT_SECONDS } from '../src/app/analysis-options';
 import type { AnalysisReport } from '../src/host/protocol';
 import { causalChain } from '../src/report/chain';
+import { plural } from '../src/report/format';
 import { expectExplorer, expectGraphTextFits, exploreWithCli } from './explorer';
 import {
     analysisEnded,
@@ -1561,6 +1562,8 @@ test.describe('on the corpus', () => {
                     analyze(page, dump),
                 ]);
                 await expectReport(page, expected);
+                // The Report counts the threads that the Threads view lists.
+                await expect(page.locator('.summary')).toContainText(plural(explorer.threads.threads, '.NET thread'));
                 await expectEveryState(page);
 
                 await openMemory(page, memory.status === 'complete' && retained.status === 'complete' ? 'Measured.' : 'Partly measured.');
