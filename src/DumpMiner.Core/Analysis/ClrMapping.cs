@@ -62,9 +62,12 @@ internal static class ClrMapping
     /// An exception and the stack it was thrown through; <paramref name="dac"/> names the methods of that stack that ClrMD
     /// does not read.
     /// </summary>
-    public static ExceptionDetail Exception(ClrException exception, DacProcess? dac) => Exception(exception, dac, depth: 0);
+    /// <param name="exception">The exception.</param>
+    /// <param name="dac">The runtime's data access library; null when it is not open.</param>
+    /// <param name="valueOf">Finds what was null or zero for it and for its inner exceptions; null leaves that out.</param>
+    public static ExceptionDetail Exception(ClrException exception, DacProcess? dac, Func<ClrException, FaultingValue?>? valueOf = null) => Exception(exception, dac, valueOf, depth: 0);
 
-    private static ExceptionDetail Exception(ClrException exception, DacProcess? dac, int depth)
+    private static ExceptionDetail Exception(ClrException exception, DacProcess? dac, Func<ClrException, FaultingValue?>? valueOf, int depth)
     {
         Stack stack = ReadStack(ExceptionStack.Read(exception, dac).Select(static f => f.Mapped), signature: null);
         return new ExceptionDetail
@@ -76,7 +79,8 @@ internal static class ClrMapping
             Frames = stack.Frames,
             FrameCount = stack.FrameCount,
             FrameCountIsLowerBound = stack.FrameCountIsLowerBound,
-            InnerException = exception.Inner is { } inner && depth < MaxInnerExceptionDepth ? Exception(inner, dac, depth + 1) : null,
+            FaultingValue = valueOf?.Invoke(exception),
+            InnerException = exception.Inner is { } inner && depth < MaxInnerExceptionDepth ? Exception(inner, dac, valueOf, depth + 1) : null,
         };
     }
 

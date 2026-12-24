@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Small programs that crash on a null reference, a missing value or a division by zero, each with a label that says
+    what was null or zero. This build is the release one; DumpMiner.CrashPrograms.Debug compiles the same sources
+    without optimizations.
+  -->
+  <PropertyGroup>
+    <Optimize>true</Optimize>
+    <Description>Crash programs of the dump corpus, compiled with optimizations, as in a release build.</Description>
+  </PropertyGroup>
+
+  <Import Project="CrashPrograms.props" />
+
+</Project>

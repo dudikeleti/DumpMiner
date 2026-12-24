@@ -400,6 +400,48 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+  # What was null or zero where a program crashed, against the labels of the crash programs and the crash shapes. Their
+  # dumps show the other jobs nothing that the rest of the corpus does not, so only this job makes them.
+  crash-tests:
+    name: Crash programs (${{ matrix.os }})
+    needs: changes
+    if: needs.changes.outputs.corpus == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - *checkout
+
+      - *setup-dotnet
+
+      - *restore
+
+      - *build
+
+      # The dumps named "crashed" are those the runtime itself writes: they check that the others, which hold many crashes
+      # each, show what a crash dump does.
+      - name: Generate crash dumps
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/crashes" --scenario
+          crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
+          crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
+          crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard
+
+      - name: Check what was null or zero against the labels
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class "*.FaultingValueTests" --filter-class "*.AnalysisTests"
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
+
+      - name: Measure
+        if: success() || failure()
+        shell: bash
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" | tee -a "$GITHUB_STEP_SUMMARY"
+
   corpus-tool-tests:
     name: Tool tests on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
     needs: changes
@@ -987,7 +1029,7 @@ jobs:
   ci-passed:
     name: CI passed
     if: ${{ !cancelled() && needs.changes.result != 'skipped' }}
-    needs: [changes, build, desktop-page, desktop-app, corpus-tests, corpus-tool-tests, corpus-mcp-tests, desktop-page-corpus, corpus-runs, corpus-writer, corpus-reader, tool]
+    needs: [changes, build, desktop-page, desktop-app, corpus-tests, crash-tests, corpus-tool-tests, corpus-mcp-tests, desktop-page-corpus, corpus-runs, corpus-writer, corpus-reader, tool]
     runs-on: ubuntu-latest
     timeout-minutes: 5
 
@@ -1018,6 +1060,7 @@ jobs:
           check desktop-app "$DESKTOP"
           check desktop-page-corpus "$DESKTOP"
           check corpus-tests "$CORPUS"
+          check crash-tests "$CORPUS"
           check corpus-tool-tests "$CORPUS"
           check corpus-mcp-tests "$CORPUS"
           check corpus-runs "$CORPUS"

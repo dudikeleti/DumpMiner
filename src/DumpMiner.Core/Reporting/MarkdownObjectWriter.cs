@@ -70,6 +70,10 @@ public static class MarkdownObjectWriter
                     ? (detail.FrameCount == 0 ? $"{line}, never thrown or its stack was cleared" : line)
                     : $"Inner: {line}";
                 MarkdownReportWriter.WriteStack(detail.Frames, detail.FrameCount, detail.FrameCountIsLowerBound, header, writer);
+                if (detail.FaultingValue is { } missing)
+                {
+                    FaultingValueText.Write(missing, writer);
+                }
             }
         }
 

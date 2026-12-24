@@ -182,7 +182,7 @@ internal sealed class ExceptionStormRule : IRule
         string sampleId = context.AddEvidence(new ExceptionEvidence
         {
             Title = $"{site.Type} thrown in {site.Method} and dropped",
-            Exception = ClrMapping.Exception(dropped[0], context.Session?.Dac),
+            Exception = context.Describe(dropped[0]),
         });
 
         int unscanned = heap.UnscannedThreads.Count;

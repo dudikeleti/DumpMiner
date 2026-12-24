@@ -571,6 +571,18 @@ internal sealed partial class TokenLookup(DumpSession session, ClrRuntime runtim
             ? (found.Module, MetadataTokens.GetToken(found.Type))
             : null;
 
+    /// <summary>The definition of the method or field a token of the module names, in the module that defines it; null when the token names none, or the dump lacks that module.</summary>
+    /// <exception cref="BadImageFormatException">The metadata is damaged.</exception>
+    public (ClrModule Module, MetadataReader Reader, EntityHandle Handle)? Member(ClrModule module, MetadataReader reader, EntityHandle member) => member.Kind switch
+    {
+        HandleKind.MethodDefinition or HandleKind.FieldDefinition => (module, reader, member),
+        HandleKind.MethodSpecification => Member(module, reader, reader.GetMethodSpecification((MethodSpecificationHandle)member).Method),
+        HandleKind.MemberReference => ResolveMember(new Place(module, reader, CodeTarget.FileName(module), new ILNames(reader, 0)), (MemberReferenceHandle)member, []) is { } found
+            ? (found.Module, found.Reader, found.Handle)
+            : null,
+        _ => null,
+    };
+
     // A type definition a type token leads to, in the module that defines it.
     private (ClrModule Module, MetadataReader Reader, string File, TypeDefinitionHandle Type, Func<EntityHandle, string> Value)? ResolveType(Place at, EntityHandle handle, List<WhatIsLink> links, int steps)
     {

@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport, Finding } from '../host/protocol';
-import golden from '../../../tests/golden/1.2/analysis-report.json';
+import golden from '../../../tests/golden/1.3/analysis-report.json';
 import { setExpert } from '../app/expert';
 import { BrokenIL, EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';
@@ -109,6 +109,51 @@ describe('a caught exception', () => {
 
     it('says nothing of a catch when the dump does not show the exception caught', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={exception} />))).not.toContain('caught');
+    });
+});
+
+describe('what was null or zero', () => {
+    afterEach(() => setExpert(false));
+    const exception = evidence('E6') as Extract<Evidence, { kind: 'exception' }>;
+    const value = exception.exception.faultingValue;
+    if (value === null) {
+        throw new Error('The golden report says what was null.');
+    }
+
+    const textWith = (change: Partial<typeof value>): string =>
+        textOf(
+            renderToStaticMarkup(<EvidenceBody evidence={{ ...exception, exception: { ...exception.exception, faultingValue: { ...value, ...change } } }} />),
+        );
+
+    it('says which expression it was, where the source uses it, the places the null came through, and how this is known', () => {
+        expect(textWith({})).toContain(
+            'quotas["images"].Limit was null in Cache.Add, at line 42 of Cache.cs.' +
+                'Back to where the null came from:the local variable limit of Cache.Addthe field Quota._limit, which the property Limit returns, of the Quota 0x7f7000' +
+                'How this is known: the dump still shows it null, and the instruction that failed read its null from there.',
+        );
+    });
+
+    it('gives names and the path in full in the expert view', () => {
+        setExpert(true);
+        const text = textWith({});
+        expect(text).toContain('was null in Shop.Cache.Add, at line 42 of /src/Shop/Cache.cs.');
+        expect(text).toContain('the field Shop.Quota._limit');
+    });
+
+    it('names a single place in a sentence, and says what the dump does not show', () => {
+        const returned = { kind: 'return' as const, name: 'Shop.Prices.Find', property: null, method: null, holder: null };
+        expect(
+            textWith({ missing: 'zero', source: null, sources: [returned], from: 'a.Count - b.Count', basis: ['only-candidate'], setSince: true }),
+        ).toContain(
+            'quotas["images"].Limit was zero in Cache.Add.The zero came from what Prices.Find returned.' +
+                'That is the result of a.Count - b.Count. The dump does not show which part of it was zero.' +
+                'How this is known: nothing else in the statement can throw this exception. It has a value in the dump, so the program set one after the exception was thrown.',
+        );
+    });
+
+    it('says nothing when the dump does not show what it was', () => {
+        const unknown = { ...exception, exception: { ...exception.exception, faultingValue: null } };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).not.toContain('How this is known');
     });
 });
 

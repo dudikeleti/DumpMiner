@@ -55,6 +55,10 @@
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Remove="NetFramework/**" />
     <ProjectReference Include="../DumpMiner.UnoptimizedCorpus/DumpMiner.UnoptimizedCorpus.csproj" />
+    <ProjectReference Include="../DumpMiner.CrashContract/DumpMiner.CrashContract.csproj" />
+    <!-- The two builds of the crash programs define the same types: CrashCatalog loads each by its name. -->
+    <ProjectReference Include="../DumpMiner.CrashPrograms/DumpMiner.CrashPrograms.csproj" />
+    <ProjectReference Include="../DumpMiner.CrashPrograms.Debug/DumpMiner.CrashPrograms.Debug.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

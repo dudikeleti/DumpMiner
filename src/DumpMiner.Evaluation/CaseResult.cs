@@ -40,6 +40,9 @@ public sealed record CaseResult
     /// <summary>What each rule concluded on this case and how that scored.</summary>
     public required IReadOnlyList<RuleCaseResult> Rules { get; init; }
 
+    /// <summary>Every labelled crash of the dump, with how the analysis named what was null or zero there; empty when the labels have none.</summary>
+    public required IReadOnlyList<CrashResult> Crashes { get; init; }
+
     /// <summary>
     /// Whether the analysis of the case ran to its end: it is complete, or partial only because rules could not decide,
     /// as rules that do not read .NET Framework's data cannot there. A rule that failed or was cancelled did not.

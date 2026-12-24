@@ -1,4 +1,5 @@
 import { useExpert } from '../app/expert';
+import { methodWords } from '../explore/async-words';
 import { Breakable } from './Breakable';
 import { csharpMember, csharpName, csharpNames, fullNames, storedShortMember, storedShortName, type Names } from './format';
 
@@ -24,6 +25,15 @@ export function TypeName({ type }: { type: string }) {
 /** A method's or a field's name as the view writes it. */
 export function MemberName({ name }: { name: string }) {
     return <Name full={name} shown={useNames().member(name)} />;
+}
+
+/** A method in the view's words: in full in the expert view, otherwise as its source names it, a lambda by the method it is in. */
+export const methodText = (names: Names, name: string): string => (names === fullNames ? name : methodWords(name));
+
+/** A method's name as the view writes it, as {@link methodText} does, with its full name as its title when shorter. */
+export function MethodName({ name }: { name: string }) {
+    const names = useNames();
+    return names === fullNames ? <MemberName name={name} /> : <span title={name}>{methodText(names, name)}</span>;
 }
 
 /**

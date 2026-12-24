@@ -195,7 +195,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
             Objects = FirstObjects(context.Runtime.Heap, unreachableTasks),
         });
 
-        ExceptionDetail detail = ClrMapping.Exception(tasks[0].Exception, context.Session?.Dac);
+        ExceptionDetail detail = context.Describe(tasks[0].Exception);
         string exceptionId = context.AddEvidence(new ExceptionEvidence
         {
             Title = $"{detail.Type} of a faulted task{(fault.Origin is null ? "" : $" of {fault.Origin}")}",

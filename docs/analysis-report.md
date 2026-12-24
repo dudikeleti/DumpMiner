@@ -3,18 +3,18 @@
 Every DumpMiner front end reads the same report: the command-line tool's JSON
 output, the in-process .NET API, the MCP server, and later the desktop app.
 It is a public contract, published as a JSON Schema in
-[`schemas/1.2/analysis-report.schema.json`](../schemas/1.2/analysis-report.schema.json).
+[`schemas/1.3/analysis-report.schema.json`](../schemas/1.3/analysis-report.schema.json).
 The schema is generated from the .NET types in `src/DumpMiner.Core/Analysis` and
 their documentation, and a test fails if the two drift apart.
 
 ## Versioning
 
 `schemaVersion` is `MAJOR.MINOR`. Version 1.0 comes with DumpMiner 2.0, its
-first public release, version 1.1 with DumpMiner 2.1, and version 1.2 with
-DumpMiner 2.2. A minor version only adds properties and enum values, and a
-breaking change needs a new major version. The 0.x versions came before it
-and could break compatibility in a minor version; their changes are listed at
-the end of this page. A property that a minor version
+first public release, version 1.1 with DumpMiner 2.1, version 1.2 with
+DumpMiner 2.2, and version 1.3 with DumpMiner 2.3. A minor version only adds
+properties and enum values, and a breaking change needs a new major version. The
+0.x versions came before it and could break compatibility in a minor version;
+their changes are listed at the end of this page. A property that a minor version
 adds can be `null`, so a reader of that version reads an older document, which
 lacks the property, as if it were `null`. Sentences, titles, notes and message
 templates are not part of the contract and may change in any version; programs
@@ -34,7 +34,7 @@ A consumer must:
 Each version of each schema is published once, as
 `schemas/<schemaVersion>/<name>.schema.json`, and its `$id` is that file's URL,
 for example
-`https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.2/analysis-report.schema.json`.
+`https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/1.3/analysis-report.schema.json`.
 So a document's `schemaVersion` names the schema that describes it, and an old
 document never points at a newer schema. The file of a released version never
 changes. The 0.x schemas are not kept.
@@ -195,7 +195,7 @@ the title.
 | Kind | Content |
 |---|---|
 | `thread-group` | Threads with identical stacks, the stack, and a `stackSignature` that is the same for the same stack in another dump of the same code. A single thread's stack is a group of one. |
-| `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. When the dump shows the thread running the handler of a catch clause for it, `caughtBy` gives that clause: the method and its `methodDesc`, the type it catches, its try and handler ranges as IL offsets, where the exception passed through the try block (`passedAt`) and where the thread runs in the handler (`runsAt`), both where the method's IL-to-native map starts that statement, with that line's `source`, or a `sourceNote` that says why it is not known. |
+| `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. When the dump shows the thread running the handler of a catch clause for it, `caughtBy` gives that clause: the method and its `methodDesc`, the type it catches, its try and handler ranges as IL offsets, where the exception passed through the try block (`passedAt`) and where the thread runs in the handler (`runsAt`), both where the method's IL-to-native map starts that statement, with that line's `source`, or a `sourceNote` that says why it is not known. `faultingValue` says [what was null or zero](#what-was-null-or-zero) at the statement that threw it; null when the exception tells of no missing value, or the dump does not show which it was. |
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). The stack of a thread that runs no managed code is not a root ([`stack`](cli.md#stack-dump---thread-id)). |
 | `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). A counter of objects lists them in `objects`, up to the first 20 by address, each to open or to give to SOS's `dumpobj`: the timers' objects, the unobserved faulted tasks, an event's subscribers, the objects of a type in the finalization queue and the HttpClient handlers a rule counts; `null` where the counter counts no objects. A counter of native allocations lists them in `allocations`, up to the first 20 by address, each with `start` (where the allocation starts, the allocator's header included), `address` (the address the allocator handed out to the program) and `sizeBytes`; `null` where the counter counts no allocations. |
@@ -205,6 +205,27 @@ the title.
 | `crash` | What the dump records about the crash it was written for: the OS thread, the signal of an ELF core or the exception code of a minidump, `unhandled`, whether the runtime marked the thread's exception unhandled (from .NET 11), `signalCode` (the signal's `si_code` from an ELF core: above 0 for a fault the kernel raised, 0 or below when a process sent it; null otherwise), `faultAddress` (the address the faulting instruction accessed, in hex: an ELF core's `si_addr` of a `SIGSEGV` or `SIGBUS` the kernel raised, or a minidump's address of an access violation or an in-page error; null otherwise), `faultAccess` (`read`, `write` or `execute`, for a minidump's access violation or in-page error, and for a Linux page fault whose signal frame the thread's stack holds; null otherwise), `instructionAddress` (the instruction that raised it, in hex: a minidump's exception address, or `si_addr` of a `SIGILL` or `SIGFPE`; null otherwise) and `recordedIn` (for a crash in native code, where the record was read: `dump-file`, the dump's own crash record, or `thread-stack`, the record the operating system saved on the thread's stack when it dispatched the fault, which the crash dumps the runtime writes on Windows hold although the dump file has no record; null otherwise). Windows records an access to an address that no process can use as a read of `0xffffffffffffffff`; `fault` of the `fatal-error` evidence gives the address the instruction used. DM0002's crash record leaves the last five null. |
 | `fatal-error` | How the runtime ended the process without an exception that code threw: `error` (`stack-overflow`, `fail-fast` or `native-crash`), the `thread` (null for a thread that runs no managed code) and its `osThreadId`, `recursion` (for a stack overflow, the methods that called each other, in the order they call each other; one method when it called itself), `recursionSource` (where `recursion` was read: `stack-walk`, from the thread's frames, or `return-addresses`, from return addresses into managed code on the thread's stack when the stack walk stopped before the recursion; null when `recursion` is empty), `returnAddresses` (for `return-addresses`, how many return addresses in a row return into the recursion's methods: one for each call it made; null otherwise), `message` (the message given to `Environment.FailFast`: text the program wrote, so untrusted, at most 4,096 characters; null when there is none or the dump does not hold it), `nativeMethod` (the method through which managed code called the native code that crashed, such as a P/Invoke method), `caller` (the managed method that called `Environment.FailFast` or the native code), `faultLocation` (for a crash in native code, the instruction that faulted: `address` in hex, `module` (its file name; null outside every module), `function` (the function that holds it, named by the module's symbols or exports as `stack` names native frames; null when none is known), `offset` (in `function`, or in `module` when `function` is null) and `inRuntime` (whether `module` is the .NET runtime's own code, such as coreclr or its JIT compiler); null when not known, and for an abort), `duringGarbageCollection` (for a crash in the runtime's own code, or a fatal error the runtime raised without a crash record, whether a garbage collection was in progress when the dump was written; null otherwise and when not known), `abortMessage` (for an abort, the message glibc recorded before it aborted, such as `free(): double free detected in tcache 2`: text from the dump, so untrusted, at most 4,096 characters; null when there is none or the dump does not hold it) and `fault` (for a crash in native code on x64 Windows or Linux, what the registers of the code that faulted show; null otherwise): `registersFrom` (`exception-dispatch`, the `CONTEXT` Windows saved on the thread's stack; `signal-frame`, the Linux signal frame; `crash-record`, the thread context of a minidump's exception record; null when none was found) and `contextAddress` (where on the stack, in hex), `instruction` (the instruction that faulted: `address`, `bytes`, `text` as WinDbg writes it and `codeFrom`, `dump` or `file` when the dump does not hold the code and a file of the same build does; null when it was not decoded, as for a jump to an address with no code), `operands` (its memory operands: `text`, the computed `address`, `size` in bytes, `access` (`read`, `write` or `read-write`), the `registers` it used with their values, and `faulted`), `address` (the address that could not be accessed: `address`, `kind` (`near-null`, `non-canonical`, `not-mapped`, `reserved`, `stack-guard`, `read-only`, `not-executable`, `no-access`, `mapped` or `not-known`), `from` (`record`, or `instruction` when the record gives none), `meanings` (what is there, as `whatis` says it) and `protection` (what the dump's memory map says the committed memory there allows, as `r-x`; null when not known)), `registers` (the general-purpose registers in WinDbg's order: `name`, `value` and `pointsTo`, what the value points to), `pointerOrigin` (a managed argument or local that holds the value of a register the faulting operand used: `register`, `value`, `frame` (as `stack` numbers frames), `method`, `isArgument`, `name`, `index` and `type`; null when none does, and `limits` says why), `call` (for a jump to an address with no code, or a Windows Control Flow Guard check that failed, the call that went there: `address`, `location`, `text`, `slot` (the memory it read the target from) and `registers`), `guardCheckedTarget` (for a fault in Windows Control Flow Guard's check of an indirect call, the address the call was to go to, at which the guard's bitmap shows no code; null otherwise), `explanation` (sentences that say why the instruction faulted, or, for an exception that code raised, what it is) and `limits` (what could not be read, and why); and for an exception that code raised rather than an instruction that faulted, for which no instruction is decoded: `cxxException` (a C++ exception, `0xe06d7363`: `types`, the types a `catch` clause can take it as, the thrown type first, as the throwing module's run-time type information names them; `message`, what `what()` returns for a `std::exception`, text from the dump, so untrusted, null when it is not one or the dump does not hold it; `module`, the module that threw it; `thrownAt`, the frame that threw it, as `faultLocation` names it, null when the stack no longer holds it; and `objectAddress`), `failFast` (a fail-fast, `0xc0000409`: `code`, the reason code, and `name`, its name in the Windows SDK, such as `FAST_FAIL_STACK_COOKIE_CHECK_FAILURE`, null for a code it does not know) and `heapFailure` (a damaged heap, `0xc0000374`, from the heap's own report of the failure: `type`, as the debugger's `!heap` names it, such as `HEAP_FAILURE_BUFFER_OVERRUN`; `heap`, `block`, and `blockBefore` and `blockAfter`, the nearest blocks the heap could still read, null when it reported none); each is null otherwise. For an unhandled C++ exception in a dump without an exception record, `recordedIn` of the `crash` evidence is `thread-stack`: the record was read from the stack memory of the thread whose stack shows Windows' `UnhandledExceptionFilter`. |
 | `il-check` | The check of a method's IL, as `dumpminer method` makes it: the `method`, whose IL it is (`origin`: `module`, `profiler` or `rejit`, with `rejitId`), the `problems` the runtime meets, each with its IL offset, `effect` (`rejected`, `unresolved`, `throws` or `type-unsafe`), code, message, the types found and expected, the token and the exception the runtime throws, how many problems are only `unverifiable`, as compilers emit for unsafe code, and the `limits` of the check. |
+
+### What was null or zero
+
+A `NullReferenceException` does not say which reference was null. For it, and for
+an `ArgumentNullException`, a `DivideByZeroException` and the
+`InvalidOperationException` of an empty `T?`, `faultingValue` of the exception
+does:
+
+| Property | Meaning |
+|---|---|
+| `missing` | `null` or `zero`. |
+| `expression` | The expression that held it, much as the source writes it: `order.Customer`. |
+| `method`, `source` | The method whose statement used it, and where in the source. The method can differ from the frame's: the compiler can put the code of a small method into its caller. |
+| `sources` | The places that held it, from the one that the statement used back to where it came from, as far as the dump tells. Each has a `kind` (`field`, `static`, `element`, `argument`, `local`, `captured`, `return` for what a method returned, `cast` for an `as` of an object of another type), its `name`, the `property` when the code read the field through one of another name, the `method` of a variable, and the `holder`, the object whose field it is. |
+| `from` | The expression that the last of them got it from, when the dump does not tell which part of that was missing; else null. |
+| `basis` | What shows it: `read` (the dump still shows the expression null or zero), `instruction` (the instruction that failed got its null or zero from where the expression reads it), `exception` (the exception says that a value was refused, and only this one can be meant), `only-candidate` (nothing else in the statement can throw this exception). |
+| `setSince` | Whether the expression has a value in the dump, so that the program wrote one after the exception was thrown. |
+
+It says what the dump shows, and not whose mistake it is. Where the dump leaves
+more than one value possible, `faultingValue` is null, never a guess. `eval`
+[measures](cli.md#eval-corpus) how often it is right.
 
 ## Rule outcomes
 
@@ -300,88 +321,98 @@ starting, when the dump was written, or the dump lacks or damages its memory."
 Other documents share the report's `schemaVersion` and conventions:
 
 - the rule catalog, written by `dumpminer rules --json`
-  ([`rule-catalog.schema.json`](../schemas/1.2/rule-catalog.schema.json));
+  ([`rule-catalog.schema.json`](../schemas/1.3/rule-catalog.schema.json));
 - the dump information, written by `dumpminer info --json`
-  ([`dump-info.schema.json`](../schemas/1.2/dump-info.schema.json));
+  ([`dump-info.schema.json`](../schemas/1.3/dump-info.schema.json));
 - the module report, written by `dumpminer modules --json`
-  ([`module-report.schema.json`](../schemas/1.2/module-report.schema.json), described in
+  ([`module-report.schema.json`](../schemas/1.3/module-report.schema.json), described in
   [Extracting modules](modules.md));
 - the error report, written instead of JSON output when a command cannot run
-  ([`error-report.schema.json`](../schemas/1.2/error-report.schema.json));
+  ([`error-report.schema.json`](../schemas/1.3/error-report.schema.json));
 - the explanation, written by `dumpminer explain --json`
-  ([`explanation.schema.json`](../schemas/1.2/explanation.schema.json), described in
+  ([`explanation.schema.json`](../schemas/1.3/explanation.schema.json), described in
   [Explanations by a language model](ai.md#output));
 - the memory report, written by `dumpminer memory --json`
-  ([`memory-report.schema.json`](../schemas/1.2/memory-report.schema.json), described in
+  ([`memory-report.schema.json`](../schemas/1.3/memory-report.schema.json), described in
   [Memory composition](memory.md));
 - the diff report, written by `dumpminer diff --json`
-  ([`diff-report.schema.json`](../schemas/1.2/diff-report.schema.json), described in
+  ([`diff-report.schema.json`](../schemas/1.3/diff-report.schema.json), described in
   [Comparing dumps](diff.md#the-report));
 - the retained report, written by `dumpminer retained --json`
-  ([`retained-report.schema.json`](../schemas/1.2/retained-report.schema.json), described in
+  ([`retained-report.schema.json`](../schemas/1.3/retained-report.schema.json), described in
   [Retained size and owners](retained-report.md));
 - the thread report, written by `dumpminer threads --json`
-  ([`thread-report.schema.json`](../schemas/1.2/thread-report.schema.json), described in
+  ([`thread-report.schema.json`](../schemas/1.3/thread-report.schema.json), described in
   [the command-line tool](cli.md#threads-dump)), whose groups are `thread-group`
   evidence;
 - the stack report, written by `dumpminer stack --json`
-  ([`stack-report.schema.json`](../schemas/1.2/stack-report.schema.json), described in
+  ([`stack-report.schema.json`](../schemas/1.3/stack-report.schema.json), described in
   [the command-line tool](cli.md#stack-dump---thread-id));
 - the lock report, written by `dumpminer locks --json`
-  ([`lock-report.schema.json`](../schemas/1.2/lock-report.schema.json), described in
+  ([`lock-report.schema.json`](../schemas/1.3/lock-report.schema.json), described in
   [the command-line tool](cli.md#locks-dump)), whose locks are the entries of
   `lock-table` evidence;
 - the type report, written by `dumpminer types --json`
-  ([`type-report.schema.json`](../schemas/1.2/type-report.schema.json), described in
+  ([`type-report.schema.json`](../schemas/1.3/type-report.schema.json), described in
   [the command-line tool](cli.md#types-dump));
 - the object list, written by `dumpminer objects --json`
-  ([`object-list-report.schema.json`](../schemas/1.2/object-list-report.schema.json), described in
+  ([`object-list-report.schema.json`](../schemas/1.3/object-list-report.schema.json), described in
   [the command-line tool](cli.md#objects-dump---type-name-objects-dump---min-bytes-n));
 - the heap query report, written by `dumpminer query --json`
-  ([`heap-query-report.schema.json`](../schemas/1.2/heap-query-report.schema.json)),
+  ([`heap-query-report.schema.json`](../schemas/1.3/heap-query-report.schema.json)),
   the field list, written by `dumpminer fields --json`
-  ([`field-list-report.schema.json`](../schemas/1.2/field-list-report.schema.json)),
+  ([`field-list-report.schema.json`](../schemas/1.3/field-list-report.schema.json)),
   and the query catalog, written by `dumpminer queries --json`
-  ([`query-catalog.schema.json`](../schemas/1.2/query-catalog.schema.json)), all
+  ([`query-catalog.schema.json`](../schemas/1.3/query-catalog.schema.json)), all
   described in [heap queries](heap-queries.md), with the format of the query
-  itself ([`heap-query.schema.json`](../schemas/1.2/heap-query.schema.json));
+  itself ([`heap-query.schema.json`](../schemas/1.3/heap-query.schema.json));
 - the object report, written by `dumpminer object --json`
-  ([`object-report.schema.json`](../schemas/1.2/object-report.schema.json), described in
+  ([`object-report.schema.json`](../schemas/1.3/object-report.schema.json), described in
   [the command-line tool](cli.md#object-dump-address));
 - the string report, written by `dumpminer strings --json`
-  ([`string-report.schema.json`](../schemas/1.2/string-report.schema.json), described in
+  ([`string-report.schema.json`](../schemas/1.3/string-report.schema.json), described in
   [the command-line tool](cli.md#strings-dump));
 - the sync block report, written by `dumpminer sync-blocks --json`
-  ([`sync-block-report.schema.json`](../schemas/1.2/sync-block-report.schema.json), described in
+  ([`sync-block-report.schema.json`](../schemas/1.3/sync-block-report.schema.json), described in
   [the command-line tool](cli.md#sync-blocks-dump));
 - the heap verification report, written by `dumpminer verify-heap --json`
-  ([`heap-verification-report.schema.json`](../schemas/1.2/heap-verification-report.schema.json), described in
+  ([`heap-verification-report.schema.json`](../schemas/1.3/heap-verification-report.schema.json), described in
   [the command-line tool](cli.md#verify-heap-dump));
 - the out-of-memory report, written by `dumpminer out-of-memory --json`
-  ([`out-of-memory-report.schema.json`](../schemas/1.2/out-of-memory-report.schema.json), described in
+  ([`out-of-memory-report.schema.json`](../schemas/1.3/out-of-memory-report.schema.json), described in
   [the command-line tool](cli.md#out-of-memory-dump));
 - the method report, written by `dumpminer method --json`
-  ([`method-report.schema.json`](../schemas/1.2/method-report.schema.json), described in
+  ([`method-report.schema.json`](../schemas/1.3/method-report.schema.json), described in
   [the command-line tool](cli.md#method-dump-address)), whose `method` is a method reference: name, signature, module, metadata token and method descriptor;
 - the decompile report, written by `dumpminer decompile --json`
-  ([`decompile-report.schema.json`](../schemas/1.2/decompile-report.schema.json), described in
+  ([`decompile-report.schema.json`](../schemas/1.3/decompile-report.schema.json), described in
   [the command-line tool](cli.md#decompile-dump-target)): what the target was found to be, where the module's image came from, the decompiler, and the C# or the project written;
 - the metadata report, written by `dumpminer metadata --json`
-  ([`metadata-report.schema.json`](../schemas/1.2/metadata-report.schema.json), described in
+  ([`metadata-report.schema.json`](../schemas/1.3/metadata-report.schema.json), described in
   [the command-line tool](cli.md#metadata-dump-target)): a module's identity, references and types, or one type's members, with their tokens, C# declarations and attributes, and the method tables and method descriptors the runtime made for them;
 - the root path report, written by `dumpminer roots --json`
-  ([`root-path-report.schema.json`](../schemas/1.2/root-path-report.schema.json), described in
+  ([`root-path-report.schema.json`](../schemas/1.3/root-path-report.schema.json), described in
   [the command-line tool](cli.md#roots-dump-address)), whose chains have the steps and signature of `object-path` evidence;
 - the reproduce report, written by `dumpminer reproduce --json`
-  ([`reproduce-report.schema.json`](../schemas/1.2/reproduce-report.schema.json), described in
+  ([`reproduce-report.schema.json`](../schemas/1.3/reproduce-report.schema.json), described in
   [the command-line tool](cli.md#reproduce-dump)): each of the program's own frames of an exception, its code tier, which arguments the dump holds, and what its rerun in the sandbox did;
-- the results of the MCP server's tools (`schemas/1.2/mcp-*.schema.json`, described
+- the results of the MCP server's tools (`schemas/1.3/mcp-*.schema.json`, described
   in [Serving AI agents over MCP](mcp.md#tools)), which reuse the report's types.
 
 `dumpminer schema <name>` writes the schema of any of these documents for the
 installed version. In .NET, `PublishedSchema` opens them.
 
 ## Changes
+
+### 1.3
+
+- What DumpMiner 2.3 writes. It only adds to 1.2: each property below is null in
+  a document of version 1.2, which lacks it.
+- An exception gives `faultingValue`: the expression that was null or zero at the
+  statement that threw it, and where its value came from. DM0001 and DM0002 name
+  the expression in their sentences.
+- Schemas are published in `schemas/1.3/`. The files of 1.2 stay as DumpMiner
+  2.2.0 released them.
 
 ### 1.2
 

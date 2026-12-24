@@ -1,0 +1,631 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Immutable;
+using DumpMiner.Analysis;
+using DumpMiner.Native;
+using Iced.Intel;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Code;
+
+/// <summary>
+/// Follows a value back through a method's native code, from the instruction where the method stopped: through registers
+/// and the method's own stack to the object it was loaded from, the call that returned it or the caller that passed it.
+/// </summary>
+/// <param name="code">The code.</param>
+/// <param name="memory">The dump's memory.</param>
+/// <param name="registers">
+/// The registers where the method stopped; null when they are gone, as after the thread left the method: then values have
+/// no number, and only where they came from is known.
+/// </param>
+/// <param name="known">Which of the registers are the method's own there, a bit for each.</param>
+/// <param name="stop">The position of the instruction it stopped at.</param>
+/// <param name="ownRegisters">
+/// Whether a register gets its value next to where it is used: true of code that is whole, and of a part of code that the
+/// compiler did not optimize, which keeps no value in a register from one block to the next.
+/// </param>
+internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop, bool ownRegisters = true)
+{
+    /// <summary>Every register is the method's own: where an instruction faulted.</summary>
+    public const int AllRegisters = (1 << X64Registers.Count) - 1;
+
+    // Without registers, the stack pointer and the frame pointer still name places, which no memory of the dump is at.
+    private const ulong NoStackPointer = 1UL << 60;
+    private const ulong NoFramePointer = NoStackPointer + (1UL << 40);
+
+    private const int Rax = 0;
+    private const int Rdx = 2;
+    private const int Rsi = 6;
+    private const int Rdi = 7;
+    private const int MaxDepth = 24;
+
+    // Code that gets a value from more places than this tells nothing about where it came from.
+    private const int MaxChoices = 32;
+
+    // A method's own part of the stack is smaller; an address further from the stack pointer is something else.
+    private const ulong MaxFrameBytes = 1 << 20;
+
+    private readonly Dictionary<(Place Place, int Index), NativeValue?> _resolved = [];
+    private readonly Dictionary<int, HashSet<int>> _after = [];
+    private HashSet<ulong>? _exposed;
+    private Dictionary<int, ulong>? _passed;
+
+    /// <summary>The values that registers had when the method started, of those that a register or the method's stack still holds, by register.</summary>
+    public IReadOnlyDictionary<int, ulong> Passed => _passed ??= FindPassed();
+
+    /// <summary>
+    /// The pointer that the instruction the method stopped at used, and how far from it the memory it asked for is, which is
+    /// null when a register that is gone was part of that; null when none of its operands is near address 0, so that
+    /// something else made it fail.
+    /// </summary>
+    public (NativeValue Pointer, long? Displacement)? NearNull()
+    {
+        Instruction instruction = code.Instructions[stop];
+        if (code.IsCall(stop) && IsNearNull(code.FirstArgument, 0) && !(NativeCode.Number(instruction.MemoryBase) is { } holder && Value(holder) < NativeFaults.NullPage))
+        {
+            // A stub or a helper that the call goes through faulted, and the runtime reports that at the call.
+            return Flat(Register(code.FirstArgument, stop), 0);
+        }
+
+        for (int operand = 0; operand < instruction.OpCount; operand++)
+        {
+            if (instruction.GetOpKind(operand) != OpKind.Memory || instruction.Mnemonic == Mnemonic.Lea || StackAddress(instruction) is not null)
+            {
+                continue;
+            }
+
+            if (instruction is { MemoryBase: Iced.Intel.Register.None, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: < NativeFaults.NullPage and var fixedAt })
+            {
+                // The compiler knew that the value is null, as of a readonly field that was null when it compiled.
+                return (new NativeValue { Kind = NativeValueKind.Constant, Now = 0 }, (long)fixedAt);
+            }
+
+            if (NativeCode.Number(instruction.MemoryBase) is not { } register)
+            {
+                continue;
+            }
+
+            // Code compiled ahead of time adds how far a field is, which it loads, to the object, in either order.
+            int? index = NativeCode.Number(instruction.MemoryIndex);
+            if (index is { } other && instruction.MemoryIndexScale == 1 && Value(other) == 0 && Value(register) is > 0)
+            {
+                (register, index) = (other, register);
+            }
+
+            if (IsNearNull(register, instruction.MemoryDisplacement64))
+            {
+                long? further = index is null ? 0 : Value(index.Value) is { } added ? (long)added * instruction.MemoryIndexScale : null;
+                return Flat(Register(register, stop), (long)instruction.MemoryDisplacement64 + further, Value(register));
+            }
+        }
+
+        // The copy of a struct or the clearing of an array: its operands are registers alone.
+        if (instruction.IsStringInstruction && registers is not null)
+        {
+            foreach (int register in (ReadOnlySpan<int>)[Rsi, Rdi])
+            {
+                if (IsNearNull(register, 0))
+                {
+                    return Flat(Register(register, stop), 0);
+                }
+            }
+        }
+
+        return null;
+    }
+
+    // Whether a register can have held an address so low that nothing is there: true when its value is not known.
+    private bool IsNearNull(int register, ulong displacement) =>
+        Value(register) is not { } value || (value < NativeFaults.NullPage && value + displacement < NativeFaults.NullPage);
+
+    // What a register held where the method stopped; null when that is gone.
+    private ulong? Value(int register) => (known & (1 << register)) != 0 && registers is not null && registers.TryGet(register, out ulong value) ? value : null;
+
+    /// <summary>
+    /// The call that the instruction the method stopped at prepared the object of: it read the object only to see that it is
+    /// not null, or loaded it. Null for any other instruction, and when the call is not known.
+    /// </summary>
+    public (CallTarget Target, bool Loaded)? Prepared()
+    {
+        Instruction instruction = code.Instructions[stop];
+        bool loads = instruction is { Mnemonic: Mnemonic.Mov, Op0Kind: OpKind.Register, Op1Kind: OpKind.Memory } && instruction.Op0Register.GetSize() == sizeof(ulong) && IsObject(instruction.Op0Register);
+        if (!loads && !(instruction is { Mnemonic: Mnemonic.Cmp, Op0Kind: OpKind.Memory, Op1Kind: OpKind.Register, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: 0 }
+            && IsObject(instruction.MemoryBase) && IsObject(instruction.Op1Register)))
+        {
+            return null;
+        }
+
+        for (int at = stop + 1; at < code.Instructions.Count && code.Before(at) is [var before] && before == at - 1; at++)
+        {
+            if (code.IsCall(at))
+            {
+                return code.Target(at) is { Method: not null } target ? (target, loads) : null;
+            }
+
+            if (code.Writes(at, code.FirstArgument))
+            {
+                break;
+            }
+        }
+
+        return null;
+
+        bool IsObject(Register register) => NativeCode.Number(register) == code.FirstArgument;
+    }
+
+    /// <summary>The number that the instruction the method stopped at compared the start of an object with; null for any other instruction.</summary>
+    public ulong? ComparedWith() =>
+        code.Instructions[stop] is { Mnemonic: Mnemonic.Cmp, Op0Kind: OpKind.Memory, Op1Kind: OpKind.Register, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: 0 } compared
+            && compared.Op1Register.GetSize() == sizeof(ulong) && NativeCode.Number(compared.Op1Register) is { } register ? Value(register) : null;
+
+    /// <summary>The divisor of the division the method stopped at, when it is 0; null when it stopped at another instruction.</summary>
+    public NativeValue? ZeroDivisor()
+    {
+        Instruction instruction = code.Instructions[stop];
+        if (instruction.Mnemonic is not (Mnemonic.Div or Mnemonic.Idiv))
+        {
+            return null;
+        }
+
+        NativeValue divisor = instruction.Op0Kind == OpKind.Memory
+            ? Loaded(instruction, stop, 0)
+            : NativeCode.Number(instruction.Op0Register) is { } register ? Register(register, stop) : NativeValue.Unknown;
+        return divisor.Now is { } now && Truncated(now, instruction.Op0Kind == OpKind.Memory ? instruction.MemorySize.GetSize() : instruction.Op0Register.GetSize()) != 0 ? null : divisor;
+    }
+
+    /// <summary>The values that the code found to be null or zero on the only way to where it stopped, the last first.</summary>
+    public IEnumerable<NativeValue> FoundZero()
+    {
+        for (int at = stop, steps = 0; code.IsWhole && steps < code.Instructions.Count && code.Before(at) is [var before]; at = before, steps++)
+        {
+            // Equal and not equal, after a test of a value with itself or a comparison with 0.
+            Instruction branch = code.Instructions[before];
+            if (branch.Mnemonic is not (Mnemonic.Je or Mnemonic.Jne) || code.Before(before) is not [var test] || branch.NearBranchTarget == branch.NextIP
+                || (branch.Mnemonic == Mnemonic.Je) != (code.Instructions[at].IP == branch.NearBranchTarget))
+            {
+                continue;
+            }
+
+            Instruction tested = code.Instructions[test];
+            bool withZero = tested.Mnemonic == Mnemonic.Test ? tested.Op1Kind == OpKind.Register && tested.Op0Register == tested.Op1Register
+                : tested.Mnemonic == Mnemonic.Cmp && IsImmediate(tested.Op1Kind) && tested.GetImmediate(1) == 0;
+            if (withZero)
+            {
+                yield return Source(tested, 0, test, 0);
+            }
+        }
+    }
+
+    /// <summary>The value a register has where the instruction at a position starts.</summary>
+    public NativeValue Register(int register, int index) => Resolve(new Place(register, 0, sizeof(ulong)), index, 0);
+
+    // A pointer plus a constant is the pointer, further away: as far as what the register held, when that is known.
+    private static (NativeValue, long?) Flat(NativeValue pointer, long? displacement, ulong? held = null)
+    {
+        long? distance = displacement + (long?)held;
+        while (pointer is { Kind: NativeValueKind.Computed, Base: { } inner, Index: null })
+        {
+            displacement += pointer.Displacement;
+            pointer = inner;
+        }
+
+        return (pointer, distance ?? displacement);
+    }
+
+    private Dictionary<int, ulong> FindPassed()
+    {
+        Dictionary<int, ulong> passed = [];
+        if (registers is null)
+        {
+            return passed;
+        }
+
+        foreach (int register in Enumerable.Range(0, X64Registers.Count).Where(static r => r is not (X64Registers.Rsp or X64Registers.Rbp)))
+        {
+            Keep(Register(register, stop));
+        }
+
+        foreach (ulong slot in code.Instructions.Where(static i => i is { Mnemonic: Mnemonic.Mov, Op0Kind: OpKind.Memory, Op1Kind: OpKind.Register } && i.MemorySize.GetSize() == sizeof(ulong))
+            .Select(i => StackAddress(i)).OfType<ulong>().Distinct())
+        {
+            Keep(Resolve(new Place(-1, slot, sizeof(ulong)), stop, 0));
+        }
+
+        return passed;
+
+        void Keep(NativeValue value)
+        {
+            if (value is { Kind: NativeValueKind.Passed, Register: { } came, Now: { } now })
+            {
+                passed.TryAdd(came, now);
+            }
+        }
+    }
+
+    private NativeValue Resolve(Place place, int index, int depth)
+    {
+        if (_resolved.TryGetValue((place, index), out NativeValue? done))
+        {
+            // Null while it is being resolved: a loop that carries the value from one round to the next.
+            return done ?? NativeValue.Unknown with { Now = Known(place, index) };
+        }
+
+        ulong? now = Known(place, index);
+        if (depth > MaxDepth)
+        {
+            return NativeValue.Unknown with { Now = now };
+        }
+
+        _resolved[(place, index)] = null;
+        List<NativeValue> values = [];
+        HashSet<int> seen = [];
+        Stack<int> open = new([index]);
+        bool fromStart = false;
+
+        // Of a part of the code, the rest can jump to any of its instructions, with another value.
+        bool fromElsewhere = !code.IsWhole && !(place.IsRegister && ownRegisters);
+        while (open.TryPop(out int at))
+        {
+            fromStart |= at == 0 && code.HasStart;
+            fromElsewhere |= at == 0 && !code.HasStart;
+            foreach (int before in code.Before(at))
+            {
+                if (!seen.Add(before))
+                {
+                    continue;
+                }
+
+                if (Writes(before, place))
+                {
+                    values.Add(Written(before, place, depth + 1));
+                }
+                else
+                {
+                    open.Push(before);
+                }
+            }
+        }
+
+        if (fromStart)
+        {
+            values.Add(new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null });
+        }
+
+        if (fromElsewhere)
+        {
+            values.Add(NativeValue.Unknown);
+        }
+
+        NativeValue value = Either(values);
+        value = value with { Now = now ?? value.Now };
+        _resolved[(place, index)] = value;
+        return value;
+    }
+
+    // One of several values, each once: a choice among choices is one among all of theirs.
+    private static NativeValue Either(IEnumerable<NativeValue> values)
+    {
+        List<NativeValue> distinct = [.. values.SelectMany(static v => v.Kind == NativeValueKind.Choice ? v.Choices : (IEnumerable<NativeValue>)[v])
+            .DistinctBy(static v => (v.Kind, v.At, v.Register, v.Displacement, Fixed: v.Kind == NativeValueKind.Constant ? v.Now : null))];
+        return distinct switch
+        {
+            [var only] => only,
+            [_, .. { Count: < MaxChoices }] => new NativeValue { Kind = NativeValueKind.Choice, Choices = [.. distinct] },
+            _ => NativeValue.Unknown,
+        };
+    }
+
+    // What the dump shows a place held where the instruction at a position started, when nothing wrote it from there on.
+    private ulong? Known(Place place, int index)
+    {
+        if (registers is null || (place.IsRegister && ((known & (1 << place.Register)) == 0 || !registers.IsKnown(place.Register))))
+        {
+            return null;
+        }
+
+        if (index != stop && After(index).Any(i => Writes(i, place)))
+        {
+            return null;
+        }
+
+        if (place.IsRegister)
+        {
+            _ = registers.TryGet(place.Register, out ulong value);
+            return value;
+        }
+
+        return Read(place.Address, place.Size);
+    }
+
+    // The instructions that can have run from the one at a position, itself included, until the method stopped.
+    private HashSet<int> After(int index)
+    {
+        if (_after.TryGetValue(index, out HashSet<int>? found))
+        {
+            return found;
+        }
+
+        // Those that lead to where it stopped without passing the instruction again; of them, those the instruction leads to.
+        HashSet<int> leading = [];
+        Stack<int> open = new([stop]);
+        while (open.TryPop(out int at))
+        {
+            foreach (int before in code.Before(at))
+            {
+                if (leading.Add(before) && before != index)
+                {
+                    open.Push(before);
+                }
+            }
+        }
+
+        HashSet<int> after = [index];
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (int candidate in leading)
+            {
+                if (!after.Contains(candidate) && code.Before(candidate).Any(after.Contains))
+                {
+                    grew |= after.Add(candidate);
+                }
+            }
+        }
+
+        _after.Add(index, after);
+        return after;
+    }
+
+    private bool Writes(int index, Place place)
+    {
+        if (place.IsRegister)
+        {
+            return code.Writes(index, place.Register);
+        }
+
+        Instruction instruction = code.Instructions[index];
+        if (code.IsCall(index))
+        {
+            return Exposed(place.Address);
+        }
+
+        return instruction.OpCount > 0 && instruction.Op0Kind == OpKind.Memory && instruction.Mnemonic is not (Mnemonic.Cmp or Mnemonic.Test or Mnemonic.Nop)
+            && StackAddress(instruction) is { } address && address < place.Address + (ulong)place.Size && place.Address < address + (ulong)Math.Max(instruction.MemorySize.GetSize(), 1);
+    }
+
+    // Whether the method takes the address of a place on its stack, so that a call may write there.
+    private bool Exposed(ulong address)
+    {
+        if (_exposed is null)
+        {
+            _exposed = [];
+            foreach (Instruction instruction in code.Instructions)
+            {
+                if (instruction.Mnemonic == Mnemonic.Lea && StackAddress(instruction) is { } taken)
+                {
+                    _exposed.Add(taken);
+                }
+            }
+        }
+
+        return _exposed.Contains(address);
+    }
+
+    private NativeValue Written(int index, Place place, int depth)
+    {
+        Instruction instruction = code.Instructions[index];
+        if (code.IsCall(index))
+        {
+            // A struct of two registers comes back in rax and, but on Windows, in rdx.
+            return place is { IsRegister: true, Register: Rax or Rdx }
+                ? new NativeValue { Kind = NativeValueKind.Returned, Target = code.Target(index), At = index, Displacement = place.Register == Rax ? 0 : sizeof(ulong) }
+                : place.IsRegister ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Exposed, Target = code.Target(index), At = index };
+        }
+
+        if (!place.IsRegister)
+        {
+            return StackAddress(instruction) != place.Address ? NativeValue.Unknown : instruction.Mnemonic == Mnemonic.Mov ? Source(instruction, 1, index, depth) : NativeValue.Unknown;
+        }
+
+        switch (instruction.Mnemonic)
+        {
+            case Mnemonic.Mov or Mnemonic.Movzx or Mnemonic.Movsx or Mnemonic.Movsxd:
+                return Source(instruction, 1, index, depth);
+            case Mnemonic.Lea:
+                return Address(instruction, index, depth);
+            case Mnemonic.Xor when instruction.Op1Kind == OpKind.Register && instruction.Op0Register == instruction.Op1Register:
+                return new NativeValue { Kind = NativeValueKind.Constant, Now = 0 };
+            case Mnemonic.Add or Mnemonic.Sub when IsImmediate(instruction.Op1Kind):
+                long added = (long)instruction.GetImmediate(1);
+                return Sum(Resolve(place, index, depth), null, 1, instruction.Mnemonic == Mnemonic.Add ? added : -added, index);
+            case >= Mnemonic.Cmova and <= Mnemonic.Cmovs:
+                return Either([Resolve(place, index, depth), Source(instruction, 1, index, depth)]);
+            default:
+                return NativeValue.Unknown;
+        }
+    }
+
+    private NativeValue Source(in Instruction instruction, int operand, int index, int depth)
+    {
+        OpKind kind = instruction.GetOpKind(operand);
+        return kind == OpKind.Register
+            ? NativeCode.Number(instruction.GetOpRegister(operand)) is { } register ? Resolve(new Place(register, 0, sizeof(ulong)), index, depth) : NativeValue.Unknown
+            : kind == OpKind.Memory ? Loaded(instruction, index, depth)
+            : IsImmediate(kind) ? new NativeValue { Kind = NativeValueKind.Constant, Now = instruction.GetImmediate(operand) }
+            : NativeValue.Unknown;
+    }
+
+    // The value an instruction loads from memory: of the method's stack, what was stored there; else what the memory holds in the dump.
+    private NativeValue Loaded(in Instruction instruction, int index, int depth)
+    {
+        int size = Math.Clamp(instruction.MemorySize.GetSize(), 1, sizeof(ulong));
+        if (StackAddress(instruction) is { } slot)
+        {
+            return Resolve(new Place(-1, slot, size), index, depth);
+        }
+
+        NativeValue address = Address(instruction, index, depth);
+        return new NativeValue
+        {
+            Kind = NativeValueKind.Loaded,
+            Base = address.Base,
+            Index = address.Index,
+            Scale = address.Scale,
+            Displacement = address.Displacement,
+            Size = size,
+            Now = address.Now is { } at ? Read(at, size) : null,
+            At = index,
+        };
+    }
+
+    // The address a memory operand names.
+    private NativeValue Address(in Instruction instruction, int index, int depth)
+    {
+        if (instruction.IsIPRelativeMemoryOperand)
+        {
+            return new NativeValue { Kind = NativeValueKind.Constant, Displacement = (long)instruction.IPRelativeMemoryAddress, Now = instruction.IPRelativeMemoryAddress };
+        }
+
+        NativeValue? start = NativeCode.Number(instruction.MemoryBase) is { } first ? Resolve(new Place(first, 0, sizeof(ulong)), index, depth) : null;
+        NativeValue? offset = NativeCode.Number(instruction.MemoryIndex) is { } second ? Resolve(new Place(second, 0, sizeof(ulong)), index, depth) : null;
+        return start is null && offset is null
+            ? new NativeValue { Kind = NativeValueKind.Constant, Displacement = (long)instruction.MemoryDisplacement64, Now = instruction.MemoryDisplacement64 }
+            : Sum(start, offset, instruction.MemoryIndexScale, (long)instruction.MemoryDisplacement64, index);
+    }
+
+    private static NativeValue Sum(NativeValue? start, NativeValue? offset, int scale, long displacement, int at) => new()
+    {
+        At = at,
+        Kind = NativeValueKind.Computed,
+        Base = start,
+        Index = offset,
+        Scale = scale,
+        Displacement = displacement,
+        Now = (start is null || start.Now is not null) && (offset is null || offset.Now is not null)
+            ? unchecked((start?.Now ?? 0) + ((offset?.Now ?? 0) * (ulong)scale) + (ulong)displacement)
+            : null,
+    };
+
+    // The place on the method's stack that a memory operand names; null when it names other memory.
+    private ulong? StackAddress(in Instruction instruction)
+    {
+        if (instruction.MemoryIndex != Iced.Intel.Register.None || NativeCode.Number(instruction.MemoryBase) is not ((X64Registers.Rsp or X64Registers.Rbp) and var register))
+        {
+            return null;
+        }
+
+        ulong top = NoStackPointer;
+        ulong frame = NoFramePointer;
+        if (registers is not null && (!registers.TryGet(X64Registers.Rsp, out top) || !registers.TryGet(X64Registers.Rbp, out frame)))
+        {
+            return null;
+        }
+
+        return register == X64Registers.Rsp ? top + instruction.MemoryDisplacement64
+            : registers is null || frame - top < MaxFrameBytes ? frame + instruction.MemoryDisplacement64
+            : null;
+    }
+
+    private ulong? Read(ulong address, int size)
+    {
+        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+        bytes.Clear();
+        return memory.Read(address, bytes[..size]) == size ? BitConverter.ToUInt64(bytes) : null;
+    }
+
+    private static ulong Truncated(ulong value, int size) => size >= sizeof(ulong) ? value : value & ((1UL << (size * 8)) - 1);
+
+    private static bool IsImmediate(OpKind kind) => kind is >= OpKind.Immediate8 and <= OpKind.Immediate32to64;
+
+    // A register, or a place on the method's stack.
+    private readonly record struct Place(int Register, ulong Address, int Size)
+    {
+        public bool IsRegister => Register >= 0;
+    }
+}
+
+/// <summary>Where native code got a value.</summary>
+internal enum NativeValueKind
+{
+    /// <summary>Not followed: a computation that is no address, or a path too long.</summary>
+    Unknown,
+
+    /// <summary>A constant, or a fixed address.</summary>
+    Constant,
+
+    /// <summary>Loaded from memory, at the address the value's parts say.</summary>
+    Loaded,
+
+    /// <summary>An address made of the value's parts.</summary>
+    Computed,
+
+    /// <summary>What a call returned.</summary>
+    Returned,
+
+    /// <summary>In a variable whose address the method takes, and a call may have written it.</summary>
+    Exposed,
+
+    /// <summary>There when the method started.</summary>
+    Passed,
+
+    /// <summary>One of several, by the way the code took.</summary>
+    Choice,
+}
+
+/// <summary>A value of native code and where the code got it.</summary>
+internal sealed record NativeValue
+{
+    public static NativeValue Unknown { get; } = new() { Kind = NativeValueKind.Unknown };
+
+    public required NativeValueKind Kind { get; init; }
+
+    /// <summary>
+    /// The value: as the registers or the stack hold it where the method stopped, or for memory of the heap, as the dump holds
+    /// it, which may have been written since. Null when the dump does not show it.
+    /// </summary>
+    public ulong? Now { get; init; }
+
+    /// <summary>What an address starts from; null for a fixed one.</summary>
+    public NativeValue? Base { get; init; }
+
+    /// <summary>What is added to it, times <see cref="Scale"/>.</summary>
+    public NativeValue? Index { get; init; }
+
+    public int Scale { get; init; }
+
+    public long Displacement { get; init; }
+
+    /// <summary>How many bytes were loaded.</summary>
+    public int Size { get; init; }
+
+    /// <summary>What the call reaches; null when that is not known.</summary>
+    public CallTarget? Target { get; init; }
+
+    /// <summary>The register a passed value came in; null when it came on the stack.</summary>
+    public int? Register { get; init; }
+
+    /// <summary>The position of the instruction that made the value.</summary>
+    public int At { get; init; } = -1;
+
+    public ImmutableArray<NativeValue> Choices { get; init; } = [];
+
+    /// <summary>The value, known to have been null or zero: without the ways that the registers show to have given another.</summary>
+    public NativeValue WhenMissing()
+    {
+        if (Kind != NativeValueKind.Choice)
+        {
+            return this;
+        }
+
+        // What memory holds can have been written since.
+        ImmutableArray<NativeValue> left = Choices.RemoveAll(static c => c is { Kind: NativeValueKind.Passed or NativeValueKind.Returned or NativeValueKind.Constant, Now: not (null or 0) });
+        return left switch
+        {
+            [] => Unknown,
+            [var only] => only,
+            _ => this with { Choices = left },
+        };
+    }
+}

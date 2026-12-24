@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Collections.Frozen;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -20,12 +21,12 @@ internal static class ILDecoder
         .ToFrozenDictionary(static o => (ushort)o.Value);
 
     /// <summary>
-    /// Decodes <paramref name="il"/>. A byte that starts no known instruction, or an operand that runs past the end, is
-    /// written as an instruction named by its byte in hexadecimal, and decoding goes on after it.
+    /// Splits <paramref name="il"/> into operations. A byte that starts no known instruction, or an operand that runs past
+    /// the end, is an operation of one byte without an operation code, and reading goes on after it.
     /// </summary>
-    public static IReadOnlyList<ILInstruction> Decode(ReadOnlySpan<byte> il, ILNames names)
+    public static List<ILOperation> Read(ReadOnlySpan<byte> il)
     {
-        List<ILInstruction> instructions = [];
+        List<ILOperation> operations = [];
         int offset = 0;
         while (offset < il.Length)
         {
@@ -38,15 +39,37 @@ internal static class ILDecoder
 
             if (!OpCodesByValue.TryGetValue(value, out OpCode opCode) || OperandSize(opCode, il, offset) is not { } size || offset + size > il.Length)
             {
-                instructions.Add(new ILInstruction(start, $"0x{il[start]:x2}", Operand: null, Token: null, Convert.ToHexStringLower(il.Slice(start, 1))));
                 offset = start + 1;
+                operations.Add(new ILOperation(start, offset, null, 0, []));
                 continue;
             }
 
             ReadOnlySpan<byte> operand = il.Slice(offset, size);
             offset += size;
-            (string? text, string? token) = Operand(opCode, operand, offset, names);
-            instructions.Add(new ILInstruction(start, opCode.Name!, text, token, Convert.ToHexStringLower(il[start..offset])));
+            operations.Add(new ILOperation(start, offset, opCode, Number(opCode, operand, offset), Targets(opCode, operand, offset)));
+        }
+
+        return operations;
+    }
+
+    /// <summary>
+    /// Decodes <paramref name="il"/>. What <see cref="Read"/> gives no operation code is written as an instruction named by
+    /// its byte in hexadecimal.
+    /// </summary>
+    public static IReadOnlyList<ILInstruction> Decode(ReadOnlySpan<byte> il, ILNames names)
+    {
+        List<ILInstruction> instructions = [];
+        foreach (ILOperation operation in Read(il))
+        {
+            string bytes = Convert.ToHexStringLower(il[operation.Offset..operation.End]);
+            if (operation.Code is not { } opCode)
+            {
+                instructions.Add(new ILInstruction(operation.Offset, $"0x{bytes}", Operand: null, Token: null, bytes));
+                continue;
+            }
+
+            (string? text, string? token) = Operand(opCode, operation, names);
+            instructions.Add(new ILInstruction(operation.Offset, opCode.Name!, text, token, bytes));
         }
 
         return instructions;
@@ -67,54 +90,67 @@ internal static class ILDecoder
         _ => 4,
     };
 
-    private static (string? Text, string? Token) Operand(OpCode opCode, ReadOnlySpan<byte> operand, int next, ILNames names)
+    // The operand as a number: a constant (a floating-point one by its bits), a token, a variable or a branch's target.
+    private static long Number(OpCode opCode, ReadOnlySpan<byte> operand, int next) => opCode.OperandType switch
     {
-        CultureInfo invariant = CultureInfo.InvariantCulture;
+        OperandType.InlineNone or OperandType.InlineSwitch => 0,
+        OperandType.ShortInlineBrTarget => next + (sbyte)operand[0],
+        OperandType.InlineBrTarget => next + BinaryPrimitives.ReadInt32LittleEndian(operand),
+        // ldc.i4.s takes a signed byte; unaligned. takes an unsigned one.
+        OperandType.ShortInlineI => opCode == OpCodes.Ldc_I4_S ? (sbyte)operand[0] : operand[0],
+        OperandType.ShortInlineVar => operand[0],
+        OperandType.InlineVar => BinaryPrimitives.ReadUInt16LittleEndian(operand),
+        OperandType.InlineI8 or OperandType.InlineR => BinaryPrimitives.ReadInt64LittleEndian(operand),
+        _ => BinaryPrimitives.ReadInt32LittleEndian(operand),
+    };
+
+    private static ImmutableArray<int> Targets(OpCode opCode, ReadOnlySpan<byte> operand, int next)
+    {
         switch (opCode.OperandType)
         {
-            case OperandType.InlineNone:
-                return (null, null);
-            case OperandType.ShortInlineBrTarget:
-                return (Label(next + (sbyte)operand[0]), null);
-            case OperandType.InlineBrTarget:
-                return (Label(next + BinaryPrimitives.ReadInt32LittleEndian(operand)), null);
-            case OperandType.ShortInlineI:
-                // ldc.i4.s takes a signed byte; unaligned. takes an unsigned one.
-                return ((opCode == OpCodes.Ldc_I4_S ? (int)(sbyte)operand[0] : operand[0]).ToString(invariant), null);
-            case OperandType.InlineI:
-                return (BinaryPrimitives.ReadInt32LittleEndian(operand).ToString(invariant), null);
-            case OperandType.InlineI8:
-                return (BinaryPrimitives.ReadInt64LittleEndian(operand).ToString(invariant), null);
-            case OperandType.ShortInlineR:
-                return (BinaryPrimitives.ReadSingleLittleEndian(operand).ToString("R", invariant), null);
-            case OperandType.InlineR:
-                return (BinaryPrimitives.ReadDoubleLittleEndian(operand).ToString("R", invariant), null);
-            case OperandType.ShortInlineVar:
-                return (Variable(opCode, operand[0], names), null);
-            case OperandType.InlineVar:
-                return (Variable(opCode, BinaryPrimitives.ReadUInt16LittleEndian(operand), names), null);
+            case OperandType.ShortInlineBrTarget or OperandType.InlineBrTarget:
+                return [(int)Number(opCode, operand, next)];
             case OperandType.InlineSwitch:
+                var targets = ImmutableArray.CreateBuilder<int>((operand.Length / 4) - 1);
+                for (int at = 4; at < operand.Length; at += 4)
                 {
-                    int count = BinaryPrimitives.ReadInt32LittleEndian(operand);
-                    int end = next;
-                    var targets = new string[count];
-                    for (int i = 0; i < count; i++)
-                    {
-                        targets[i] = Label(end + BinaryPrimitives.ReadInt32LittleEndian(operand[(4 + i * 4)..]));
-                    }
-
-                    return ($"({string.Join(", ", targets)})", null);
+                    targets.Add(next + BinaryPrimitives.ReadInt32LittleEndian(operand[at..]));
                 }
 
+                return targets.MoveToImmutable();
             default:
-                {
-                    int token = BinaryPrimitives.ReadInt32LittleEndian(operand);
-                    return (names.Operand(token, opCode.OperandType), ILNames.Token(token));
-                }
+                return [];
         }
+    }
+
+    private static (string? Text, string? Token) Operand(OpCode opCode, ILOperation operation, ILNames names)
+    {
+        CultureInfo invariant = CultureInfo.InvariantCulture;
+        return opCode.OperandType switch
+        {
+            OperandType.InlineNone => (null, null),
+            OperandType.ShortInlineBrTarget or OperandType.InlineBrTarget => (Label((int)operation.Operand), null),
+            OperandType.ShortInlineI or OperandType.InlineI or OperandType.InlineI8 => (operation.Operand.ToString(invariant), null),
+            OperandType.ShortInlineR => (BitConverter.Int32BitsToSingle((int)operation.Operand).ToString("R", invariant), null),
+            OperandType.InlineR => (BitConverter.Int64BitsToDouble(operation.Operand).ToString("R", invariant), null),
+            OperandType.ShortInlineVar or OperandType.InlineVar => (Variable(opCode, (int)operation.Operand, names), null),
+            OperandType.InlineSwitch => ($"({string.Join(", ", operation.Targets.Select(Label))})", null),
+            _ => (names.Operand((int)operation.Operand, opCode.OperandType), ILNames.Token((int)operation.Operand)),
+        };
     }
 
     // ldarg, ldarga and starg name arguments; ldloc, ldloca and stloc name locals.
     private static string Variable(OpCode opCode, int index, ILNames names) =>
         opCode.Name!.Contains("arg", StringComparison.Ordinal) ? names.Argument(index) : $"V_{index.ToString(CultureInfo.InvariantCulture)}";
 }
+
+/// <summary>One operation of a method's IL.</summary>
+/// <param name="Offset">Where it starts.</param>
+/// <param name="End">Where the next one starts.</param>
+/// <param name="Code">Its operation code; null for a byte that starts no known instruction.</param>
+/// <param name="Operand">
+/// The operand as a number: a constant (a floating-point one by its bits), a metadata token, the number of a variable, or
+/// the offset a branch goes to; 0 for an operation without one.
+/// </param>
+/// <param name="Targets">The offsets a branch or a switch may go to, besides the next operation.</param>
+internal sealed record ILOperation(int Offset, int End, OpCode? Code, long Operand, ImmutableArray<int> Targets);

@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import catalog from '../../tests/golden/1.2/query-catalog.json' with { type: 'json' };
+import catalog from '../../tests/golden/1.3/query-catalog.json' with { type: 'json' };
 import { bytes, count, csharpMember, csharpName, ordinal, plural } from '../src/report/format';
 import {
     answered,

@@ -85,7 +85,7 @@ dumpminer query app.dmp --ready web-requests-by-endpoint --set by=_features.Coll
 ## The format
 
 A query is a JSON object. The schema is
-[`heap-query.schema.json`](../schemas/1.2/heap-query.schema.json)
+[`heap-query.schema.json`](../schemas/1.3/heap-query.schema.json)
 (`dumpminer schema heap-query`), and `$schema` in a file lets an editor offer
 the names.
 
@@ -178,7 +178,7 @@ matches only `= null`, and `!=` with anything else; it is a row of its own.
 ## The answer
 
 `--json` writes the
-[heap query report](../schemas/1.2/heap-query-report.schema.json): the query,
+[heap query report](../schemas/1.3/heap-query-report.schema.json): the query,
 and in `result` the number of objects looked at (`examined`), the ones that match
 with their bytes (`matched`), their `types`, and a page of the `objects` or of
 the `groups`.

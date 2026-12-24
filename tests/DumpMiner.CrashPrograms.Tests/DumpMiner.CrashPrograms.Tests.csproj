@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The two builds of the crash programs define the same types, so CrashCatalog loads each by its name. -->
+  <ItemGroup>
+    <ProjectReference Include="../../corpus/DumpMiner.CrashContract/DumpMiner.CrashContract.csproj" />
+    <ProjectReference Include="../../corpus/DumpMiner.CrashPrograms/DumpMiner.CrashPrograms.csproj" />
+    <ProjectReference Include="../../corpus/DumpMiner.CrashPrograms.Debug/DumpMiner.CrashPrograms.Debug.csproj" />
+  </ItemGroup>
+
+</Project>

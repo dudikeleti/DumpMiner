@@ -2,7 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { AnalysisReport } from '../host/protocol';
 import { DEFAULT_OPTIONS } from '../app/analysis-options';
-import golden from '../../../tests/golden/1.2/analysis-report.json';
+import golden from '../../../tests/golden/1.3/analysis-report.json';
 import { ProgramFiles } from './ProgramFiles';
 import { textOf } from '../testing/text';
 

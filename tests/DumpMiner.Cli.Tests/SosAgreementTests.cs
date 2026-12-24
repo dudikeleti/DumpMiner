@@ -399,13 +399,16 @@ public sealed partial class SosAgreementTests
                 // have them; DumpMiner reads the wrapper's arguments alone.
                 bool wrapper = frame.VariablesNote is FrameVariablesNote.AsyncWrapper;
                 Assert.True(wrapper || frame.VariablesNote is null or FrameVariablesNote.LocalsNotRead, $"{where}: {frame.VariablesNote}");
-                Assert.True(parameters.Length == frame.Arguments!.Count, $"{where}: SOS printed {parameters.Length} parameters, DumpMiner read {frame.Arguments.Count}:\n{string.Join('\n', parameters)}");
+                // SOS stops at a variable of a basic type, such as int, in a dump that lacks the runtime's table of them, as the
+                // heap dumps that .NET 10 writes on Windows do.
+                bool stopped = windows && id.Contains(".net10.0", StringComparison.Ordinal) && locals.Length == 0 && parameters.Length < frame.Arguments!.Count;
+                Assert.True(stopped || parameters.Length == frame.Arguments!.Count, $"{where}: SOS printed {parameters.Length} parameters, DumpMiner read {frame.Arguments!.Count}:\n{string.Join('\n', parameters)}");
                 // SOS stops at a local it fails to read, as at some of a method the runtime itself runs as async
                 // (MethodImplOptions.Async), and prints those before it.
                 Assert.True(
-                    wrapper ? frame.Locals is null
+                    stopped || (wrapper ? frame.Locals is null
                         : cut ? locals.Length < (frame.Locals?.Count ?? 0)
-                        : locals.Length == (frame.Locals?.Count ?? 0) || frame is { VariablesNote: FrameVariablesNote.LocalsNotRead, Method.MethodDesc: { } md } && LacksIL(md),
+                        : locals.Length == (frame.Locals?.Count ?? 0) || frame is { VariablesNote: FrameVariablesNote.LocalsNotRead, Method.MethodDesc: { } md } && LacksIL(md)),
                     $"{where}: SOS printed {locals.Length} locals{(cut ? " and stopped" : string.Empty)}, DumpMiner read {frame.Locals?.Count}:\n{string.Join('\n', locals)}");
                 foreach ((string line, FrameVariable variable) in parameters.Zip(frame.Arguments))
                 {

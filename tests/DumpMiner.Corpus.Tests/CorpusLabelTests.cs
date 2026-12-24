@@ -1909,6 +1909,17 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case var programs when programs.StartsWith("crash-programs-", StringComparison.Ordinal) || programs.StartsWith("crashed-", StringComparison.Ordinal):
+                {
+                    Assert.All(facts["crashes"]!.AsArray(), crash =>
+                    {
+                        ClrException? exception = dump.Thread(crash!["thread"]!["managedThreadId"]!.GetValue<int>()).CurrentException;
+                        Assert.NotNull(exception);
+                        Assert.Equal(crash["exceptionType"]!.GetValue<string>(), exception.Type.Name);
+                    });
+                    break;
+                }
+
             default:
                 Assert.Fail($"No label check for scenario '{corpusCase.Scenario}'. Every scenario needs one.");
                 break;

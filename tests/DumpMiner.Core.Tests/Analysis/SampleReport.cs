@@ -113,6 +113,21 @@ internal static class SampleReport
                     Frames = Stack,
                     FrameCount = Stack.Length,
                     FrameCountIsLowerBound = false,
+                    FaultingValue = new FaultingValue
+                    {
+                        Missing = MissingValue.Null,
+                        Expression = "quotas[\"images\"].Limit",
+                        Method = "Shop.Cache.Add",
+                        Source = new SourceLocation("/src/Shop/Cache.cs", 42, 21),
+                        Sources =
+                        [
+                            new ValueSource { Kind = ValueSourceKind.Local, Name = "limit", Method = "Shop.Cache.Add" },
+                            new ValueSource { Kind = ValueSourceKind.Field, Name = "Shop.Quota._limit", Property = "Limit", Holder = new ObjectRef { Address = "0x7f7000", Type = "Shop.Quota" } },
+                        ],
+                        From = null,
+                        Basis = [FaultingValueBasis.Read, FaultingValueBasis.Instruction],
+                        SetSince = false,
+                    },
                     InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false },
                 },
             },
@@ -208,6 +223,33 @@ internal static class SampleReport
             },
             Rules = [.. sample.Rules, Run("DM9009", "fatal-error", RuleCost.Stacks, RuleOutcome.Found, findingIds: ["F3"])],
         };
+    }
+
+    /// <summary>The report with a finding and a verdict that name what was null in the exception of <c>E6</c>, whose expression holds a string literal.</summary>
+    public static AnalysisReport WithMissingValue()
+    {
+        AnalysisReport sample = Create();
+        string expression = ((ExceptionEvidence)sample.Evidence["E6"]).Exception.FaultingValue!.Expression;
+        string text = $"Thread 4 was throwing System.InvalidOperationException: {expression} was null.";
+        var finding = new Finding
+        {
+            Id = "F3",
+            RuleId = "DM9010",
+            Problem = "exception-in-flight",
+            Role = FindingRole.Cause,
+            Severity = Severity.High,
+            Confidence = Confidence.Medium,
+            Message = new FindingMessage
+            {
+                Text = text,
+                Template = "Thread {0} was throwing {1}: {2} was null.",
+                Arguments = [new() { Text = "4", EvidenceId = "E6" }, new() { Text = "System.InvalidOperationException", EvidenceId = "E6" }, new() { Text = expression, EvidenceId = "E6" }],
+            },
+            Subjects = [Subject.Thread(4)],
+            EvidenceIds = ["E6"],
+            NotChecked = [],
+        };
+        return sample with { Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = text, FindingIds = ["F3"] }, Findings = [.. sample.Findings, finding] };
     }
 
     private static RuleRun Run(

@@ -49,6 +49,16 @@ public sealed class RuntimeAsyncMethodsTests
         Assert.Equal((wrapper, other), (methods.IsWrapper(MethodDesc), methods.IsFormOfOtherMethod(MethodDesc)));
     }
 
+    [Fact]
+    public void Only_code_that_is_called_as_async_code_takes_a_continuation_and_the_dump_may_not_say()
+    {
+        Assert.True(Methods(0x40, 16, 0x05).TakesContinuation(MethodDesc));
+        Assert.False(Methods(0x40, 16, 0x12).TakesContinuation(MethodDesc));
+        Assert.False(Methods(0, 16, 0x05).TakesContinuation(MethodDesc));
+        Assert.Null(Methods(0x40, 16, 0x05).TakesContinuation(MethodDesc + 0x1000));
+        Assert.Null(Methods(0x40 | 2, 16, 0x05).TakesContinuation(MethodDesc));
+    }
+
     // Without the flag that says that the slot is there, what stands at its place is something else; a class of
     // descriptors whose size the runtime does not publish cannot be read past.
     [Theory]

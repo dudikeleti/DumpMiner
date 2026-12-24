@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import goldenDecompile from '../../../tests/golden/1.2/decompile-report.json';
+import goldenDecompile from '../../../tests/golden/1.3/decompile-report.json';
 import { lexCSharp, type CSharpKind } from './csharp';
 
 /** The pieces of a kind, by their text. */

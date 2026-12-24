@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json.Serialization;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Serialization;
 using Microsoft.Diagnostics.Runtime;
@@ -164,7 +165,7 @@ public sealed record ObjectReport
             TypeModule = ClrMapping.FileName(type.Module?.Name),
             TypeToken = Hex.Token(type.MetadataToken),
             Header = ObjectHeaders.Read(session, obj, type),
-            Exception = type.IsException && obj.AsException() is { } exception ? ClrMapping.Exception(exception, session.Dac) : null,
+            Exception = type.IsException && obj.AsException() is { } exception ? Describe(session, exception) : null,
             Delegate = DelegateCallReader.Read(obj, type, options),
             Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,
             Saved = saved,
@@ -174,6 +175,15 @@ public sealed record ObjectReport
             Text = type.IsString ? reader.Text(obj, options.MaxTextLength) : null,
             Layout = ObjectLayouts.Read(runtime, obj, type, fields, sizes, type.IsArray ? new StructShapes(session, reader).OfElements(type, ObjectReader.FirstElement(obj, type, obj.AsArray().Length)) : null),
         };
+    }
+
+    private static ExceptionDetail Describe(DumpSession session, ClrException exception)
+    {
+        ClrRuntime runtime = session.Runtime!;
+        ClrThread? thread = HeapExceptions.Throwing(runtime).GetValueOrDefault(exception.Address);
+        using var sources = new SourceLines(session);
+        var values = new FaultingValues(session, runtime, sources);
+        return ClrMapping.Exception(exception, session.Dac, e => values.Of(e, thread));
     }
 
     private static ObjectRetained Retention(DumpSession session, ulong address, Func<HeapDominators>? dominators, CancellationToken cancellationToken)

@@ -4,6 +4,7 @@
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
+using DumpMiner.Native;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.Utilities;
@@ -68,6 +69,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetMethodTableData = 37;
     private const int GetMethodTableSlot = 38;
     private const int GetMethodTableFieldData = 39;
+    private const int GetFieldDescData = 42;
     private const int GetMethodTableSlotEnumerator = 3;
     private const int MethodEnumNext = 6;
     private const int TraverseEHInfo = 64;
@@ -92,6 +94,10 @@ internal sealed unsafe class DacProcess : IDisposable
     private const uint LocationInRegister = 1;
     private const int MaxValueBytes = 1 << 16;
     private const int MaxNameLength = 512;
+
+    // The most arguments, or local variables, that the JIT compiles: a count above it is damage.
+    private const uint MaxVariables = ushort.MaxValue;
+
     private const int MaxTieredVersions = 16;
     private const int MaxExceptionClauses = 4096;
     private const int MaxSlots = 1 << 16;
@@ -131,20 +137,29 @@ internal sealed unsafe class DacProcess : IDisposable
     private readonly SymbolStoreFileLocator _files;
     private readonly ulong _runtimeBase;
     private readonly ModuleInfo[] _modules;
+    private readonly IReadOnlySet<ulong> _flat;
     private readonly Dictionary<ulong, ImageFile?> _images = [];
     private readonly List<ulong> _unreadable = [];
+
+    // The entries that the dump lacks of the runtime's table of basic types, by address; null before one was needed.
+    private Dictionary<ulong, ulong>? _basicTypes;
+
+    // The last address of a pointer that the library asked for and the dump lacks.
+    private ulong _missed;
+
     private GCHandle _self;
     private nint _target;
     private nint _locator;
     private nint _library;
     private nint _process;
 
-    private DacProcess(IDataReader reader, ModuleInfo[] images, SymbolStoreFileLocator files, ulong runtimeBase)
+    private DacProcess(IDataReader reader, ModuleInfo[] images, IReadOnlySet<ulong> flat, SymbolStoreFileLocator files, ulong runtimeBase)
     {
         _reader = reader;
         _files = files;
         _runtimeBase = runtimeBase;
         _modules = images;
+        _flat = flat;
         _self = GCHandle.Alloc(this);
         _target = Instance(TargetMethods);
         _locator = Instance(LocatorMethods);
@@ -156,12 +171,13 @@ internal sealed unsafe class DacProcess : IDisposable
     /// </summary>
     /// <param name="reader">The dump.</param>
     /// <param name="images">The images whose files stand in for the memory the dump lacks: <see cref="DumpModules.Images"/>.</param>
+    /// <param name="flat">Which of the images are laid out as their files are: <see cref="DumpModules.FlatImages"/>.</param>
     /// <param name="files">Finds those files.</param>
     /// <param name="dacPath">The library.</param>
     /// <param name="runtimeBase">Where the runtime module is loaded in the dumped process.</param>
     /// <param name="verifySignature">Whether a Windows library must be signed by Microsoft, as ClrMD checks it.</param>
     /// <param name="failure">Why it could not be made; null when it was.</param>
-    public static DacProcess? TryCreate(IDataReader reader, ModuleInfo[] images, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
+    public static DacProcess? TryCreate(IDataReader reader, ModuleInfo[] images, IReadOnlySet<ulong> flat, SymbolStoreFileLocator files, string dacPath, ulong runtimeBase, bool verifySignature, out string? failure)
     {
         if (reader.PointerSize != 8 || !Environment.Is64BitProcess)
         {
@@ -169,7 +185,7 @@ internal sealed unsafe class DacProcess : IDisposable
             return null;
         }
 
-        var lookup = new DacProcess(reader, images, files, runtimeBase);
+        var lookup = new DacProcess(reader, images, flat, files, runtimeBase);
         try
         {
             lookup.Open(dacPath, verifySignature);
@@ -181,6 +197,34 @@ internal sealed unsafe class DacProcess : IDisposable
             failure = $"{ex.GetType().Name}: {ex.Message}";
             lookup.Dispose();
             return null;
+        }
+    }
+
+    /// <summary>
+    /// Sets what gives <see cref="BasicTypesOf"/> the dump's runtime, for a dump that lacks the runtime's own table of them.
+    /// The library reads no variable of such a type without it.
+    /// </summary>
+    public Func<IEnumerable<(ulong Type, ulong Owner)>>? BasicTypes { private get; set; }
+
+    /// <summary>
+    /// The method tables of the types that a signature names by a number alone, such as <c>int</c> and <c>string</c>, each with
+    /// that of a type that has a field of it: the type itself, such as the value of an <c>int</c>, except for <c>object</c>.
+    /// </summary>
+    public static IEnumerable<(ulong Type, ulong Owner)> BasicTypesOf(ClrRuntime runtime)
+    {
+        ClrModule library = runtime.BaseClassLibrary;
+        foreach ((ulong type, _) in library.EnumerateTypeDefToMethodTableMap())
+        {
+            if (runtime.GetTypeByMethodTable(type) is { IsPrimitive: true, IsEnum: false })
+            {
+                yield return (type, type);
+            }
+        }
+
+        yield return (runtime.Heap.StringType.MethodTable, runtime.Heap.StringType.MethodTable);
+        if (runtime.Heap.GetTypeByName(library, "System.Delegate") is { } target)
+        {
+            yield return (runtime.Heap.ObjectType.MethodTable, target.MethodTable);
         }
     }
 
@@ -228,20 +272,33 @@ internal sealed unsafe class DacProcess : IDisposable
     /// -1 for no IL, -2 for the prolog, -3 for the epilog. Null when no method's native code holds the address, or the
     /// runtime's map of that code cannot be read.
     /// </summary>
-    public int? IlOffset(ulong address)
+    public int? IlOffset(ulong address) => IlOffsets(address, 1, address) is [var (_, offset)] ? offset : null;
+
+    /// <summary>
+    /// What <see cref="IlOffset"/> gives for each byte of a method's native code, as the addresses where it changes, in
+    /// order. Empty when the runtime's map of the code cannot be read.
+    /// </summary>
+    /// <param name="start">The first byte.</param>
+    /// <param name="size">How many bytes.</param>
+    /// <param name="known">
+    /// An address in the same method's code whose byte the dump has: the library finds the method by it, and then maps the
+    /// other bytes without reading them, of which a heap dump that Windows wrote can have only those next to a frame's stop.
+    /// </param>
+    /// <remarks>Unlike the map as a whole, which the runtime gives for a method's current code alone, this is of the code at the address.</remarks>
+    public IReadOnlyList<(ulong Start, int Offset)> IlOffsets(ulong start, ulong size, ulong known)
     {
         lock (_lock)
         {
             if (_process == 0)
             {
-                return null;
+                return [];
             }
 
             nint* methods = *(nint**)_process;
             ulong handle;
-            if (((delegate* unmanaged<nint, ulong, nint, ulong*, int>)methods[StartEnumMethodInstancesByAddress])(_process, address, 0, &handle) != S_OK)
+            if (((delegate* unmanaged<nint, ulong, nint, ulong*, int>)methods[StartEnumMethodInstancesByAddress])(_process, known, 0, &handle) != S_OK)
             {
-                return null;
+                return [];
             }
 
             try
@@ -251,13 +308,9 @@ internal sealed unsafe class DacProcess : IDisposable
                 {
                     try
                     {
-                        nint* instanceMethods = *(nint**)instance;
-                        uint count;
-                        uint offset;
-                        int result = ((delegate* unmanaged<nint, ulong, uint, uint*, uint*, int>)instanceMethods[GetILOffsetsByAddress])(instance, address, 1, &count, &offset);
-                        if (result == S_OK && count >= 1)
+                        if (IlOffsets(instance, start, size) is { Count: > 0 } found)
                         {
-                            return (int)offset;
+                            return found;
                         }
                     }
                     finally
@@ -266,13 +319,31 @@ internal sealed unsafe class DacProcess : IDisposable
                     }
                 }
 
-                return null;
+                return [];
             }
             finally
             {
                 ((delegate* unmanaged<nint, ulong, int>)methods[EndEnumMethodInstancesByAddress])(_process, handle);
             }
         }
+    }
+
+    private static List<(ulong Start, int Offset)> IlOffsets(nint instance, ulong start, ulong size)
+    {
+        List<(ulong Start, int Offset)> found = [];
+        nint* methods = *(nint**)instance;
+        for (ulong address = start; address < start + size; address++)
+        {
+            uint count;
+            uint offset;
+            if (((delegate* unmanaged<nint, ulong, uint, uint*, uint*, int>)methods[GetILOffsetsByAddress])(instance, address, 1, &count, &offset) == S_OK && count >= 1
+                && (found.Count == 0 || found[^1].Offset != (int)offset))
+            {
+                found.Add((address, (int)offset));
+            }
+        }
+
+        return found;
     }
 
     /// <summary>
@@ -333,11 +404,12 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    private static List<DacFrame> Walk(nint walk, (ulong StackPointer, ulong InstructionPointer)? last)
+    private List<DacFrame> Walk(nint walk, (ulong StackPointer, ulong InstructionPointer)? last)
     {
         List<DacFrame> frames = [];
         nint* methods = *(nint**)walk;
         byte* context = stackalloc byte[X64ContextSize];
+        ulong interruption = 0;
         do
         {
             uint size;
@@ -351,6 +423,7 @@ internal sealed unsafe class DacProcess : IDisposable
             ulong explicitFrame = 0;
             if (((delegate* unmanaged<nint, uint, uint, byte*, uint, ulong*, int>)methods[StackWalkRequest])(walk, RequestFrameData, 0, null, sizeof(ulong), &explicitFrame) == S_OK && explicitFrame != 0)
             {
+                interruption = explicitFrame;
                 continue;
             }
 
@@ -362,9 +435,14 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                List<DacVariable>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex, out bool failed);
-                List<DacVariable>? locals = failed ? null : Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex, out failed);
-                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), failed ? null : arguments, locals, failed));
+                List<DacVariable?>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex);
+                List<DacVariable?>? locals = Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex);
+                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), arguments, locals)
+                {
+                    Registers = X64Registers.From(*(AMD64Context*)context),
+                    RuntimeFrame = interruption,
+                });
+                interruption = 0;
             }
             finally
             {
@@ -381,11 +459,10 @@ internal sealed unsafe class DacProcess : IDisposable
         return frames;
     }
 
-    // The arguments, or the local variables, of a frame; null when the library cannot read the method's signature, or
-    // for locals its IL header, which lists them, or fails to read one of them. The library knows no names of locals.
-    private static List<DacVariable>? Variables(nint frame, int countSlot, int itemSlot, out bool failed)
+    // The arguments, or the local variables, of a frame, null for each that the library fails to read; null when it cannot
+    // read the method's signature, or for locals its IL header, which lists them. The library knows no names of locals.
+    private List<DacVariable?>? Variables(nint frame, int countSlot, int itemSlot)
     {
-        failed = false;
         nint* methods = *(nint**)frame;
         uint count;
         // S_FALSE with a count of 0 when the method has no arguments, or its signature no locals.
@@ -394,21 +471,26 @@ internal sealed unsafe class DacProcess : IDisposable
             return null;
         }
 
-        List<DacVariable> variables = new((int)Math.Min(count, 64));
+        List<DacVariable?> variables = new((int)Math.Min(count, 64));
         char* name = stackalloc char[MaxNameLength];
-        for (uint i = 0; i < count; i++)
+        for (uint i = 0; i < Math.Min(count, MaxVariables); i++)
         {
             name[0] = '\0';
             uint nameLength;
             nint value;
-            int result = ((delegate* unmanaged<nint, uint, nint*, uint, uint*, char*, int>)methods[itemSlot])(frame, i, &value, MaxNameLength, &nameLength, name);
+            var read = (delegate* unmanaged<nint, uint, nint*, uint, uint*, char*, int>)methods[itemSlot];
+            int result = read(frame, i, &value, MaxNameLength, &nameLength, name);
+            if (result != S_OK && SupplyBasicTypes())
+            {
+                result = read(frame, i, &value, MaxNameLength, &nameLength, name);
+            }
+
             name[MaxNameLength - 1] = '\0';
             string variableName = new(name);
             if (result != S_OK || value == 0)
             {
-                // SOS prints no further variable of the frame either.
-                failed = true;
-                return null;
+                variables.Add(null);
+                continue;
             }
 
             try
@@ -422,6 +504,62 @@ internal sealed unsafe class DacProcess : IDisposable
         }
 
         return variables;
+    }
+
+    // The library finds a basic type in a table that the runtime keeps. The heap dumps that .NET 10 writes on Windows lack it,
+    // though not the types. The address that the library asks for in vain when it describes a field of such a type is the
+    // type's entry in the table, and with the entry it names the type. Whether any was found, the first time only.
+    private bool SupplyBasicTypes()
+    {
+        if (_basicTypes is not null)
+        {
+            return false;
+        }
+
+        _basicTypes = [];
+        if (Interface(ISOSDacInterface) is not (not 0 and var sos))
+        {
+            return false;
+        }
+
+        try
+        {
+            nint* methods = *(nint**)sos;
+            var describe = (delegate* unmanaged<nint, ulong, FieldDescData*, int>)methods[GetFieldDescData];
+            foreach ((ulong type, ulong owner) in BasicTypes?.Invoke() ?? [])
+            {
+                MethodTableFieldData fields;
+                if (((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)methods[GetMethodTableFieldData])(sos, owner, &fields) != S_OK)
+                {
+                    continue;
+                }
+
+                ulong field = fields.FirstField;
+                for (int left = fields.NumInstanceFields + fields.NumStaticFields; left > 0 && field != 0; left--)
+                {
+                    FieldDescData described;
+                    _missed = 0;
+                    describe(sos, field, &described);
+                    if (_missed is not 0 and var entry && _basicTypes.TryAdd(entry, type))
+                    {
+                        if (describe(sos, field, &described) == S_OK && described.MethodTableOfType == type)
+                        {
+                            break;
+                        }
+
+                        _basicTypes.Remove(entry);
+                    }
+
+                    field = described.NextField;
+                }
+            }
+        }
+        finally
+        {
+            ReleaseInstance(sos);
+        }
+
+        return _basicTypes.Count > 0;
     }
 
     private static DacVariable Read(string name, nint value)
@@ -1417,6 +1555,24 @@ internal sealed unsafe class DacProcess : IDisposable
         public ushort ContextStaticsSize;
     }
 
+    // DacpFieldDescData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FieldDescData
+    {
+        public int Type;
+        public int SignatureType;
+        public ulong MethodTableOfType;
+        public ulong ModuleOfType;
+        public uint TokenOfType;
+        public uint Field;
+        public ulong MethodTableOfEnclosingClass;
+        public uint Offset;
+        public int IsThreadStatic;
+        public int IsContextStatic;
+        public int IsStatic;
+        public ulong NextField;
+    }
+
     // SOSMethodData.
     [StructLayout(LayoutKind.Sequential)]
     private struct MethodData
@@ -1515,7 +1671,7 @@ internal sealed unsafe class DacProcess : IDisposable
         {
             image = module.Kind == ModuleKind.Elf
                 ? _files.FindElfImage(module.FileName, module.BuildId) is { } elf ? ElfImage.Open(elf.Path) : null
-                : _files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true) is { } path ? PEImage.Open(path) : null;
+                : _files.FindPEImage(module.FileName, module.IndexTimeStamp, module.IndexFileSize, checkProperties: true) is { } path ? PEImage.Open(path, _flat.Contains(module.ImageBase)) : null;
             _images[module.ImageBase] = image;
         }
 
@@ -1541,10 +1697,11 @@ internal sealed unsafe class DacProcess : IDisposable
         public void Dispose() => Handle.Dispose();
     }
 
-    // A PE file read as the loader lays it out: the headers at the start, each section at its relative address.
-    private sealed class PEImage(SafeFileHandle file, PEHeaders headers) : ImageFile(file)
+    // A PE file read as the loader lays it out, the headers at the start and each section at its relative address, or for a
+    // flat image as the file is.
+    private sealed class PEImage(SafeFileHandle file, PEHeaders headers, bool flat) : ImageFile(file)
     {
-        public static PEImage? Open(string path)
+        public static PEImage? Open(string path, bool flat)
         {
             PEHeaders headers;
             try
@@ -1557,11 +1714,16 @@ internal sealed unsafe class DacProcess : IDisposable
                 return null;
             }
 
-            return new PEImage(File.OpenHandle(path), headers);
+            return new PEImage(File.OpenHandle(path), headers, flat);
         }
 
         public override int Read(int rva, Span<byte> buffer)
         {
+            if (flat)
+            {
+                return RandomAccess.Read(Handle, buffer, rva);
+            }
+
             if (headers.PEHeader is { } pe && rva < pe.SizeOfHeaders)
             {
                 return RandomAccess.Read(Handle, buffer[..Math.Min(buffer.Length, pe.SizeOfHeaders - rva)], rva);
@@ -1708,6 +1870,19 @@ internal sealed unsafe class DacProcess : IDisposable
                 count = lookup.ReadImage(address, span);
             }
 
+            if (count <= 0 && size == sizeof(ulong))
+            {
+                if (lookup._basicTypes?.TryGetValue(address, out ulong type) == true)
+                {
+                    *(ulong*)buffer = type;
+                    count = sizeof(ulong);
+                }
+                else
+                {
+                    lookup._missed = address;
+                }
+            }
+
             if (count <= 0 && lookup._process == 0 && lookup._unreadable.Count < 5)
             {
                 lookup._unreadable.Add(address);
@@ -1777,13 +1952,40 @@ internal sealed unsafe class DacProcess : IDisposable
 /// <summary>A managed frame as the runtime's data access library walks it.</summary>
 /// <param name="StackPointer">The frame's stack pointer.</param>
 /// <param name="InstructionPointer">The frame's instruction pointer.</param>
-/// <param name="Arguments">The arguments, <c>this</c> first; null when the library cannot read the method's signature.</param>
-/// <param name="Locals">
-/// The local variables, by slot; null when the library cannot read the method's IL header, as for a method without
-/// locals or a dump that lacks the header.
+/// <param name="ReadArguments">
+/// The arguments, <c>this</c> first, null for one that the library failed to read, as it does when the dump lacks its type;
+/// null when the library cannot read the method's signature.
 /// </param>
-/// <param name="Failed">Whether the library failed to read one of the variables, when neither list is given.</param>
-internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable>? Arguments, IReadOnlyList<DacVariable>? Locals, bool Failed);
+/// <param name="ReadLocals">
+/// The local variables, by slot, in the same way; null when the library cannot read the method's IL header, as for a method
+/// without locals or a dump that lacks the header.
+/// </param>
+internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IReadOnlyList<DacVariable?>? ReadArguments, IReadOnlyList<DacVariable?>? ReadLocals)
+{
+    /// <summary>Whether the library failed to read one of the variables. SOS then prints no further one of the frame.</summary>
+    public bool Failed => ReadArguments?.Contains(null) == true || ReadLocals?.Contains(null) == true;
+
+    /// <summary>The arguments, when the library read all variables; null otherwise.</summary>
+    public IReadOnlyList<DacVariable>? Arguments { get; } = Whole(ReadArguments, ReadLocals);
+
+    /// <summary>The local variables, when the library read all variables; null otherwise.</summary>
+    public IReadOnlyList<DacVariable>? Locals { get; } = Whole(ReadLocals, ReadArguments);
+
+    /// <summary>
+    /// The registers as the library unwinds them to the frame. In a frame that a fault interrupted, all are as they were at
+    /// the instruction that faulted; in any other, only those that a call preserves are the frame's own.
+    /// </summary>
+    public required X64Registers Registers { get; init; }
+
+    /// <summary>
+    /// The address of the runtime's own frame that stands right above this one, such as the one it keeps for an instruction
+    /// that faulted or a method that throws; 0 when none does.
+    /// </summary>
+    public ulong RuntimeFrame { get; init; }
+
+    private static IReadOnlyList<DacVariable>? Whole(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
+        variables is null || variables.Contains(null) || others?.Contains(null) == true ? null : [.. variables.OfType<DacVariable>()];
+}
 
 /// <summary>An argument or a local variable of a frame as the runtime's data access library reads it.</summary>
 /// <param name="Name">The parameter's name, or <c>this</c>; empty when the library does not know it, as for every local.</param>

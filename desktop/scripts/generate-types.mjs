@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { compile } from 'json-schema-to-typescript';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const schemas = join(root, '..', 'schemas', '1.2');
+const schemas = join(root, '..', 'schemas', '1.3');
 const output = join(root, 'src', 'generated');
 
 // The documents the page reads, and the name of each one's type.
@@ -62,7 +62,7 @@ for (const [file, name] of Object.entries(documents)) {
     schema.title = name;
     const types = await compile(schema, name, {
         additionalProperties: false,
-        bannerComment: `// Generated from schemas/1.2/${file}.schema.json by scripts/generate-types.mjs. Do not edit.`,
+        bannerComment: `// Generated from schemas/1.3/${file}.schema.json by scripts/generate-types.mjs. Do not edit.`,
         declareExternallyReferenced: true,
         unknownAny: true,
         unreachableDefinitions: false,

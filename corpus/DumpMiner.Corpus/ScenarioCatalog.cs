@@ -108,6 +108,14 @@ internal static class ScenarioCatalog
         new DelegateKindsScenario(),
         ProfilerRewrittenIlScenario.Live,
         ProfilerRewrittenIlScenario.Crash,
+        CrashProgramsScenario.Debug,
+        CrashProgramsScenario.Release,
+        CrashProgramsScenario.Optimized,
+        CrashProgramsScenario.Hot,
+        CrashShapesScenario.Debug,
+        CrashShapesScenario.Release,
+        CrashShapesScenario.Optimized,
+        CrashShapesScenario.Hot,
         new LargeHeapScenario(),
         new LargeCacheScenario(),
         UiSyncOverAsyncScenario.WindowsForms,
@@ -149,7 +157,18 @@ internal static class ScenarioCatalog
 #endif
 #endif
 
-    public static Scenario? Find(string name) => All.FirstOrDefault(s => s.Name == name);
+    public static Scenario? Find(string name) => All.Concat(OneByOne).FirstOrDefault(s => s.Name == name);
+
+    /// <summary>
+    /// The crash programs, each in a process of its own that it crashes. There are hundreds, so they are generated only
+    /// when named, and the list has one line for all.
+    /// </summary>
+    private static IEnumerable<Scenario> OneByOne =>
+#if NETFRAMEWORK || WINDOWS || RUNTIME_ASYNC
+        [];
+#else
+        CrashProgramScenario.All;
+#endif
 
     /// <summary>Writes one line per scenario: its name, then its title.</summary>
     public static int WriteList(TextWriter writer)
@@ -159,13 +178,17 @@ internal static class ScenarioCatalog
             writer.WriteLine($"{scenario.Name,-24} {scenario.Title}");
         }
 
+#if !NETFRAMEWORK && !WINDOWS && !RUNTIME_ASYNC
+        writer.WriteLine($"{CrashProgramScenario.NamePattern,-24} One program of a crash-programs scenario, crashed in a process of its own");
+#endif
+
         return 0;
     }
 
     /// <summary>Writes the name of each scenario this build runs, one per line, for the generator.</summary>
     public static int WriteHosted(TextWriter writer)
     {
-        foreach (var scenario in Hosted)
+        foreach (var scenario in Hosted.Concat(OneByOne))
         {
             writer.WriteLine(scenario.Name);
         }

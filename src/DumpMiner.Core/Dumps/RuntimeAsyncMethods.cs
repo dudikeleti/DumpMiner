@@ -22,7 +22,8 @@ internal sealed class RuntimeAsyncMethods
     private const uint HasNativeCodeSlot = 0x20;
     private const uint HasAsyncMethodData = 0x40;
 
-    // AsyncMethodData.Flags: an async form, and the one of a method's two that its author did not write.
+    // AsyncMethodData.Flags: a method that others call as async code does, an async form, and the one of a method's two that its author did not write.
+    private const uint AsyncCall = 0x1;
     private const uint AsyncForm = 0x4;
     private const uint MadeByRuntime = 0x10;
 
@@ -61,10 +62,28 @@ internal sealed class RuntimeAsyncMethods
     /// </summary>
     public bool IsFormOfOtherMethod(ulong methodDesc) => AsyncFlags(methodDesc) is { } flags && (flags & (MadeByRuntime | AsyncForm)) == (MadeByRuntime | AsyncForm);
 
+    /// <summary>
+    /// Whether the code of <paramref name="methodDesc"/> is given the continuation it goes on from: an argument of the
+    /// runtime's own, after <c>this</c> and what tells the type parameters. Such code returns the result, not the task.
+    /// Null when the dump does not show it.
+    /// </summary>
+    public bool? TakesContinuation(ulong methodDesc) => AsyncFlags(methodDesc) is { } flags ? (flags & AsyncCall) != 0 : null;
+
+    // The flags of the slot, none for a method without it; null when they are not in the dump.
     private uint? AsyncFlags(ulong methodDesc)
     {
-        // The flags are 2 bytes, inside the descriptor's 16.
-        if (methodDesc == 0 || _read.UInt32(methodDesc + (uint)_flags) is not { } flags || (flags & HasAsyncMethodData) == 0 || _sizes[flags & ClassMask] is not (> 0 and var size))
+        // The descriptor's flags are 2 bytes, inside its 16.
+        if (methodDesc == 0 || _read.UInt32(methodDesc + (uint)_flags) is not { } flags)
+        {
+            return null;
+        }
+
+        if ((flags & HasAsyncMethodData) == 0)
+        {
+            return 0;
+        }
+
+        if (_sizes[flags & ClassMask] is not (> 0 and var size))
         {
             return null;
         }

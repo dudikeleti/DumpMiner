@@ -3,9 +3,9 @@
 
 using System.Buffers.Binary;
 using System.Reflection;
-using System.Reflection.Metadata;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
@@ -37,14 +37,15 @@ internal sealed class FrameStateReader
     private readonly Dictionary<ulong, StateObject?> _objects = [];
     private readonly Queue<ulong> _pending = new();
     private readonly List<string> _notes = [];
-    private readonly Dictionary<ulong, bool> _debuggable = [];
     private readonly List<(int Frame, int Argument, string Declared)> _heapSearches = [];
+    private readonly CompiledCode _compiled;
     private bool _truncated;
 
     private FrameStateReader(DumpSession session, ClrRuntime runtime)
     {
         _session = session;
         _runtime = runtime;
+        _compiled = new CompiledCode(session);
         _heap = runtime.Heap;
         _memory = session.Target.DataReader;
         _runtimeDirectory = Path.GetDirectoryName(runtime.ClrInfo.ModuleInfo.FileName) ?? string.Empty;
@@ -133,7 +134,7 @@ internal sealed class FrameStateReader
             {
                 DacFrame? live = walk?.FirstOrDefault(f => f.StackPointer == frame.StackPointer && f.Arguments is not null);
                 arguments = live is null ? null : Arguments(method, live, walk!, i);
-                (tier, optimized) = Tier(dac, method, frame.InstructionPointer);
+                (tier, optimized) = _compiled.Tier(method, frame.InstructionPointer);
                 program.Add(new ReadFrame(
                     i,
                     ClrMapping.Method(method),
@@ -196,77 +197,6 @@ internal sealed class FrameStateReader
         };
         return new Result(thread, exception, state, program, sources, _notes);
     }
-
-    // The runtime's tier names the code. A method that is not tiered runs optimized code, as with tiered compilation off
-    // or a method that asks to be optimized at once, unless its module was built for debugging.
-    private (CodeTier? Tier, bool? Optimized) Tier(DacProcess? dac, ClrMethod method, ulong instruction)
-    {
-        if (dac?.CodeOf(instruction) is not { Tier: not DacCodeTier.NotRead and var tier })
-        {
-            return (null, null);
-        }
-
-        CodeTier? code = tier.Reported();
-        bool? optimized = code switch
-        {
-            CodeTier.QuickJitted or CodeTier.QuickJittedInstrumented or CodeTier.MinOpts => false,
-            CodeTier.Optimized or CodeTier.Tier1 or CodeTier.Tier1Instrumented or CodeTier.Tier1Osr or CodeTier.ReadyToRun => true,
-            CodeTier.Untiered => !BuiltForDebugging(method.Type?.Module),
-            _ => null,
-        };
-        return (code, optimized);
-    }
-
-    // A module whose assembly carries DebuggableAttribute with DisableOptimizations runs unoptimized code, as a Debug build does.
-    private bool BuiltForDebugging(ClrModule? module)
-    {
-        if (module is null)
-        {
-            return false;
-        }
-
-        if (_debuggable.TryGetValue(module.Address, out bool known))
-        {
-            return known;
-        }
-
-        bool disabled = false;
-        if (new ModuleSources(_session, module).Metadata() is { Provider: var provider })
-        {
-            using (provider)
-            {
-                MetadataReader reader = provider.GetMetadataReader();
-                foreach (CustomAttributeHandle handle in reader.IsAssembly ? reader.GetAssemblyDefinition().GetCustomAttributes() : [])
-                {
-                    CustomAttribute attribute = reader.GetCustomAttribute(handle);
-                    if (attribute.Constructor.Kind == HandleKind.MemberReference
-                        && reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent is { Kind: HandleKind.TypeReference } parent
-                        && reader.GetTypeReference((TypeReferenceHandle)parent) is var type
-                        && reader.StringComparer.Equals(type.Namespace, "System.Diagnostics")
-                        && reader.StringComparer.Equals(type.Name, "DebuggableAttribute"))
-                    {
-                        // A prolog, then the constructor's arguments: (DebuggingModes) or (bool tracking, bool optimizerDisabled).
-                        BlobReader blob = reader.GetBlobReader(attribute.Value);
-                        blob.ReadUInt16();
-                        if (blob.Length >= 8)
-                        {
-                            disabled = (blob.ReadInt32() & DisableOptimizations) != 0;
-                        }
-                        else if (blob.Length >= 6)
-                        {
-                            blob.ReadBoolean();
-                            disabled = blob.ReadBoolean();
-                        }
-                    }
-                }
-            }
-        }
-
-        _debuggable[module.Address] = disabled;
-        return disabled;
-    }
-
-    private const int DisableOptimizations = 0x100;
 
     private List<StateArgument> Arguments(ClrMethod method, DacFrame frame, IReadOnlyList<DacFrame> walk, int frameIndex)
     {

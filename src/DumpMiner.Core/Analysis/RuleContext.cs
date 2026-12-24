@@ -68,6 +68,9 @@ public sealed class RuleContext
     /// <summary>The exception a live thread is throwing; the same instance for every rule, so it has one evidence ID.</summary>
     internal ExceptionEvidence? ExceptionOf(ClrThread thread) => _state.ExceptionOf(thread);
 
+    /// <summary>An exception that no thread is throwing, such as one that a task keeps, as evidence shows it.</summary>
+    internal ExceptionDetail Describe(ClrException exception) => _state.Describe(exception, thread: null);
+
     /// <summary>
     /// The threads on which the runtime ended the process without an exception that code threw: a stack overflow, a call
     /// to <c>Environment.FailFast</c> or a crash in native code. Found on first use and shared by all rules, so their

@@ -255,3 +255,8 @@ export const rootKind = (kind: string): string => ROOT_KIND[kind] ?? kind;
  */
 export const rootName = (root: { readonly kind: string; readonly name: string | null }): string | null =>
     root.name === null || root.name.toLowerCase() === rootKind(root.kind).toLowerCase() ? null : root.name;
+
+/** A source file by its name, or in the expert view by the path the PDB records. */
+export function sourceFile(file: string, expert: boolean): string {
+    return expert ? file : (file.split(/[\\/]/).at(-1) ?? file);
+}

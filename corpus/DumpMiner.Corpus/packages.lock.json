@@ -203,6 +203,21 @@
           "SQLitePCLRaw.core": "2.1.14"
         }
       },
+      "dumpminer.crashcontract": {
+        "type": "Project"
+      },
+      "dumpminer.crashprograms": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.2.0-dev, )"
+        }
+      },
+      "dumpminer.crashprograms.debug": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.2.0-dev, )"
+        }
+      },
       "dumpminer.unoptimizedcorpus": {
         "type": "Project"
       }
@@ -315,6 +330,21 @@
         "contentHash": "53lrHTKoz5jCmwUjiiYD/mZUr34XCAk+Cd2T5fBrCGs7zI956cBSouWoX5owO67QA45YlzsWKSUJE/Ajc5h1bQ==",
         "dependencies": {
           "SQLitePCLRaw.core": "2.1.14"
+        }
+      },
+      "dumpminer.crashcontract": {
+        "type": "Project"
+      },
+      "dumpminer.crashprograms": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.2.0-dev, )"
+        }
+      },
+      "dumpminer.crashprograms.debug": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.2.0-dev, )"
         }
       },
       "dumpminer.unoptimizedcorpus": {
@@ -439,6 +469,21 @@
           "SQLitePCLRaw.core": "3.0.5"
         }
       },
+      "dumpminer.crashcontract": {
+        "type": "Project"
+      },
+      "dumpminer.crashprograms": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.2.0-dev, )"
+        }
+      },
+      "dumpminer.crashprograms.debug": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.2.0-dev, )"
+        }
+      },
       "dumpminer.unoptimizedcorpus": {
         "type": "Project"
       }
@@ -559,6 +604,21 @@
         "contentHash": "um8YSWduhhuskTG2bHfZrBqMNQOydfU8pcseT+cu5RivOGyoUbCrGXxgoRNTmRYw2VbMWnEZVVFcneZT/5dsBg==",
         "dependencies": {
           "SQLitePCLRaw.core": "3.0.5"
+        }
+      },
+      "dumpminer.crashcontract": {
+        "type": "Project"
+      },
+      "dumpminer.crashprograms": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.2.0-dev, )"
+        }
+      },
+      "dumpminer.crashprograms.debug": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.2.0-dev, )"
         }
       },
       "dumpminer.unoptimizedcorpus": {

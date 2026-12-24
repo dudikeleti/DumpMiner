@@ -287,11 +287,30 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 /// <param name="Kind">What it holds; <see cref="ClrElementType.Struct"/> or <see cref="ClrElementType.Class"/> for a generic instantiation.</param>
 /// <param name="Module">The module whose metadata declares it.</param>
 /// <param name="Token">The TypeDef or TypeRef token that names a struct or enum; 0 for any other type.</param>
-internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule Module, int Token);
-
-/// <summary>Decodes signatures into the types they declare, for <see cref="FrameVariables"/>.</summary>
-internal sealed class DeclaredTypes(MetadataReader metadata, MethodDefinition method, ClrModule module) : ISignatureTypeProvider<DeclaredType, object?>
+internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule Module, int Token)
 {
+    /// <summary>Whether it is an instantiation of a generic type over reference types alone, which all have the layout of the definition.</summary>
+    public bool OverReferences { get; init; }
+
+    /// <summary>Whether it is an instantiation over reference types and type parameters alone.</summary>
+    public bool OverParameters { get; init; }
+
+    /// <summary>Whether a value of the type is a reference to an object.</summary>
+    public bool IsReference => Kind is ClrElementType.Class or ClrElementType.Object or ClrElementType.String or ClrElementType.SZArray or ClrElementType.Array;
+}
+
+/// <summary>Decodes signatures into the types they declare.</summary>
+/// <param name="metadata">The metadata of the module.</param>
+/// <param name="ofType">The type parameters of the type the signature is used in.</param>
+/// <param name="ofMethod">The type parameters of the method the signature is used in.</param>
+/// <param name="module">The module.</param>
+internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHandleCollection ofType, GenericParameterHandleCollection ofMethod, ClrModule module) : ISignatureTypeProvider<DeclaredType, object?>
+{
+    public DeclaredTypes(MetadataReader metadata, MethodDefinition method, ClrModule module)
+        : this(metadata, metadata.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters(), method.GetGenericParameters(), module)
+    {
+    }
+
     public DeclaredType GetPrimitiveType(PrimitiveTypeCode typeCode) => typeCode switch
     {
         PrimitiveTypeCode.Boolean => Primitive("System.Boolean", ClrElementType.Boolean),
@@ -367,14 +386,18 @@ internal sealed class DeclaredTypes(MetadataReader metadata, MethodDefinition me
             }
         }
 
-        return new(string.Join('+', parts), genericType.Kind, module, 0);
+        return new(string.Join('+', parts), genericType.Kind, module, 0)
+        {
+            OverReferences = typeArguments.All(static a => a.IsReference),
+            OverParameters = typeArguments.All(static a => a.IsReference || a.Kind is ClrElementType.Var or ClrElementType.MVar),
+        };
     }
 
     public DeclaredType GetGenericTypeParameter(object? genericContext, int index) =>
-        Parameter(metadata.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters(), index, ClrElementType.Var);
+        Parameter(ofType, index, ClrElementType.Var);
 
     public DeclaredType GetGenericMethodParameter(object? genericContext, int index) =>
-        Parameter(method.GetGenericParameters(), index, ClrElementType.MVar);
+        Parameter(ofMethod, index, ClrElementType.MVar);
 
     private DeclaredType Parameter(GenericParameterHandleCollection parameters, int index, ClrElementType kind) =>
         new(index < parameters.Count ? metadata.GetString(metadata.GetGenericParameter(parameters[index]).Name) : $"!{index}", kind, module, 0);

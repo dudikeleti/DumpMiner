@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/investigation-evaluation.schema.json",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.3/investigation-evaluation.schema.json",
   "title": "DumpMiner investigation evaluation",
   "description": "How well a language model investigates the dumps of a labelled corpus with DumpMiner's tools, under one condition. Published as a JSON Schema (schemas/{version}/investigation-evaluation.schema.json).",
   "type": "object",
@@ -8,7 +8,7 @@
     "schemaVersion": {
       "description": "Version of the report format, \"MAJOR.MINOR\", versioned like the analysis report.",
       "type": "string",
-      "const": "0.2"
+      "const": "0.3"
     },
     "tool": {
       "description": "The tool that ran the evaluation.",

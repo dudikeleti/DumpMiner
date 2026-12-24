@@ -14,6 +14,7 @@ import type {
 } from '../host/protocol';
 import { EXCEPTION_FRAME_ADDRESSES, Frames, GcRootSos, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName } from '../report/format';
+import { MissingValue } from '../report/MissingValue';
 import { TypeName, useNames } from '../report/names';
 import { Answered, Incomplete } from './Answered';
 import { useAnswer, useExplorer, useKept } from './context';
@@ -1178,6 +1179,7 @@ function ExceptionPart({ exception }: { exception: ObjectException }) {
         <section aria-labelledby="exception">
             <h3 id="exception">The exception</h3>
             <p>{exception.message === null ? <span className="mute">No message, or the dump does not hold it.</span> : `“${exception.message}”`}</p>
+            {exception.faultingValue != null && <MissingValue value={exception.faultingValue} />}
             <p className="small mute">HRESULT {hresult(exception.hResult)}</p>
             {exception.frames.length === 0 ? (
                 <p>It was never thrown, or the dump does not hold the stack it was thrown through.</p>
@@ -1198,6 +1200,7 @@ function ExceptionPart({ exception }: { exception: ObjectException }) {
                                     <TypeName type={ex.type} />
                                 </ObjectLink>
                                 {ex.message !== null && `: “${ex.message}”`}
+                                {ex.faultingValue != null && <MissingValue value={ex.faultingValue} />}
                             </li>
                         ))}
                     </ol>

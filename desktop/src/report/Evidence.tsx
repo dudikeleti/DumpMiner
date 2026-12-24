@@ -3,9 +3,8 @@ import { Breakable, NameBreaks } from './Breakable';
 import { Button, Dialog, Heading, Modal, ModalOverlay } from 'react-aria-components';
 import type { AnalysisReport, Finding, StackFrame } from '../host/protocol';
 import { useExpert } from '../app/expert';
-import { bytes, count, csharpNames, duration, exactBytes, fullNames, hresult, isUserFrame, plural, rootKind, rootName, type Names } from './format';
-import { MemberName, TypeName, useNames } from './names';
-import { methodWords } from '../explore/async-words';
+import { bytes, count, csharpNames, duration, exactBytes, hresult, isUserFrame, plural, rootKind, rootName, sourceFile, type Names } from './format';
+import { MemberName, MethodName, methodText, TypeName, useNames } from './names';
 import { ilLabel } from '../explore/il';
 import { stepGloss } from '../explore/chains';
 import { MethodLink, ObjectLink, PlaceLink, ThreadLink } from '../explore/links';
@@ -15,6 +14,7 @@ import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
 import { symbolFromWords } from '../explore/native-names';
 import { CountedObjects, counterSos, leadOf } from './counted';
+import { MissingValue } from './MissingValue';
 import { NativeFaultFacts, nativeLocation } from './NativeFault';
 
 export type Evidence = AnalysisReport['evidence'][string];
@@ -29,15 +29,6 @@ interface ThreadRef {
 export interface OpenEvidence {
     readonly evidenceId: string;
     readonly findingId: string | null;
-}
-
-/** A method in the view's words: in full in the expert view, otherwise as its source names it, a lambda by the method it is in. */
-const methodText = (names: Names, name: string): string => (names === fullNames ? name : methodWords(name));
-
-/** A method's name as the view writes it, as {@link methodText} does, with its full name as its title when shorter. */
-function MethodName({ name }: { name: string }) {
-    const names = useNames();
-    return names === fullNames ? <MemberName name={name} /> : <span title={name}>{methodText(names, name)}</span>;
 }
 
 /**
@@ -110,11 +101,6 @@ export function noLine(frame: Pick<StackFrame, 'module' | 'sourceNote'>): string
         default:
             return 'its source line is not known';
     }
-}
-
-/** A source file by its name, or in the expert view by the path the PDB records. */
-export function sourceFile(file: string, expert: boolean): string {
-    return expert ? file : (file.split(/[\\/]/).at(-1) ?? file);
 }
 
 /** Where a group of threads is in the program's source, with the way to its C#, which marks the line, or why no line is known. */
@@ -1188,6 +1174,7 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
                 </ObjectLink>
             </h3>
             <p>{ex.message === null ? <span className="mute">No message.</span> : `“${ex.message}”`}</p>
+            {ex.faultingValue != null && <MissingValue value={ex.faultingValue} />}
             <p className="small mute">
                 HRESULT {hresult(ex.hResult)}
                 {expert && (

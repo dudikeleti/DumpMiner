@@ -44,14 +44,15 @@ public sealed partial class AnalysisTests
             $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);
 
-        // A message names only what its subjects name, and the native function where a crash faulted: the AI layer hides
-        // a name the dump writes as a sentence through the subjects and that function, wherever a message quotes it.
+        // A message names only what its subjects name, the native function where a crash faulted, and the expression that
+        // was null or zero: the AI layer hides a name the dump writes as a sentence through these, wherever a message quotes it.
         foreach (Finding finding in report.Findings)
         {
             string[] names =
             [
                 .. finding.Subjects.Where(s => s.Kind is SubjectKind.Type or SubjectKind.Method or SubjectKind.Field or SubjectKind.Module).Select(s => s.Id),
                 .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<FatalErrorEvidence>().Select(e => e.FaultLocation?.Function).OfType<string>(),
+                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ExceptionEvidence>().Select(e => e.Exception.FaultingValue?.Expression).OfType<string>(),
             ];
             foreach (Match name in finding.Message.Arguments.SelectMany(a => DottedName().Matches(a.Text)))
             {
@@ -279,9 +280,20 @@ public sealed partial class AnalysisTests
         {
             AnalysisReport report = runner.Analyze(of.DumpPath, new AnalysisOptions { Dump = of.OpenOptions }, TestContext.Current.CancellationToken);
             return report.Rules.ToDictionary(static r => r.RuleId, r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
-                .Select(static f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(static s => s.Kind == SubjectKind.Thread ? "Thread" : $"{s.Kind}:{s.Id}"))}]")
+                .Select(static f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(Named))}]")
                 .Order(StringComparer.Ordinal))));
         }
+
+        // An await of no task fails in the method that awaits when a state machine runs it. Otherwise it fails in the runtime's
+        // own method, or in the one that returned no task when that is compiled into it.
+        static string Named(Subject subject) => subject.Kind switch
+        {
+            SubjectKind.Thread => "Thread",
+            SubjectKind.Method when subject.Id.StartsWith("System.Runtime.CompilerServices.AsyncHelpers.", StringComparison.Ordinal)
+                || subject.Id.Contains(".FlowShapes.NoTask", StringComparison.Ordinal)
+                || subject.Id.EndsWith(".FlowShapes.LoadNoTask", StringComparison.Ordinal) => "Await of no task",
+            _ => $"{subject.Kind}:{subject.Id}",
+        };
     }
 
     private static (Dictionary<string, (RuleOutcome Outcome, OutcomeReason? Reason, string Findings)> Rules, HashSet<string> Traces) Results(

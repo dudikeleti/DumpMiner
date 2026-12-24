@@ -71,7 +71,7 @@ public sealed class ReportSchemaTests
             Assert.True(parts is ["schemas", _, _] && parts[2].EndsWith(".schema.json", StringComparison.Ordinal), $"{file} is not schemas/<version>/<name>.schema.json");
             var schema = JsonNode.Parse(RepositoryFiles.ReadText(file))!.AsObject();
             Assert.Equal($"https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/{file}", (string?)schema["$id"]);
-            if (PublishedSchema.All.FirstOrDefault(s => s.RepositoryPath == file) is not { IsInput: true })
+            if (PublishedSchema.All.FirstOrDefault(s => s.RepositoryPath.EndsWith($"/{parts[2]}", StringComparison.Ordinal)) is not { IsInput: true })
             {
                 Assert.Equal(parts[1], (string?)schema["properties"]!["schemaVersion"]!["const"]);
             }

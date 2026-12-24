@@ -24,9 +24,11 @@ internal sealed class ExceptionInFlightRule : IRule
             + "this is usually the exception that ended the process. In a dump taken while the process was running, "
             + "the exception may still have been caught, so the finding has medium confidence. A thread that runs the catch "
             + "block that caught its exception is a fact worth knowing instead.",
-        MessageFormat = CompositeFormat.Parse("Thread {0} was throwing {1} in {2} when the dump was taken."),
-        OtherMessageFormats = [SeveralThreads, Caught, SeveralCaught],
+        MessageFormat = OneThread,
+        OtherMessageFormats = [SeveralThreads, Caught, SeveralCaught, .. RuleSupport.EachWithMissing(OneThread, SeveralThreads, Caught, SeveralCaught)],
     };
+
+    private static readonly CompositeFormat OneThread = CompositeFormat.Parse("Thread {0} was throwing {1} in {2} when the dump was taken.");
 
     private static readonly CompositeFormat SeveralThreads = CompositeFormat.Parse("Threads {0} were throwing {1} in {2} when the dump was taken.");
 
@@ -87,6 +89,7 @@ internal sealed class ExceptionInFlightRule : IRule
         string exceptionId = context.AddEvidence(exception);
         string? stackId = context.AddStackOf(thread);
         Subject? thrower = RuleSupport.ThrowingFrame(detail) is { } frame ? Subject.Method(frame.Name) : null;
+        MessageArgument[] missing = RuleSupport.MissingArgument(detail.FaultingValue, exceptionId);
 
         if (caughtIn is not null)
         {
@@ -100,12 +103,13 @@ internal sealed class ExceptionInFlightRule : IRule
                     new MessageArgument { Text = detail.Type, EvidenceId = exceptionId },
                     new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
                     new MessageArgument { Text = caughtIn.Id, EvidenceId = exceptionId },
+                    .. missing,
                 ],
                 subjects: thrower is null
                     ? [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), caughtIn]
                     : [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower, caughtIn],
                 evidenceIds: stackId is null ? [exceptionId] : [exceptionId, stackId],
-                messageFormat: Caught);
+                messageFormat: RuleSupport.WithMissing(Caught, detail.FaultingValue));
         }
 
         return context.CreateFinding(
@@ -117,11 +121,13 @@ internal sealed class ExceptionInFlightRule : IRule
                 new MessageArgument { Text = RuleSupport.Id(thread), EvidenceId = stackId ?? exceptionId },
                 new MessageArgument { Text = detail.Type, EvidenceId = exceptionId },
                 new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
+                .. missing,
             ],
             subjects: thrower is null
                 ? [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type)]
                 : [Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower],
             evidenceIds: stackId is null ? [exceptionId] : [exceptionId, stackId],
+            messageFormat: RuleSupport.WithMissing(OneThread, detail.FaultingValue),
             doubt: "One dump cannot show whether the exception was about to be caught.");
     }
 
@@ -150,6 +156,11 @@ internal sealed class ExceptionInFlightRule : IRule
             new MessageArgument { Text = detail.Type, EvidenceId = exceptionIds[0] },
             new MessageArgument { Text = thrower.Id, EvidenceId = exceptionIds[0] },
         ];
+        // What was missing is one thing to say only when it was the same on every thread.
+        FaultingValue? value = throwing.TrueForAll(t => t.Exception.Exception.FaultingValue is { } own && detail.FaultingValue is { } first && (own.Expression, own.Missing) == (first.Expression, first.Missing))
+            ? detail.FaultingValue
+            : null;
+        MessageArgument[] missing = RuleSupport.MissingArgument(value, exceptionIds[0]);
         List<Subject> subjects = [.. throwing.Select(t => Subject.Thread(t.Thread.ManagedThreadId)), Subject.Type(detail.Type), thrower];
 
         return caughtIn is null
@@ -157,19 +168,19 @@ internal sealed class ExceptionInFlightRule : IRule
                 FindingRole.Cause,
                 Severity.High,
                 Confidence.Medium,
-                arguments: arguments,
+                arguments: [.. arguments, .. missing],
                 subjects: subjects,
                 evidenceIds: [threadsId, .. exceptionIds, .. stackIds],
-                messageFormat: SeveralThreads,
+                messageFormat: RuleSupport.WithMissing(SeveralThreads, value),
                 doubt: "One dump cannot show whether the exceptions were about to be caught.")
             : context.CreateFinding(
                 FindingRole.Info,
                 Severity.Info,
                 Confidence.High,
-                arguments: [.. arguments, new MessageArgument { Text = caughtIn.Id, EvidenceId = exceptionIds[0] }],
+                arguments: [.. arguments, new MessageArgument { Text = caughtIn.Id, EvidenceId = exceptionIds[0] }, .. missing],
                 subjects: [.. subjects, caughtIn],
                 evidenceIds: [threadsId, .. exceptionIds, .. stackIds],
-                messageFormat: SeveralCaught);
+                messageFormat: RuleSupport.WithMissing(SeveralCaught, value));
     }
 
     private static string RuntimesOwn(List<ClrThread> threads) => threads is [var only]

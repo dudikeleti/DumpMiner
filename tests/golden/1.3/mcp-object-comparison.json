@@ -1,0 +1,109 @@
+{
+  "schemaVersion": "1.3",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "left": {
+    "address": "0x7f3a2c4e1000",
+    "type": "System.Byte[]",
+    "methodTable": "0x7f3a3a1b9cd0",
+    "size": 4120,
+    "generation": "gen2"
+  },
+  "right": {
+    "address": "0x7f3a2c4e2018",
+    "type": "System.Byte[]",
+    "methodTable": "0x7f3a3a1b9cd0",
+    "size": 4120,
+    "generation": "gen0"
+  },
+  "sameType": true,
+  "compared": "elements",
+  "equal": false,
+  "differences": 1204,
+  "notCompared": 0,
+  "fields": null,
+  "page": {
+    "total": 1204,
+    "truncated": true,
+    "nextCursor": "c2"
+  },
+  "elements": {
+    "leftLength": 4096,
+    "rightLength": 4096,
+    "total": 1204,
+    "skip": 0,
+    "truncated": true,
+    "nextElement": 17,
+    "items": [
+      {
+        "index": 3,
+        "left": {
+          "index": 3,
+          "kind": "value",
+          "value": null,
+          "enumMember": null,
+          "address": null,
+          "objectType": null,
+          "fields": null,
+          "structNote": null
+        },
+        "right": {
+          "index": 3,
+          "kind": "value",
+          "value": null,
+          "enumMember": null,
+          "address": null,
+          "objectType": null,
+          "fields": null,
+          "structNote": null
+        },
+        "equal": false
+      },
+      {
+        "index": 9,
+        "left": {
+          "index": 9,
+          "kind": "value",
+          "value": null,
+          "enumMember": null,
+          "address": null,
+          "objectType": null,
+          "fields": null,
+          "structNote": null
+        },
+        "right": {
+          "index": 9,
+          "kind": "value",
+          "value": null,
+          "enumMember": null,
+          "address": null,
+          "objectType": null,
+          "fields": null,
+          "structNote": null
+        },
+        "equal": false
+      }
+    ]
+  },
+  "text": null,
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 1
+  },
+  "next": [
+    {
+      "tool": "compare_objects",
+      "arguments": {
+        "handle": "abcd-1",
+        "left": "0x7f3a2c4e1000",
+        "right": "0x7f3a2c4e2018",
+        "cursor": "c2",
+        "maxItems": 2
+      },
+      "reason": "More differing elements follow."
+    }
+  ]
+}

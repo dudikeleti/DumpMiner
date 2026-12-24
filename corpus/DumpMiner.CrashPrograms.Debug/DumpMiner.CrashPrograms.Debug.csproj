@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The crash programs of DumpMiner.CrashPrograms, from the same sources, as a debug build compiles them. -->
+  <PropertyGroup>
+    <Optimize>false</Optimize>
+    <DefineConstants>$(DefineConstants);DEBUG</DefineConstants>
+    <Description>Crash programs of the dump corpus, compiled without optimizations, as in a debug build.</Description>
+  </PropertyGroup>
+
+  <Import Project="../DumpMiner.CrashPrograms/CrashPrograms.props" />
+
+  <ItemGroup>
+    <Compile Include="../DumpMiner.CrashPrograms/**/*.cs" Exclude="../DumpMiner.CrashPrograms/bin/**;../DumpMiner.CrashPrograms/obj/**" LinkBase="Sources" />
+  </ItemGroup>
+
+</Project>

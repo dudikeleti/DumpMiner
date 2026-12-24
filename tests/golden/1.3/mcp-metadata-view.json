@@ -1,0 +1,118 @@
+{
+  "schemaVersion": "1.3",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "target": "Shop.dll!Shop.CacheEntry",
+  "item": {
+    "kind": "type",
+    "name": "Shop.CacheEntry",
+    "module": "Shop.dll",
+    "metadataToken": "0x02000011",
+    "method": null
+  },
+  "source": "dump",
+  "module": null,
+  "references": null,
+  "page": {
+    "total": 9,
+    "truncated": true,
+    "nextCursor": "c4"
+  },
+  "types": null,
+  "type": {
+    "token": "0x02000011",
+    "name": "Shop.CacheEntry",
+    "kind": "class",
+    "declaration": "public sealed class CacheEntry",
+    "baseType": "System.Object",
+    "interfaces": [
+      "System.IDisposable"
+    ],
+    "attributes": [
+      {
+        "type": "System.Diagnostics.DebuggerDisplayAttribute",
+        "arguments": "\"<withheld>\""
+      }
+    ],
+    "layout": {
+      "kind": "auto",
+      "packing": 0,
+      "size": 0
+    },
+    "methodTable": "0x7f3a80a1c450",
+    "members": {
+      "total": 9,
+      "skip": 0,
+      "truncated": true,
+      "fields": [
+        {
+          "token": "0x04000031",
+          "name": "Prefix",
+          "declaration": "public const string Prefix",
+          "constant": "\"<withheld>\"",
+          "offset": null,
+          "attributes": []
+        },
+        {
+          "token": "0x04000032",
+          "name": "_value",
+          "declaration": "private byte[] _value",
+          "constant": null,
+          "offset": null,
+          "attributes": []
+        }
+      ],
+      "methods": [
+        {
+          "token": "0x0600002a",
+          "name": "Refresh",
+          "declaration": "public void Refresh(int attempts)",
+          "rva": "0x2104",
+          "attributes": [],
+          "methodDesc": "0x7f3a80a1c3d8",
+          "compiled": true
+        }
+      ],
+      "properties": [
+        {
+          "token": "0x17000009",
+          "name": "Size",
+          "declaration": "public int Size { get; }",
+          "getter": "0x0600002c",
+          "setter": null,
+          "attributes": []
+        }
+      ],
+      "events": [],
+      "nestedTypes": []
+    }
+  },
+  "notes": [],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 2
+  },
+  "next": [
+    {
+      "tool": "get_metadata",
+      "arguments": {
+        "handle": "abcd-1",
+        "target": "Shop.dll!Shop.CacheEntry",
+        "cursor": "c4",
+        "maxItems": 4
+      },
+      "reason": "More members follow."
+    },
+    {
+      "tool": "decompile",
+      "arguments": {
+        "handle": "abcd-1",
+        "target": "Shop.dll!Shop.CacheEntry"
+      },
+      "reason": "The type's C#."
+    }
+  ]
+}

@@ -1,0 +1,144 @@
+{
+  "schemaVersion": "1.3",
+  "tool": {
+    "name": "DumpMiner",
+    "version": "2.0.0-test"
+  },
+  "dump": {
+    "path": "/dumps/shop.dmp",
+    "os": "linux",
+    "architecture": "X64",
+    "runtimes": [
+      {
+        "kind": "core",
+        "version": "11.0.0",
+        "fileVersion": "11.0.26.53018",
+        "runtimeModulePath": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so",
+        "dac": {
+          "path": "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so",
+          "source": "runtime-directory",
+          "verification": "build-identity"
+        },
+        "dacNotes": [
+          "Matched the runtime build in /usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0."
+        ],
+        "threads": 5,
+        "managedHeapBytes": 184176,
+        "managedHeapCoverage": 1,
+        "managedHeapWalkable": true,
+        "isServerGC": false,
+        "error": null,
+        "errorCode": null
+      }
+    ],
+    "symbolNotes": [],
+    "capturedAt": null,
+    "entryAssembly": null,
+    "programFiles": null
+  },
+  "status": "complete",
+  "reasonCode": null,
+  "count": 2,
+  "periodic": 2,
+  "queues": [
+    {
+      "index": 1,
+      "address": "0x7fe131c0b6a8",
+      "shortTimers": 0,
+      "longTimers": 2
+    }
+  ],
+  "callbacks": [
+    {
+      "kind": "timer",
+      "callback": {
+        "name": "Shop.Pricing.PriceWatcher.Refresh",
+        "signature": "Shop.Pricing.PriceWatcher.Refresh(System.Object)",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000057",
+        "methodDesc": "0x7f49ac7f7c40"
+      },
+      "count": 1,
+      "periodic": 1,
+      "period": 60000
+    },
+    {
+      "kind": "timers-timer",
+      "callback": {
+        "name": "Shop.Audit.AuditFlusher.OnFlush",
+        "signature": "Shop.Audit.AuditFlusher.OnFlush(System.Object, System.Timers.ElapsedEventArgs)",
+        "module": "Shop.dll",
+        "metadataToken": "0x06000063",
+        "methodDesc": "0x7f49ac7f7d58"
+      },
+      "count": 1,
+      "periodic": 1,
+      "period": 10000
+    }
+  ],
+  "timers": {
+    "total": 2,
+    "skip": 0,
+    "truncated": false,
+    "items": [
+      {
+        "address": "0x7fe131c49040",
+        "kind": "timers-timer",
+        "queue": 1,
+        "list": "long-timers",
+        "dueTime": 10000,
+        "period": 10000,
+        "startTicks": 1294023,
+        "callback": {
+          "name": "System.Timers.Timer.MyTimerCallback",
+          "signature": "System.Timers.Timer.MyTimerCallback(System.Object)",
+          "module": "System.ComponentModel.TypeConverter.dll",
+          "metadataToken": "0x06000a1e",
+          "methodDesc": "0x7f49ac9e1e08"
+        },
+        "delegate": "0x7fe131c49010",
+        "target": {
+          "address": "0x7fe131c48fa0",
+          "type": "System.Timers.Timer"
+        },
+        "state": {
+          "address": "0x7fe131c48ff8",
+          "type": "System.Object"
+        },
+        "elapsedHandlers": [
+          {
+            "name": "Shop.Audit.AuditFlusher.OnFlush",
+            "signature": "Shop.Audit.AuditFlusher.OnFlush(System.Object, System.Timers.ElapsedEventArgs)",
+            "module": "Shop.dll",
+            "metadataToken": "0x06000063",
+            "methodDesc": "0x7f49ac7f7d58"
+          }
+        ]
+      },
+      {
+        "address": "0x7fe131c2c1d8",
+        "kind": "timer",
+        "queue": 1,
+        "list": "long-timers",
+        "dueTime": 60000,
+        "period": 60000,
+        "startTicks": 1293871,
+        "callback": {
+          "name": "Shop.Pricing.PriceWatcher.Refresh",
+          "signature": "Shop.Pricing.PriceWatcher.Refresh(System.Object)",
+          "module": "Shop.dll",
+          "metadataToken": "0x06000057",
+          "methodDesc": "0x7f49ac7f7c40"
+        },
+        "delegate": "0x7fe131c2c1a8",
+        "target": {
+          "address": "0x7fe131c2c180",
+          "type": "Shop.Pricing.PriceWatcher"
+        },
+        "state": null,
+        "elapsedHandlers": null
+      }
+    ]
+  },
+  "notes": []
+}

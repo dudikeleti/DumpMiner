@@ -149,6 +149,26 @@ public sealed class McpRedactorTests
     }
 
     [Theory]
+    [InlineData(false, false, """quotas["<withheld>"].Limit""", "Cache.cs")]
+    [InlineData(true, true, """quotas["images"].Limit""", "/src/Shop/Cache.cs")]
+    public void The_string_literals_and_the_path_of_what_was_null_are_withheld_unless_they_are_included(bool contents, bool paths, string expression, string file)
+    {
+        AnalysisReport report = SampleReport.WithMissingValue();
+        var redactor = new McpRedactor(paths, includeExceptionMessages: true, contents);
+
+        Finding finding = redactor.Finding(report.Findings[^1], report);
+        Verdict verdict = redactor.Verdict(report);
+        var evidence = Assert.IsType<ExceptionEvidence>(redactor.Evidence(report.Evidence["E6"], maxFrames: 2));
+
+        string sentence = $"Thread 4 was throwing System.InvalidOperationException: {expression} was null.";
+        Assert.Equal(sentence, finding.Message.Text);
+        Assert.Equal(sentence, verdict.Text);
+        Assert.Equal(expression, evidence.Exception.FaultingValue?.Expression);
+        Assert.Equal(file, evidence.Exception.FaultingValue?.Source?.File);
+        Assert.Equal(contents ? 0 : 3, redactor.Redactions.ObjectContents);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void The_C_library_s_abort_message_is_withheld_from_the_finding_the_verdict_and_the_evidence(bool include)

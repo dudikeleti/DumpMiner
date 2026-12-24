@@ -57,14 +57,14 @@ internal sealed partial class HiddenNames
     private static readonly FrozenSet<string> NameProperties = FrozenSet.Create(
         StringComparer.Ordinal,
         "id", "type", "name", "field", "method", "module", "frames", "objectType", "elementType", "declaringType", "enumMember", "entryAssembly", "operationName",
-        "baseType", "interfaces", "function", "symbol", "member", "members", "heldBy", "types", "similarTypes");
+        "baseType", "interfaces", "function", "symbol", "property", "member", "members", "heldBy", "types", "similarTypes");
 
     // Properties that hold code, which names what it calls, loads or catches: an IL instruction's operand, a method's
     // signature, an exception clause's catch type.
     private static readonly FrozenSet<string> CodeProperties = FrozenSet.Create(StringComparer.Ordinal, "operand", "signature", "catchType");
 
-    // Properties that hold C#: a decompiled method or type, and a declaration.
-    private static readonly FrozenSet<string> CSharpProperties = FrozenSet.Create(StringComparer.Ordinal, "code", "declaration");
+    // Properties that hold C#: a decompiled method or type, a declaration, and an expression that was null or zero.
+    private static readonly FrozenSet<string> CSharpProperties = FrozenSet.Create(StringComparer.Ordinal, "code", "declaration", "expression", "from");
 
     // C#'s keywords, which a run of words in code holds between its names.
     private static readonly FrozenSet<string>.AlternateLookup<ReadOnlySpan<char>> CSharpKeywords = FrozenSet.Create(

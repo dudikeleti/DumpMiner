@@ -1,0 +1,118 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Collections.Immutable;
+
+namespace DumpMiner.Code;
+
+/// <summary>What the caller of a frame passed as an argument.</summary>
+/// <param name="Place">The expression.</param>
+/// <param name="Frame">The position of the caller's frame.</param>
+/// <param name="Native">The value in the caller's native code; null when it was not read.</param>
+internal readonly record struct PassedValue(CodePlace Place, int Frame, NativeValue? Native);
+
+/// <summary>Finds what a frame of the stack was called with, in the code of its caller.</summary>
+internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, OriginMatcher origins)
+{
+    private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>> _statements = [];
+
+    /// <summary>The operations of the statement a frame stopped in.</summary>
+    public IReadOnlyList<ScopedOperation> Statement(CrashFrame frame)
+    {
+        if (!_statements.TryGetValue(frame, out IReadOnlyList<ScopedOperation>? found))
+        {
+            found = StatementOperations.Of(frame, expressions);
+            _statements.Add(frame, found);
+        }
+
+        return found;
+    }
+
+    /// <summary>The operations of the whole method of a frame; null when its IL is not read.</summary>
+    public IReadOnlyList<ScopedOperation>? Method(CrashFrame frame) => StatementOperations.OfMethod(frame, expressions);
+
+    /// <summary>The calls in the statement a frame stopped in, in the order they run.</summary>
+    public IEnumerable<(ScopedOperation Operation, ILCall Call)> Calls(CrashFrame frame) => Calls(Statement(frame));
+
+    private static IEnumerable<(ScopedOperation Operation, ILCall Call)> Calls(IReadOnlyList<ScopedOperation> operations) =>
+        operations.Select(static o => (Operation: o, Call: o.Scope.Flow.CallAt(o.Index)!)).Where(static c => c.Call is not null);
+
+    /// <summary>
+    /// The expression that the caller of a frame passed as one of its arguments, counting <c>this</c>; null when the caller's
+    /// code is not read, or more than one call may have made it.
+    /// </summary>
+    public PassedValue? Passed(int frame, int argument)
+    {
+        int at = stack.CallerOf(frame);
+        CrashFrame called = stack.Frames[frame];
+        if (stack[at] is not { } caller)
+        {
+            return null;
+        }
+
+        List<(ScopedOperation Operation, ILCall Call)> made = CallsTo(called, Statement(caller));
+        if (made.Count == 0)
+        {
+            // A method that ends with a call can leave the stack before it, and the compiler of the library puts short ones into others.
+            made = CallsTo(called, StatementOperations.WithCalled(caller, expressions));
+        }
+
+        if (made.Count > 1)
+        {
+            // Of several calls to the method in one statement, one that passes what the code did not is not the one.
+            made = [.. made.Where(c => Passes(caller, called, c))];
+        }
+
+        // A method that calls its own base with the same arguments passes the same.
+        if (made.Count > 1 && made.Select(c => Expression(c.Call, called, argument) is { } e ? expressions.Simplify(c.Operation.Place(e)) : (CodePlace?)null).ToList() is [{ } first, .. var others]
+            && others.All(o => o is { } other && other.Is(first)))
+        {
+            made = [made[0]];
+        }
+
+        return made is [var (operation, call)] && Expression(call, called, argument) is { } expression
+            ? new PassedValue(operation.Place(expression), at, Native(caller, called, argument))
+            : null;
+    }
+
+    private static List<(ScopedOperation Operation, ILCall Call)> CallsTo(CrashFrame called, IReadOnlyList<ScopedOperation> operations) =>
+        [.. Calls(operations).Where(c => IsCallTo(c.Call, called)).DistinctBy(static c => (c.Operation.Scope, c.Call.At))];
+
+    // Whether everything the caller's native code left in the registers of the call can be what the IL's call passes.
+    private bool Passes(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made)
+    {
+        for (int i = 0; called.Flow is { Method.ArgumentCount: var count } && i < count; i++)
+        {
+            if (Native(caller, called, i) is { } native && Expression(made.Call, called, i) is { } expression
+                && origins.Match(made.Operation.Place(expression), native) == Agreement.Contradicts)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static NativeValue? Native(CrashFrame caller, CrashFrame called, int argument) =>
+        caller is { NativeFlow: { } flow, Stop: var stop } && called.Flow is { } method && OriginMatcher.Register(new CodeScope(called, method), argument) is { } register
+            ? flow.Register(register, stop)
+            : null;
+
+    // What a delegate is called on is the delegate: its method gets the object the delegate keeps, or none when it is static.
+    private static ILExpression? Expression(ILCall call, CrashFrame called, int argument) => !IsThroughDelegate(call, called) ? call.Argument(argument)
+        : called.Flow!.Method.Member.IsStatic ? call.Argument(argument + 1)
+        : argument == 0 ? null
+        : call.Argument(argument);
+
+    private static bool IsCallTo(ILCall call, CrashFrame frame) =>
+        call.Method.Is(frame.Method)
+        || (call.ByObject && call.Method.IsVirtual && call.Method.Name == frame.Method.Name && frame.Flow?.Method.Member.Parameters.Length == call.Method.Parameters.Length)
+        || IsThroughDelegate(call, frame);
+
+    private static bool IsThroughDelegate(ILCall call, CrashFrame frame) => call is { ByObject: true, Method: { Name: "Invoke", OfStruct: false } } && !call.Method.Is(frame.Method)
+        && frame.Flow?.Method.Member is { } member && call.Method.Parameters.Length == member.Parameters.Length && IsDelegate(call.Method);
+
+    // A delegate's methods are the runtime's to write: they have no code of their own.
+    private static bool IsDelegate(CodeMember method) => method.Definition is (_, { } reader, { Kind: System.Reflection.Metadata.HandleKind.MethodDefinition } handle)
+        && (reader.GetMethodDefinition((System.Reflection.Metadata.MethodDefinitionHandle)handle).ImplAttributes & System.Reflection.MethodImplAttributes.Runtime) != 0;
+}

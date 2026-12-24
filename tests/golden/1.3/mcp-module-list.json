@@ -1,0 +1,61 @@
+{
+  "schemaVersion": "1.3",
+  "handle": "abcd-1",
+  "page": {
+    "total": 5,
+    "truncated": true,
+    "nextCursor": "c3"
+  },
+  "modules": [
+    {
+      "name": "System.Private.CoreLib.dll",
+      "path": "<path>",
+      "imageBase": "0x7f3a2b100000",
+      "sizeBytes": 18175488,
+      "inLoaderList": true,
+      "inRuntimeList": true,
+      "runtime": null
+    },
+    {
+      "name": "Shop.dll",
+      "path": "<path>",
+      "imageBase": "0x7f3a40000000",
+      "sizeBytes": 65536,
+      "inLoaderList": true,
+      "inRuntimeList": true,
+      "runtime": null
+    }
+  ],
+  "modulesWithoutImage": [
+    "Shop.Plugins.Generated"
+  ],
+  "images": [],
+  "nativeLibraries": [
+    {
+      "name": "libcoreclr.so",
+      "path": "<path>",
+      "imageBase": "0x7f3a81400000",
+      "sizeBytes": 5630216,
+      "format": "elf",
+      "buildId": "2e5299ab22fd653a381ea8fe12c9b89646056681",
+      "version": "11.0.26.53018"
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 0
+  },
+  "next": [
+    {
+      "tool": "list_modules",
+      "arguments": {
+        "handle": "abcd-1",
+        "cursor": "c3",
+        "maxItems": 3
+      },
+      "reason": "More modules follow."
+    }
+  ]
+}

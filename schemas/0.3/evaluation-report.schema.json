@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.2/evaluation-report.schema.json",
+  "$id": "https://raw.githubusercontent.com/dudikeleti/DumpMiner/master/schemas/0.3/evaluation-report.schema.json",
   "title": "DumpMiner evaluation report",
   "description": "The accuracy of DumpMiner's rules on a labelled corpus, per rule, per problem, per OS and runtime, and per case, and of its dump diff on the corpus's series. Published as a JSON Schema (schemas/{version}/evaluation-report.schema.json).",
   "type": "object",
@@ -8,7 +8,7 @@
     "schemaVersion": {
       "description": "Version of the report format, \"MAJOR.MINOR\", versioned like the analysis report.",
       "type": "string",
-      "const": "0.2"
+      "const": "0.3"
     },
     "tool": {
       "description": "The tool that ran the evaluation.",
@@ -383,6 +383,404 @@
         ]
       }
     },
+    "faultingValues": {
+      "description": "How the analysis named what was null or zero at the statements that crashed; null when no analysed case labels that.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "development": {
+          "description": "The programs that the analysis was built with.",
+          "type": "object",
+          "properties": {
+            "crashes": {
+              "description": "Crashes where a value was null or zero.",
+              "type": "integer"
+            },
+            "traps": {
+              "description": "Crashes whose exception tells of no value, so that naming any is wrong.",
+              "type": "integer"
+            },
+            "right": {
+              "description": "Crashes by the verdict on what the analysis named; for the traps, only a wrong one counts.",
+              "type": "integer"
+            },
+            "incomplete": {
+              "description": "Crashes where all the analysis named held the null or the zero, but not the one place that a reader needs.",
+              "type": "integer"
+            },
+            "wrong": {
+              "description": "Crashes, traps included, where the analysis named a place that did not hold the null or the zero.",
+              "type": "integer"
+            },
+            "silent": {
+              "description": "Crashes where the analysis named nothing.",
+              "type": "integer"
+            },
+            "origins": {
+              "description": "Crashes where the analysis followed the value back to the labelled place it came from.",
+              "type": "integer"
+            },
+            "rightValue": {
+              "description": "Share of the crashes whose value was named right.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            },
+            "wrongValue": {
+              "description": "Share of the crashes, traps included, where a wrong place was named.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            },
+            "origin": {
+              "description": "Share of the crashes whose value was followed back to where it came from.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            }
+          },
+          "required": [
+            "crashes",
+            "traps",
+            "right",
+            "incomplete",
+            "wrong",
+            "silent",
+            "origins",
+            "rightValue",
+            "wrongValue",
+            "origin"
+          ]
+        },
+        "heldOut": {
+          "description": "The programs whose results nobody looked at while the analysis was built.",
+          "type": "object",
+          "properties": {
+            "crashes": {
+              "description": "Crashes where a value was null or zero.",
+              "type": "integer"
+            },
+            "traps": {
+              "description": "Crashes whose exception tells of no value, so that naming any is wrong.",
+              "type": "integer"
+            },
+            "right": {
+              "description": "Crashes by the verdict on what the analysis named; for the traps, only a wrong one counts.",
+              "type": "integer"
+            },
+            "incomplete": {
+              "description": "Crashes where all the analysis named held the null or the zero, but not the one place that a reader needs.",
+              "type": "integer"
+            },
+            "wrong": {
+              "description": "Crashes, traps included, where the analysis named a place that did not hold the null or the zero.",
+              "type": "integer"
+            },
+            "silent": {
+              "description": "Crashes where the analysis named nothing.",
+              "type": "integer"
+            },
+            "origins": {
+              "description": "Crashes where the analysis followed the value back to the labelled place it came from.",
+              "type": "integer"
+            },
+            "rightValue": {
+              "description": "Share of the crashes whose value was named right.",
+              "$ref": "#/properties/faultingValues/properties/development/properties/rightValue"
+            },
+            "wrongValue": {
+              "description": "Share of the crashes, traps included, where a wrong place was named.",
+              "$ref": "#/properties/faultingValues/properties/development/properties/wrongValue"
+            },
+            "origin": {
+              "description": "Share of the crashes whose value was followed back to where it came from.",
+              "$ref": "#/properties/faultingValues/properties/development/properties/origin"
+            }
+          },
+          "required": [
+            "crashes",
+            "traps",
+            "right",
+            "incomplete",
+            "wrong",
+            "silent",
+            "origins",
+            "rightValue",
+            "wrongValue",
+            "origin"
+          ]
+        },
+        "slices": {
+          "description": "Both, for each scenario, operating system and target framework, ordered by these.",
+          "type": "array",
+          "items": {
+            "description": "How the analysis named the values of the crashes of one scenario, operating system and target framework.",
+            "type": "object",
+            "properties": {
+              "scenario": {
+                "description": "Scenario name: it says how the programs were compiled.",
+                "type": "string"
+              },
+              "os": {
+                "description": "Operating system.",
+                "type": "string"
+              },
+              "targetFramework": {
+                "description": "Target framework.",
+                "type": "string"
+              },
+              "development": {
+                "description": "The programs that the analysis was built with.",
+                "type": "object",
+                "properties": {
+                  "crashes": {
+                    "description": "Crashes where a value was null or zero.",
+                    "type": "integer"
+                  },
+                  "traps": {
+                    "description": "Crashes whose exception tells of no value, so that naming any is wrong.",
+                    "type": "integer"
+                  },
+                  "right": {
+                    "description": "Crashes by the verdict on what the analysis named; for the traps, only a wrong one counts.",
+                    "type": "integer"
+                  },
+                  "incomplete": {
+                    "description": "Crashes where all the analysis named held the null or the zero, but not the one place that a reader needs.",
+                    "type": "integer"
+                  },
+                  "wrong": {
+                    "description": "Crashes, traps included, where the analysis named a place that did not hold the null or the zero.",
+                    "type": "integer"
+                  },
+                  "silent": {
+                    "description": "Crashes where the analysis named nothing.",
+                    "type": "integer"
+                  },
+                  "origins": {
+                    "description": "Crashes where the analysis followed the value back to the labelled place it came from.",
+                    "type": "integer"
+                  },
+                  "rightValue": {
+                    "description": "Share of the crashes whose value was named right.",
+                    "$ref": "#/properties/faultingValues/properties/development/properties/rightValue"
+                  },
+                  "wrongValue": {
+                    "description": "Share of the crashes, traps included, where a wrong place was named.",
+                    "$ref": "#/properties/faultingValues/properties/development/properties/wrongValue"
+                  },
+                  "origin": {
+                    "description": "Share of the crashes whose value was followed back to where it came from.",
+                    "$ref": "#/properties/faultingValues/properties/development/properties/origin"
+                  }
+                },
+                "required": [
+                  "crashes",
+                  "traps",
+                  "right",
+                  "incomplete",
+                  "wrong",
+                  "silent",
+                  "origins",
+                  "rightValue",
+                  "wrongValue",
+                  "origin"
+                ]
+              },
+              "heldOut": {
+                "description": "The programs whose results nobody looked at while the analysis was built.",
+                "type": "object",
+                "properties": {
+                  "crashes": {
+                    "description": "Crashes where a value was null or zero.",
+                    "type": "integer"
+                  },
+                  "traps": {
+                    "description": "Crashes whose exception tells of no value, so that naming any is wrong.",
+                    "type": "integer"
+                  },
+                  "right": {
+                    "description": "Crashes by the verdict on what the analysis named; for the traps, only a wrong one counts.",
+                    "type": "integer"
+                  },
+                  "incomplete": {
+                    "description": "Crashes where all the analysis named held the null or the zero, but not the one place that a reader needs.",
+                    "type": "integer"
+                  },
+                  "wrong": {
+                    "description": "Crashes, traps included, where the analysis named a place that did not hold the null or the zero.",
+                    "type": "integer"
+                  },
+                  "silent": {
+                    "description": "Crashes where the analysis named nothing.",
+                    "type": "integer"
+                  },
+                  "origins": {
+                    "description": "Crashes where the analysis followed the value back to the labelled place it came from.",
+                    "type": "integer"
+                  },
+                  "rightValue": {
+                    "description": "Share of the crashes whose value was named right.",
+                    "$ref": "#/properties/faultingValues/properties/development/properties/rightValue"
+                  },
+                  "wrongValue": {
+                    "description": "Share of the crashes, traps included, where a wrong place was named.",
+                    "$ref": "#/properties/faultingValues/properties/development/properties/wrongValue"
+                  },
+                  "origin": {
+                    "description": "Share of the crashes whose value was followed back to where it came from.",
+                    "$ref": "#/properties/faultingValues/properties/development/properties/origin"
+                  }
+                },
+                "required": [
+                  "crashes",
+                  "traps",
+                  "right",
+                  "incomplete",
+                  "wrong",
+                  "silent",
+                  "origins",
+                  "rightValue",
+                  "wrongValue",
+                  "origin"
+                ]
+              }
+            },
+            "required": [
+              "scenario",
+              "os",
+              "targetFramework",
+              "development",
+              "heldOut"
+            ]
+          }
+        }
+      },
+      "required": [
+        "development",
+        "heldOut",
+        "slices"
+      ]
+    },
     "cases": {
       "description": "Every case with each finding's verdict, ordered by case ID.",
       "type": "array",
@@ -687,6 +1085,84 @@
                 "counts"
               ]
             }
+          },
+          "crashes": {
+            "description": "Every labelled crash of the dump, with how the analysis named what was null or zero there; empty when the labels have none.",
+            "type": "array",
+            "items": {
+              "description": "How the analysis named what was null or zero in one labelled crash.",
+              "type": "object",
+              "properties": {
+                "program": {
+                  "description": "The program that crashed.",
+                  "type": "string"
+                },
+                "heldOut": {
+                  "description": "Whether nobody looked at its results while the analysis was built.",
+                  "type": "boolean"
+                },
+                "trap": {
+                  "description": "Whether its exception tells of no value.",
+                  "type": "boolean"
+                },
+                "verdict": {
+                  "description": "The verdict on what the analysis named.",
+                  "oneOf": [
+                    {
+                      "const": "right",
+                      "description": "It named the labelled place, and no place that did not hold the null or the zero."
+                    },
+                    {
+                      "const": "incomplete",
+                      "description": "All it named held the null or the zero, but it left out the labelled place, or did not say which element of a collection it is."
+                    },
+                    {
+                      "const": "wrong",
+                      "description": "It named a place that did not hold the null or the zero, or the other kind of value."
+                    },
+                    {
+                      "const": "silent",
+                      "description": "It named nothing, which is right for a trap."
+                    }
+                  ]
+                },
+                "originFound": {
+                  "description": "Whether the analysis followed the value back to the labelled place it came from.",
+                  "type": "boolean"
+                },
+                "expression": {
+                  "description": "The expression that the analysis said was null or zero; null when it named none.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "named": {
+                  "description": "The places that it said held the null or the zero, each as its kind and its name.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "unexpected": {
+                  "description": "Of Named, those that did not.",
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "program",
+                "heldOut",
+                "trap",
+                "verdict",
+                "originFound",
+                "expression",
+                "named",
+                "unexpected"
+              ]
+            }
           }
         },
         "required": [
@@ -698,7 +1174,8 @@
           "error",
           "findings",
           "expected",
-          "rules"
+          "rules",
+          "crashes"
         ]
       }
     },
@@ -1038,6 +1515,7 @@
     "overall",
     "rules",
     "problems",
+    "faultingValues",
     "cases",
     "series",
     "timing"

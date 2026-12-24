@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import goldenAsync from '../../../tests/golden/1.2/async-report.json';
-import goldenThreadPool from '../../../tests/golden/1.2/threadpool-report.json';
-import goldenTimers from '../../../tests/golden/1.2/timer-report.json';
+import goldenAsync from '../../../tests/golden/1.3/async-report.json';
+import goldenThreadPool from '../../../tests/golden/1.3/threadpool-report.json';
+import goldenTimers from '../../../tests/golden/1.3/timer-report.json';
 import { setExpert } from '../app/expert';
 import type { HostClient } from '../host/client';
 import type { AsyncChain, AsyncReport, ThreadPoolReport } from '../host/protocol';

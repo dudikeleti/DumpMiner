@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { AnalysisReport } from '../host/protocol';
-import golden from '../../../tests/golden/1.2/analysis-report.json';
+import golden from '../../../tests/golden/1.3/analysis-report.json';
 import { causalChain } from './chain';
 
 type Link = AnalysisReport['links'][number];

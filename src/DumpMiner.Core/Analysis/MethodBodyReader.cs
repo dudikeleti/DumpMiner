@@ -534,6 +534,47 @@ internal static class MethodBodyReader
         return got == body.Length ? body : got > 0 ? body[..got] : null;
     }
 
+    /// <summary>The IL of a method the runtime describes, as <see cref="Read"/> finds it, before it is written as text; null when it is not read.</summary>
+    internal static MethodBodyCode? ReadCode(DumpSession session, ClrMethod method) => CodeOf(ReadWithBody(session, method).Body);
+
+    /// <summary>The IL its module defines for a method, from its image in the dump, else from the same build of its file; null when neither has it.</summary>
+    internal static MethodBodyCode? ReadCode(DumpSession session, ModuleSources sources, MetadataReader reader, MethodDefinitionHandle method)
+    {
+        MethodDefinition definition = reader.GetMethodDefinition(method);
+        if (WhyNoIL(definition) is not null)
+        {
+            return null;
+        }
+
+        try
+        {
+            return CodeOf(InDump()) ?? CodeOf(InFile());
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+
+        byte[]? InDump()
+        {
+            if (sources.Headers() is not (var headers, var layout))
+            {
+                return null;
+            }
+
+            int rva = definition.RelativeVirtualAddress;
+            int offset = layout == ImageLayout.Loaded ? rva : PeImageRebuilder.RvaToFileOffset(headers, rva);
+            return offset > 0 ? ReadBodyAt(session.ReadWithImages, sources.Module.ImageBase + (ulong)offset, out _) : null;
+        }
+
+        // The build for another system has the same methods, with their IL at other places.
+        byte[]? InFile() => sources.Contents() is { } file && file.GetMetadataReader().GetMethodDefinition(method).RelativeVirtualAddress is > 0 and var rva
+            ? BodyParts.WithBytes(file, rva).Bytes
+            : null;
+    }
+
+    private static MethodBodyCode? CodeOf(byte[]? body) => body is not null && Parse(body) is { } parts ? new MethodBodyCode(parts.IL, parts.LocalSignature, parts.Regions) : null;
+
     private static unsafe BodyParts? Parse(byte[] bytes)
     {
         try
@@ -572,3 +613,9 @@ internal static class MethodBodyReader
         }
     }
 }
+
+/// <summary>A method's IL as it is stored.</summary>
+/// <param name="IL">The bytes of its instructions.</param>
+/// <param name="Locals">The signature of its local variables; nil when it has none.</param>
+/// <param name="Regions">Its protected regions and their handlers.</param>
+internal sealed record MethodBodyCode(byte[] IL, StandaloneSignatureHandle Locals, ImmutableArray<ExceptionRegion> Regions);
