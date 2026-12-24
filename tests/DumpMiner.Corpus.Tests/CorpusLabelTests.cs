@@ -1852,6 +1852,18 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "host-start-wait":
+                {
+                    // No host has started: each start waits, and ApplicationStarted still has its callbacks.
+                    int Waiting(string method) => dump.AsyncCalls(method).Count(static c => c.Type!.GetFieldByName("m_stateFlags") is null || (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0);
+                    ClrObject[] lifetimes = [.. dump.Objects("Microsoft.Extensions.Hosting.Internal.ApplicationLifetime")];
+                    Assert.Equal((5, 5), (lifetimes.Length, Waiting("Microsoft.Extensions.Hosting.Internal.Host.StartAsync")));
+                    Assert.All(lifetimes, static l => Assert.False(l.ReadObjectField("_startedSource").ReadObjectField("_registrations").ReadObjectField("Callbacks").IsNull));
+                    Assert.All(facts["startWaits"]!.AsArray(), w => Assert.Equal(1, Waiting(w!["start"]!.GetValue<string>())));
+                    Assert.All(facts["canEnd"]!.AsObject(), m => Assert.Equal((m.Key, m.Value!.GetValue<int>()), (m.Key, Waiting(m.Key))));
+                    break;
+                }
+
             case "async-full-channels":
             case "aspnetcore-dead-worker":
                 {

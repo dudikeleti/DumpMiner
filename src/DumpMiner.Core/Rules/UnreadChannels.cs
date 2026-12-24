@@ -55,7 +55,7 @@ internal sealed class UnreadChannel
         ["System.Threading.Thread+", "System.Threading.ThreadPool", "System.Threading.QueueUserWorkItemCallback", "System.Threading.TimerQueueTimer"];
 
     // A token leads to every call that registered with it, whatever else the calls have in common.
-    private const string Registration = "System.Threading.CancellationTokenSource+CallbackNode";
+    private const string Registration = ClrHosts.CallbackType;
 
     // The state of an iterator method that nothing has asked for an item yet; after an item it is less.
     private const int NotAsked = -3;

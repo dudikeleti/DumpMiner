@@ -117,6 +117,7 @@ internal static class ScenarioCatalog
         WebRequestsScenario.SyncOverAsync,
         WebRequestsScenario.SlowDependency,
         new DeadWorkerScenario(),
+        new HostStartWaitScenario(),
         DbContextScenario.Captive,
         DbContextScenario.ImportInProgress,
         ContextsInUseScenario.Reused,

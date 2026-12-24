@@ -364,6 +364,9 @@ describe('the async calls', () => {
             'The calls wait for the task of a TaskCompletionSource that nothing but calls that wait references, so no code can complete it: they wait forever.',
         );
         expect(chainWaitWords({ ...hung, kind: 'circle' })).toBe('The calls await each other in a circle, so none can complete: they wait forever.');
+        expect(chainWaitWords({ ...hung, kind: 'application-start' })).toBe(
+            'The calls wait for the application to have started, and its host signals that only once they have returned: it never starts.',
+        );
         expect(chainWaitWords({ kind: 'semaphore', verdict: 'unheld-lock', reachedFrom: null, field: 'Shop.Prices.PriceBook._gate' })).toBe(
             'The calls wait for a SemaphoreSlim that PriceBook._gate keeps as a lock, and no call or thread that can still run holds it: unless code releases it through that field, they wait forever.',
         );

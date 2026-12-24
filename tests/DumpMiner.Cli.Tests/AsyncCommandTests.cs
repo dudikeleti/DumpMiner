@@ -220,6 +220,30 @@ public sealed class AsyncCommandTests
         Assert.Equal(7, circles.SelectMany(c => c.Frames).Count(f => f.Kind is AsyncFrameKind.StateMachine or AsyncFrameKind.RuntimeAsyncMethod && f.Method == Assortment + "CategoryTree.DescribeAsync"));
     }
 
+    // Calls that the start of a host waits for, and that wait for the host to have started: they hang, and so does what waits
+    // for the start. One whose source other code of the service reaches can end, and Task.WhenAny is not followed.
+    [Theory]
+    [InlineData("host-start-wait.net10.0")]
+    [InlineData("host-start-wait.net11.0")]
+    [InlineData("host-start-wait.net11.0-runtime-async")]
+    public void Calls_that_keep_their_host_from_starting_wait_for_the_start(string corpusCase)
+    {
+        const string Office = "DumpMiner.Corpus.Scenarios.TicketOffice.";
+        AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump(corpusCase), "--top", "0", "--frames", "0");
+
+        AsyncChain[] starts = [.. calls.Chains!.Items.Where(c => c.Wait?.Kind == AsyncWaitKind.ApplicationStart)];
+        Assert.All(starts, c => Assert.Equal((AsyncWaitVerdict.Hung, null, null), (c.Wait!.Verdict, c.Wait.ReachedFrom, c.Wait.Field)));
+        Assert.Equal(
+            ["PosterCache.StartAsync", "SeatMapWarmUp.StartAsync"],
+            starts.Select(c => c.Frames.Select(f => f.Method).Last(m => m?.StartsWith(Office, StringComparison.Ordinal) == true)![Office.Length..]).Order(StringComparer.Ordinal));
+        Assert.All(starts, c => Assert.Contains(c.Frames, f => f.Method == "Microsoft.Extensions.Hosting.Internal.Host.StartAsync"));
+
+        AsyncWaitCounts Of(string method) => Assert.Single(calls.Methods, m => m.Method == Office + method).Waits!;
+        Assert.Equal((1, 2), (Of("ApplicationStart.WhenStartedAsync").Hung, Of("ApplicationStart.WhenStartedAsync").CanEnd));
+        Assert.Equal(1, Of("PriceBoard.StartAsync").NotChecked);
+        Assert.All(["DoorScanner.StartAsync", "BoxOffice.StartAsync", "NewsTicker.ExecuteAsync", "MobileShop.StartAsync"], m => Assert.Equal((m, 1), (m, Of(m).CanEnd)));
+    }
+
     // A chain that starts at a hung task says so and names no root that could complete it; --wait lists only the chains
     // with a call of that verdict, and every chain with one.
     [Theory]
@@ -261,6 +285,7 @@ public sealed class AsyncCommandTests
     [InlineData("async-waits")]
     [InlineData("awaiting-requests")]
     [InlineData("aspnetcore-dead-worker")]
+    [InlineData("host-start-wait")]
     [InlineData("aspnetcore-slow-dependency")]
     [InlineData("efcore-captive-context")]
     [InlineData("http-client-per-request-plain")]

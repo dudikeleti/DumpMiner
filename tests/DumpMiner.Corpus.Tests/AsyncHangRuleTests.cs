@@ -232,6 +232,42 @@ public sealed class AsyncHangRuleTests
         static IEnumerable<string> Methods(JsonNode circle) => circle["methods"]!.AsArray().Select(static m => m!.GetValue<string>());
     }
 
+    // A hosted service that waits in StartAsync for its own application to have started: one finding, before those of other
+    // waits, that names the service and the call that waits. Others that wait for something else, for the start in their
+    // background work or for that of another host are not named, though some of them wait in the same method.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_hosted_service_that_waits_for_its_own_application_to_start_is_named(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["startWaits"] is not JsonArray waits)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+        Assert.Equal(waits.Count, report.Findings.Count);
+        foreach ((JsonNode? wait, Finding finding) in waits.Zip(report.Findings))
+        {
+            string start = wait!["start"]!.GetValue<string>();
+            string method = wait["method"]!.GetValue<string>();
+            bool certain = wait["certain"]!.GetValue<bool>();
+            Assert.Equal(
+                $"{start} keeps the application from starting: {(start == method ? "it awaits" : $"it waits in {method} for")} ApplicationStarted, which the host signals only once the call has returned.",
+                finding.Message.Text);
+            Assert.Equal((FindingRole.Cause, Severity.High, certain ? Confidence.High : Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));
+            Assert.Equal(certain, finding.Doubt is null);
+            Assert.Equal(new[] { start, method }.Distinct().Select(Subject.Method), finding.Subjects);
+
+            Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            Assert.Equal(new[] { start, method }.Distinct().Select(static m => (m, 1)), evidence.OfType<AsyncCallsEvidence>().Select(static e => (e.Method, e.Count)));
+            ObjectPathEvidence path = Assert.Single(evidence.OfType<ObjectPathEvidence>());
+            string[] steps = [.. path.Steps.Select(static s => s.Type)];
+            Assert.Contains("Microsoft.Extensions.Hosting.Internal.ApplicationLifetime", steps);
+            Assert.Equal(evidence.OfType<AsyncCallsEvidence>().Last().Calls[0].Awaits.Type is var awaited && awaited.Contains("WhenAny", StringComparison.Ordinal) ? "System.Threading.Tasks.Task" : awaited, steps[^1]);
+        }
+    }
+
     // How a call that runtime async runs awaits a task, or the source of a ValueTask: the first object its task keeps.
     private const string RuntimeAsyncAwait = "System.Runtime.CompilerServices.RuntimeAsyncTaskContinuation";
     private const string RuntimeAsyncValueTaskAwait = "System.Runtime.CompilerServices.AsyncHelpers+ValueTaskSourceContinuation";

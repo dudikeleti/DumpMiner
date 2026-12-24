@@ -209,7 +209,7 @@ public static class MarkdownAsyncWriter
             if (judged)
             {
                 writer.WriteLine(
-                    "Can go on counts the live calls by what the checks of rule DM0010 find: hung, nothing but calls that wait reaches what they wait for, or calls await each other in a circle; "
+                    "Can go on counts the live calls by what the checks of rule DM0010 find: hung, nothing but calls that wait reaches what they wait for, calls await each other in a circle, or the application's start waits for them and they for it; "
                     + "unheld lock, a SemaphoreSlim used as a lock that nothing that can run holds; only static fields, a source many calls share that only "
                     + "the program's static fields reach; not checked, a wait the checks do not follow, such as a timer or Task.WhenAny, or one of .NET's methods "
                     + "alone; can end, code that does not wait reaches what they wait for.");
@@ -296,6 +296,7 @@ public static class MarkdownAsyncWriter
         return wait.Verdict switch
         {
             AsyncWaitVerdict.Hung when wait.Kind == AsyncWaitKind.Circle => "Waits for itself: hung, its calls await each other in a circle, so none can complete.",
+            AsyncWaitVerdict.Hung when wait.Kind == AsyncWaitKind.ApplicationStart => "Waits for the application to have started: hung, the host signals that only once these calls have returned.",
             AsyncWaitVerdict.Hung => $"Waits for {what}: hung, nothing but calls that wait reaches it, so no code can complete it.",
             AsyncWaitVerdict.UnheldLock => $"Waits for {what}: unheld lock, {holder} keeps it as a lock, and no call or thread that can still run holds it.",
             AsyncWaitVerdict.UnreadChannel => $"Waits to write to {(wait.Field is { } channel ? $"the channel {Escape(channel)}" : "a channel")}: unread channel, it is full, and no async call, thread or timer that can still run reads it.",

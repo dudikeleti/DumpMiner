@@ -118,8 +118,8 @@ public enum AsyncWaitVerdict
 
     /// <summary>
     /// It waits forever: it waits for the task of a <c>TaskCompletionSource</c>, a <c>SemaphoreSlim</c> wait or a task
-    /// that was never started, which nothing but calls that wait can reach, so no code can complete it; or for calls that
-    /// await each other in a circle.
+    /// that was never started, which nothing but calls that wait can reach, so no code can complete it; for calls that
+    /// await each other in a circle; or for the application to have started, which its host signals only once they return.
     /// </summary>
     Hung,
 
@@ -183,6 +183,13 @@ public enum AsyncWaitKind
     /// circle, so none can complete.
     /// </summary>
     Circle,
+
+    /// <summary>
+    /// What a callback of <c>IHostApplicationLifetime.ApplicationStarted</c> completes, or that token itself ends, for a call
+    /// that the host waits for before it signals that the application has started, as in <c>StartAsync</c> of a hosted
+    /// service: the two wait for each other.
+    /// </summary>
+    ApplicationStart,
 }
 
 /// <summary>

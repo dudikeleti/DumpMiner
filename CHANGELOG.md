@@ -106,6 +106,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   DM0009's finding on that exception as the cause. `async` gives such calls the verdict
   `unread-channel`. They counted as calls that can still end before
   ([DM0010](docs/rules/DM0010.md)).
+- DM0010 finds an application that never starts because a hosted service waits in
+  `StartAsync` for `ApplicationStarted`, which the host signals only once every
+  `StartAsync` has returned. It names the service and the call that waits. In `async`,
+  such a chain waits for `application-start`. "No known problem was found" before
+  ([DM0010](docs/rules/DM0010.md)).
 - DM0201, a new rule: the same assembly loaded or generated again and again. It finds
   the assembly that `XmlSerializer` generates at each call of a constructor with an
   `XmlRootAttribute`, copies that `Assembly.Load` makes of the same bytes, and load

@@ -178,6 +178,7 @@ const WAIT_KIND: Readonly<Record<ChainWait['kind'], string>> = {
     'never-started': 'a task that was never started',
     'value-task-source': 'the source of a ValueTask',
     circle: 'a call that waits for them',
+    'application-start': 'the application to have started',
 };
 
 /** What the task a chain starts at is, whether code can still complete it, and what reaches it, in words. */
@@ -189,6 +190,10 @@ export function chainWaitWords(wait: ChainWait): string {
         case 'hung':
             if (wait.kind === 'circle') {
                 return 'The calls await each other in a circle, so none can complete: they wait forever.';
+            }
+
+            if (wait.kind === 'application-start') {
+                return 'The calls wait for the application to have started, and its host signals that only once they have returned: it never starts.';
             }
 
             return `The calls wait for ${what} that nothing but calls that wait references, so no code can complete it: they wait forever.`;

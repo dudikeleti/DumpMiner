@@ -606,7 +606,7 @@
                   "oneOf": [
                     {
                       "const": "hung",
-                      "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it; or for calls that await each other in a circle."
+                      "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it; for calls that await each other in a circle; or for the application to have started, which its host signals only once they return."
                     },
                     {
                       "const": "unheld-lock",
@@ -796,6 +796,10 @@
                   {
                     "const": "circle",
                     "description": "The task of a call that waits, itself or through others, for the call that awaits it: the calls await each other in a circle, so none can complete."
+                  },
+                  {
+                    "const": "application-start",
+                    "description": "What a callback of IHostApplicationLifetime.ApplicationStarted completes, or that token itself ends, for a call that the host waits for before it signals that the application has started, as in StartAsync of a hosted service: the two wait for each other."
                   }
                 ],
                 "x-dumpminer-open": true
@@ -805,7 +809,7 @@
                 "oneOf": [
                   {
                     "const": "hung",
-                    "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it; or for calls that await each other in a circle."
+                    "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it; for calls that await each other in a circle; or for the application to have started, which its host signals only once they return."
                   },
                   {
                     "const": "unheld-lock",

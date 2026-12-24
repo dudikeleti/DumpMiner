@@ -1411,7 +1411,7 @@ completed (`wait.reachedFrom`):
 
 | Verdict | Meaning |
 |---|---|
-| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it, or the calls await each other in a circle: they wait forever. |
+| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it, or the calls await each other in a circle, or they keep an application from starting while they wait for it to have started: they wait forever. |
 | `unheld-lock` | A `SemaphoreSlim` that a field keeps as a lock (`wait.field`), which no call or thread that can still run holds. |
 | `unread-channel` | A full channel (`wait.field`), to which they wait to write and which no async call, thread or timer that can still run reads. |
 | `only-static-fields` | A source that at least 10 calls share, as a gate, which only the program's static fields reach: it ends only if code that reads them completes it. |

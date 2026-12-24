@@ -15,7 +15,7 @@ namespace DumpMiner.Rules;
 /// </summary>
 internal sealed class SubscriptionLists
 {
-    private const string CallbackNode = "System.Threading.CancellationTokenSource+CallbackNode";
+    private const string CallbackNode = ClrHosts.CallbackType;
     private const string CancellationToken = "System.Threading.CancellationToken";
 
     // The key of the maps that the MVVM Toolkit's messenger keeps its recipients in.

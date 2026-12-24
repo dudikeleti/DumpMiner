@@ -476,7 +476,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   and that the verdict repeats when nothing was found, such as what holds most of the
   live heap.
 - What an async chain waits for has the kind `circle`: calls that await each other,
-  which no chain listed before.
+  which no chain listed before. Or `application-start`: calls that the start of a host
+  waits for, and that wait for the host to have started, when nothing else can end the wait.
 - An async call's wait has the verdict `unread-channel`, and a method's counts give
   `unreadChannel`: calls that wait to write to a full channel that nothing reads. They
   counted as `can-end` before.

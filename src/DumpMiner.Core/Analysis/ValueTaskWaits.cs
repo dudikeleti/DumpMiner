@@ -94,7 +94,10 @@ internal sealed class ValueTaskWaits
     /// await a <c>ValueTask</c> whose source it, or its state machine, is. Without a task that can complete before it,
     /// such as the promise of <c>Task.WhenAny</c>.
     /// </summary>
-    public IEnumerable<ClrObject> Waiting(ClrObject awaited)
+    public IEnumerable<ClrObject> Waiting(ClrObject awaited) => Continuing(awaited).Where(static w => !MayEndBefore(w));
+
+    /// <summary>What continues <paramref name="awaited"/>: what <see cref="Waiting"/> gives, and the tasks that can complete before it.</summary>
+    public IEnumerable<ClrObject> Continuing(ClrObject awaited)
     {
         IEnumerable<ClrObject> waiting = SynchronizationContexts.Resumes(awaited, int.MaxValue).Select(static link => link.Object);
         if (_sources.Count > 0)
@@ -103,8 +106,11 @@ internal sealed class ValueTaskWaits
             waiting = waiting.Concat(WaitingFor(awaited.Address)).Concat(stateMachine == 0 ? [] : WaitingFor(stateMachine));
         }
 
-        return waiting.Where(static w => w.Type is not { } type || !ClrTasks.IsTask(type) || !SynchronizationContexts.CanCompleteWithoutItsAntecedent(w));
+        return waiting;
     }
+
+    /// <summary>Whether what continues a task is itself a task that can complete before it, such as the promise of <c>Task.WhenAny</c>.</summary>
+    public static bool MayEndBefore(ClrObject waiter) => waiter.Type is { } type && ClrTasks.IsTask(type) && SynchronizationContexts.CanCompleteWithoutItsAntecedent(waiter);
 
     /// <summary>The state machine of a call when it is an object of its own, as an async iterator's is, and any in a debug build; else 0.</summary>
     public static ulong StateMachineObject(ClrObject call) =>

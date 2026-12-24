@@ -128,7 +128,9 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             + "are reported with medium confidence too, when no pending call, thread or timer that can still run references the "
             + "channel or its reader, directly or through a few objects; when a static field holds the channel, or the program "
             + "has a service provider, only if a task that one of the objects on the way holds is over, such as that of the call "
-            + "that read it. One finding per method and kind of task "
+            + "that read it. A call that the host of a hosted service waits for before it signals ApplicationStarted, and that itself "
+            + "awaits a task which a callback of ApplicationStarted completes, or a Task.Delay with that token, keeps the application from "
+            + "starting: with high confidence when nothing but the signal completes the task, else with medium. One finding per method and kind of task "
             + $"it waits for, at most {MaxFindings} findings.",
         MessageFormat = CompletionSourceCalls,
         OtherMessageFormats =
@@ -137,6 +139,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             StaticSourceCalls, StaticSourceCall, UnnamedStaticSourceCalls, UnnamedStaticSourceCall, UnheldLockCalls, UnheldLockCall,
             UnreadChannel.Calls, UnreadChannel.OneCall, UnreadChannel.CallsAndEnd, UnreadChannel.OneCallAndEnd,
             AsyncCircle.EachOther, AsyncCircle.EachOtherAndMore, AsyncCircle.Itself, AsyncCircle.ItselfAndMore, AsyncCircle.Themselves, AsyncCircle.ThemselvesAndMore,
+            StartWait.Of, StartWait.Itself,
         ],
     };
 
@@ -173,7 +176,9 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         // whole could look like one that something else can end.
         string[] notFollowedIds = NotFollowed(context, unnamed, pastLimit, out string notFollowed);
         List<List<AsyncCircle>> circleGroups = AsyncCircle.Groups(circles);
-        if (waits.Count == 0 && circleGroups.Count == 0)
+        List<StartWait> startWaits = StartWait.Find(context, cancellationToken);
+        List<List<StartWait>> startGroups = StartWait.Groups(startWaits);
+        if (waits.Count == 0 && circleGroups.Count == 0 && startGroups.Count == 0)
         {
             string calls = pastLimit > 0 ? "No async call that the rule followed" : "No async call of the program";
             return new RuledOut($"{calls} awaits a task that waits for its completion source, a semaphore or to be started, or the source of a ValueTask.{notFollowed}")
@@ -184,7 +189,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
         HashSet<ulong> inCircles = [.. circles.SelectMany(static c => c.Objects)];
         Marking marking = WaitsThatCanEnd(context.Runtime, heap, waits, inCircles, skipRoot: null, cancellationToken);
-        List<WaitGroup> groups = Groups(marking.Hung);
+        HashSet<ulong> forTheStart = [.. startWaits.Select(static w => w.Task.Address)];
+        List<WaitGroup> groups = Groups(marking.Hung.Where(w => !forTheStart.Contains(w.Task.Address)));
         List<SleepCheck> sleeps = [];
         HashSet<string>? quietStacks = null;
         (List<UnheldLock> unheld, List<UncheckedLock> uncheckedLocks) = UnheldLocks(context, heap, waits, inCircles, marking, QuietStacks, cancellationToken);
@@ -198,7 +204,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             .. SourcesNotChecked(context, marking.Undecided, out string sourcesNotChecked),
             .. UnreadChannel.NotReported(context, open, out string channelsNotReported),
         ];
-        if (circleGroups.Count == 0 && groups.Count == 0 && lockGroups.Count == 0 && channelGroups.Count == 0 && staticGroups.Count == 0)
+        if (circleGroups.Count == 0 && startGroups.Count == 0 && groups.Count == 0 && lockGroups.Count == 0 && channelGroups.Count == 0 && staticGroups.Count == 0)
         {
             string[] notCheckedIds = SleepsNotChecked(context, sleeps, out string notChecked);
             return new RuledOut((waits.Count == 1
@@ -209,10 +215,10 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             };
         }
 
-        string[] leftOutIds = LeftOut(context, circleGroups.Count + groups.Count + lockGroups.Count + channelGroups.Count + staticGroups.Count);
+        string[] leftOutIds = LeftOut(context, circleGroups.Count + startGroups.Count + groups.Count + lockGroups.Count + channelGroups.Count + staticGroups.Count);
         string[] caveatIds = [.. StackGapEvidence(context, heap), .. notFollowedIds, .. waitsNotCheckedIds, .. leftOutIds];
         // Only findings about locks, channels and static fields cite the threads that sleep, and they come after the others.
-        int others = _maxFindings - Math.Min(circleGroups.Count, _maxFindings);
+        int others = _maxFindings - Math.Min(circleGroups.Count + startGroups.Count, _maxFindings);
         bool citesSleeps = groups.Count < others && staticGroups.Count + lockGroups.Count + channelGroups.Count > 0;
         string[] sleepIds = citesSleeps ? [.. SleepEvidence.ReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
         Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count);
@@ -220,6 +226,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         return new Detected(
         [
             .. circleGroups.Take(_maxFindings).Select(g => AsyncCircle.Report(context, g, references.Holders, [.. notFollowedIds, .. leftOutIds])),
+            .. startGroups.Take(_maxFindings - circleGroups.Count).Select(g => StartWait.Report(context, g, references.Holders, [.. notFollowedIds, .. leftOutIds])),
             .. groups.Take(others).Select(g => Report(context, heap, marking, g.Method, g.Kind, g.Calls, caveatIds, confidence, cancellationToken)),
             .. lockGroups.Take(others - groups.Count).Select(g => ReportUnheldLock(context, heap, marking, g, [.. caveatIds, .. sleepIds], cancellationToken)),
             .. channelGroups.Take(others - groups.Count - lockGroups.Count).Select(g => UnreadChannel.Report(context, g, [.. caveatIds, .. sleepIds], links)),
@@ -325,6 +332,15 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             .SelectMany(static c => c.Tasks)
             .ToDictionary(static t => t.Address, static _ => new AsyncChainWait { Kind = AsyncWaitKind.Circle, Verdict = AsyncWaitVerdict.Hung, ReachedFrom = null, Field = null });
         Dictionary<ulong, AsyncWaitVerdict> waiting = inCircles.ToDictionary(static o => o, static _ => AsyncWaitVerdict.Hung);
+        foreach (StartWait wait in StartWait.Find(context, cancellationToken).Where(w => w.NeverEnds(context, () => references.Holders)))
+        {
+            tasks[wait.Task.Address] = new AsyncChainWait { Kind = AsyncWaitKind.ApplicationStart, Verdict = AsyncWaitVerdict.Hung, ReachedFrom = null, Field = null };
+            foreach (ulong waiter in Chain(wait.Task, context.RuntimeAsync, context.ValueTaskWaits, ref budget, cancellationToken)?.Objects ?? [])
+            {
+                waiting[waiter] = AsyncWaitVerdict.Hung;
+            }
+        }
+
         if (waits.Count == 0)
         {
             return new AsyncWaitVerdicts(tasks, waiting, unnamed, pastLimit);
@@ -339,7 +355,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
         foreach (PendingWait wait in marking.Hung)
         {
-            tasks[wait.Task.Address] = Verdict(wait, AsyncWaitVerdict.Hung, from: null, field: null);
+            tasks.TryAdd(wait.Task.Address, Verdict(wait, AsyncWaitVerdict.Hung, from: null, field: null));
         }
 
         foreach (UnheldLock held in unheld)
@@ -1140,7 +1156,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         return calls;
     }
 
-    private static Call? ProgramCall(RuntimeAsyncCall call, SuspendedMethod method) =>
+    /// <summary>A method suspended in a call that runtime async runs, as a call of the program's; null for one of .NET's.</summary>
+    internal static Call? ProgramCall(RuntimeAsyncCall call, SuspendedMethod method) =>
         method is { Name: { } name, IsAsync: true } && ClrTasks.IsProgramMethod(name) ? new Call(name, method.Continuation.Address, call.Leaf?.Address ?? 0, method.Method) : null;
 
     private static void AddObjects(RuntimeAsyncCall? call, HashSet<ulong> objects)
