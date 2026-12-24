@@ -69,6 +69,11 @@ internal sealed class HeapGraph
     private readonly List<HeapCollection> _collections = [];
     private readonly HashSet<ulong> _staticStorage = [];
     private readonly HashSet<ulong> _threadStaticSlots = [];
+
+    // The arrays that keep the threads' thread-static values, and the most of them a thread has. Each value is a root of
+    // its own, named by its field, so a stale address of an array on a stack must not make the stack the root of them all.
+    private readonly HashSet<ulong> _threadStorage = [];
+    private readonly int _longestThreadStorage;
     private readonly List<ClrThread> _unscannedThreads = [];
     private readonly Dictionary<string, ClrThread> _stackThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<ulong, Shape> _shapes = [];
@@ -131,10 +136,13 @@ internal sealed class HeapGraph
             Mark(root, pending);
         }
 
-        AddStackRoots(runtime, pending);
         ClrThread[] threads = [.. runtime.Threads.Where(static t => t.IsAlive)];
+        List<ThreadStorage> storage = [.. FindThreadStorage(runtime, threads)];
+        _threadStorage.UnionWith(storage.SelectMany(static s => s.Containers.Select(static c => c.Address).Prepend(s.Array.Address)));
+        _longestThreadStorage = storage.Select(static s => s.Array.Length).DefaultIfEmpty().Max();
+        AddStackRoots(runtime, pending);
         AddInstantiationThreadStaticRoots(threads, pending);
-        AddThreadStorageRoots(runtime, threads, pending);
+        AddThreadStorageRoots(threads, storage, pending);
         _threadStatics = null;
         _objectStarts = null;
         _walkedSegments.Clear();
@@ -572,14 +580,14 @@ internal sealed class HeapGraph
     // the box of a struct, or the value of a generic type's instantiation with no live object. A value is named by its
     // field where a struct field or the value's own type tells it, as for a pooled async state machine box. The values
     // with a name go first, since marking them can show instantiations whose fields name others.
-    private void AddThreadStorageRoots(ClrRuntime runtime, ClrThread[] threads, Stack<MarkFrame> pending)
+    private void AddThreadStorageRoots(ClrThread[] threads, List<ThreadStorage> storage, Stack<MarkFrame> pending)
     {
-        if (FindThreadStorage(runtime, threads) is not { } layout)
+        if (storage.Count == 0)
         {
             return;
         }
 
-        List<StoredValue> unnamed = [.. StoredValues(threads, layout)];
+        List<StoredValue> unnamed = [.. StoredValues(storage)];
         int rooted;
         do
         {
@@ -610,30 +618,41 @@ internal sealed class HeapGraph
         AddInstantiationThreadStaticRoots(threads, pending);
     }
 
-    // The values in the threads' storage whose slots no root and no reached object holds.
-    private IEnumerable<StoredValue> StoredValues(ClrThread[] threads, ThreadStorageLayout layout)
+    private IEnumerable<ThreadStorage> FindThreadStorage(ClrRuntime runtime, ClrThread[] threads)
     {
+        if (FindThreadStorageLayout(runtime, threads) is not { } layout)
+        {
+            yield break;
+        }
+
         foreach (ClrThread thread in threads)
         {
-            if (!_reader.ReadPointer(thread.Address + (ulong)layout.DataOffset, out ulong data) || data == 0 ||
-                !_reader.ReadPointer(data + (ulong)layout.ArrayOffset, out ulong storage) || ObjectArray(storage) is not { } containers)
+            if (_reader.ReadPointer(thread.Address + (ulong)layout.DataOffset, out ulong data) && data != 0 &&
+                _reader.ReadPointer(data + (ulong)layout.ArrayOffset, out ulong address) && ObjectArray(address) is { } array)
             {
-                continue;
+                yield return new ThreadStorage(thread, array, [.. Enumerable.Range(0, array.Length).Select(i => ObjectArray(array.GetObjectValue(i).Address)).OfType<ClrArray>()]);
             }
+        }
+    }
 
-            for (int i = 0; i < containers.Length; i++)
+    // Also true for an array that a thread outgrew: it still points to the arrays with the thread's values.
+    private bool IsThreadStorage(ulong address) =>
+        _threadStorage.Contains(address) ||
+        (_longestThreadStorage > 0 && ObjectArray(address) is { } array && array.Length < _longestThreadStorage &&
+            Enumerable.Range(0, array.Length).Any(i => _threadStorage.Contains(array.GetObjectValue(i).Address)));
+
+    // The values in the threads' storage whose slots no root and no reached object holds.
+    private IEnumerable<StoredValue> StoredValues(List<ThreadStorage> storage)
+    {
+        foreach ((ClrThread thread, _, ClrArray[] containers) in storage)
+        {
+            foreach (ClrArray values in containers.Where(c => !_marks.IsReached(c.Address)))
             {
-                ulong container = containers.GetObjectValue(i).Address;
-                if (ObjectArray(container) is not { } values || _marks.IsReached(container))
-                {
-                    continue;
-                }
-
-                for (int j = 0; j < values.Length; j++)
+                for (int i = 0; i < values.Length; i++)
                 {
                     ThrowIfCancellationDue();
-                    ulong slot = container + (ulong)((2 + j) * _pointerSize);
-                    if (values.GetObjectValue(j) is { IsValid: true } value && !_threadStaticSlots.Contains(slot))
+                    ulong slot = values.Address + (ulong)((2 + i) * _pointerSize);
+                    if (values.GetObjectValue(i) is { IsValid: true } value && !_threadStaticSlots.Contains(slot))
                     {
                         yield return new StoredValue(thread, slot, value);
                     }
@@ -671,7 +690,7 @@ internal sealed class HeapGraph
     // the array, the collectible types' array, then the thread, so the first offset is the only one in the native thread
     // object that leads back to the thread on every live thread that has data there, at least half of them. ClrMD reads
     // the version of a Linux runtime as 0.0, so that is no reason to skip it.
-    private ThreadStorageLayout? FindThreadStorage(ClrRuntime runtime, ClrThread[] threads)
+    private ThreadStorageLayout? FindThreadStorageLayout(ClrRuntime runtime, ClrThread[] threads)
     {
         if (runtime.ClrInfo is not { Flavor: ClrFlavor.Core, Version.Major: 0 or >= 9 })
         {
@@ -1326,7 +1345,7 @@ internal sealed class HeapGraph
         {
             _marks.AddReferrer(word);
         }
-        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !_heap.IsObjectCorrupted(word, out _))
+        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !_heap.IsObjectCorrupted(word, out _) && !IsThreadStorage(word))
         {
             Mark(new HeapRoot(RootKind.Stack, rootName, word), pending);
         }
@@ -1417,6 +1436,9 @@ internal sealed class HeapGraph
     /// the struct fields among them and their instantiations', whose values are boxes.
     /// </summary>
     private sealed record ThreadStaticDefinitions(HashSet<ulong> Types, HashSet<(ulong Module, int Token)> Definitions, List<(string Name, ClrThreadStaticField Field)> Structs);
+
+    /// <summary>The array of arrays that keeps a thread's thread-static values, and the arrays with the values in it.</summary>
+    private readonly record struct ThreadStorage(ClrThread Thread, ClrArray Array, ClrArray[] Containers);
 
     /// <summary>A value in a thread's thread-static storage, and its slot.</summary>
     private readonly record struct StoredValue(ClrThread Thread, ulong Slot, ClrObject Value);

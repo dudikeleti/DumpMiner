@@ -2097,6 +2097,11 @@ describe('HeapView', () => {
         expect(exceptionsSummary([...items, before], true)).toBe(
             '1 is being thrown (NullReferenceException), by thread 4. 1 was thrown before the dump: 0 still referenced. 1 was never thrown: the runtime makes it at start, to have it ready.',
         );
+        // The exception of a stack overflow is one the runtime made at start, with no stack, and is being thrown.
+        const overflow = { ...atStart, type: 'System.StackOverflowException', thread: items.find((i) => i.thread !== null)?.thread } as (typeof items)[number];
+        expect(exceptionsSummary([overflow, ...items.filter((i) => i.thread === null)], true)).toBe(
+            '1 is being thrown (StackOverflowException), by thread 4. 1 was never thrown: the runtime makes it at start, to have it ready.',
+        );
     });
 
     it('lists the finalizer queue, the handles and the segments', async () => {

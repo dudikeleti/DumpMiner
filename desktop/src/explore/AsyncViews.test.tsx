@@ -183,6 +183,14 @@ describe('the timers', () => {
             '1\u00a0h',
             '1.5\u00a0h',
         ]);
+        // To the exact time, not to a rounded one: HttpClient gives a request 100 seconds, which no 1.7 min is.
+        expect([1_234, 100_000, 135_000, 400_000, 5_000_000].map(duration)).toEqual([
+            '1,234\u00a0ms',
+            '100\u00a0s',
+            '135\u00a0s',
+            '400\u00a0s',
+            '5,000\u00a0s',
+        ]);
         expect(firesWords({ dueTime: 3_600_000, period: null })).toBe('once, 1\u00a0h after it was set');
     });
 });

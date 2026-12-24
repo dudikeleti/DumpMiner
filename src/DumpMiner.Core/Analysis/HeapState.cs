@@ -1,9 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Globalization;
 using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using DumpMiner.Serialization;
 
 namespace DumpMiner.Analysis;
@@ -95,8 +95,8 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     {
         (1, true) => "all of it in the dump",
         (1, false) => "all of it in the dump, written during a garbage collection, so a heap walk can miss objects",
-        ({ } share, true) => string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(share * 1000) / 10:0.0}% of it in the dump, with every object and reference"),
-        ({ } share, _) => string.Create(CultureInfo.InvariantCulture, $"{Math.Floor(share * 1000) / 10:0.0}% of it in the dump, so a heap walk can miss objects"),
+        ({ } share, true) => $"{HeapFindings.Share(share, 1)} of it in the dump, with every object and reference",
+        ({ } share, _) => $"{HeapFindings.Share(share, 1)} of it in the dump, so a heap walk can miss objects",
         _ => "not measured",
     };
 }
