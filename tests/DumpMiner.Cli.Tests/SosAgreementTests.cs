@@ -20,9 +20,9 @@ namespace DumpMiner.Tests.Cli;
 
 /// <summary>
 /// The handles, finalization queues, heap segments, large objects, exceptions and held monitors that DumpMiner lists for
-/// each corpus dump of .NET, and the method tables, type tokens, modules and field offsets of objects it reads, are
-/// those SOS prints for it, as <c>dotnet-dump analyze</c> runs it. Skipped unless
-/// <see cref="Variable"/> names a <c>dotnet-dump</c> executable and <c>DUMPMINER_CORPUS</c> a generated corpus.
+/// each corpus dump of .NET, the objects it counts by type, live and in all, and the method tables, type tokens, modules
+/// and field offsets of objects it reads, are those SOS prints for it, as <c>dotnet-dump analyze</c> runs it. Skipped
+/// unless <see cref="Variable"/> names a <c>dotnet-dump</c> executable and <c>DUMPMINER_CORPUS</c> a generated corpus.
 /// </summary>
 public sealed partial class SosAgreementTests
 {
@@ -81,6 +81,8 @@ public sealed partial class SosAgreementTests
         ObjectListReport large = Read(AnalysisJsonContext.Default.ObjectListReport, "objects", dump, "--offline", "--min-bytes", LargeObject.ToString(CultureInfo.InvariantCulture), "--top", "0");
         ExceptionListReport exceptions = Read(AnalysisJsonContext.Default.ExceptionListReport, "exceptions", dump, "--offline", "--top", MaxExceptions.ToString(CultureInfo.InvariantCulture));
 
+        TypeReport types = Read(AnalysisJsonContext.Default.TypeReport, "types", dump, "--offline", "--liveness", "all", "--by-method-table", "--top", "0");
+
         // Objects of different types: what handles, the finalizer queue, exceptions and large objects point at.
         ObjectReport[] objects = [.. handles.Handles!.Items.Select(h => h.Target).OfType<ObjectRef>()
             .Concat(finalizer.Objects!.Items.Select(o => new ObjectRef { Address = o.Address, Type = o.Type }))
@@ -93,8 +95,8 @@ public sealed partial class SosAgreementTests
         // dumpobj of this SOS crashes on .NET 10 dumps of Linux (a segmentation fault); dumpmt does not.
         bool dumpObj = runtime.Version is { } version && Version.Parse(version).Major >= 11;
         // So does dumpheap -live on some whose stacks run a method the dump lacks the data of, such as a compiled lambda of
-        // ASP.NET Core: it is left out on every such dump.
-        bool live = dumpObj || !RunsUnreadMethodOnLinux(dump);
+        // ASP.NET Core, or where a thread throws an exception: it is left out on every such dump.
+        bool live = dumpObj || !(RunsUnreadMethodOnLinux(dump) || ThrowsException(dump));
         string[] commands =
         [
             "gchandles",
@@ -102,7 +104,8 @@ public sealed partial class SosAgreementTests
             "eeheap -gc",
             $"dumpheap -min {LargeObject} -short",
             "syncblk",
-            .. live ? [$"dumpheap -live -min {LargeObject} -short"] : (string[])[],
+            "dumpheap -stat",
+            .. live ? [$"dumpheap -live -min {LargeObject} -short", "dumpheap -stat -live"] : (string[])[],
             .. objects.Select(o => $"dumpmt {o.MethodTable}"),
             .. dumpObj ? objects.Select(o => $"dumpobj {o.Target!.Address}") : [],
             .. exceptions.Exceptions!.Items.Select(e => $"pe {e.Address}"),
@@ -118,10 +121,12 @@ public sealed partial class SosAgreementTests
         HashSet<ulong> listed = [.. large.Objects!.Items.Select(o => Address(o.Address))];
         Assert.Subset(Addresses(outputs[3]).ToHashSet(), listed);
         AssertSameMonitors(outputs[4], HoldsMonitors(id), address => Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, address, "--offline", "--max-elements", "1"));
-        int next = 5;
+        AssertSameStatistics(types, outputs[5]);
+        int next = 6;
         if (live)
         {
             Assert.Subset(listed, Addresses(outputs[next++]).ToHashSet());
+            AssertLiveToBoth(types, outputs[next++]);
         }
 
         foreach (ObjectReport obj in objects)
@@ -707,6 +712,17 @@ public sealed partial class SosAgreementTests
         return session.Runtime!.DataTarget.DataReader.TargetPlatform == System.Runtime.InteropServices.OSPlatform.Linux
             && session.Runtime.Threads.Any(static t => t.EnumerateStackTrace().Any(static f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: null }));
     }
+
+    private static bool ThrowsException(string dump)
+    {
+        using var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true } }, TestContext.Current.CancellationToken);
+        return Stacks(session).Any(static s => s.RootsNote == StackRootsNote.ExceptionDispatch);
+    }
+
+    // The stack of each live thread, every frame of it.
+    private static StackReport[] Stacks(DumpSession session) =>
+        [.. session.Runtime!.Threads.Where(t => t.IsAlive && t.OSThreadId != 0)
+            .Select(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken))];
 
     private static bool IsDelegate(ClrType type)
     {

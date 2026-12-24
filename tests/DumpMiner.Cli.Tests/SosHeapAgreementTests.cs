@@ -76,16 +76,8 @@ public sealed partial class SosAgreementTests
         Assert.Equal(objects, tally.Live.Count + tally.Dead.Count + tally.Free.Count);
         Assert.Equal(bytes, tally.Live.Bytes + tally.Dead.Bytes + tally.Free.Bytes);
 
-        // dumpheap -stat -live: SOS does not follow thread-static fields, so an object only one reaches is dead to it and
-        // live here. Every method table has at least as many live objects here, and as many live and dead together.
-        Dictionary<ulong, LiveType> liveByTable = live.Types!.Items.ToDictionary(t => Address(t.MethodTable!));
-        foreach ((ulong table, long count, long size, string name) in SosStatistics(outputs[1]).Where(r => r.Name != "Free"))
-        {
-            Assert.True(liveByTable.TryGetValue(table, out LiveType? type), $"SOS finds live objects of {name} ({table:x}), DumpMiner none.");
-            Assert.True(type.Count >= count && type.Bytes >= size, $"{name}: SOS {count} live objects of {size} bytes, DumpMiner {type.Count} of {type.Bytes}.");
-        }
-
-        Assert.Equal(live.Types.Items.Sum(t => t.Count), all.Types!.Items.Sum(t => t.Live!.Count));
+        AssertLiveToBoth(all, outputs[1]);
+        Assert.Equal(live.Types!.Items.Sum(t => t.Count), all.Types!.Items.Sum(t => t.Live!.Count));
         Assert.All(all.Types.Items, t => Assert.Equal(t.Count, t.Live!.Count + t.Dead!.Count));
 
         // dumpheap -stat -dead: the other side of the same difference. Every method table has at most as many dead
@@ -352,6 +344,20 @@ public sealed partial class SosAgreementTests
         }
 
         Assert.Equal(rows.Count(r => r.Name != "Free"), byTable.Count);
+    }
+
+    // dumpheap -stat -live: SOS does not follow thread-static fields, so an object only one reaches is dead to it and live
+    // here. Every method table has at least as many live objects here, and as many live and dead together.
+    private static void AssertLiveToBoth(TypeReport report, string output)
+    {
+        Dictionary<ulong, LiveType> byTable = report.Types!.Items.ToDictionary(t => Address(t.MethodTable!));
+        // The runtime keeps thread-static fields in arrays of Object, which SOS counts as live objects. Here each field is a
+        // root of its own and such an array counts as dead, so this type can have a few less.
+        foreach ((ulong table, long count, long bytes, string name) in SosStatistics(output).Where(r => r.Name is not ("Free" or "System.Object[]")))
+        {
+            ObjectTally live = byTable[table].Live!;
+            Assert.True(live.Count >= count && live.Bytes >= bytes, $"{name} ({table:x}): SOS {count} live objects of {bytes} bytes, DumpMiner {live.Count} of {live.Bytes}.");
+        }
     }
 
     private static IEnumerable<(ulong Table, long Count, long Bytes, string Name)> SosStatistics(string output) =>

@@ -99,6 +99,16 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   one for owners not listed could be missing. That rectangle now stands only for
   what is not listed, and an owner that several roots keep says so. The list, the
   command-line tool and the MCP server were right.
+- An object that only a `ConditionalWeakTable` keeps alive counted as garbage when
+  its key's type has no reference fields, such as a plain `new object()`. So
+  `roots` said that a collection would free it, and it was missing from the live
+  heap and from what every command that measures it reports: `types`, `retained`,
+  `whatif`, `referrers`, `diff` and the memory rules. A listener of an event that
+  such an entry keeps alive could be reported as leaked. The same goes for any
+  other dependent handle.
+- The number of threads that the report's summary, `info` and the JSON documents give
+  for the dump (`threads` of a runtime) counted threads that had already ended. It
+  now counts the live .NET threads, as `threads` does, and the desktop app says so.
 - A symbol download that failed for a moment, because the connection was refused
   or cut or the server was busy, is tried a second time. Until now the report
   went on without that file, and could miss what only the file tells.
