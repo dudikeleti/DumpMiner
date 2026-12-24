@@ -72,11 +72,14 @@ public sealed partial class NativeStackAgreementTests
         // The debugger unwinds code in modules, managed code aside: precompiled managed code is in a module too. ClrMD
         // does not list a Linux process's dynamic loader and the kernel's shared object, which gdb knows. A precode, the
         // runtime's stub that a call to a method goes through, is in no module, and the runtime names the method at its
-        // address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it.
+        // address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it. Neither is the
+        // page Windows maps right after ntdll's image, with Control Flow Guard's check of an indirect call.
         MemoryRange[] precodes = [.. session.Runtime?.EnumerateClrNativeHeaps()
             .Where(h => h.Kind is NativeHeapKind.FixupPrecodeHeap or NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange) ?? []];
+        ulong afterNtdll = modules.FirstOrDefault(m => windows && m.FileName.EndsWith("ntdll.dll", StringComparison.OrdinalIgnoreCase)) is { } ntdll ? ntdll.ImageBase + (ulong)ntdll.ImageSize : ulong.MaxValue;
         bool IsNative(ulong address) =>
             precodes.Any(p => p.Contains(address))
+            || address >= afterNtdll && address - afterNtdll < 0x1000
             || (modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) || threads.Any(t => t.KnownCode.Contains(address)))
                 && session.Runtime?.GetMethodByInstructionPointer(address) is null;
 
