@@ -547,7 +547,7 @@
             ],
             "properties": {
               "hung": {
-                "description": "Calls that wait forever: nothing but calls that wait can reach what they wait for.",
+                "description": "Calls that wait forever: nothing but calls that wait can reach what they wait for, or they await each other in a circle.",
                 "type": "integer"
               },
               "unheldLock": {
@@ -944,7 +944,7 @@
                       "oneOf": [
                         {
                           "const": "hung",
-                          "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it."
+                          "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it; or for calls that await each other in a circle."
                         },
                         {
                           "const": "unheld-lock",
@@ -1126,6 +1126,10 @@
                       {
                         "const": "value-task-source",
                         "description": "The source of a ValueTask that no task stands behind (IValueTaskSource), such as a read of a channel or of a socket: whoever ends the operation completes it."
+                      },
+                      {
+                        "const": "circle",
+                        "description": "The task of a call that waits, itself or through others, for the call that awaits it: the calls await each other in a circle, so none can complete."
                       }
                     ],
                     "x-dumpminer-open": true
@@ -1135,7 +1139,7 @@
                     "oneOf": [
                       {
                         "const": "hung",
-                        "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it."
+                        "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it; or for calls that await each other in a circle."
                       },
                       {
                         "const": "unheld-lock",

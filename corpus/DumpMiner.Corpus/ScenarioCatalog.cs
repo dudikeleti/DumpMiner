@@ -101,6 +101,7 @@ internal static class ScenarioCatalog
         new AsyncMethodShapesScenario(),
         new AsyncComposedWaitsScenario(),
         new AsyncForwardedCallsScenario(),
+        new AsyncCircleScenario(),
         LohFragmentationScenario.Fragmented,
         LohFragmentationScenario.Compacted,
         LohFragmentationScenario.FewHoles,

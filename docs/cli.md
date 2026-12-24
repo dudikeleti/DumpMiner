@@ -1370,7 +1370,12 @@ that blocks on its task in `Task.Wait`, `.Result` or `GetAwaiter().GetResult()`
 frames continue, such as the task of `Task.WhenAll`, is listed under each, as
 SOS lists it, with `repeated` after its first listing. Chains are numbered as
 `dumpasync --tasks` numbers them, by the address of the object they start at, and
-listed with the most frames first. Every async method with calls in progress is
+listed with the most frames first. Calls that await each other in a circle have
+none that the chain starts at, and SOS lists neither them nor what awaits them:
+`async` starts their chain at one of them, lists that one again where the circle
+closes (`repeated`), and numbers such chains after the others. Where a chain
+leads into a circle, as when two calls await each other with a time limit,
+`dumpasync` goes round it without end, and `async` once. Every async method with calls in progress is
 counted by state. The first call walks the heap and marks what roots reach.
 
 .NET 11 can run an async method without a state machine (runtime async), as its
@@ -1399,13 +1404,14 @@ looks like one that waits for a reply: both are live and suspended at an await.
 not only those the rule reports. Each method counts its live calls by verdict
 (`waits`), each live call has one (`wait`), and a chain that waits for something
 only one party can complete (a `TaskCompletionSource`'s task, a `SemaphoreSlim`
-wait, a task never started, or the source of a `ValueTask`) says what it is, its
+wait, a task never started, or the source of a `ValueTask`), or for itself
+(`circle`), says what it is, its
 verdict and the root that first reaches it, through which it can still be
 completed (`wait.reachedFrom`):
 
 | Verdict | Meaning |
 |---|---|
-| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it: they wait forever. |
+| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it, or the calls await each other in a circle: they wait forever. |
 | `unheld-lock` | A `SemaphoreSlim` that a field keeps as a lock (`wait.field`), which no call or thread that can still run holds. |
 | `only-static-fields` | A source that at least 10 calls share, as a gate, which only the program's static fields reach: it ends only if code that reads them completes it. |
 | `not-checked` | The checks do not follow what it waits for (a timer, `Task.WhenAny`, `WaitAsync`), cannot tell whether the source of a `ValueTask` that nothing else reaches has completed, or could not read the code that releases a lock; or only methods of .NET wait, none of the program. |
@@ -1433,7 +1439,7 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`. The CLI tests compare `threadpool`, `timers` and `async --tasks` with
 SOS's `threadpool -wi`, `timerinfo` and `dumpasync --tasks`, as `dotnet-dump
 analyze` prints them, on every corpus dump of .NET: the same counters and work
-items, the same timers, and the same chains, frame by frame; a chain that goes on
+items, the same timers, and the same chains, frame by frame, those of circles left out; a chain that goes on
 through runtime-async calls is compared in the pieces SOS prints.
 
 ### `reproduce <dump>`

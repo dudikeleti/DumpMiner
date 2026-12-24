@@ -161,7 +161,7 @@ function stuckWords(methods: AsyncReport['methods']): string {
 
     const total = (key: keyof WaitCounts): number => checked.reduce((sum, m) => sum + (m.waits?.[key] ?? 0), 0);
     const parts = [
-        [total('hung'), 'wait forever: nothing but calls that wait reaches what they wait for'],
+        [total('hung'), 'wait forever: no code can complete what they wait for'],
         [total('unheldLock'), 'wait for a lock that nothing that can still run holds'],
         [total('onlyStaticFields'), 'share a wait that only static fields can end'],
     ] as const;
@@ -175,6 +175,7 @@ const WAIT_KIND: Readonly<Record<ChainWait['kind'], string>> = {
     semaphore: 'a SemaphoreSlim',
     'never-started': 'a task that was never started',
     'value-task-source': 'the source of a ValueTask',
+    circle: 'a call that waits for them',
 };
 
 /** What the task a chain starts at is, whether code can still complete it, and what reaches it, in words. */
@@ -184,6 +185,10 @@ export function chainWaitWords(wait: ChainWait): string {
     const field = wait.field === null ? 'a field' : csharpMember(wait.field);
     switch (wait.verdict) {
         case 'hung':
+            if (wait.kind === 'circle') {
+                return 'The calls await each other in a circle, so none can complete: they wait forever.';
+            }
+
             return `The calls wait for ${what} that nothing but calls that wait references, so no code can complete it: they wait forever.`;
         case 'unheld-lock':
             return `The calls wait for ${what} that ${field} keeps as a lock, and no call or thread that can still run holds it: unless code releases it through that field, they wait forever.`;

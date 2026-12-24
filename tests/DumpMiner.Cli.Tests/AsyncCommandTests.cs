@@ -181,6 +181,39 @@ public sealed class AsyncCommandTests
         static int Calls(string count) => int.Parse(count.Split(' ')[0], NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
     }
 
+    // Calls that await each other in a circle: no task starts their chain, so it starts at one of the calls, comes last, and
+    // closes with the frame that it starts with. All that await a call of the circle are in the chain, and hang with it.
+    [Theory]
+    [InlineData("async-circles.net10.0")]
+    [InlineData("async-circles.net11.0")]
+    [InlineData("async-circles.net11.0-runtime-async")]
+    public void Calls_that_await_each_other_are_one_chain_that_closes(string corpusCase)
+    {
+        const string Assortment = "DumpMiner.Corpus.Scenarios.Assortment.";
+        AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump(corpusCase), "--top", "0", "--frames", "0");
+
+        AsyncChain[] circles = [.. calls.Chains!.Items.Where(c => c.Wait?.Kind == AsyncWaitKind.Circle).OrderBy(c => c.Number)];
+        Assert.Equal(7, circles.Length);
+        Assert.All(calls.Chains.Items.Except(circles), c => Assert.True(c.Number < circles[0].Number, $"Chain {c.Number} comes after a circle."));
+        Assert.All(circles, c =>
+        {
+            Assert.Equal((AsyncWaitVerdict.Hung, (PathRoot?)null), (c.Wait!.Verdict, c.Wait.ReachedFrom));
+            Assert.NotNull(c.Frames[0].Method);
+            Assert.Equal(c.Frames[0].Address, Assert.Single(c.Frames, f => f.Repeated).Address);
+        });
+
+        string[] expected =
+        [
+            "Bundle.PriceAsync, Bundle.PriceOfPartAsync",
+            "CategoryTree.DescribeAsync, CategoryTree.LoadAsync", "CategoryTree.DescribeAsync, CategoryTree.LoadAsync",
+            "ProductImages.DrawAsync", "ProductImages.DrawAsync", "ProductImages.DrawAsync",
+            "StockFeed.ReadAsync, StockFeed.StopAsync",
+        ];
+        Assert.Equal(expected, circles.Select(c => string.Join(", ", c.Frames.Select(f => f.Method).OfType<string>()
+            .Where(m => m.StartsWith(Assortment, StringComparison.Ordinal)).Select(m => m[Assortment.Length..]).Distinct().Order(StringComparer.Ordinal))).Order(StringComparer.Ordinal));
+        Assert.Equal(7, circles.SelectMany(c => c.Frames).Count(f => f.Kind is AsyncFrameKind.StateMachine or AsyncFrameKind.RuntimeAsyncMethod && f.Method == Assortment + "CategoryTree.DescribeAsync"));
+    }
+
     // A chain that starts at a hung task says so and names no root that could complete it; --wait lists only the chains
     // with a call of that verdict, and every chain with one.
     [Theory]
@@ -212,6 +245,7 @@ public sealed class AsyncCommandTests
     [InlineData("async-composed-waits")]
     [InlineData("async-dropped-feeds")]
     [InlineData("async-forwarded-calls")]
+    [InlineData("async-circles")]
     [InlineData("async-hang")]
     [InlineData("async-live-feeds")]
     [InlineData("async-lock-leak")]

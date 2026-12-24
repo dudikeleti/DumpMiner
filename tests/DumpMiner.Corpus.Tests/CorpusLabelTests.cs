@@ -1825,6 +1825,33 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "async-circles":
+                {
+                    // Every labelled call is alive after a full collection and waits, and so is every task in flight. The
+                    // cache also keeps the loads that completed.
+                    int Waiting(string method) => dump.AsyncCalls(method).Count(static c => c.Type!.GetFieldByName("m_stateFlags") is null || (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0);
+                    foreach (JsonNode? circle in facts["circles"]!.AsArray())
+                    {
+                        string[] methods = [.. circle!["methods"]!.AsArray().Select(static m => m!.GetValue<string>())];
+                        Assert.Equal((circle["calls"]!.GetValue<int>(), methods.Length), (methods.Sum(Waiting), methods.Count(m => Waiting(m) > 0)));
+                    }
+
+                    Assert.All(facts["canEnd"]!.AsObject(), m => Assert.Equal((m.Key, m.Value!.GetValue<int>()), (m.Key, Waiting(m.Key))));
+                    Assert.All(facts["inFlight"]!.AsObject(), list => Assert.Equal((list.Key, list.Value!.GetValue<int>()), (list.Key, PendingTasks(dump.StaticObject(list.Key)))));
+
+                    // The loads that never end are those of the categories that derive from each other, and each awaits the
+                    // task that awaits it.
+                    ClrObject[] loads =
+                    [
+                        .. dump.Objects("System.Lazy<System.Threading.Tasks.Task<System.Int32>>")
+                            .Select(static l => l.ReadObjectField("_value")).Where(static t => (t.ReadField<int>("m_stateFlags") & TaskCompleted) == 0),
+                    ];
+                    Assert.Equal(4, loads.Length);
+                    Assert.All(loads, load => Assert.Equal(load.Address, AwaitedTask(AwaitedTask(load)).Address));
+                    Assert.All(loads, load => Assert.NotEqual(load.Address, AwaitedTask(load).Address));
+                    break;
+                }
+
             case "async-waits":
                 {
                     // Every wait is still pending.
@@ -2491,6 +2518,24 @@ public sealed class CorpusLabelTests
     private static ClrObject Gate(OpenDump dump, string field) =>
         Assert.Single(dump.Objects(field[..field.LastIndexOf('.')])).ReadObjectField(field[(field.LastIndexOf('.') + 1)..]);
 
+    /// <summary>
+    /// The task that a call which awaits a task awaits: the one its state machine's only awaiter in use holds, or for a call
+    /// that runtime async runs, the one its first continuation does.
+    /// </summary>
+    private static ClrObject AwaitedTask(ClrObject call)
+    {
+        if (call.Type!.GetFieldByName("StateMachine") is not { } field)
+        {
+            return call.ReadObjectField("m_stateObject").ReadObjectField("Task");
+        }
+
+        (ClrType machine, ulong at) = field.IsObjectReference && call.ReadObjectField("StateMachine") is { Type: { } type } obj ? (type, obj.Address) : (field.Type!, field.GetAddress(call.Address));
+        return Assert.Single(
+            machine.Fields.Where(static f => f.Name?.StartsWith("<>u__", StringComparison.Ordinal) == true)
+                .Select(f => f.Type!.GetFieldByName("m_task")!.ReadObject(f.GetAddress(at, interior: !field.IsObjectReference), interior: true)),
+            static task => !task.IsNull);
+    }
+
     /// <summary>How many of the tasks in a <c>List&lt;Task&gt;</c> have not completed. Fails if the list holds a completed task.</summary>
     private static int PendingTasks(ClrObject tasks)
     {
@@ -2500,13 +2545,13 @@ public sealed class CorpusLabelTests
         return count;
     }
 
-    /// <summary>The elements of a <c>List&lt;T&gt;</c> of references, empty slots included.</summary>
     // The generated modules, and the copies of the tariffs by whether they have a file.
     private static ILookup<string, ClrModule> AssembliesByOrigin(ClrRuntime runtime) =>
         runtime.EnumerateModules()
             .Where(static m => m.IsDynamic || m.EnumerateTypeDefToMethodTableMap().Any(t => m.AppDomain.Runtime.GetTypeByMethodTable(t.MethodTable)?.Name == "Supplier.Tariff"))
             .ToLookup(static m => m.IsDynamic ? "generated" : Path.IsPathRooted(m.Name) ? "file" : "bytes");
 
+    /// <summary>The elements of a <c>List&lt;T&gt;</c> of references, empty slots included.</summary>
     private static IEnumerable<ClrObject> ListItems(ClrObject list)
     {
         ClrArray items = list.ReadObjectField("_items").AsArray();

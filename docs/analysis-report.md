@@ -475,6 +475,8 @@ installed version. In .NET, `PublishedSchema` opens them.
 - A rule run gives `notable`: a fact that a rule saw while it ruled its problem out
   and that the verdict repeats when nothing was found, such as what holds most of the
   live heap.
+- What an async chain waits for has the kind `circle`: calls that await each other,
+  which no chain listed before.
 - A module gives `timesLoaded`: how many assemblies the runtime loaded from its file.
 - A new document: the member usage report of `dumpminer usages`.
 - Schemas are published in `schemas/1.3/`. The files of 1.2 stay as DumpMiner

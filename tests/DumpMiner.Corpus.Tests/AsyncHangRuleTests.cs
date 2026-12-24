@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
@@ -123,6 +124,55 @@ public sealed class AsyncHangRuleTests
             Assert.Contains(path.Steps, s => IsCallOf(corpusCase, s.Type, method) || (corpusCase.RuntimeAsync && s.Type is RuntimeAsyncAwait or RuntimeAsyncValueTaskAwait));
             Assert.Matches(Awaited(waits), path.Steps[^1].Type);
         }
+    }
+
+    // Calls that await each other: one finding for the circles of the same methods, whatever holds their tasks, that says how
+    // many calls are in them and how many more wait, and whose evidence leads from each call to the one it waits for.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Calls_that_await_each_other_in_a_circle_are_reported_with_what_each_awaits(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["circles"] is not JsonArray circles)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+        Assert.Equal(
+            circles.Select(static c => string.Join(' ', Methods(c!))),
+            report.Findings.Take(circles.Count).Select(static f => string.Join(' ', f.Subjects.Select(static s => s.Id))));
+        foreach ((JsonNode? circle, Finding finding) in circles.Zip(report.Findings))
+        {
+            string[] methods = [.. Methods(circle!)];
+            int calls = circle!["calls"]!.GetValue<int>();
+            int count = circle["circles"]!.GetValue<int>();
+            int waiting = circle["waiting"]!.GetValue<int>();
+            Assert.Equal((Severity.High, Confidence.High, null), (finding.Severity, finding.Confidence, finding.Doubt));
+            string named = string.Join(" and ", methods);
+            Assert.Equal(
+                calls == count
+                    ? $"{calls} calls of {named} wait forever: each awaits its own task, directly or through others."
+                    : $"{calls} calls of {named} await each other in {(count == 1 ? "a circle" : $"{count} circles")}, so they wait forever{(waiting == 0 ? "" : $", and so do {waiting} more calls that wait for them")}.",
+                finding.Message.Text);
+
+            Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            Dictionary<string, AsyncCall> byAddress = evidence.OfType<AsyncCallsEvidence>().SelectMany(static e => e.Calls).ToDictionary(static c => c.Call.Address);
+            Assert.Equal((calls, methods.Length), (byAddress.Count, evidence.OfType<AsyncCallsEvidence>().Count()));
+            Assert.All(byAddress.Values, static c => Assert.NotNull(c.WaitsAt));
+            Assert.Equal(waiting, evidence.OfType<CounterEvidence>().SingleOrDefault(static c => c.Name == "calls-waiting-for-the-circle")?.Value ?? 0);
+            ObjectPathEvidence path = Assert.Single(evidence.OfType<ObjectPathEvidence>());
+            Assert.EndsWith(".InFlight", path.Root.Name, StringComparison.Ordinal);
+
+            // With state machines the task of a call is the call, so what each awaits is the next, except through Task.WhenAll.
+            if (!corpusCase.RuntimeAsync)
+            {
+                Assert.All(byAddress.Values, c => Assert.True(byAddress.ContainsKey(c.Awaits.Address) || c.Awaits.Type.StartsWith("System.Threading.Tasks.Task+WhenAllPromise", StringComparison.Ordinal)));
+                Assert.Contains(path.Steps[^1].Address, byAddress.Keys);
+            }
+        }
+
+        static IEnumerable<string> Methods(JsonNode circle) => circle["methods"]!.AsArray().Select(static m => m!.GetValue<string>());
     }
 
     // How a call that runtime async runs awaits a task, or the source of a ValueTask: the first object its task keeps.

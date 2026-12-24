@@ -209,7 +209,7 @@ public static class MarkdownAsyncWriter
             if (judged)
             {
                 writer.WriteLine(
-                    "Can go on counts the live calls by what the checks of rule DM0010 find: hung, nothing but calls that wait reaches what they wait for; "
+                    "Can go on counts the live calls by what the checks of rule DM0010 find: hung, nothing but calls that wait reaches what they wait for, or calls await each other in a circle; "
                     + "unheld lock, a SemaphoreSlim used as a lock that nothing that can run holds; only static fields, a source many calls share that only "
                     + "the program's static fields reach; not checked, a wait the checks do not follow, such as a timer or Task.WhenAny, or one of .NET's methods "
                     + "alone; can end, code that does not wait reaches what they wait for.");
@@ -295,6 +295,7 @@ public static class MarkdownAsyncWriter
         string holder = wait.Field is { } f ? Escape(f) : "a field";
         return wait.Verdict switch
         {
+            AsyncWaitVerdict.Hung when wait.Kind == AsyncWaitKind.Circle => "Waits for itself: hung, its calls await each other in a circle, so none can complete.",
             AsyncWaitVerdict.Hung => $"Waits for {what}: hung, nothing but calls that wait reaches it, so no code can complete it.",
             AsyncWaitVerdict.UnheldLock => $"Waits for {what}: unheld lock, {holder} keeps it as a lock, and no call or thread that can still run holds it.",
             AsyncWaitVerdict.OnlyStaticFields => wait.ReachedFrom is { } field

@@ -97,7 +97,7 @@ public sealed record AsyncCounts(int Tasks, int StateMachines, int Live, int Cha
 public sealed record AsyncMethodGroup(string Method, string StateMachineType, int Count, int Live, IReadOnlyList<AsyncStateCount> States, AsyncWaitCounts? Waits);
 
 /// <summary>Live calls of an async method by <see cref="AsyncWaitVerdict"/>; they add up to the calls a root reaches.</summary>
-/// <param name="Hung">Calls that wait forever: nothing but calls that wait can reach what they wait for.</param>
+/// <param name="Hung">Calls that wait forever: nothing but calls that wait can reach what they wait for, or they await each other in a circle.</param>
 /// <param name="UnheldLock">Calls that wait for a <c>SemaphoreSlim</c> used as a lock that no call or thread that can still run holds.</param>
 /// <param name="OnlyStaticFields">Calls that wait, with many others, for the task of a <c>TaskCompletionSource</c> that only the program's static fields reach.</param>
 /// <param name="NotChecked">Calls the checks do not decide, as <see cref="AsyncWaitVerdict.NotChecked"/> says.</param>
@@ -117,7 +117,8 @@ public enum AsyncWaitVerdict
 
     /// <summary>
     /// It waits forever: it waits for the task of a <c>TaskCompletionSource</c>, a <c>SemaphoreSlim</c> wait or a task
-    /// that was never started, which nothing but calls that wait can reach, so no code can complete it.
+    /// that was never started, which nothing but calls that wait can reach, so no code can complete it; or for calls that
+    /// await each other in a circle.
     /// </summary>
     Hung,
 
@@ -169,6 +170,12 @@ public enum AsyncWaitKind
     /// or of a socket: whoever ends the operation completes it.
     /// </summary>
     ValueTaskSource,
+
+    /// <summary>
+    /// The task of a call that waits, itself or through others, for the call that awaits it: the calls await each other in a
+    /// circle, so none can complete.
+    /// </summary>
+    Circle,
 }
 
 /// <summary>
@@ -754,7 +761,28 @@ public sealed class AsyncSnapshot
 
         List<(AsyncChain, bool)> chains = [];
         bool cut = false;
+        List<List<ulong>> circles = Circles.Find(continuations.Keys, address => continuations.TryGetValue(address, out List<ulong>? next) ? next : [], cancellationToken);
+        HashSet<ulong>? listed = circles.Count > 0 ? [] : null;
         foreach (ulong start in pending.Keys.Concat(leaves.Keys).Concat(suspended.Keys).Where(a => !continuing.Contains(a)).Order())
+        {
+            AddChain(start);
+        }
+
+        // Tasks that continue each other in a circle have none that starts their chain, so it starts at the call with the
+        // lowest address, unless another chain led to them. SOS lists no such chain, so these come last, and the others
+        // keep the numbers SOS gives them.
+        foreach (List<ulong> circle in circles)
+        {
+            if (!circle.Exists(listed!.Contains))
+            {
+                AddChain(circle.Where(IsCall).DefaultIfEmpty(circle[0]).Min());
+            }
+        }
+
+        bool IsCall(ulong address) => pending.TryGetValue(address, out ClrObject task) && task.Type is { DisplayName: { } name } type &&
+            (ClrTasks.IsRuntimeAsyncTask(type) || ClrTasks.StateMachineType(name) is not null);
+
+        void AddChain(ulong start)
         {
             cancellationToken.ThrowIfCancellationRequested();
             List<AsyncFrame> chain = [];
@@ -795,6 +823,7 @@ public sealed class AsyncSnapshot
             chains.Add((
                 new AsyncChain { Number = chains.Count + 1, FrameCount = chain.Count, Frames = chain, Rooted = firstLive is not null, Root = root, Wait = wait },
                 chain.Any(IsAsyncMethod)));
+            listed?.UnionWith(seen);
         }
 
         if (cut)
@@ -802,7 +831,6 @@ public sealed class AsyncSnapshot
             notes.Add($"A chain longer than {MaxFrames:N0} frames lists its first {MaxFrames:N0}.");
         }
 
-        // A task that only continues others, in a cycle, starts no chain: a damaged dump.
         int unnamed = suspended.Values.Count(static m => m.Name is null);
         if (unnamed > 0)
         {

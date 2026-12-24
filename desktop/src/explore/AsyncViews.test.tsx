@@ -201,7 +201,7 @@ describe('the async calls', () => {
         const markup = render(<ThreadsLists view="async" skip={0} />);
         const shown = textOf(markup);
         expect(shown).toContain(
-            '3 async method calls are in progress, in 2 chains of awaits. 3 tasks in all have not completed. 2 calls wait forever: nothing but calls that wait reaches what they wait for.',
+            '3 async method calls are in progress, in 2 chains of awaits. 3 tasks in all have not completed. 2 calls wait forever: no code can complete what they wait for.',
         );
         expect(shown).toContain('1QuoteClient.GetQuoteAsync11 can still end');
         expect(shown).toContain(
@@ -363,6 +363,7 @@ describe('the async calls', () => {
         expect(chainWaitWords(hung)).toBe(
             'The calls wait for the task of a TaskCompletionSource that nothing but calls that wait references, so no code can complete it: they wait forever.',
         );
+        expect(chainWaitWords({ ...hung, kind: 'circle' })).toBe('The calls await each other in a circle, so none can complete: they wait forever.');
         expect(chainWaitWords({ kind: 'semaphore', verdict: 'unheld-lock', reachedFrom: null, field: 'Shop.Prices.PriceBook._gate' })).toBe(
             'The calls wait for a SemaphoreSlim that PriceBook._gate keeps as a lock, and no call or thread that can still run holds it: unless code releases it through that field, they wait forever.',
         );
@@ -379,7 +380,7 @@ describe('the async calls', () => {
 
         const stuck = { ...report, methods: [{ ...method, waits: { hung: 40, unheldLock: 3, onlyStaticFields: 0, notChecked: 0, canEnd: 0 } }] };
         expect(asyncSummary(stuck)).toContain(
-            'have not completed. 40 calls wait forever: nothing but calls that wait reaches what they wait for; 3 calls wait for a lock that nothing that can still run holds.',
+            'have not completed. 40 calls wait forever: no code can complete what they wait for; 3 calls wait for a lock that nothing that can still run holds.',
         );
         expect(asyncSummary({ ...report, methods: [{ ...method, waits: null }] })).toMatch(/have not completed\.$/);
     });

@@ -90,6 +90,27 @@ internal sealed class ValueTaskWaits
     public IReadOnlyList<ClrObject> WaitingFor(ulong source) => _waiting.GetValueOrDefault(source) ?? [];
 
     /// <summary>
+    /// The objects that cannot go on before <paramref name="awaited"/> completes: what continues it, and the calls that
+    /// await a <c>ValueTask</c> whose source it, or its state machine, is. Without a task that can complete before it,
+    /// such as the promise of <c>Task.WhenAny</c>.
+    /// </summary>
+    public IEnumerable<ClrObject> Waiting(ClrObject awaited)
+    {
+        IEnumerable<ClrObject> waiting = SynchronizationContexts.Resumes(awaited, int.MaxValue).Select(static link => link.Object);
+        if (_sources.Count > 0)
+        {
+            ulong stateMachine = StateMachineObject(awaited);
+            waiting = waiting.Concat(WaitingFor(awaited.Address)).Concat(stateMachine == 0 ? [] : WaitingFor(stateMachine));
+        }
+
+        return waiting.Where(static w => w.Type is not { } type || !ClrTasks.IsTask(type) || !SynchronizationContexts.CanCompleteWithoutItsAntecedent(w));
+    }
+
+    /// <summary>The state machine of a call when it is an object of its own, as an async iterator's is, and any in a debug build; else 0.</summary>
+    public static ulong StateMachineObject(ClrObject call) =>
+        call.Type?.GetFieldByName("StateMachine") is { IsObjectReference: true } && call.TryReadObjectField("StateMachine", out ClrObject machine) && machine.IsValid ? machine.Address : 0;
+
+    /// <summary>
     /// Whether a source is a call of an async method of its own, which completes when the method does: an async iterator,
     /// or the box of a method that returns a pooled <c>ValueTask</c>.
     /// </summary>

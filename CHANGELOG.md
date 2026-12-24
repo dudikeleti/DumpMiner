@@ -96,6 +96,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `MemoryCache.Default`, whose entries never expire. On .NET their
   `cacheMemoryLimitMegabytes` has no effect, and the finding says so when one is set
   ([DM0107](docs/rules/DM0107.md)).
+- DM0010 finds async calls that await each other in a circle, such as cached loads that
+  derive from each other or a loop that awaits its own stop, and says how many more calls
+  wait for them. They were "No known problem was found" before
+  ([DM0010](docs/rules/DM0010.md)).
 - DM0201, a new rule: the same assembly loaded or generated again and again. It finds
   the assembly that `XmlSerializer` generates at each call of a constructor with an
   `XmlRootAttribute`, copies that `Assembly.Load` makes of the same bytes, and load
@@ -131,6 +135,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   The lambda now stands for the object it runs for, and a real leak through lambdas
   names that object's type. Lambdas that an async call waits for, such as one that
   completes a `TaskCompletionSource` at the next event, were reported too.
+- `async`, `list_async` and the desktop app left out calls that await each other in a
+  circle, and every call that waits for them, since they listed each chain from a task
+  that waits for no other. They are listed now, as calls that wait forever.
 - The runtime's weak handles to the types and statics of an assembly in a collectible
   `AssemblyLoadContext` counted as strong ones. `roots` then named "strong handle to
   System.RuntimeType" as what kept a context alive that nothing held, and everything
