@@ -65,9 +65,10 @@ public sealed class WhatIfTests
 
     /// <summary>
     /// Removing the holder a retention label names frees the objects of the type it names, unless the case names another
-    /// holder that keeps them. When the label names several, such as two events, only removing all of them does. When other collections hold them too, they stay alive until all of those let go: then
-    /// removing every collection that the finding matching the label names does, once no thread's stack holds them
-    /// either, as the finding counts them.
+    /// holder that keeps them. When the label names several, such as two events, only removing all of them does. A job in
+    /// use holds its registration, and through it the token's source, so the jobs in use are removed too. When other
+    /// collections hold them too, they stay alive until all of those let go: then removing every collection that the
+    /// finding matching the label names does, once no thread's stack holds them either, as the finding counts them.
     /// </summary>
     [Theory]
     [MemberData(nameof(HeldCases))]
@@ -88,6 +89,11 @@ public sealed class WhatIfTests
                 Assert.All(cuts, left => Assert.DoesNotContain(
                     WhatIfAnalysis.Measure(session, [.. cuts.Where(c => c != left)], All, TestContext.Current.CancellationToken).Freed!.Types.Items,
                     t => t.Type == type));
+            }
+
+            if (corpusCase.Facts["runningJobs"]?.GetValue<string>() is { } running)
+            {
+                cuts.Add(Cut(roots, running));
             }
 
             WhatIfReport report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
@@ -111,10 +117,10 @@ public sealed class WhatIfTests
 
     /// <summary>
     /// Removing the collections a growth finding names frees at least what it says they keep alive, and exactly that when
-    /// it names one collection that a root holds. When it names other collections that hold the items too, removing the
-    /// collection alone frees less. Threads' stacks hold what a running method uses, and their scan also reads values
-    /// left from earlier work, so what the collections keep alive with others is counted once no stack holds any of it:
-    /// what cutting every stack too frees, less what cutting the stacks alone does.
+    /// it names one collection that a root holds itself, not one inside another. When it names other collections that
+    /// hold the items too, removing the collection alone frees less. Threads' stacks hold what a running method uses, and
+    /// their scan also reads values left from earlier work, so what the collections keep alive with others is counted
+    /// once no stack holds any of it: what cutting every stack too frees, less what cutting the stacks alone does.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -147,7 +153,8 @@ public sealed class WhatIfTests
             {
                 // What the collection keeps alive by itself, or, when a stack also holds some of it, what it keeps alive
                 // once the stacks let go.
-                Assert.True(!roots.Contains(fields[0]) || Freed(fields[0]) == claimed || freed == claimed, $"Cutting {fields[0]} frees {Freed(fields[0]):N0} bytes, and {freed:N0} once the stacks let go, not the {claimed:N0} that {growth.Id} claims.");
+                bool held = roots.Contains(fields[0]) && growth.Message.Arguments[0].Text == fields[0];
+                Assert.True(!held || Freed(fields[0]) == claimed || freed == claimed, $"Cutting {fields[0]} frees {Freed(fields[0]):N0} bytes, and {freed:N0} once the stacks let go, not the {claimed:N0} that {growth.Id} claims.");
                 continue;
             }
 

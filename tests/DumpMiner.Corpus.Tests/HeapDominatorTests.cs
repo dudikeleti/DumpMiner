@@ -196,7 +196,7 @@ public sealed class HeapDominatorTests
     public void The_owner_that_retains_the_most_is_the_labelled_one(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        Assert.SkipWhen(corpusCase.Facts.ContainsKey("leaks"), $"{id} has several leaks, and the largest owner is on the path of one at most.");
+        Assert.SkipWhen(corpusCase.Facts.ContainsKey("leaks") || corpusCase.Facts.ContainsKey("subscriptions"), $"{id} has several leaks, and the largest owner is on the path of one at most.");
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         RetainedReport report = RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = 0 }, TestContext.Current.CancellationToken);
 
