@@ -880,6 +880,8 @@ jobs:
           mkdir other-computer
           find "$RUNNER_TEMP/corpus" -name dump.mini.dmp -delete
           mv "$RUNNER_TEMP/corpus" other-computer/corpus
+          # A program of its own ran from the folder of its case, where its dump says it still is.
+          ln -s "$PWD/other-computer/corpus" "$RUNNER_TEMP/corpus"
           cp -r corpus/DumpMiner.Corpus/bin/Release other-computer/program
           python3 .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/writer
 
