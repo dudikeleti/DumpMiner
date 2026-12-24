@@ -74,6 +74,8 @@ internal sealed class FatalErrorRule : IRule
     private static readonly CompositeFormat CxxWrittenCalledFrom = WithCxxMessage(WrittenCalledFromText, 4);
     private static readonly CompositeFormat CxxWrittenWithoutManagedFrame = WithCxxMessage(WrittenWithoutManagedFrameText, 3);
     private static readonly CompositeFormat CxxWrittenOnNativeThread = WithCxxMessage(WrittenOnNativeThreadText, 3);
+    // A signal that a process sent, or a fault the runtime could not turn into an exception, on a thread that ran managed code.
+    private static readonly CompositeFormat InManagedCode = CompositeFormat.Parse("Thread {0} ended the process with {1}, while it ran {2}.");
     private static readonly CompositeFormat AbortThroughNativeMethod = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code that {3} called through {4}.");
     private static readonly CompositeFormat AbortCalledFrom = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code called from {3}.");
     private static readonly CompositeFormat AbortWithoutManagedFrame = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code; its stack shows no managed frame.");
@@ -132,6 +134,7 @@ internal sealed class FatalErrorRule : IRule
             AbortThroughNativeMethod, AbortCalledFrom, AbortWithoutManagedFrame, AbortOnNativeThread,
             CxxThroughNativeMethod, CxxCalledFrom, CxxNoManagedFrame, CxxNativeThread,
             CxxWrittenThroughNativeMethod, CxxWrittenCalledFrom, CxxWrittenWithoutManagedFrame, CxxWrittenOnNativeThread,
+            InManagedCode,
         ],
     };
 
@@ -246,10 +249,9 @@ internal sealed class FatalErrorRule : IRule
             subjects.Add(Subject.Method(method.Name));
         }
 
-        ExceptionDetail? passed = error.Exception?.Exception.InnerException;
-        if (passed is not null)
+        if (error.GivenException is { } passed)
         {
-            subjects.Add(Subject.Type(passed.Type));
+            subjects.Add(Subject.Type(passed));
         }
 
         List<MessageArgument> arguments = [thread, new MessageArgument { Text = caller, EvidenceId = errorId }];
@@ -258,19 +260,22 @@ internal sealed class FatalErrorRule : IRule
             arguments.Add(new MessageArgument { Text = message, EvidenceId = errorId });
         }
 
-        if (passed is not null)
+        if (error.GivenException is { } type)
         {
-            arguments.Add(new MessageArgument { Text = passed.Type, EvidenceId = exceptionId });
+            // Mostly the exception that the thread holds: the one in the runtime's own, or the one it had caught.
+            arguments.Add(new MessageArgument { Text = type, EvidenceId = exceptionId ?? errorId });
         }
 
-        CompositeFormat format = (evidence.Message, passed) switch
+        CompositeFormat format = (evidence.Message, error.GivenException) switch
         {
             (null, null) => FailFastAlone,
             (null, _) => FailFastWithException,
             (_, null) => FailFastWithMessage,
             _ => FailFastWithBoth,
         };
-        return (format, arguments, error.Recorded ? null : $"{NoRecord}; that this call ended the process rests on the runtime's exception for a fatal error, which the thread holds.");
+        return (format, arguments, error.Recorded ? null
+            : error.HoldsRuntimesOwn ? $"{NoRecord}; that this call ended the process rests on the runtime's exception for a fatal error, which the thread holds."
+            : $"{NoRecord}; that this call ended the process rests on the thread's stack, since no thread returns from the call.");
     }
 
     private static (CompositeFormat, List<MessageArgument>, string?) NativeCrash(RuleContext context, FatalError error, MessageArgument thread, string errorId, string? crashId, List<Subject> subjects)
@@ -363,6 +368,11 @@ internal sealed class FatalErrorRule : IRule
                 (_, { } from, null) => (AbortCalledFrom, [thread, code, message, from], null),
                 _ => (AbortWithoutManagedFrame, [thread, code, message], null),
             };
+        }
+
+        if (callerArgument is not null && nativeArgument is null && evidence.FaultLocation is null && error.Activity is { } running && FatalErrors.RunsManagedCode(running))
+        {
+            return (InManagedCode, [thread, code, callerArgument], null);
         }
 
         return (error.Activity, callerArgument, nativeArgument) switch

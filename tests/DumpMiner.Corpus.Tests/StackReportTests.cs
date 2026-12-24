@@ -380,8 +380,9 @@ public sealed class StackReportTests
         }
 
         Assert.True(!read || homes > 0, $"No reference of {id} has a home on the stack.");
-        // A heap dump of Windows can lack the IL headers that list a method's locals.
-        Assert.True(!read || named > 0 || !corpusCase.IsCorpusProgram || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
+        // A heap dump of Windows can lack the IL headers that list a method's locals, and the runtime's walk does not get
+        // past the crash of damaged-reference on the main thread.
+        Assert.True(!read || named > 0 || !corpusCase.IsCorpusProgram || corpusCase.Scenario == "damaged-reference" || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
     }
 
     [Theory]

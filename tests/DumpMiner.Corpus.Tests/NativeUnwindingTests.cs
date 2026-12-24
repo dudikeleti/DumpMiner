@@ -103,7 +103,7 @@ public sealed class NativeUnwindingTests
         var (thread, frames, found) = runtime.Threads
             .Where(t => t.IsAlive && memory.GetThreadContext(t.OSThreadId, ControlAndInteger, registers))
             .Select(t => (Thread: t, Frames: (ClrStackFrame[])[.. t.EnumerateStackTrace(includeContext: true)]))
-            .Select(t => (t.Thread, t.Frames, Caller: t.Frames.FirstOrDefault(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer > 8)))
+            .Select(t => (t.Thread, t.Frames, Caller: t.Frames.FirstOrDefault(static f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null, StackPointer: > 8 })))
             .FirstOrDefault(t => t.Caller is not null);
         Assert.SkipWhen(found is null, $"{id}: no thread runs managed code.");
         ClrStackFrame caller = found;
