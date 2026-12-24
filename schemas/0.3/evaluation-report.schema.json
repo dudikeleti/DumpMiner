@@ -781,6 +781,424 @@
         "slices"
       ]
     },
+    "comparisons": {
+      "description": "How the analysis compared the objects whose values were missing with the others of their type; null when no analysed case labels that.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "development": {
+          "description": "The programs that the analysis was built with.",
+          "type": "object",
+          "properties": {
+            "crashes": {
+              "description": "Crashes that have others to compare with.",
+              "type": "integer"
+            },
+            "traps": {
+              "description": "Crashes that have none, so that comparing anything is wrong.",
+              "type": "integer"
+            },
+            "right": {
+              "description": "Crashes by the verdict on the comparison; for the traps, only a wrong one counts.",
+              "type": "integer"
+            },
+            "incomplete": {
+              "description": "Crashes whose numbers are right, but not all that the objects have in common was found, or of every object with the field and not of the type alone.",
+              "type": "integer"
+            },
+            "wrong": {
+              "description": "Crashes, traps included, with a number that is wrong, or something said to be in common that is not labelled.",
+              "type": "integer"
+            },
+            "silent": {
+              "description": "Crashes that the analysis compared with nothing.",
+              "type": "integer"
+            },
+            "traits": {
+              "description": "What the objects have in common, of the crashes whose missing value the analysis followed back to its field.",
+              "type": "integer"
+            },
+            "traitsFound": {
+              "description": "How many of these the analysis found.",
+              "type": "integer"
+            },
+            "rightComparison": {
+              "description": "Share of the crashes compared right.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            },
+            "wrongComparison": {
+              "description": "Share of the crashes, traps included, compared wrong.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            },
+            "trait": {
+              "description": "Share of what the objects have in common that was found, where the field was known.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            }
+          },
+          "required": [
+            "crashes",
+            "traps",
+            "right",
+            "incomplete",
+            "wrong",
+            "silent",
+            "traits",
+            "traitsFound",
+            "rightComparison",
+            "wrongComparison",
+            "trait"
+          ]
+        },
+        "heldOut": {
+          "description": "The programs whose results nobody looked at while the analysis was built.",
+          "type": "object",
+          "properties": {
+            "crashes": {
+              "description": "Crashes that have others to compare with.",
+              "type": "integer"
+            },
+            "traps": {
+              "description": "Crashes that have none, so that comparing anything is wrong.",
+              "type": "integer"
+            },
+            "right": {
+              "description": "Crashes by the verdict on the comparison; for the traps, only a wrong one counts.",
+              "type": "integer"
+            },
+            "incomplete": {
+              "description": "Crashes whose numbers are right, but not all that the objects have in common was found, or of every object with the field and not of the type alone.",
+              "type": "integer"
+            },
+            "wrong": {
+              "description": "Crashes, traps included, with a number that is wrong, or something said to be in common that is not labelled.",
+              "type": "integer"
+            },
+            "silent": {
+              "description": "Crashes that the analysis compared with nothing.",
+              "type": "integer"
+            },
+            "traits": {
+              "description": "What the objects have in common, of the crashes whose missing value the analysis followed back to its field.",
+              "type": "integer"
+            },
+            "traitsFound": {
+              "description": "How many of these the analysis found.",
+              "type": "integer"
+            },
+            "rightComparison": {
+              "description": "Share of the crashes compared right.",
+              "$ref": "#/properties/comparisons/properties/development/properties/rightComparison"
+            },
+            "wrongComparison": {
+              "description": "Share of the crashes, traps included, compared wrong.",
+              "$ref": "#/properties/comparisons/properties/development/properties/wrongComparison"
+            },
+            "trait": {
+              "description": "Share of what the objects have in common that was found, where the field was known.",
+              "$ref": "#/properties/comparisons/properties/development/properties/trait"
+            }
+          },
+          "required": [
+            "crashes",
+            "traps",
+            "right",
+            "incomplete",
+            "wrong",
+            "silent",
+            "traits",
+            "traitsFound",
+            "rightComparison",
+            "wrongComparison",
+            "trait"
+          ]
+        },
+        "slices": {
+          "description": "Both, for each scenario, operating system and target framework, ordered by these.",
+          "type": "array",
+          "items": {
+            "description": "How the analysis compared the objects of the crashes of one scenario, operating system and target framework.",
+            "type": "object",
+            "properties": {
+              "scenario": {
+                "description": "Scenario name: it says how the programs were compiled.",
+                "type": "string"
+              },
+              "os": {
+                "description": "Operating system.",
+                "type": "string"
+              },
+              "targetFramework": {
+                "description": "Target framework.",
+                "type": "string"
+              },
+              "development": {
+                "description": "The programs that the analysis was built with.",
+                "type": "object",
+                "properties": {
+                  "crashes": {
+                    "description": "Crashes that have others to compare with.",
+                    "type": "integer"
+                  },
+                  "traps": {
+                    "description": "Crashes that have none, so that comparing anything is wrong.",
+                    "type": "integer"
+                  },
+                  "right": {
+                    "description": "Crashes by the verdict on the comparison; for the traps, only a wrong one counts.",
+                    "type": "integer"
+                  },
+                  "incomplete": {
+                    "description": "Crashes whose numbers are right, but not all that the objects have in common was found, or of every object with the field and not of the type alone.",
+                    "type": "integer"
+                  },
+                  "wrong": {
+                    "description": "Crashes, traps included, with a number that is wrong, or something said to be in common that is not labelled.",
+                    "type": "integer"
+                  },
+                  "silent": {
+                    "description": "Crashes that the analysis compared with nothing.",
+                    "type": "integer"
+                  },
+                  "traits": {
+                    "description": "What the objects have in common, of the crashes whose missing value the analysis followed back to its field.",
+                    "type": "integer"
+                  },
+                  "traitsFound": {
+                    "description": "How many of these the analysis found.",
+                    "type": "integer"
+                  },
+                  "rightComparison": {
+                    "description": "Share of the crashes compared right.",
+                    "$ref": "#/properties/comparisons/properties/development/properties/rightComparison"
+                  },
+                  "wrongComparison": {
+                    "description": "Share of the crashes, traps included, compared wrong.",
+                    "$ref": "#/properties/comparisons/properties/development/properties/wrongComparison"
+                  },
+                  "trait": {
+                    "description": "Share of what the objects have in common that was found, where the field was known.",
+                    "$ref": "#/properties/comparisons/properties/development/properties/trait"
+                  }
+                },
+                "required": [
+                  "crashes",
+                  "traps",
+                  "right",
+                  "incomplete",
+                  "wrong",
+                  "silent",
+                  "traits",
+                  "traitsFound",
+                  "rightComparison",
+                  "wrongComparison",
+                  "trait"
+                ]
+              },
+              "heldOut": {
+                "description": "The programs whose results nobody looked at while the analysis was built.",
+                "type": "object",
+                "properties": {
+                  "crashes": {
+                    "description": "Crashes that have others to compare with.",
+                    "type": "integer"
+                  },
+                  "traps": {
+                    "description": "Crashes that have none, so that comparing anything is wrong.",
+                    "type": "integer"
+                  },
+                  "right": {
+                    "description": "Crashes by the verdict on the comparison; for the traps, only a wrong one counts.",
+                    "type": "integer"
+                  },
+                  "incomplete": {
+                    "description": "Crashes whose numbers are right, but not all that the objects have in common was found, or of every object with the field and not of the type alone.",
+                    "type": "integer"
+                  },
+                  "wrong": {
+                    "description": "Crashes, traps included, with a number that is wrong, or something said to be in common that is not labelled.",
+                    "type": "integer"
+                  },
+                  "silent": {
+                    "description": "Crashes that the analysis compared with nothing.",
+                    "type": "integer"
+                  },
+                  "traits": {
+                    "description": "What the objects have in common, of the crashes whose missing value the analysis followed back to its field.",
+                    "type": "integer"
+                  },
+                  "traitsFound": {
+                    "description": "How many of these the analysis found.",
+                    "type": "integer"
+                  },
+                  "rightComparison": {
+                    "description": "Share of the crashes compared right.",
+                    "$ref": "#/properties/comparisons/properties/development/properties/rightComparison"
+                  },
+                  "wrongComparison": {
+                    "description": "Share of the crashes, traps included, compared wrong.",
+                    "$ref": "#/properties/comparisons/properties/development/properties/wrongComparison"
+                  },
+                  "trait": {
+                    "description": "Share of what the objects have in common that was found, where the field was known.",
+                    "$ref": "#/properties/comparisons/properties/development/properties/trait"
+                  }
+                },
+                "required": [
+                  "crashes",
+                  "traps",
+                  "right",
+                  "incomplete",
+                  "wrong",
+                  "silent",
+                  "traits",
+                  "traitsFound",
+                  "rightComparison",
+                  "wrongComparison",
+                  "trait"
+                ]
+              }
+            },
+            "required": [
+              "scenario",
+              "os",
+              "targetFramework",
+              "development",
+              "heldOut"
+            ]
+          }
+        }
+      },
+      "required": [
+        "development",
+        "heldOut",
+        "slices"
+      ]
+    },
     "cases": {
       "description": "Every case with each finding's verdict, ordered by case ID.",
       "type": "array",
@@ -1150,6 +1568,68 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "comparison": {
+                  "description": "How the analysis compared the object with the others of its type; null when the label says nothing of them.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "trap": {
+                      "description": "Whether there is nothing to compare.",
+                      "type": "boolean"
+                    },
+                    "verdict": {
+                      "description": "The verdict on the comparison.",
+                      "oneOf": [
+                        {
+                          "const": "right",
+                          "description": "Every number is right, and what the objects have in common is what the label says."
+                        },
+                        {
+                          "const": "incomplete",
+                          "description": "Every number is right, but something that the objects have in common was not found, or the numbers are of every object with the field."
+                        },
+                        {
+                          "const": "wrong",
+                          "description": "A number is wrong, or something is said to be in common that the label does not have."
+                        },
+                        {
+                          "const": "silent",
+                          "description": "The analysis compared nothing, which is right for a trap."
+                        }
+                      ]
+                    },
+                    "traits": {
+                      "description": "What the objects without the value have in common, each as its kind and its field.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "found": {
+                      "description": "Of Traits, those that the analysis found, with the right numbers.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "mistakes": {
+                      "description": "What is wrong, as sentences.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "trap",
+                    "verdict",
+                    "traits",
+                    "found",
+                    "mistakes"
+                  ]
                 }
               },
               "required": [
@@ -1160,7 +1640,8 @@
                 "originFound",
                 "expression",
                 "named",
-                "unexpected"
+                "unexpected",
+                "comparison"
               ]
             }
           }
@@ -1516,6 +1997,7 @@
     "rules",
     "problems",
     "faultingValues",
+    "comparisons",
     "cases",
     "series",
     "timing"

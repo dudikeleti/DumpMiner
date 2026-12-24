@@ -95,12 +95,12 @@ public static class MarkdownReportWriter
                 }
 
                 shownUnder.Add(id, finding.Id);
-                WriteEvidence(id, report.Evidence[id], writer);
+                WriteEvidence(id, report.Evidence[id], report.Dump.Path, writer);
             }
         }
     }
 
-    private static void WriteEvidence(string id, Evidence evidence, TextWriter writer)
+    private static void WriteEvidence(string id, Evidence evidence, string dumpPath, TextWriter writer)
     {
         writer.WriteLine($"**{id}.** {Escape(evidence.Title)}");
         switch (evidence)
@@ -244,6 +244,9 @@ public static class MarkdownReportWriter
                 }
 
                 break;
+            case ValueComparisonEvidence comparison:
+                ValueComparisonText.Write(comparison, dumpPath, writer);
+                break;
             case CrashEvidence { RecordedIn: CrashRecordSource.ThreadStack } crash:
                 writer.WriteLine();
                 writer.WriteLine(crash.ExceptionCode == "0xe06d7363"
@@ -361,7 +364,7 @@ public static class MarkdownReportWriter
         }
     }
 
-    private static void WriteCode(IReadOnlyList<string> lines, TextWriter writer)
+    internal static void WriteCode(IReadOnlyList<string> lines, TextWriter writer)
     {
         // A fence must be longer than any run of backticks inside the block, which dump text could contain.
         string fence = new('`', Math.Max(3, LongestBacktickRun(lines) + 1));

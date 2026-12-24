@@ -252,6 +252,70 @@ internal static class SampleReport
         return sample with { Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = text, FindingIds = ["F3"] }, Findings = [.. sample.Findings, finding] };
     }
 
+    /// <summary>
+    /// The report with a finding that says how the object without a value in the exception of <c>E6</c> compares with the
+    /// others of its type: F3 of rule DM9011, which cites evidence E9. The objects share <see cref="SharedText"/>.
+    /// </summary>
+    public static AnalysisReport WithComparison()
+    {
+        AnalysisReport sample = Create();
+        const string text = "Of the 420 live Shop.Account objects, 3 have null in Owner, and Source is the same in all 3 of them, and in 5 of the others.";
+        var finding = new Finding
+        {
+            Id = "F3",
+            RuleId = "DM9011",
+            Problem = "missing-value",
+            Role = FindingRole.Info,
+            Severity = Severity.Info,
+            Confidence = Confidence.High,
+            Message = new FindingMessage
+            {
+                Text = text,
+                Template = "Of the {0} live {1} objects, {2} have null in {3}, and {5} is the same in {4} of them, and in {6} of the others.",
+                Arguments = [.. ((string[])["420", "Shop.Account", "3", "Owner", "all 3", "Source", "5"]).Select(static a => new MessageArgument { Text = a, EvidenceId = "E9" })],
+            },
+            Subjects = [Subject.Field("Shop.Account.Owner"), Subject.Type("Shop.Account")],
+            EvidenceIds = ["E9", "E6"],
+            NotChecked = [],
+        };
+        return sample with
+        {
+            Findings = [.. sample.Findings, finding],
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E9"] = Comparison },
+            Rules = [.. sample.Rules, Run("DM9011", "missing-value", RuleCost.Heap, RuleOutcome.Found, findingIds: ["F3"])],
+        };
+    }
+
+    /// <summary>The text that the objects of <see cref="Comparison"/> share.</summary>
+    public const string SharedText = "import of 14 March";
+
+    /// <summary>A comparison with a trait of each kind of value that is withheld, or is not.</summary>
+    public static ValueComparisonEvidence Comparison { get; } = new()
+    {
+        Title = "3 of 420 live Shop.Account objects have null in Owner",
+        Missing = MissingValue.Null,
+        Field = "Shop.Account.Owner",
+        Type = "Shop.Account",
+        Compared = ComparedGroup.Type,
+        Count = 420,
+        CountMissing = 3,
+        CountNotRead = 0,
+        Used = [new ObjectRef { Address = "0x7f1000", Type = "Shop.Account" }],
+        Traits =
+        [
+            new SharedTrait { Kind = TraitKind.Value, Field = "Source", Value = new HeapQueryValue { Kind = QueryValueKind.Text, Text = SharedText }, Count = 3, CountOfOthers = 5, Used = true },
+            new SharedTrait { Kind = TraitKind.Value, Field = "State", Value = new HeapQueryValue { Kind = QueryValueKind.Integer, Text = "4", Member = "Frozen" }, Count = 3, CountOfOthers = 12, Used = true },
+            new SharedTrait { Kind = TraitKind.Empty, Field = "Entries", Value = null, Count = 3, CountOfOthers = 31, Used = false },
+        ],
+        NoTraits = null,
+        Query = new HeapQuery
+        {
+            From = new HeapQuerySource { Type = "Shop.Account" },
+            Where = [new HeapQueryCondition { Field = "Owner", Op = QueryOperator.Eq, Value = QueryLiteral.Null }],
+            Show = ["Source", "State", "Entries"],
+        },
+    };
+
     private static RuleRun Run(
         string id,
         string problem,

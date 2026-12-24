@@ -98,7 +98,11 @@ public sealed partial class CrashProgramTests
         return program;
     }
 
-    private static IReadOnlyList<CrashProgram> Create(string build) => (build == "debug" ? CrashCatalog.Debug : CrashCatalog.Release).CreatePrograms();
+    private static IReadOnlyList<CrashProgram> Create(string build)
+    {
+        CrashCatalog catalog = build == "debug" ? CrashCatalog.Debug : CrashCatalog.Release;
+        return [.. catalog.CreatePrograms(), .. catalog.CreateCompared()];
+    }
 
     // The state machine of an async method or an iterator runs its code: the label has the method's own name.
     private static string SourceMethod(string method) => StateMachine().Replace(WithoutTypeArguments(method), ".$1");

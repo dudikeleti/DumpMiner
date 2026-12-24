@@ -14,6 +14,7 @@ namespace DumpMiner.Code;
 internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, SourceLines sources)
 {
     private readonly CodeReader _code = new(session, runtime);
+    private readonly Dictionary<FaultingValue, MissingPlace> _places = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The value that was missing where an exception was thrown; null when the exception tells of none, or the dump does not show which.</summary>
     /// <param name="exception">The exception.</param>
@@ -22,7 +23,17 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
     {
         try
         {
-            return FaultingValueFinder.Search(session, runtime, _code, exception, thread)?.Describe(sources);
+            if (FaultingValueFinder.Search(session, runtime, _code, exception, thread)?.Describe(sources) is not (var value, var place))
+            {
+                return null;
+            }
+
+            if (place is not null)
+            {
+                _places.Add(value, place);
+            }
+
+            return value;
         }
         catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException or IOException or SearchTooLongException)
         {
@@ -31,6 +42,9 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
             return null;
         }
     }
+
+    /// <summary>Where on the heap a value that <see cref="Of"/> gave came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
+    public MissingPlace? PlaceOf(FaultingValue value) => _places.GetValueOrDefault(value);
 }
 
 /// <summary>A search for what was missing gave up, so nothing that it found until then counts.</summary>

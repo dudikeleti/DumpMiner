@@ -11,6 +11,7 @@ import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { useLastDone } from './HeapView';
 import { HeapNav, useTurn } from './HeapLists';
+import { HeldValue } from './HeldValue';
 import { Pager, useBytes, useSize } from './HeapParts';
 import { ObjectLink, PlaceLink, TypeLink } from './links';
 import { queryPlace, type Place, type QueryPlace } from './places';
@@ -285,65 +286,14 @@ const BYTES: ReadonlySet<string> = new Set(['size()', 'unusedBytes()']);
 const isCounted = (name: string, catalog: QueryCatalog): boolean =>
     catalog.computedValues.some((value) => value.name === name && (value.kind === 'integer' || value.kind === 'number'));
 
-/** A value as the dump holds it: a text in quotes, an enum's by its name with its number, an object as a way to it. */
+/** A value of a column: what the query counts as a number, and the rest as the dump holds it. */
 function Value({ value, name, catalog }: { value: HeapQueryValue; name: string; catalog: QueryCatalog }) {
     const size = useSize();
-    const box =
-        value.type === null ? null : (
-            <span className="small mute">
-                {' '}
-                <TypeName type={value.type} />
-            </span>
-        );
-    switch (value.kind) {
-        case 'null':
-        case 'absent':
-        case 'unreadable':
-            return <span className="mute">{valueWords(value)}</span>;
-        case 'text':
-            return (
-                <>
-                    <span className="mono string-value">
-                        “<Breakable text={value.text ?? ''} />”
-                    </span>
-                    {value.length !== null && (
-                        <span className="small mute">
-                            {' '}
-                            (the first {count(value.text?.length ?? 0)} of {plural(value.length, 'character')})
-                        </span>
-                    )}
-                    {box}
-                </>
-            );
-        case 'object':
-            return (
-                <>
-                    <ObjectLink address={value.text ?? ''} />
-                    {box}
-                </>
-            );
-        case 'struct':
-            return value.type === null ? <span className="mute">a struct</span> : <TypeName type={value.type} />;
-        case 'type':
-            return <TypeLink type={value.text ?? ''} />;
-        default:
-            if (value.text !== null && isCounted(name, catalog)) {
-                return BYTES.has(name) ? size(Number(value.text)) : count(Number(value.text));
-            }
-
-            return (
-                <>
-                    {value.member === null ? (
-                        value.text
-                    ) : (
-                        <>
-                            {value.member} <span className="small mute">({value.text})</span>
-                        </>
-                    )}
-                    {box}
-                </>
-            );
+    if ((value.kind === 'integer' || value.kind === 'number') && value.text !== null && isCounted(name, catalog)) {
+        return BYTES.has(name) ? size(Number(value.text)) : count(Number(value.text));
     }
+
+    return <HeldValue value={value} />;
 }
 
 function Groups({

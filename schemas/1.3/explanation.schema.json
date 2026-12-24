@@ -4330,6 +4330,541 @@
                   "unverifiable",
                   "limits"
                 ]
+              },
+              {
+                "description": "How the object whose field was null or zero at an exception compares with the other live objects of its type: how many of them miss the value too, and what those have in common that the others do not. For an element of an array or a list, how many of its elements are missing. The numbers are counted over all of them. They say what goes together, not what caused it.",
+                "properties": {
+                  "kind": {
+                    "const": "value-comparison"
+                  },
+                  "title": {
+                    "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                    "type": "string"
+                  },
+                  "missing": {
+                    "description": "What the field or the element is without: null, or 0.",
+                    "oneOf": [
+                      {
+                        "const": "null",
+                        "description": "A null reference, or a T? without a value."
+                      },
+                      {
+                        "const": "zero",
+                        "description": "The number 0, as a divisor."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "field": {
+                    "description": "The field, Namespace.Type.Field, with the property's name for the field behind an automatic one; for elements, the name of the array or list.",
+                    "type": "string"
+                  },
+                  "property": {
+                    "description": "The property the code read the field through, when its name is another; null otherwise.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "description": "The type whose objects were compared; for elements, the type of the array or list.",
+                    "type": "string"
+                  },
+                  "compared": {
+                    "description": "What Count counts: the objects of the type, those of the types that derive from it too, when the dump does not show which object had the field, or the elements of one array or list.",
+                    "oneOf": [
+                      {
+                        "const": "type",
+                        "description": "The live objects of exactly one type."
+                      },
+                      {
+                        "const": "derived-types",
+                        "description": "The live objects of a type and of the types that derive from it."
+                      },
+                      {
+                        "const": "elements",
+                        "description": "The elements of one array or list."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "count": {
+                    "description": "Number of objects or elements compared, the one the code used among them.",
+                    "type": "integer"
+                  },
+                  "countMissing": {
+                    "description": "How many of them are without the value in the dump.",
+                    "type": "integer"
+                  },
+                  "countNotRead": {
+                    "description": "How many of them the dump does not show the field of; they are counted in Count alone.",
+                    "type": "integer"
+                  },
+                  "used": {
+                    "description": "The objects that the code used when it met the null or the zero; for elements, the array or list. Empty when the dump does not show them.",
+                    "type": "array",
+                    "items": {
+                      "description": "A reference to a heap object.",
+                      "$ref": "#/properties/report/properties/evidence/additionalProperties/anyOf/4/properties/objects/items"
+                    }
+                  },
+                  "traits": {
+                    "description": "What nearly all of the objects that miss the value have in common and hardly any of the others do, the most telling first, at most three; empty when there is nothing, or NoTraits says why none was looked for.",
+                    "type": "array",
+                    "items": {
+                      "description": "Something that nearly all of the objects without a value have in common, and hardly any of the others.",
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "description": "What they share.",
+                          "oneOf": [
+                            {
+                              "const": "value",
+                              "description": "One value: equal numbers or texts, or a reference to one object."
+                            },
+                            {
+                              "const": "null",
+                              "description": "The field is null."
+                            },
+                            {
+                              "const": "type",
+                              "description": "The field holds an object of one type."
+                            },
+                            {
+                              "const": "empty",
+                              "description": "The field holds an array or a collection without items."
+                            },
+                            {
+                              "const": "negative",
+                              "description": "The number is below zero."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "field": {
+                          "description": "The field it is about, as heap queries name it: Source, or Address.Country for one of a struct inside the object.",
+                          "type": "string"
+                        },
+                        "value": {
+                          "description": "The value they share, or the type; null for the other kinds, which say it all.",
+                          "type": [
+                            "object",
+                            "null"
+                          ],
+                          "properties": {
+                            "kind": {
+                              "description": "What the value is.",
+                              "oneOf": [
+                                {
+                                  "const": "null",
+                                  "description": "No value: a null reference, an empty nullable, or a path that met a null on its way."
+                                },
+                                {
+                                  "const": "absent",
+                                  "description": "The object's type has no such value."
+                                },
+                                {
+                                  "const": "unreadable",
+                                  "description": "The dump lacks the memory of the value, or does not describe its type."
+                                },
+                                {
+                                  "const": "boolean",
+                                  "description": "true or false."
+                                },
+                                {
+                                  "const": "integer",
+                                  "description": "A whole number, or an enum's value."
+                                },
+                                {
+                                  "const": "number",
+                                  "description": "A floating-point or decimal number."
+                                },
+                                {
+                                  "const": "character",
+                                  "description": "One character; a control character as U+000A."
+                                },
+                                {
+                                  "const": "text",
+                                  "description": "Text, perhaps not all of it."
+                                },
+                                {
+                                  "const": "guid",
+                                  "description": "A GUID."
+                                },
+                                {
+                                  "const": "time",
+                                  "description": "A date, a time of day or both, in ISO 8601, with an offset or Z when the value has one."
+                                },
+                                {
+                                  "const": "duration",
+                                  "description": "A duration, as 1.02:03:04.5: days, hours, minutes and seconds."
+                                },
+                                {
+                                  "const": "type",
+                                  "description": "The full name of a type."
+                                },
+                                {
+                                  "const": "object",
+                                  "description": "An object, by its address."
+                                },
+                                {
+                                  "const": "struct",
+                                  "description": "A struct whose fields have names of their own."
+                                }
+                              ],
+                              "x-dumpminer-open": true
+                            },
+                            "text": {
+                              "description": "The value; null for one that is null, absent, unreadable, a struct, or a text that is withheld. Numbers and times are written the same for every culture.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "member": {
+                              "description": "The name of an enum's value; null when it has none.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "type": {
+                              "description": "The type of an object or struct, or of the box a value was in.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "length": {
+                              "description": "Number of characters of a text that Text gives only the start of, or none; null when it gives all of it.",
+                              "type": [
+                                "integer",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "text",
+                            "member",
+                            "type",
+                            "length"
+                          ]
+                        },
+                        "count": {
+                          "description": "How many of the objects without the value have it.",
+                          "type": "integer"
+                        },
+                        "countOfOthers": {
+                          "description": "How many of the other objects have it too.",
+                          "type": "integer"
+                        },
+                        "used": {
+                          "description": "Whether the objects that the code used have it; null when the dump does not show them.",
+                          "type": [
+                            "boolean",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "field",
+                        "value",
+                        "count",
+                        "countOfOthers",
+                        "used"
+                      ]
+                    }
+                  },
+                  "noTraits": {
+                    "description": "Why nothing they have in common was looked for; null when it was.",
+                    "oneOf": [
+                      {
+                        "const": "all-missing",
+                        "description": "Every object misses the value, so none is there to tell them apart from."
+                      },
+                      {
+                        "const": "too-few-objects",
+                        "description": "There are too few objects to tell what sets some apart from chance."
+                      },
+                      {
+                        "const": "set-since",
+                        "description": "The object that the code used has a value in the dump: the program wrote it after the exception was thrown."
+                      },
+                      {
+                        "const": "elements",
+                        "description": "The elements of an array or a list are values and not objects with fields."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "query": {
+                    "description": "The heap query that lists the live objects without the value; null for elements.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "name": {
+                        "description": "A short name for the query, such as open-orders-by-tenant; the answer repeats it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "description": {
+                        "description": "What the query asks, for people.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "from": {
+                        "description": "Which objects to look at; null for the live objects of every type.",
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "type": {
+                            "description": "The full name of a type, as the type report names it; null for the objects of every type.",
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "derived": {
+                            "description": "Whether to look at the objects of the types that derive from Type or implement it too.",
+                            "type": "boolean"
+                          },
+                          "liveness": {
+                            "description": "Which objects by whether a root reaches them: the live ones by default.",
+                            "oneOf": [
+                              {
+                                "const": "live",
+                                "description": "The live objects: a static or thread-static field, a GC handle, a thread's stack or the finalization queue reaches them."
+                              },
+                              {
+                                "const": "dead",
+                                "description": "The dead objects: no root reaches them, so the next collection of their generation frees them, unless they are in a frozen segment, which is never collected."
+                              },
+                              {
+                                "const": "all",
+                                "description": "Every object on the heap, live and dead."
+                              }
+                            ]
+                          },
+                          "generation": {
+                            "description": "The part of the heap to look at; null for the whole heap.",
+                            "oneOf": [
+                              {
+                                "const": "gen0",
+                                "description": "Generation 0, where small objects are allocated."
+                              },
+                              {
+                                "const": "gen1",
+                                "description": "Generation 1."
+                              },
+                              {
+                                "const": "gen2",
+                                "description": "Generation 2, where long-lived small objects end up."
+                              },
+                              {
+                                "const": "large",
+                                "description": "The large object heap: objects of 85,000 bytes and more."
+                              },
+                              {
+                                "const": "pinned",
+                                "description": "The pinned object heap, of objects allocated pinned (.NET 5 and later)."
+                              },
+                              {
+                                "const": "frozen",
+                                "description": "A frozen segment, such as one of string literals, which the garbage collector never frees or moves."
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ],
+                            "x-dumpminer-open": true
+                          }
+                        },
+                        "required": [
+                          "type",
+                          "derived",
+                          "liveness",
+                          "generation"
+                        ]
+                      },
+                      "where": {
+                        "description": "What an object must match, all of it, at most 16 conditions; null or empty for every object of From.",
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "description": "One thing an object must match: a value of it, compared with a constant.",
+                          "type": "object",
+                          "properties": {
+                            "field": {
+                              "description": "The value to compare: a field, a field of a struct it holds or of an object it references as Customer.Name, or a computed value such as count(). An object whose type has no such field does not match.",
+                              "type": "string"
+                            },
+                            "op": {
+                              "description": "How to compare it.",
+                              "oneOf": [
+                                {
+                                  "const": "eq",
+                                  "description": "Equal: text by its characters, a boxed value by the value in it, a time by its ticks."
+                                },
+                                {
+                                  "const": "ne",
+                                  "description": "Not equal. A null is not equal to anything but null."
+                                },
+                                {
+                                  "const": "lt",
+                                  "description": "Less than; false for a null, as every comparison but Eq and Ne."
+                                },
+                                {
+                                  "const": "le",
+                                  "description": "At most."
+                                },
+                                {
+                                  "const": "gt",
+                                  "description": "Greater than."
+                                },
+                                {
+                                  "const": "ge",
+                                  "description": "At least."
+                                },
+                                {
+                                  "const": "contains",
+                                  "description": "Text that has the other text in it."
+                                },
+                                {
+                                  "const": "starts-with",
+                                  "description": "Text that starts with the other text."
+                                },
+                                {
+                                  "const": "ends-with",
+                                  "description": "Text that ends with the other text."
+                                },
+                                {
+                                  "const": "same-as",
+                                  "description": "The same value as another object of the dump has there, given by that object's address."
+                                }
+                              ],
+                              "x-dumpminer-open": true
+                            },
+                            "value": {
+                              "description": "What to compare it with: a number, text, true, false or null. An enum's value is the name of a member or a number; a time, a duration or a GUID is text, as 2026-03-01T10:00:00Z or 00:30:00. For SameAs, the address of another object.",
+                              "type": [
+                                "string",
+                                "number",
+                                "boolean",
+                                "null"
+                              ]
+                            },
+                            "ignoreCase": {
+                              "description": "Whether text is compared without regard to upper and lower case.",
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "op",
+                            "value",
+                            "ignoreCase"
+                          ]
+                        }
+                      },
+                      "groupBy": {
+                        "description": "Values to group the matching objects by, at most four: the answer then counts the objects of each combination of values instead of listing objects. Null or empty lists objects.",
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "minCount": {
+                        "description": "Fewest objects of a group for it to be listed; null for 1. Only with GroupBy.",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
+                      },
+                      "sum": {
+                        "description": "A number to add up over the matching objects, and over each group; null for none.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "orderBy": {
+                        "description": "What to order by. Objects: a value of the object, size() when null. Groups: count (when null), bytes, or sum with Sum.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "descending": {
+                        "description": "Whether the largest come first, as they do when null.",
+                        "type": [
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "show": {
+                        "description": "Values to give with each object listed, at most 32; not with GroupBy.",
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "holders": {
+                        "description": "Whether to say what holds the matching objects: the fields and roots that reference them, directly or through collections. Only live objects have holders.",
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "name",
+                      "description",
+                      "from",
+                      "where",
+                      "groupBy",
+                      "minCount",
+                      "sum",
+                      "orderBy",
+                      "descending",
+                      "show",
+                      "holders"
+                    ]
+                  }
+                },
+                "required": [
+                  "kind",
+                  "title",
+                  "missing",
+                  "field",
+                  "property",
+                  "type",
+                  "compared",
+                  "count",
+                  "countMissing",
+                  "countNotRead",
+                  "used",
+                  "traits",
+                  "noTraits",
+                  "query"
+                ]
               }
             ]
           }

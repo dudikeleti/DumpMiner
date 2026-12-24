@@ -209,6 +209,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)found.Offset : found.GetAddress(holder.Bits), found.ElementType, StructOf(found));
     }
 
+    /// <summary>The type that declares a member; null when the runtime does not list it.</summary>
+    public ClrType? DeclaringType(CodeMember member) => code.DeclaringType(member);
+
     /// <summary>The field of a type, or of one it derives from, that a member names; null when the runtime does not list it.</summary>
     public static ClrInstanceField? Field(ClrType? type, CodeMember field)
     {
@@ -269,6 +272,14 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             ILAddress { Of: var of } => IsOverReferences(place.With(of), depth + 1),
             _ => false,
         }));
+
+    /// <summary>The class that the code declares an object as, by the name the runtime has for it; null when it does not say, or names a type parameter.</summary>
+    public static string? DeclaredClass(CodePlace place) => DeclaredTypeOf(place) switch
+    {
+        { Kind: ClrElementType.Class, NamesParameter: false, Name: var name } => name,
+        null when place is { Expression: ILArgument { Index: 0 }, Scope: { Caller: null, Flow.Method.Member: { IsStatic: false, Type: var type } } } && !type.Contains('<') => type,
+        _ => null,
+    };
 
     // What the code declares the type of an expression as; null for one whose type it does not say.
     private static DeclaredType? DeclaredTypeOf(CodePlace place) => place.Expression switch

@@ -9,9 +9,13 @@ namespace DumpMiner.CrashPrograms;
 /// <summary>The crash programs and shapes of this build.</summary>
 public sealed class CrashProgramCatalog : CrashCatalog
 {
-    public override IReadOnlyList<CrashProgram> CreatePrograms() => [.. Create<CrashProgram>().OrderBy(static p => p.Name, StringComparer.Ordinal)];
+    public override IReadOnlyList<CrashProgram> CreatePrograms() => [.. All().Where(static p => p is not ComparedProgram)];
+
+    public override IReadOnlyList<ComparedProgram> CreateCompared() => [.. All().OfType<ComparedProgram>()];
 
     public override IReadOnlyList<CrashShape> CreateShapes() => [.. Create<ShapeSet>().SelectMany(static s => s.All).OrderBy(static s => s.Name, StringComparer.Ordinal)];
+
+    private IEnumerable<CrashProgram> All() => Create<CrashProgram>().OrderBy(static p => p.Name, StringComparer.Ordinal);
 
     private IEnumerable<T> Create<T>() => Build.GetTypes()
         .Where(static t => t.IsSubclassOf(typeof(T)) && !t.IsAbstract)

@@ -362,7 +362,8 @@ except those of `close_dump`, `list_rules` and `list_queries` also has:
   for more.
 - `next`: calls that usually come next, with their arguments filled in:
   `analyze_dump` after `open_dump`, `get_finding` for the first findings of the
-  verdict or for linked findings, `list_threads` when the verdict cites no
+  verdict or for linked findings, `query_heap` for the objects that DM0015 found
+  without a value, `list_threads` when the verdict cites no
   finding, `get_stack` for a thread of the largest group of a `list_threads`
   page that runs managed code, `list_threads` with `view` `table` from the first
   page of groups, `get_object` on the first exception a page of the table shows,
@@ -430,7 +431,8 @@ rules as [`explain`](ai.md#what-is-sent):
   `get_method` reads, and the string literals and the text of interpolated
   strings in the C# that `decompile` writes, the string constants and string
   attribute arguments that `get_metadata` reads (as `<withheld>`), those in an
-  expression that was null or zero (`rates["<withheld>"]`), the values
+  expression that was null or zero (`rates["<withheld>"]`), a text that the
+  objects of a `value-comparison` share (as null, with its length), the values
   that `list_strings` lists (as null, with their length and hash), the text that
   `query_heap` shows or groups by (as null, with its length), the values
   and ASCII that `read_memory` reads, but for pointers that something of the

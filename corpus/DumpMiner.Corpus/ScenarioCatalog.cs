@@ -25,6 +25,7 @@ internal static class ScenarioCatalog
     [
         new IdleScenario(),
         new UnhandledExceptionScenario(),
+        new ImportedOrderCrashScenario(),
         new AsyncVoidCrashScenario(),
         FatalErrorScenario.StackOverflow,
         FatalErrorScenario.FailFast,
@@ -116,6 +117,7 @@ internal static class ScenarioCatalog
         CrashShapesScenario.Release,
         CrashShapesScenario.Optimized,
         CrashShapesScenario.Hot,
+        .. CrashProgramsScenario.Compared,
         new LargeHeapScenario(),
         new LargeCacheScenario(),
         UiSyncOverAsyncScenario.WindowsForms,

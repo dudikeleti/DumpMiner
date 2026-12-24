@@ -21,8 +21,11 @@ public abstract class CrashCatalog
     /// <summary>The assembly of the programs.</summary>
     public Assembly Build => GetType().Assembly;
 
-    /// <summary>A new instance of each program, in the order of their names.</summary>
+    /// <summary>A new instance of each program but the compared ones, in the order of their names.</summary>
     public abstract IReadOnlyList<CrashProgram> CreatePrograms();
+
+    /// <summary>A new instance of each program whose object is compared with others, in the order of their names.</summary>
+    public abstract IReadOnlyList<ComparedProgram> CreateCompared();
 
     /// <summary>The shapes, in the order of their names.</summary>
     public abstract IReadOnlyList<CrashShape> CreateShapes();

@@ -121,6 +121,16 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         {
             JsonElement detail = await Call("get_finding", McpSchemas.FindingDetail.Name, new { handle, findingId = finding.GetProperty("id").GetString() });
             Assert.True(JsonElement.DeepEquals(finding, detail.GetProperty("finding")));
+
+            // The query that a comparison of objects suggests lists the ones it counted.
+            JsonElement[] queries = [.. detail.GetProperty("next").EnumerateArray().Where(static h => h.GetProperty("tool").GetString() == "query_heap")];
+            JsonElement[] compared = [.. detail.GetProperty("evidence").EnumerateObject().Select(static e => e.Value).Where(static e => e.GetProperty("kind").GetString() == "value-comparison" && e.GetProperty("query").ValueKind != JsonValueKind.Null)];
+            Assert.Equal(compared.Count(static e => e.GetProperty("countMissing").GetInt64() > 0), queries.Length);
+            foreach ((JsonElement query, JsonElement comparison) in queries.Zip(compared))
+            {
+                JsonElement listed = await Call("query_heap", McpSchemas.HeapQueryView.Name, query.GetProperty("arguments"));
+                Assert.Equal(comparison.GetProperty("countMissing").GetInt64(), listed.GetProperty("matched").GetProperty("count").GetInt64());
+            }
         }
 
         string[] evidenceIds = [.. overview.GetProperty("evidence").EnumerateObject().Select(p => p.Name)];

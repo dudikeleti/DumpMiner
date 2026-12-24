@@ -45,7 +45,15 @@ internal sealed class CrashProgramScenario(CrashBuild build, CrashProgram progra
             Crash();
         });
         started.Wait();
-        JsonObject facts = new() { ["crashes"] = new JsonArray(CrashFacts.Of(program, threadId, program.Label.Exception)) };
+        JsonObject crash = CrashFacts.Of(program, threadId, program.Label.Exception);
+        JsonObject facts = new()
+        {
+            // As in the other scenarios with one crash.
+            ["exceptionType"] = program.Label.Exception,
+            ["throwingMethod"] = program.Label.Method,
+            ["thread"] = crash["thread"]!.DeepClone(),
+            ["crashes"] = new JsonArray(crash),
+        };
         context.ReportFacts(facts);
         proceed.Set();
         Thread.Sleep(Timeout.Infinite);
@@ -54,7 +62,7 @@ internal sealed class CrashProgramScenario(CrashBuild build, CrashProgram progra
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => CrashFacts.Findings(facts, Problem);
 
-    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => CrashFacts.Findings(facts, "exception-in-flight");
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => [.. CrashFacts.Findings(facts, "exception-in-flight"), .. CrashFacts.Comparisons(facts)];
 
     private void Crash()
     {

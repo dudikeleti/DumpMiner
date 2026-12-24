@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
@@ -70,6 +71,9 @@ public sealed class RuleContext
 
     /// <summary>An exception that no thread is throwing, such as one that a task keeps, as evidence shows it.</summary>
     internal ExceptionDetail Describe(ClrException exception) => _state.Describe(exception, thread: null);
+
+    /// <summary>Where on the heap the null or the zero of an exception came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
+    internal MissingPlace? PlaceOf(FaultingValue value) => _state.PlaceOf(value);
 
     /// <summary>
     /// The threads on which the runtime ended the process without an exception that code threw: a stack overflow, a call

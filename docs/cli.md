@@ -2144,13 +2144,22 @@ exception, and gives for each scenario, OS and runtime the share of crashes wher
 - what it named is true, but not the place that a reader needs (`incomplete`), or
   it named nothing (`silent`).
 
+When the labels also say of the other objects of the type how many are without the
+value, and what those have in common, `eval` compares that with what
+[DM0015](rules/DM0015.md) says. A comparison is `right` when every number is and it
+finds all of what the labels name; `incomplete` when the numbers are right but it
+finds only a part, or compares every object that has the field; `wrong` when a
+number is, when it names something that the labels do not, or when it compares
+where there is nothing to compare with; and `silent` when it compares nothing.
+`trait` is the share found of what the objects have in common.
+
 The programs that DumpMiner was built with and the ones held out for the
-measurement are counted apart.
+measurement are counted apart, in both.
 
 The JSON report's `schemaVersion` follows the rules of the
 [analysis report](analysis-report.md#versioning). Version 0.2 counts the tolerated
 labels of a rule's problem in that rule's recall and adds `series`. Version 0.3
-adds `faultingValues` and each case's `crashes`.
+adds `faultingValues`, `comparisons` and each case's `crashes`.
 
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.

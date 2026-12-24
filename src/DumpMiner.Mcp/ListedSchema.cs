@@ -10,9 +10,10 @@ namespace DumpMiner.Mcp;
 
 /// <summary>
 /// The output schema a tool is listed with: its published schema without the keywords that only describe it (each
-/// field's title and description), which validate nothing and are most of its size, and with the values of an
-/// enumeration, which are then only names, in one <c>enum</c>, so that the tool list stays small. What it accepts is the
-/// published schema's; its own description names the published file, which has every field's.
+/// field's title and description, and that an enumeration may grow), which validate nothing and are most of its size,
+/// and with the values of an enumeration, which are then only names, in one <c>enum</c>, so that the tool list stays
+/// small. What it accepts is the published schema's; its own description names the published file, which has every
+/// field's.
 /// </summary>
 internal static class ListedSchema
 {
@@ -25,7 +26,7 @@ internal static class ListedSchema
     private static readonly FrozenSet<string> NamedSubschemas = FrozenSet.Create(StringComparer.Ordinal, "properties", "patternProperties", "$defs", "dependentSchemas");
 
     /// <summary>The annotation keywords that are left out.</summary>
-    internal static readonly FrozenSet<string> Descriptive = FrozenSet.Create(StringComparer.Ordinal, "title", "description", "examples", "$comment");
+    internal static readonly FrozenSet<string> Descriptive = FrozenSet.Create(StringComparer.Ordinal, "title", "description", "examples", "$comment", "x-dumpminer-open");
 
     /// <summary>The schema <paramref name="schema"/>'s tool is listed with.</summary>
     public static JsonElement Of(PublishedSchema schema)

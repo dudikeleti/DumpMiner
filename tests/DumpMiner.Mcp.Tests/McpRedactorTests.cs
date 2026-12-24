@@ -149,6 +149,23 @@ public sealed class McpRedactorTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_text_that_objects_share_is_withheld_unless_object_contents_are_included(bool include)
+    {
+        AnalysisReport report = SampleReport.WithComparison();
+        var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false, include);
+
+        Finding finding = redactor.Finding(report.Findings[^1], report);
+        var evidence = Assert.IsType<ValueComparisonEvidence>(redactor.Evidence(report.Evidence["E9"], maxFrames: 2));
+
+        Assert.Same(report.Findings[^1], finding);
+        Assert.Equal((include ? SampleReport.SharedText : null, include ? null : SampleReport.SharedText.Length), (evidence.Traits[0].Value!.Text, evidence.Traits[0].Value!.Length));
+        Assert.Equal(SampleReport.Comparison.Traits.Skip(1), evidence.Traits.Skip(1));
+        Assert.Equal(include ? 0 : 1, redactor.Redactions.ObjectContents);
+    }
+
+    [Theory]
     [InlineData(false, false, """quotas["<withheld>"].Limit""", "Cache.cs")]
     [InlineData(true, true, """quotas["images"].Limit""", "/src/Shop/Cache.cs")]
     public void The_string_literals_and_the_path_of_what_was_null_are_withheld_unless_they_are_included(bool contents, bool paths, string expression, string file)

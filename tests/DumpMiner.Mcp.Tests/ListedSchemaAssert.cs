@@ -24,7 +24,7 @@ internal static class ListedSchemaAssert
 
     private static void AssertSameExceptDescriptions(JsonElement published, JsonElement listed, string path, bool isRoot = false)
     {
-        string[] descriptive = ["title", "description", "examples", "$comment"];
+        string[] descriptive = ["title", "description", "examples", "$comment", "x-dumpminer-open"];
         string[] namedSchemas = ["properties", "patternProperties", "$defs", "dependentSchemas"];
         string[] schemaLists = ["anyOf", "oneOf", "allOf", "prefixItems"];
         string[] schemas = ["items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames", "unevaluatedItems", "unevaluatedProperties"];

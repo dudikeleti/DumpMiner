@@ -60,6 +60,8 @@ internal sealed class GroundingContext : IGrounding
             [typeof(AsyncCallsEvidence)] = static (e, p) => FirstCalls((AsyncCallsEvidence)e, p.CallsPerEvidence),
             [typeof(FatalErrorEvidence)] = static (e, p) => p.FatalError((FatalErrorEvidence)e),
             [typeof(ILCheckEvidence)] = static (e, _) => ILCheck((ILCheckEvidence)e),
+            // The query lists the objects that the numbers count, for a reader who can run it.
+            [typeof(ValueComparisonEvidence)] = static (e, _) => Without(Node<Evidence>(Redaction.WithoutTexts((ValueComparisonEvidence)e, out int _)), "query"),
         }.ToFrozenDictionary();
 
     private readonly FrozenDictionary<string, Item> _items;
