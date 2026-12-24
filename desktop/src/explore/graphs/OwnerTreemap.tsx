@@ -36,8 +36,8 @@ export function OwnerTreemap({ report }: { report: RetainedReport }) {
         <figure className="graph treemap-figure" data-graph="owners">
             <figcaption className="small">
                 Each rectangle is an owner, as large as the bytes it keeps alive, with how many objects of its type it holds; inside it are the owners it keeps
-                alive and its own objects. A dashed rectangle is what owners not listed keep alive; what only several roots together keep of it has one of its
-                own. A name lists the objects of its type.
+                alive and its own objects. A dashed rectangle is what owners not listed keep alive; those that only several roots together keep have a separate
+                one. A name lists the objects of its type.
             </figcaption>
             <div ref={box} className="treemap" style={{ blockSize: `${String(height)}px` }}>
                 {tiles.map((tile) => (
