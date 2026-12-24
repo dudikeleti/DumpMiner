@@ -197,6 +197,8 @@ internal sealed class MemberScan
                 made |= code == OpCodes.Newobj && makes.Contains(token);
             }
 
+            // What a record is copied with makes an object that has whatever the first one has.
+            made &= !reader.StringComparer.Equals(reader.GetMethodDefinition(method).Name, "<Clone>$");
             if ((used && !_target.IsAccessor(module, method)) || made)
             {
                 Methods.Add(new MemberMethod(module, reader, method, used, made));

@@ -296,9 +296,19 @@ internal sealed partial class MemberPaths
             : _symbols.Get(SymbolKind.Answer, site, [new(SymbolicKind.Number, which), .. asked.Where(static a => a.IsMissing)]);
     }
 
-    private static void Made(SymbolicState state, SymbolicValue made, bool isObject)
+    private void Made(SymbolicState state, SymbolicValue made, bool isObject)
     {
-        if (isObject && state.Frames.Count == 1 && made.Symbol is { } symbol)
+        if (!isObject || made.Symbol is not { } symbol)
+        {
+            return;
+        }
+
+        if (_symbols[symbol].Kind == SymbolKind.Made)
+        {
+            state.Fields[(symbol, TheMember)] = Nothing;
+        }
+
+        if (state.Frames.Count == 1)
         {
             state.Made.Add(symbol);
         }

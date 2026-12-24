@@ -467,11 +467,7 @@ internal sealed partial class MemberPaths
     private void Use(SymbolicState state, Stack<SymbolicState> open, int at, SymbolicValue value, MemberUseKind kind, int input, CodeMember? to)
     {
         // A method called uses what it read itself: that is found where that method is followed.
-        if (state.Frames.Count > 1 && value.Number == 0)
-        {
-            return;
-        }
-
+        bool readByCalled = state.Frames.Count > 1 && value.Number == 0;
         for (int i = state.Frames.Count - 1; i >= 0; i--)
         {
             SymbolicFrame frame = state.Frames[i];
@@ -482,7 +478,7 @@ internal sealed partial class MemberPaths
 
             if (Handler(frame, i == state.Frames.Count - 1 ? at : frame.At - 1, kind) is { } handler)
             {
-                if (i == state.Frames.Count - 1)
+                if (i == state.Frames.Count - 1 && !readByCalled)
                 {
                     open.Push(InHandler(state, handler));
                 }
@@ -492,6 +488,17 @@ internal sealed partial class MemberPaths
         }
 
         if (IsDoubted(state))
+        {
+            return;
+        }
+
+        // The object that the way ends for is one that the method made, unless another one misses the value too.
+        if (state.Fields.Where(static f => f.Key.Field == TheMember && f.Value.IsMissing).Select(static f => f.Key.Holder).Take(2).ToArray() is [var holder] && state.Made.Contains(holder))
+        {
+            Record(holder, left: true, set: false);
+        }
+
+        if (readByCalled)
         {
             return;
         }

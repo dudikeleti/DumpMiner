@@ -41,5 +41,6 @@ have a check makes the reader check all the others.
   of its own, and the rule is one of its callers.
 - It works on a dump without a heap, because it needs only the code.
 - A member that thousands of methods read takes seconds.
-- The flow of a value from one method to another, such as a null that a caller passes to a
-  constructor, is left out. The method that stores the parameter is listed.
+- The flow of a value from one method to another, such as a null that a caller passes to
+  `Assign`, is left out. The method that stores the parameter is listed. A constructor is
+  followed from the method that makes the object, so a null passed to one is found.
