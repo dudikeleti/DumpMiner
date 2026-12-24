@@ -127,8 +127,9 @@ public sealed class NativeUnwindingTests
     {
         using OpenDump dump = CorpusCase.Load(id).Open();
         ClrRuntime runtime = dump.Runtime;
-        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], runtime.DataTarget.DataReader, _ => null);
-        ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => t.EnumerateStackTrace()).Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && modules.Find(f.InstructionPointer) is null)];
+        (ulong Base, ulong Size)[] images = [.. runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, runtime.DataTarget.DataReader)))];
+        ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => t.EnumerateStackTrace())
+            .Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && !images.Any(i => f.InstructionPointer - i.Base < i.Size))];
 
         Assert.All(frames, f => Assert.True(ClrCode.IsCompiledCode(runtime, f.InstructionPointer), $"0x{f.InstructionPointer:x}: {f}"));
     }
