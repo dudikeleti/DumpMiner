@@ -33,6 +33,14 @@ and this project adheres to
 - `memory`, and the desktop app's Memory page, left the code that the JIT compiler made
   out of a Linux dump of .NET 10, and counted it as native memory that nothing explains,
   which DM0200 reads. `runtime` had it right.
+- `stack`, the desktop app's Threads view, DM0013 and `reproduce` said that optimized
+  code no longer keeps an argument or a local whose value they could not read. All that
+  is known is that the JIT compiler recorded no location for it: the code can still have
+  it, such as a `decimal` whose parts are in several registers. They now say that.
+- A field that holds a parameter of a primary constructor was shown by the name the
+  compiler gives it, `<name>P`. It is now `name` everywhere, as a property's field already
+  had the property's name, and `usages` finds it by that name. The name in the metadata
+  stays in `storedName` and in the app's Expert view.
 - Sizes read `1 byte` and `1.0 MiB`, no longer `1 bytes` and `1024.0 KiB`.
 
 ## [2.3.0] - 2026-12-24
