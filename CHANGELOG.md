@@ -130,6 +130,22 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   now says that managed code called it, which .NET's own walk of the thread does
   not list. Code of a dynamic method, such as a compiled regular expression's, is
   taken for managed code there too, and no longer for native code.
+- DM0004 said "The dump shows no deadlock" of threads that were deadlocked, when the
+  thread that held the lock waited for something other than a lock: for tasks that
+  needed the lock, for a `ReaderWriterLockSlim`, or for a cancellation callback. It
+  now says so only when that thread waits for nothing, and otherwise says what it
+  waits for, in which method, and that the threads are deadlocked if that needs the
+  lock. DM0003 says the same when it finds no circle of locks.
+- A Linux process that ended with a signal in a part of the runtime that managed
+  code calls directly, as on a reference that native code had damaged, was reported
+  as "No known problem was found". DM0013 now reports the crash, with the address.
+- A process that ended inside a catch block was reported with the wrong cause. On .NET
+  10, a native crash there was "an unhandled" exception of the type that the block had
+  caught; on .NET 11, neither that crash nor a call to `Environment.FailFast` in a
+  catch block was reported at all. DM0013 now reports both.
+- On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
+  native code. It now names the method that called it, and the P/Invoke beside it, as on
+  .NET 10.
 
 ## [2.2.0] - 2026-12-23
 
