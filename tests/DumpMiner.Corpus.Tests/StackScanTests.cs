@@ -285,6 +285,42 @@ public sealed class StackScanTests
         Assert.Equal((RootKind.StaticField, corpusCase.Facts["retainedBy"]!.GetValue<string>()), (path.Root.Kind, path.Root.Name));
     }
 
+    // A Windows dump lists the threads that its writer stopped, so one that started later, such as a worker that a starved
+    // thread pool added, is in the dump's memory alone. Every thread is read here as though it had started then.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_that_a_Windows_dump_does_not_list_holds_what_the_runtime_reports_for_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        ClrThread[] threads = [.. dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && StackPointer(reader, t.OSThreadId) is not null)];
+        using OpenDump unlisted = corpusCase.Open(new StartedLater(reader, [.. threads.Select(static t => t.OSThreadId)]));
+
+        var heap = new HeapGraph(unlisted.Runtime, TestContext.Current.CancellationToken);
+
+        HashSet<ulong> unscanned = [.. heap.UnscannedThreads.Select(static t => t.Address)];
+        ILookup<string, ulong> counted = heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
+        int references = 0;
+        foreach (ClrThread thread in threads)
+        {
+            // What a thread in cooperative mode or one that throws holds is not known without its registers.
+            if (thread.GCMode != GCMode.Preemptive || thread.CurrentException is not null)
+            {
+                Assert.Contains(thread.Address, unscanned);
+                continue;
+            }
+
+            HashSet<ulong> held = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior).Select(static r => r.Object.Address)];
+            Assert.Subset(counted[HeapGraph.StackRootName(thread.ManagedThreadId)].ToHashSet(), held);
+            Assert.Equal(held.Count == 0, unscanned.Contains(thread.Address));
+            references += held.Count;
+        }
+
+        Assert.Equal(0, heap.ExitedThreads);
+        Assert.SkipWhen(references == 0, "Every thread that holds an object throws or runs managed code.");
+    }
+
     // The offset of the stack base the runtime caches in its native thread object: where .NET 11 publishes it, or where
     // the heap graph finds it.
     private static int? CachedStackBaseOffset(CorpusCase corpusCase, OpenDump dump)
@@ -346,5 +382,43 @@ public sealed class StackScanTests
                 MemoryMarshal.Read<Arm64Context>(context).Sp,
             _ => null,
         };
+    }
+
+    /// <summary>A dump as a Windows dump is whose writer listed the process's threads before <paramref name="threads"/> started.</summary>
+    private sealed class StartedLater(IDataReader dump, HashSet<uint> threads) : IDataReader, IThreadReader
+    {
+        public string DisplayName => dump.DisplayName;
+
+        public bool IsThreadSafe => dump.IsThreadSafe;
+
+        public OSPlatform TargetPlatform => OSPlatform.Windows;
+
+        public Architecture Architecture => dump.Architecture;
+
+        public int ProcessId => dump.ProcessId;
+
+        public int PointerSize => dump.PointerSize;
+
+        public IEnumerable<ModuleInfo> EnumerateModules() => dump.EnumerateModules();
+
+        public IEnumerable<uint> EnumerateOSThreadIds() => ((IThreadReader)dump).EnumerateOSThreadIds().Where(t => !threads.Contains(t));
+
+        public ulong GetThreadTeb(uint osThreadId) => threads.Contains(osThreadId) ? 0 : ((IThreadReader)dump).GetThreadTeb(osThreadId);
+
+        public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context) => !threads.Contains(threadID) && dump.GetThreadContext(threadID, contextFlags, context);
+
+        public void FlushCachedData() => dump.FlushCachedData();
+
+        public int Read(ulong address, Span<byte> buffer) => dump.Read(address, buffer);
+
+        public bool Read<T>(ulong address, out T value)
+            where T : unmanaged => dump.Read(address, out value);
+
+        public T Read<T>(ulong address)
+            where T : unmanaged => dump.Read<T>(address);
+
+        public bool ReadPointer(ulong address, out ulong value) => dump.ReadPointer(address, out value);
+
+        public ulong ReadPointer(ulong address) => dump.ReadPointer(address);
     }
 }

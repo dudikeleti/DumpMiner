@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -8,6 +9,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -87,9 +89,12 @@ public sealed class HeapRuleTests
 
         var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
 
+        // A Windows dump does not list a thread that started while it was written, so what the thread holds can be unknown.
+        HashSet<uint> listed = [.. Assert.IsAssignableFrom<IThreadReader>(session.Target.DataReader).EnumerateOSThreadIds()];
+        ClrThread[] unscanned = [.. heap.UnscannedThreads.Where(t => listed.Contains(t.OSThreadId) || session.Target.DataReader.TargetPlatform != OSPlatform.Windows)];
         Assert.True(
-            heap.UnscannedThreads.Count == 0,
-            $"Not scanned: {string.Join(", ", heap.UnscannedThreads.Select(static t => $"thread {t.ManagedThreadId} (OS {t.OSThreadId}, state {t.State})"))}; exited: {heap.ExitedThreads}");
+            unscanned.Length == 0,
+            $"Not scanned: {string.Join(", ", unscanned.Select(static t => $"thread {t.ManagedThreadId} (OS {t.OSThreadId}, state {t.State})"))}; exited: {heap.ExitedThreads}");
         Assert.Contains(heap.Roots, static r => r.Kind == RootKind.Stack);
     }
 

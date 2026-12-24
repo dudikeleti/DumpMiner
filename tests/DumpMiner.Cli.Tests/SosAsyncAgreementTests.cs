@@ -19,6 +19,7 @@ public sealed partial class SosAgreementTests
     public void Thread_pool_timers_and_async_chains_are_those_sos_prints(string id)
     {
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var walkable = new WalkableDump(dump);
 
         ThreadPoolReport pool = Read(AnalysisJsonContext.Default.ThreadPoolReport, "threadpool", dump, "--offline", "--top", "0");
         TimerReport timers = Read(AnalysisJsonContext.Default.TimerReport, "timers", dump, "--offline", "--top", "0");
@@ -36,7 +37,7 @@ public sealed partial class SosAgreementTests
             // The furthest object dumpasync's walk is shown to have reached in each segment: one it collected.
             Dictionary<ulong, ulong> furthest = collected.Select(a => (Segment: SegmentOf(a), Address: a)).Where(static p => p.Segment is not null)
                 .GroupBy(static p => p.Segment!.Value.Start).ToDictionary(static g => g.Key, static g => g.Max(static p => p.Address));
-            return [.. Sos(sos, dump, runtimeDirectory, [.. tables.Select(t => $"dumpheap -mt {t}")]).SelectMany(ObjectRows).Select(r => r.Address)
+            return [.. Sos(sos, walkable.DumpPath, runtimeDirectory, [.. tables.Select(t => $"dumpheap -mt {t}")]).SelectMany(ObjectRows).Select(r => r.Address)
                 .Where(a => reached.Contains(a) && SegmentOf(a) is { } segment && furthest.TryGetValue(segment.Start, out ulong last) && a <= last)];
         });
     }
@@ -53,8 +54,7 @@ public sealed partial class SosAgreementTests
         using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
         ClrRuntime runtime = session.Runtime!;
         ulong pointerSize = (ulong)runtime.DataTarget.DataReader.PointerSize;
-        HashSet<ulong> full = [.. runtime.Threads.Select(static t => t.AllocationContext).Concat(runtime.Heap.SubHeaps.Select(static h => h.AllocationContext))
-            .Where(static c => c.Start != 0 && c.Start == c.End).Select(static c => c.Start)];
+        HashSet<ulong> full = FullContexts(runtime);
         HashSet<ulong> reached = [];
         foreach (ClrSegment segment in runtime.Heap.Segments)
         {
