@@ -86,6 +86,11 @@ and this project adheres to
   checks an indirect call, on Windows 11 24H2, Windows Server 2025 and later: they
   keep the check in a page that belongs to no module. It now shows the caller, and
   all the frames after it.
+- DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
+  given a method a `catch` of a type it added to the module. They now show such a
+  type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
+  or a handler without `leave`, and no longer reports a method that works as broken
+  because its local variables' signature, or a method it calls, was added too.
 
 ## [2.2.0] - 2026-12-23
 
