@@ -275,6 +275,7 @@ function Modules({ report, focus }: { report: ModuleReport; focus: string | null
                                         </th>
                                         <td>
                                             {kind(m)}
+                                            {m.timesLoaded > 1 && `, loaded ${plural(m.timesLoaded, 'time')}`}
                                             {expert && !m.inLoaderList && <span className="small mute"> · not in the loader's list</span>}
                                         </td>
                                         <td className={expert ? 'num mono small' : 'num'}>{expert ? hex(m.sizeBytes) : bytes(m.sizeBytes)}</td>

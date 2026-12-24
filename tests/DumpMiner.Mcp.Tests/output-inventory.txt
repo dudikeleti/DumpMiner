@@ -237,6 +237,7 @@ DumpModule.inRuntimeList                 generated
 DumpModule.name                          dump-name
 DumpModule.path                          path
 DumpModule.sizeBytes                     dump-name
+DumpModule.timesLoaded                   generated
 DumpSummary.architecture                 generated
 DumpSummary.capturedAt                   dump-name        # the time a minidump's header records
 DumpSummary.entryAssembly                dump-name        # an assembly's file name without .dll or .exe, never a path

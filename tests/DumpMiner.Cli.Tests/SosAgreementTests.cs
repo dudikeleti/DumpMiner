@@ -170,11 +170,12 @@ public sealed partial class SosAgreementTests
             }
         }
 
+        // SOS prints an image once for each load context that loaded it.
         Assert.NotEmpty(printed);
-        var listed = report.Modules.Where(m => m.InRuntimeList)
-            .Select(m => (Address(m.ImageBase), m.Runtime!.SizeBytes, Address(m.Runtime.Address), Address(m.Runtime.AssemblyAddress ?? "0x0"), m.Runtime.Layout))
-            .ToList();
-        Assert.Equal(printed.Order(), listed.Order());
+        DumpModule[] managed = [.. report.Modules.Where(static m => m.InRuntimeList)];
+        Assert.Equal(printed.CountBy(static p => p.ImageBase).OrderBy(static p => p.Key), managed.Select(static m => KeyValuePair.Create(Address(m.ImageBase), m.TimesLoaded)));
+        Assert.All(managed, m => Assert.Contains((Address(m.ImageBase), m.Runtime!.SizeBytes, Address(m.Runtime.Address), Address(m.Runtime.AssemblyAddress ?? "0x0"), m.Runtime.Layout), printed));
+        Assert.All(report.Modules.Where(static m => !m.InRuntimeList), static m => Assert.Equal(0, m.TimesLoaded));
     }
 
     [Theory]

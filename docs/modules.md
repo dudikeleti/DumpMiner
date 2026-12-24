@@ -28,7 +28,10 @@ for a module only the runtime lists. A module the runtime lists also has
 `runtime`, what the runtime keeps of it, as SOS `clrmodules -v` prints it: its
 `address` (`ModuleAddress`), `assemblyAddress`, `layout` (`Flat`, `Mapped` or
 `Loaded`) and `sizeBytes` (`Size`: the file's size for a flat layout, the PE
-header's `SizeOfImage` for the others).
+header's `SizeOfImage` for the others). A file that several `AssemblyLoadContext`s
+load is in memory once, but each of them has an assembly of its own: such a module
+is listed once, with the first assembly's `runtime`, and `timesLoaded` says how
+many there are. `clrmodules` prints each.
 
 Modules the runtime lists without a PE image in memory, such as those generated
 with `System.Reflection.Emit`, cannot be extracted; they are listed by name only,

@@ -787,7 +787,7 @@ internal sealed partial class CliApp
                 (true, false) => "loader",
                 _ => "runtime",
             };
-            _output.WriteLine(string.Create(c, $"{module.ImageBase,-20}{module.SizeBytes,14:N0}  {listedBy,-17}{module.Path ?? module.Name}"));
+            _output.WriteLine(string.Create(c, $"{module.ImageBase,-20}{module.SizeBytes,14:N0}  {listedBy,-17}{module.Path ?? module.Name}{(module.TimesLoaded > 1 ? string.Create(c, $" (loaded {module.TimesLoaded:N0} times)") : "")}"));
         }
 
         if (report.ModulesWithoutImage.Count > 0)

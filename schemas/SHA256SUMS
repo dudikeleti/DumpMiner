@@ -261,7 +261,7 @@ b8503e225e18944fccb8e012f152e65077beb8cb6f15fc24491e083b426c072f  1.3/mcp-closed
 d5b0839b79c5a95195fdae830b0c8d96da795e081543a76d51f39c82a0f21b61  1.3/mcp-diff-view.schema.json
 5f37a693e5521f554ed6772a6d27581a268485cd7f6f84cd963e5b950ab0f061  1.3/mcp-evidence-list.schema.json
 5db6423e4b6df384a2ff3913217fad7c466a2d4a733c3470ace5c1daf5592a9b  1.3/mcp-exception-list.schema.json
-ba8385aaa675c4d800df8495f982ff40e169034cb5c0a3606a96098673df8221  1.3/mcp-extracted-modules.schema.json
+949c45d6800e3890709e7f261123e7f2a972db9bd2cc0246298eeab6b72d5e98  1.3/mcp-extracted-modules.schema.json
 2211e065e9808a58c725af7fc5b61fb40d37c31aba41a580b2f37c1f4f73b0fb  1.3/mcp-field-list.schema.json
 e7fe4b859b017b9065338d72df78e80224400e9be5f27b6025b77561a4a7d763  1.3/mcp-finalizer-queue.schema.json
 31a5bfb32db30ea21ad66b2ed771148a896d1c4cb8a74152aa2ff5d57daa7d30  1.3/mcp-finding-detail.schema.json
@@ -273,7 +273,7 @@ e4b9ee3c50739c2639598ae98a08bce2b95ad150e3b087fbc59e00db1d9c7093  1.3/mcp-lock-l
 d3cd53442cb8055dab6273eee801e3b12dcd98252be5fcbc9f4185246244da40  1.3/mcp-memory-view.schema.json
 a39cb6ca2e5bf47dd9e42b7aef7c5a240962dd3bc4ed8c87120b90fb640e01ff  1.3/mcp-metadata-view.schema.json
 0984729433c6336b5bc2c57b7c6d3c9200b52d4e7d8cda6fd1cdd5d30e45cf86  1.3/mcp-method-view.schema.json
-89534bffcb588822d2d4838643f510d73356cf6bee716b596931042a8fcb6eed  1.3/mcp-module-list.schema.json
+768fde5227ef605c01d935877d7655448a53e14f823f8840b66d057e684b958c  1.3/mcp-module-list.schema.json
 1c0af1594a2bbb8060d199fef0778abc2f81d736a4d4e2b60167febdf1f4a193  1.3/mcp-object-comparison.schema.json
 a8457b9fcc88f3cdd5ec805760c8d5a9bf18e16c79164a584f2d3af878ca398c  1.3/mcp-object-list.schema.json
 ded3fa83ca9cd004c7e53e4d48da799b8cd11aae0870a27d3d795a97a8936551  1.3/mcp-object-view.schema.json
@@ -302,7 +302,7 @@ ae3b877b36ed28ef7a5f1b4a4bc028841653b19a732b7fa12d782253e9eee705  1.3/member-usa
 90a1093fe26e5c1802e2b8f1827d48b50dcfef85b176436927628b198546fa9f  1.3/memory-report.schema.json
 ac3d9eb037fec15a4b8687d36d4012f57ce49faf1409f089307bee7141c646a0  1.3/metadata-report.schema.json
 a4ec4f5d0d3c94fbe683c355dd168c8f750f1ee6ebb435953ccb8554000c8441  1.3/method-report.schema.json
-2b4eb6ba1c12f1d16b2bb7eb28897146cca8c1c979622d029ea234f2407b1d7a  1.3/module-report.schema.json
+81225a81ad2089154689ff5ef0567ce4984af357f658dc7e53f3b1c561c8880d  1.3/module-report.schema.json
 cd2402c9463ddd311b94a6dfbc024ec1497d23fadc3bfcd17eb1c16dc62d9dbd  1.3/object-comparison.schema.json
 319cba1fa3fbd411604d7853d6ce4457d905e4a4d0e4b14efbc48d61914431a3  1.3/object-list-report.schema.json
 3a01aeba797e1b81264d614c58538ecb3f98f81e4890c2ab463a5228d81613d5  1.3/object-report.schema.json

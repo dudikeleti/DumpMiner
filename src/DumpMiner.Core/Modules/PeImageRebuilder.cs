@@ -52,7 +52,7 @@ internal sealed record RebuiltImage(byte[] File, ImageLayout Layout, int PagesTo
 /// </summary>
 internal static class PeImageRebuilder
 {
-    private const int PageSize = 0x1000;
+    internal const int PageSize = 0x1000;
     internal const int MaxImageSize = 1 << 30;
     private const int MaxHeaderOffset = PageSize - 0x200;
     private const ushort DosSignature = 0x5A4D; // "MZ"
