@@ -31,8 +31,9 @@ internal sealed class TeaShopScenario : Scenario
         JsonObject usages = UsageFacts.Of(program);
         program.Arrange();
 
-        // It crashes on its main thread.
-        JsonObject crash = CrashFacts.Of(program, managedThreadId: 1, program.Label.Exception);
+        // It crashes on its main thread, whose ID is that of this process's: the runtime numbers its first threads alike in
+        // each process, but not on each system. On Windows the finalizer's comes first.
+        JsonObject crash = CrashFacts.Of(program, Environment.CurrentManagedThreadId, program.Label.Exception);
         crash[UsageFacts.Name] = usages;
         return new()
         {
