@@ -364,10 +364,11 @@ jobs:
           if-no-files-found: error
 
   # As a person who downloaded both would: the release's own archive must find what the page says, on each system that
-  # opens the dump.
+  # opens the dump. It does not wait for a macOS package that got no machine.
   practice-check:
     name: Practice on the dump (${{ matrix.os }})
     needs: [package, practice-dump]
+    if: ${{ !cancelled() && needs.practice-dump.result == 'success' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
