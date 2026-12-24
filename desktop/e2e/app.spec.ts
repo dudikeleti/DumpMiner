@@ -125,7 +125,9 @@ interface CliMemory {
 interface CliRetained {
     status: string;
     heap: { liveBytes: number; sharedBytes: number } | null;
-    owners: { items: { signature: string; parent: string | null; retainedBytes: number; shallowBytes: number; root: { name: string | null } }[] } | null;
+    owners: {
+        items: { signature: string; parent: string | null; retainedBytes: number; shallowBytes: number; root: { kind: string; name: string | null } }[];
+    } | null;
 }
 
 /** The parts of the memory in the order the page's bar draws them. */
@@ -303,10 +305,12 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
     const items = retained.owners?.items ?? [];
     const switcher = page.getByRole('radiogroup', { name: 'Show what keeps the objects alive as' });
     if (retained.heap !== null && items.length > 0) {
-        // At the top, the owners no listed owner holds, what several roots keep alive together, and the rest of the live heap.
+        // At the top, the owners no listed owner holds, and what owners not listed keep alive: what only several roots
+        // together keep alive, and the rest. No byte is in two of them.
         const listed = new Set(items.map((o) => o.signature));
         const top = items.filter((o) => o.parent === null || !listed.has(o.parent));
-        const rest = retained.heap.liveBytes - retained.heap.sharedBytes - top.reduce((total, o) => total + o.retainedBytes, 0);
+        const shared = retained.heap.sharedBytes - top.filter((o) => o.root.kind === 'multiple').reduce((total, o) => total + o.retainedBytes, 0);
+        const rest = retained.heap.liveBytes - shared - top.reduce((total, o) => total + o.retainedBytes, 0);
         const tiles = page.locator('[data-graph="owners"] .tile');
         const drawn = await tiles.evaluateAll((all) =>
             all.map((tile) => ({
@@ -323,10 +327,11 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
         ).toEqual(
             [
                 ...top.map((o) => `${o.signature} ${String(o.retainedBytes)}`),
-                ...(retained.heap.sharedBytes > 0 ? [`shared ${String(retained.heap.sharedBytes)}`] : []),
+                ...(shared > 0 ? [`shared ${String(shared)}`] : []),
                 ...(rest > 0 ? [`rest ${String(rest)}`] : []),
             ].sort(),
         );
+        expect(drawn.filter((t) => t.parent === '').reduce((total, t) => total + t.bytes, 0)).toBe(retained.heap.liveBytes);
         // Each owner drawn inside another is inside the owner that holds it, with the bytes it keeps alive, beside the
         // holder's own objects and what owners not listed keep alive through it: together they fill the holder.
         const bySignature = new Map(items.map((o) => [o.signature, o]));
