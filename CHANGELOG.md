@@ -90,6 +90,12 @@ and this project adheres to
 - The number of threads that the report's summary, `info` and the JSON documents give
   for the dump (`threads` of a runtime) counted threads that had already ended. It
   now counts the live .NET threads, as `threads` does, and the desktop app says so.
+- The desktop app's Memory page drew what several roots together keep alive twice
+  in the graph of what keeps the objects alive: in the owners listed for it, and
+  again in a rectangle of its own. So every other rectangle was too small, and the
+  one for owners not listed could be missing. That rectangle now stands only for
+  what is not listed, and an owner that several roots keep says so. The list, the
+  command-line tool and the MCP server were right.
 - A symbol download that failed for a moment, because the connection was refused
   or cut or the server was busy, is tried a second time. Until now the report
   went on without that file, and could miss what only the file tells.
