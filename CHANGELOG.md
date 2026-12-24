@@ -30,6 +30,9 @@ and this project adheres to
 - The desktop app's Memory page said that an owner's size counts everything only the
   owner keeps alive. An owner of several objects can free more, since what only
   several of them together keep alive is not in its size. The page now says so.
+- `memory`, and the desktop app's Memory page, left the code that the JIT compiler made
+  out of a Linux dump of .NET 10, and counted it as native memory that nothing explains,
+  which DM0200 reads. `runtime` had it right.
 - Sizes read `1 byte` and `1.0 MiB`, no longer `1 bytes` and `1024.0 KiB`.
 
 ## [2.3.0] - 2026-12-24
