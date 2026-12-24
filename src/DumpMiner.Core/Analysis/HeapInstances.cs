@@ -18,6 +18,9 @@ internal enum InstanceKind
     /// <summary>A <c>System.Threading.Timer</c>: what code holds to change or dispose a timer.</summary>
     ThreadingTimer,
 
+    /// <summary>The <c>ITimer</c> that <c>TimeProvider.System</c> creates.</summary>
+    TimeProviderTimer,
+
     /// <summary>A <c>System.Net.Http.HttpConnectionPool</c>: the connections one HTTP handler keeps to one origin.</summary>
     HttpConnectionPool,
 
@@ -107,6 +110,7 @@ internal sealed class HeapInstances
     {
         "System.Threading.Tasks.TaskExceptionHolder" => InstanceKind.TaskExceptionHolder,
         "System.Threading.Timer" => InstanceKind.ThreadingTimer,
+        "System.TimeProvider+SystemTimeProviderTimer" => InstanceKind.TimeProviderTimer,
         "System.Net.Http.HttpConnectionPool" => InstanceKind.HttpConnectionPool,
         "Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry" => InstanceKind.ExpiredHttpClientFactoryHandler,
         ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,

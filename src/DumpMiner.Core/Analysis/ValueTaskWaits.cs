@@ -103,7 +103,7 @@ internal sealed class ValueTaskWaits
     /// read. A <c>PeriodicTimer</c> counts as one that does not say: with an infinite period it never ticks, by design.
     /// </summary>
     public bool IsPending(ClrObject source) =>
-        source.Type is { } type && type.DisplayName != "System.Threading.PeriodicTimer+State" &&
+        source.Type is { } type && type.DisplayName != ClrTimers.PeriodicTimerState &&
         WaitingFor(source.Address).All(call => Holds(type, source.Address, room: int.MaxValue, interior: false, call.Address, MaxStructDepth));
 
     private static bool Holds(ClrType type, ulong address, int room, bool interior, ulong call, int depth)

@@ -79,6 +79,14 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - DM0004 also reports threads that wait for the writer of a `ReaderWriterLockSlim`,
   and threads that wait for a `System.Threading.Lock` so busy that the dump caught it
   between two owners. It reported neither.
+- DM0105 finds leaks through more than periodic timers of `System.Threading` and
+  `System.Timers`: timers of `TimeProvider` and of Rx, `DispatcherTimer` of WPF and
+  Avalonia, `System.Windows.Forms.Timer`, timers that fire once and whose method
+  starts them again, and async methods that await a `PeriodicTimer` or a `Task.Delay`
+  in a loop that nothing awaits. It asks whether an object would be garbage without
+  its timers, as DM0100 does for events, so an object that two timers call, or whose
+  children point back at it, is found as well
+  ([DM0105](docs/rules/DM0105.md)).
 
 ### Changed
 

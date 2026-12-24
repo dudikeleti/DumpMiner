@@ -44,31 +44,39 @@ internal sealed class EventSubscribers
     /// subscribed them or a logger, and says nothing of any one of them.
     /// </param>
     /// <param name="cancellationToken">Cancels the reading.</param>
-    public static List<Subscription> Read(HeapGraph heap, HeapDominators dominators, IReadOnlyList<SubscriptionSource> sources, int shared, CancellationToken cancellationToken)
+    public static List<Subscription> Read(HeapGraph heap, HeapDominators dominators, IReadOnlyList<SubscriptionSource> sources, int shared, CancellationToken cancellationToken) =>
+        [
+            .. Read(heap, dominators, sources.SelectMany((source, number) => source.Handlers(heap, dominators.Graph).Select(h => (number, h))), shared, cancellationToken)
+                .Where(s => sources[s.Subscription.Event].Kind == SubscriptionKind.Event || CanSubscribe(dominators.Graph, s.Subscription.Subscriber))
+                .Select(static s => s.Subscription),
+        ];
+
+    /// <summary>The subscriber of each handler that calls an object, with the handler.</summary>
+    /// <param name="heap">The live heap.</param>
+    /// <param name="dominators">Its graph and dominators.</param>
+    /// <param name="handlers">The handlers, each with the number that <see cref="Subscription.Event"/> gives.</param>
+    /// <param name="shared">As in the other overload.</param>
+    /// <param name="cancellationToken">Cancels the reading.</param>
+    public static List<(Subscription Subscription, ListedHandler Handler)> Read(
+        HeapGraph heap, HeapDominators dominators, IEnumerable<(int Source, ListedHandler Handler)> handlers, int shared, CancellationToken cancellationToken)
     {
         var subscribers = new EventSubscribers(heap, dominators, shared);
-        List<(int Source, int List, int Item, Called Called)> handlers = [];
-        for (int number = 0; number < sources.Count; number++)
+        List<(int Source, ListedHandler Handler, Called Called)> read = [];
+        foreach ((int source, ListedHandler handler) in handlers)
         {
-            foreach (ListedHandler handler in sources[number].Handlers(heap, dominators.Graph))
+            cancellationToken.ThrowIfCancellationRequested();
+            if (subscribers.CalledBy(handler) is { } called)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (subscribers.CalledBy(handler) is { } called)
-                {
-                    handlers.Add((number, handler.List, handler.Item, called));
-                }
+                read.Add((source, handler, called));
             }
         }
 
         // Which captured objects many lambdas share is known only once all are read.
-        List<Subscription> subscriptions = [];
-        foreach ((int source, int list, int item, Called called) in handlers)
+        List<(Subscription Subscription, ListedHandler Handler)> subscriptions = [];
+        foreach ((int source, ListedHandler handler, Called called) in read)
         {
             (int subscriber, int[] witnesses, int[] worksOn) = subscribers.StandsFor(called);
-            if (sources[source].Kind == SubscriptionKind.Event || subscribers.CanSubscribe(subscriber))
-            {
-                subscriptions.Add(new Subscription(source, list, item, subscriber, witnesses, worksOn));
-            }
+            subscriptions.Add((new Subscription(source, handler.List, handler.Item, subscriber, [.. witnesses, .. handler.EndedBy ?? []], worksOn), handler));
         }
 
         return subscriptions;
@@ -76,8 +84,8 @@ internal sealed class EventSubscribers
 
     // Much of what .NET itself registers with a token or keeps in a list of handlers is part of a call that runs, or of
     // the list. A linked cancellation token source is not: it is registered with its parent's token until it is disposed.
-    private bool CanSubscribe(int node) =>
-        _graph.Type(node)?.DisplayName is { } name && (ClrTasks.IsProgramMethod(name) || name.StartsWith(LinkedCancellation, StringComparison.Ordinal));
+    private static bool CanSubscribe(ReferenceGraph graph, int node) =>
+        graph.Type(node)?.DisplayName is { } name && (ClrTasks.IsProgramMethod(name) || name.StartsWith(LinkedCancellation, StringComparison.Ordinal));
 
     // The object that subscribed, the nodes that tell whether it is in use, and the objects the handler works on.
     private (int Subscriber, int[] Witnesses, int[] WorksOn) StandsFor(Called called)

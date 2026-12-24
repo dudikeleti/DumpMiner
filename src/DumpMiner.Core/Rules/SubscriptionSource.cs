@@ -55,7 +55,8 @@ internal abstract record SubscriptionSource(string Name, SubscriptionKind Kind)
 /// <param name="Item">The node of the item.</param>
 /// <param name="Called">The delegate that the item leads to, or the object that it stands for when there is no delegate.</param>
 /// <param name="Witness">The node that tells whether <paramref name="Called"/> is in use, as in <see cref="Subscription.Witnesses"/>.</param>
-internal readonly record struct ListedHandler(int List, int Item, ClrObject Called, int Witness);
+/// <param name="EndedBy">The nodes of objects that code ends the subscription with, such as a timer that it can dispose: while any of them is in use, so is the subscriber.</param>
+internal readonly record struct ListedHandler(int List, int Item, ClrObject Called, int Witness, IReadOnlyList<int>? EndedBy = null);
 
 /// <summary>Something other than an event that has many subscribers.</summary>
 /// <param name="Name">The field that has it; its type when no field is known.</param>

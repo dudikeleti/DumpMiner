@@ -85,6 +85,9 @@ internal static class ScenarioCatalog
         TimerLeakScenario.Leaked,
         TimerLeakScenario.LeakedThroughCallbacks,
         TimerLeakScenario.InUse,
+        RepeatingWorkScenario.Timers,
+        RepeatingWorkScenario.Loops,
+        RepeatingWorkScenario.InUse,
         HttpClientScenario.PerRequest,
         HttpClientScenario.PlainHttp,
         HttpClientScenario.Shared,
@@ -144,6 +147,7 @@ internal static class ScenarioCatalog
         UiSyncOverAsyncScenario.WaitAll,
         UiSyncOverAsyncScenario.WaitWithTimeout,
         UiSyncOverAsyncScenario.NoContext,
+        new UiTimerLeakScenario(),
     ];
 #endif
 

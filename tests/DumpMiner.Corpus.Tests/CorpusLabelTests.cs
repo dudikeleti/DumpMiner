@@ -1446,13 +1446,38 @@ public sealed class CorpusLabelTests
 
             case "timer-leak":
             case "timer-leak-callbacks":
+            case "timer-leak-kinds":
+            case "timer-leak-loops":
+            case "ui-timer-leak":
                 {
-                    // A full garbage collection ran before the dump, so only the timers keep these objects alive.
+                    // A full garbage collection ran before the dump, so only the timers keep these objects alive, but for the
+                    // parts of a screen that is still open.
+                    int open = facts["openOfEach"]?.GetValue<int>() ?? 0;
                     foreach (string group in facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Callback", StringComparison.Ordinal)).Select(static key => key[..^"Callback".Length]))
                     {
-                        Assert.Equal(facts[$"{group}s"]!.GetValue<int>(), dump.Objects(facts[$"{group}Type"]!.GetValue<string>()).Count());
+                        Assert.Equal(facts[$"{group}s"]!.GetValue<int>() + open, dump.Objects(facts[$"{group}Type"]!.GetValue<string>()).Count());
                     }
 
+                    break;
+                }
+
+            case "repeating-work-in-use":
+                {
+                    foreach ((string type, string count) in new[]
+                        {
+                            ("probeType", "probes"), ("watchType", "watches"), ("pollType", "polls"), ("viewType", "views"), ("lineType", "lines"), ("receiptType", "receipts"),
+                            ("leaseType", "leases"),
+                        })
+                    {
+                        Assert.Equal(facts[count]!.GetValue<int>(), dump.Objects(facts[type]!.GetValue<string>()).Count());
+                    }
+
+                    // What ends them is in static fields, and the host's task, which awaits its probes, is one that has not finished.
+                    const int Completed = 0x1600000;
+                    Assert.Equal(0, dump.StaticObject(facts["probesAwaitedBy"]!.GetValue<string>()).ReadField<int>("m_stateFlags") & Completed);
+                    Assert.Equal(facts["watches"]!.GetValue<int>(), dump.StaticObject(facts["watchesIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(facts["views"]!.GetValue<int>(), dump.StaticObject(facts["viewsIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(facts["lines"]!.GetValue<int>(), dump.StaticObject(facts["linesIn"]!.GetValue<string>()).ReadField<int>("_count"));
                     break;
                 }
 

@@ -79,6 +79,10 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `timer-leak` | objects dropped without disposing their periodic timers, which after a full garbage collection are all that keep them alive: 300 `PriceWatcher`s, each with a `System.Threading.Timer` that calls `PriceWatcher.Refresh`; 150 `IdleSessionMonitor`s, each with a `System.Timers.Timer` whose `Elapsed` calls `IdleSessionMonitor.OnIdleCheck`; and 120 `AuditFlusher`s that subscribe to a `System.Timers.Timer` they do not keep | live |
 | `timer-leak-callbacks` | the same defect, with timers that reach their objects in other ways: 200 `HealthProbe`s whose timers call a lambda that captured the probe, 110 `StatusBadge`s whose timers call a helper's lambda that wraps `StatusBadge.Blink`, 120 `SessionHeartbeat`s that a static method gets as the timer's state, and 130 `RetryQueue`s that a lambda captured, on a `System.Timers.Timer` they do not keep | live |
 | `timers-in-use` | trap: 300 `PriceWatcher`s with running timers are pinned in `Dashboard.Pinned`, 300 more are disposed after use, 300 `ReminderNote`s keep a timer that fires once in an hour, 150 pinned `CacheJanitor`s pass their timers a weak reference to themselves, 200 pinned `ServerConnection`s ping from a lambda that captured them, schedulers keep the timers of 150 `ReportJob`s and 120 `FolderSync`s that only the timers' callbacks reference, one dropped `FeedReader` has 150 timers that share one callback, 150 dropped `CleanupJob`s hold timers that a registry also holds, 150 dropped `MessageRelay`s publish their timers' callbacks on a bus that keeps them, and a `LogTailer` in use follows 150 files on timers it does not keep, whose handlers captured the tailer and the path | live |
+| `timer-leak-kinds` | the same defect with other timers: 210 `TerminalLink`s that connected twice and so put a second timer of `TimeProvider` over the first, 180 `TrendLine`s on an Rx interval whose subscription they drop, 160 `MailFetcher`s and 130 `TurnstileCounter`s whose timer, a `System.Threading.Timer` and a `System.Timers.Timer`, fires once and is started again each time, and 110 `PumpMonitor`s that three timers call and that form a cycle with their log | live |
+| `timer-leak-loops` | the same defect with async methods that nothing awaits: 170 `GateScreen`s and 140 `SensorFeed`s wait for a `PeriodicTimer` in a loop, 150 `ParcelPoll`s and 120 `ChatPresence`s for a `Task.Delay`, the first in a method that the loop calls and the second in a lambda on the thread pool | live |
+| `repeating-work-in-use` | trap: the loops of 150 `EndpointProbe`s that the task of a running host awaits, of 150 `MailboxWatch`es whose tasks a static list holds, and of 150 `ExportPoll`s that complete a task which a request awaits; 150 `CameraView`s and 150 `LoadLine`s whose timers and Rx subscriptions a static field holds; 300 `ReceiptMail`s that wait an hour once, after a loop that ended, and 300 `SeatLease`s whose timer fires once, which its callback stops and only another method sets again | live |
+| `ui-timer-leak` | Windows only: 140 `AlarmClock`s of closed WPF screens whose `DispatcherTimer` runs, and 140 `QueueSign`s of closed Windows Forms screens whose timer runs; 110 more of each are open and in a list | live |
 | `http-client-per-request` | requests that each make an `HttpClient` handler of their own and drop it: `MarketDataClient.GetQuoteAsync` makes and disposes a new `HttpClient` for each request, so 40 handlers were dropped and 5 more wait for the service, which sets an affinity cookie on each answer, while `QuoteHistoryClient.GetHistoryAsync` shares one handler across 5 more requests that wait there, as do 3 routes of a reverse proxy with a handler each; `LedgerClient.PostEntryAsync` makes a new `HttpClient` for each entry and never disposes it, and `AuditClient.SendEventAsync` a new `SocketsHttpHandler` for each event: 25 entries and 15 events were sent more than 15 seconds before two full garbage collections, which promoted the ledger's dropped handlers, kept live through their pools' checks of idle connections, to generation 2, and freed the events' while their pools stay live, and 10 more events waited through the collections, which promoted their handlers to generation 2, before they completed; 5 more entries and 5 more events wait, the events' content still streaming; `RatesClient.GetRatesAsync` makes a new handler of the program's own for each request, with new credentials of one service account and the same client certificate, through a proxy whose address carries its user and password, so 25 were dropped and 25 more wait; and `PaymentsClient.ChargeAsync` makes a new `HttpClient` for each charge to an HTTPS service, with a handler that picks a client certificate from the user's store, which refused 25 charges and leaves 5 waiting for its TLS handshake | live |
 | `http-client-per-request-plain` | each request makes a new `StockClient`, whose own `HttpClient` it never disposes, over plain HTTP, and `StockClient.GetLevelAsync` reads the answer with `GetFromJsonAsync`, whose own async method holds the client too: 25 handlers were dropped and 5 more wait. `SalesClient.SellAsync` makes a new `SalesClient` for each sale and awaits its `RecordAsync`, which is not async: 25 more handlers were dropped and 5 wait. The process never used a certificate, so the dump has no type for a handler's client certificates | live |
 | `http-clients-shared` | trap: 30 handlers that a client replaced and dropped after two garbage collections, 50 handlers of 25 `IHttpClientFactory` named clients, all of which the factory rotated out, disposing the first 25, 25 routes of a reverse proxy with a handler each to one load balancer, in use, one `HttpClient` shared by 70 requests and one handler shared by 70 light `HttpClient`s, 25 webhooks with a new `HttpClient` each to an HTTPS origin of their own through a proxy that refuses the tunnels, 25 `ClientWebSocket` connections whose handlers never reuse a connection, 25 price streams with a new `HttpClient` each that still read events over their one connection, 50 tenants with a new handler each that connects to one HTTPS service with credentials, a client certificate, a certificate context or a certificate selection of their own, and 19 uploads to that service with a new `HttpClient` each, fewer than a finding needs; the service refuses them all | live |
@@ -138,18 +142,18 @@ over async, `pool-consumers` is not thread-pool starvation,
 `subscribed-widgets`, `event-subscribers-in-use` and `subscriptions-in-use` are
 not leaks, `batch-in-progress` is neither a leak nor memory growth,
 `observed-task-failures` has no unobserved task exception, `exception-log` and
-`scattered-exceptions` have no exception storm, `timers-in-use` has no timer
-leak, `http-clients-shared` does not create an `HttpClient` per use,
-`async-waits`, `async-busy-locks` and `async-live-feeds` have no async call
-that waits forever, `loh-few-holes`, `loh-compacted` and `loh-mostly-live` are
-not a fragmented large object heap, `parked-threads` and `in-flight-work-set`
-are not native memory that nothing accounts for (nor a lock problem, a leak or
-memory growth), `dedicated-workers` does not start a thread for each item of
-work, `aspnetcore-slow-dependency` is not sync over async,
-`efcore-import-in-progress` and `memory-cache-size-limit` are not memory growth
-or a leak, and `report-in-progress`, `regex-scan` and `native-waits` do not
-keep processors busy without end. A rule that fires on them is wrong, and the
-evaluation counts it as a false positive.
+`scattered-exceptions` have no exception storm, `timers-in-use` and
+`repeating-work-in-use` have no timer leak, `http-clients-shared` does not
+create an `HttpClient` per use, `async-waits`, `async-busy-locks` and
+`async-live-feeds` have no async call that waits forever, `loh-few-holes`,
+`loh-compacted` and `loh-mostly-live` are not a fragmented large object heap,
+`parked-threads` and `in-flight-work-set` are not native memory that nothing
+accounts for (nor a lock problem, a leak or memory growth), `dedicated-workers`
+does not start a thread for each item of work, `aspnetcore-slow-dependency` is
+not sync over async, `efcore-import-in-progress` and `memory-cache-size-limit`
+are not memory growth or a leak, and `report-in-progress`, `regex-scan` and
+`native-waits` do not keep processors busy without end. A rule that fires on
+them is wrong, and the evaluation counts it as a false positive.
 
 The `profiler-rewritten-il` scenarios run with the corpus profiler, a CLR
 profiler written in C without the runtime's headers
@@ -453,7 +457,7 @@ Problem categories:
 | `loh-fragmentation` | most of the large object heap is free space between live objects, which the process keeps |
 | `native-memory` | much of the process's memory is native memory that no heap, stack, image or mapped file accounts for; its labels name no subject, because a dump does not record which code allocated it |
 | `unobserved-task-exception` | tasks faulted and no code observed their exceptions |
-| `timer-leak` | running periodic timers keep alive objects that nothing else references |
+| `timer-leak` | running timers keep alive objects that nothing in use references |
 | `http-client-misuse` | many `HttpClient` handlers each keep connections of their own to one origin, so requests do not share connections |
 | `async-hang` | async calls wait forever for tasks that nothing else can complete |
 | `exception-storm` | many exceptions of one type, thrown at one place, were caught and dropped since the last garbage collection |
