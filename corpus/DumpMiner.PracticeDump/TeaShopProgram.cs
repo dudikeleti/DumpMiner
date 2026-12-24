@@ -53,7 +53,7 @@ public sealed class TeaShopProgram : ComparedProgram, IMemberCode
 
     private Order First => _orders.First(static o => o.Customer is null);
 
-    private static Customer Buyer => field ??= new Customer(1, "Ada Adler", "ada@example.com", new Address("Mill Lane 1", "Leeds"));
+    private static Customer Buyer { get; } = new(1, "Ada Adler", "ada@example.com", new Address("Mill Lane 1", "Leeds"));
 
     public override void Arrange() => _orders = Today.Orders();
 
