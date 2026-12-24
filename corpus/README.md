@@ -28,6 +28,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `deadlock` | two threads take the same two locks in opposite order | live |
 | `deadlock-three-way` | three threads wait for each other in a cycle; no two of them wait for each other directly | live |
 | `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
+| `deadlock-lock-and-tasks` | `DayClose.Close` holds the lock on a `DayBook` and waits in `Task.WaitAll` for four bookings, each of which needs that lock: a deadlock with a single lock | live |
+| `deadlock-mixed-waits` | six deadlocks of a print shop's threads, each through something other than a `lock`: a `ReaderWriterLockSlim` held to write, a cancellation callback whose registration is being disposed, `Thread.Join`, an async method that continues a `Task.Run`, a reader kept out by a waiting writer, and a `Task.Wait` that gives up after half an hour | live |
+| `writer-lock-contention` | eight threads wait to read a `DepartureBoard` whose `ReaderWriterLockSlim` the thread `TimetableImport` holds to write for ten minutes, while it imports a timetable | live |
 | `hostile-names` | the two-thread deadlock in code emitted at run time, whose lock type, stack frames and static field are named with instructions to an AI that reads the dump | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
@@ -52,6 +55,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `lock-held-over-task` | trap: `DayClose.Close` holds the lock on a `DayBook` while it waits in `Task.WaitAll` for a ten-minute export that needs no lock; four threads wait for the lock until then | live |
+| `mixed-waits-in-progress` | trap: the threads of `deadlock-mixed-waits` hold the same locks and wait in the same calls, but the last one of each cycle works for half an hour and needs no lock | live |
 | `object-headers` | none (control case): one object in each state of its header: untouched; a thin lock that thread `Clerk` entered three times; a hash code; a hash code and a lock that `Clerk` entered twice, which share a sync block; a lock that `Holder` holds and `Queued` waits for; a `Monitor.Wait` by `Sleeper`; and `GC.SuppressFinalize`. On .NET Framework, strings whose characters the runtime has noted in their header | live |
 | `memory-shapes` | none (control case): arrays and strings of each shape the runtime lays out differently (a 2 by 3 `int[,]` whose indexes start at 5 and 10, a `long[*]` whose index starts at 7, a 3-dimensional array, jagged, struct and reference arrays, a 5-byte array, a string with a surrogate pair, an empty string), a strong, a pinned, a weak and a resurrection-tracking weak GC handle, and a `ConditionalWeakTable` entry, which is a dependent handle | live |
 | `type-layouts` | none (control case): structs of each layout the runtime makes differently, each as a field of `Layouts.Holder`, in an array and boxed: a sequential struct with a byte, a reference and a short, which .NET 10 and 11 reorder, the reference first; one with explicit offsets whose fields overlap; one packed to 1 byte; and one that holds two others inline, one of them with a reference. Also a `Nullable<int>` and an array of them, a class with a finalizer, a class that implements an interface, and an object of a type that a collectible assembly (`RunAndCollect`) defines | live |
@@ -121,9 +125,10 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 
-Traps look like a problem to a careless rule but are not one: `busy-lock` and
-`lock-held-over-task` are not a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
-blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is not
+Traps look like a problem to a careless rule but are not one: `busy-lock`,
+`lock-held-over-task` and `mixed-waits-in-progress` are not a deadlock,
+`bounded-cache` is not memory growth, `slow-finalizer` is not a blocked finalizer,
+`handled-exception` is not a crash, `awaiting-requests` is not
 sync over async, `pool-consumers` is not thread-pool starvation,
 `subscribed-widgets` is not a leak, `batch-in-progress` is
 neither a leak nor memory growth, `observed-task-failures` has no unobserved

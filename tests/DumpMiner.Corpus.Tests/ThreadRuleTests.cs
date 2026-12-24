@@ -3,6 +3,7 @@
 
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -59,7 +60,7 @@ public sealed class ThreadRuleTests
     public void Deadlock_evidence_shows_who_holds_and_who_waits(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "deadlock")
+        if (corpusCase.Problem != "deadlock" || corpusCase.Scenario is "deadlock-mixed-waits" or "deadlock-lock-and-tasks")
         {
             return;
         }
@@ -116,8 +117,8 @@ public sealed class ThreadRuleTests
             contention.Message.Text);
     }
 
-    // Whether the owner's task needs the lock decides whether this is a deadlock, and the locks do not show it. So no rule
-    // may say that the threads continue, and both say what the owner waits for.
+    // What the thread that holds the lock waits for needs no lock here, which the dump cannot show. So no rule may say that
+    // the threads continue, and both say what the owner waits for.
     [Theory]
     [MemberData(nameof(Cases))]
     public void Threads_whose_lock_is_held_over_a_task_are_not_told_that_nothing_is_deadlocked(string id)
@@ -137,8 +138,144 @@ public sealed class ThreadRuleTests
             string.Create(CultureInfo.InvariantCulture, $"4 threads wait for the lock on {corpusCase.Facts["lockType"]!.GetValue<string>()}, held by thread {owner}. That thread itself waits for a task, in {method}: if the task needs this lock, the threads are deadlocked."),
             contention.Message.Text);
         Assert.Equal(
-            string.Create(CultureInfo.InvariantCulture, $"4 threads wait for a lock, and no circle of locks holds them, but the waits lead to thread {owner}, which itself waits for a task. If what ends that wait needs one of the locks, the threads are deadlocked, which this rule does not check."),
+            string.Create(CultureInfo.InvariantCulture, $"4 threads wait for a lock, and no circle of locks holds them, but the waits lead to thread {owner}, which itself waits for a task. The dump does not show that what ends that wait needs one of the locks; if it does, the threads are deadlocked."),
             report.Rules.Single(r => r.RuleId == "DM0003").Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_that_wait_for_the_tasks_and_locks_of_each_other_are_deadlocked(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "deadlock-lock-and-tasks")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        int owner = corpusCase.Facts["owner"]!["managedThreadId"]!.GetValue<int>();
+        string lockType = corpusCase.Facts["lockType"]!.GetValue<string>();
+        Finding deadlock = report.Findings.Single(f => f.RuleId == "DM0003");
+        Match waits = Regex.Match(deadlock.Message.Text, @"^Threads (\d+) and (\d+) wait for each other in a cycle, so none of them can continue: (.+); (.+)\.$");
+        Assert.True(waits.Success, deadlock.Message.Text);
+        int[] threads = [int.Parse(waits.Groups[1].Value, CultureInfo.InvariantCulture), int.Parse(waits.Groups[2].Value, CultureInfo.InvariantCulture)];
+        int booking = Assert.Single(threads, t => t != owner);
+        Assert.Contains(booking, corpusCase.Facts["waiters"]!.AsArray().Select(w => w!["managedThreadId"]!.GetValue<int>()));
+        Assert.Equal(
+            [
+                string.Create(CultureInfo.InvariantCulture, $"thread {booking} waits for the lock on {lockType} that thread {owner} holds"),
+                string.Create(CultureInfo.InvariantCulture, $"thread {owner} waits for a task that thread {booking} runs"),
+            ],
+            new[] { waits.Groups[3].Value, waits.Groups[4].Value }.OrderBy(w => w.Contains("task", StringComparison.Ordinal)));
+        Assert.Equal(Confidence.High, deadlock.Confidence);
+        Assert.Equal(VerdictKind.Diagnosed, report.Verdict.Kind);
+        Assert.DoesNotContain(report.Findings, f => f.RuleId == "DM0004");
+        Assert.Equal("Every thread that waits for a lock is in a deadlock, which is reported as a deadlock, not as contention.", report.Rules.Single(r => r.RuleId == "DM0004").Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_deadlock_names_what_each_of_its_threads_waits_for(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "deadlock-mixed-waits")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        var circles = corpusCase.Facts["circles"]!.AsArray()
+            .Select(c => c!["threads"]!.AsArray().Select(t => (Name: t!["name"]!.GetValue<string>(), Id: t["managedThreadId"]!.GetValue<int>())).ToArray())
+            .ToList();
+        List<Finding> findings = [.. report.Findings.Where(f => f.RuleId == "DM0003")];
+        Assert.Equal(circles.Count, findings.Count);
+        Assert.All(circles, circle =>
+        {
+            // A message starts at the lowest thread ID and goes on to the thread that each one waits for.
+            int first = Array.FindIndex(circle, t => t.Id == circle.Min(o => o.Id));
+            (string Name, int Id)[] threads = [.. circle[first..], .. circle[..first]];
+            string[] ids = [.. threads.Select(t => t.Id.ToString(CultureInfo.InvariantCulture))];
+            string list = $"{string.Join(", ", ids[..^1])} and {ids[^1]}";
+            IEnumerable<string> waits = threads.Select((t, i) => $"thread {ids[i]} waits for {WaitOf(t.Name, ids[(i + 1) % ids.Length])}");
+
+            // StockCount gives up after half an hour.
+            bool ends = circle.Any(t => t.Name == "StockCount");
+            string outcome = ends ? "none of them can continue unless a wait times out or is canceled" : "none of them can continue";
+            Finding finding = Assert.Single(findings, f => f.Message.Text == $"Threads {list} wait for each other in a cycle, so {outcome}: {string.Join("; ", waits)}.");
+
+            Assert.Equal(ends ? Confidence.Medium : Confidence.High, finding.Confidence);
+            Assert.Equal(ends, finding.Doubt is not null);
+            List<Evidence> evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            Assert.Equal(threads.Select(t => t.Id).Order(), evidence.OfType<ThreadGroupEvidence>().SelectMany(e => e.Threads).Select(t => t.ManagedThreadId).Order());
+            Assert.Equal(circle.Any(t => t.Name == "LedgerClose") ? 1 : 0, evidence.OfType<ObjectPathEvidence>().Count());
+        });
+        Assert.Equal(VerdictKind.Diagnosed, report.Verdict.Kind);
+        Assert.Equal("Every thread that waits for a lock is in a deadlock, which is reported as a deadlock, not as contention.", report.Rules.Single(r => r.RuleId == "DM0004").Message);
+
+        static string WaitOf(string waiter, string on) => waiter switch
+        {
+            "PriceChange" => $"the lock on System.Collections.Generic.List<System.String> that thread {on} holds",
+            "AuditClose" or "ListChange" => $"a ReaderWriterLockSlim that thread {on} holds",
+            "PressFinish" => $"a cancellation callback that thread {on} runs",
+            "PressCancel" => $"the lock on System.Object that thread {on} holds",
+            "CourierStop" => $"thread {on} to end",
+            "CourierWorker" => $"the lock on System.Collections.Generic.Queue<System.String> that thread {on} holds",
+            "LedgerClose" => $"a task that continues one that thread {on} runs",
+            "LedgerWrite" => $"the lock on System.Collections.Generic.List<System.Decimal> that thread {on} holds",
+            "ListPrint" or "StockCount" => $"a task that thread {on} runs",
+            "ListCover" => $"a ReaderWriterLockSlim that lets thread {on} write first",
+            "StockCounter" => $"the lock on System.Collections.Generic.Dictionary<System.String, System.Int32> that thread {on} holds",
+            _ => throw new ArgumentOutOfRangeException(nameof(waiter), waiter, null),
+        };
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_that_wait_for_the_writer_of_a_reader_writer_lock_are_contention(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "writer-lock-contention")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        int owner = corpusCase.Facts["owner"]!["managedThreadId"]!.GetValue<int>();
+        Assert.Equal(
+            string.Create(CultureInfo.InvariantCulture, $"8 threads wait for the lock on System.Threading.ReaderWriterLockSlim, held by thread {owner}. The dump shows no deadlock: that thread waits for no other, so they continue once it releases the lock."),
+            Assert.Single(report.Findings).Message.Text);
+        Assert.Equal(
+            "8 threads wait for another thread, but following each wait to the thread it is for never comes back to the same thread.",
+            report.Rules.Single(r => r.RuleId == "DM0003").Message);
+    }
+
+    // A thread releases a Lock before the next one takes it, so a dump of a busy one can show threads that wait and no owner.
+    // The owner of the lock of busy-lock is taken out of the memory here, as the release does.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_busy_lock_that_passes_from_one_thread_to_the_next_is_contention(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "busy-lock" || corpusCase.RuntimeMajorVersion < 11)
+        {
+            return;
+        }
+
+        using OpenDump dump = corpusCase.Open();
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        ClrObject held = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.DisplayName == "System.Threading.Lock" && ThreadingLockState.Read(dump.Heap, o.Address) is { OwnerId: not 0, Waiters: > 0 });
+        ClrInstanceField owner = held.Type!.GetFieldByName("_owningThreadId")!;
+        using var released = OpenDump.Load(new WithZeroAt(dump.Runtime.DataTarget.DataReader, owner.GetAddress(held.Address), owner.Size), corpusCase.VerifyDacSignature, corpusCase.RuntimeMajorVersion);
+
+        var locks = new LockTable(released.Runtime, new ThreadStacks(released.Runtime, dac: null, cancellationToken).Activities, cancellationToken);
+
+        ContendedLock busy = Assert.Single(locks.Locks);
+        Assert.Null(busy.Owner);
+        Assert.True(busy.ChangesHands);
+        Assert.Equal(6, busy.Waiters.Count);
     }
 
     // The thread still holds the exception that its catch block caught when native code crashes there. The signal is not the
@@ -1155,4 +1292,61 @@ public sealed class ThreadRuleTests
 
     private static AnalysisReport Analyze(CorpusCase corpusCase) =>
         AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);
+
+    /// <summary>A dump whose memory holds zeros in one place.</summary>
+    private sealed class WithZeroAt(IDataReader dump, ulong start, int length) : IDataReader
+    {
+        public string DisplayName => dump.DisplayName;
+
+        public bool IsThreadSafe => dump.IsThreadSafe;
+
+        public OSPlatform TargetPlatform => dump.TargetPlatform;
+
+        public Architecture Architecture => dump.Architecture;
+
+        public int ProcessId => dump.ProcessId;
+
+        public int PointerSize => dump.PointerSize;
+
+        public IEnumerable<ModuleInfo> EnumerateModules() => dump.EnumerateModules();
+
+        public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context) => dump.GetThreadContext(threadID, contextFlags, context);
+
+        public void FlushCachedData() => dump.FlushCachedData();
+
+        public int Read(ulong address, Span<byte> buffer)
+        {
+            int read = dump.Read(address, buffer);
+            for (int i = 0; i < length; i++)
+            {
+                if (start + (ulong)i - address is var at && at < (ulong)read)
+                {
+                    buffer[(int)at] = 0;
+                }
+            }
+
+            return read;
+        }
+
+        public bool Read<T>(ulong address, out T value)
+            where T : unmanaged
+        {
+            value = default;
+            Span<byte> bytes = MemoryMarshal.AsBytes(new Span<T>(ref value));
+            return Read(address, bytes) == bytes.Length;
+        }
+
+        public T Read<T>(ulong address)
+            where T : unmanaged => Read(address, out T value) ? value : default;
+
+        public bool ReadPointer(ulong address, out ulong value)
+        {
+            Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+            bool read = Read(address, bytes[..PointerSize]) == PointerSize;
+            value = MemoryMarshal.Read<ulong>(bytes);
+            return read;
+        }
+
+        public ulong ReadPointer(ulong address) => ReadPointer(address, out ulong value) ? value : 0;
+    }
 }

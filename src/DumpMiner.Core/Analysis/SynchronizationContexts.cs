@@ -229,11 +229,11 @@ internal sealed class SynchronizationContexts
     }
 
     /// <summary>
-    /// The references from <paramref name="state"/>, which a queued callback resumes, to a waited task that cannot
-    /// complete before it runs; empty when <paramref name="state"/> is that task, null when none is reached. Objects in
+    /// The references from <paramref name="state"/>, which a queued callback resumes or a thread runs, to a waited task that
+    /// cannot complete before it runs; empty when <paramref name="state"/> is that task, null when none is reached. Objects in
     /// <paramref name="visited"/> were reached before and lead to none.
     /// </summary>
-    private static List<ChainLink>? Resumed(ClrObject state, HashSet<ulong> waited, HashSet<ulong> visited)
+    internal static List<ChainLink>? Resumed(ClrObject state, HashSet<ulong> waited, HashSet<ulong> visited)
     {
         if (waited.Contains(state.Address))
         {
