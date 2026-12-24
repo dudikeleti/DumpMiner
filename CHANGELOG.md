@@ -6,7 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [2.3.0] - Unreleased
+## [2.3.0] - 2026-12-24
+
+DumpMiner 2.3 says what was null or zero at a crash, how many other objects are
+without the same value and what sets them apart, which code left it out, and
+which other code will fail the same way. Each release now has a dump to practise
+on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 
 ### Added
 

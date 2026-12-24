@@ -108,6 +108,11 @@ are the biggest or nearly empty, what was disposed and is still alive, which web
 requests have not finished: ten ready-made queries whose numbers you can change,
 and your own by any field ([details](docs/heap-queries.md)).
 
+**Find the code behind a value.** For any field, property or method of the dump,
+.NET's own included: the code that sets it, the code that leaves it null, and the
+code that uses it without a check for null
+([details](docs/cli.md#usages-dump-member)).
+
 **Find where memory goes.** The process's committed memory, each byte counted
 once: managed heap, runtime, thread stacks, modules, mapped files, and native
 memory nothing else accounts for ([details](docs/memory.md)). What keeps the heap alive, by root and
