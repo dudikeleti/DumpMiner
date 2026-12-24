@@ -23,6 +23,7 @@ import os
 import pathlib
 import re
 import shlex
+import shutil
 import socket
 import subprocess
 import sys
@@ -60,7 +61,7 @@ https://github.com/dudikeleti/DumpMiner/blob/{commit}/docs/practice.md
 DumpMiner on a Mac opens only the dumps of a Mac. The walk-through says how to make one with this program there.
 
 The shop, its orders and its customers are made up. The program is a part of DumpMiner (Apache License 2.0, LICENSE.txt).
-The dump also holds parts of the .NET runtime, which is under the MIT license: https://github.com/dotnet/runtime.
+The dump also holds parts of the .NET runtime (MIT License, dotnet/LICENSE.txt and dotnet/ThirdPartyNotices.txt).
 """
 
 
@@ -84,6 +85,13 @@ def holds(dump: bytes | mmap.mmap, text: str) -> bool:
     return any(dump.find(text.encode(encoding)) >= 0 for encoding in ("utf-8", "utf-16-le"))
 
 
+def dotnet_folder() -> pathlib.Path:
+    """The .NET that ran the program."""
+    if not (dotnet := shutil.which("dotnet")):
+        raise PracticeError("there is no dotnet on PATH")
+    return pathlib.Path(dotnet).resolve().parent
+
+
 def pack(case: pathlib.Path, target: pathlib.Path) -> int:
     """Writes the zip and returns its size."""
     license_text = (SOURCE / "LICENSE").read_text(encoding="utf-8")
@@ -99,6 +107,8 @@ def pack(case: pathlib.Path, target: pathlib.Path) -> int:
         commit = json.loads((case / ANSWERS).read_text(encoding="utf-8"))["generator"]["version"].partition("+")[2]
         archive.writestr(f"{FOLDER}/README.txt", README.format(commit=commit or "master"))
         archive.writestr(f"{FOLDER}/LICENSE.txt", license_text)
+        for name in ["LICENSE.txt", "ThirdPartyNotices.txt"]:
+            archive.write(dotnet_folder() / name, f"{FOLDER}/dotnet/{name}")
         for name in [DUMP, ANSWERS, *(f"program/{file}" for file in PROGRAM)]:
             archive.write(case / name, f"{FOLDER}/{name}")
     size = target.stat().st_size

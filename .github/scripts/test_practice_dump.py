@@ -98,11 +98,18 @@ class PackTests(unittest.TestCase):
         for file in PROGRAM:
             (self.case / "program" / file).write_text(file)
         self.zip = Path(temporary.name, "practice.zip")
+        dotnet = Path(temporary.name, "dotnet")
+        dotnet.mkdir()
+        for file in ["LICENSE.txt", "ThirdPartyNotices.txt"]:
+            (dotnet / file).write_text(file)
+        runtime = mock.patch("practice_dump.dotnet_folder", return_value=dotnet)
+        runtime.start()
+        self.addCleanup(runtime.stop)
 
     def test_the_zip_has_one_folder_with_all_that_a_reader_needs(self):
         self.assertEqual(pack(self.case, self.zip), self.zip.stat().st_size)
         with zipfile.ZipFile(self.zip) as archive:
-            names = ["README.txt", "LICENSE.txt", "dump.dmp", "labels.json", *(f"program/{file}" for file in PROGRAM)]
+            names = ["README.txt", "LICENSE.txt", "dotnet/LICENSE.txt", "dotnet/ThirdPartyNotices.txt", "dump.dmp", "labels.json", *(f"program/{file}" for file in PROGRAM)]
             self.assertEqual(archive.namelist(), [f"tea-shop/{name}" for name in names])
             self.assertIn("/blob/0123abc/docs/practice.md\n", archive.read("tea-shop/README.txt").decode())
 
