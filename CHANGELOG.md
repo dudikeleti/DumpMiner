@@ -178,6 +178,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   had the property's name, and `usages` finds it by that name. The name in the metadata
   stays in `storedName` and in the app's Expert view.
 - Sizes read `1 byte` and `1.0 MiB`, no longer `1 bytes` and `1024.0 KiB`.
+- In a Linux dump of a crash in native code, or of a stack overflow, what only the stack
+  of the crashed thread holds counted as garbage: `roots` said that a collection would free
+  it, and it was missing from the live heap. The runtime handles such a crash on another
+  stack, and writes the dump from there. The thread's own stack is now read too, from where
+  the crash interrupted it.
 
 ## [2.2.0] - 2026-12-23
 
