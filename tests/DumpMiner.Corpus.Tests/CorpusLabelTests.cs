@@ -776,6 +776,52 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "own-threads-on-async":
+                {
+                    // Each of the program's threads blocks in the method, none of them is the pool's, and as many calls of
+                    // the async method wait.
+                    ClrThread[] threads = [.. facts["ownThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(5, threads.Length);
+                    Assert.All(threads, t => Assert.Contains(facts["blockingMethod"]!.GetValue<string>(), OpenDump.Frames(t)));
+                    Assert.Empty(threads.IntersectBy(PoolWorkers(dump).Select(static w => w.ManagedThreadId), static t => t.ManagedThreadId));
+                    ClrObject labels = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Packing.CarrierLabels"));
+                    Assert.Equal(threads.Length, labels.ReadField<int>("_requests"));
+                    break;
+                }
+
+            case "own-threads-on-work":
+                {
+                    // The threads wait in their methods, for the task of a completion source, for tasks that the pool runs and for async loops.
+                    Assert.All(facts["waitingMethods"]!.AsObject(), m => Assert.All(
+                        m.Value!.AsArray(),
+                        t => Assert.Contains(m.Key, OpenDump.Frames(dump.Thread(t!.GetValue<int>())))));
+                    var sorting = PoolWorkers(dump).Where(static t => OpenDump.Frames(t).Contains("DumpMiner.Corpus.Scenarios.Packing.SortingTables.Empty")).ToList();
+                    Assert.Equal(4, sorting.Count);
+                    Assert.Equal(0, ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
+                    break;
+                }
+
+            case "unlimited-parallel-loop":
+                {
+                    // Every download is on a thread of the pool, but for those that the loop's own thread does.
+                    string method = facts["blockingMethod"]!.GetValue<string>();
+                    int stores = facts["stores"]!.GetValue<int>();
+                    Assert.Equal(stores, dump.Runtime.Threads.Count(t => OpenDump.Frames(t).Contains(method)));
+                    Assert.InRange(PoolWorkers(dump).Count(t => OpenDump.Frames(t).Contains(method)), stores - 1, stores);
+                    Assert.Single(dump.Runtime.Threads, t => OpenDump.Frames(t).Contains(facts["loopMethod"]!.GetValue<string>()));
+                    Assert.Equal(facts["minimumThreads"]!.GetValue<int>(), Assert.IsType<ClrThreadPool>(dump.Runtime.ThreadPool).MinThreads);
+                    break;
+                }
+
+            case "idle-pool-threads":
+                {
+                    // The pool has a thread for each total, and none of them runs a method of the program any more.
+                    var workers = PoolWorkers(dump);
+                    Assert.True(workers.Count >= facts["idleThreads"]!.GetValue<int>(), $"only {workers.Count} threads of the pool");
+                    Assert.All(workers, static t => Assert.DoesNotContain(OpenDump.Frames(t), static f => f.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal)));
+                    break;
+                }
+
             case "sleeping-pool" or "blocking-io-pool" or "mixed-pool":
                 {
                     // The blocking methods hold pool workers, which the pool has as many of as its minimum or more, and
@@ -1087,7 +1133,34 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "slow-finalizer":
+            case "finalizer-socket-close":
+                {
+                    ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
+                    Assert.Contains(facts["finalizerMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
+                    Assert.Contains("System.Net.Sockets.SafeSocketHandle.CloseAsIs", OpenDump.Frames(finalizer));
+
+                    ClrThread receiver = dump.Thread(facts["receiver"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(facts["receiver"]!["method"]!.GetValue<string>(), OpenDump.Frames(receiver));
+                    AssertWaitsFor(dump, receiver, finalizer.ManagedThreadId, "System.Threading.Lock");
+                    AssertQueuedForFinalization(dump, facts["queuedType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
+                    break;
+                }
+
+            case "finalizer-native-lock":
+                {
+                    // The finalizer thread is inside SQLite, and so is the query of the other thread, which called back into the program.
+                    ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
+                    Assert.Contains(facts["finalizerMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
+                    Assert.Contains(OpenDump.Frames(finalizer), static f => f.EndsWith("sqlite3_finalize", StringComparison.Ordinal));
+
+                    ClrThread holder = dump.Thread(facts["holder"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(facts["holder"]!["method"]!.GetValue<string>(), OpenDump.Frames(holder));
+                    Assert.Contains(OpenDump.Frames(holder), static f => f.EndsWith("sqlite3_step", StringComparison.Ordinal));
+                    AssertQueuedForFinalization(dump, facts["queuedType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
+                    break;
+                }
+
+            case "slow-finalizer" or "finalizer-native-sleep":
                 {
                     ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
                     Assert.Contains(facts["finalizerMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));

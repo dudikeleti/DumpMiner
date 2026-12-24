@@ -377,9 +377,12 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
             Function = exact?.Name,
             SymbolFrom = exact?.From,
             Offset = module is null ? null : (long)(exact?.Offset ?? address - module.Base),
-            InRuntime = module is not null && RuntimeModules.Contains(module.FileName),
+            InRuntime = module is not null && IsRuntimeModule(module.FileName),
         };
     }
+
+    /// <summary>Whether <paramref name="fileName"/> is the .NET runtime's own native code or its JIT compiler.</summary>
+    public static bool IsRuntimeModule(string fileName) => RuntimeModules.Contains(fileName);
 }
 
 /// <summary>Where native code faulted, and the registers the operating system saved for it.</summary>

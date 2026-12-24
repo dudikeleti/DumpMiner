@@ -78,6 +78,13 @@ public sealed class ThreadActivityTests
     public void A_program_that_sleeps_waits_for_nothing() =>
         Assert.Equal(WaitTarget.None, TargetOf([Transition, Core("System.Threading.Thread", "SleepInternal"), Core("System.Threading.Thread", "Sleep"), App("Ledger", "Close")]));
 
+    // On .NET 11 outside Windows the runtime sleeps in managed code, which ends in a call into its own native library.
+    [Fact]
+    public void A_program_that_sleeps_waits_for_nothing_whatever_the_runtime_calls_to_sleep() =>
+        Assert.Equal(
+            WaitTarget.None,
+            TargetOf([Core("Interop+Sys", "LowLevelMonitor_TimedWait"), Core("System.Threading.WaitSubsystem+ThreadWaitInfo", "Sleep"), Core("System.Threading.Thread", "Sleep"), App("Ledger", "Close")]));
+
     [Fact]
     public void Library_code_that_sleeps_between_two_looks_waits_for_a_signal() =>
         Assert.Equal(

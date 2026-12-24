@@ -34,6 +34,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `hostile-names` | the two-thread deadlock in code emitted at run time, whose lock type, stack frames and static field are named with instructions to an AI that reads the dump | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
+| `own-threads-on-async` | five packing stations run on a thread each, which the program started, and each blocks in `CarrierLabels.Request`, a synchronous method that is only `RequestAsync(...).GetAwaiter().GetResult()`, while the carrier does not answer; no pool thread is blocked | live |
 | `sleeping-pool` | 64 bookings queued to the thread pool poll their carrier in `CarrierBookings.AwaitConfirmation`, a loop of `Thread.Sleep(250)`: every pool thread sleeps, none is idle, and bookings wait in the queue while the pool, past its minimum, which the process fixes at 4, adds a thread only each time work starves | live |
 | `blocking-io-pool` | 64 work items queued to the thread pool block in synchronous reads: `StockReservations.Reserve` in `NetworkStream.Read` of the reply of a loopback service that accepts connections but never answers, and every fourth item `ScannerFeed.ReadScan` in a `PipeStream` read of an anonymous pipe that nothing writes; the pool starves as in `sleeping-pool` | live |
 | `mixed-pool` | two reservations of `blocking-io-pool` hold pool threads while route plans compute in `RoutePlanner.Plan` on all the others, more of them than block, and more plans wait in the queue; the plans never end, so they are high CPU too | live |
@@ -63,9 +64,13 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `memory-shapes` | none (control case): arrays and strings of each shape the runtime lays out differently (a 2 by 3 `int[,]` whose indexes start at 5 and 10, a `long[*]` whose index starts at 7, a 3-dimensional array, jagged, struct and reference arrays, a 5-byte array, a string with a surrogate pair, an empty string), a strong, a pinned, a weak and a resurrection-tracking weak GC handle, and a `ConditionalWeakTable` entry, which is a dependent handle | live |
 | `type-layouts` | none (control case): structs of each layout the runtime makes differently, each as a field of `Layouts.Holder`, in an array and boxed: a sequential struct with a byte, a reference and a short, which .NET 10 and 11 reorder, the reference first; one with explicit offsets whose fields overlap; one packed to 1 byte; and one that holds two others inline, one of them with a reference. Also a `Nullable<int>` and an array of them, a class with a finalizer, a class that implements an interface, and an object of a type that a collectible assembly (`RunAndCollect`) defines | live |
 | `bounded-cache` | trap: a cache holds 64 MiB like `large-object-cache`, but evicts and has stopped growing | live |
+| `finalizer-socket-close` | the finalizer of a `StationFeed` closes a socket under a lock; closing waits, with short sleeps, until the thread that uses the socket's handle lets go of it, and that thread waits for the same lock; 2,000 objects wait in the queue | live |
+| `finalizer-native-lock` | a finalizer cleans up an SQLite statement, which waits inside SQLite for the lock of a connection whose query, on another thread, does not end; the runtime only knows that native code runs; Linux and Windows only | live |
 | `slow-finalizer` | trap: the finalizer sleeps 20 ms for each object and 5,000 objects are queued, but it makes progress | live |
+| `finalizer-native-sleep` | trap: the finalizer calls native code that sleeps 20 ms for each of 2,000 sensors, so the finalizer thread is always in native code, but it makes progress | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
+| `own-threads-on-work` | trap: four conveyor belts, a thread each, block on the task of a `TaskCompletionSource` until the hall opens, two sorting tables, a thread each, wait in `Task.WaitAll` for work they gave to the pool, and three lanes of the returns desk, a thread each, block on their async loops from start to end | live |
 | `pool-consumers` | trap: 6 consumers hold pool threads in `NetworkStream.Read` in `StockEventConsumers.Consume`, and `LinkHealth.Poll` sleeps on another between checks, but the program raised the pool's minimum, short errands left pool threads idle, and nothing is queued | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
 | `event-subscribers-in-use` | trap: 1,000 subscribers of each of five kinds, all in use: open views that listen to two events, open views that listen with lambdas, the hits of a search that runs on a thread and whose own event unsubscribes them, the colors of the lines in the open document, which only the lines' events and the theme's hold, and running exports held by a monitor that lives only through an event; 3,000 async calls also wait for the next event, and only the event leads to them | live |
@@ -107,6 +112,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `loh-mostly-live` | trap: 21 MiB of holes between 1.25 MiB previews, which take 59% of the large object heap | live |
 | `native-memory-leak` | a decoder allocates a 4 MiB pixel buffer with `NativeMemory.Alloc` for each of 64 images and frees none: 256 MiB of native memory that nothing accounts for | live |
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
+| `unlimited-parallel-loop` | `SalesImport.ImportAll` downloads the sales of 80 stores with synchronous `HttpClient` calls in a `Parallel.ForEach` without a limit, and the program raised the pool's minimum to 120 threads: the pool starts a thread for each store, and all wait in `SalesImport.Download` | live |
+| `idle-pool-threads` | trap: the program raised the pool's minimum to 120 threads, and 80 short totals ran at once, a thread each; they are done, and the pool keeps the idle threads for the next work | live |
 | `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
 | `live-calls` | trap: a contact centre's 24 live calls keep 46 MiB of transcripts in a `StringBuilder` each; the thread that transcribes and the one that shows calls to a supervisor both hold them, so no root holds them alone | live |
@@ -149,9 +156,10 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 
 Traps look like a problem to a careless rule but are not one: `busy-lock`,
 `lock-held-over-task` and `mixed-waits-in-progress` are not a deadlock,
-`bounded-cache` is not memory growth, `slow-finalizer` is not a blocked
-finalizer, `handled-exception` is not a crash, `awaiting-requests` is not sync
-over async, `pool-consumers` is not thread-pool starvation,
+`bounded-cache` is not memory growth, `slow-finalizer` and
+`finalizer-native-sleep` are not a blocked finalizer, `handled-exception` is not
+a crash, `awaiting-requests` and `own-threads-on-work` are not sync over async,
+`pool-consumers` is not thread-pool starvation,
 `subscribed-widgets`, `event-subscribers-in-use` and `subscriptions-in-use` are
 not leaks, `batch-in-progress` and `live-calls` are neither a leak nor memory growth,
 `observed-task-failures` has no unobserved task exception, `exception-log` and
@@ -162,7 +170,7 @@ create an `HttpClient` per use, `async-waits`, `async-busy-locks` and
 `loh-compacted` and `loh-mostly-live` are not a fragmented large object heap,
 `parked-threads` and `in-flight-work-set` are not native memory that nothing
 accounts for (nor a lock problem, a leak or memory growth), `dedicated-workers`
-does not start a thread for each item of work, `aspnetcore-slow-dependency` is
+and `idle-pool-threads` do not hold a thread for each item of work, `aspnetcore-slow-dependency` is
 not sync over async, `efcore-import-in-progress`, `efcore-units-of-work`,
 `memory-cache-size-limit` and `runtime-caching-expiring` are not memory growth
 or a leak, `assemblies-in-use` loads no assembly that it does not need, and

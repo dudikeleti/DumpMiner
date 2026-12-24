@@ -364,6 +364,45 @@ public sealed class ThreadRuleTests
         Assert.Equal(sleep.FileSource is null ? 0 : 1, cited);
     }
 
+    // The runtime shows neither wait: .NET waits for a socket with short sleeps, and native code runs as far as the
+    // runtime knows. The library is read from the native frames, and on Linux the holder from the lock itself.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_finalizer_that_waits_inside_a_library_is_blocked_and_one_that_sleeps_there_is_not(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario is not ("finalizer-socket-close" or "finalizer-native-lock" or "finalizer-native-sleep"))
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+        RuleRun run = report.Rules.Single(r => r.RuleId == "DM0005");
+        if (corpusCase.Scenario == "finalizer-native-sleep")
+        {
+            bool read = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "macos";
+            Assert.Equal(read ? RuleOutcome.RuledOut : RuleOutcome.Inconclusive, run.Outcome);
+            Assert.Contains(corpusCase.Facts["nativeMethod"]!.GetValue<string>(), run.Message, StringComparison.Ordinal);
+            return;
+        }
+
+        Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0005");
+        Assert.Equal(Confidence.High, finding.Confidence);
+        if (corpusCase.Scenario == "finalizer-socket-close")
+        {
+            Assert.Contains("waiting for every call that uses the socket it closes to end", finding.Message.Text, StringComparison.Ordinal);
+            LockTableEvidence held = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<LockTableEvidence>());
+            int receiver = corpusCase.Facts["receiver"]!["managedThreadId"]!.GetValue<int>();
+            Assert.Equal(receiver, Assert.Single(Assert.Single(held.Locks).Waiters).ManagedThreadId);
+            return;
+        }
+
+        string library = corpusCase.Facts["library"]!.GetValue<string>();
+        string holder = corpusCase.Facts["holderInLock"]!.GetValue<bool>() ? $" held by thread {corpusCase.Facts["holder"]!["managedThreadId"]!.GetValue<int>()}" : "";
+        Assert.Contains($"waiting for a lock inside {library}{holder}, so", finding.Message.Text, StringComparison.Ordinal);
+        Assert.Contains(AnalysisSubject.Module(library), finding.Subjects);
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void An_unhandled_exception_on_linux_is_tied_to_the_signal_that_ended_the_process(string id)
@@ -976,6 +1015,56 @@ public sealed class ThreadRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Threads_that_the_program_started_are_reported_once_when_a_method_blocks_them_on_its_async_form(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["ownThreads"] is not { } ownThreads)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        Finding finding = Assert.Single(report.Findings, static f => f.RuleId == "DM0006");
+        string method = corpusCase.Facts["blockingMethod"]!.GetValue<string>();
+        Assert.Equal((FindingRole.Cause, Severity.Medium, Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));
+        string asyncForm = corpusCase.Facts["asyncForm"]!.GetValue<string>();
+        Assert.Equal($"{method} blocks until {asyncForm} completes instead of awaiting it, on {ownThreads.AsArray().Count} threads that the program started.", finding.Message.Text);
+        Assert.Equal([AnalysisSubject.Method(method), AnalysisSubject.Method(asyncForm)], finding.Subjects);
+        Assert.Equal(
+            ownThreads.AsArray().Select(static t => t!.GetValue<int>()).Order(),
+            finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>().SelectMany(static g => g.Threads).Select(static t => t.ManagedThreadId).Order());
+    }
+
+    // The stacks show that the threads block on a task, but only the heap shows what the task is.
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public void Without_the_heap_threads_that_the_program_started_are_not_ruled_out(string id)
+    {
+        var (corpusCase, variant) = CorpusCase.LoadVariant(id);
+        (string Method, int Threads)? blocked = corpusCase.Facts switch
+        {
+            { } f when f["ownThreads"] is { } own => (f["blockingMethod"]!.GetValue<string>(), own.AsArray().Count),
+            { } f when f["waitingMethods"] is { } waiting => waiting.AsObject().Select(static m => (m.Key, m.Value!.AsArray().Count)).MaxBy(static m => m.Count),
+            _ => null,
+        };
+        if (blocked is not { } expected)
+        {
+            return;
+        }
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(variant.Path, new AnalysisOptions { RuleIds = ThreadRules }, TestContext.Current.CancellationToken);
+
+        RuleRun run = Assert.Single(report.Rules, static r => r.RuleId == "DM0006");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.HeapNotInDump), (run.Outcome, run.ReasonCode));
+        Assert.StartsWith(
+            $"{expected.Threads} threads that the program started block on a task in {expected.Method}. Whether they wait for the async form of that method was not checked, because ",
+            run.Message,
+            StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void A_thread_blocked_on_a_task_refers_to_the_task_and_its_waiter_from_its_stack(string id)
     {
         // The deadlock search starts from these tasks; on every runtime and OS the stack must show them once the wait
@@ -1283,8 +1372,9 @@ public sealed class ThreadRuleTests
         return $"Frames: {string.Join(" < ", frames)}. Lock references: {string.Join(", ", locks)}.";
     }
 
-    /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread.</summary>
-    private static bool BlocksPoolThreads(CorpusCase corpusCase) => corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null;
+    /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread or threads the program started.</summary>
+    private static bool BlocksPoolThreads(CorpusCase corpusCase) =>
+        corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null && corpusCase.Facts["ownThreads"] is null;
 
     /// <summary>The counters a finding cites, by name.</summary>
     private static Dictionary<string, double> Counters(AnalysisReport report, Finding finding) =>

@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -16,6 +17,9 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
     // A fixed pool of one or two dedicated workers per core stays below this on a machine of up to 24 cores; a thread for
     // each connection or item of work grows past it with the load.
     internal const int MinThreads = 50;
+
+    // Stacks cited for threads of the pool that one method blocks.
+    private const int MaxStacks = 3;
 
     private readonly int _minThreads = minThreads >= 2 ? minThreads : throw new ArgumentOutOfRangeException(nameof(minThreads));
 
@@ -32,9 +36,15 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             + "reserves a stack of its own and the operating system schedules it, so their number follows the load "
             + "instead of the machine, and most of them wait. Thread-pool threads, and threads with no method of the "
             + $"program on their stack, are not counted. One finding per stack, at most {MaxFindings} findings, most "
-            + "threads first.",
+            + $"threads first. Also reports {minThreads} or more threads of the thread pool that one method of the program "
+            + "blocks at the same time, asleep, waiting for a signal or in synchronous I/O, when no other finding is about "
+            + "that method: a parallel loop without a limit over calls that block, with the pool's minimum raised, starts a "
+            + "thread for each call.",
         MessageFormat = CompositeFormat.Parse("{0} outside the thread pool run {1} with the same stack."),
+        OtherMessageFormats = [PoolThreads],
     };
+
+    private static readonly CompositeFormat PoolThreads = CompositeFormat.Parse("{0} of the thread pool are blocked in {1} at the same time.");
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
@@ -59,7 +69,8 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             .OrderByDescending(static g => g.Threads)
             .ThenBy(static g => g.Method, StringComparer.Ordinal)];
         var many = started.Where(g => g.Threads >= _minThreads).Take(MaxFindings).ToList();
-        if (many.Count == 0)
+        List<Finding> pool = [.. BlockedPoolThreads(context).Take(MaxFindings - many.Count).Select(g => ReportPool(context, g.Key, [.. g]))];
+        if (many.Count == 0 && pool.Count == 0)
         {
             if (started.Count == 0)
             {
@@ -81,8 +92,77 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             };
         }
 
-        return new Detected([.. many.Select(g => Report(context, g.Group, g.Threads, g.Method))]);
+        return new Detected([.. pool, .. many.Select(g => Report(context, g.Group, g.Threads, g.Method))]);
     }
+
+    /// <summary>
+    /// The pool threads that a call holds other than for a lock or a task, by the method of the program that made the call,
+    /// where there are enough; most threads first. A method that a finding is about already, such as one that starves the
+    /// pool, is left out.
+    /// </summary>
+    private IEnumerable<IGrouping<string, ThreadActivity>> BlockedPoolThreads(RuleContext context)
+    {
+        HashSet<Subject> reported = [.. context.PriorFindings.SelectMany(static f => f.Subjects)];
+        return context.ThreadPoolThreads()
+            .Where(static a => a is { IsWaiting: true, WaitsForTask: false } && a.Blocking != Blocking.Lock)
+            .Select(static a => (Thread: a, Method: ProgramMethods(a).FirstOrDefault()))
+            .Where(static t => t.Method is not null)
+            .GroupBy(static t => ClrMapping.MethodName(t.Method!), static t => t.Thread, StringComparer.Ordinal)
+            .Where(g => g.Count() >= _minThreads && !reported.Contains(Subject.Method(g.Key)))
+            .OrderByDescending(static g => g.Count())
+            .ThenBy(static g => g.Key, StringComparer.Ordinal);
+    }
+
+    private static Finding ReportPool(RuleContext context, string method, List<ThreadActivity> threads)
+    {
+        // The threads of a parallel loop differ in how the loop started them, not in what they do, so a few stacks show it.
+        List<string> stackIds = [.. threads
+            .Select(a => context.Stacks.GroupOf(a.Thread)).OfType<ThreadGroupEvidence>()
+            .GroupBy(static g => g).OrderByDescending(static g => g.Count()).Take(MaxStacks)
+            .Select(g => context.AddEvidence(g.Key))];
+        string countId = context.AddEvidence(new CounterEvidence
+        {
+            Title = $"Threads of the thread pool that are blocked in {method}",
+            Name = "blocked-thread-pool-threads",
+            Value = threads.Count,
+            Unit = CounterUnit.Count,
+        });
+        List<string> evidenceIds = [countId];
+        if (ThreadPoolStarvationRule.PoolState.Read(context.Runtime) is { } state)
+        {
+            evidenceIds.Add(context.AddEvidence(new CounterEvidence
+            {
+                Title = "The thread pool's minimum number of worker threads, which it starts without delay",
+                Name = "thread-pool-minimum-threads",
+                Value = state.MinThreads,
+                Unit = CounterUnit.Count,
+            }));
+        }
+
+        evidenceIds.AddRange(stackIds);
+
+        // The work that the threads run is written in the outermost method of the program: the one with the parallel loop.
+        ClrMethod outermost = ProgramMethods(threads[0]).Last();
+        string starter = SourceName.Of(outermost.Type.DisplayName ?? "?", outermost.Name ?? "?");
+        return context.CreateFinding(
+            FindingRole.Cause,
+            Severity.Medium,
+            Confidence.Medium,
+            arguments:
+            [
+                new MessageArgument { Text = $"{Count(threads.Count)} threads", EvidenceId = countId },
+                new MessageArgument { Text = method, EvidenceId = stackIds[0] },
+            ],
+            subjects: [.. new[] { method, starter }.Distinct(StringComparer.Ordinal).Select(Subject.Method)],
+            evidenceIds: evidenceIds,
+            messageFormat: PoolThreads,
+            doubt: "One dump shows one moment, and 50 threads is a rule of thumb: a program that needs this many blocking calls at once looks the same.");
+    }
+
+    /// <summary>The methods of the program on the thread's stack, innermost first.</summary>
+    private static IEnumerable<ClrMethod> ProgramMethods(ThreadActivity thread) =>
+        thread.Frames.Select(static f => f.Method).OfType<ClrMethod>()
+            .Where(static m => RuleSupport.IsProgramFrame(ClrMapping.MethodName(m), ClrMapping.FileName(m.Type.Module.Name)));
 
     private static Finding Report(RuleContext context, ThreadGroupEvidence group, int threads, string method)
     {

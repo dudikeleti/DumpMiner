@@ -111,10 +111,28 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `StartAsync` has returned. It names the service and the call that waits. In `async`,
   such a chain waits for `application-start`. "No known problem was found" before
   ([DM0010](docs/rules/DM0010.md)).
-- DM0106 finds a new `GrpcChannel` for each call. The HTTP/2 connection of a channel that nothing disposed keeps the
-  channel live, so the rule took each for one in use. It now asks whether anything but its own idle connections keeps
-  a handler, which also finds `HttpClient` handlers over HTTP/2, and handlers with a `ConnectCallback` or another
-  callback that leads back to them ([DM0106](docs/rules/DM0106.md)).
+- DM0005 finds two waits of the finalizer thread that do not look like one: for a
+  lock inside a native library, such as the one SQLite holds for a connection
+  while a query runs, and for a socket that it closes and another thread still
+  uses. On Linux with glibc it names the thread that holds the native lock. It
+  also names the thread that a finalizer joins or whose task it waits for, the
+  threads that wait for a lock the finalizer holds, and the type of an object
+  that inherits its finalizer ([DM0005](docs/rules/DM0005.md)).
+- DM0006 also finds two or more threads that the program started itself and that a
+  method blocks until its own async form completes, such as a `Dispose` that waits for
+  `DisposeAsync`. Threads that are there to wait, as the main thread of a console app
+  or one that runs an async loop, are still not reported
+  ([DM0006](docs/rules/DM0006.md)).
+- DM0008 also finds 50 or more threads of the thread pool that one method blocks at
+  the same time, such as a `Parallel.ForEach` without a limit over synchronous HTTP
+  calls with the pool's minimum raised. It names the call and the method that holds
+  the loop ([DM0008](docs/rules/DM0008.md)).
+- DM0106 finds a new `GrpcChannel` for each call. The HTTP/2 connection of a channel
+  that nothing disposed keeps the channel live, so the rule took each for one in
+  use. It now asks whether anything but its own idle connections keeps a handler,
+  which also finds `HttpClient` handlers over HTTP/2, and handlers with a
+  `ConnectCallback` or another callback that leads back to them
+  ([DM0106](docs/rules/DM0106.md)).
 - DM0201, a new rule: the same assembly loaded or generated again and again. It finds
   the assembly that `XmlSerializer` generates at each call of a constructor with an
   `XmlRootAttribute`, copies that `Assembly.Load` makes of the same bytes, and load

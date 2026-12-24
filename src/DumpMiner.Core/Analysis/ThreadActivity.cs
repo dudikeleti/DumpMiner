@@ -244,14 +244,15 @@ internal sealed record ThreadActivity(
         };
 
         // SpinWait sleeps between two looks at what it waits for, such as a cancellation callback that still runs, or a
-        // reader-writer lock: the core library's code calls Thread.Sleep then, not the program's.
+        // reader-writer lock: the core library's code calls Thread.Sleep then, not the program's. The frames inside
+        // Thread.Sleep are the runtime's own way of sleeping, which is managed code on .NET 11 outside Windows.
         static bool SleepsBetweenLooks(ReadOnlySpan<FrameDescription> blockingCall)
         {
-            foreach (FrameDescription frame in blockingCall)
+            for (int i = blockingCall.Length - 1; i >= 0; i--)
             {
-                if (frame.Type is { } type && type != "System.Threading.Thread" && !type.StartsWith("System.Threading.WaitSubsystem", StringComparison.Ordinal))
+                if (blockingCall[i].Type is { } type)
                 {
-                    return true;
+                    return type != "System.Threading.Thread" && !type.StartsWith("System.Threading.WaitSubsystem", StringComparison.Ordinal);
                 }
             }
 
