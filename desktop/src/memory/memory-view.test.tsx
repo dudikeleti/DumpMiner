@@ -267,6 +267,15 @@ describe('the graphs of the memory view', () => {
 });
 
 describe('Owners', () => {
+    it('says so when several roots together, and none of them alone, keep the most alive', () => {
+        const report = retained();
+        const items = (report.owners?.items ?? []).map((owner) => ({ ...owner, root: { kind: 'multiple', name: null } }));
+        Object.assign(report, { heap: { ...report.heap, sharedBytes: items[0]?.retainedBytes }, owners: { ...report.owners, items } });
+        const text = textOf(renderToStaticMarkup(<Owners report={report} />));
+        expect(text).toContain('Several roots together keep 9.7\u00a0MiB alive: 99.3% of the 9.8\u00a0MiB in 18,566 live objects.');
+        expect(text).toContain('9.7\u00a0MiB is kept alive only by several roots together, so letting go of one of them frees none of it.');
+    });
+
     it('names the root that keeps the most alive, and its share of the live heap', () => {
         expect(textOf(renderToStaticMarkup(<Owners report={retained()} />))).toContain(
             'The static field AuditTrail.Entries keeps 9.7\u00a0MiB alive: 99.3% of the 9.8\u00a0MiB in 18,566 live objects.',
