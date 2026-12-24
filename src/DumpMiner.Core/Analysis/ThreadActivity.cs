@@ -40,6 +40,31 @@ internal enum Blocking
     Io,
 }
 
+/// <summary>What must happen before a waiting thread goes on.</summary>
+internal enum WaitTarget
+{
+    /// <summary>Nothing that other code does: the thread runs, or sleeps for a time of its own choice.</summary>
+    None,
+
+    /// <summary>Another thread releases a lock.</summary>
+    Lock,
+
+    /// <summary>A task completes.</summary>
+    Task,
+
+    /// <summary>Other code gives a signal, or changes what .NET's own code checks between short sleeps.</summary>
+    Signal,
+
+    /// <summary>Another thread ends.</summary>
+    Thread,
+
+    /// <summary>A device or a peer answers a synchronous I/O call.</summary>
+    Io,
+
+    /// <summary>A call into native code returns; the dump's managed stack does not show what that code does.</summary>
+    NativeCode,
+}
+
 /// <summary>What one thread is doing, read from the innermost frames of its stack.</summary>
 /// <param name="Thread">The thread.</param>
 /// <param name="Blocking">How the blocking call at the top of the stack blocks.</param>
@@ -78,6 +103,9 @@ internal sealed record ThreadActivity(
 
     /// <summary>Whether the thread waits in a call instead of running code: blocked, sleeping or in synchronous I/O.</summary>
     public bool IsWaiting => IsBlocked || Blocking is Blocking.Sleep or Blocking.Io;
+
+    /// <summary>What must happen before the thread goes on.</summary>
+    public WaitTarget WaitsFor { get; private init; }
 
     /// <summary>The method that made the blocking call; null when no frame outside the core library is on the stack.</summary>
     public ClrMethod? Caller => CallerIndex < 0 ? null : Frames[CallerIndex].Method;
@@ -192,7 +220,43 @@ internal sealed record ThreadActivity(
         var (blocking, waitsForTask, callerIndex) = Classify(described);
         bool isThreadPoolThread = (thread.State & (ClrThreadState.TS_TPWorkerThread | ClrThreadState.TS_CompletionPortThread)) != 0 && !IsThreadPoolHelper(described);
         bool untilCompletes = waitsForTask && WaitsUntilCompletion(described, callerIndex);
-        return new ThreadActivity(thread, blocking, waitsForTask, untilCompletes, isThreadPoolThread, frames, callerIndex);
+        return new ThreadActivity(thread, blocking, waitsForTask, untilCompletes, isThreadPoolThread, frames, callerIndex)
+        {
+            WaitsFor = WaitTargetOf(blocking, waitsForTask, described, callerIndex, inNativeCode: frames is [{ FrameName: "InlinedCallFrame" }, ..]),
+        };
+    }
+
+    /// <summary>
+    /// What a thread that <see cref="Classify"/> has classified waits for. <paramref name="inNativeCode"/> tells whether its
+    /// stack starts with the frame that the runtime puts there while native code runs, which every blocking call has too.
+    /// </summary>
+    internal static WaitTarget WaitTargetOf(Blocking blocking, bool waitsForTask, ReadOnlySpan<FrameDescription> frames, int callerIndex, bool inNativeCode)
+    {
+        return (blocking, waitsForTask) switch
+        {
+            (_, true) => WaitTarget.Task,
+            (Blocking.Lock, _) => WaitTarget.Lock,
+            (Blocking.Wait, _) => WaitTarget.Signal,
+            (Blocking.Join, _) => WaitTarget.Thread,
+            (Blocking.Io, _) => WaitTarget.Io,
+            (Blocking.Sleep, _) => SleepsBetweenLooks(frames[..Math.Max(callerIndex, 0)]) ? WaitTarget.Signal : WaitTarget.None,
+            _ => inNativeCode ? WaitTarget.NativeCode : WaitTarget.None,
+        };
+
+        // SpinWait sleeps between two looks at what it waits for, such as a cancellation callback that still runs, or a
+        // reader-writer lock: the core library's code calls Thread.Sleep then, not the program's.
+        static bool SleepsBetweenLooks(ReadOnlySpan<FrameDescription> blockingCall)
+        {
+            foreach (FrameDescription frame in blockingCall)
+            {
+                if (frame.Type is { } type && type != "System.Threading.Thread" && !type.StartsWith("System.Threading.WaitSubsystem", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 
     /// <summary>Whether a stack belongs to one of the threads the pool runs for itself, which only run core library code.</summary>

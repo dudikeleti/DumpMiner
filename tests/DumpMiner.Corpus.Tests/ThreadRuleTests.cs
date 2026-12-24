@@ -5,6 +5,7 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Native;
@@ -111,8 +112,85 @@ public sealed class ThreadRuleTests
         // The contention finding answers the first question its reader asks.
         Finding contention = report.Findings.Single(f => f.RuleId == "DM0004");
         Assert.EndsWith(
-            string.Create(CultureInfo.InvariantCulture, $"held by thread {owner}. The dump shows no deadlock: that thread waits for no lock, so they continue once it releases this one."),
+            string.Create(CultureInfo.InvariantCulture, $"held by thread {owner}. The dump shows no deadlock: that thread waits for no other, so they continue once it releases the lock."),
             contention.Message.Text);
+    }
+
+    // Whether the owner's task needs the lock decides whether this is a deadlock, and the locks do not show it. So no rule
+    // may say that the threads continue, and both say what the owner waits for.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_whose_lock_is_held_over_a_task_are_not_told_that_nothing_is_deadlocked(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "lock-held-over-task")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        int owner = corpusCase.Facts["owner"]!["managedThreadId"]!.GetValue<int>();
+        string method = corpusCase.Facts["owner"]!["method"]!.GetValue<string>();
+        Finding contention = report.Findings.Single(f => f.RuleId == "DM0004");
+        Assert.Equal(
+            string.Create(CultureInfo.InvariantCulture, $"4 threads wait for the lock on {corpusCase.Facts["lockType"]!.GetValue<string>()}, held by thread {owner}. That thread itself waits for a task, in {method}: if the task needs this lock, the threads are deadlocked."),
+            contention.Message.Text);
+        Assert.Equal(
+            string.Create(CultureInfo.InvariantCulture, $"4 threads wait for a lock, and no circle of locks holds them, but the waits lead to thread {owner}, which itself waits for a task. If what ends that wait needs one of the locks, the threads are deadlocked, which this rule does not check."),
+            report.Rules.Single(r => r.RuleId == "DM0003").Message);
+    }
+
+    // The thread still holds the exception that its catch block caught when native code crashes there. The signal is not the
+    // one of an exception that no code caught, so the exception did not end the process.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_native_crash_in_a_catch_block_is_not_taken_for_the_exception_that_the_block_caught(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "native-crash-in-catch")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        JsonObject facts = corpusCase.Facts;
+        Finding finding = Assert.Single(report.Findings, f => f.RuleId is "DM0001" or "DM0002" or "DM0013");
+        Assert.Equal("DM0013", finding.RuleId);
+        Assert.Matches(
+            $@"^Thread {facts["thread"]!["managedThreadId"]!.GetValue<int>()} ended the process with signal 11 \(SIGSEGV, an access to memory it may not touch\), writing to address 0x0, a null pointer, in native code at .+, which {Regex.Escape(facts["caller"]!.GetValue<string>())} called through {Regex.Escape(facts["nativeMethod"]!.GetValue<string>())}\.$",
+            finding.Message.Text);
+        RuleRun unhandled = report.Rules.Single(r => r.RuleId == "DM0002");
+        Assert.Equal(RuleOutcome.RuledOut, unhandled.Outcome);
+        Assert.Contains("not with an exception that code threw", unhandled.Message, StringComparison.Ordinal);
+    }
+
+    // The runtime faulted in code that managed code calls without a transition, for which the stack walk lists a frame
+    // without a method. That is no managed code, and the signal ended the process.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_crash_in_the_runtime_s_own_code_on_a_damaged_reference_is_found(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "damaged-reference")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0013");
+        Assert.Equal(VerdictKind.Diagnosed, report.Verdict.Kind);
+        int thread = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        Assert.Contains(AnalysisSubject.Thread(thread), finding.Subjects);
+        if (corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux")
+        {
+            Assert.StartsWith(
+                $"Thread {thread} ended the process with signal 11 (SIGSEGV, an access to memory it may not touch), reading address {corpusCase.Facts["faultAddress"]!.GetValue<string>()}, where no memory is mapped, in the .NET runtime's own code at libcoreclr.so",
+                finding.Message.Text,
+                StringComparison.Ordinal);
+        }
     }
 
     // A finalizer in Thread.Sleep is blocked when its code passes the infinite timeout, read from the dump or, where a
@@ -205,7 +283,7 @@ public sealed class ThreadRuleTests
     public void A_fatal_error_is_reported_with_what_ended_the_process_and_not_as_an_exception(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "fatal-error")
+        if (corpusCase.Problem != "fatal-error" || corpusCase.Scenario is "damaged-reference" or "native-crash-in-catch")
         {
             return;
         }
@@ -241,7 +319,7 @@ public sealed class ThreadRuleTests
                 }
 
                 break;
-            case "fail-fast":
+            case "fail-fast" or "fail-fast-in-catch":
                 Assert.Equal(FatalErrorKind.FailFast, fatal.Error);
                 Assert.Equal(facts["caller"]!.GetValue<string>(), fatal.Caller?.Name);
                 Assert.Equal(facts["message"]!.GetValue<string>(), fatal.Message);
@@ -356,9 +434,9 @@ public sealed class ThreadRuleTests
         int thread = corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
         switch (corpusCase.Scenario)
         {
-            case "stack-overflow" or "fail-fast":
+            case "stack-overflow" or "fail-fast" or "fail-fast-in-catch":
                 FatalError error = Assert.Single(found);
-                Assert.Equal(corpusCase.Scenario == "fail-fast" ? FatalErrorKind.FailFast : FatalErrorKind.StackOverflow, error.Kind);
+                Assert.Equal(corpusCase.Scenario == "stack-overflow" ? FatalErrorKind.StackOverflow : FatalErrorKind.FailFast, error.Kind);
                 Assert.Equal(thread, error.Activity?.Thread.ManagedThreadId);
                 Assert.False(error.Recorded);
                 break;

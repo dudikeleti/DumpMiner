@@ -22,6 +22,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `stack-overflow` | Linux and Windows only: on the `MenuBuilder` thread, `Breadcrumbs.Trail` and `Breadcrumbs.Prefix` call each other until the stack runs out, because a category was moved under its own child | crash dump written by the runtime |
 | `fail-fast` | Linux and Windows only: on the `LedgerPoster` thread, `LedgerBook.Post` calls `Environment.FailFast` with a message and an `InvalidDataException`, because a journal batch is out of balance | crash dump written by the runtime |
 | `native-crash` | Linux and Windows only: on the `ImageEncoder` thread, `PixelBuffer.Clear` passes a null pointer to the C runtime's `memset` through P/Invoke, which writes at address 0 (`SIGSEGV` on Linux, an access violation on Windows) | crash dump written by the runtime |
+| `damaged-reference` | Linux and Windows only: a copy from native code overwrites the reference to a truck in `WeighTicket` with `0x424242424240`, and `WeighTicket.NetKilograms` calls a virtual method on it on the main thread: the runtime's code that counts the types of such calls reads the type there and faults, without a managed exception (`SIGSEGV` on Linux, an access violation on Windows) | crash dump written by the runtime |
+| `fail-fast-in-catch` | Linux and Windows only: on the `PhotoUpload` thread, `PhotoStore.WriteIndex` catches the `IOException` of a full disk and calls `Environment.FailFast` with it: the exception was caught, and the call ended the process | crash dump written by the runtime |
+| `native-crash-in-catch` | Linux with the GNU C library only: `PhotoStore.WritePhoto` catches the `IOException` of a full disk, and its catch block clears a null pointer through `PixelBuffer.Clear`, which crashes as in `native-crash` while the thread still holds the exception it caught | crash dump written by the runtime |
 | `deadlock` | two threads take the same two locks in opposite order | live |
 | `deadlock-three-way` | three threads wait for each other in a cycle; no two of them wait for each other directly | live |
 | `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
@@ -49,6 +52,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `dictionary-cache` | an unbounded static dictionary holds 30,000 small sessions on the small object heap | live |
 | `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
+| `lock-held-over-task` | trap: `DayClose.Close` holds the lock on a `DayBook` while it waits in `Task.WaitAll` for a ten-minute export that needs no lock; four threads wait for the lock until then | live |
 | `object-headers` | none (control case): one object in each state of its header: untouched; a thin lock that thread `Clerk` entered three times; a hash code; a hash code and a lock that `Clerk` entered twice, which share a sync block; a lock that `Holder` holds and `Queued` waits for; a `Monitor.Wait` by `Sleeper`; and `GC.SuppressFinalize`. On .NET Framework, strings whose characters the runtime has noted in their header | live |
 | `memory-shapes` | none (control case): arrays and strings of each shape the runtime lays out differently (a 2 by 3 `int[,]` whose indexes start at 5 and 10, a `long[*]` whose index starts at 7, a 3-dimensional array, jagged, struct and reference arrays, a 5-byte array, a string with a surrogate pair, an empty string), a strong, a pinned, a weak and a resurrection-tracking weak GC handle, and a `ConditionalWeakTable` entry, which is a dependent handle | live |
 | `type-layouts` | none (control case): structs of each layout the runtime makes differently, each as a field of `Layouts.Holder`, in an array and boxed: a sequential struct with a byte, a reference and a short, which .NET 10 and 11 reorder, the reference first; one with explicit offsets whose fields overlap; one packed to 1 byte; and one that holds two others inline, one of them with a reference. Also a `Nullable<int>` and an array of them, a class with a finalizer, a class that implements an interface, and an object of a type that a collectible assembly (`RunAndCollect`) defines | live |
@@ -119,11 +123,11 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
 
-Traps look like a problem to a careless rule but are not one: `busy-lock` is not
-a deadlock, `bounded-cache` is not memory growth, `slow-finalizer` is not a
-blocked finalizer, `handled-exception` is not a crash, `awaiting-requests` is
-not sync over async, `pool-consumers` is not thread-pool starvation,
-`subscribed-widgets` and `event-subscribers-in-use` are not leaks,
+Traps look like a problem to a careless rule but are not one: `busy-lock` and
+`lock-held-over-task` are not a deadlock, `bounded-cache` is not memory growth,
+`slow-finalizer` is not a blocked finalizer, `handled-exception` is not a crash,
+`awaiting-requests` is not sync over async, `pool-consumers` is not thread-pool
+starvation, `subscribed-widgets` and `event-subscribers-in-use` are not leaks,
 `batch-in-progress` is neither a leak nor memory growth,
 `observed-task-failures` has no unobserved task exception, `exception-log` and
 `scattered-exceptions` have no exception storm, `timers-in-use` has no timer
@@ -325,8 +329,8 @@ Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 full run writes about 200 heap dumps, more than 24 GB on Linux, a minidump for each
 live case (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
 apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
-`finalizer-touched-cache` calls the GNU C library, so a build that runs without it,
-on Windows or macOS, writes two heap dumps fewer. On Windows it also writes twelve
+`finalizer-touched-cache` and `native-crash-in-catch` need the GNU C library, so a
+build that runs without it, on Windows or macOS, writes four heap dumps fewer. On Windows it also writes twelve
 .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the two large object
 heap cases and the eight UI cases) and 24 UI cases of about 13 MB from the
 Windows builds, each with its minidump.

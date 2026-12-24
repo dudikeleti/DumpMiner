@@ -128,6 +128,18 @@ internal static class RuleSupport
         module.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || module.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
         module.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) || module.Equals("netstandard.dll", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// What other code must do before the thread goes on, as a sentence says it after "waits for"; null when the thread
+    /// waits for no other code that the dump shows.
+    /// </summary>
+    public static string? WaitsForOther(ThreadActivity? activity) => activity?.WaitsFor switch
+    {
+        WaitTarget.Task => "a task",
+        WaitTarget.Signal => "a signal",
+        WaitTarget.Thread => "another thread to end",
+        _ => null,
+    };
+
     /// <summary>The managed thread ID as message text.</summary>
     public static string Id(ClrThread thread) => thread.ManagedThreadId.ToString(CultureInfo.InvariantCulture);
 
