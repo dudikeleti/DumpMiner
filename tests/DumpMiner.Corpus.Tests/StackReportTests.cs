@@ -39,10 +39,9 @@ public sealed class StackReportTests
         {
             StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
             // ClrMD names no dynamic method, whose code the runtime makes outside every module; the runtime's library, when
-            // DumpMiner uses it, does. ClrMD can also report a frame of no method at no instruction or one in native code,
-            // as for a thread that runs no managed code: that is no frame. The walk stops at a depth, as on a stack that
-            // overflowed, and the report says so.
-            ClrStackFrame[] runtimeWalk = [.. thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1)];
+            // DumpMiner uses it, does. ClrMD can also report a frame of no method in native code: that is no frame.
+            // The walk stops at a depth, as on a stack that overflowed, and the report says so.
+            ClrStackFrame[] runtimeWalk = [.. ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1)];
             bool cut = runtimeWalk.Length > ClrMapping.MaxStackDepth;
             ClrStackFrame[] frames = [.. runtimeWalk.Take(ClrMapping.MaxStackDepth).Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Kind == ClrStackFrameKind.ManagedMethod
                 && (f.Method is not null || session.Dac is not null && f.InstructionPointer != 0 && !modules.Any(m => f.InstructionPointer - m.Base < m.Size)))];
@@ -427,7 +426,7 @@ public sealed class StackReportTests
         var corpusCase = CorpusCase.Load(id);
         using DumpSession session = Open(corpusCase);
         int[] ids = [.. session.Runtime!.Threads.Select(t => t.ManagedThreadId)];
-        int busiest = session.Runtime.Threads.Where(t => t.IsAlive).MaxBy(t => t.EnumerateStackTrace().Count())!.ManagedThreadId;
+        int busiest = session.Runtime.Threads.Where(t => t.IsAlive).MaxBy(t => ThreadWalk.Frames(t).Count())!.ManagedThreadId;
 
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         StackFrames all = StackReport.Read(session, busiest, new StackOptions { Top = 0 }, cancellationToken).Frames!;

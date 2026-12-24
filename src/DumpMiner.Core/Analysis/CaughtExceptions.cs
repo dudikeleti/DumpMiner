@@ -46,7 +46,7 @@ internal static class CaughtExceptions
         }
 
         bool innermost = true;
-        foreach (ClrStackFrame frame in thread.EnumerateStackTrace())
+        foreach (ClrStackFrame frame in ThreadWalk.Frames(thread))
         {
             ulong ip = innermost ? frame.InstructionPointer : frame.InstructionPointer - 1;
             innermost = false;

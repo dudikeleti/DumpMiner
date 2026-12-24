@@ -311,7 +311,7 @@ public sealed class ThreadPoolStateTests
         Assert.InRange(unwalked.Length, 0, 1);
         ulong[] returns =
         [
-            .. workers.Except(unwalked).SelectMany(w => w.Thread.EnumerateStackTrace())
+            .. workers.Except(unwalked).SelectMany(w => ThreadWalk.Frames(w.Thread))
                 .Where(f => f.Method is { } method && OpenDump.SourceName(method) == blockingMethod)
                 .Select(f => f.InstructionPointer).Distinct(),
         ];

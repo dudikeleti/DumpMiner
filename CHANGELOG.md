@@ -164,6 +164,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   now says that managed code called it, which .NET's own walk of the thread does
   not list. Code of a dynamic method, such as a compiled regular expression's, is
   taken for managed code there too, and no longer for native code.
+- `stack` listed the managed code that a crash in the runtime's own code came from as a
+  native frame without a name, in a heap dump that .NET 10 wrote on Windows. Such a dump
+  lacks what names the method. It now says that managed code called the runtime there.
+- A thread that runs no managed code could show a method of another thread, such as
+  `Main`, or `System.Environment.CallEntryPoint` on .NET 11, wherever its stack was
+  shown. Whether it did could change from one run to the next. It now shows none.
 - DM0004 said "The dump shows no deadlock" of threads that were deadlocked, when the
   thread that held the lock waited for something other than a lock: for tasks that
   needed the lock, for a `ReaderWriterLockSlim`, or for a cancellation callback. It

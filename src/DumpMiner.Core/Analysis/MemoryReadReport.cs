@@ -373,7 +373,7 @@ public sealed record MemoryReadReport
         var pointers = new Dictionary<int, ulong>();
         foreach (ClrThread thread in runtime.Threads)
         {
-            if (thread.EnumerateStackTrace().FirstOrDefault(static f => f.StackPointer != 0) is { } innermost)
+            if (ThreadWalk.Frames(thread).FirstOrDefault(static f => f.StackPointer != 0) is { } innermost)
             {
                 pointers.TryAdd(thread.ManagedThreadId, innermost.StackPointer);
             }

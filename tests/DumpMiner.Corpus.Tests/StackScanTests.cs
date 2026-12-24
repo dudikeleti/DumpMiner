@@ -222,7 +222,7 @@ public sealed class StackScanTests
         Assert.Equal(corpusCase.RuntimeMajorVersion >= 11, protectedObjectsOffset is not null);
 
         HashSet<string> idle = [.. dump.Runtime.Threads
-            .Where(t => t.IsAlive && t.OSThreadId != 0 && StackPointer(reader, t.OSThreadId) is not null && HeapGraph.HoldsNoReferences(t, t.EnumerateStackTrace(), protectedObjectsOffset))
+            .Where(t => t.IsAlive && t.OSThreadId != 0 && StackPointer(reader, t.OSThreadId) is not null && HeapGraph.HoldsNoReferences(t, ThreadWalk.Frames(t), protectedObjectsOffset))
             .Select(static t => HeapGraph.StackRootName(t.ManagedThreadId))];
         TestContext.Current.SendDiagnosticMessage($"{id}: {string.Join(", ", idle)}");
 
@@ -242,7 +242,7 @@ public sealed class StackScanTests
 
         Assert.All(
             dump.Runtime.Threads.Where(t => t.IsAlive && t.CurrentException is not null),
-            t => Assert.False(HeapGraph.HoldsNoReferences(t, t.EnumerateStackTrace(), protectedObjectsOffset), $"Thread {t.ManagedThreadId} throws."));
+            t => Assert.False(HeapGraph.HoldsNoReferences(t, ThreadWalk.Frames(t), protectedObjectsOffset), $"Thread {t.ManagedThreadId} throws."));
         if (corpusCase.Scenario == "stack-overflow")
         {
             // The overflowed stack holds the categories that the recursion walks.
@@ -270,7 +270,7 @@ public sealed class StackScanTests
 
         // The case still shows what it is built for: the thread runs no managed code, and a word between its stack pointer
         // and the end of its stack holds the address of the object.
-        Assert.True(HeapGraph.HoldsNoReferences(thread, thread.EnumerateStackTrace(), HeapGraph.ProtectedObjectsOffset(dump.Runtime)));
+        Assert.True(HeapGraph.HoldsNoReferences(thread, ThreadWalk.Frames(thread), HeapGraph.ProtectedObjectsOffset(dump.Runtime)));
         ulong stackPointer = StackPointer(reader, thread.OSThreadId) ?? throw new InvalidOperationException($"No context for thread {thread.ManagedThreadId}.");
         int baseOffset = CachedStackBaseOffset(corpusCase, dump) ?? throw new InvalidOperationException("The stack bounds the runtime caches were not found.");
         Assert.True(reader.ReadPointer(thread.Address + (ulong)baseOffset, out ulong stackBase));
@@ -367,7 +367,7 @@ public sealed class StackScanTests
 
         Assert.Equal(interrupted?.StackPointer, found?.InterruptedAt);
         Assert.DoesNotContain(heap.UnscannedThreads, t => t.Address == thread.Address);
-        ulong innermost = interrupted?.StackPointer ?? thread.EnumerateStackTrace(includeContext: false, maxFrames: 100).First(static f => f.Kind == ClrStackFrameKind.ManagedMethod).StackPointer;
+        ulong innermost = interrupted?.StackPointer ?? ThreadWalk.Frames(thread, maxFrames: 100).First(static f => f.Kind == ClrStackFrameKind.ManagedMethod).StackPointer;
         HashSet<ulong> counted = [.. heap.RootReferences.Where(r => r.Kind == RootKind.Stack && r.Name == HeapGraph.StackRootName(thread.ManagedThreadId)).Select(static r => r.Object)];
         HashSet<ulong> held = [.. Words(reader, innermost, stackBase).Intersect(dump.Runtime.Heap.EnumerateObjects().Where(static o => o.IsValid && !o.IsFree).Select(static o => o.Address))
             .Where(o => !dump.Runtime.Heap.IsObjectCorrupted(o, out _))];

@@ -36,6 +36,8 @@ internal static class ClrCode
 
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> DynamicCodeHeaps = new();
 
+    private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> CodeHeaps = new();
+
     /// <summary>The method whose code or stub is at <paramref name="address"/>; null when the runtime names none.</summary>
     public static ClrMethod? MethodAt(ClrRuntime runtime, ulong address)
     {
@@ -134,6 +136,16 @@ internal static class ClrCode
     public static bool IsCompiledCode(ClrRuntime runtime, ulong address) =>
         In(DynamicCodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.HostCodeHeap)), address)
         || (!InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null);
+
+    /// <summary>
+    /// Whether the compiled code of a managed method made the call that returns to <paramref name="returnAddress"/>. All
+    /// else in the memory the JIT compiler keeps code in are jumps, which call nothing. So this also finds a method the
+    /// runtime cannot name: the heap dumps that .NET 10 writes on Windows lack what comes before the code of a method that
+    /// the runtime's walk does not list, such as one that crashed in a helper of the runtime.
+    /// </summary>
+    public static bool IsCompiledCaller(ClrRuntime runtime, ulong returnAddress) =>
+        In(CodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.LoaderCodeHeap, NativeHeapKind.HostCodeHeap)), returnAddress)
+        || IsCompiledCode(runtime, returnAddress);
 
     /// <summary>
     /// Whether the runtime's module keeps an address in the page of <paramref name="address"/>, which is code in no

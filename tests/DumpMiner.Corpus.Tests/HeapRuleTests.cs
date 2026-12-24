@@ -282,7 +282,7 @@ public sealed class HeapRuleTests
         // Words that hold nothing, between the first and the last managed frame of a stack the graph scanned.
         static IEnumerable<ulong> EmptyStackWords(HeapGraph heap, IDataReader reader)
         {
-            ulong[] frames = heap.StackThreads.Values.Select(static t => t.EnumerateStackTrace().Select(static f => f.StackPointer).ToArray()).First(static f => f.Length > 1);
+            ulong[] frames = heap.StackThreads.Values.Select(static t => ThreadWalk.Frames(t).Select(static f => f.StackPointer).ToArray()).First(static f => f.Length > 1);
             for (ulong address = frames[0]; address < frames[^1]; address += (ulong)reader.PointerSize)
             {
                 if (reader.ReadPointer(address, out ulong word) && word == 0)

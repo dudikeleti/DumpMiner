@@ -275,7 +275,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     public ClrThread Thread(int managedThreadId) => Assert.Single(Runtime.Threads, t => t.ManagedThreadId == managedThreadId);
 
     /// <summary>Returns the source names (<see cref="SourceName"/>) of the methods on a thread's stack, innermost first.</summary>
-    public static IReadOnlyList<string> Frames(ClrThread thread) => Frames(thread.EnumerateStackTrace());
+    public static IReadOnlyList<string> Frames(ClrThread thread) => Frames(ThreadWalk.Frames(thread));
 
     /// <summary>Returns the source names (<see cref="SourceName"/>) of the methods in a stack trace, innermost first.</summary>
     public static IReadOnlyList<string> Frames(IEnumerable<ClrStackFrame> frames) =>

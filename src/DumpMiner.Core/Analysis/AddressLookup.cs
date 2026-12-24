@@ -486,7 +486,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
         {
             ulong? lowest = null;
             ulong? highest = null;
-            foreach (ClrStackFrame frame in thread.EnumerateStackTrace().Take(MaxFrames))
+            foreach (ClrStackFrame frame in ThreadWalk.Frames(thread).Take(MaxFrames))
             {
                 if (frame.StackPointer != 0)
                 {

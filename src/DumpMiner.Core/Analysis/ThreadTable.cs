@@ -464,7 +464,7 @@ internal sealed class ThreadTable
     // walk of the whole stack, which only a thread in the foreground with a deep stack needs.
     private static string? OutermostManagedFrame(ClrThread thread, IReadOnlyList<Frame> frames, bool outermostRead) => outermostRead
         ? frames.LastOrDefault(static f => f.Kind == FrameKind.Managed)?.Name
-        : thread.EnumerateStackTrace().LastOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null)?.Method is { } method
+        : ThreadWalk.Frames(thread).LastOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null)?.Method is { } method
             ? ClrMapping.MethodName(method)
             : null;
 

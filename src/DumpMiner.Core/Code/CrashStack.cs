@@ -56,7 +56,7 @@ internal sealed class CrashStack
         int at = live.Index().Where(f => f.Item.StackPointer == first.StackPointer && f.Item.InstructionPointer - first.InstructionPointer <= 1)
             .Select(static f => f.Index).DefaultIfEmpty(-1).First();
         string? runtimeFrame = at < 0 || live[at].RuntimeFrame == 0 ? null
-            : thread!.EnumerateStackTrace(includeContext: false).FirstOrDefault(f => f.Kind == ClrStackFrameKind.Runtime && f.StackPointer == live[at].RuntimeFrame)?.FrameName;
+            : ThreadWalk.Frames(thread!).FirstOrDefault(f => f.Kind == ClrStackFrameKind.Runtime && f.StackPointer == live[at].RuntimeFrame)?.FrameName;
 
         // The exception keeps the address of the instruction that was refused; of a call, an address inside the call.
         NativeCode? native = NativeCode.At(session, runtime, thrower.Type.Module, first.InstructionPointer + 1, returns: true);

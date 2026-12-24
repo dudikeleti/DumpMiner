@@ -54,10 +54,11 @@ public sealed class MemoryCompositionTests
 
         long code = (long)Assert.NotNull(Category(MemoryComposition.Measure(session, cancellationToken: TestContext.Current.CancellationToken), MemoryCategory.Code).Bytes);
 
-        // The heaps that SOS's eeheap lists. A Windows dump leaves out pages of theirs that the process had committed.
+        // The heaps that SOS's eeheap lists. A Windows dump leaves out pages of theirs that the process had committed, and the
+        // heap dumps that .NET 10 writes there hold no whole page of them.
         LoaderHeap[] heaps = [.. RuntimeReport.ReadDomains(session, TestContext.Current.CancellationToken).CodeManagers!.SelectMany(static m => m.Heaps)];
         long inDump = heaps.Sum(static h => Math.Min(h.Size, h.InDumpBytes));
-        Assert.NotEqual(0, inDump);
+        Assert.NotEqual(0, OperatingSystem.IsWindows() ? code : inDump);
         Assert.InRange(code, inDump, OperatingSystem.IsWindows() ? heaps.Sum(static h => h.Size) : inDump);
     }
 

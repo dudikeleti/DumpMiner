@@ -32,7 +32,7 @@ public sealed class ThreadStacks
             }
 
             List<ClrStackFrame> innermost = [];
-            ClrMapping.Stack stack = ClrMapping.ReadStack(KeepInnermost(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), innermost), hash, dac);
+            ClrMapping.Stack stack = ClrMapping.ReadStack(KeepInnermost(ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1), innermost), hash, dac);
             ThreadActivity activity = ThreadActivity.Create(thread, innermost);
             activities.Add(activity);
             _activityByThread.Add(thread.Address, activity);
@@ -90,7 +90,7 @@ public sealed class ThreadStacks
     internal static string SignatureOf(ClrThread thread, DacProcess? dac)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        ClrMapping.ReadStack(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), hash, dac);
+        ClrMapping.ReadStack(ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1), hash, dac);
         return Signature(hash, stackalloc byte[SHA256.HashSizeInBytes]);
     }
 

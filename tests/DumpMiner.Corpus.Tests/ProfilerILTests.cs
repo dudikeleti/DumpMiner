@@ -157,7 +157,7 @@ public sealed class ProfilerILTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         ClrMethod[] emitted = [.. runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Select(static f => f.Method)
             .OfType<ClrMethod>()
             .Where(static m => m.MethodDesc != 0 && (m.MetadataToken & 0xFFFFFF) != 0 && m.Type.Module.IsDynamic)

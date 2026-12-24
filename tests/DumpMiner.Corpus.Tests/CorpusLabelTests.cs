@@ -138,7 +138,7 @@ public sealed class CorpusLabelTests
     }
 
     private static bool RunsCorpusCode(ClrThread thread) =>
-        thread.EnumerateStackTrace().Any(f => f.Method?.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
+        ThreadWalk.Frames(thread).Any(f => f.Method?.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
     [Theory]
     [MemberData(nameof(Variants))]
@@ -343,7 +343,7 @@ public sealed class CorpusLabelTests
             case "native-crash":
                 {
                     ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
-                    ClrStackFrame[] stack = [.. thread.EnumerateStackTrace()];
+                    ClrStackFrame[] stack = [.. ThreadWalk.Frames(thread)];
                     int managed = Array.FindIndex(stack, f => f.Kind == ClrStackFrameKind.ManagedMethod);
                     Assert.Equal(facts["caller"]!.GetValue<string>(), OpenDump.SourceName(stack[managed].Method!));
 
@@ -1342,7 +1342,7 @@ public sealed class CorpusLabelTests
                     Assert.Equal(3, threads.Length);
                     Assert.All(threads, t =>
                     {
-                        Assert.Equal(ClrStackFrameKind.Runtime, t.EnumerateStackTrace().First().Kind);
+                        Assert.Equal(ClrStackFrameKind.Runtime, ThreadWalk.Frames(t).First().Kind);
                         Assert.Equal(
                             ["System.Net.Sockets.Socket.Accept", facts["waitingMethod"]!.GetValue<string>()],
                             OpenDump.Frames(t).SkipWhile(static f => f != "System.Net.Sockets.Socket.Accept").Take(2));
@@ -2311,7 +2311,7 @@ public sealed class CorpusLabelTests
     /// <summary>The method at the top of a thread's stack, which must be managed code with a method the dump names.</summary>
     private static string RunningMethod(ClrThread thread)
     {
-        ClrStackFrame top = thread.EnumerateStackTrace().First();
+        ClrStackFrame top = ThreadWalk.Frames(thread).First();
         Assert.Equal(ClrStackFrameKind.ManagedMethod, top.Kind);
         return OpenDump.SourceName(Assert.IsType<ClrMethod>(top.Method, exactMatch: false));
     }
@@ -2322,7 +2322,7 @@ public sealed class CorpusLabelTests
     /// </summary>
     private static void AssertInRegexMatch(ClrThread thread, string method)
     {
-        ClrStackFrame[] frames = [.. thread.EnumerateStackTrace()];
+        ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread)];
         int caller = Array.FindIndex(frames, f => f.Method is { } m && OpenDump.SourceName(m) == method);
         Assert.True(caller > 0, $"Thread {thread.ManagedThreadId} does not run {method}.");
         Assert.All(frames[..caller], static f => Assert.Equal(ClrStackFrameKind.ManagedMethod, f.Kind));
