@@ -79,6 +79,8 @@ and this project adheres to
   went on without that file, and could miss what only the file tells.
 - `analyze` lists in `symbolNotes` also the files it looked for while its rules
   ran, as every other report does, and so says which download failed.
+- `method` names the IL clause of the `finally` that a `foreach` compiles to in a
+  release build, which it left empty in the table of native exception clauses.
 
 ## [2.2.0] - 2026-12-23
 
