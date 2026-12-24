@@ -1143,13 +1143,20 @@ internal sealed class HeapGraph
     /// cooperative mode has managed code inside that frame, whose references it does not report. It does not report those
     /// of a frame whose GC information the dump lacks either, so the stack is scanned from here on as others are. A thread
     /// that throws is not read, since that can crash the library.
+    /// <para>
+    /// A frame of the runtime's own, which has no instruction pointer, can be the first that the library meets, before it
+    /// worked out any register: its stack pointer is then whatever the library's memory held. Such a frame is where the
+    /// references it reports are, as when a thread of .NET Framework waits in <c>Monitor.Enter</c>.
+    /// </para>
     /// </summary>
     private (ulong StackPointer, ulong[] Objects)? ReadUnlisted(ClrThread thread)
     {
         ClrStackRoot[] roots = thread.CurrentException is null
             ? [.. thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, _heap, _reader))]
             : [];
-        return roots.Length == 0 ? null : (roots.Min(static r => r.StackFrame!.StackPointer), [.. roots.Select(static r => r.Object.Address)]);
+        return roots.Length == 0
+            ? null
+            : (roots.Min(static r => r.StackFrame is { InstructionPointer: not 0 } managed ? managed.StackPointer : r.Address), [.. roots.Select(static r => r.Object.Address)]);
     }
 
     /// <summary>

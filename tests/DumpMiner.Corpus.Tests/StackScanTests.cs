@@ -300,7 +300,8 @@ public sealed class StackScanTests
         var heap = new HeapGraph(unlisted.Runtime, TestContext.Current.CancellationToken);
 
         HashSet<ulong> unscanned = [.. heap.UnscannedThreads.Select(static t => t.Address)];
-        ILookup<string, ulong> counted = heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
+        ILookup<string, ulong> counted = StackReferences(heap);
+        ILookup<string, ulong> listed = StackReferences(new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken));
         int references = 0;
         foreach (ClrThread thread in threads)
         {
@@ -312,15 +313,27 @@ public sealed class StackScanTests
             }
 
             // The runtime of .NET Framework also reports values that are no object's address, such as 1.
-            ClrStackRoot[] reported = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior)];
+            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
+            ClrStackRoot[] reported = [.. roots.Where(static r => !r.IsInterior)];
             HashSet<ulong> held = [.. reported.Where(static r => r.Object.IsValid).Select(static r => r.Object.Address)];
-            Assert.Subset(counted[HeapGraph.StackRootName(thread.ManagedThreadId)].ToHashSet(), held);
+            string name = HeapGraph.StackRootName(thread.ManagedThreadId);
+            Assert.Subset(counted[name].ToHashSet(), held);
             Assert.Equal(reported.Length == 0, unscanned.Contains(thread.Address));
             references += held.Count;
+
+            // The words read besides are of the thread's own stack, where they are read when the dump lists it, unless its
+            // stack pointer is then on another.
+            if (!OnItsSignalStack(corpusCase, thread))
+            {
+                Assert.Subset(listed[name].ToHashSet(), counted[name].Except(roots.Select(static r => r.Object.Address)).ToHashSet());
+            }
         }
 
         Assert.Equal(0, heap.ExitedThreads);
         Assert.SkipWhen(references == 0, "Every thread that holds an object throws or runs managed code.");
+
+        static ILookup<string, ulong> StackReferences(HeapGraph heap) =>
+            heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
     }
 
     // The offset of the stack base the runtime caches in its native thread object: where .NET 11 publishes it, or where
