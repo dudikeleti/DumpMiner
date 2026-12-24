@@ -119,6 +119,58 @@ public sealed class NativeUnwindingTests
         Assert.InRange(entries.ToList().IndexOf(stub), 0, called - 1);
     }
 
+    // The runtime compiles a method outside every module. ClrMD names no method for the code of a dynamic one, such as a
+    // compiled regular expression's, and it also lists a thread's native instruction as a frame without a method.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Every_managed_frame_outside_modules_stands_in_compiled_code(string id)
+    {
+        using OpenDump dump = CorpusCase.Load(id).Open();
+        ClrRuntime runtime = dump.Runtime;
+        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], runtime.DataTarget.DataReader, _ => null);
+        ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => t.EnumerateStackTrace()).Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && modules.Find(f.InstructionPointer) is null)];
+
+        Assert.All(frames, f => Assert.True(ClrCode.IsCompiledCode(runtime, f.InstructionPointer), $"0x{f.InstructionPointer:x}: {f}"));
+    }
+
+    // The runtime runs a copy of its write barrier, which stores a reference in an object, in memory of no module that no
+    // list names. A thread stopped there shows no managed frame in the runtime's walk. The barrier keeps nothing on the
+    // stack, so its caller is the return address on top of it. Here a thread is stopped in the barrier, or in memory next
+    // to it that nothing is known about, called from its second managed frame.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_stopped_in_the_write_barrier_is_unwound_to_the_code_that_called_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        ClrRuntime runtime = dump.Runtime;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+        Assert.SkipWhen(runtime.ClrInfo.Flavor == ClrFlavor.Desktop, $"{id}: .NET Framework runs the write barrier in its own module.");
+        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], memory, _ => null);
+        ulong barrier = WriteBarrier(runtime, modules);
+        var called = runtime.Threads.Where(t => t.IsAlive)
+            .Select(t => (Thread: t.OSThreadId, Frames: (ClrStackFrame[])[.. t.EnumerateStackTrace(includeContext: true)]))
+            .Select(t => (t.Thread, t.Frames, Caller: t.Frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).ElementAtOrDefault(1)))
+            .FirstOrDefault(t => t.Caller is not null);
+        Assert.SkipWhen(called.Caller is null, $"{id}: no thread runs two managed methods.");
+        (ulong ip, ulong sp) = (called.Caller.InstructionPointer, called.Caller.StackPointer - 8);
+
+        // The call may be anywhere in the barrier, which stores first and then marks the memory that holds the object.
+        NativeEntry first = Assert.Single(Walk(barrier, []));
+        NativeEntry later = Assert.Single(Walk(barrier + 0x18, []));
+        NativeEntry listed = Assert.Single(Walk(barrier, called.Frames), f => f.InstructionPointer == barrier);
+        NativeEntry elsewhere = Assert.Single(Walk(barrier + 0x1000, []));
+
+        Assert.Equal((barrier, sp, null, UnwindNote.ManagedCodeNotListed), (first.InstructionPointer, first.StackPointer, first.Module, first.Note));
+        Assert.Equal((barrier + 0x18, sp, null, UnwindNote.ManagedCodeNotListed), (later.InstructionPointer, later.StackPointer, later.Module, later.Note));
+        Assert.Null(listed.Note);
+        Assert.Equal(UnwindNote.NotInModule, elsewhere.Note);
+
+        NativeEntry[] Walk(ulong instruction, ClrStackFrame[] frames) =>
+            [.. NativeStack.Read(modules, new ThreadStoppedAt(memory, called.Thread, instruction, sp, ip), runtime, called.Thread, frames, cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>()];
+    }
+
     // Reading the clock, as Stopwatch and DateTime.UtcNow do, runs in the shared object the Linux kernel maps into every
     // process, which no file table lists. Here a thread of the dump calls it from the instruction it is stopped at.
     [Theory]
@@ -173,6 +225,35 @@ public sealed class NativeUnwindingTests
 
         NativeEntry[] Walk(IDataReader reader) =>
             [.. NativeStack.Read(session.NativeModules, reader, session.Runtime, thread, [], cut: false, TestContext.Current.CancellationToken).Cast<NativeEntry>()];
+    }
+
+    // The write barrier is the code in no module that compiled code calls the most by its address: every other call of the
+    // kind goes to a precode, to a method's code, or to a module.
+    private static ulong WriteBarrier(ClrRuntime runtime, NativeModuleSet modules)
+    {
+        IDataReader memory = runtime.DataTarget.DataReader;
+        MemoryRange[] heaps = [.. runtime.EnumerateClrNativeHeaps().Select(h => h.MemoryRange)];
+        Dictionary<ulong, int> calls = [];
+        byte[] page = new byte[0x1000];
+        foreach (MemoryRange code in runtime.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.LoaderCodeHeap).Select(h => h.MemoryRange).Distinct())
+        {
+            for (ulong start = code.Start; start < code.End; start += (ulong)page.Length)
+            {
+                int read = memory.Read(start, page);
+                for (int at = 0; at + 5 <= read; at++)
+                {
+                    if (page[at] == 0xE8 && start + (ulong)at + 5 + (ulong)(long)BitConverter.ToInt32(page, at + 1) is var target
+                        && modules.Find(target) is null && !heaps.Any(h => h.Contains(target)))
+                    {
+                        calls[target] = calls.GetValueOrDefault(target) + 1;
+                    }
+                }
+            }
+        }
+
+        KeyValuePair<ulong, int> most = calls.MaxBy(c => c.Value);
+        Assert.True(most.Value >= 10, $"Compiled code calls no code outside every module more than {most.Value} times.");
+        return most.Key;
     }
 
     // A fixup precode the runtime names a method for, from the heaps of them that the dump keeps. A fixup precode

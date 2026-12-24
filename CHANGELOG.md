@@ -97,6 +97,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   checks an indirect call, on Windows 11 24H2, Windows Server 2025 and later: they
   keep the check in a page that belongs to no module. It now shows the caller, and
   all the frames after it.
+- `stack` said of a thread that stopped in the runtime's write barrier, the code
+  that stores a reference in an object, that nothing is known about its caller. It
+  now says that managed code called it, which .NET's own walk of the thread does
+  not list. Code of a dynamic method, such as a compiled regular expression's, is
+  taken for managed code there too, and no longer for native code.
 
 ## [2.2.0] - 2026-12-23
 
