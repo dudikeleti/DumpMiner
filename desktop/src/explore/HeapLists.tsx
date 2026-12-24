@@ -79,7 +79,8 @@ export function ExceptionsList({ skip }: { skip: number }) {
 type ListedException = NonNullable<ExceptionListReport['exceptions']>['items'][number];
 
 /** An exception the runtime made at start and never threw: one of its preallocated ones, with no stack. */
-const madeAtStart = (item: ListedException): boolean => item.throwSite === null && item.frameCount === 0 && MADE_AT_START.has(item.type);
+const madeAtStart = (item: ListedException): boolean =>
+    item.thread === null && item.throwSite === null && item.frameCount === 0 && MADE_AT_START.has(item.type);
 
 /** What the listed exceptions add up to: which are being thrown, which were thrown before, which never were. */
 export function exceptionsSummary(items: readonly ListedException[], all: boolean, names: Names = csharpNames): string {

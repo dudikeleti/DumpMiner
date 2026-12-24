@@ -90,6 +90,12 @@ and this project adheres to
 - The number of threads that the report's summary, `info` and the JSON documents give
   for the dump (`threads` of a runtime) counted threads that had already ended. It
   now counts the live .NET threads, as `threads` does, and the desktop app says so.
+- The desktop app's Memory page drew what several roots together keep alive twice
+  in the graph of what keeps the objects alive: in the owners listed for it, and
+  again in a rectangle of its own. So every other rectangle was too small, and the
+  one for owners not listed could be missing. That rectangle now stands only for
+  what is not listed, and an owner that several roots keep says so. The list, the
+  command-line tool and the MCP server were right.
 - A symbol download that failed for a moment, because the connection was refused
   or cut or the server was busy, is tried a second time. Until now the report
   went on without that file, and could miss what only the file tells.
@@ -101,6 +107,38 @@ and this project adheres to
   checks an indirect call, on Windows 11 24H2, Windows Server 2025 and later: they
   keep the check in a page that belongs to no module. It now shows the caller, and
   all the frames after it.
+- The same share could read differently in two places, such as 98% in the report and
+  99% on the desktop app's Memory page, and a part of less than half a percent read
+  as 0%. Every share of memory is now rounded down, in the desktop app and on the
+  command line, and one too small for a figure reads as `<1%`, or as `<0.1%` where
+  shares have a decimal. A dump that holds next to nothing of the heap no longer says
+  that 0.0% of it was read.
+- The desktop app gave the times of timers and timeouts to a decimal of the largest
+  unit, so that `HttpClient`'s timeout of 100 s read 1.7 min. It now gives the exact
+  time.
+- The desktop app's Exceptions view counted the exception of a stack overflow twice in
+  the sentence over the list: as being thrown, and as one that the runtime made at
+  start and never threw.
+- `roots`, and the list of what keeps the memory alive, could name a thread's stack
+  for a value that a thread-static field of a generic type or a struct holds, on .NET
+  9 and later, and say that a garbage collection can free it. The runtime keeps such
+  values in arrays, and the address of one is often left on a stack. That address now
+  counts for nothing, and the field is named.
+- The desktop app's Memory page said that an owner's size counts everything only the
+  owner keeps alive. An owner of several objects can free more, since what only
+  several of them together keep alive is not in its size. The page now says so.
+- `memory`, and the desktop app's Memory page, left the code that the JIT compiler made
+  out of a Linux dump of .NET 10, and counted it as native memory that nothing explains,
+  which DM0200 reads. `runtime` had it right.
+- `stack`, the desktop app's Threads view, DM0013 and `reproduce` said that optimized
+  code no longer keeps an argument or a local whose value they could not read. All that
+  is known is that the JIT compiler recorded no location for it: the code can still have
+  it, such as a `decimal` whose parts are in several registers. They now say that.
+- A field that holds a parameter of a primary constructor was shown by the name the
+  compiler gives it, `<name>P`. It is now `name` everywhere, as a property's field already
+  had the property's name, and `usages` finds it by that name. The name in the metadata
+  stays in `storedName` and in the app's Expert view.
+- Sizes read `1 byte` and `1.0 MiB`, no longer `1 bytes` and `1024.0 KiB`.
 
 ## [2.2.0] - 2026-12-23
 

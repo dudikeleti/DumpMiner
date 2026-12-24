@@ -103,7 +103,7 @@ public sealed record RuntimeReport
             });
         }
 
-        CodeManager[] managers = [.. runtime.EnumerateJitManagers().Select(m => new CodeManager(Hex.Address(m.Address), CodeHeaps(session.Dac, m, reader)))];
+        CodeManager[] managers = [.. runtime.EnumerateJitManagers().Select(m => new CodeManager(Hex.Address(m.Address), [.. ClrCode.Heaps(m, session.Dac).OrderBy(static h => h.Kind).ThenBy(static h => h.MemoryRange.Start).Select(reader.Heap)]))];
         return report with
         {
             Status = RetainedAnalysis.StatusOf(report.Dump, measured: true),
@@ -394,22 +394,11 @@ public sealed record RuntimeReport
         _ => 100 + (int)kind,
     };
 
-    // The data access library walks a loader code heap by its kind. ClrMD walks it at an address it adjusts by the
-    // runtime's version, which it reads as 0.0 from a dump of Linux: there it reads one empty heap at 0 for .NET 10.
-    private static LoaderHeap[] CodeHeaps(DacProcess? dac, ClrJitManager manager, HeapReader reader) =>
-        dac?.CodeHeaps(manager.Address) is { } heaps
-            ? [.. heaps.OrderBy(static h => h.Host).ThenBy(static h => h.Start)
-                .Select(h => reader.Heap(h.Host ? LoaderHeapKind.DynamicCode : LoaderHeapKind.Code, new MemoryRange(h.Start, h.Start + h.Size)))]
-            : [.. manager.EnumerateNativeHeaps().Where(static h => h.MemoryRange.Start != 0)
-                .OrderBy(static h => h.Kind).ThenBy(static h => h.MemoryRange.Start).Select(reader.Heap)];
-
     private sealed class HeapReader(IDataReader memory)
     {
         private const int Page = 0x1000;
 
-        public LoaderHeap Heap(ClrNativeHeapInfo heap) => Heap(Kind(heap.Kind), heap.MemoryRange);
-
-        public LoaderHeap Heap(LoaderHeapKind kind, MemoryRange range) => new(kind, Hex.Address(range.Start), (long)range.Length, InDump(range));
+        public LoaderHeap Heap(ClrNativeHeapInfo heap) => new(Kind(heap.Kind), Hex.Address(heap.MemoryRange.Start), (long)heap.MemoryRange.Length, InDump(heap.MemoryRange));
 
         // As SOS's eeheap counts it: pages from the start, up to the first whose start the dump lacks. A page counts
         // whole when the dump holds only its first bytes, as Windows dumps hold parts of precode pages.

@@ -432,9 +432,11 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
   runtime's data access library, from where the JIT recorded that each one lives
   at the frame's instruction, as SOS's `clrstack -a` reads them: a stack address
   (`home`), a register, which a caller's frame reads from where the methods it
-  called saved it, or nowhere. Unoptimized code keeps every variable on the stack;
-  optimized code keeps one only while it still needs it, and a variable it does
-  not keep is `available: false`, with no value. Each variable has its declared
+  called saved it, or nowhere. Unoptimized code keeps every variable on the stack.
+  In optimized code, the JIT often records no location: the code no longer needs
+  the variable, or keeps it where the record has no form for it, as a `decimal`
+  whose parts are in several registers. Such a variable is `available: false`, with
+  no value, whether or not the code still has it. Each variable has its declared
   type from the method's signature: a value's value reads as an object field's
   does, a reference has the address and the type of the object it references, and
   a struct on the stack has its fields. A local is named as the module's PDB names
@@ -1439,25 +1441,25 @@ code maps its instructions to IL offsets only roughly). Frames run innermost fir
 again; with `--fixed`, every frame runs, and each one that reproduces runs again
 with the fixed build, so that a fix in a caller shows too.
 
-The exception is the one of the thread the crash record names, else of the
-first thread that has one (`--thread` picks another). Unoptimized code (tier 0,
-or a module built for debugging) keeps each argument in its home on the stack,
-so the dump holds every argument. Optimized code keeps an argument only while
-the method still needs it, and inlines callees, which then have no frame of
-their own. For an argument of a class that the dump does not hold, the objects
-of that class that the stack refers to between the innermost frame and the
-frame's caller are candidates, nearest first; where none is there and the heap
-has at most 20 objects of the class, those are. The frame then runs with choices
-of candidates, nearest first, at most 32 of them, until one throws the dump's
-exception again; the report marks each argument it guessed, with the object's
-address. A guess can be wrong: another object may throw the same exception. An
-argument of a struct or primitive type that the dump does not hold has no
-candidates, so its frame does not run; nor does a frame of an inlined method,
+The exception is the one of the thread the crash record names, else of the first
+thread that has one (`--thread` picks another). Unoptimized code (tier 0, or a
+module built for debugging) keeps each argument in its home on the stack, so
+every argument can be read. In optimized code, one can be read only where the
+JIT compiler recorded its location, and callees are inlined, which then have no
+frame of their own. For an argument of a class that could not be read, the
+objects of that class that the stack refers to between the innermost frame and
+the frame's caller are candidates, nearest first; where none is there and the
+heap has at most 20 objects of the class, those are. The frame then runs with
+choices of candidates, nearest first, at most 32 of them, until one throws the
+dump's exception again; the report marks each argument it guessed, with the
+object's address. A guess can be wrong: another object may throw the same
+exception. An argument of a struct or primitive type that could not be read has
+no candidates, so its frame does not run; nor does a frame of an inlined method,
 whose caller runs in its place. The report gives each frame's code tier and
-which of its arguments the dump holds, and says why a frame did not run: its
-arguments are not held, it is no longer on the stack (as for an `async void`
-method whose exception is rethrown on another stack), or the dump's build of
-its assembly was not found.
+which of its arguments were read, and says why a frame did not run: its
+arguments could not be read, it is no longer on the stack (as for an `async
+void` method whose exception is rethrown on another stack), or the dump's build
+of its assembly was not found.
 
 Code from a dump runs only in a sandbox: on Linux, an unprivileged user
 namespace with no network, its own process IDs, IPC and host name, and a new
@@ -1520,11 +1522,12 @@ metadata token (`0x02...`; none for an array), its header, and
   base types included, each with its offset from the start of the object, its
   metadata token (`0x04...`), its declared `type` and that type's method table
   (`typeMethodTable`, as `dumpobj` prints it in `MT`; both null for a reference
-  of a generic type), and, for a property's backing field, which is named after
-  the property, the name as metadata stores it (`storedName`, such as
-  `<Balance>k__BackingField`, as `dumpobj` prints it): a number, Boolean,
-  character, enum or pointer as its value (an enum also by its member's name),
-  a reference as the address and type of the object it references, and a
+  of a generic type), and, for a property's backing field and for a parameter
+  of a primary constructor, which are named after the property and the parameter,
+  the name as metadata stores it (`storedName`, such as
+  `<Balance>k__BackingField` or `<name>P`, as `dumpobj` prints it): a number,
+  Boolean, character, enum or pointer as its value (an enum also by its member's
+  name), a reference as the address and type of the object it references, and a
   struct held inline as its own fields, `field.inner`, through three structs
   held in one another. `structs` lists each field that holds such a struct,
   outermost first: its name, `storedName`, offset and token as for a field, the
