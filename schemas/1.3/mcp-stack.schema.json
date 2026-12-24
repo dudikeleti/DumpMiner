@@ -939,7 +939,7 @@
                   "x-dumpminer-open": true
                 },
                 "available": {
-                  "description": "Whether the frame's code keeps the variable where the frame stands, so that its value was read: unoptimized code keeps every variable on the stack, optimized code keeps a variable only while it still needs it.",
+                  "description": "Whether the JIT compiler recorded where the variable lives at the frame's instruction, so that its value was read. Unoptimized code keeps every variable on the stack. In optimized code a variable without a recorded location can be one the code no longer needs, or one it still has, such as a decimal whose parts are in several registers.",
                   "type": "boolean"
                 },
                 "home": {
@@ -992,7 +992,7 @@
                     "type": "object",
                     "properties": {
                       "name": {
-                        "description": "The field's name; a property's backing field is named after the property. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
+                        "description": "The field's name; a property's backing field is named after the property, and the field that keeps a primary constructor's parameter after the parameter. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
                         "type": "string"
                       },
                       "storedName": {

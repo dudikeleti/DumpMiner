@@ -688,8 +688,9 @@ public sealed record FrameVariable
     public required ObjectValueKind Kind { get; init; }
 
     /// <summary>
-    /// Whether the frame's code keeps the variable where the frame stands, so that its value was read: unoptimized code
-    /// keeps every variable on the stack, optimized code keeps a variable only while it still needs it.
+    /// Whether the JIT compiler recorded where the variable lives at the frame's instruction, so that its value was read.
+    /// Unoptimized code keeps every variable on the stack. In optimized code a variable without a recorded location can be
+    /// one the code no longer needs, or one it still has, such as a <c>decimal</c> whose parts are in several registers.
     /// </summary>
     public required bool Available { get; init; }
 

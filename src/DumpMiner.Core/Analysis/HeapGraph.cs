@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -69,6 +70,11 @@ internal sealed class HeapGraph
     private readonly List<HeapCollection> _collections = [];
     private readonly HashSet<ulong> _staticStorage = [];
     private readonly HashSet<ulong> _threadStaticSlots = [];
+
+    // The arrays that keep the threads' thread-static values, and the most of them a thread has. Each value is a root of
+    // its own, named by its field, so a stale address of an array on a stack must not make the stack the root of them all.
+    private readonly HashSet<ulong> _threadStorage = [];
+    private readonly int _longestThreadStorage;
     private readonly List<ClrThread> _unscannedThreads = [];
     private readonly Dictionary<string, ClrThread> _stackThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<ulong, Shape> _shapes = [];
@@ -131,10 +137,13 @@ internal sealed class HeapGraph
             Mark(root, pending);
         }
 
-        AddStackRoots(runtime, pending);
         ClrThread[] threads = [.. runtime.Threads.Where(static t => t.IsAlive)];
+        List<ThreadStorage> storage = [.. FindThreadStorage(runtime, threads)];
+        _threadStorage.UnionWith(storage.SelectMany(static s => s.Containers.Select(static c => c.Address).Prepend(s.Array.Address)));
+        _longestThreadStorage = storage.Select(static s => s.Array.Length).DefaultIfEmpty().Max();
+        AddStackRoots(runtime, pending);
         AddInstantiationThreadStaticRoots(threads, pending);
-        AddThreadStorageRoots(runtime, threads, pending);
+        AddThreadStorageRoots(threads, storage, pending);
         _threadStatics = null;
         _objectStarts = null;
         _walkedSegments.Clear();
@@ -173,8 +182,9 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
-    /// Live threads whose registers or stack the dump does not hold. Their references are not counted: an object only
-    /// they hold is missed, and an object they share can look owned by its other referrer.
+    /// Live threads whose registers or stack the dump does not hold, or that run on another stack than their own from
+    /// where the way back to it was not found. Their references are not all counted: an object only they hold is missed,
+    /// and an object they share can look owned by its other referrer.
     /// </summary>
     internal IReadOnlyList<ClrThread> UnscannedThreads => _unscannedThreads;
 
@@ -463,11 +473,16 @@ internal sealed class HeapGraph
         return new ObjectPathEvidence { Title = title, Root = pathRoot, Steps = steps, Signature = OwnerSignature.Compute(pathRoot, steps) };
     }
 
-    /// <summary>A compiler-generated backing field <c>&lt;Name&gt;k__BackingField</c> is named after its property.</summary>
+    /// <summary>
+    /// A field that the compiler made for something the source names has that name: the property of a backing field,
+    /// <c>&lt;Name&gt;k__BackingField</c>, and the parameter of a primary constructor that the type's members use,
+    /// <c>&lt;name&gt;P</c>.
+    /// </summary>
     internal static string FieldName(string? name) => name switch
     {
         null => "?",
         ['<', .. var rest] when rest.IndexOf(">k__BackingField", StringComparison.Ordinal) is var end and > 0 => rest[..end],
+        ['<', .. { Length: > 0 } parameter, '>', 'P'] when !parameter.Contains('>') => parameter,
         _ => name,
     };
 
@@ -572,14 +587,14 @@ internal sealed class HeapGraph
     // the box of a struct, or the value of a generic type's instantiation with no live object. A value is named by its
     // field where a struct field or the value's own type tells it, as for a pooled async state machine box. The values
     // with a name go first, since marking them can show instantiations whose fields name others.
-    private void AddThreadStorageRoots(ClrRuntime runtime, ClrThread[] threads, Stack<MarkFrame> pending)
+    private void AddThreadStorageRoots(ClrThread[] threads, List<ThreadStorage> storage, Stack<MarkFrame> pending)
     {
-        if (FindThreadStorage(runtime, threads) is not { } layout)
+        if (storage.Count == 0)
         {
             return;
         }
 
-        List<StoredValue> unnamed = [.. StoredValues(threads, layout)];
+        List<StoredValue> unnamed = [.. StoredValues(storage)];
         int rooted;
         do
         {
@@ -610,30 +625,41 @@ internal sealed class HeapGraph
         AddInstantiationThreadStaticRoots(threads, pending);
     }
 
-    // The values in the threads' storage whose slots no root and no reached object holds.
-    private IEnumerable<StoredValue> StoredValues(ClrThread[] threads, ThreadStorageLayout layout)
+    private IEnumerable<ThreadStorage> FindThreadStorage(ClrRuntime runtime, ClrThread[] threads)
     {
+        if (FindThreadStorageLayout(runtime, threads) is not { } layout)
+        {
+            yield break;
+        }
+
         foreach (ClrThread thread in threads)
         {
-            if (!_reader.ReadPointer(thread.Address + (ulong)layout.DataOffset, out ulong data) || data == 0 ||
-                !_reader.ReadPointer(data + (ulong)layout.ArrayOffset, out ulong storage) || ObjectArray(storage) is not { } containers)
+            if (_reader.ReadPointer(thread.Address + (ulong)layout.DataOffset, out ulong data) && data != 0 &&
+                _reader.ReadPointer(data + (ulong)layout.ArrayOffset, out ulong address) && ObjectArray(address) is { } array)
             {
-                continue;
+                yield return new ThreadStorage(thread, array, [.. Enumerable.Range(0, array.Length).Select(i => ObjectArray(array.GetObjectValue(i).Address)).OfType<ClrArray>()]);
             }
+        }
+    }
 
-            for (int i = 0; i < containers.Length; i++)
+    // Also true for an array that a thread outgrew: it still points to the arrays with the thread's values.
+    private bool IsThreadStorage(ulong address) =>
+        _threadStorage.Contains(address) ||
+        (_longestThreadStorage > 0 && ObjectArray(address) is { } array && array.Length < _longestThreadStorage &&
+            Enumerable.Range(0, array.Length).Any(i => _threadStorage.Contains(array.GetObjectValue(i).Address)));
+
+    // The values in the threads' storage whose slots no root and no reached object holds.
+    private IEnumerable<StoredValue> StoredValues(List<ThreadStorage> storage)
+    {
+        foreach ((ClrThread thread, _, ClrArray[] containers) in storage)
+        {
+            foreach (ClrArray values in containers.Where(c => !_marks.IsReached(c.Address)))
             {
-                ulong container = containers.GetObjectValue(i).Address;
-                if (ObjectArray(container) is not { } values || _marks.IsReached(container))
-                {
-                    continue;
-                }
-
-                for (int j = 0; j < values.Length; j++)
+                for (int i = 0; i < values.Length; i++)
                 {
                     ThrowIfCancellationDue();
-                    ulong slot = container + (ulong)((2 + j) * _pointerSize);
-                    if (values.GetObjectValue(j) is { IsValid: true } value && !_threadStaticSlots.Contains(slot))
+                    ulong slot = values.Address + (ulong)((2 + i) * _pointerSize);
+                    if (values.GetObjectValue(i) is { IsValid: true } value && !_threadStaticSlots.Contains(slot))
                     {
                         yield return new StoredValue(thread, slot, value);
                     }
@@ -671,7 +697,7 @@ internal sealed class HeapGraph
     // the array, the collectible types' array, then the thread, so the first offset is the only one in the native thread
     // object that leads back to the thread on every live thread that has data there, at least half of them. ClrMD reads
     // the version of a Linux runtime as 0.0, so that is no reason to skip it.
-    private ThreadStorageLayout? FindThreadStorage(ClrRuntime runtime, ClrThread[] threads)
+    private ThreadStorageLayout? FindThreadStorageLayout(ClrRuntime runtime, ClrThread[] threads)
     {
         if (runtime.ClrInfo is not { Flavor: ClrFlavor.Core, Version.Major: 0 or >= 9 })
         {
@@ -1021,8 +1047,10 @@ internal sealed class HeapGraph
     /// Counts references from the registers and stack of every thread that can hold references, and follows the objects
     /// only they reference. Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for
     /// words that hold the address of an object, from the thread's stack pointer up to the end of its stack (see
-    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. A Windows dump can lack
-    /// the registers of a thread that runs (see <see cref="ReadUnlisted"/>). A stale word, one that
+    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. The own stack of
+    /// a thread that handles its crash on another (see <see cref="OtherThanOwnStack"/>) is scanned too, from where the
+    /// crash interrupted it, or from the innermost frame there that the runtime's walk lists. A Windows dump can lack the
+    /// registers of a thread that runs (see <see cref="ReadUnlisted"/>). A stale word, one that
     /// earlier work left behind, makes the object it points to look live and shared, so whatever owns that object seems
     /// to keep less alive: the stack of a thread that holds no references (see <see cref="HoldsNoReferences"/>) has only
     /// such words, and is not scanned.
@@ -1078,7 +1106,8 @@ internal sealed class HeapGraph
         {
             foreach ((ClrThread thread, ulong stackPointer, ulong[] registers, bool listed) in stacks)
             {
-                if (listed && HoldsNoReferences(thread, thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth), protectedObjectsOffset))
+                ClrStackFrame[] frames = listed ? [.. thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth)] : [];
+                if (listed && HoldsNoReferences(thread, frames, protectedObjectsOffset))
                 {
                     continue;
                 }
@@ -1093,36 +1122,22 @@ internal sealed class HeapGraph
 
                 ulong address = stackPointer & ~(ulong)(_pointerSize - 1);
                 ulong stackEnd = StackEnd(thread, cachedBounds, address);
-                bool knownBase = stackEnd != 0;
-                ulong end = knownBase ? stackEnd : address + Math.Min(MaxStackBytes, ulong.MaxValue - address);
-                ulong scanned = 0;
-                while (address < end)
+                bool scanned;
+                if (OtherThanOwnStack(thread, cachedBounds, address) is var (ownLimit, ownBase))
                 {
-                    ThrowIfCancellationDue();
-                    int wanted = (int)Math.Min((ulong)buffer.Length, end - address);
-                    int read = _reader.Read(address, buffer.AsSpan(0, wanted)) / _pointerSize * _pointerSize;
-                    if (read == 0)
-                    {
-                        if (!knownBase)
-                        {
-                            break;
-                        }
-
-                        address = (address & ~(ulong)(PageSize - 1)) + PageSize;
-                        continue;
-                    }
-
-                    for (int offset = 0; offset < read; offset += _pointerSize)
-                    {
-                        ReadOnlySpan<byte> bytes = buffer.AsSpan(offset, _pointerSize);
-                        AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, pending, referenced);
-                    }
-
-                    address += (ulong)read;
-                    scanned += (ulong)read;
+                    // The registers of the code that was interrupted are among the words of the stack its handler runs on.
+                    SignalStack? handler = SignalStack.Find(_reader, _reader.Architecture, address, ownBase, MaxStackBytes);
+                    Scan(address, handler?.End ?? stackEnd, rootName);
+                    ulong interruptedAt = handler?.InterruptedAt
+                        ?? frames.Select(static f => f.StackPointer).Where(sp => sp >= ownLimit && sp < ownBase).DefaultIfEmpty(ownBase).Min();
+                    scanned = Scan(interruptedAt & ~(ulong)(_pointerSize - 1), ownBase, rootName);
+                }
+                else
+                {
+                    scanned = Scan(address, stackEnd, rootName);
                 }
 
-                if (scanned == 0 && !_unscannedThreads.Contains(thread))
+                if (!scanned && !_unscannedThreads.Contains(thread))
                 {
                     _unscannedThreads.Add(thread);
                 }
@@ -1131,6 +1146,42 @@ internal sealed class HeapGraph
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        // Reads a stack from an address up to its end, or, where that is not known (0), up to the first page the dump lacks.
+        // Whether the dump held any of it.
+        bool Scan(ulong address, ulong stackEnd, string rootName)
+        {
+            bool knownBase = stackEnd != 0;
+            ulong end = knownBase ? stackEnd : address + Math.Min(MaxStackBytes, ulong.MaxValue - address);
+            bool held = false;
+            while (address < end)
+            {
+                ThrowIfCancellationDue();
+                int wanted = (int)Math.Min((ulong)buffer.Length, end - address);
+                int read = _reader.Read(address, buffer.AsSpan(0, wanted)) / _pointerSize * _pointerSize;
+                if (read == 0)
+                {
+                    if (!knownBase)
+                    {
+                        break;
+                    }
+
+                    address = (address & ~(ulong)(PageSize - 1)) + PageSize;
+                    continue;
+                }
+
+                for (int offset = 0; offset < read; offset += _pointerSize)
+                {
+                    ReadOnlySpan<byte> bytes = buffer.AsSpan(offset, _pointerSize);
+                    AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, pending, referenced);
+                }
+
+                address += (ulong)read;
+                held = true;
+            }
+
+            return held;
         }
     }
 
@@ -1143,13 +1194,20 @@ internal sealed class HeapGraph
     /// cooperative mode has managed code inside that frame, whose references it does not report. It does not report those
     /// of a frame whose GC information the dump lacks either, so the stack is scanned from here on as others are. A thread
     /// that throws is not read, since that can crash the library.
+    /// <para>
+    /// A frame of the runtime's own, which has no instruction pointer, can be the first that the library meets, before it
+    /// worked out any register: its stack pointer is then whatever the library's memory held. Such a frame is where the
+    /// references it reports are, as when a thread of .NET Framework waits in <c>Monitor.Enter</c>.
+    /// </para>
     /// </summary>
     private (ulong StackPointer, ulong[] Objects)? ReadUnlisted(ClrThread thread)
     {
         ClrStackRoot[] roots = thread.CurrentException is null
             ? [.. thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, _heap, _reader))]
             : [];
-        return roots.Length == 0 ? null : (roots.Min(static r => r.StackFrame!.StackPointer), [.. roots.Select(static r => r.Object.Address)]);
+        return roots.Length == 0
+            ? null
+            : (roots.Min(static r => r.StackFrame is { InstructionPointer: not 0 } managed ? managed.StackPointer : r.Address), [.. roots.Select(static r => r.Object.Address)]);
     }
 
     /// <summary>
@@ -1209,6 +1267,18 @@ internal sealed class HeapGraph
 
         bool IsStackEnd(ulong value) => value > stackPointer && value - stackPointer <= MaxStackBytes;
     }
+
+    /// <summary>
+    /// The lowest address and the end of the own stack of <paramref name="thread"/> when <paramref name="stackPointer"/> is
+    /// on another; null when it is not, or the bounds are not known. On Linux the runtime handles a fault in native code on
+    /// a stack for signals (see <see cref="SignalStack"/>) and a stack overflow on one that it allocates for it, and writes
+    /// the crash dump from there.
+    /// </summary>
+    private (ulong Limit, ulong Base)? OtherThanOwnStack(ClrThread thread, CachedStackBounds? cachedBounds, ulong stackPointer) =>
+        _reader.TargetPlatform == OSPlatform.Linux && cachedBounds is { } bounds &&
+        _reader.ReadPointer(thread.Address + (ulong)bounds.BaseOffset, out ulong ownBase) && ownBase != 0 &&
+        _reader.ReadPointer(thread.Address + (ulong)bounds.LimitOffset, out ulong ownLimit) &&
+        (stackPointer < ownLimit || stackPointer >= ownBase) ? (ownLimit, ownBase) : null;
 
     /// <summary>
     /// Where the runtime keeps the stack bounds it cached for each thread in its native thread object: where its data
@@ -1319,7 +1389,7 @@ internal sealed class HeapGraph
         {
             _marks.AddReferrer(word);
         }
-        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !_heap.IsObjectCorrupted(word, out _))
+        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !_heap.IsObjectCorrupted(word, out _) && !IsThreadStorage(word))
         {
             Mark(new HeapRoot(RootKind.Stack, rootName, word), pending);
         }
@@ -1410,6 +1480,9 @@ internal sealed class HeapGraph
     /// the struct fields among them and their instantiations', whose values are boxes.
     /// </summary>
     private sealed record ThreadStaticDefinitions(HashSet<ulong> Types, HashSet<(ulong Module, int Token)> Definitions, List<(string Name, ClrThreadStaticField Field)> Structs);
+
+    /// <summary>The array of arrays that keeps a thread's thread-static values, and the arrays with the values in it.</summary>
+    private readonly record struct ThreadStorage(ClrThread Thread, ClrArray Array, ClrArray[] Containers);
 
     /// <summary>A value in a thread's thread-static storage, and its slot.</summary>
     private readonly record struct StoredValue(ClrThread Thread, ulong Slot, ClrObject Value);

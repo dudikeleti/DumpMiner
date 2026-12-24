@@ -163,6 +163,43 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
   native code. It now names the method that called it, and the P/Invoke beside it, as on
   .NET 10.
+- The same share could read differently in two places, such as 98% in the report and
+  99% on the desktop app's Memory page, and a part of less than half a percent read
+  as 0%. Every share of memory is now rounded down, in the desktop app and on the
+  command line, and one too small for a figure reads as `<1%`, or as `<0.1%` where
+  shares have a decimal. A dump that holds next to nothing of the heap no longer says
+  that 0.0% of it was read.
+- The desktop app gave the times of timers and timeouts to a decimal of the largest
+  unit, so that `HttpClient`'s timeout of 100 s read 1.7 min. It now gives the exact
+  time.
+- The desktop app's Exceptions view counted the exception of a stack overflow twice in
+  the sentence over the list: as being thrown, and as one that the runtime made at
+  start and never threw.
+- `roots`, and the list of what keeps the memory alive, could name a thread's stack
+  for a value that a thread-static field of a generic type or a struct holds, on .NET
+  9 and later, and say that a garbage collection can free it. The runtime keeps such
+  values in arrays, and the address of one is often left on a stack. That address now
+  counts for nothing, and the field is named.
+- The desktop app's Memory page said that an owner's size counts everything only the
+  owner keeps alive. An owner of several objects can free more, since what only
+  several of them together keep alive is not in its size. The page now says so.
+- `memory`, and the desktop app's Memory page, left the code that the JIT compiler made
+  out of a Linux dump of .NET 10, and counted it as native memory that nothing explains,
+  which DM0200 reads. `runtime` had it right.
+- `stack`, the desktop app's Threads view, DM0013 and `reproduce` said that optimized
+  code no longer keeps an argument or a local whose value they could not read. All that
+  is known is that the JIT compiler recorded no location for it: the code can still have
+  it, such as a `decimal` whose parts are in several registers. They now say that.
+- A field that holds a parameter of a primary constructor was shown by the name the
+  compiler gives it, `<name>P`. It is now `name` everywhere, as a property's field already
+  had the property's name, and `usages` finds it by that name. The name in the metadata
+  stays in `storedName` and in the app's Expert view.
+- Sizes read `1 byte` and `1.0 MiB`, no longer `1 bytes` and `1024.0 KiB`.
+- In a Linux dump of a crash in native code, or of a stack overflow, what only the stack
+  of the crashed thread holds counted as garbage: `roots` said that a collection would free
+  it, and it was missing from the live heap. The runtime handles such a crash on another
+  stack, and writes the dump from there. The thread's own stack is now read too, from where
+  the crash interrupted it.
 - A command could hang after it had printed its result, once in thousands of runs:
   it waited twice at the same time for the engine process to end, and .NET can lose
   one of two such waits.

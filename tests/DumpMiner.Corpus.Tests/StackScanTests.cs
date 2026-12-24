@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -300,7 +301,8 @@ public sealed class StackScanTests
         var heap = new HeapGraph(unlisted.Runtime, TestContext.Current.CancellationToken);
 
         HashSet<ulong> unscanned = [.. heap.UnscannedThreads.Select(static t => t.Address)];
-        ILookup<string, ulong> counted = heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
+        ILookup<string, ulong> counted = StackReferences(heap);
+        ILookup<string, ulong> listed = StackReferences(new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken));
         int references = 0;
         foreach (ClrThread thread in threads)
         {
@@ -312,15 +314,65 @@ public sealed class StackScanTests
             }
 
             // The runtime of .NET Framework also reports values that are no object's address, such as 1.
-            ClrStackRoot[] reported = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior)];
+            ClrStackRoot[] roots = [.. thread.EnumerateStackRoots()];
+            ClrStackRoot[] reported = [.. roots.Where(static r => !r.IsInterior)];
             HashSet<ulong> held = [.. reported.Where(static r => r.Object.IsValid).Select(static r => r.Object.Address)];
-            Assert.Subset(counted[HeapGraph.StackRootName(thread.ManagedThreadId)].ToHashSet(), held);
+            string name = HeapGraph.StackRootName(thread.ManagedThreadId);
+            Assert.Subset(counted[name].ToHashSet(), held);
             Assert.Equal(reported.Length == 0, unscanned.Contains(thread.Address));
             references += held.Count;
+
+            // The words read besides are of the thread's own stack, where they are read when the dump lists it, unless its
+            // stack pointer is then on another.
+            if (!OnItsSignalStack(corpusCase, thread))
+            {
+                Assert.Subset(listed[name].ToHashSet(), counted[name].Except(roots.Select(static r => r.Object.Address)).ToHashSet());
+            }
         }
 
         Assert.Equal(0, heap.ExitedThreads);
         Assert.SkipWhen(references == 0, "Every thread that holds an object throws or runs managed code.");
+
+        static ILookup<string, ulong> StackReferences(HeapGraph heap) =>
+            heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
+    }
+
+    // A thread that crashed in native code on Linux wrote its dump from its signal stack, and one whose stack overflowed
+    // from another that the runtime allocated. From where its own stack is in use, the frame says that the signal
+    // interrupted, which unwinding finds through the C library's own tables, or after an overflow the innermost method.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_the_own_stack_of_a_thread_on_its_signal_stack_holds_is_counted(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        ClrThread? thread = dump.Runtime.Threads.SingleOrDefault(t => t.IsAlive && OnItsSignalStack(corpusCase, t));
+        if (thread is null || !NativeStack.Supports(reader))
+        {
+            Assert.Skip($"No thread of {id} runs on its signal stack, or native frames are not unwound.");
+        }
+
+        ulong handler = StackPointer(reader, thread.OSThreadId) ?? throw new InvalidOperationException($"No context for thread {thread.ManagedThreadId}.");
+        int baseOffset = CachedStackBaseOffset(corpusCase, dump) ?? throw new InvalidOperationException("The stack bounds the runtime caches were not found.");
+        ulong stackBase = reader.ReadPointer(thread.Address + (ulong)baseOffset);
+        Assert.True(handler < reader.ReadPointer(thread.Address + (ulong)(baseOffset + reader.PointerSize)) || handler >= stackBase, "The thread runs on its own stack.");
+        using var modules = new NativeModuleSet([.. dump.Runtime.DataTarget.EnumerateModules()], reader, _ => null);
+        NativeEntry? interrupted = NativeStack.Read(modules, reader, dump.Runtime, thread.OSThreadId, [], cut: false, TestContext.Current.CancellationToken)
+            .OfType<NativeEntry>().LastOrDefault(static e => e.Source == NativeFrameSource.InterruptedContext);
+        Assert.Equal(corpusCase.Scenario == "stack-overflow", interrupted is null);
+
+        SignalStack? found = SignalStack.Find(reader, reader.Architecture, handler, stackBase, MaxStackBytes);
+        var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+
+        Assert.Equal(interrupted?.StackPointer, found?.InterruptedAt);
+        Assert.DoesNotContain(heap.UnscannedThreads, t => t.Address == thread.Address);
+        ulong innermost = interrupted?.StackPointer ?? thread.EnumerateStackTrace(includeContext: false, maxFrames: 100).First(static f => f.Kind == ClrStackFrameKind.ManagedMethod).StackPointer;
+        HashSet<ulong> counted = [.. heap.RootReferences.Where(r => r.Kind == RootKind.Stack && r.Name == HeapGraph.StackRootName(thread.ManagedThreadId)).Select(static r => r.Object)];
+        HashSet<ulong> held = [.. Words(reader, innermost, stackBase).Intersect(dump.Runtime.Heap.EnumerateObjects().Where(static o => o.IsValid && !o.IsFree).Select(static o => o.Address))
+            .Where(o => !dump.Runtime.Heap.IsObjectCorrupted(o, out _))];
+        Assert.NotEmpty(held);
+        Assert.Subset(counted, held);
     }
 
     // The offset of the stack base the runtime caches in its native thread object: where .NET 11 publishes it, or where

@@ -120,16 +120,19 @@ public sealed class NativeUnwindingTests
     }
 
     // The runtime compiles a method outside every module. ClrMD names no method for the code of a dynamic one, such as a
-    // compiled regular expression's, and it also lists a thread's native instruction as a frame without a method.
+    // compiled regular expression's, and it also lists a thread's native instruction as a frame without a method. The
+    // runtime's walk from the crash of damaged-reference, in the runtime's own code, makes up a frame where no memory is.
     [Theory]
     [MemberData(nameof(Cases))]
     public void Every_managed_frame_outside_modules_stands_in_compiled_code(string id)
     {
-        using OpenDump dump = CorpusCase.Load(id).Open();
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
         ClrRuntime runtime = dump.Runtime;
         (ulong Base, ulong Size)[] images = [.. runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, runtime.DataTarget.DataReader)))];
         ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => t.EnumerateStackTrace())
-            .Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && !images.Any(i => f.InstructionPointer - i.Base < i.Size))];
+            .Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && !images.Any(i => f.InstructionPointer - i.Base < i.Size))
+            .Where(f => f.Method is not null || corpusCase.Scenario != "damaged-reference")];
 
         Assert.All(frames, f => Assert.True(ClrCode.IsCompiledCode(runtime, f.InstructionPointer), $"0x{f.InstructionPointer:x}: {f}"));
     }
