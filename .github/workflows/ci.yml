@@ -452,14 +452,18 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Windows runners take about 9 minutes to build and generate the corpus and took up to 30 for the tests in one part,
-    # so Windows runs them in two: each part checks half of the dumps against SOS, and the first also runs the rest.
+    # In one part, the tests took up to 43 minutes on Linux, after about 10 to build and generate the corpus. So Linux and
+    # Windows run them in two: each part checks half of the dumps against SOS, and the first also runs the rest. macOS has
+    # no SOS to check against.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
+            part: 1/2
+          - os: ubuntu-latest
+            part: 2/2
           - os: windows-latest
             part: 1/2
           - os: windows-latest
@@ -519,27 +523,19 @@ jobs:
   # The MCP server on the corpus runs apart from the command-line tool's tests: on Windows the two took over an hour
   # together.
   corpus-mcp-tests:
-    name: MCP server on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: MCP server on the corpus (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # In one part, the tests took up to 28 minutes on Windows, after about 9 to build and generate the corpus, and up to
-    # 35 on macOS, after about 13, which a slow runner took past the limit. So both run them in two: each part runs the
-    # tests of every dump on half of the dumps, and the first also runs the other tests.
+    # In one part, the tests took up to 37 minutes, after about 10 to build and generate the corpus, which a slow runner
+    # took past the limit. So they run in two: each part runs the tests of every dump on half of the dumps, and the first
+    # also runs the other tests.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-          - os: windows-latest
-            part: 1/2
-          - os: windows-latest
-            part: 2/2
-          - os: macos-latest
-            part: 1/2
-          - os: macos-latest
-            part: 2/2
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        part: [1/2, 2/2]
 
     steps:
       - *checkout
@@ -626,23 +622,18 @@ jobs:
           DUMPMINER_HOST: ${{ github.workspace }}/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer${{ runner.os == 'Windows' && '.exe' || '' }}
 
   corpus-runs:
-    name: Command-line tool on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: Command-line tool on the corpus (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Windows runners took up to 44 minutes for every command on every corpus dump, so Windows runs them in two parts:
-    # each part runs the commands of every dump on half of the dumps, and the first also runs the rest.
+    # Every command on every corpus dump takes about 40 minutes, and more than an hour on the slowest runners, so it is
+    # done in two parts: each runs the commands of every dump on half of the dumps, and the first also runs the rest.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-          - os: windows-latest
-            part: 1/2
-          - os: windows-latest
-            part: 2/2
-          - os: macos-latest
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        part: [1/2, 2/2]
     env:
       PART: ${{ matrix.part }}
       # The kinds of output the job writes, validated below. A second part writes only those of the commands per dump.
@@ -663,9 +654,8 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          # PART is k/n when the job runs in parts: this part takes every n-th dump from the k-th, and only the first part
-          # runs the commands that are not one per dump.
-          [int] $part, [int] $parts = $env:PART ? ($env:PART -split '/') : (1, 1)
+          # Part k/n takes every n-th dump from the k-th, and only the first part runs the commands that are not one per dump.
+          [int] $part, [int] $parts = $env:PART -split '/'
           New-Item -ItemType Directory -Force ($env:KINDS -split ',' | ForEach-Object { Join-Path $out $_ }) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
