@@ -4,11 +4,11 @@
 
 Reads the changed paths, one per line, on standard input. Each path falls in one area:
 
-- docs: documentation that nothing builds, runs or tests: docs/ except docs/rules/, skills/, the Markdown files at
-  the root, every README.md, and GitHub's issue and pull request templates.
+- docs: documentation that nothing builds, runs or tests: docs/ except docs/rules/ and docs/practice.md, skills/, the
+  Markdown files at the root, every README.md, and GitHub's issue and pull request templates.
 - desktop: the desktop app (desktop/), which its own jobs build and test against the host on the corpus.
-- engine: everything else, including docs/rules/ (built into the engine and read by its tests), schemas, goldens,
-  build files and workflows. A path no rule names is engine, so a new kind of file runs every job until it is placed.
+- engine: everything else, including docs/rules/ (built into the engine and read by its tests), docs/practice.md (whose
+  commands and quotes a corpus job runs and compares), schemas, goldens, build files and workflows. A path no rule names is engine, so a new kind of file runs every job until it is placed.
 
 Engine runs every job, the .NET tool's among them. Otherwise desktop runs the desktop jobs and docs runs the build on
 Linux. No paths at all, as when the changes cannot be listed, run every job. With --all, every job runs whatever the
@@ -33,7 +33,7 @@ ALL_SYSTEMS = ["ubuntu-latest", "windows-latest", "macos-latest"]
 
 def area(path: str) -> str:
     """The area of a repository path, with forward slashes."""
-    if path.startswith("docs/rules/"):
+    if path.startswith("docs/rules/") or path == "docs/practice.md":
         return ENGINE
     if path.startswith(("docs/", "skills/", ".github/ISSUE_TEMPLATE/")) or path == ".github/PULL_REQUEST_TEMPLATE.md":
         return DOCS

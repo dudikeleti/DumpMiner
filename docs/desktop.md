@@ -800,8 +800,11 @@ the app and the association.
 The `.rpm` is installed on Fedora in a container, where its `dumpminer` analyses
 the same dump.
 
-Each run then puts the three systems' files side by side, as a release holds
-them, checks that every installer is there, writes `latest.json`, copies each
+Each run also makes the [practice dump](practice.md)
+([`practice_dump.py`](../.github/scripts/practice_dump.py)), and answers its
+questions with the archives, on Windows and on Linux. Then it puts the three
+systems' files and the dump side by side, as a release holds them, checks that
+every installer is there, writes `latest.json`, copies each
 installer to a name without the version and writes the release notes' Download
 section from them
 ([`release_downloads.py`](../.github/scripts/release_downloads.py)), then

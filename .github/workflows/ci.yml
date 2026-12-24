@@ -883,6 +883,17 @@ jobs:
           cp -r corpus/DumpMiner.Corpus/bin/Release other-computer/program
           python3 .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/writer
 
+      # The dump that a release has to practise on, made as the release workflow makes it, in a folder that says nothing
+      # of the runner. It must hold nothing else that does, and DumpMiner must find what docs/practice.md says, here and
+      # on the other computers.
+      - name: Pack the practice dump and follow its page
+        run: |
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- \
+            generate --out /tmp/practice --scenario tea-shop --framework net10.0
+          python3 .github/scripts/practice_dump.py pack /tmp/practice/tea-shop.net10.0 other-computer/practice.zip
+          rm -r /tmp/practice
+          python3 .github/scripts/practice_dump.py check --page docs/practice.md other-computer/practice.zip dotnet "$DUMPMINER_CLI"
+
       # The system's own libraries that the processes loaded, as their user copies them from the image one ran in: no
       # symbol server has them, and the names of their functions are in the files alone.
       - name: Add the system's libraries to the program's files
@@ -930,6 +941,10 @@ jobs:
           key: ${{ needs.corpus-writer.outputs.key }}
           enableCrossOsArchive: true
           fail-on-cache-miss: true
+
+      - name: Follow the page of the practice dump
+        shell: bash
+        run: python .github/scripts/practice_dump.py check --page docs/practice.md other-computer/practice.zip dotnet "$DUMPMINER_CLI"
 
       - name: Read the dumps with the program's files at hand
         shell: bash

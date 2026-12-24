@@ -1,0 +1,117 @@
+name: Practice dump
+
+# Takes the dump that the latest release has to practise on, and the release's command-line tool, as a person would, and
+# answers the questions of docs/practice.md with them, on each system that opens the dump: the release's page must say
+# what the release's tool says. The tool of this branch must find the same answers, so that a change that breaks them
+# shows before the next release. Every pull request that changes the engine does the same with a dump of its own (ci.yml).
+
+on:
+  release:
+    types: [published]
+  schedule:
+    - cron: '23 5 * * 1'
+  workflow_dispatch:
+  pull_request:
+    branches: [master]
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - .github/workflows/practice-dump.yml
+
+permissions:
+  contents: read
+  attestations: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  published:
+    name: Published dump (${{ matrix.os }})
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            archive: linux-x64.tar.gz
+          - os: windows-latest
+            archive: win-x64.zip
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Find the release
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tag="${TAG:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # The first release with the dump is 2.3.0.
+          if [[ "$tag" =~ ^v2\.[0-2]\. ]]; then
+            echo "::notice::The latest release, $tag, is older than the practice dump."
+          else
+            echo "has-dump=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the dump and the command-line tool
+        if: steps.release.outputs.has-dump
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release \
+            --pattern DumpMiner-practice-dump.zip --pattern "dumpminer-*-${{ matrix.archive }}" --pattern SHA256SUMS
+          ls -l release
+          (cd release && sha256sum --check --ignore-missing --strict SHA256SUMS)
+          gh attestation verify release/DumpMiner-practice-dump.zip --repo "$GITHUB_REPOSITORY"
+
+      - name: Get the release's page
+        if: steps.release.outputs.has-dump
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ steps.release.outputs.tag }}
+          path: released
+          sparse-checkout: |
+            .github/scripts
+            docs
+
+      - name: Allow the reproduce sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Follow the release's page with its own tool
+        if: steps.release.outputs.has-dump
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z x release/dumpminer-*.zip > /dev/null
+            exe=dumpminer.exe
+          else
+            tar -xzf release/dumpminer-*.tar.gz
+            exe=dumpminer
+          fi
+          python released/.github/scripts/practice_dump.py check --page released/docs/practice.md release/DumpMiner-practice-dump.zip dumpminer-*/"$exe"
+
+      - name: Set up .NET
+        if: steps.release.outputs.has-dump
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Find the answers with the tool of this branch
+        if: steps.release.outputs.has-dump
+        run: |
+          dotnet build --configuration Release src/DumpMiner.Cli
+          python .github/scripts/practice_dump.py check release/DumpMiner-practice-dump.zip dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll

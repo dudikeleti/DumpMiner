@@ -211,6 +211,9 @@ Claude Desktop, VS Code and Grok Build.
 
 ## Quick start
 
+**No dump at hand?** [Practise on one](docs/practice.md): each release has the dump of
+a small program that crashed, with the program, the questions to ask and the answers.
+
 **In the app**: open a dump with the file dialog, by dropping it on the window,
 or with "Open with" from your file manager. The checks that read thread stacks
 run first, so a first verdict comes before the heap checks end. Underlined words
@@ -239,7 +242,7 @@ code and output format.
 | Dump of a process on | Format | Take it with | Open it on |
 |---|---|---|---|
 | Windows | Minidump (`.dmp`) | `dotnet-dump collect`, `procdump -ma` | Windows |
-| Linux | ELF core | `dotnet-dump collect`, `createdump` | Linux |
+| Linux | ELF core | `dotnet-dump collect`, `createdump` | Linux, Windows |
 | macOS | Mach-O core | `dotnet-dump collect`, `createdump` | macOS |
 
 To have .NET write a dump when the process crashes, set

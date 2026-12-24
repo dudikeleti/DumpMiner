@@ -49,6 +49,10 @@ commits or remote services, and do not attach dumps anywhere.
   calls to the app's page.
 - Never commit a dump, a core file or anything generated from one, and never add
   a `Signed-off-by` line for a person ([CONTRIBUTING.md](CONTRIBUTING.md#ai-assisted-contributions)).
-  The one exception to the first rule: the README's screenshots in `docs/images/`,
-  which show the desktop app on synthetic dumps that the [corpus](corpus/README.md)
-  generates, never a dump of a real process.
+  The exceptions to the first rule: the README's screenshots in `docs/images/` and
+  the quotes in [docs/practice.md](docs/practice.md), which show synthetic dumps that
+  the [corpus](corpus/README.md) generates, never a dump of a real process. The dump
+  that people practise on is not in the repository either: the release workflow makes
+  it and attaches it to the release, once
+  [`practice_dump.py`](.github/scripts/practice_dump.py) has found nothing in it of
+  the computer that made it.
