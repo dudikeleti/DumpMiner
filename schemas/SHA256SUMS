@@ -238,14 +238,14 @@ db48bc591ccb308fb1bbfa9a8d0c2709bda44dc372220f0c743cba0344d8b599  1.2/threadpool
 f5d9f6125052c0b4b29421dea6c5c7a785fd53cf0f0bc1f21491467e279a81da  1.2/type-report.schema.json
 8fae1107d1aaf1a2452d3f8afbe0fb39cd25d1469cd6de6adc90efeb030f407b  1.2/whatif-report.schema.json
 182ff78025931cf3dc28d71ae87d8def9530b0f22cc2205aa24c59636fe6b882  1.2/whatis-report.schema.json
-e338af097a206c4d51773d32eb967abe130b3ee1d0e75f0f87227b86c7d3522b  1.3/analysis-report.schema.json
+c59eed2737eee848e1028d47c348cd8280075d1300bb9eda40e62060a92e3592  1.3/analysis-report.schema.json
 8aee0ae68078dc26fe64bb3e8b90d24678b2fcf69f044228ec0a5cd1589f26c5  1.3/async-report.schema.json
 2091445c4ede44987f890ef6befd9a0a6a83be5d6bcacc3d19601c2e378ca141  1.3/decompile-report.schema.json
 b5a4e4f8736a0e9735145ffd18c4a2ba7e4402283e31f75765204a08003d2d59  1.3/diff-report.schema.json
 fbcdea729d16dc20a73d4011acc93ce54c978f3d1f0f332b0053f188a3fcb334  1.3/dump-info.schema.json
 02d19273c584629a2114687d03b15ccf8c67522a54f9ffa215fe53f0b90f0717  1.3/error-report.schema.json
 a993d838e9bd2bfe10e0a74a953d7be8fc7c80d83fc1de2b16ac3eba7d500e56  1.3/exception-list-report.schema.json
-78866b8ed5177f4c853375d4fc86a163a718a674db8e5fb53578ce92ee0ecea2  1.3/explanation.schema.json
+a7a92ac422a0e14fa78e41d28e5400f598c5726712678227982b3e3e1e803be8  1.3/explanation.schema.json
 f87684662a48f37e1679d1625f5b3148e66826b7b489ed87cc87a5e7dd2319af  1.3/field-list-report.schema.json
 4619d70033d38c430bf1c430e38e09747871fbdec9c4a92d682440c4fb46a59f  1.3/finalizer-queue-report.schema.json
 9a035d10d4228a7372494d52cda7594fd58f51750dc14fa6d81b72111355438c  1.3/handle-report.schema.json
@@ -254,7 +254,7 @@ d3016698a9e3de046698dea11ac030fa363bf1d6406d2a8e01bfdc08ac72b8ae  1.3/heap-query
 d347c5aafdbdf4c0061a7783ac56771dfb96cf4d45dc4053dc5222844f0ec282  1.3/heap-verification-report.schema.json
 4896135a3351aee2345fd7175850b5fe02fe88486b3f51dd36401bd92702aa78  1.3/investigation.schema.json
 5e2351d2105f650958aec3bfd9e616a359dcd600425c7a733223f00f043f681e  1.3/lock-report.schema.json
-9511c98b3bd7f1eef9a64c57ee54a6b95ed21d7fa9cee59706fa5e02d095a5e1  1.3/mcp-analysis-overview.schema.json
+043b25b01c2e9c654f3c8fae1310c5d873e016364fc51affbf20c913f29203e5  1.3/mcp-analysis-overview.schema.json
 694e3ab9cdb75d4a941f7c4380fb39cb6167b04919178bf54067967c4cc05207  1.3/mcp-async-list.schema.json
 b8503e225e18944fccb8e012f152e65077beb8cb6f15fc24491e083b426c072f  1.3/mcp-closed-dump.schema.json
 7f664e8e3bbac9b87ff569c24159d691967b0de4a87867e18930ea0bffc4029b  1.3/mcp-decompile-view.schema.json
@@ -264,7 +264,7 @@ d5b0839b79c5a95195fdae830b0c8d96da795e081543a76d51f39c82a0f21b61  1.3/mcp-diff-v
 949c45d6800e3890709e7f261123e7f2a972db9bd2cc0246298eeab6b72d5e98  1.3/mcp-extracted-modules.schema.json
 2211e065e9808a58c725af7fc5b61fb40d37c31aba41a580b2f37c1f4f73b0fb  1.3/mcp-field-list.schema.json
 e7fe4b859b017b9065338d72df78e80224400e9be5f27b6025b77561a4a7d763  1.3/mcp-finalizer-queue.schema.json
-31a5bfb32db30ea21ad66b2ed771148a896d1c4cb8a74152aa2ff5d57daa7d30  1.3/mcp-finding-detail.schema.json
+e39d8e96ce936cdb8f63415fc171ad43c0d54b5e746583769c6d3e48f2bd8f08  1.3/mcp-finding-detail.schema.json
 dda456a5355b2ae3b02725c9e965edffcc69dc2dbbdb760f85b681a37cc178a7  1.3/mcp-handle-list.schema.json
 825db9a0c352de8ddbf7271219c5e22e0b967513a2151e691eb259247d79f7d5  1.3/mcp-heap-query.schema.json
 3d14c5c2365064b5bb28728d1f6421a929411c475c83ab9d847524a2b42b1f5d  1.3/mcp-heap-verification.schema.json

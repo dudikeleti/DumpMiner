@@ -38,6 +38,13 @@ public sealed record RuledOut(string Reason)
     /// <summary><see cref="Reason"/> with each size it states to the byte, as SOS prints sizes; null when it states none.</summary>
     public string? ExactReason { get; init; }
 
+    /// <summary>
+    /// A fact, as a sentence, that is no problem the rule can show but that a reader must know before taking the dump for
+    /// a healthy one, such as what holds most of the heap. <see cref="Reason"/> holds it too, and the verdict repeats it
+    /// when no rule reported a finding.
+    /// </summary>
+    public string? Notable { get; init; }
+
     /// <summary>Evidence of what was examined.</summary>
     public IReadOnlyList<string> EvidenceIds { get; init; } = [];
 

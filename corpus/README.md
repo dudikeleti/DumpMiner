@@ -105,6 +105,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
 | `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
+| `live-calls` | trap: a contact centre's 24 live calls keep 46 MiB of transcripts in a `StringBuilder` each; the thread that transcribes and the one that shows calls to a supervisor both hold them, so no root holds them alone | live |
 | `aspnetcore-sync-over-async` | an ASP.NET Core storefront whose action `OrdersController.GetAvailability` blocks its thread-pool thread on `Task.Result` of a call to an inventory service that never answers; 48 requests in Kestrel starve the pool, so most of the calls are never even sent | live |
 | `aspnetcore-slow-dependency` | trap: the storefront's `api/v2` route awaits the same call instead: 48 requests wait for the inventory service as suspended calls, and no thread is blocked | live |
 | `efcore-captive-context` | a worker service registers `ShopContext` with `AddDbContext`, and its hosted service `OrderExportWorker` takes one in its constructor: the root scope makes the context, the singleton keeps it in `OrderExportWorker._db`, and its change tracker holds the 25,000 orders it exported with their 75,000 lines (Entity Framework Core over an in-memory SQLite database) | live |
@@ -146,7 +147,7 @@ Traps look like a problem to a careless rule but are not one: `busy-lock`,
 finalizer, `handled-exception` is not a crash, `awaiting-requests` is not sync
 over async, `pool-consumers` is not thread-pool starvation,
 `subscribed-widgets`, `event-subscribers-in-use` and `subscriptions-in-use` are
-not leaks, `batch-in-progress` is neither a leak nor memory growth,
+not leaks, `batch-in-progress` and `live-calls` are neither a leak nor memory growth,
 `observed-task-failures` has no unobserved task exception, `exception-log` and
 `scattered-exceptions` have no exception storm, `timers-in-use` and
 `repeating-work-in-use` have no timer leak, `http-clients-shared` does not

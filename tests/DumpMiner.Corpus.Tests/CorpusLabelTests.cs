@@ -1406,6 +1406,26 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "live-calls":
+                {
+                    // Both threads hold the switchboard, and nothing else does.
+                    string holder = facts["holderType"]!.GetValue<string>();
+                    ClrObject switchboard = Assert.Single(dump.Objects(holder));
+                    ClrThread[] threads = [.. facts["threads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.All(threads, t => Assert.Contains(t.EnumerateStackRoots(), r => r.Object.Address == switchboard.Address || r.Object.Type?.DisplayName?.Contains("DisplayClass", StringComparison.Ordinal) == true));
+                    Assert.DoesNotContain(dump.Runtime.EnumerateHandles(), h => h.Object.Address == switchboard.Address);
+
+                    // The transcripts are most of the heap.
+                    var (callType, field) = OpenDump.SplitMember(facts["heldBy"]!.GetValue<string>());
+                    ClrObject[] calls = [.. dump.Objects(callType)];
+                    Assert.Equal(facts["calls"]!.GetValue<int>(), calls.Length);
+                    Assert.All(calls, c => Assert.Equal("System.Text.StringBuilder", c.ReadObjectField(field).Type?.DisplayName));
+                    long text = 2L * calls.Length * facts["characters"]!.GetValue<int>();
+                    long heapBytes = dump.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Sum(o => (long)o.Size);
+                    Assert.True(text * 2 > heapBytes, $"the transcripts take {text:N0} of {heapBytes:N0} heap bytes");
+                    break;
+                }
+
             case "unobserved-task-exception":
                 {
                     // The kept sends: faulted, with the labelled exception, and not observed.

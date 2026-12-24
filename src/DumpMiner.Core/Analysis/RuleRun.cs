@@ -41,6 +41,13 @@ public sealed record RuleRun
     public string? ExactMessage { get; init; }
 
     /// <summary>
+    /// A fact, as a sentence, that the rule saw while it ruled its problem out and that a reader must know before taking
+    /// the dump for a healthy one, such as what holds most of the heap; null when there is none. <see cref="Message"/>
+    /// holds it too, and the verdict states it when no rule reported a finding.
+    /// </summary>
+    public string? Notable { get; init; }
+
+    /// <summary>
     /// Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out
     /// or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit, an
     /// engine crash, or running out of memory. A cancellation the caller asked for has none.

@@ -103,6 +103,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   that makes the call, and what holds the contexts. Nearly all of what such copies
   take is outside the managed heap, so DM0200 at best said that native memory was
   large ([DM0201](docs/rules/DM0201.md)).
+- "No known problem was found" now says where most of the memory is, when more than
+  half of the live heap, and at least 16 MiB, is in one place that no rule reports,
+  because several roots share it or only a thread's stack holds it: what the objects
+  are, how much they keep alive and through which field, such as 98.4 of 98.8 MiB
+  in `System.Char[]` held through `ScaleSession._transcript`
+  ([DM0102](docs/rules/DM0102.md#memory-that-no-single-root-holds)).
 
 ### Changed
 

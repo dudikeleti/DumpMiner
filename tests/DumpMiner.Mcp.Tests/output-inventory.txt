@@ -1146,6 +1146,7 @@ RuleRun.exactMessage                     generated-text
 RuleRun.findingIds                       generated
 RuleRun.helpUri                          generated
 RuleRun.message                          generated-text   # a failed rule's exception message is withheld like dump-text
+RuleRun.notable                          generated-text
 RuleRun.outcome                          generated
 RuleRun.problem                          generated
 RuleRun.reasonCode                       generated

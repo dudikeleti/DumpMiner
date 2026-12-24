@@ -87,7 +87,7 @@ internal static class VerdictBuilder
         string scope = Scope(dump);
         if (findings.Count == 0)
         {
-            string tally = Tally(runs);
+            string tally = $"{string.Concat(runs.Select(static r => r.Notable).OfType<string>().Select(static fact => $"{fact} "))}{Tally(runs)}";
             return undecided is { Clause: var clause, Remedy: var remedy, Lead: var lead }
                 ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. {lead}{clause}. {tally}{remedy}{scope}", FindingIds = [] }
                 : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
