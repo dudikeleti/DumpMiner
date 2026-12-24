@@ -257,7 +257,7 @@
             "x-dumpminer-open": true
           },
           "optimized": {
-            "description": "Whether that code is optimized. Optimized code keeps an argument only while the method still needs it, and the runtime may have inlined callees into it, so its arguments are often gone; null when it is not known.",
+            "description": "Whether that code is optimized. The JIT compiler records the location of few arguments in optimized code, and may have inlined callees into it, so its arguments often cannot be read; null when it is not known.",
             "type": [
               "boolean",
               "null"
@@ -278,7 +278,7 @@
                   "type": "string"
                 },
                 "available": {
-                  "description": "Whether the dump holds the argument's value. Unoptimized code keeps every argument on the stack; optimized code records an argument only where it is still live.",
+                  "description": "Whether the argument's value was read from the dump. Unoptimized code keeps every argument on the stack; in optimized code only one whose location the JIT compiler recorded can be read.",
                   "type": "boolean"
                 },
                 "candidates": {
@@ -325,7 +325,7 @@
               },
               {
                 "const": "arguments-unavailable",
-                "description": "The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read them; the frame was not run."
+                "description": "An argument could not be read, as the JIT compiler records the location of few in optimized code, or the stack could not be walked to read them; the frame was not run."
               },
               {
                 "const": "not-on-stack",
@@ -421,7 +421,7 @@
                   },
                   {
                     "const": "arguments-unavailable",
-                    "description": "The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read them; the frame was not run."
+                    "description": "An argument could not be read, as the JIT compiler records the location of few in optimized code, or the stack could not be walked to read them; the frame was not run."
                   },
                   {
                     "const": "not-on-stack",
