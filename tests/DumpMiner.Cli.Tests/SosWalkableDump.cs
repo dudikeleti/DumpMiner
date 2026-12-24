@@ -54,8 +54,8 @@ public sealed partial class SosAgreementTests
             File.Copy(dump, DumpPath);
             foreach (ulong gap in gaps)
             {
-                WriteToDump(DumpPath, gap, free);
-                WriteToDump(DumpPath, gap + sizeof(ulong), 0);
+                DumpMemory.Write(DumpPath, gap, free);
+                DumpMemory.Write(DumpPath, gap + sizeof(ulong), 0);
             }
         }
 
