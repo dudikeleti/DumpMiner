@@ -513,16 +513,19 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   address on top of the stack (`leaf-function`). A thread can also stop in a
   precode, the stub in no module that a call to a method goes through to the
   method's code or to the runtime to compile it; it keeps nothing on the stack
-  either, so its caller is found the same way. So is that of a thread stopped at
-  an entry of an ELF module's procedure linkage table, the stub through which a
-  call reaches a function of another module, which linkers write no call frame
-  information for: the entry is recognized by its jump, read from the dump, else
-  from a file of the same build. The frame a signal handler or
+  either, so its caller is found the same way. So is that of a thread stopped in
+  the page that Windows 11 24H2, Windows Server 2025 and later map right after
+  ntdll's image, in no module, with Control Flow Guard's check of every indirect
+  call, whose unwind information says the same. And so is that of a thread
+  stopped at an entry of an ELF module's procedure linkage table, the stub
+  through which a call reaches a function of another module, which linkers write
+  no call frame information for: the entry is recognized by its jump, read from
+  the dump, else from a file of the same build. The frame a signal handler or
   the exception dispatcher interrupted stands at the instruction that was
   running, such as the one that faulted (`interrupted-context`). A signal
-  handler that runs on a stack of its own, as the runtime's does when native code
-  crashes or the stack overflows, has its frames listed innermost, before the
-  code it interrupted.
+  handler that runs on a stack of its own, as the runtime's does when native
+  code crashes or the stack overflows, has its frames listed innermost, before
+  the code it interrupted.
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.

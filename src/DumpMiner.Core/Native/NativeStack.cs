@@ -156,9 +156,10 @@ internal static class NativeStack
                 }
 
                 UnwindStep step;
-                if (module is null && runtime is not null && ClrCode.InPrecodeHeap(runtime, ip))
+                if (module is null && (runtime is not null && ClrCode.InPrecodeHeap(runtime, ip) || modules.InImageExtension(ip)))
                 {
-                    // A thread stopped in a precode, as when it called a method that was not compiled yet.
+                    // A thread stopped in a precode, as when it called a method that was not compiled yet, or in Control
+                    // Flow Guard's check of an indirect call.
                     step = UnwindStep.ReturnAddress(registers.Clone(), stack, NativeFrameSource.LeafFunction);
                 }
                 else if (module is null)
