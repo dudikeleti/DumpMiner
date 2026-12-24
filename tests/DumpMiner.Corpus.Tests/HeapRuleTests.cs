@@ -285,6 +285,37 @@ public sealed class HeapRuleTests
             }
         }
 
+        if (Has("subscriptions", "leakedOfEach"))
+        {
+            JsonArray subscriptions = facts["subscriptions"]!.AsArray();
+            Assert.Equal(subscriptions.Count, report.Findings.Count(static f => f.RuleId == "DM0100"));
+            foreach (JsonNode? subscription in subscriptions)
+            {
+                string type = subscription!["type"]!.GetValue<string>();
+                string subscribedTo = subscription["subscribedTo"]!.GetValue<string>();
+                Finding finding = Single("DM0100", type);
+
+                // Stale addresses on a stack, as above.
+                long fewest = Fact("leakedOfEach") - 20;
+                Assert.InRange(Counter(finding, "subscribers-referenced-only-by-event"), fewest, Fact("leakedOfEach"));
+                Assert.True(Counter(finding, "retained-bytes") >= fewest * subscription["bytesOfEachAtLeast"]!.GetValue<long>());
+                Assert.Contains($"only by their subscriptions to {subscribedTo},", finding.Message.Text, StringComparison.Ordinal);
+
+                // The path goes from the root to one subscriber, and leaves out the callbacks before its own.
+                ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ObjectPathEvidence>());
+                Assert.Equal(subscribedTo, path.Root.Name);
+                Assert.Equal(type, path.Steps[^1].Type);
+                Assert.InRange(path.Steps.Count, 3, 20);
+            }
+
+            // Its handlers are the only collection that keeps much alive, and the leak says so already.
+            if (report.Findings.SingleOrDefault(f => f.Subjects.Any(static s => s.Id.EndsWith(".Bus.Handlers", StringComparison.Ordinal))) is { } handlers)
+            {
+                Assert.Equal([handlers.Id], Cited("DM0101"));
+                Assert.Equal([handlers.Id], Cited("DM0102"));
+            }
+        }
+
         if (Has("retainedBy", "minimumCount", "arrayBytes"))
         {
             Finding growth = Single("DM0101", facts["retainedBy"]!.GetValue<string>());

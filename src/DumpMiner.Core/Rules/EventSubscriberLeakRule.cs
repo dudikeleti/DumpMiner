@@ -8,7 +8,7 @@ using static DumpMiner.Rules.HeapFindings;
 
 namespace DumpMiner.Rules;
 
-/// <summary>DM0100: objects that only an event's delegate keeps alive, the shape of a missing unsubscribe.</summary>
+/// <summary>DM0100: objects that only their subscriptions keep alive, to an event or a cancellation token: the shape of a missing unsubscribe.</summary>
 internal sealed class EventSubscriberLeakRule : IRule
 {
     // Fewer subscribers of one type are not reported: a few handler objects kept only by an event can be intended.
@@ -20,20 +20,22 @@ internal sealed class EventSubscriberLeakRule : IRule
     public RuleDescriptor Descriptor { get; } = new()
     {
         Id = "DM0100",
-        Title = "Event subscribers kept alive only by the event",
+        Title = "Subscribers kept alive only by their subscriptions",
         Problem = MemoryLeak,
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
         Description =
-            "Reports at least 100 objects of one type that would be garbage if the events they subscribed to did not call "
+            "Reports at least 100 objects of one type that would be garbage if what they subscribed to did not call "
             + "them. That is the shape of a missing unsubscribe, such as closed windows or finished requests that still "
-            + "listen. An object that several events hold counts, and so does one that its own children or fields point back "
-            + "to; one that anything in use references or that an async call waits for does not, and an event that only a "
-            + "thread's stack holds is skipped. A lambda that captured variables stands for the object it runs for. Medium "
-            + "confidence: a program can keep handler objects alive through an event on purpose. At most 5 findings, largest "
-            + "first.",
+            + "listen. Besides events, it looks at callbacks registered with a cancellation token, observers of an Rx "
+            + "subject, recipients of a messenger and collections of handlers. An object that several subscriptions hold "
+            + "counts, and so does one that its own children or fields point back to; one that anything in use references or "
+            + "that an async call waits for does not, and an event that only a thread's stack holds is skipped. A lambda that "
+            + "captured variables stands for the object it runs for. A collection of handlers that the program made counts "
+            + "only when it keeps at least 16 MiB and 10% of the live heap alive this way. Medium confidence: a program can "
+            + "keep handler objects alive on purpose. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("{0} {1} objects are kept alive only by the event {2}, which holds at least {3} through them."),
-        OtherMessageFormats = [ByTwoEvents, ByMoreEvents],
+        OtherMessageFormats = [ByTwoEvents, ByMoreEvents, ByOneSubscription, ByTwoSubscriptions, ByMoreSubscriptions],
     };
 
     private static readonly CompositeFormat ByTwoEvents = CompositeFormat.Parse(
@@ -41,6 +43,15 @@ internal sealed class EventSubscriberLeakRule : IRule
 
     private static readonly CompositeFormat ByMoreEvents = CompositeFormat.Parse(
         "{0} {1} objects are kept alive only by the events {2}, {3} and {4} more, which together hold at least {5} through them.");
+
+    private static readonly CompositeFormat ByOneSubscription = CompositeFormat.Parse(
+        "{0} {1} objects are kept alive only by their subscriptions to {2}, which holds at least {3} through them.");
+
+    private static readonly CompositeFormat ByTwoSubscriptions = CompositeFormat.Parse(
+        "{0} {1} objects are kept alive only by their subscriptions to {2} and {3}, which together hold at least {4} through them.");
+
+    private static readonly CompositeFormat ByMoreSubscriptions = CompositeFormat.Parse(
+        "{0} {1} objects are kept alive only by their subscriptions to {2}, {3} and {4} more, which together hold at least {5} through them.");
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
@@ -50,34 +61,54 @@ internal sealed class EventSubscriberLeakRule : IRule
         }
 
         HeapGraph heap = context.Heap;
-        HeapDelegate[] delegates = [.. heap.MulticastDelegates.Where(static d => d.Invocations >= MinLeakedSubscribers && d.Root.Kind != RootKind.Stack)];
-        if (delegates.Length == 0)
-        {
-            return new RuledOut($"No event has {Count(MinLeakedSubscribers)} or more subscribers.");
-        }
-
         HeapDominators dominators = context.Dominators;
         ReferenceGraph graph = dominators.Graph;
-        List<BusyEvent> events = BusyEvent.Of(heap, graph, delegates);
-        List<Subscription> subscriptions = EventSubscribers.Read(heap, dominators, events, MinLeakedSubscribers, cancellationToken);
-        IReadOnlyList<EventLeak> leaks = EventRetention.Find(
-            graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, new AsyncRoles(heap, graph).Of, subscriptions, MinLeakedSubscribers, MaxFindings, cancellationToken);
-        return leaks.Count > 0
-            ? new Detected([.. leaks.Select(l => Report(context, heap, graph, events, l))])
-            : new RuledOut($"{Count(events.Count)} {(events.Count == 1 ? "event has" : "events have")} {Count(MinLeakedSubscribers)} or more subscribers, but events alone keep no {Count(MinLeakedSubscribers)} subscribers of one type alive.");
+        List<BusyEvent> events = BusyEvent.Of(heap, graph, heap.MulticastDelegates.Where(static d => d.Invocations >= MinLeakedSubscribers && d.Root.Kind != RootKind.Stack));
+        HashSet<int> delegateLists = [.. heap.MulticastDelegates.Select(d => ClrDelegates.InvocationList(heap.GetObject(d.Address), d.Layout)).OfType<ulong>().Select(graph.NodeOf)];
+        List<HandlerList> lists = SubscriptionLists.Find(heap, dominators, delegateLists, MinLeakedSubscribers, cancellationToken);
+        List<SubscriptionSource> sources = [.. events, .. lists];
+        if (sources.Count == 0)
+        {
+            return new RuledOut($"No event, cancellation token or list of handlers has {Count(MinLeakedSubscribers)} or more subscribers.");
+        }
+
+        List<Subscription> subscriptions = EventSubscribers.Read(heap, dominators, sources, MinLeakedSubscribers, cancellationToken);
+        long threshold = SignificantBytes(heap.LiveBytes);
+        EventLeak[] leaks =
+        [
+            .. EventRetention.Find(
+                    graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, new AsyncRoles(heap, graph).Of, subscriptions, MinLeakedSubscribers, MaxFindings + lists.Count, cancellationToken)
+                .Where(l => l.Bytes >= threshold || l.Events.Any(e => sources[e.Event] is not HandlerList { IsCertain: false }))
+                .Take(MaxFindings),
+        ];
+        return leaks.Length > 0
+            ? new Detected([.. leaks.Select(l => Report(context, heap, graph, sources, l))])
+            : new RuledOut(NoLeak(events.Count, lists.Count));
     }
 
-    private static Finding Report(RuleContext context, HeapGraph heap, ReferenceGraph graph, List<BusyEvent> events, EventLeak leak)
+    private static string NoLeak(int events, int lists)
+    {
+        string busy = (events, lists) switch
+        {
+            (_, 0) => RuleSupport.Count(events, "event has", "events have"),
+            (0, _) => RuleSupport.Count(lists, "cancellation token or list of handlers has", "cancellation tokens and lists of handlers have"),
+            _ => $"{RuleSupport.Count(events, "event", "events")} and {RuleSupport.Count(lists, "cancellation token or list of handlers", "cancellation tokens and lists of handlers")} have",
+        };
+        return $"{busy} {Count(MinLeakedSubscribers)} or more subscribers, but {(lists == 0 ? "events" : "they")} alone keep no {Count(MinLeakedSubscribers)} subscribers of one type alive.";
+    }
+
+    private static Finding Report(RuleContext context, HeapGraph heap, ReferenceGraph graph, List<SubscriptionSource> sources, EventLeak leak)
     {
         string typeName = TypeName(leak.Type);
         string shortName = ShortName(typeName);
         string count = Count(leak.Subscribers.Count);
-        string[] names = [.. leak.Events.Select(e => events[e.Event].Name)];
+        string[] names = [.. leak.Events.Select(e => sources[e.Event].Name)];
+        bool onlyEvents = leak.Events.All(e => sources[e.Event].Kind == SubscriptionKind.Event);
 
         List<string> pathIds = [];
         foreach (EventShare share in leak.Events.Take(2))
         {
-            if (PathTo(heap, graph, events[share.Event], share.Example, shortName) is { } path)
+            if (sources[share.Event].PathTo(heap, graph, share.Example, shortName) is { } path)
             {
                 pathIds.Add(context.AddEvidence(path));
             }
@@ -92,8 +123,8 @@ internal sealed class EventSubscriberLeakRule : IRule
         string countId = context.AddEvidence(new CounterEvidence
         {
             Title = names.Length == 1
-                ? $"{HandlersOf(leak.Events[0])} call {count} {shortName} objects that nothing else keeps alive"
-                : $"{count} {shortName} objects that only their handlers in {Count(names.Length)} events keep alive",
+                ? $"{HandlersOf(leak.Events[0], $"{count} {shortName} objects")} that nothing else keeps alive"
+                : $"{count} {shortName} objects that only their handlers in {Count(names.Length)} {(onlyEvents ? "events" : "places")} keep alive",
             Name = "subscribers-referenced-only-by-event",
             Value = leak.Subscribers.Count,
             Unit = CounterUnit.Count,
@@ -103,9 +134,9 @@ internal sealed class EventSubscriberLeakRule : IRule
         [
             .. leak.Events.Take(MaxListed).Select(e => context.AddEvidence(new CounterEvidence
             {
-                Title = $"{HandlersOf(e)} call {(e.Subscribers == leak.Subscribers.Count ? "these objects" : $"{Count(e.Subscribers)} of these objects")}",
+                Title = HandlersOf(e, e.Subscribers == leak.Subscribers.Count ? "these objects" : $"{Count(e.Subscribers)} of these objects"),
                 Name = "handlers-of-event",
-                Value = e.Handlers,
+                Value = sources[e.Event].Kind == SubscriptionKind.Recipients ? e.Subscribers : e.Handlers,
                 Unit = CounterUnit.Count,
             })),
         ];
@@ -113,13 +144,13 @@ internal sealed class EventSubscriberLeakRule : IRule
         {
             [var only] => only,
             [var one, var two] => $"{one} and {two}",
-            _ => $"{names[0]}, {names[1]} and {Count(names.Length - 2)} more events",
+            _ => $"{names[0]}, {names[1]} and {Count(names.Length - 2)} more{(onlyEvents ? " events" : "")}",
         }}"));
         string[] otherIds =
         [
             .. leak.Others.Take(MaxListed).Select(o => context.AddEvidence(new CounterEvidence
             {
-                Title = $"{Count(o.Count)} {ShortName(TypeName(o.Type))} {(o.Count == 1 ? "subscriber" : "subscribers")} of {string.Join(", ", o.Events.Take(MaxListed).Select(e => events[e.Event].Name))} also {(o.Count == 1 ? "keeps" : "keep")} some of that memory alive",
+                Title = $"{Count(o.Count)} {ShortName(TypeName(o.Type))} {(o.Count == 1 ? "subscriber" : "subscribers")} of {string.Join(", ", o.Events.Take(MaxListed).Select(e => sources[e.Event].Name))} also {(o.Count == 1 ? "keeps" : "keep")} some of that memory alive",
                 Name = "other-subscribers",
                 Value = o.Count,
                 Unit = CounterUnit.Count,
@@ -138,30 +169,33 @@ internal sealed class EventSubscriberLeakRule : IRule
                 .. names.Length > 2 ? new[] { new MessageArgument { Text = Count(names.Length - 2), EvidenceId = countId } } : [],
                 new MessageArgument { Text = Bytes(leak.Bytes), ExactText = ExactBytes(leak.Bytes), EvidenceId = bytesId },
             ],
-            subjects: [Subject.Type(typeName), .. leak.Events.SelectMany(e => events[e.Event].Fields(heap)).Distinct()],
+            subjects: [Subject.Type(typeName), .. leak.Events.SelectMany(e => sources[e.Event].Fields(heap)).Distinct()],
             evidenceIds: [.. pathIds, countId, .. shareIds, bytesId, .. otherIds, .. StackGapEvidence(context, heap)],
-            messageFormat: names.Length switch { 1 => null, 2 => ByTwoEvents, _ => ByMoreEvents },
+            messageFormat: names.Length switch
+            {
+                1 => onlyEvents ? null : ByOneSubscription,
+                2 => onlyEvents ? ByTwoEvents : ByTwoSubscriptions,
+                _ => onlyEvents ? ByMoreEvents : ByMoreSubscriptions,
+            },
             doubt: DoubtGivenStackGaps(
                 "One dump cannot show whether the program keeps the subscribers alive on purpose, as a plug-in that only listens does.",
                 heap.UnscannedThreads.Count));
 
         string TypeName(int type) => graph.Types[type].DisplayName ?? HeapGraph.UnknownType;
 
-        string HandlersOf(EventShare share)
+        string HandlersOf(EventShare share, string subscribers)
         {
-            BusyEvent @event = events[share.Event];
-            string objects = @event.Lists.Count == 1 ? "" : $", on {Count(@event.Lists.Count)} objects,";
-            return $"{Count(share.Handlers)} of the {Count(@event.Invocations)} handlers of {@event.Name}{objects}";
+            SubscriptionSource source = sources[share.Event];
+            string name = source.Objects == 1 ? source.Name : $"{source.Name}, on {Count(source.Objects)} objects,";
+            string of = $"{Count(share.Handlers)} of the {Count(source.Count)}";
+            return source.Kind switch
+            {
+                SubscriptionKind.Recipients => $"{Count(share.Subscribers)} of the {Count(source.Count)} recipients registered with {name} are {subscribers}",
+                SubscriptionKind.Cancellation => $"{of} callbacks registered with the CancellationTokenSource {name} call {subscribers}",
+                SubscriptionKind.Observers => $"{of} observers of {name} call {subscribers}",
+                SubscriptionKind.Handlers => $"{of} handlers in {name} call {subscribers}",
+                _ => $"{of} handlers of {name} call {subscribers}",
+            };
         }
-    }
-
-    // The chain from the root to the event's delegate, then through the handler to the subscriber: the shortest chain from
-    // the root could go through another event of the same object.
-    private static ObjectPathEvidence? PathTo(HeapGraph heap, ReferenceGraph graph, BusyEvent @event, Subscription example, string typeName)
-    {
-        HeapDelegate multicast = @event.Lists[example.List];
-        return heap.FindPath(multicast.Root.Object, multicast.Address) is { } toEvent && heap.FindPath(graph.Address(example.Handler), graph.Address(example.Subscriber)) is { } toSubscriber
-            ? heap.DescribePath(multicast.Root, [.. toEvent, graph.Address(example.List), .. toSubscriber], $"How {@event.Name} reaches a {typeName}")
-            : null;
     }
 }

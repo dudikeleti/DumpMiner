@@ -1,0 +1,413 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Runtime.InteropServices;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Rules;
+
+/// <summary>
+/// Finds what keeps many subscriptions without being an event: the callbacks registered with a cancellation token, the
+/// observers of an Rx subject, the recipients of a messenger, and collections of handlers, such as those of an event
+/// aggregator or of the events that .NET keeps in a dictionary. A queue of work is none of these: each of its delegates
+/// runs once.
+/// </summary>
+internal sealed class SubscriptionLists
+{
+    private const string CallbackNode = "System.Threading.CancellationTokenSource+CallbackNode";
+    private const string CancellationToken = "System.Threading.CancellationToken";
+
+    // The key of the maps that the MVVM Toolkit's messenger keeps its recipients in.
+    private const string Recipient = ".Mvvm.Messaging.StrongReferenceMessenger+Recipient";
+
+    // The objects between a list and a delegate it leads to, such as the operators of an Rx query, and the entries of a
+    // list looked at to tell whether it holds handlers.
+    private const int MaxLinks = 64;
+    private const int Sample = 64;
+
+    // The objects between a list and the field to name it by, such as a list, a dictionary and a subject.
+    private const int MaxOwners = 10;
+
+    private static readonly string[] QueuePrefixes =
+    [
+        "System.Collections.Generic.Queue<",
+        "System.Collections.Generic.Stack<",
+        "System.Collections.Generic.PriorityQueue<",
+        "System.Collections.Generic.Deque<",
+        "System.Collections.Concurrent.ConcurrentQueueSegment<",
+        "System.Collections.Concurrent.ConcurrentBag<",
+        "System.Threading.ThreadPoolWorkQueue",
+    ];
+
+    // What the types that stand between a list and a handler are called.
+    private static readonly string[] SubscriptionWords = ["Subscri", "Handler", "Observer", "Listener", "Callback", "Registration", "Subject", "EventInvoke", "System.Reactive."];
+
+    // Types that only pass on what they are part of: the field to name is above them.
+    private static readonly string[] PartPrefixes = ["System.Collections.", "System.Reactive.", "System.Threading.CancellationTokenSource", "CommunityToolkit.Mvvm.Messaging.", "Microsoft.Toolkit.Mvvm.Messaging."];
+
+    private readonly HeapGraph _heap;
+    private readonly HeapDominators _dominators;
+    private readonly ReferenceGraph _graph;
+    private readonly int _minHandlers;
+    private readonly CancellationToken _cancellationToken;
+    private readonly TypeKind[] _kinds;
+
+    private SubscriptionLists(HeapGraph heap, HeapDominators dominators, int minHandlers, CancellationToken cancellationToken)
+    {
+        _heap = heap;
+        _dominators = dominators;
+        _graph = dominators.Graph;
+        _minHandlers = minHandlers;
+        _cancellationToken = cancellationToken;
+        _kinds = [.. _graph.Types.Select(KindOf)];
+    }
+
+    private enum TypeKind : byte
+    {
+        Other,
+        Array,
+        Delegate,
+
+        /// <summary>A delegate that returns a value, such as a factory: whoever calls it wants the value.</summary>
+        Factory,
+
+        /// <summary>An object of a collection that hands each of its items out once.</summary>
+        Queue,
+
+        /// <summary>A callback registered with a cancellation token source: an item of a linked list.</summary>
+        Callback,
+
+        /// <summary>An object that can stand between a list and a delegate.</summary>
+        Link,
+    }
+
+    /// <summary>The lists with at least <paramref name="minHandlers"/> handlers, in name order.</summary>
+    /// <param name="heap">The live heap.</param>
+    /// <param name="dominators">Its graph and dominators.</param>
+    /// <param name="events">The lists that multicast delegates use, which are not looked at again.</param>
+    /// <param name="minHandlers">The fewest handlers of a list.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    public static List<HandlerList> Find(HeapGraph heap, HeapDominators dominators, IReadOnlySet<int> events, int minHandlers, CancellationToken cancellationToken) =>
+        new SubscriptionLists(heap, dominators, minHandlers, cancellationToken).Find(events);
+
+    private List<HandlerList> Find(IReadOnlySet<int> events)
+    {
+        List<int> arrays = [];
+        HashSet<int> queued = [];
+        Dictionary<ulong, List<int>> callbacks = [];
+        for (int node = _graph.FirstObject; node < _graph.NodeCount; node++)
+        {
+            if ((node & 0xFFFF) == 0)
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            switch (Kind(node))
+            {
+                case TypeKind.Array when _graph.Graph.Successors(node).Length >= _minHandlers && !events.Contains(node):
+                    arrays.Add(node);
+                    break;
+                case TypeKind.Queue:
+                    foreach (int part in _graph.Graph.Successors(node))
+                    {
+                        queued.Add(part);
+                    }
+
+                    break;
+                case TypeKind.Callback when _heap.GetObject(_graph.Address(node)).TryReadObjectField("Registrations", out ClrObject registrations) && registrations.IsValid:
+                    (CollectionsMarshal.GetValueRefOrAddDefault(callbacks, registrations.Address, out _) ??= []).Add(node);
+                    break;
+            }
+        }
+
+        List<Found> found = [];
+        foreach ((ulong registrations, List<int> nodes) in callbacks)
+        {
+            if (nodes.Count >= _minHandlers && Callbacks(registrations, nodes) is { } list)
+            {
+                found.Add(list);
+            }
+        }
+
+        foreach (int array in arrays)
+        {
+            _cancellationToken.ThrowIfCancellationRequested();
+            if (!queued.Contains(array) && Handlers(array) is { } list)
+            {
+                found.Add(list);
+            }
+        }
+
+        return found.Count == 0 ? [] : Named(found);
+    }
+
+    // The callbacks of one cancellation token source. The object that a callback runs for is the state it was registered
+    // with, or what its delegate calls: Register(Action) passes the delegate as the state of a callback of .NET's own.
+    private Found? Callbacks(ulong registrations, List<int> nodes)
+    {
+        List<ListedHandler> handlers = [];
+        int registered = 0;
+        foreach (int node in nodes)
+        {
+            ClrObject callback = _heap.GetObject(_graph.Address(node));
+            int before = handlers.Count;
+            foreach (string field in (ReadOnlySpan<string>)["CallbackState", "Callback"])
+            {
+                if (callback.TryReadObjectField(field, out ClrObject called) && called is { IsValid: true, Type.IsString: false } && _graph.NodeOf(called.Address) is >= 0 and var calledNode)
+                {
+                    handlers.Add(new ListedHandler(node, calledNode, called, calledNode));
+                }
+            }
+
+            registered += handlers.Count > before ? 1 : 0;
+        }
+
+        return registered >= _minHandlers
+            ? new Found(
+                _heap.GetObject(registrations).TryReadObjectField("Source", out ClrObject source) && source.IsValid ? source.Address : registrations,
+                registrations, nodes, handlers, registered, SubscriptionKind.Cancellation, [.. nodes.Select(_graph.Address)])
+            : null;
+    }
+
+    // The handlers in an array; null when it is no list of handlers. An array of something else is told by its first items.
+    private Found? Handlers(int array)
+    {
+        int[] items = _graph.Graph.Successors(array).ToArray();
+        string type = _graph.Type(array)?.DisplayName ?? "";
+        bool messenger = type.Contains(Recipient, StringComparison.Ordinal);
+        List<ListedHandler> handlers = [];
+        HashSet<ulong> inside = [];
+        HashSet<int> read = [];
+        int registered = 0;
+        for (int i = 0; i < items.Length; i++)
+        {
+            if (i == Sample && handlers.Count == 0)
+            {
+                return null;
+            }
+
+            // The key and the value of an entry can be the same object.
+            int item = items[i];
+            if (!read.Add(item))
+            {
+                continue;
+            }
+
+            int before = handlers.Count;
+            if (messenger && Kind(item) == TypeKind.Other)
+            {
+                handlers.Add(new ListedHandler(array, item, _heap.GetObject(_graph.Address(item)), item));
+            }
+            else
+            {
+                handlers.AddRange(ThroughLinks(array, item, inside));
+            }
+
+            registered += handlers.Count > before ? 1 : 0;
+        }
+
+        return registered >= _minHandlers
+            ? new Found(
+                _graph.Address(array), _graph.Address(array), [array], handlers, registered,
+                messenger ? SubscriptionKind.Recipients : type.Contains("System.Reactive.", StringComparison.Ordinal) || type.StartsWith("System.IObserver<", StringComparison.Ordinal) ? SubscriptionKind.Observers : SubscriptionKind.Handlers,
+                inside)
+            : null;
+    }
+
+    // The delegates that an item of a list leads to through objects that stand between them and that only the item keeps
+    // alive. A delegate that calls one of these is their own.
+    private IEnumerable<ListedHandler> ThroughLinks(int array, int item, HashSet<ulong> inside)
+    {
+        if (Kind(item) == TypeKind.Delegate)
+        {
+            return Single(item, item).Select(d => new ListedHandler(array, item, d.Delegate, d.Witness));
+        }
+
+        if (Kind(item) is not (TypeKind.Link or TypeKind.Array))
+        {
+            return [];
+        }
+
+        List<(int Node, int Witness)> links = [(item, item)];
+        HashSet<int> seen = [item];
+        List<(int Node, int Witness)> delegates = [];
+        for (int next = 0; next < links.Count && links.Count <= MaxLinks; next++)
+        {
+            (int node, int witness) = links[next];
+            foreach (int child in _graph.Graph.Successors(node))
+            {
+                TypeKind kind = Kind(child);
+                if (kind is not (TypeKind.Link or TypeKind.Array or TypeKind.Delegate) || !IsOnlyFor(child, seen) || !seen.Add(child))
+                {
+                    continue;
+                }
+
+                (kind == TypeKind.Delegate ? delegates : links).Add((child, _dominators.Index.IsDeadEnd(child) ? witness : child));
+            }
+        }
+
+        if (delegates.Count == 0)
+        {
+            return [];
+        }
+
+        inside.UnionWith(seen.Select(_graph.Address));
+        return
+        [
+            .. delegates.SelectMany(d => Single(d.Node, d.Witness))
+                .Where(d => ClrDelegates.Target(d.Delegate) is not { } target || !seen.Contains(_graph.NodeOf(target.Address)))
+                .Select(d => new ListedHandler(array, item, d.Delegate, d.Witness)),
+        ];
+
+        bool IsOnlyFor(int child, HashSet<int> links) => _dominators.Index.IsDeadEnd(child) || (_dominators.Index.KeptNumber(child) >= 0 && links.Contains(_dominators.Index.Dominator(child)));
+    }
+
+    // A delegate that calls several others stands for each of them.
+    private IEnumerable<(ClrObject Delegate, int Witness)> Single(int node, int witness)
+    {
+        ClrObject handler = _heap.GetObject(_graph.Address(node));
+        return ClrDelegates.Layout(handler.Type!) is { } layout && ClrDelegates.InvocationCount(handler, layout) > 1
+            ? ClrDelegates.Invocations(handler, layout).Select(d => (d, _graph.NodeOf(d.Address) is >= 0 and var each && !_dominators.Index.IsDeadEnd(each) ? each : witness))
+            : [(handler, witness)];
+    }
+
+    // One list for each name: a messenger has a map of recipients for each type of message, and many objects of a type can
+    // each have a list in the same field.
+    private List<HandlerList> Named(List<Found> found)
+    {
+        using var holders = new HeapHolders(_heap, _dominators, _cancellationToken);
+        return
+        [
+            .. found.Select(list => (List: list, Owner: OwnerOf(list, holders)))
+                .GroupBy(static l => (l.Owner.Name, l.Owner.IsField, l.List.Kind))
+                .OrderBy(static g => g.Key.Name, StringComparer.Ordinal).ThenBy(static g => g.Key.Kind)
+                .Select(g => new HandlerList(
+                    g.Key.Name,
+                    g.Key.Kind,
+                    g.Key.IsField,
+                    g.Key.Kind == SubscriptionKind.Recipients
+                        ? g.SelectMany(static l => l.List.Handlers).Select(static h => h.Called.Address).Distinct().Count()
+                        : g.Sum(static l => (long)l.List.Registered),
+                    g.Select(static l => l.Owner.Address).Distinct().Count(),
+                    [.. g.SelectMany(static l => l.List.Handlers)],
+                    Chains(g.Select(static l => l.List), holders))),
+        ];
+    }
+
+    private static Dictionary<int, RootChain> Chains(IEnumerable<Found> lists, HeapHolders holders)
+    {
+        Dictionary<int, RootChain> chains = [];
+        foreach (Found list in lists)
+        {
+            if (holders.ChainTo(list.Container) is { } chain)
+            {
+                foreach (int node in list.Lists)
+                {
+                    chains[node] = chain;
+                }
+            }
+        }
+
+        return chains;
+    }
+
+    // The field that has the list: the nearest one of an object that is more than a part of it. The objects between the list
+    // and its handlers often point back at it, and a token is a copy that many objects have.
+    private (string Name, bool IsField, ulong Address) OwnerOf(Found list, HeapHolders holders)
+    {
+        ulong address = list.Address;
+        HashSet<ulong> subscribers = [.. list.Handlers.Select(static h => h.Called.Address)];
+        string? nearest = null;
+        for (int i = 0; i < MaxOwners; i++)
+        {
+            HeapHolder? owner = holders.Of(address)
+                .Where(h => !list.Inside.Contains(h.Referrer) && !subscribers.Contains(h.Referrer))
+                .GroupBy(static h => h.Field, StringComparer.Ordinal)
+                .OrderBy(g => g.First() is { Referrer: not 0 } copy && _heap.FieldTo(copy.Referrer, address)?.Type?.DisplayName == CancellationToken)
+                .ThenByDescending(static g => g.First().Referrer == 0)
+                .ThenByDescending(static g => ClrTasks.IsProgramMethod(g.Key))
+                .ThenBy(static g => g.Count())
+                .Select(static g => (HeapHolder?)g.First())
+                .FirstOrDefault();
+            if (owner is not { } holder)
+            {
+                // An item of another collection, such as the list of handlers for one type of message.
+                if (holders.ArrayWith(address) is not { } array)
+                {
+                    break;
+                }
+
+                address = array;
+                continue;
+            }
+
+            nearest = holder.Field;
+            if (holder.Referrer == 0 || !PartPrefixes.Any(p => _heap.TypeOf(holder.Referrer).StartsWith(p, StringComparison.Ordinal)))
+            {
+                return (holder.Field, true, address);
+            }
+
+            address = holder.Referrer;
+        }
+
+        return nearest is null ? ($"a {_heap.TypeOf(address)}", false, address) : (nearest, true, address);
+    }
+
+    private TypeKind Kind(int node) => _graph.TypeNumber(node) is >= 0 and var number ? _kinds[number] : TypeKind.Other;
+
+    private TypeKind KindOf(ClrType type)
+    {
+        string name = type.DisplayName ?? "";
+        if (type.IsArray)
+        {
+            return TypeKind.Array;
+        }
+
+        if (ClrDelegates.IsDelegate(type))
+        {
+            return name.StartsWith("System.Func<", StringComparison.Ordinal) && !name.EndsWith("System.Threading.Tasks.Task>", StringComparison.Ordinal) && !name.EndsWith("System.Threading.Tasks.ValueTask>", StringComparison.Ordinal)
+                ? TypeKind.Factory
+                : TypeKind.Delegate;
+        }
+
+        return name == CallbackNode ? TypeKind.Callback
+            : QueuePrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)) ? TypeKind.Queue
+            : _heap.IsContainer(type) || SubscriptionWords.Any(w => WithoutArguments(name).Contains(w, StringComparison.Ordinal)) ? TypeKind.Link
+            : TypeKind.Other;
+    }
+
+    // Task<OrderHandler> is not a handler.
+    private static string WithoutArguments(string name)
+    {
+        if (!name.Contains('<', StringComparison.Ordinal))
+        {
+            return name;
+        }
+
+        Span<char> kept = name.Length <= 512 ? stackalloc char[name.Length] : new char[name.Length];
+        int length = 0;
+        int depth = 0;
+        foreach (char c in name)
+        {
+            depth -= c == '>' ? 1 : 0;
+            if (depth == 0 && c is not ('<' or '>'))
+            {
+                kept[length++] = c;
+            }
+
+            depth += c == '<' ? 1 : 0;
+        }
+
+        return new string(kept[..length]);
+    }
+
+    /// <param name="Address">The object to name the list by: the array, or the cancellation token source.</param>
+    /// <param name="Container">The object that leads to all of its items: the array, or what has the first item of a linked list.</param>
+    /// <param name="Lists">The nodes that make the list: what they reference are its items.</param>
+    /// <param name="Handlers">What its items call.</param>
+    /// <param name="Registered">How many of its items call something.</param>
+    /// <param name="Kind">What it is.</param>
+    /// <param name="Inside">The objects between the list and the delegates.</param>
+    private sealed record Found(ulong Address, ulong Container, IReadOnlyList<int> Lists, List<ListedHandler> Handlers, int Registered, SubscriptionKind Kind, HashSet<ulong> Inside);
+}

@@ -48,6 +48,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `event-handler-leak` | 20,000 closed widgets stay reachable through a static event | live |
 | `singleton-event-leak` | 20,000 closed views stay reachable through an instance event of a singleton | live |
 | `event-leak-shapes` | five kinds of closed views, 800 of each, stay reachable only through events although more than one object references each: views that listen to two static events, that subscribed twice to one and keep the handler in a field, whose buttons point back at them and listen too, that listen with lambdas, and that listen to two events of a singleton; 200 more of each are open | live |
+| `token-callback-leak` | 800 finished jobs of each of three types stay reachable only through callbacks registered with a token that lives as long as the program, by a method, by a static lambda with a state and by a lambda that captures a variable; 800 linked cancellation token sources were never disposed; 200 more of each are in use | live |
+| `subscription-leaks` | 800 finished jobs of each of three types stay reachable only through a subject of Rx, the MVVM Toolkit's messenger and the program's own event aggregator; 200 more of each are in use | live |
 | `blocked-finalizer` | a finalizer blocks forever; 10,000 objects wait in the finalization queue | live |
 | `finalizer-asleep` | a finalizer calls `Thread.Sleep(Timeout.Infinite)` to wait for an interrupt that never comes; 10,000 objects wait in the finalization queue | live |
 | `finalizer-lock-wait` | a finalizer waits for a lock that another thread holds forever; 10,000 objects wait in the queue | live |
@@ -67,6 +69,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `pool-consumers` | trap: 6 consumers hold pool threads in `NetworkStream.Read` in `StockEventConsumers.Consume`, and `LinkHealth.Poll` sleeps on another between checks, but the program raised the pool's minimum, short errands left pool threads idle, and nothing is queued | live |
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
 | `event-subscribers-in-use` | trap: 1,000 subscribers of each of five kinds, all in use: open views that listen to two events, open views that listen with lambdas, the hits of a search that runs on a thread and whose own event unsubscribes them, the colors of the lines in the open document, which only the lines' events and the theme's hold, and running exports held by a monitor that lives only through an event; 3,000 async calls also wait for the next event, and only the event leads to them | live |
+| `subscriptions-in-use` | trap: 1,000 jobs of each of six types run and are registered with a token, a subject and a messenger; 4,000 async calls wait until the token is canceled, and mostly only the token leads to them; a table of 1,000 commands and a queue of 1,000 labels to print hold them only through delegates | live |
 | `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run. It holds the printer's lock, which nothing waits for, in the sync block the runtime made when a static set took the printer's hash code | live |
 | `unobserved-task-exception` | 250 receipts sent without awaiting them fault with `InvalidOperationException` thrown in `ReceiptMailer.Deliver`, and no code observes the exceptions: 150 tasks are kept in a list, 100 are unreachable but not yet collected (the process runs in a no-GC region) | live |
 | `observed-task-failures` | trap: 200 receipts fault the same way, but each send is awaited and its exception logged; the faulted tasks and 200 canceled polls are kept in a list. Near misses: three pending `Task.WhenAll` batches hold four more refused receipts, which they observe when they complete: one directly, two in a list, and one in an array of `Task<int>` | live |
@@ -132,8 +135,8 @@ Traps look like a problem to a careless rule but are not one: `busy-lock`,
 `bounded-cache` is not memory growth, `slow-finalizer` is not a blocked
 finalizer, `handled-exception` is not a crash, `awaiting-requests` is not sync
 over async, `pool-consumers` is not thread-pool starvation,
-`subscribed-widgets` and `event-subscribers-in-use` are not leaks,
-`batch-in-progress` is neither a leak nor memory growth,
+`subscribed-widgets`, `event-subscribers-in-use` and `subscriptions-in-use` are
+not leaks, `batch-in-progress` is neither a leak nor memory growth,
 `observed-task-failures` has no unobserved task exception, `exception-log` and
 `scattered-exceptions` have no exception storm, `timers-in-use` has no timer
 leak, `http-clients-shared` does not create an `HttpClient` per use,

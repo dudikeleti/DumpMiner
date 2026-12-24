@@ -939,6 +939,55 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "token-callback-leak" or "subscription-leaks":
+                {
+                    int leaked = facts["leakedOfEach"]!.GetValue<int>();
+                    int inUse = facts["inUseOfEach"]!.GetValue<int>();
+                    JsonNode[] subscriptions = [.. facts["subscriptions"]!.AsArray().Select(static s => s!)];
+                    ClrObject[] roots = [.. dump.Heap.EnumerateRoots().Where(static r => r.RootKind != ClrRootKind.Stack).Select(static r => r.Object)];
+
+                    // A callback of a token leads to the next one, and a linked source to its own callback.
+                    ulong[] callbacks = [.. dump.Objects("System.Threading.CancellationTokenSource+CallbackNode").Select(static o => o.Address)];
+                    HashSet<ulong> alive = Reached(dump, roots, []);
+                    HashSet<ulong> withoutSubscriptions = Reached(dump, roots, [.. subscriptions.Select(s => Source(s["subscribedTo"]!.GetValue<string>()).Address), .. callbacks]);
+                    foreach (string type in subscriptions.Select(static s => s["type"]!.GetValue<string>()))
+                    {
+                        ClrObject[] objects = [.. dump.Objects(type)];
+                        Assert.Equal(leaked + inUse, objects.Count(o => alive.Contains(o.Address)));
+                        Assert.Equal(inUse, objects.Count(o => withoutSubscriptions.Contains(o.Address)));
+                    }
+
+                    Assert.Equal(inUse * subscriptions.Length, dump.StaticObject(facts["runningJobs"]!.GetValue<string>()).ReadField<int>("_size"));
+                    break;
+
+                    // The messenger is in a static property, whose field has another name.
+                    ClrObject Source(string field) => OpenDump.SplitMember(field) is (var messenger, "Default") ? Assert.Single(dump.Objects(messenger)) : dump.StaticObject(field);
+                }
+
+            case "subscriptions-in-use":
+                {
+                    int count = facts["countOfEach"]!.GetValue<int>();
+                    HashSet<ulong> running = Reached(dump, [dump.StaticObject(facts["runningJobs"]!.GetValue<string>())], []);
+                    Assert.All(facts["jobTypes"]!.AsArray(), type =>
+                    {
+                        ClrObject[] jobs = [.. dump.Objects(type!.GetValue<string>())];
+                        Assert.Equal(count, jobs.Length);
+                        Assert.All(jobs, j => Assert.Contains(j.Address, running));
+                    });
+
+                    // The table holds each command by a delegate and nothing else does, and so does the queue each label.
+                    Assert.Equal(count, dump.StaticObject(facts["commands"]!.GetValue<string>()).ReadField<int>("_count"));
+                    Assert.Equal(count, dump.StaticObject(facts["waitingLabels"]!.GetValue<string>()).ReadField<int>("_size"));
+                    foreach (string held in (string[])["commandType", "labelType"])
+                    {
+                        AssertOnlyDelegatesReference(dump, facts[held]!.GetValue<string>());
+                    }
+
+                    // Each async call waits.
+                    Assert.All(facts["asyncMethods"]!.AsArray(), m => Assert.Equal(count, dump.AsyncCalls(m!.GetValue<string>()).Count()));
+                    break;
+                }
+
             case "event-subscribers-in-use":
                 {
                     int count = facts["countOfEach"]!.GetValue<int>();

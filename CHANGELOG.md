@@ -69,6 +69,13 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   when its registration is disposed, and says what each thread of the cycle waits
   for. So `Task.WaitAll` under a lock that the tasks need is a deadlock in the
   report, where it was lock contention before.
+- DM0100 finds leaks through subscriptions that are not events: callbacks registered
+  with a cancellation token and never disposed, linked cancellation token sources
+  among them, observers of an Rx subject, recipients of the MVVM Toolkit's
+  `StrongReferenceMessenger`, and collections of handlers, such as the one behind
+  `NetworkChange.NetworkAddressChanged` or that of an event aggregator. Finished
+  requests that are still registered with `ApplicationStopping` were "No known problem
+  was found" before.
 - DM0004 also reports threads that wait for the writer of a `ReaderWriterLockSlim`,
   and threads that wait for a `System.Threading.Lock` so busy that the dump caught it
   between two owners. It reported neither.
@@ -156,6 +163,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
   native code. It now names the method that called it, and the P/Invoke beside it, as on
   .NET 10.
+- A command could hang after it had printed its result, once in thousands of runs:
+  it waited twice at the same time for the engine process to end, and .NET can lose
+  one of two such waits.
 
 ## [2.2.0] - 2026-12-23
 

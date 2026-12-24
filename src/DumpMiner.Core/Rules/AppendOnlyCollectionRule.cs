@@ -33,7 +33,8 @@ internal sealed class AppendOnlyCollectionRule : IRule
             + "they keep alive together, leaving out references from threads' stacks, which hold an object only while a "
             + "method uses it. A collection that only a thread's stack holds is work in progress and is skipped, "
             + "and so are the maps of Entity Framework Core's change tracker: they grow as long as their context lives, "
-            + "and DM0108 reports a context that lives too long. "
+            + "and DM0108 reports a context that lives too long. A collection that a memory-leak finding already names as "
+            + "what its objects are subscribed to is not reported again: the check cites that finding instead. "
             + "Medium confidence: a collection whose keys are limited, such as one entry per customer, stops growing on "
             + "its own, and a single dump cannot show how fast it grows. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("Nothing was ever removed from {0}: it holds all {1} items added to it, most often {2}, and keeps at least {3} alive."),
@@ -73,11 +74,31 @@ internal sealed class AppendOnlyCollectionRule : IRule
                 : new RuledOut(TooSmall(Bytes)) { ExactReason = TooSmall(ExactBytes) };
         }
 
-        // A collection that a larger finding names as holding the same items is not reported again.
+        // A collection that a larger finding names as holding the same items is not reported again, nor one that a leak
+        // names as the list its objects are subscribed to.
+        Dictionary<string, string> leaks = new(StringComparer.Ordinal);
+        foreach (Finding leak in context.PriorFindings.Where(static f => f.Problem == MemoryLeak))
+        {
+            foreach (Subject field in leak.Subjects.Where(static s => s.Kind == SubjectKind.Field))
+            {
+                leaks.TryAdd(field.Id, leak.Id);
+            }
+        }
+
         HashSet<ulong> named = [];
         List<Growth> reported = [];
+        List<string> notes = [];
+        List<string> cited = [];
         foreach (Growth growth in growing.OrderByDescending(static g => g.Bytes))
         {
+            string? field = Describe(heap, growth.Collection).Field ?? (growth.Collection.Root.IsField ? growth.Collection.Root.Name : null);
+            if (field is not null && leaks.TryGetValue(field, out string? leak))
+            {
+                notes.Add($"Nothing was ever removed from {field}, which {leak} already reports.");
+                cited.Add(leak);
+                continue;
+            }
+
             if (reported.Count == MaxFindings || !named.Add(growth.Collection.Address))
             {
                 continue;
@@ -87,7 +108,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             reported.Add(growth);
         }
 
-        return new Detected([.. reported.Select(g => Report(context, heap, g))]);
+        return new Detected([.. reported.Select(g => Report(context, heap, g))]) { ReportedBy = [.. cited.Distinct()], Note = cited.Count > 0 ? string.Join(" ", notes.Distinct()) : null };
     }
 
     // Entity Framework Core's change tracker keeps every entity a context tracks in maps that only grow while the context

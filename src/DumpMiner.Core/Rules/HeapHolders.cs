@@ -62,15 +62,36 @@ internal sealed class HeapHolders : IDisposable
             .ThenBy(static h => h.Field, StringComparer.Ordinal)];
     }
 
+    /// <summary>An array that references the object at <paramref name="address"/>, the first by address; null when none does.</summary>
+    public ulong? ArrayWith(ulong address)
+    {
+        int first = 0;
+        foreach (int referrer in _graph.NodeOf(address) is >= 0 and var node ? _referrers.Successors(node) : [])
+        {
+            if (_graph.Type(referrer)?.IsArray == true && (first == 0 || referrer < first))
+            {
+                first = referrer;
+            }
+        }
+
+        return first == 0 ? null : _graph.Address(first);
+    }
+
     /// <summary>
     /// A shortest chain of references from a root to the object at <paramref name="address"/>, through the object at
     /// <paramref name="through"/> when it is not 0, which must reference it. A static field, a thread-static field or a
     /// handle is preferred over a thread's stack, whose references can be stale; null when no root is found within the
     /// search limit.
     /// </summary>
-    public ObjectPathEvidence? PathTo(ulong address, ulong through, string title)
+    public ObjectPathEvidence? PathTo(ulong address, ulong through, string title) =>
+        ChainTo(through == 0 ? address : through) is { } chain
+            ? _heap.DescribePath(chain.Root, through == 0 ? chain.Path : [.. chain.Path, address], title)
+            : null;
+
+    /// <summary>A shortest chain of references from a root to the object at <paramref name="address"/>, chosen as <see cref="PathTo"/> chooses it.</summary>
+    public RootChain? ChainTo(ulong address)
     {
-        int start = _graph.NodeOf(through == 0 ? address : through);
+        int start = _graph.NodeOf(address);
         if (start < 0)
         {
             return null;
@@ -88,7 +109,7 @@ internal sealed class HeapHolders : IDisposable
                 {
                     if (root.Kind != RootKind.Stack)
                     {
-                        return Describe(root, node, next, through == 0 ? 0 : address, title);
+                        return Chain(root, node, next);
                     }
 
                     stack ??= (referrer, node);
@@ -100,13 +121,13 @@ internal sealed class HeapHolders : IDisposable
             }
         }
 
-        return stack is { } found ? Describe(_graph.Root(found.Root)!, found.Object, next, through == 0 ? 0 : address, title) : null;
+        return stack is { } found ? Chain(_graph.Root(found.Root)!, found.Object, next) : null;
     }
 
     public void Dispose() => _referrers.Dispose();
 
-    // The chain from the root's object, following each node toward the start, then to the target when it is not the start.
-    private ObjectPathEvidence Describe(GraphRoot root, int first, Dictionary<int, int> next, ulong target, string title)
+    // The chain from the root's object, following each node toward the start.
+    private RootChain Chain(GraphRoot root, int first, Dictionary<int, int> next)
     {
         List<ulong> path = [];
         for (int node = first; node >= 0; node = next[node])
@@ -114,11 +135,11 @@ internal sealed class HeapHolders : IDisposable
             path.Add(_graph.Address(node));
         }
 
-        if (target != 0)
-        {
-            path.Add(target);
-        }
-
-        return _heap.DescribePath(new HeapRoot(root.Kind, root.Name, root.Object), path, title);
+        return new RootChain(new HeapRoot(root.Kind, root.Name, root.Object), path);
     }
 }
+
+/// <summary>A chain of references from a root.</summary>
+/// <param name="Root">The root.</param>
+/// <param name="Path">The objects, from the one that the root references.</param>
+internal sealed record RootChain(HeapRoot Root, IReadOnlyList<ulong> Path);

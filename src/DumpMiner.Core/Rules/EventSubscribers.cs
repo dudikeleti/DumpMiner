@@ -8,7 +8,7 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Rules;
 
 /// <summary>
-/// Reads which object each handler of some events stands for: the object whose method it calls. A handler that wraps
+/// Reads which object each handler of some events, or of something else that has subscribers, stands for: the object whose method it calls. A handler that wraps
 /// another delegate stands for that delegate's object. A lambda that captured variables runs on an object of its own,
 /// which only the handler ever references, so that object says nothing of whether the subscriber is in use: the lambda
 /// stands for the object whose method it is in, else for what else it captured.
@@ -17,6 +17,8 @@ internal sealed class EventSubscribers
 {
     // Delegates and closures nest this deep at most in practice; a deeper chain is damage.
     private const int MaxDepth = 8;
+
+    private const string LinkedCancellation = "System.Threading.CancellationTokenSource+Linked";
 
     private readonly HeapGraph _heap;
     private readonly ReferenceGraph _graph;
@@ -33,41 +35,49 @@ internal sealed class EventSubscribers
         _shared = shared;
     }
 
-    /// <summary>The subscriber of each handler of some events that calls an object.</summary>
+    /// <summary>The subscriber of each handler that calls an object.</summary>
     /// <param name="heap">The live heap.</param>
     /// <param name="dominators">Its graph and dominators.</param>
-    /// <param name="events">The events; a subscription gives the position of its event here.</param>
+    /// <param name="sources">The events and what else has subscribers; a subscription gives the position of its own here.</param>
     /// <param name="shared">
     /// An object that the lambdas of this many handlers captured is something they all use, such as the service that
     /// subscribed them or a logger, and says nothing of any one of them.
     /// </param>
     /// <param name="cancellationToken">Cancels the reading.</param>
-    public static List<Subscription> Read(HeapGraph heap, HeapDominators dominators, IReadOnlyList<BusyEvent> events, int shared, CancellationToken cancellationToken)
+    public static List<Subscription> Read(HeapGraph heap, HeapDominators dominators, IReadOnlyList<SubscriptionSource> sources, int shared, CancellationToken cancellationToken)
     {
         var subscribers = new EventSubscribers(heap, dominators, shared);
-        List<(int Event, int List, int Handler, Called Called)> handlers = [];
-        for (int number = 0; number < events.Count; number++)
+        List<(int Source, int List, int Item, Called Called)> handlers = [];
+        for (int number = 0; number < sources.Count; number++)
         {
-            foreach ((int list, HeapDelegate multicast) in events[number].Lists)
+            foreach (ListedHandler handler in sources[number].Handlers(heap, dominators.Graph))
             {
-                foreach (ClrObject handler in ClrDelegates.Invocations(heap.GetObject(multicast.Address), multicast.Layout))
+                cancellationToken.ThrowIfCancellationRequested();
+                if (subscribers.CalledBy(handler) is { } called)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    if (dominators.Graph.NodeOf(handler.Address) is >= 0 and var node && subscribers.CalledBy(handler, node) is { } called)
-                    {
-                        handlers.Add((number, list, node, called));
-                    }
+                    handlers.Add((number, handler.List, handler.Item, called));
                 }
             }
         }
 
         // Which captured objects many lambdas share is known only once all are read.
-        return [.. handlers.Select(h =>
+        List<Subscription> subscriptions = [];
+        foreach ((int source, int list, int item, Called called) in handlers)
         {
-            (int subscriber, int[] witnesses, int[] worksOn) = subscribers.StandsFor(h.Called);
-            return new Subscription(h.Event, h.List, h.Handler, subscriber, witnesses, worksOn);
-        })];
+            (int subscriber, int[] witnesses, int[] worksOn) = subscribers.StandsFor(called);
+            if (sources[source].Kind == SubscriptionKind.Event || subscribers.CanSubscribe(subscriber))
+            {
+                subscriptions.Add(new Subscription(source, list, item, subscriber, witnesses, worksOn));
+            }
+        }
+
+        return subscriptions;
     }
+
+    // Much of what .NET itself registers with a token or keeps in a list of handlers is part of a call that runs, or of
+    // the list. A linked cancellation token source is not: it is registered with its parent's token until it is disposed.
+    private bool CanSubscribe(int node) =>
+        _graph.Type(node)?.DisplayName is { } name && (ClrTasks.IsProgramMethod(name) || name.StartsWith(LinkedCancellation, StringComparison.Ordinal));
 
     // The object that subscribed, the nodes that tell whether it is in use, and the objects the handler works on.
     private (int Subscriber, int[] Witnesses, int[] WorksOn) StandsFor(Called called)
@@ -90,14 +100,12 @@ internal sealed class EventSubscribers
     }
 
     // The object a handler calls; null for a static method.
-    private Called? CalledBy(ClrObject handler, int node)
+    private Called? CalledBy(ListedHandler handler)
     {
-        if (Callee(handler, node) is not { } target)
-        {
-            return null;
-        }
-
-        return new Called(target.Node, target.Witness, ClrClosures.IsClosure(target.Object.Type!) ? ClosureOf(target) : null);
+        Target? called = ClrDelegates.IsDelegate(handler.Called.Type!)
+            ? Callee(handler.Called, handler.Witness)
+            : _graph.NodeOf(handler.Called.Address) is >= 0 and var node ? new Target(handler.Called, node, handler.Witness) : null;
+        return called is not { } target ? null : new Called(target.Node, target.Witness, ClrClosures.IsClosure(target.Object.Type!) ? ClosureOf(target) : null);
     }
 
     // The object a delegate calls, through any delegates it wraps; null when the last one calls none.
@@ -215,9 +223,11 @@ internal sealed class EventSubscribers
 /// <summary>An event with many subscribers: a field that holds a multicast delegate, on one object or more.</summary>
 /// <param name="Name">The field, as <c>Namespace.Type.Field</c>; the delegate's type and root where the field is not known.</param>
 /// <param name="Lists">The node of each list of handlers, and the delegate that uses it.</param>
-internal sealed record BusyEvent(string Name, IReadOnlyDictionary<int, HeapDelegate> Lists)
+internal sealed record BusyEvent(string Name, IReadOnlyDictionary<int, HeapDelegate> Lists) : SubscriptionSource(Name, SubscriptionKind.Event)
 {
-    public long Invocations => Lists.Values.Sum(static d => d.Invocations);
+    public override long Count => Lists.Values.Sum(static d => d.Invocations);
+
+    public override int Objects => Lists.Count;
 
     /// <summary>The events that <paramref name="delegates"/> hold, each once, however many objects have it, in name order.</summary>
     public static List<BusyEvent> Of(HeapGraph heap, ReferenceGraph graph, IEnumerable<HeapDelegate> delegates)
@@ -236,9 +246,32 @@ internal sealed record BusyEvent(string Name, IReadOnlyDictionary<int, HeapDeleg
         return [.. byList.GroupBy(l => NameOf(heap, l.Value), StringComparer.Ordinal).OrderBy(static g => g.Key, StringComparer.Ordinal).Select(static g => new BusyEvent(g.Key, g.ToDictionary()))];
     }
 
-    /// <summary>The fields to name with the event: its own, and the static field above it on each object that has it.</summary>
-    public IEnumerable<Subject> Fields(HeapGraph heap) =>
+    public override IEnumerable<ListedHandler> Handlers(HeapGraph heap, ReferenceGraph graph)
+    {
+        foreach ((int list, HeapDelegate multicast) in Lists)
+        {
+            foreach (ClrObject handler in ClrDelegates.Invocations(heap.GetObject(multicast.Address), multicast.Layout))
+            {
+                if (graph.NodeOf(handler.Address) is >= 0 and var node)
+                {
+                    yield return new ListedHandler(list, node, handler, node);
+                }
+            }
+        }
+    }
+
+    public override IEnumerable<Subject> Fields(HeapGraph heap) =>
         Lists.Values.SelectMany(d => HeapFindings.FieldSubjects(FieldOf(heap, d), d.Root)).Distinct();
+
+    // The chain from the root to the event's delegate, then through the handler to the subscriber: the shortest chain from
+    // the root could go through another event of the same object.
+    public override ObjectPathEvidence? PathTo(HeapGraph heap, ReferenceGraph graph, Subscription example, string typeName)
+    {
+        HeapDelegate multicast = Lists[example.List];
+        return heap.FindPath(multicast.Root.Object, multicast.Address) is { } toEvent && heap.FindPath(graph.Address(example.Handler), graph.Address(example.Subscriber)) is { } toSubscriber
+            ? heap.DescribePath(multicast.Root, [.. toEvent, graph.Address(example.List), .. toSubscriber], $"How {Name} reaches a {typeName}")
+            : null;
+    }
 
     private static string NameOf(HeapGraph heap, HeapDelegate multicast) =>
         FieldOf(heap, multicast) ?? $"{heap.GetObject(multicast.Address).Type?.DisplayName} in {multicast.Root.Name}";

@@ -1,0 +1,106 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Text.Json.Nodes;
+
+namespace DumpMiner.Corpus.Scenarios;
+
+/// <summary>Finished jobs that only a subscription keeps alive, and none of them to an event.</summary>
+internal sealed class SubscriptionLeaksScenario : Scenario
+{
+    /// <summary>Callbacks registered with a token that lives as long as the program.</summary>
+    public static readonly SubscriptionLeaksScenario Callbacks = new(
+        "token-callback-leak",
+        "Memory leaks through callbacks registered with a cancellation token",
+        "A depot never ends the registrations of the jobs it finishes: 800 of each of four types are leaked, and 200 of each " +
+        "run, in Job.Running. A ScanJob registers a method with the token of App.Stopping, a SortJob a static lambda with " +
+        "itself as the state, and a LoadJob a lambda that captures a variable. A CallJob links a source of its own to the " +
+        "token and never disposes it: the finished job is garbage, the source is not.",
+        (typeof(Depot.ScanJob).FullName!, static _ => new Depot.ScanJob(), Stopping, Depot.Job.LabelSize),
+        (typeof(Depot.SortJob).FullName!, static _ => new Depot.SortJob(), Stopping, Depot.Job.LabelSize),
+        (typeof(Depot.LoadJob).FullName!, static parcel => new Depot.LoadJob(parcel), Stopping, Depot.Job.LabelSize),
+        ("System.Threading.CancellationTokenSource+Linked1CancellationTokenSource", static _ => new Depot.CallJob(), Stopping, 0));
+
+    /// <summary>Observers, recipients and handlers in collections.</summary>
+    public static readonly SubscriptionLeaksScenario Lists = new(
+        "subscription-leaks",
+        "Memory leaks through a subject, a messenger and an event aggregator",
+        "A depot never ends the subscriptions of the jobs it finishes: 800 of each of three types are leaked, and 200 of each " +
+        "run, in Job.Running. A TrackJob subscribes to the subject Tracking.Positions through two operators of Rx, a ScreenJob " +
+        "is a recipient of the MVVM Toolkit's StrongReferenceMessenger, and a BillJob handles a message of the program's own " +
+        "event aggregator, a dictionary of lists of delegates.",
+        (typeof(Depot.TrackJob).FullName!, static parcel => new Depot.TrackJob(parcel), Namespace + "Tracking.Positions", Depot.Job.LabelSize),
+        (typeof(Depot.ScreenJob).FullName!, static _ => new Depot.ScreenJob(), "CommunityToolkit.Mvvm.Messaging.StrongReferenceMessenger.Default", Depot.Job.LabelSize),
+        (typeof(Depot.BillJob).FullName!, static _ => new Depot.BillJob(), Namespace + "Bus.Handlers", Depot.BillJob.LabelSize));
+
+    private const int Finished = 800;
+    private const int Running = 200;
+
+    private const string Namespace = "DumpMiner.Corpus.Scenarios.Depot.";
+    private const string Stopping = Namespace + "App.Stopping";
+
+    private readonly (string Type, Func<int, Depot.Job> Create, string SubscribedTo, int Bytes)[] _leaks;
+
+    private SubscriptionLeaksScenario(string name, string title, string description, params (string Type, Func<int, Depot.Job> Create, string SubscribedTo, int Bytes)[] leaks)
+    {
+        Name = name;
+        Title = title;
+        Description = description;
+        _leaks = leaks;
+    }
+
+    public override string Name { get; }
+
+    public override string Title { get; }
+
+    public override string Description { get; }
+
+    public override string Problem => "memory-leak";
+
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+    [
+        .. facts["subscriptions"]!.AsArray().Select(leak => new ExpectedFinding(
+            Problem,
+            [Subject.Type(leak!["type"]!.GetValue<string>()), Subject.Field(leak["subscribedTo"]!.GetValue<string>())])),
+    ];
+
+    public override JsonObject Arrange(ScenarioContext context)
+    {
+        // On a thread that ends, so the stack that built them, full of their addresses, is not in the dump.
+        ScenarioContext.StartThread("Depot", () =>
+        {
+            foreach (var leak in _leaks)
+            {
+                for (int i = 0; i < Finished + Running; i++)
+                {
+                    Depot.Job job = leak.Create(i);
+                    Depot.Job.Running.Add(job);
+                    if (i % ((Finished + Running) / Running) != 0)
+                    {
+                        job.Finish();
+                    }
+                }
+            }
+        }).Join();
+
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect();
+
+        return new JsonObject
+        {
+            ["runningJobs"] = Namespace + "Job.Running",
+            ["leakedOfEach"] = Finished,
+            ["inUseOfEach"] = Running,
+            ["subscriptions"] = new JsonArray(
+            [
+                .. _leaks.Select(static leak => new JsonObject
+                {
+                    ["type"] = leak.Type,
+                    ["subscribedTo"] = leak.SubscribedTo,
+                    ["bytesOfEachAtLeast"] = leak.Bytes,
+                }),
+            ]),
+        };
+    }
+}

@@ -1,0 +1,95 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Rules;
+
+/// <summary>What a <see cref="SubscriptionSource"/> is.</summary>
+internal enum SubscriptionKind
+{
+    /// <summary>An event.</summary>
+    Event,
+
+    /// <summary>A cancellation token source, with the callbacks registered with its token.</summary>
+    Cancellation,
+
+    /// <summary>A subject, with its observers.</summary>
+    Observers,
+
+    /// <summary>A messenger, with its recipients.</summary>
+    Recipients,
+
+    /// <summary>A collection of handlers.</summary>
+    Handlers,
+}
+
+/// <summary>Something with many subscribers.</summary>
+/// <param name="Name">The field that has it, as <c>Namespace.Type.Field</c>; what it is and where, when the field is not known.</param>
+/// <param name="Kind">What it is.</param>
+internal abstract record SubscriptionSource(string Name, SubscriptionKind Kind)
+{
+    /// <summary>How many handlers it has.</summary>
+    public abstract long Count { get; }
+
+    /// <summary>How many objects have it.</summary>
+    public abstract int Objects { get; }
+
+    /// <summary>What it calls.</summary>
+    public abstract IEnumerable<ListedHandler> Handlers(HeapGraph heap, ReferenceGraph graph);
+
+    /// <summary>The fields to name with it: its own, and the static field above it on each object that has it.</summary>
+    public abstract IEnumerable<Subject> Fields(HeapGraph heap);
+
+    /// <summary>The chain of references from a root through it to a subscriber; null when none is found within the search limit.</summary>
+    /// <param name="heap">The live heap.</param>
+    /// <param name="graph">Its graph.</param>
+    /// <param name="example">A subscription.</param>
+    /// <param name="typeName">The name of the subscriber's type.</param>
+    public abstract ObjectPathEvidence? PathTo(HeapGraph heap, ReferenceGraph graph, Subscription example, string typeName);
+}
+
+/// <summary>An item of a list of subscriptions.</summary>
+/// <param name="List">The node whose references are the list's items, as in <see cref="Subscription.List"/>.</param>
+/// <param name="Item">The node of the item.</param>
+/// <param name="Called">The delegate that the item leads to, or the object that it stands for when there is no delegate.</param>
+/// <param name="Witness">The node that tells whether <paramref name="Called"/> is in use, as in <see cref="Subscription.Witnesses"/>.</param>
+internal readonly record struct ListedHandler(int List, int Item, ClrObject Called, int Witness);
+
+/// <summary>Something other than an event that has many subscribers.</summary>
+/// <param name="Name">The field that has it; its type when no field is known.</param>
+/// <param name="Kind">What it is.</param>
+/// <param name="IsField">Whether <paramref name="Name"/> is a field.</param>
+/// <param name="Count">How many of its items call something; for a messenger, how many recipients it has.</param>
+/// <param name="Objects">How many objects have it.</param>
+/// <param name="Items">What its items call.</param>
+/// <param name="Chains">For the node of each list, a chain of references from a root to it, or to what has the first item of a linked list.</param>
+internal sealed record HandlerList(string Name, SubscriptionKind Kind, bool IsField, long Count, int Objects, IReadOnlyList<ListedHandler> Items, IReadOnlyDictionary<int, RootChain> Chains) : SubscriptionSource(Name, Kind)
+{
+    public override long Count { get; } = Count;
+
+    public override int Objects { get; } = Objects;
+
+    /// <summary>
+    /// Whether what it has are certainly subscriptions. A collection of delegates that the program made can be something
+    /// else, such as a table of commands, so little memory held through one says nothing.
+    /// </summary>
+    public bool IsCertain => Kind != SubscriptionKind.Handlers || (IsField && !ClrTasks.IsProgramMethod(Name));
+
+    public override IEnumerable<ListedHandler> Handlers(HeapGraph heap, ReferenceGraph graph) => Items;
+
+    // The chain to a token of .NET's own often starts at a static field that has nothing to do with it.
+    public override IEnumerable<Subject> Fields(HeapGraph heap) =>
+    [
+        .. (IsField ? [Name] : Enumerable.Empty<string>())
+            .Concat(Chains.Values.Distinct().Where(static c => c.Root.IsField && ClrTasks.IsProgramMethod(c.Root.Name)).Select(static c => c.Root.Name))
+            .Distinct(StringComparer.Ordinal).Select(Subject.Field),
+    ];
+
+    // The items of a linked list between its first and the example say nothing, and can be thousands.
+    public override ObjectPathEvidence? PathTo(HeapGraph heap, ReferenceGraph graph, Subscription example, string typeName) =>
+        Chains.TryGetValue(example.List, out RootChain? chain) && heap.FindPath(graph.Address(example.Handler), graph.Address(example.Subscriber)) is { } toSubscriber
+            ? heap.DescribePath(chain.Root, [.. chain.Path.Append(graph.Address(example.List)).Distinct(), .. toSubscriber], $"How {Name} reaches a {typeName}")
+            : null;
+}
