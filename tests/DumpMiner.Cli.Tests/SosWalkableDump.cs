@@ -18,9 +18,11 @@ public sealed partial class SosAgreementTests
     /// <summary>
     /// A dump whose heap SOS can walk. The ClrMD that dotnet-dump 10.0.750501 ships (4.2.747901) steps over the gap after
     /// an allocation context only while the context has room left. It reads the gap after a full one as an object whose
-    /// method table is 0, and goes on from the next words that look like an object, which can be inside one: on a dump of
-    /// profiler-rewritten-il-crash it left out 30 objects and listed 2 that are not there. SOS gets a copy of such a dump
-    /// with a free object in each gap, as the GC writes when it takes a context back.
+    /// method table is 0. dumpheap goes on from the next words that look like an object, which can be inside one: on a
+    /// dump of profiler-rewritten-il-crash it left out 30 objects and listed 2 that are not there. verifyheap calls the gap
+    /// a corrupt object. The commands that walk the heap without care, threadpool -wi, timerinfo, dumpasync and
+    /// dumprequests, end the region there: where the timer queues lie after such a gap, timerinfo prints no timer at all.
+    /// SOS gets a copy of such a dump with a free object in each gap, as the GC writes when it takes a context back.
     /// </summary>
     private sealed class WalkableDump : IDisposable
     {
@@ -28,7 +30,6 @@ public sealed partial class SosAgreementTests
         private const int FillerBytes = 3 * sizeof(ulong);
 
         private readonly string? _folder;
-        private readonly int _fillers;
 
         public WalkableDump(string dump)
         {
@@ -47,7 +48,7 @@ public sealed partial class SosAgreementTests
                 return;
             }
 
-            _fillers = gaps.Length;
+            Fillers = gaps.Length;
             _folder = Directory.CreateTempSubdirectory("dumpminer-walkable-").FullName;
             DumpPath = Path.Combine(_folder, "dump.dmp");
             File.Copy(dump, DumpPath);
@@ -60,11 +61,14 @@ public sealed partial class SosAgreementTests
 
         public string DumpPath { get; }
 
+        /// <summary>How many free objects only SOS finds in the copy: ClrMD steps over them here.</summary>
+        public int Fillers { get; }
+
         /// <summary>The report with the free objects that only SOS's copy of the dump has.</summary>
         public TypeReport WithFillers(TypeReport report)
         {
             ObjectTally free = report.AllObjects!.Free;
-            return report with { AllObjects = report.AllObjects with { Free = new ObjectTally(free.Count + _fillers, free.Bytes + (_fillers * FillerBytes)) } };
+            return report with { AllObjects = report.AllObjects with { Free = new ObjectTally(free.Count + Fillers, free.Bytes + (Fillers * FillerBytes)) } };
         }
 
         public void Dispose()
