@@ -181,11 +181,12 @@ public sealed partial class DumpSession : IDisposable
             var symbols = new SymbolStore(options.Symbols);
             owned.Add(symbols);
             var files = new SymbolStoreFileLocator(symbols, cancellationToken, program);
+            DataTargetOptions targetOptions = CreateTargetOptions(options, files);
             DataTarget target;
             ImmutableArray<ClrInfo> clrs;
             try
             {
-                target = MachOThreadStates.LoadDump(fullPath, CreateTargetOptions(options, files));
+                target = MachOThreadStates.LoadDump(fullPath, targetOptions);
                 owned.Add(target);
                 clrs = target.ClrVersions;
             }
@@ -213,7 +214,7 @@ public sealed partial class DumpSession : IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 (RuntimeSummary summary, ClrRuntime? runtime) = truncation is null
-                    ? OpenRuntime(target, clr, os, options, locator, map?.SavedRanges, cancellationToken)
+                    ? OpenRuntime(target, targetOptions, clr, os, options, locator, map?.SavedRanges, owned, cancellationToken)
                     : (Unopened(clr, truncation), null);
                 runtimes.Add(summary);
                 if (kept is null && runtime is not null)
@@ -239,7 +240,7 @@ public sealed partial class DumpSession : IDisposable
                 CapturedAt = DumpOrigin.CapturedAt(fullPath),
                 EntryAssembly = DumpOrigin.EntryAssembly(target, kept),
             };
-            var session = new DumpSession(dump, target, kept, keptDac, options.VerifyDacSignature, files, map, owned);
+            var session = new DumpSession(dump, kept?.DataTarget ?? target, kept, keptDac, options.VerifyDacSignature, files, map, owned);
             ProgramFiles? programFiles = ProgramFiles.Read(session, cancellationToken);
             session.Summary = dump with { ProgramFiles = programFiles, SymbolNotes = files.Notes };
             return session;
@@ -425,7 +426,15 @@ public sealed partial class DumpSession : IDisposable
         new() { VerifyDacOnWindows = options.VerifyDacSignature, FileLocator = files, UseLockFreeMemoryMapReader = Environment.Is64BitProcess };
 
     private static (RuntimeSummary Summary, ClrRuntime? Runtime) OpenRuntime(
-        DataTarget target, ClrInfo clr, DumpOS os, DumpOpenOptions options, DacLocator locator, IReadOnlyList<(ulong Start, ulong End)>? fileRanges, CancellationToken cancellationToken)
+        DataTarget target,
+        DataTargetOptions targetOptions,
+        ClrInfo clr,
+        DumpOS os,
+        DumpOpenOptions options,
+        DacLocator locator,
+        IReadOnlyList<(ulong Start, ulong End)>? fileRanges,
+        List<IDisposable> owned,
+        CancellationToken cancellationToken)
     {
         RuntimeKind kind = clr.Flavor == ClrFlavor.Desktop ? RuntimeKind.Framework : RuntimeKind.Core;
         string modulePath = clr.ModuleInfo.FileName;
@@ -487,6 +496,15 @@ public sealed partial class DumpSession : IDisposable
             // ClrMD's version check is skipped: it compares against the runtime version, which ClrMD 4.2 reads as 0.0
             // from Linux dumps. Dac.Verification says how the DAC was matched instead, or that it was not (--dac).
             runtime = clr.CreateRuntime(found.Path, ignoreMismatch: true);
+            if (LacksRegisters(runtime))
+            {
+                runtime.Dispose();
+                runtime = null;
+                DataTarget cleared = MachOThreadStates.WithClearedContexts(target, targetOptions);
+                owned.Add(cleared);
+                runtime = cleared.ClrVersions.Single(c => c.ModuleInfo.ImageBase == clr.ModuleInfo.ImageBase).CreateRuntime(found.Path, ignoreMismatch: true);
+            }
+
             ClrHeap gcHeap;
             try
             {
@@ -523,6 +541,16 @@ public sealed partial class DumpSession : IDisposable
             // Still set only when the runtime is not handed to the caller.
             runtime?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// Whether the dump has no registers for a managed thread: one that a Windows dump does not list, since it started
+    /// while the dump was written, that had exited on Linux or macOS, or whose registers a macOS core holds none of.
+    /// </summary>
+    private static bool LacksRegisters(ClrRuntime runtime)
+    {
+        byte[] context = new byte[ThreadRegisters.ContextSize];
+        return runtime.Threads.Any(t => t is { IsAlive: true, OSThreadId: not 0 } && ThreadRegisters.Pointers(runtime.DataTarget.DataReader, t.OSThreadId, context) is null);
     }
 
     private static bool HasValidDacSignature(string dacPath)

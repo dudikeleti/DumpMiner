@@ -111,6 +111,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   had ended. A starved thread pool adds a worker about twice a second, and in ASP.NET
   Core a whole request could be missing from the live heap. It is counted now, and where
   what such a thread holds cannot be told, `unscannedThreadStacks` counts the thread.
+- `async` could name another thread than the one that blocks on a task, when the dump has
+  no registers for a thread, such as one that started while a Windows dump was being
+  written. .NET's own library, which reads what a stack holds, then starts from whatever
+  registers it read last, those of another thread among them. It now starts from none.
 - The number of threads that the report's summary, `info` and the JSON documents give
   for the dump (`threads` of a runtime) counted threads that had already ended. It
   now counts the live .NET threads, as `threads` does, and the desktop app says so.
