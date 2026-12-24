@@ -51,7 +51,9 @@ internal static class NativeStack
         var stack = new StackMemory(memory);
         HashSet<ulong> managedStackPointers = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.StackPointer)];
         HashSet<ulong> managedInstructions = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.InstructionPointer)];
-        bool IsManaged(ulong address) => managedInstructions.Contains(address) || runtime is not null && ClrCode.IsCompiledCode(runtime, address);
+        // An address the thread returns to, unless it is exactly where the thread stopped.
+        bool IsManaged(ulong address, bool exact = false) => managedInstructions.Contains(address)
+            || runtime is not null && (exact ? ClrCode.IsCompiledCode(runtime, address) : ClrCode.IsCompiledCaller(runtime, address));
 
         // A thread stops in the runtime's write barrier as managed code stores a reference in an object: the barrier has
         // no unwind information and keeps nothing on the stack, so the code that called it is on top of it.
@@ -122,7 +124,7 @@ internal static class NativeStack
                 }
 
                 ulong ip = registers.Rip, sp = registers.StackPointer;
-                if (IsManaged(ip))
+                if (IsManaged(ip, registers.RipIsExact))
                 {
                     // The runtime's signal handler can describe the code it interrupted as its caller without leaving its
                     // own stack: that code is the managed frame the runtime lists next.

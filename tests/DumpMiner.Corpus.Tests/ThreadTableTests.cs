@@ -39,19 +39,19 @@ public sealed class ThreadTableTests
                 .Where(t => OpenDump.Frames(t) is [.., var outermost] && (outermost is "Program.<Main>$" or "TeaShop.Program.Main" or "System.Environment.CallEntryPoint"))
                 .Select(t => t.ManagedThreadId),
         ];
-        ThreadDetails thread = Assert.Single(main);
-        if (corpusCase.Scenario == "damaged-reference" && dump.Runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Linux)
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        if (corpusCase.Scenario == "damaged-reference")
         {
-            // Main crashed in the runtime's own code, which the runtime's walk does not get past.
+            // Main crashed in the runtime's own code, which the runtime's walk does not get past: only Linux tells the thread.
             Assert.Empty(startedInMain);
-        }
-        else
-        {
-            Assert.Equal([thread.ManagedThreadId!.Value], startedInMain);
+            Assert.Equal(reader.TargetPlatform == OSPlatform.Linux ? [(uint)reader.ProcessId] : [], main.Select(static t => t.OSThreadId));
+            return;
         }
 
+        ThreadDetails thread = Assert.Single(main);
+        Assert.Equal([thread.ManagedThreadId!.Value], startedInMain);
+
         // Linux names the main thread by the process's ID; Windows lists the process's first thread first.
-        IDataReader reader = dump.Runtime.DataTarget.DataReader;
         if (reader.TargetPlatform == OSPlatform.Linux)
         {
             Assert.Equal((uint)reader.ProcessId, thread.OSThreadId);

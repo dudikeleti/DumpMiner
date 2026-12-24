@@ -175,6 +175,37 @@ public sealed class NativeUnwindingTests
             [.. NativeStack.Read(modules, new ThreadStoppedAt(memory, called.Thread, instruction, sp, ip), runtime, called.Thread, frames, cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>()];
     }
 
+    // The runtime names a method by a header in front of its code. The heap dumps that .NET 10 writes on Windows lack it for
+    // a method that the runtime's walk does not list, such as one that crashed in a helper of the runtime. Here a dump
+    // lacks the JIT compiler's code but for the start of its memory, where .NET 11 records its size, and a thread enters a
+    // native function that a method called from there.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Native_frames_end_at_compiled_code_that_the_runtime_cannot_name(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader memory = dump.Runtime.DataTarget.DataReader;
+        Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+        MemoryRange[] code = [.. dump.Runtime.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.LoaderCodeHeap).Select(h => h.MemoryRange)];
+        var (thread, caller) = dump.Runtime.Threads.Where(t => t.IsAlive)
+            .SelectMany(t => t.EnumerateStackTrace(includeContext: true), (t, f) => (t.OSThreadId, Frame: f))
+            .FirstOrDefault(t => t.Frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null } f && code.Any(c => c.Contains(f.InstructionPointer)));
+        Assert.SkipWhen(caller is null, $"{id}: no thread runs a method compiled by the JIT compiler.");
+        (string library, string name) = memory.TargetPlatform == OSPlatform.Windows ? ("ntdll.dll", "NtClose") : ("libcoreclr.so", "coreclr_initialize");
+        ulong function = dump.Runtime.DataTarget.EnumerateModules().Single(m => Path.GetFileName(m.FileName).Equals(library, StringComparison.OrdinalIgnoreCase)).GetExportSymbolAddress(name);
+        Assert.NotEqual(0UL, function);
+
+        using OpenDump without = corpusCase.Open(new MemoryWithout(memory, [.. code.Select(static c => new MemoryRange(c.Start + 0x100, c.End))]));
+        Assert.Null(without.Runtime.GetMethodByInstructionPointer(caller.InstructionPointer));
+        var stopped = new ThreadStoppedAt(memory, thread, function, caller.StackPointer - 8, caller.InstructionPointer);
+        using var modules = new NativeModuleSet([.. dump.Runtime.DataTarget.EnumerateModules()], stopped, _ => null);
+
+        NativeEntry frame = Assert.Single(NativeStack.Read(modules, stopped, without.Runtime, thread, [], cut: false, TestContext.Current.CancellationToken).Cast<NativeEntry>());
+
+        Assert.Equal((function, UnwindNote.ManagedCodeNotListed), (frame.InstructionPointer, frame.Note));
+    }
+
     // Reading the clock, as Stopwatch and DateTime.UtcNow do, runs in the shared object the Linux kernel maps into every
     // process, which no file table lists. Here a thread of the dump calls it from the instruction it is stopped at.
     [Theory]
@@ -380,6 +411,44 @@ public sealed class NativeUnwindingTests
         {
             value = default;
             return Read(address, MemoryMarshal.AsBytes(MemoryMarshal.CreateSpan(ref value, 1))) == Unsafe.SizeOf<T>();
+        }
+
+        public T Read<T>(ulong address)
+            where T : unmanaged => Read(address, out T value) ? value : default;
+
+        public bool ReadPointer(ulong address, out ulong value) => Read(address, out value);
+
+        public ulong ReadPointer(ulong address) => Read<ulong>(address);
+    }
+
+    // The dump without the memory in some ranges.
+    private sealed class MemoryWithout(IDataReader memory, MemoryRange[] missing) : IDataReader
+    {
+        public string DisplayName => memory.DisplayName;
+
+        public bool IsThreadSafe => memory.IsThreadSafe;
+
+        public OSPlatform TargetPlatform => memory.TargetPlatform;
+
+        public Architecture Architecture => memory.Architecture;
+
+        public int ProcessId => memory.ProcessId;
+
+        public int PointerSize => memory.PointerSize;
+
+        public IEnumerable<ModuleInfo> EnumerateModules() => memory.EnumerateModules();
+
+        public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context) => memory.GetThreadContext(threadID, contextFlags, context);
+
+        public void FlushCachedData() => memory.FlushCachedData();
+
+        public int Read(ulong address, Span<byte> buffer) => missing.Any(m => m.Contains(address)) ? 0 : memory.Read(address, buffer);
+
+        public bool Read<T>(ulong address, out T value)
+            where T : unmanaged
+        {
+            value = default;
+            return !missing.Any(m => m.Contains(address)) && memory.Read(address, out value);
         }
 
         public T Read<T>(ulong address)

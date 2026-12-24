@@ -77,6 +77,7 @@ public sealed partial class NativeStackAgreementTests
         MemoryRange[] Heaps(params NativeHeapKind[] kinds) => [.. session.Runtime?.EnumerateClrNativeHeaps().Where(h => kinds.Contains(h.Kind)).Select(h => h.MemoryRange) ?? []];
         MemoryRange[] precodes = Heaps(NativeHeapKind.FixupPrecodeHeap, NativeHeapKind.NewStubPrecodeHeap);
         MemoryRange[] dynamicCode = Heaps(NativeHeapKind.HostCodeHeap);
+        MemoryRange[] compiledCode = Heaps(NativeHeapKind.LoaderCodeHeap);
         ulong afterNtdll = modules.FirstOrDefault(m => windows && m.FileName.EndsWith("ntdll.dll", StringComparison.OrdinalIgnoreCase)) is { } ntdll ? ntdll.ImageBase + (ulong)ntdll.ImageSize : ulong.MaxValue;
         bool IsManaged(ulong address) => dynamicCode.Any(h => h.Contains(address)) || session.Runtime?.GetMethodByInstructionPointer(address) is not null;
         bool IsNative(ulong address) =>
@@ -136,10 +137,12 @@ public sealed partial class NativeStackAgreementTests
             // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame
             // can unwinding reach managed code the runtime does not list: the code that overflowed, the exception
             // dispatcher's caller, or the code that called a precode or the write barrier. The debugger's next frame is that
-            // code too.
+            // code too: the runtime names its method, or it is where the JIT compiler keeps code, as the heap dumps that .NET 10
+            // writes on Windows lack what names a method that the walk does not list.
             bool CallsManagedCode(ThreadFrame frame) =>
                 thread.Frames.IndexOf((Convert.ToUInt64(frame.InstructionPointer, 16), Convert.ToUInt64(frame.StackPointer, 16))) is var at and >= 0
-                && at + 1 < thread.Frames.Count && IsManaged(thread.Frames[at + 1].InstructionPointer);
+                && at + 1 < thread.Frames.Count && thread.Frames[at + 1].InstructionPointer is var caller
+                && (IsManaged(caller) || compiledCode.Any(h => h.Contains(caller)));
             Assert.All(frames, f => Assert.True(
                 f.UnwindNote is null or UnwindNote.NoCallerRegisters || f.UnwindNote == UnwindNote.ManagedCodeNotListed && !listsManagedCode && CallsManagedCode(f),
                 $"OS thread {thread.Id}, frame {f.Index} ({f.Name}): {f.UnwindNote}"));
