@@ -39,6 +39,9 @@ internal enum InstanceKind
     /// <summary>A <c>Microsoft.Extensions.Caching.Memory.MemoryCache</c>, the <c>IMemoryCache</c> that <c>AddMemoryCache</c> registers, or a type derived from it.</summary>
     MemoryCache,
 
+    /// <summary>A <c>System.Runtime.Caching.MemoryCacheStore</c>: a part of the entries of that library's <c>MemoryCache</c>.</summary>
+    RuntimeCacheStore,
+
     /// <summary>A <c>StateManager</c>: the change tracker of an Entity Framework Core <c>DbContext</c>.</summary>
     ChangeTracker,
 
@@ -116,6 +119,7 @@ internal sealed class HeapInstances
         ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,
         ClrChangeTrackers.StateManagerType => InstanceKind.ChangeTracker,
         ClrServiceScopes.ScopeType => InstanceKind.ServiceScope,
+        ClrRuntimeCaches.StoreType => InstanceKind.RuntimeCacheStore,
         SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ when type.IsException => InstanceKind.Exception,

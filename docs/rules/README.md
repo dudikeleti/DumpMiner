@@ -30,7 +30,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0105](DM0105.md) | Timer leak | `timer-leak` | heap | objects |
 | [DM0106](DM0106.md) | HttpClient created per use | `http-client-misuse` | heap | objects |
 | [DM0107](DM0107.md) | Memory cache without a size limit | `memory-growth` | heap | objects |
-| [DM0108](DM0108.md) | Database context that lives as long as the app | `memory-growth` | heap | objects |
+| [DM0108](DM0108.md) | Database context that tracks entities it is done with | `memory-growth` | heap | objects |
 | [DM0200](DM0200.md) | Native memory outside the runtime | `native-memory` | stacks | objects |
 
 IDs are grouped by what a rule reads: DM00xx threads, locks and exceptions,

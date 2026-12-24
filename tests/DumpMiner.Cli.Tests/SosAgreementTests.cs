@@ -611,6 +611,7 @@ public sealed partial class SosAgreementTests
             Match[] handlers = HandlerRows().Matches(output).ToArray();
             IReadOnlyList<NativeExceptionClause> native = report.NativeExceptionClauses!;
             Assert.True(handlers.Length == native.Count, $"{method}: SOS printed {handlers.Length} clauses, DumpMiner read {native.Count}:\n{output}");
+            string? previousType = null;
             foreach ((Match row, NativeExceptionClause clause) in handlers.Zip(native))
             {
                 Assert.Equal(row.Groups["kind"].Value, clause.Kind switch
@@ -626,8 +627,11 @@ public sealed partial class SosAgreementTests
                     (Address(clause.TryStart), Address(clause.TryEnd), Address(clause.HandlerStart), Address(clause.HandlerEnd), clause.FilterStart is { } filter ? Address(filter) : null));
                 Assert.Equal(row.Groups["copy"].Success, clause.Duplicate);
                 // SOS writes "..." for a handler of every exception. This SOS cannot name a type the module only refers to:
-                // it writes nothing, or letters that name no type.
-                if (row.Groups["type"] is { Success: true, Value: var type } && (type == "..." || TypeName().IsMatch(type)))
+                // it writes nothing, letters that name no type, or the name it wrote for the clause before.
+                string? before = previousType;
+                previousType = row.Groups["type"].Value;
+                bool repeats = previousType == before && report.IL!.ExceptionClauses.Any(c => c.CatchType?.EndsWith($"]{clause.CatchType}", StringComparison.Ordinal) == true);
+                if (!repeats && row.Groups["type"] is { Success: true, Value: var type } && (type == "..." || TypeName().IsMatch(type)))
                 {
                     Assert.Equal(WithoutGenericArguments(type), clause.CatchesAll ? "..." : WithoutGenericArguments(clause.CatchType!));
                 }

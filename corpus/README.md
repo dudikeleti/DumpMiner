@@ -109,8 +109,12 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `aspnetcore-slow-dependency` | trap: the storefront's `api/v2` route awaits the same call instead: 48 requests wait for the inventory service as suspended calls, and no thread is blocked | live |
 | `efcore-captive-context` | a worker service registers `ShopContext` with `AddDbContext`, and its hosted service `OrderExportWorker` takes one in its constructor: the root scope makes the context, the singleton keeps it in `OrderExportWorker._db`, and its change tracker holds the 25,000 orders it exported with their 75,000 lines (Entity Framework Core over an in-memory SQLite database) | live |
 | `efcore-import-in-progress` | trap: an import adds 25,000 orders with 75,000 lines to the `ShopContext` of a scope of its own, then waits for the database's write lock to begin its transaction; the context is large but ends with the import | live |
+| `efcore-reused-contexts` | an import job keeps one `ShopContext` in `SettlementJob._db` for all its files and waits for the next, with the 12,000 orders and 36,000 lines that it has saved still tracked; and 5 threads that print pick lists each keep a `PickingContext` in a `ThreadLocal`, with 2,500 orders and their lines | live |
+| `efcore-units-of-work` | trap: a unit of work has given a discount on 10,000 orders and is saving them, a quarter of the 40,000 entities it tracks changed; and 12 requests each track the 1,200 orders and 3,600 lines that they show, and end with them | live |
 | `memory-cache-unbounded` | the storefront caches each product page in the `IMemoryCache` of `AddMemoryCache`, which has no size limit, under a key that includes the query string: 12,000 visits to 400 products with tracking parameters leave 12,000 pages in the cache | live |
 | `memory-cache-size-limit` | trap: the same storefront with a `SizeLimit` of 6,000 and a size of 1 per page: the cache compacts and holds at most 6,000 pages | live |
+| `runtime-caching-no-expiration` | a map service caches 640 squares and the names on them for each of 12 editions of its data, under keys with the edition, in `MemoryCache.Default` and in a cache of its own of `System.Runtime.Caching` whose `cacheMemoryLimitMegabytes` is 8: the entries never expire, the limit has no effect on .NET, and all 15,360 are there | live |
+| `runtime-caching-expiring` | trap: the same caches, as large, with a sliding expiration of 20 minutes for each entry | live |
 | `hot-loop` | three `Repricer` threads run `PriceSolver.Converge`, whose estimates swing between two prices and never come within the tolerance, so each spins on a processor for as long as the process lives | live |
 | `report-in-progress` | trap: one thread adds up a quarter's ledger in `QuarterlyReport.TotalLedger` and another computes an archive's checksum in `QuarterlyReport.ChecksumArchive`; both run, but each computation ends after minutes, and no method runs on two threads | live |
 | `regex-backtracking` | four requests on a thread pool limited to four threads check listing titles, long runs of letters that end with `!`, in `ListingValidator.HasValidTitle` with an interpreted `^(\w+\s?)*$` and no match timeout: the nested quantifiers make the engine try exponentially many ways to split the letters, and three more requests wait in the pool's queue | live |
@@ -150,10 +154,11 @@ create an `HttpClient` per use, `async-waits`, `async-busy-locks` and
 `parked-threads` and `in-flight-work-set` are not native memory that nothing
 accounts for (nor a lock problem, a leak or memory growth), `dedicated-workers`
 does not start a thread for each item of work, `aspnetcore-slow-dependency` is
-not sync over async, `efcore-import-in-progress` and `memory-cache-size-limit`
-are not memory growth or a leak, and `report-in-progress`, `regex-scan` and
-`native-waits` do not keep processors busy without end. A rule that fires on
-them is wrong, and the evaluation counts it as a false positive.
+not sync over async, `efcore-import-in-progress`, `efcore-units-of-work`,
+`memory-cache-size-limit` and `runtime-caching-expiring` are not memory growth
+or a leak, and `report-in-progress`, `regex-scan` and `native-waits` do not
+keep processors busy without end. A rule that fires on them is wrong, and the
+evaluation counts it as a false positive.
 
 The `profiler-rewritten-il` scenarios run with the corpus profiler, a CLR
 profiler written in C without the runtime's headers

@@ -1911,6 +1911,66 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "efcore-reused-contexts" or "efcore-units-of-work":
+                {
+                    // How many entities each context tracks, by the entries that lead to it.
+                    ILookup<string, int> tracked = dump.Objects("Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry")
+                        .CountBy(static e => Property(Property(e, "StateManager"), "Context").Address)
+                        .ToLookup(c => dump.Runtime.Heap.GetObjectType(c.Key)?.DisplayName ?? "", static c => c.Value);
+                    JsonArray types = facts["contextTypes"]!.AsArray();
+                    Assert.Equal(types.Count, tracked.Count);
+                    for (int i = 0; i < types.Count; i++)
+                    {
+                        int[] entities = [.. tracked[types[i]!.GetValue<string>()].Order()];
+                        Assert.Equal(facts["contexts"]![i]!.GetValue<int>(), entities.Length);
+                        if (facts["entitiesOfEach"] is { } each)
+                        {
+                            Assert.All(entities, t => Assert.Equal(each[i]!.GetValue<int>(), t));
+                        }
+                        else
+                        {
+                            Assert.All(entities[..^1], t => Assert.Equal(facts["entitiesOfRequest"]!.GetValue<int>(), t));
+                            Assert.Equal(facts["entitiesOfChange"]!.GetValue<int>(), entities[^1]);
+                        }
+                    }
+
+                    break;
+                }
+
+            case "runtime-caching-no-expiration" or "runtime-caching-expiring":
+                {
+                    // Each processor has a store, which a strong handle holds. An entry that does not expire has the last DateTime.
+                    ILookup<ulong, ClrObject> stores = dump.Objects(facts["heldByHandles"]!.GetValue<string>()).ToLookup(static s => s.ReadObjectField("_cache").Address);
+                    HashSet<ulong> held = [.. dump.Runtime.EnumerateHandles().Where(static h => h.HandleKind == ClrHandleKind.Strong).Select(static h => h.Object.Address)];
+                    foreach (JsonNode? label in facts["caches"]!.AsArray())
+                    {
+                        var (holderType, field) = OpenDump.SplitMember(label!["heldBy"]!.GetValue<string>());
+                        ClrObject cache = field == "s_defaultCache"
+                            ? dump.StaticObject(label["heldBy"]!.GetValue<string>())
+                            : Assert.Single(dump.Objects(holderType)).ReadObjectField(field);
+                        Assert.All(stores[cache.Address], s => Assert.Contains(s.Address, held));
+                        List<ClrObject> entries =
+                        [
+                            .. stores[cache.Address].SelectMany(static s =>
+                            {
+                                ClrArray buckets = s.ReadObjectField("_entries").ReadObjectField("_buckets").AsArray();
+                                return Enumerable.Range(0, buckets.Length).Select(i => buckets.GetStructValue(i).ReadObjectField("val")).Where(static e => e.IsValid);
+                            }),
+                        ];
+                        Assert.Equal(label["entries"]!.GetValue<int>(), entries.Count);
+                        Assert.Equal(label["editionsTimesTiles"]!.GetValue<int>(), entries.Count);
+                        Assert.All(entries, e => Assert.Equal(label["valueType"]!.GetValue<string>(), e.ReadObjectField("_value").Type?.DisplayName));
+                        Assert.All(entries, e => Assert.Equal(
+                            facts["expire"]!.GetValue<bool>(),
+                            (e.ReadValueTypeField("_utcAbsExp").ReadField<ulong>("_dateData") & 0x3FFF_FFFF_FFFF_FFFF) < (ulong)DateTime.MaxValue.Ticks));
+
+                        // The limit is there, and every entry stayed all the same.
+                        Assert.Equal(label["limitMegabytes"]!.GetValue<int>(), cache.ReadObjectField("_stats").ReadField<int>("_configCacheMemoryLimitMegabytes"));
+                    }
+
+                    break;
+                }
+
             case "memory-cache-unbounded" or "memory-cache-size-limit":
                 {
                     // Each request had a key of its own, so each rendered a page. Without a size limit the cache keeps an entry

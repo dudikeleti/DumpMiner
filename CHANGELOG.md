@@ -87,6 +87,15 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   its timers, as DM0100 does for events, so an object that two timers call, or whose
   children point back at it, is found as well
   ([DM0105](docs/rules/DM0105.md)).
+- DM0108 also reports Entity Framework Core contexts that a scope or a thread still
+  uses, when what they track is thousands of entities with hardly a change to save: a
+  job that keeps one context for all its batches, or a context per thread. The
+  confidence is low, as the code may still work with what it loaded. They were "No
+  known problem was found" before ([DM0108](docs/rules/DM0108.md)).
+- DM0107 also reports large caches of `System.Runtime.Caching`, such as
+  `MemoryCache.Default`, whose entries never expire. On .NET their
+  `cacheMemoryLimitMegabytes` has no effect, and the finding says so when one is set
+  ([DM0107](docs/rules/DM0107.md)).
 
 ### Changed
 

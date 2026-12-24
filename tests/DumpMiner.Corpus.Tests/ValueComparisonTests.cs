@@ -30,7 +30,7 @@ public sealed class ValueComparisonTests
     // Programs whose objects are of many types and many sizes, and miss nothing that they should have.
     private static readonly string[] Healthy =
     [
-        "aspnetcore-slow-dependency", "efcore-captive-context", "efcore-import-in-progress", "memory-cache-size-limit", "requests-in-flight", "stored-orders", "held-objects",
+        "aspnetcore-slow-dependency", "efcore-captive-context", "efcore-import-in-progress", "efcore-units-of-work", "memory-cache-size-limit", "requests-in-flight", "stored-orders", "held-objects",
     ];
 
     public static TheoryData<string> Compared => CorpusCase.CrashIds("crash-comparisons-");

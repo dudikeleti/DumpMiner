@@ -68,7 +68,8 @@ public sealed class WhatIfTests
     /// holder that keeps them. When the label names several, such as two events, only removing all of them does. A job in
     /// use holds its registration, and through it the token's source, so the jobs in use are removed too. When other
     /// collections hold them too, they stay alive until all of those let go: then removing every collection that the
-    /// finding matching the label names does, once no thread's stack holds them either, as the finding counts them.
+    /// finding matching the label names does, once no thread's stack holds them either, as the finding counts them. Threads
+    /// that use what the holder holds can keep it alive too, and then removing the holder has to free more than their stacks.
     /// </summary>
     [Theory]
     [MemberData(nameof(HeldCases))]
@@ -79,7 +80,7 @@ public sealed class WhatIfTests
         RetainedReport retained = RetainedAnalysis.Measure(session, All, TestContext.Current.CancellationToken);
         HashSet<string> roots = [.. retained.Roots!.Items.Select(r => r.Name)];
         AnalysisReport? analysis = null;
-        bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy");
+        bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy") && !corpusCase.Facts.ContainsKey("heldByHandles");
 
         foreach ((LabelledFinding label, string[] holders, string type) in Held(corpusCase))
         {
@@ -100,11 +101,16 @@ public sealed class WhatIfTests
             bool freesType = report.Freed!.Types.Items.Any(t => t.Type == type);
             if (alone && !freesType)
             {
-                analysis ??= Analyze(corpusCase, "DM0101");
-                Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
-                Assert.True(HoldsWithOthers(together), $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
+                if (!corpusCase.Facts.ContainsKey("usedByThreads"))
+                {
+                    analysis ??= Analyze(corpusCase, "DM0101");
+                    Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
+                    Assert.True(HoldsWithOthers(together), $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
+                    cuts = [.. Fields(together).Select(field => Cut(roots, field))];
+                }
+
                 HeapCut[] stacks = [.. retained.Roots.Items.Where(r => r.Kind == RootKind.Stack).Select(r => r.Name).Distinct().Select(name => new HeapCut(HeapCutKind.Root, name))];
-                cuts = [.. Fields(together).Select(field => Cut(roots, field)), .. stacks];
+                cuts = [.. cuts, .. stacks];
                 report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
                 long byStacks = stacks.Length == 0 ? 0 : WhatIfAnalysis.Measure(session, stacks, All, TestContext.Current.CancellationToken).Freed!.Types.Items.Where(t => t.Type == type).Sum(t => t.Bytes);
                 freesType = report.Freed!.Types.Items.Where(t => t.Type == type).Sum(t => t.Bytes) > byStacks;
