@@ -74,6 +74,7 @@ public sealed partial class SosAgreementTests
     public void DumpMiner_lists_what_sos_prints(string id)
     {
         (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
+        using var walkable = new WalkableDump(dump);
 
         HandleReport handles = Read(AnalysisJsonContext.Default.HandleReport, "handles", dump, "--offline", "--top", "0");
         FinalizerQueueReport finalizer = Read(AnalysisJsonContext.Default.FinalizerQueueReport, "finalizer", dump, "--offline", "--top", "0");
@@ -81,7 +82,7 @@ public sealed partial class SosAgreementTests
         ObjectListReport large = Read(AnalysisJsonContext.Default.ObjectListReport, "objects", dump, "--offline", "--min-bytes", LargeObject.ToString(CultureInfo.InvariantCulture), "--top", "0");
         ExceptionListReport exceptions = Read(AnalysisJsonContext.Default.ExceptionListReport, "exceptions", dump, "--offline", "--top", MaxExceptions.ToString(CultureInfo.InvariantCulture));
 
-        TypeReport types = Read(AnalysisJsonContext.Default.TypeReport, "types", dump, "--offline", "--liveness", "all", "--by-method-table", "--top", "0");
+        TypeReport types = walkable.WithFillers(Read(AnalysisJsonContext.Default.TypeReport, "types", dump, "--offline", "--liveness", "all", "--by-method-table", "--top", "0"));
 
         // Objects of different types: what handles, the finalizer queue, exceptions and large objects point at.
         ObjectReport[] objects = [.. handles.Handles!.Items.Select(h => h.Target).OfType<ObjectRef>()
@@ -110,7 +111,7 @@ public sealed partial class SosAgreementTests
             .. dumpObj ? objects.Select(o => $"dumpobj {o.Target!.Address}") : [],
             .. exceptions.Exceptions!.Items.Select(e => $"pe {e.Address}"),
         ];
-        string[] outputs = Sos(sos, dump, runtimeDirectory, commands);
+        string[] outputs = Sos(sos, walkable.DumpPath, runtimeDirectory, commands);
 
         AssertSameHandles(handles, outputs[0]);
         AssertSameFinalizationQueues(finalizer, outputs[1]);

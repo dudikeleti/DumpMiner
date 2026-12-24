@@ -1021,7 +1021,8 @@ internal sealed class HeapGraph
     /// Counts references from the registers and stack of every thread that can hold references, and follows the objects
     /// only they reference. Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for
     /// words that hold the address of an object, from the thread's stack pointer up to the end of its stack (see
-    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. A stale word, one that
+    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. A Windows dump can lack
+    /// the registers of a thread that runs (see <see cref="ReadUnlisted"/>). A stale word, one that
     /// earlier work left behind, makes the object it points to look live and shared, so whatever owns that object seems
     /// to keep less alive: the stack of a thread that holds no references (see <see cref="HoldsNoReferences"/>) has only
     /// such words, and is not scanned.
@@ -1030,7 +1031,7 @@ internal sealed class HeapGraph
     {
         byte[] context = new byte[ThreadRegisters.ContextSize];
         HashSet<uint>? osThreads = _reader is IThreadReader threadReader && threadReader.EnumerateOSThreadIds().ToHashSet() is { Count: > 0 } ids ? ids : null;
-        List<(ClrThread Thread, ulong StackPointer, ulong[] Registers)> stacks = [];
+        List<(ClrThread Thread, ulong StackPointer, ulong[] Registers, bool Listed)> stacks = [];
         foreach (ClrThread thread in runtime.Threads)
         {
             if (!thread.IsAlive || thread.OSThreadId == 0)
@@ -1040,20 +1041,33 @@ internal sealed class HeapGraph
 
             if (ThreadRegisters.Read(_reader, thread.OSThreadId, context) is not var (stackPointer, registers))
             {
-                // A thread the dump holds no OS thread for had exited, and its stack is gone with it, unless its registers were hidden.
-                if (osThreads?.Contains(thread.OSThreadId) == false && !MachOThreadStates.HidRegisters(runtime.DataTarget, thread.OSThreadId))
+                if (osThreads?.Contains(thread.OSThreadId) != false || MachOThreadStates.HidRegisters(runtime.DataTarget, thread.OSThreadId))
                 {
+                    _unscannedThreads.Add(thread);
+                }
+                else if (_reader.TargetPlatform != OSPlatform.Windows)
+                {
+                    // A Linux or macOS dump lists the threads of a process that is stopped: this one had exited.
                     ExitedThreads++;
                 }
                 else
                 {
-                    _unscannedThreads.Add(thread);
+                    (ulong StackPointer, ulong[] Objects)? read = ReadUnlisted(thread);
+                    if (read is var (innermost, objects))
+                    {
+                        stacks.Add((thread, innermost, objects, Listed: false));
+                    }
+
+                    if (read is null || thread.GCMode != GCMode.Preemptive)
+                    {
+                        _unscannedThreads.Add(thread);
+                    }
                 }
 
                 continue;
             }
 
-            stacks.Add((thread, stackPointer, registers));
+            stacks.Add((thread, stackPointer, registers, Listed: true));
         }
 
         CachedStackBounds? cachedBounds = FindCachedStackBounds(_reader, runtime, [.. stacks.Select(static s => (s.Thread.Address, s.StackPointer))]);
@@ -1062,9 +1076,9 @@ internal sealed class HeapGraph
         HashSet<ulong> referenced = [];
         try
         {
-            foreach ((ClrThread thread, ulong stackPointer, ulong[] registers) in stacks)
+            foreach ((ClrThread thread, ulong stackPointer, ulong[] registers, bool listed) in stacks)
             {
-                if (HoldsNoReferences(thread, thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth), protectedObjectsOffset))
+                if (listed && HoldsNoReferences(thread, thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth), protectedObjectsOffset))
                 {
                     continue;
                 }
@@ -1108,7 +1122,7 @@ internal sealed class HeapGraph
                     scanned += (ulong)read;
                 }
 
-                if (scanned == 0)
+                if (scanned == 0 && !_unscannedThreads.Contains(thread))
                 {
                     _unscannedThreads.Add(thread);
                 }
@@ -1118,6 +1132,24 @@ internal sealed class HeapGraph
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    /// <summary>
+    /// Where the innermost frame that holds references is on the stack of a thread that a Windows dump does not list, and
+    /// the objects its frames hold; null when they are not known. The writer of such a dump lists the process's threads,
+    /// stops them, and then copies its memory, so a thread that starts in between, such as a worker that a starved thread
+    /// pool adds, is in the memory but has no registers. The runtime's data access library reads its references all the
+    /// same: it starts from the frame that managed code leaves on the stack before it calls native code. A thread in
+    /// cooperative mode has managed code inside that frame, whose references it does not report. It does not report those
+    /// of a frame whose GC information the dump lacks either, so the stack is scanned from here on as others are. A thread
+    /// that throws is not read, since that can crash the library.
+    /// </summary>
+    private (ulong StackPointer, ulong[] Objects)? ReadUnlisted(ClrThread thread)
+    {
+        ClrStackRoot[] roots = thread.CurrentException is null
+            ? [.. thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, _heap, _reader))]
+            : [];
+        return roots.Length == 0 ? null : (roots.Min(static r => r.StackFrame!.StackPointer), [.. roots.Select(static r => r.Object.Address)]);
     }
 
     /// <summary>

@@ -106,6 +106,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `whatif`, `referrers`, `diff` and the memory rules. A listener of an event that
   such an entry keeps alive could be reported as leaked. The same goes for any
   other dependent handle.
+- What only a thread that started while a Windows dump was being written holds counted
+  as garbage. Such a dump does not list the thread, and DumpMiner took it for one that
+  had ended. A starved thread pool adds a worker about twice a second, and in ASP.NET
+  Core a whole request could be missing from the live heap. It is counted now, and where
+  what such a thread holds cannot be told, `unscannedThreadStacks` counts the thread.
 - The number of threads that the report's summary, `info` and the JSON documents give
   for the dump (`threads` of a runtime) counted threads that had already ended. It
   now counts the live .NET threads, as `threads` does, and the desktop app says so.
