@@ -114,7 +114,12 @@ public sealed class ValueComparisonTests
         _ = new AnalysisRunner([rule]).Analyze(corpusCase.DumpPath, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation);
 
         Assert.Empty(rule.Wrong);
-        Assert.True(rule.Compared >= 10, $"Only {rule.Compared} crashes show the object.");
+
+        // Elsewhere hardly any value is named, and then there is no object to lose.
+        if (corpusCase.Architecture == "x64")
+        {
+            Assert.True(rule.Compared >= 10, $"Only {rule.Compared} crashes show the object.");
+        }
     }
 
     /// <summary>

@@ -281,7 +281,9 @@ Limits worth knowing before you start:
   code is explained from the registers of the code that faulted, in x64 dumps of
   Windows and Linux processes; machine code is disassembled for x64 and x86.
   Dumps of Apple silicon Macs show none of these yet, and as a macOS core
-  records no crash, a crash in native code there is not found.
+  records no crash, a crash in native code there is not found. What was null at a
+  crash is named far less often in them
+  ([what was null or zero](docs/analysis-report.md#what-was-null-or-zero)).
 - **Not yet.** `.gcdump` files, and WinDbg and LLDB extensions, are on the
   [roadmap](docs/roadmap.md).
 

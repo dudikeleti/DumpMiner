@@ -19,7 +19,8 @@ and this project adheres to
   `DivideByZeroException` stands for, for the argument of an
   `ArgumentNullException`, and for an empty `T?`. It is read from the values, the
   IL and the machine code in the dump, so optimized code is read too. Where the
-  dump leaves more than one value possible, none is named
+  dump leaves more than one value possible, none is named, and that is most often so
+  in dumps of Arm64 processes, whose machine code is not read yet
   ([what was null or zero](docs/analysis-report.md#what-was-null-or-zero)).
 - `faultingValue` of an exception in the JSON reports and in MCP's results, with
   what in the dump shows it. MCP withholds the text of a string in the expression,
