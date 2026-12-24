@@ -11,7 +11,7 @@ jobs:
   probe:
     name: Compare the live heap with SOS on Windows
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,6 +25,7 @@ jobs:
       - name: Build
         run: |
           dotnet build --configuration Release tests/DumpMiner.Corpus.Tests
+          dotnet build --configuration Release tests/DumpMiner.Cli.Tests
           dotnet build --configuration Release corpus/DumpMiner.Corpus
           dotnet tool install dotnet-dump --version 10.0.750501 --tool-path "${{ runner.temp }}/tools"
 
@@ -32,12 +33,45 @@ jobs:
         shell: pwsh
         run: |
           1..14 | ForEach-Object -Parallel { dotnet run --project corpus/DumpMiner.Corpus --no-build -c Release --framework net11.0 -- generate --framework net11.0 --out "$env:RUNNER_TEMP/dumps/$_" --scenario aspnetcore-sync-over-async } -ThrottleLimit 3
-          dotnet run --project corpus/DumpMiner.Corpus --no-build -c Release --framework net11.0 -- generate --out "$env:RUNNER_TEMP/dumps/sos" --scenario regex-scan --scenario profiler-rewritten-il --scenario profiler-rewritten-il-crash
+          dotnet run --project corpus/DumpMiner.Corpus --no-build -c Release --framework net11.0 -- generate --out "$env:RUNNER_TEMP/dumps/sos" --scenario regex-scan --scenario profiler-rewritten-il --scenario profiler-rewritten-il-crash --scenario sync-over-async --scenario aspnetcore-sync-over-async --scenario deadlock --scenario busy-lock --scenario event-handler-leak --scenario stored-orders --scenario regex-backtracking --scenario clinic-records --scenario stack-overflow
 
       - name: Probe
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: dotnet tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/DumpMiner.Corpus.Tests.dll -showliveoutput -method "*.ZzProbe.Scan"
         env:
           PROBE_ROOTS: ${{ runner.temp }}/dumps
           DUMPMINER_CORPUS: ${{ runner.temp }}/dumps/sos
+          DUMPMINER_DOTNET_DUMP: ${{ runner.temp }}/tools/dotnet-dump.exe
+
+      - name: Heap tests
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($root in @('sos') + (1..14)) {
+            $env:DUMPMINER_CORPUS = "$env:RUNNER_TEMP/dumps/$root"
+            echo "== $root"
+            dotnet tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/DumpMiner.Corpus.Tests.dll -class "*.StackScanTests" -class "*.HeapRuleTests" -class "*.RootPathTests" -class "*.CorpusLabelTests"
+            $failed += $LASTEXITCODE
+          }
+          exit $failed
+
+      - name: SOS comparisons
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $failed = 0
+          foreach ($root in 1..14) {
+            $env:DUMPMINER_CORPUS = "$env:RUNNER_TEMP/dumps/$root"
+            echo "== $root"
+            dotnet tests/DumpMiner.Cli.Tests/bin/Release/net11.0/DumpMiner.Cli.Tests.dll -method "*.DumpMiner_lists_what_sos_prints" -method "*.Stack_roots_are_the_slots_gcroot_lists"
+            $failed += $LASTEXITCODE
+          }
+          $env:DUMPMINER_CORPUS = "$env:RUNNER_TEMP/dumps/sos"
+          echo "== sos"
+          dotnet tests/DumpMiner.Cli.Tests/bin/Release/net11.0/DumpMiner.Cli.Tests.dll -class "*.SosAgreementTests"
+          $failed += $LASTEXITCODE
+          exit $failed
+        env:
           DUMPMINER_DOTNET_DUMP: ${{ runner.temp }}/tools/dotnet-dump.exe
