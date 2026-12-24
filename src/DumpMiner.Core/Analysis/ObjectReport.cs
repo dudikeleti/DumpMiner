@@ -274,8 +274,9 @@ public enum ObjectGeneration
 public sealed record ObjectField
 {
     /// <summary>
-    /// The field's name; a property's backing field is named after the property. A field of a struct held inline is
-    /// named after the field that holds the struct, then a dot: <c>_value.key</c>.
+    /// The field's name; a property's backing field is named after the property, and the field that keeps a primary
+    /// constructor's parameter after the parameter. A field of a struct held inline is named after the field that holds
+    /// the struct, then a dot: <c>_value.key</c>.
     /// </summary>
     public required string Name { get; init; }
 

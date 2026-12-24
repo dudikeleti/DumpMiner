@@ -275,7 +275,7 @@ describe('ThreadsView', () => {
         // A DateTime reads as its date; the field it keeps it in is for Expert.
         expect(shown).toContain('startedAtDateTime2021-07-11 00:43:19.1684096 UTC');
         expect(shown).not.toContain('_dateData');
-        expect(shown).toContain('feedecimalnot kept hereNot kept here: optimized code keeps a variable only while it still needs it.');
+        expect(shown).toContain('feedecimalno location recordedNo location recorded: the JIT compiler did not record where the variable is at this point.');
         expect(shown).toContain('V_0 and V_1 have no name: the compiler made them for itself, and the PDB names only the source’s variables.');
         expect(shown).not.toContain('Where it lives');
         // The frame outside the user's code: its button would say what it holds; this one holds no arguments and its locals were not read.
@@ -347,7 +347,7 @@ describe('ThreadsView', () => {
         );
 
         const [, , , startedAt, fee] = locals as [FrameVariable, FrameVariable, FrameVariable, FrameVariable, FrameVariable];
-        expect(whereItLives(fee)).toBe('nowhere here');
+        expect(whereItLives(fee)).toBe('not recorded');
         expect(whereItLives({ ...startedAt, home: null })).toBe('more than one place');
         const inRegisters = { ...startedAt, home: null, inRegister: true, fields: null };
         const generic = { ...startedAt, type: 'System.Collections.Generic.KeyValuePair<System.String, System.Int32>', fields: null };
@@ -2097,6 +2097,11 @@ describe('HeapView', () => {
         expect(exceptionsSummary([...items, before], true)).toBe(
             '1 is being thrown (NullReferenceException), by thread 4. 1 was thrown before the dump: 0 still referenced. 1 was never thrown: the runtime makes it at start, to have it ready.',
         );
+        // The exception of a stack overflow is one the runtime made at start, with no stack, and is being thrown.
+        const overflow = { ...atStart, type: 'System.StackOverflowException', thread: items.find((i) => i.thread !== null)?.thread } as (typeof items)[number];
+        expect(exceptionsSummary([overflow, ...items.filter((i) => i.thread === null)], true)).toBe(
+            '1 is being thrown (StackOverflowException), by thread 4. 1 was never thrown: the runtime makes it at start, to have it ready.',
+        );
     });
 
     it('lists the finalizer queue, the handles and the segments', async () => {
@@ -2336,7 +2341,7 @@ describe('Reproduction', () => {
         expect(shown).toContain('The dump’s exception: DivideByZeroException, “Attempted to divide by zero.”.');
         expect(shown).toContain('2 frames of your program, the innermost first:');
         expect(shown).toContain(
-            'Arguments: this not held by the dump, guessed as 0x7f894dc05028; order not held by the dump, guessed as 0x7f894dc05098 of 2 candidates.',
+            'Arguments: this not read from the dump, guessed as 0x7f894dc05028; order not read from the dump, guessed as 0x7f894dc05098 of 2 candidates.',
         );
         expect(shown).toContain('Threw the dump’s exception againWith the fixed build: Returned without throwingFrame 1 ');
         // Where each frame is in its IL, and the tier of its code, are for the expert.

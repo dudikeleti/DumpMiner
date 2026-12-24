@@ -108,8 +108,8 @@ internal static class MemberFinder
     }
 
     /// <summary>
-    /// The members of a name in a type: a field, the field that an automatic property or an event keeps its value in, or a
-    /// method. Several when methods share the name.
+    /// The members of a name in a type: a field, the field that an automatic property, an event or a parameter of a primary
+    /// constructor keeps its value in, or a method. Several when methods share the name.
     /// </summary>
     /// <param name="code">Reads the code of the dump.</param>
     /// <param name="module">The module that defines the type.</param>
@@ -119,7 +119,7 @@ internal static class MemberFinder
     public static List<CodeMember> Find(CodeReader code, ClrModule module, MetadataReader reader, TypeDefinitionHandle type, string name)
     {
         TypeDefinition definition = reader.GetTypeDefinition(type);
-        foreach (string field in (ReadOnlySpan<string>)[name, $"<{name}>k__BackingField"])
+        foreach (string field in (ReadOnlySpan<string>)[name, $"<{name}>k__BackingField", $"<{name}>P"])
         {
             foreach (FieldDefinitionHandle handle in definition.GetFields())
             {
