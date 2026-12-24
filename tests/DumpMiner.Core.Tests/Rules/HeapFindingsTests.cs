@@ -67,9 +67,12 @@ public sealed class HeapFindingsTests
     [Theory]
     [InlineData("<Instance>k__BackingField", "Instance")]
     [InlineData("_entries", "_entries")]
+    [InlineData("<name>P", "name")]
+    [InlineData("<>P", "<>P")]
     [InlineData("<>9__0_0", "<>9__0_0")]
+    [InlineData("<count>5__2", "<count>5__2")]
     [InlineData(null, "?")]
-    public void Backing_fields_are_named_after_their_property(string? field, string name) => Assert.Equal(name, HeapGraph.FieldName(field));
+    public void A_field_the_compiler_made_is_named_after_the_property_or_the_constructor_parameter(string? field, string name) => Assert.Equal(name, HeapGraph.FieldName(field));
 
     [Theory]
     [InlineData(Confidence.High, 0, Confidence.High)]

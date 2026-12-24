@@ -471,11 +471,16 @@ internal sealed class HeapGraph
         return new ObjectPathEvidence { Title = title, Root = pathRoot, Steps = steps, Signature = OwnerSignature.Compute(pathRoot, steps) };
     }
 
-    /// <summary>A compiler-generated backing field <c>&lt;Name&gt;k__BackingField</c> is named after its property.</summary>
+    /// <summary>
+    /// A field that the compiler made for something the source names has that name: the property of a backing field,
+    /// <c>&lt;Name&gt;k__BackingField</c>, and the parameter of a primary constructor that the type's members use,
+    /// <c>&lt;name&gt;P</c>.
+    /// </summary>
     internal static string FieldName(string? name) => name switch
     {
         null => "?",
         ['<', .. var rest] when rest.IndexOf(">k__BackingField", StringComparison.Ordinal) is var end and > 0 => rest[..end],
+        ['<', .. { Length: > 0 } parameter, '>', 'P'] when !parameter.Contains('>') => parameter,
         _ => name,
     };
 

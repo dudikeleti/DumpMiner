@@ -44,7 +44,7 @@ internal sealed record CodeMember
     public bool ReturnsNothing => ValueType.Kind == ClrElementType.Void;
 
     /// <summary>The name a program's source has for it: the property of a getter or of a backing field, the parameter of a primary constructor, else its own.</summary>
-    public string SourceName => PropertyName ?? (IsField && Name.StartsWith('<') && Name.EndsWith(">P", StringComparison.Ordinal) ? Name[1..^2] : Name);
+    public string SourceName => PropertyName ?? (IsField ? HeapGraph.FieldName(Name) : Name);
 
     /// <summary>The property that a getter reads or a backing field stands behind; null for any other member.</summary>
     public string? PropertyName =>
