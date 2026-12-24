@@ -4,6 +4,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using DumpMiner.CrashContract;
 
@@ -61,6 +62,12 @@ internal static class CrashFacts
 
     /// <summary>The problem category of a comparison with other objects.</summary>
     public const string MissingValueProblem = "missing-value";
+
+    /// <summary>
+    /// Whether an analysis always tells which value was null at a crash. It reads the registers of x64 only, so elsewhere
+    /// it sometimes cannot.
+    /// </summary>
+    public static bool ValueIsNamed => RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
     private static readonly ConcurrentDictionary<Assembly, FieldGetters> Getters = new();
 

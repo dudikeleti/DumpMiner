@@ -1,7 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using DumpMiner.CrashContract;
 
@@ -33,17 +32,14 @@ internal sealed class ImportedOrderCrashScenario : Scenario
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts)
     {
         ExpectedFinding crash = new(Problem, [.. ThreadAndType(facts), Subject.Method(facts["throwingMethod"]!.GetValue<string>())]);
-        return ValueIsNamed ? [crash, .. MissingValue(facts)] : [crash];
+        return CrashFacts.ValueIsNamed ? [crash, .. MissingValue(facts)] : [crash];
     }
 
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts)
     {
         ExpectedFinding thrown = new("exception-in-flight", ThreadAndType(facts));
-        return ValueIsNamed ? [thrown] : [thrown, .. MissingValue(facts)];
+        return CrashFacts.ValueIsNamed ? [thrown] : [thrown, .. MissingValue(facts)];
     }
-
-    // An analysis reads the registers of x64 only, so it cannot always tell elsewhere which value was null.
-    private static bool ValueIsNamed => RuntimeInformation.ProcessArchitecture == Architecture.X64;
 
     // The orders without a customer among the others, and the code that makes them.
     private static IEnumerable<ExpectedFinding> MissingValue(JsonObject facts)

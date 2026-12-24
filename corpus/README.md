@@ -110,7 +110,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `requests-in-flight` | none (control case); a minimal API on Kestrel with 26 requests it has not answered, over HTTP/1.1 and HTTP/2, among them three whose clients are gone, three that stream and two whose bodies come slowly, beside connections that wait for another request and requests whose headers came in half | live |
 | `crash-programs-debug`, `crash-programs-release`, `crash-programs-optimized`, `crash-programs-hot` | on demand: 51 small [crash programs](#crash-programs) in one process, each on a thread of its own, held where it threw; the labels say what was null or zero in each | live |
 | `crash-comparisons-debug`, `crash-comparisons-release`, `crash-comparisons-optimized`, `crash-comparisons-hot` | on demand: 31 [crash programs](#programs-with-many-objects) in which the object without the value is one of many; the labels also say how many others lack it and what those share | live |
-| `crash-usages-debug`, `crash-usages-release`, `crash-usages-optimized`, `crash-usages-hot` | on demand: 30 [crash programs](#programs-with-more-code) with more code that sets and uses what was null or zero; the labels also say what each piece of it does without a value | live |
+| `crash-usages-debug`, `crash-usages-release`, `crash-usages-optimized`, `crash-usages-hot` | on demand: 35 [crash programs](#programs-with-more-code) with more code that sets and uses what was null or zero; the labels also say what each piece of it does without a value | live |
 | `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`, `crash-shapes-hot` | on demand: 190 single statements that crash, in one process like the crash programs, with the same labels | live |
 | `crashed-<build>-<program>` | on demand: one crash program in a process that its exception ends, compiled as `<build>` says: `debug`, `release` or `optimized` | crash dump written by the runtime |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
@@ -237,7 +237,7 @@ which makes the orders without a customer.
 
 #### Programs with more code
 
-30 more programs, in the scenarios `crash-usages-debug`, `crash-usages-release`,
+35 more programs, in the scenarios `crash-usages-debug`, `crash-usages-release`,
 `crash-usages-optimized` and `crash-usages-hot`, have more code around the member that
 had no value: methods that set it, that make objects with or without it, and that use
 it with a check and without. They measure [DM0016](../docs/rules/DM0016.md), which
@@ -251,7 +251,7 @@ without a value and writes down what happened, so the labels are not anyone's op
 the code. A method that checks for the value and one that a check in a method that it
 calls protects are among them, as traps.
 
-7 of the 30 are held out like those above.
+10 of the 35 are held out like those above.
 
 Each scenario other than the UI ones runs once per target framework of the
 generator (currently .NET 10 and .NET 11), so every problem is captured on each

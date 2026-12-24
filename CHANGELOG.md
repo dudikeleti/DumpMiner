@@ -49,7 +49,7 @@ and this project adheres to
   value was followed back to its origin, the share where the numbers of the
   comparison are right and what the objects have in common was found, and how much of
   the code that fails without the value was found, and how much of what was found does
-  not ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 112 programs and
+  not ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 117 programs and
   190 more kinds of statement, each compiled in four ways.
 
 ### Changed
