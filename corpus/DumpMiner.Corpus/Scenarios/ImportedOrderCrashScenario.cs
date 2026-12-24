@@ -1,8 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
+using DumpMiner.CrashContract;
 
 namespace DumpMiner.Corpus.Scenarios;
 
@@ -25,29 +25,29 @@ internal sealed class ImportedOrderCrashScenario : Scenario
 
     public override DumpTrigger Trigger => DumpTrigger.Crash;
 
-    public override JsonObject Arrange(ScenarioContext context) => new CrashProgramScenario(
-        CrashBuild.Release,
-        CrashBuild.Release.Catalog.CreateCompared().Single(static p => p.Name == "late-import")).Arrange(context);
+    private static CrashProgram Program => CrashBuild.Release.Catalog.CreateCompared().Single(static p => p.Name == "late-import");
+
+    public override JsonObject Arrange(ScenarioContext context) => new CrashProgramScenario(CrashBuild.Release, Program).Arrange(context);
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts)
     {
         ExpectedFinding crash = new(Problem, [.. ThreadAndType(facts), Subject.Method(facts["throwingMethod"]!.GetValue<string>())]);
-        return ComparisonIsExpected ? [crash, Comparison(facts)] : [crash];
+        return CrashFacts.ValueIsNamed ? [crash, .. MissingValue(facts)] : [crash];
     }
 
     public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts)
     {
         ExpectedFinding thrown = new("exception-in-flight", ThreadAndType(facts));
-        return ComparisonIsExpected ? [thrown] : [thrown, Comparison(facts)];
+        return CrashFacts.ValueIsNamed ? [thrown] : [thrown, .. MissingValue(facts)];
     }
 
-    // An analysis reads the registers of x64 only, so it cannot always tell elsewhere which value was null.
-    private static bool ComparisonIsExpected => RuntimeInformation.ProcessArchitecture == Architecture.X64;
-
-    private static ExpectedFinding Comparison(JsonObject facts)
+    // The orders without a customer among the others, and the code that makes them.
+    private static IEnumerable<ExpectedFinding> MissingValue(JsonObject facts)
     {
-        ExpectedFinding comparison = CrashFacts.Comparisons(facts).Single();
-        return new(comparison.Problem, [.. comparison.Subjects, Subject.Type(facts["crashes"]![0]!["comparison"]!["type"]!.GetValue<string>())]);
+        ExpectedFinding field = CrashFacts.Comparisons(facts).Single();
+        Subject orders = Subject.Type(facts["crashes"]![0]!["comparison"]!["type"]!.GetValue<string>());
+        Subject maker = Subject.Method($"{Program.GetType().FullName}.{nameof(CrashProgram.Arrange)}");
+        return [new(field.Problem, [.. field.Subjects, orders]), new(field.Problem, [.. field.Subjects, maker])];
     }
 
     private static Subject[] ThreadAndType(JsonObject facts) =>

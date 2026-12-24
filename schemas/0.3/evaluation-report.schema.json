@@ -1199,6 +1199,626 @@
         "slices"
       ]
     },
+    "usages": {
+      "description": "What the analysis found of the code that sets and uses the members whose values were missing; null when no analysed case labels that.",
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "development": {
+          "description": "The programs that the analysis was built with.",
+          "type": "object",
+          "properties": {
+            "crashes": {
+              "description": "Crashes whose other code is labelled.",
+              "type": "integer"
+            },
+            "silent": {
+              "description": "Crashes that the analysis said nothing of the other code of.",
+              "type": "integer"
+            },
+            "unchecked": {
+              "description": "Methods that fail without the value as the one that crashed did.",
+              "type": "integer"
+            },
+            "uncheckedFound": {
+              "description": "How many of these the analysis found.",
+              "type": "integer"
+            },
+            "reported": {
+              "description": "Methods that the analysis said use the value without a check.",
+              "type": "integer"
+            },
+            "wrong": {
+              "description": "How many of these do not fail without the value.",
+              "type": "integer"
+            },
+            "setters": {
+              "description": "Methods that set the field.",
+              "type": "integer"
+            },
+            "settersFound": {
+              "description": "How many of these the analysis found.",
+              "type": "integer"
+            },
+            "writers": {
+              "description": "Methods that leave the field without a value: they set it to nothing, or make an object without it.",
+              "type": "integer"
+            },
+            "writersFound": {
+              "description": "How many of these the analysis found.",
+              "type": "integer"
+            },
+            "makers": {
+              "description": "Methods that make an object which has a value there when they are done with it.",
+              "type": "integer"
+            },
+            "makersWrong": {
+              "description": "How many of these the analysis said leave it without one on every way.",
+              "type": "integer"
+            },
+            "use": {
+              "description": "Share of the methods that fail without the value that were found.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            },
+            "wrongUse": {
+              "description": "Share of the methods said to use the value without a check that do not fail without it.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            },
+            "setter": {
+              "description": "Share of the methods that set the field that were found.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            },
+            "writer": {
+              "description": "Share of the methods that leave the field without a value that were found.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            },
+            "wrongWriter": {
+              "description": "Share of the methods that make an object with a value that were said to leave it without one.",
+              "type": [
+                "object",
+                "null"
+              ],
+              "properties": {
+                "numerator": {
+                  "description": "Successes.",
+                  "type": "integer"
+                },
+                "denominator": {
+                  "description": "Trials.",
+                  "type": "integer"
+                },
+                "value": {
+                  "description": "The proportion, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "low": {
+                  "description": "Lower bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "high": {
+                  "description": "Upper bound of the 95% interval, or null when there were no trials.",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "numerator",
+                "denominator",
+                "value",
+                "low",
+                "high"
+              ]
+            }
+          },
+          "required": [
+            "crashes",
+            "silent",
+            "unchecked",
+            "uncheckedFound",
+            "reported",
+            "wrong",
+            "setters",
+            "settersFound",
+            "writers",
+            "writersFound",
+            "makers",
+            "makersWrong",
+            "use",
+            "wrongUse",
+            "setter",
+            "writer",
+            "wrongWriter"
+          ]
+        },
+        "heldOut": {
+          "description": "The programs whose results nobody looked at while the analysis was built.",
+          "type": "object",
+          "properties": {
+            "crashes": {
+              "description": "Crashes whose other code is labelled.",
+              "type": "integer"
+            },
+            "silent": {
+              "description": "Crashes that the analysis said nothing of the other code of.",
+              "type": "integer"
+            },
+            "unchecked": {
+              "description": "Methods that fail without the value as the one that crashed did.",
+              "type": "integer"
+            },
+            "uncheckedFound": {
+              "description": "How many of these the analysis found.",
+              "type": "integer"
+            },
+            "reported": {
+              "description": "Methods that the analysis said use the value without a check.",
+              "type": "integer"
+            },
+            "wrong": {
+              "description": "How many of these do not fail without the value.",
+              "type": "integer"
+            },
+            "setters": {
+              "description": "Methods that set the field.",
+              "type": "integer"
+            },
+            "settersFound": {
+              "description": "How many of these the analysis found.",
+              "type": "integer"
+            },
+            "writers": {
+              "description": "Methods that leave the field without a value: they set it to nothing, or make an object without it.",
+              "type": "integer"
+            },
+            "writersFound": {
+              "description": "How many of these the analysis found.",
+              "type": "integer"
+            },
+            "makers": {
+              "description": "Methods that make an object which has a value there when they are done with it.",
+              "type": "integer"
+            },
+            "makersWrong": {
+              "description": "How many of these the analysis said leave it without one on every way.",
+              "type": "integer"
+            },
+            "use": {
+              "description": "Share of the methods that fail without the value that were found.",
+              "$ref": "#/properties/usages/properties/development/properties/use"
+            },
+            "wrongUse": {
+              "description": "Share of the methods said to use the value without a check that do not fail without it.",
+              "$ref": "#/properties/usages/properties/development/properties/wrongUse"
+            },
+            "setter": {
+              "description": "Share of the methods that set the field that were found.",
+              "$ref": "#/properties/usages/properties/development/properties/setter"
+            },
+            "writer": {
+              "description": "Share of the methods that leave the field without a value that were found.",
+              "$ref": "#/properties/usages/properties/development/properties/writer"
+            },
+            "wrongWriter": {
+              "description": "Share of the methods that make an object with a value that were said to leave it without one.",
+              "$ref": "#/properties/usages/properties/development/properties/wrongWriter"
+            }
+          },
+          "required": [
+            "crashes",
+            "silent",
+            "unchecked",
+            "uncheckedFound",
+            "reported",
+            "wrong",
+            "setters",
+            "settersFound",
+            "writers",
+            "writersFound",
+            "makers",
+            "makersWrong",
+            "use",
+            "wrongUse",
+            "setter",
+            "writer",
+            "wrongWriter"
+          ]
+        },
+        "slices": {
+          "description": "Both, for each scenario, operating system and target framework, ordered by these.",
+          "type": "array",
+          "items": {
+            "description": "What the analysis found of the code of the crashes of one scenario, operating system and target framework.",
+            "type": "object",
+            "properties": {
+              "scenario": {
+                "description": "Scenario name: it says how the programs were compiled.",
+                "type": "string"
+              },
+              "os": {
+                "description": "Operating system.",
+                "type": "string"
+              },
+              "targetFramework": {
+                "description": "Target framework.",
+                "type": "string"
+              },
+              "development": {
+                "description": "The programs that the analysis was built with.",
+                "type": "object",
+                "properties": {
+                  "crashes": {
+                    "description": "Crashes whose other code is labelled.",
+                    "type": "integer"
+                  },
+                  "silent": {
+                    "description": "Crashes that the analysis said nothing of the other code of.",
+                    "type": "integer"
+                  },
+                  "unchecked": {
+                    "description": "Methods that fail without the value as the one that crashed did.",
+                    "type": "integer"
+                  },
+                  "uncheckedFound": {
+                    "description": "How many of these the analysis found.",
+                    "type": "integer"
+                  },
+                  "reported": {
+                    "description": "Methods that the analysis said use the value without a check.",
+                    "type": "integer"
+                  },
+                  "wrong": {
+                    "description": "How many of these do not fail without the value.",
+                    "type": "integer"
+                  },
+                  "setters": {
+                    "description": "Methods that set the field.",
+                    "type": "integer"
+                  },
+                  "settersFound": {
+                    "description": "How many of these the analysis found.",
+                    "type": "integer"
+                  },
+                  "writers": {
+                    "description": "Methods that leave the field without a value: they set it to nothing, or make an object without it.",
+                    "type": "integer"
+                  },
+                  "writersFound": {
+                    "description": "How many of these the analysis found.",
+                    "type": "integer"
+                  },
+                  "makers": {
+                    "description": "Methods that make an object which has a value there when they are done with it.",
+                    "type": "integer"
+                  },
+                  "makersWrong": {
+                    "description": "How many of these the analysis said leave it without one on every way.",
+                    "type": "integer"
+                  },
+                  "use": {
+                    "description": "Share of the methods that fail without the value that were found.",
+                    "$ref": "#/properties/usages/properties/development/properties/use"
+                  },
+                  "wrongUse": {
+                    "description": "Share of the methods said to use the value without a check that do not fail without it.",
+                    "$ref": "#/properties/usages/properties/development/properties/wrongUse"
+                  },
+                  "setter": {
+                    "description": "Share of the methods that set the field that were found.",
+                    "$ref": "#/properties/usages/properties/development/properties/setter"
+                  },
+                  "writer": {
+                    "description": "Share of the methods that leave the field without a value that were found.",
+                    "$ref": "#/properties/usages/properties/development/properties/writer"
+                  },
+                  "wrongWriter": {
+                    "description": "Share of the methods that make an object with a value that were said to leave it without one.",
+                    "$ref": "#/properties/usages/properties/development/properties/wrongWriter"
+                  }
+                },
+                "required": [
+                  "crashes",
+                  "silent",
+                  "unchecked",
+                  "uncheckedFound",
+                  "reported",
+                  "wrong",
+                  "setters",
+                  "settersFound",
+                  "writers",
+                  "writersFound",
+                  "makers",
+                  "makersWrong",
+                  "use",
+                  "wrongUse",
+                  "setter",
+                  "writer",
+                  "wrongWriter"
+                ]
+              },
+              "heldOut": {
+                "description": "The programs whose results nobody looked at while the analysis was built.",
+                "type": "object",
+                "properties": {
+                  "crashes": {
+                    "description": "Crashes whose other code is labelled.",
+                    "type": "integer"
+                  },
+                  "silent": {
+                    "description": "Crashes that the analysis said nothing of the other code of.",
+                    "type": "integer"
+                  },
+                  "unchecked": {
+                    "description": "Methods that fail without the value as the one that crashed did.",
+                    "type": "integer"
+                  },
+                  "uncheckedFound": {
+                    "description": "How many of these the analysis found.",
+                    "type": "integer"
+                  },
+                  "reported": {
+                    "description": "Methods that the analysis said use the value without a check.",
+                    "type": "integer"
+                  },
+                  "wrong": {
+                    "description": "How many of these do not fail without the value.",
+                    "type": "integer"
+                  },
+                  "setters": {
+                    "description": "Methods that set the field.",
+                    "type": "integer"
+                  },
+                  "settersFound": {
+                    "description": "How many of these the analysis found.",
+                    "type": "integer"
+                  },
+                  "writers": {
+                    "description": "Methods that leave the field without a value: they set it to nothing, or make an object without it.",
+                    "type": "integer"
+                  },
+                  "writersFound": {
+                    "description": "How many of these the analysis found.",
+                    "type": "integer"
+                  },
+                  "makers": {
+                    "description": "Methods that make an object which has a value there when they are done with it.",
+                    "type": "integer"
+                  },
+                  "makersWrong": {
+                    "description": "How many of these the analysis said leave it without one on every way.",
+                    "type": "integer"
+                  },
+                  "use": {
+                    "description": "Share of the methods that fail without the value that were found.",
+                    "$ref": "#/properties/usages/properties/development/properties/use"
+                  },
+                  "wrongUse": {
+                    "description": "Share of the methods said to use the value without a check that do not fail without it.",
+                    "$ref": "#/properties/usages/properties/development/properties/wrongUse"
+                  },
+                  "setter": {
+                    "description": "Share of the methods that set the field that were found.",
+                    "$ref": "#/properties/usages/properties/development/properties/setter"
+                  },
+                  "writer": {
+                    "description": "Share of the methods that leave the field without a value that were found.",
+                    "$ref": "#/properties/usages/properties/development/properties/writer"
+                  },
+                  "wrongWriter": {
+                    "description": "Share of the methods that make an object with a value that were said to leave it without one.",
+                    "$ref": "#/properties/usages/properties/development/properties/wrongWriter"
+                  }
+                },
+                "required": [
+                  "crashes",
+                  "silent",
+                  "unchecked",
+                  "uncheckedFound",
+                  "reported",
+                  "wrong",
+                  "setters",
+                  "settersFound",
+                  "writers",
+                  "writersFound",
+                  "makers",
+                  "makersWrong",
+                  "use",
+                  "wrongUse",
+                  "setter",
+                  "writer",
+                  "wrongWriter"
+                ]
+              }
+            },
+            "required": [
+              "scenario",
+              "os",
+              "targetFramework",
+              "development",
+              "heldOut"
+            ]
+          }
+        }
+      },
+      "required": [
+        "development",
+        "heldOut",
+        "slices"
+      ]
+    },
     "cases": {
       "description": "Every case with each finding's verdict, ordered by case ID.",
       "type": "array",
@@ -1630,6 +2250,94 @@
                     "found",
                     "mistakes"
                   ]
+                },
+                "usage": {
+                  "description": "What the analysis found of the other code that sets and uses the member; null when the label says nothing of any.",
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "silent": {
+                      "description": "Whether the analysis said nothing.",
+                      "type": "boolean"
+                    },
+                    "unchecked": {
+                      "description": "The methods that fail without the value as the one that crashed did, which is not one of them.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "reported": {
+                      "description": "The methods that the analysis said use the value without a check, but for the one that crashed.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "wrong": {
+                      "description": "Of Reported, those that do not fail without the value.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "setters": {
+                      "description": "The methods that set the field.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "settersMissed": {
+                      "description": "Of Setters, those that the analysis did not find.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "writers": {
+                      "description": "The methods that leave the field without a value.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "writersMissed": {
+                      "description": "Of Writers, those that the analysis did not find.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "makers": {
+                      "description": "The methods that make an object which has a value there when they are done with it.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "makersWrong": {
+                      "description": "Of Makers, those that the analysis said leave it without one on every way.",
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "silent",
+                    "unchecked",
+                    "reported",
+                    "wrong",
+                    "setters",
+                    "settersMissed",
+                    "writers",
+                    "writersMissed",
+                    "makers",
+                    "makersWrong"
+                  ]
                 }
               },
               "required": [
@@ -1641,7 +2349,8 @@
                 "expression",
                 "named",
                 "unexpected",
-                "comparison"
+                "comparison",
+                "usage"
               ]
             }
           }
@@ -1998,6 +2707,7 @@
     "problems",
     "faultingValues",
     "comparisons",
+    "usages",
     "cases",
     "series",
     "timing"

@@ -154,6 +154,16 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>Where on the heap the null or the zero of an exception came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
     public MissingPlace? PlaceOf(FaultingValue value) => _faultingValues?.PlaceOf(value);
 
+    /// <summary>The field that the null or the zero of an exception came from, or the method that returned it; null for any other place.</summary>
+    public MissingOrigin? OriginOf(FaultingValue value) => _faultingValues?.OriginOf(value);
+
+    /// <summary>What the code of the dump does with a member that <see cref="OriginOf"/> gave; null when that cannot be read.</summary>
+    /// <param name="member">The member.</param>
+    /// <param name="top">The most places listed of each kind.</param>
+    /// <param name="except">The code that failed already, whose uses are not told again.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    public MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except, CancellationToken cancellationToken) => _faultingValues?.UsagesOf(member, top, except, cancellationToken);
+
     private SourceLines Sources(DumpSession session) => _sources ??= new SourceLines(session);
 
     public HeapGraph Heap { get => _heap.Value; internal init => _heap = new(value); }

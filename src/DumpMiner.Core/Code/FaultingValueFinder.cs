@@ -103,17 +103,17 @@ internal sealed class FaultingValueFinder
 
     /// <summary>
     /// What was found, for a reader: the expression, the places that held the value, and what shows it, with where on the
-    /// heap it came from when the dump shows that. Null when nothing was found.
+    /// heap and from which member it came when that is known. Null when nothing was found.
     /// </summary>
     /// <param name="sources">The debug information of the dump's modules, for the names of variables.</param>
-    public (FaultingValue Value, MissingPlace? Place)? Describe(SourceLines sources)
+    public (FaultingValue Value, MissingPlace? Place, MissingOrigin? Origin)? Describe(SourceLines sources)
     {
         if (Found is not { } found)
         {
             return null;
         }
 
-        var tracer = new ValueTracer(_stack, _calls, _expressions, _origins, sources, _session.Target.DataReader, _zero);
+        var tracer = new ValueTracer(_stack, _calls, _expressions, _origins, new ExpressionText(sources), sources, _session.Target.DataReader, _zero);
         ValueTrace trace = tracer.Trace(found.Place, found.Frame, Native);
         List<FaultingValueBasis> basis = [];
         if (found.Missing == true)
@@ -142,7 +142,32 @@ internal sealed class FaultingValueFinder
             Basis = basis.Count == 0 ? [FaultingValueBasis.OnlyCandidate] : basis,
             SetSince = found.Missing == false,
         };
-        return (value, trace.Place);
+        return (value, trace.Place, trace.Origin is { } origin ? new MissingOrigin(origin, Failed(found.Place, trace.Last)) : null);
+    }
+
+    // The statements that the frames stopped in on the value's way from where it was read to where it was used, with those of
+    // the methods that the compiler put into them.
+    private List<CodePart> Failed(CodePlace used, (CodePlace Place, int Frame) read)
+    {
+        List<CodePart> parts = [];
+        foreach (CrashFrame frame in _stack.Frames.Take(read.Frame + 1))
+        {
+            if (frame.Flow is { Method: var method })
+            {
+                (int start, int end) = frame.Statement ?? (0, method.Operations.Count);
+                parts.Add(new CodePart(method, start, end));
+            }
+        }
+
+        foreach (CodePlace place in (CodePlace[])[used, read.Place])
+        {
+            for (CodeScope? scope = place.Scope; scope?.Caller is not null; scope = scope.Caller)
+            {
+                parts.Add(new CodePart(scope.Flow.Method, 0, scope.Flow.Method.Operations.Count));
+            }
+        }
+
+        return parts;
     }
 
     // An instruction read or wrote memory through a pointer that was null.

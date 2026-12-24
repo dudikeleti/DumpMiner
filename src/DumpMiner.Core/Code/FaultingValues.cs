@@ -15,6 +15,7 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
 {
     private readonly CodeReader _code = new(session, runtime);
     private readonly Dictionary<FaultingValue, MissingPlace> _places = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<FaultingValue, MissingOrigin> _origins = new(ReferenceEqualityComparer.Instance);
 
     /// <summary>The value that was missing where an exception was thrown; null when the exception tells of none, or the dump does not show which.</summary>
     /// <param name="exception">The exception.</param>
@@ -23,7 +24,7 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
     {
         try
         {
-            if (FaultingValueFinder.Search(session, runtime, _code, exception, thread)?.Describe(sources) is not (var value, var place))
+            if (FaultingValueFinder.Search(session, runtime, _code, exception, thread)?.Describe(sources) is not (var value, var place, var origin))
             {
                 return null;
             }
@@ -31,6 +32,11 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
             if (place is not null)
             {
                 _places.Add(value, place);
+            }
+
+            if (origin is not null)
+            {
+                _origins.Add(value, origin);
             }
 
             return value;
@@ -45,6 +51,26 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
 
     /// <summary>Where on the heap a value that <see cref="Of"/> gave came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
     public MissingPlace? PlaceOf(FaultingValue value) => _places.GetValueOrDefault(value);
+
+    /// <summary>The field that a value that <see cref="Of"/> gave came from, or the method that returned it; null for any other place.</summary>
+    public MissingOrigin? OriginOf(FaultingValue value) => _origins.GetValueOrDefault(value);
+
+    /// <summary>What the code of the dump does with a member; null when that cannot be read.</summary>
+    /// <param name="member">The member, as <see cref="OriginOf"/> gave it.</param>
+    /// <param name="top">The most places listed of each kind.</param>
+    /// <param name="except">The code that failed already, whose uses are not told again.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    public MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return new UsageDescriber(MemberUsages.Find(session, runtime, _code, MemberTarget.Of(_code, member), cancellationToken), sources).Describe(skip: 0, top, except);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException or IOException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>A search for what was missing gave up, so nothing that it found until then counts.</summary>

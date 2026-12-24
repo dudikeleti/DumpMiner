@@ -158,7 +158,11 @@ without claiming more than the evidence shows.
    range of memory; tell the user the folder the result names. `get_metadata(handle, target)` with a
    module's file name lists its references and types, and with a type's full
    name its members with their tokens, C# declarations and attributes, and
-   which methods the runtime compiled. `get_runtime(handle, type)` with a
+   which methods the runtime compiled. `find_usages(handle, target)` with a
+   field, a property or a method, such as `Shop.Order.Customer`, lists the code
+   that sets it, leaves it null and uses it without a check for null: use it when
+   something was null, to find where the null can come from and where else the
+   same mistake is. `get_runtime(handle, type)` with a
    method table or a loaded type's full name shows what the runtime keeps of
    the type: its method table, interface map, slots, and static fields with
    their values, a thread-static one on each thread; without `type`, the

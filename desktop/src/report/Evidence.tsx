@@ -15,6 +15,7 @@ import { ask } from '../explore/explore-session';
 import { symbolFromWords } from '../explore/native-names';
 import { Comparison } from './Comparison';
 import { CountedObjects, counterSos, leadOf } from './counted';
+import { MemberUsageEvidence } from './MemberUsage';
 import { MissingValue } from './MissingValue';
 import { NativeFaultFacts, nativeLocation } from './NativeFault';
 
@@ -879,6 +880,8 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
             );
         case 'value-comparison':
             return <Comparison evidence={evidence} />;
+        case 'member-usage':
+            return <MemberUsageEvidence usage={evidence.usage} />;
         case 'activity':
             return (
                 <dl className="facts">

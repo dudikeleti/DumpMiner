@@ -79,6 +79,45 @@ public static partial class Redaction
     }
 
     /// <summary>
+    /// What the code does with a member, with the text of each string literal in its expressions replaced with
+    /// "&lt;withheld&gt;". <paramref name="withheld"/> counts the places that had one.
+    /// </summary>
+    public static MemberUsage WithoutStringLiterals(MemberUsage usage, out int withheld)
+    {
+        ArgumentNullException.ThrowIfNull(usage);
+        int places = 0;
+        MemberUsage kept = usage with
+        {
+            Sets = usage.Sets is { } sets ? sets with { Items = [.. sets.Items.Select(s => s.Expression is { } stored ? s with { Expression = Without(stored) } : s)] } : null,
+            Uses = usage.Uses is { } uses ? uses with { Items = [.. uses.Items.Select(u => u with { Expression = Without(u.Expression) })] } : null,
+        };
+        withheld = places;
+        return places == 0 ? usage : kept;
+
+        string Without(string expression)
+        {
+            string text = WithoutStringLiterals(expression);
+            places += text == expression ? 0 : 1;
+            return text;
+        }
+    }
+
+    /// <summary>What the code does with a member, with the source file of each place reduced to its name.</summary>
+    public static MemberUsage WithoutFolders(MemberUsage usage)
+    {
+        ArgumentNullException.ThrowIfNull(usage);
+        return usage with
+        {
+            Sets = usage.Sets is { } sets ? sets with { Items = [.. sets.Items.Select(Without)] } : null,
+            Creations = usage.Creations is { } creations ? creations with { Items = [.. creations.Items.Select(Without)] } : null,
+            Uses = usage.Uses is { } uses ? uses with { Items = [.. uses.Items.Select(Without)] } : null,
+        };
+
+        static T Without<T>(T place)
+            where T : CodeLocation => place.Source is { } source ? place with { Source = source with { File = FileNameOf(source.File) } } : place;
+    }
+
+    /// <summary>
     /// The comparison with the texts that objects share replaced with their lengths: they are the program's strings.
     /// <paramref name="withheld"/> counts them.
     /// </summary>

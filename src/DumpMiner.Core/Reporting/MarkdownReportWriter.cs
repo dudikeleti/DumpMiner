@@ -247,6 +247,9 @@ public static class MarkdownReportWriter
             case ValueComparisonEvidence comparison:
                 ValueComparisonText.Write(comparison, dumpPath, writer);
                 break;
+            case MemberUsageEvidence { Usage: var usage }:
+                MemberUsageText.Write(usage, writer);
+                break;
             case CrashEvidence { RecordedIn: CrashRecordSource.ThreadStack } crash:
                 writer.WriteLine();
                 writer.WriteLine(crash.ExceptionCode == "0xe06d7363"

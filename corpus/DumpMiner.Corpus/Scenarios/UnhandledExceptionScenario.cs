@@ -21,10 +21,25 @@ internal sealed class UnhandledExceptionScenario : Scenario
 
     public override DumpTrigger Trigger => DumpTrigger.Crash;
 
-    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
-        [new(Problem, [.. ThreadAndType(facts), Subject.Method(facts["throwingMethod"]!.GetValue<string>())])];
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts)
+    {
+        ExpectedFinding crash = new(Problem, [.. ThreadAndType(facts), Subject.Method(facts["throwingMethod"]!.GetValue<string>())]);
+        return CrashFacts.ValueIsNamed ? [crash, MissingCustomer()] : [crash];
+    }
 
-    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => [new("exception-in-flight", ThreadAndType(facts))];
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts)
+    {
+        ExpectedFinding thrown = new("exception-in-flight", ThreadAndType(facts));
+        return CrashFacts.ValueIsNamed ? [thrown] : [thrown, MissingCustomer()];
+    }
+
+    // The order without a customer is made here.
+    private static ExpectedFinding MissingCustomer() => new(
+        CrashFacts.MissingValueProblem,
+        [
+            Subject.Field($"{typeof(Orders.Order).FullName}.{nameof(Orders.Order.Customer)}"),
+            Subject.Method($"{typeof(UnhandledExceptionScenario).FullName}.{nameof(Arrange)}"),
+        ]);
 
     public override JsonObject Arrange(ScenarioContext context)
     {

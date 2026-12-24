@@ -9,25 +9,6 @@ namespace DumpMiner.Evaluation;
 /// <summary>Checks what an analysis says of the objects that a missing value was compared with, against what the living process counted.</summary>
 internal static class ComparisonScorer
 {
-    /// <summary>What the findings of a report compared the value of each thread's exception with, by the thread's managed ID.</summary>
-    public static IReadOnlyDictionary<int, ValueComparisonEvidence> ByThread(AnalysisReport report)
-    {
-        Dictionary<int, ValueComparisonEvidence> compared = [];
-        foreach (Finding finding in report.Findings)
-        {
-            List<Evidence> evidence = [.. finding.EvidenceIds.Select(id => report.Evidence[id])];
-            if (evidence.OfType<ValueComparisonEvidence>().FirstOrDefault() is { } comparison)
-            {
-                foreach (ThreadRef thread in evidence.OfType<ExceptionEvidence>().Select(static e => e.Thread).OfType<ThreadRef>())
-                {
-                    compared[thread.ManagedThreadId] = comparison;
-                }
-            }
-        }
-
-        return compared;
-    }
-
     public static ComparisonResult Score(ComparisonLabel label, ValueComparisonEvidence? said)
     {
         bool trap = label.Objects == 0;

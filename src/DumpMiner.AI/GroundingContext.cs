@@ -29,6 +29,9 @@ internal sealed class GroundingContext : IGrounding
     /// <summary>Innermost frames sent per stack; enough to show where a thread is and what called it.</summary>
     internal const int FramesPerStack = 12;
 
+    /// <summary>The most places of code of each kind sent: those that set a field, leave it without a value or use it.</summary>
+    internal const int PlacesPerKind = 8;
+
     /// <summary>The most hung calls of one method sent.</summary>
     internal const int CallsPerEvidence = 5;
 
@@ -62,6 +65,7 @@ internal sealed class GroundingContext : IGrounding
             [typeof(ILCheckEvidence)] = static (e, _) => ILCheck((ILCheckEvidence)e),
             // The query lists the objects that the numbers count, for a reader who can run it.
             [typeof(ValueComparisonEvidence)] = static (e, _) => Without(Node<Evidence>(Redaction.WithoutTexts((ValueComparisonEvidence)e, out int _)), "query"),
+            [typeof(MemberUsageEvidence)] = static (e, _) => Usage((MemberUsageEvidence)e),
         }.ToFrozenDictionary();
 
     private readonly FrozenDictionary<string, Item> _items;
@@ -230,6 +234,44 @@ internal sealed class GroundingContext : IGrounding
             if (calls.Calls[i].WaitsAt?.Source is { } source)
             {
                 call["waitsAt"] = new JsonObject { ["file"] = Redaction.FileNameOf(source.File), ["line"] = source.Line };
+            }
+        }
+
+        return node;
+    }
+
+    // The first places of each kind, by the method and the line of the source: where in the module they are tells a model nothing.
+    private static JsonObject Usage(MemberUsageEvidence evidence)
+    {
+        JsonObject node = Node<Evidence>(evidence with { Usage = Redaction.WithoutFolders(Redaction.WithoutStringLiterals(evidence.Usage, out int _)) });
+        JsonObject usage = node["usage"]!.AsObject();
+        usage.Remove("metadataToken");
+        foreach (string kind in (ReadOnlySpan<string>)["sets", "creations", "uses"])
+        {
+            if (usage[kind] is not JsonObject list)
+            {
+                continue;
+            }
+
+            list.Remove("skip");
+            JsonArray places = list["items"]!.AsArray();
+            list["truncated"] = list["truncated"]!.GetValue<bool>() || places.Count > PlacesPerKind;
+            while (places.Count > PlacesPerKind)
+            {
+                places.RemoveAt(places.Count - 1);
+            }
+
+            foreach (JsonNode? place in places)
+            {
+                foreach (string property in (ReadOnlySpan<string>)["module", "metadataToken", "ilOffset"])
+                {
+                    place!.AsObject().Remove(property);
+                }
+
+                if (place!["source"] is JsonObject source)
+                {
+                    source.Remove("column");
+                }
             }
         }
 

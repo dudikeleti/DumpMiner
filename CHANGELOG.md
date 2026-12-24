@@ -34,11 +34,22 @@ and this project adheres to
   fewer than one comparison of 200, and says that things go together, never that one
   caused the other. Its evidence has the heap query that lists the objects, and MCP
   withholds the texts that they share without `--include-object-contents`.
-- `eval` measures both: against cases that label what was null or zero, it gives
+- DM0016, a new rule: which code sets the field that had no value, and which other
+  code will fail the same way. It reads the IL of the program's modules, so it works
+  without a heap, and says for example that `Order.Customer` is set to null in
+  `Orders.Detach` and is used in 4 other places without a check for null. It follows
+  every way through a method, sees through property setters, object initializers and
+  constructors, and lists a use only when some way to it has no check. For a method
+  that returned null, it lists the other places that use its result.
+- `dumpminer usages <dump> <member>` answers the same for any field, property or
+  method, in every module of the dump, .NET's own included. The MCP server has it as
+  `find_usages`.
+- `eval` measures all three: against cases that label what was null or zero, it gives
   the share of crashes where the right place was named, a wrong one, and where the
-  value was followed back to its origin, and the share where the numbers of the
-  comparison are right and what the objects have in common was found
-  ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 82 programs and
+  value was followed back to its origin, the share where the numbers of the
+  comparison are right and what the objects have in common was found, and how much of
+  the code that fails without the value was found, and how much of what was found does
+  not ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 117 programs and
   190 more kinds of statement, each compiled in four ways.
 
 ### Changed

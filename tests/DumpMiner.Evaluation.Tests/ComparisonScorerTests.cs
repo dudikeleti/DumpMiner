@@ -85,13 +85,6 @@ public sealed class ComparisonScorerTests
         };
 
         Assert.Equal([ComparisonVerdict.Right, ComparisonVerdict.Silent, ComparisonVerdict.Silent, null], CaseScorer.Score(labels, report).Crashes.Select(static c => c.Comparison?.Verdict));
-
-        static ExceptionEvidence Thrown(int thread) => new()
-        {
-            Title = "An exception",
-            Thread = new ThreadRef { ManagedThreadId = thread, OSThreadId = 1 },
-            Exception = new ExceptionDetail { Address = "0x2", Type = "System.NullReferenceException", HResult = 0, Frames = [], FrameCount = 0, FrameCountIsLowerBound = false, FaultingValue = null },
-        };
     }
 
     [Fact]
@@ -143,6 +136,7 @@ public sealed class ComparisonScorerTests
             Named = [],
             Unexpected = [],
             Comparison = label is null ? null : ComparisonScorer.Score(label, said),
+            Usage = null,
         };
     }
 

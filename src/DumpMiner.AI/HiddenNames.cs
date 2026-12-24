@@ -60,7 +60,7 @@ internal sealed partial class HiddenNames
     private static readonly FrozenSet<string> NameProperties = FrozenSet.Create(
         StringComparer.Ordinal,
         "id", "type", "name", "field", "method", "module", "frames", "objectType", "elementType", "declaringType", "enumMember", "entryAssembly", "operationName",
-        "baseType", "interfaces", "function", "symbol", "property", "member", "members", "heldBy", "types", "similarTypes");
+        "baseType", "interfaces", "function", "symbol", "property", "member", "members", "heldBy", "types", "similarTypes", "target", "parameter", "parameters", "notFollowed", "modulesNotRead");
 
     // Properties that hold code, which names what it calls, loads or catches: an IL instruction's operand, a method's
     // signature, an exception clause's catch type.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+    codePlace,
     describePlace,
     filterOf,
     heapListPlace,
@@ -15,6 +16,7 @@ import {
     typeDefinition,
     typePlace,
     whatIfPlace,
+    usagesPlace,
 } from './places';
 import { fullNames } from '../report/format';
 
@@ -120,6 +122,18 @@ describe('describePlace', () => {
         expect(describePlace(whatIfPlace(['root:Shop.Cache.Entries']))).toBe('what a fix would free');
         expect(describePlace({ tab: 'modules', module: 'Shop.dll' })).toBe('module Shop.dll');
         expect(describePlace(memoryPlace('0x7FFD5E3A1F80', 'pointers'))).toBe('the memory at 0x7ffd5e3a1f80');
+        expect(describePlace(usagesPlace('Shop.Orders.Order.Customer'))).toBe('the code that uses Order.Customer');
+        expect(describePlace(usagesPlace('Shop.dll!Shop.Orders.Order.Customer', 20), fullNames)).toBe('the code that uses Shop.Orders.Order.Customer');
+        expect(describePlace(usagesPlace('Shop.dll!0x04000012'))).toBe('the code that uses 0x04000012 of Shop.dll');
+        expect(describePlace(usagesPlace('0x7f49ac7f7960'))).toBe('the code that uses the method 0x7f49ac7f7960');
+    });
+});
+
+describe('usagesPlace', () => {
+    it('names a page after the first, and a place in the code its offset, so that going back finds both', () => {
+        expect(usagesPlace('Shop.dll!0x04000012')).toEqual({ tab: 'code', target: 'Shop.dll!0x04000012', usages: true });
+        expect(usagesPlace('Shop.dll!0x04000012', 20)).toEqual({ tab: 'code', target: 'Shop.dll!0x04000012', usages: true, skip: 20 });
+        expect(codePlace('Shop.dll!0x06000021', 0)).toEqual({ tab: 'code', target: 'Shop.dll!0x06000021', at: 0 });
     });
 });
 

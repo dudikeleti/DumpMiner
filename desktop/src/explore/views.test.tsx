@@ -27,6 +27,7 @@ import goldenSyncBlocks from '../../../tests/golden/1.3/sync-block-report.json';
 import goldenVerification from '../../../tests/golden/1.3/heap-verification-report.json';
 import goldenOutOfMemory from '../../../tests/golden/1.3/out-of-memory-report.json';
 import goldenMemoryRead from '../../../tests/golden/1.3/memory-read-report.json';
+import goldenUsages from '../../../tests/golden/1.3/member-usage-report.json';
 import { setExpert } from '../app/expert';
 import { csharpName, csharpNames, plural } from '../report/format';
 import { HostError, type HostClient } from '../host/client';
@@ -104,6 +105,7 @@ import { partsOf, stopWords } from './JitView';
 import { frameRootsNoteWords } from './threads';
 import { memberCounts, methodCodeTarget } from './MetadataView';
 import { addressAt, MEMORY_RANGE } from './MemoryView';
+import { UsagesView } from './UsagesView';
 import { textOf } from '../testing/text';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -135,6 +137,7 @@ const GOLDEN: Record<string, unknown> = {
     verifyHeap: goldenVerification,
     outOfMemory: goldenOutOfMemory,
     readMemory: goldenMemoryRead,
+    usages: goldenUsages,
 };
 
 /** An explorer whose session already holds the answers to the queries given, as a view finds them after its first render. */
@@ -3023,6 +3026,23 @@ describe('CodeView', () => {
         expect(again(<CodeView target={target} />)).toContain('Its IL and native code: the method at 0x7f49ac7f7960.');
     });
 
+    it('marks the C# of the place that a list of places opens, and says when the decompiler placed none of it', async () => {
+        const target = 'DumpMiner.Corpus.dll!0x060004CC';
+        const { render, text } = await explorer([ask.decompile(target)]);
+        const markup = render(<CodeView target={target} at={0x19} />);
+        expect(textOf(/<mark class="code-here">([\s\S]*?)<\/mark>/.exec(markup)?.[1] ?? '')).toBe('\t\tlock (to)\n');
+        expect(textOf(markup)).toContain('The marked line is the place you opened.');
+        expect(text(<CodeView target={target} />)).not.toContain('marked');
+        setExpert(true);
+        expect(text(<CodeView target={target} at={0x19} />)).toContain(
+            'The marked line is the place you opened: the decompiler made it from IL_0019 to the instruction before IL_001e, and the place is at IL_0019.',
+        );
+
+        const unplaced = { ...structuredClone(goldenDecompile), sequencePoints: [] };
+        const { text: none } = await explorer([ask.decompile(target)], { ...GOLDEN, decompile: unplaced });
+        expect(none(<CodeView target={target} at={0x19} />)).toContain('No line is marked: the decompiler placed none of the IL before the place’s.');
+    });
+
     it("colors the IL by what the engine says each part is, and marks the frame's line in the gutter", async () => {
         const { session, render } = await explorer([ask.method(frame)]);
         session.kept.set('code.show', 'il');
@@ -3489,7 +3509,7 @@ describe('MetadataView', () => {
         expect(shown).toContain('[System.Runtime.CompilerServices.NullableContextAttribute(1)]');
         expect(shown).toContain('Loaded by the runtimeyes · What the runtime keeps of it · Its live objects');
         expect(shown).not.toContain('Kindclass');
-        expect(shown).toContain('Fields (1)private readonly object _gate');
+        expect(shown).toContain('Fields (1)A field opens the code that sets and uses it; a constant has none.private readonly object _gate');
         expect(shown).toContain('public static void Transfer(Account from, Account to, decimal amount) · compiled');
         expect(shown).toContain('private void Audit() · not compiled');
         expect(shown).toContain('Nested types (1)DumpMiner.Corpus.Scenarios.Banking.Ledger+Entry');
@@ -3621,5 +3641,44 @@ describe('CodeView', () => {
         const frame = group?.frames.find((f) => f.kind === 'managed');
         expect(shown).toContain(`What the threads were running${frame?.name ?? ''} ${group?.title ?? ''}`);
         expect(shown).toContain("Or paste a method's address, or a type's full name for the type's C#");
+    });
+});
+
+describe('UsagesView', () => {
+    const target = 'Shop.dll!0x04000012';
+
+    it('names the member and what reads it, then lists the places of each kind, with one pager for them all', async () => {
+        const { render } = await explorer([ask.usages(target, 0)]);
+        const shown = textOf(render(<UsagesView target={target} skip={0} />));
+        expect(shown).toContain('Account.OwnerA field of type Customer, defined in Shop.dll. 17 methods read it. The type that has it');
+        expect(shown).toContain('Code that sets it: 2 places');
+        expect(shown).toContain('Code that uses it without a check for null in the same method: 2 of 14 places');
+        expect(shown).toContain('Places of each kind 1 to 2 of 14.');
+        expect(shown).not.toContain('List every place');
+    });
+
+    it('says when it is still at work, and offers to correct a name that no member has', async () => {
+        const message = 'There is no member Ownr.';
+        const refused = new HostError('usages', -32000, message, { code: 'unknown-type', message, hint: null });
+        const { text } = await explorer([ask.usages('Shop.Account.Ownr', 0)], { ...GOLDEN, usages: () => Promise.reject(refused) });
+        const shown = text(<UsagesView target="Shop.Account.Ownr" skip={0} />);
+        expect(shown).toContain('There is no member Ownr.');
+        expect(shown).toContain('Correct the name, or give another');
+        expect(text(<UsagesView target="Shop.Account.Other" skip={0} />)).toContain('Searching the code of the program’s modules');
+    });
+
+    it('lists a method of each parameter list by itself, with the way to its code and none to a type', async () => {
+        const [owner] = goldenUsages.members;
+        const find = { ...owner, member: 'Shop.Bank.Find', kind: 'method', metadataToken: '0x06000050', sets: null, creations: null, countReaders: 1 };
+        const members = [
+            { ...find, parameters: ['int'] },
+            { ...find, parameters: ['string', 'bool'], metadataToken: '0x06000051' },
+        ];
+        const { text } = await explorer([ask.usages('Shop.Bank.Find', 0)], { ...GOLDEN, usages: { ...goldenUsages, members } });
+        const shown = text(<UsagesView target="Shop.Bank.Find" skip={0} />);
+        expect(shown).toContain('Bank.Find(int)A method that returns Customer, defined in Shop.dll. 1 method calls it. Its code');
+        expect(shown).toContain('Bank.Find(string, bool)');
+        expect(shown).not.toContain('Code that sets it');
+        expect(shown).not.toContain('The type that has it');
     });
 });

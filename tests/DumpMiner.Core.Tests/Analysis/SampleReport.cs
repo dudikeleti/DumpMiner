@@ -286,6 +286,80 @@ internal static class SampleReport
         };
     }
 
+    /// <summary>
+    /// The report with a finding that lists the code that sets and uses the field that had no value in the exception of
+    /// <c>E6</c>: F3 of rule DM9012, which cites evidence E9. An expression of the code quotes <see cref="QuotedText"/>.
+    /// </summary>
+    public static AnalysisReport WithUsage()
+    {
+        AnalysisReport sample = Create();
+        var finding = new Finding
+        {
+            Id = "F3",
+            RuleId = "DM9012",
+            Problem = "missing-value",
+            Role = FindingRole.Info,
+            Severity = Severity.Info,
+            Confidence = Confidence.High,
+            Message = new FindingMessage
+            {
+                Text = "Shop.Account.Owner is set to null in Shop.Ledger.Release. It is also used in 14 other places without a check for null there.",
+                Template = "{0} is set to null in {1}. It is also used in {2} without a check for null there.",
+                Arguments = [.. ((string[])["Shop.Account.Owner", "Shop.Ledger.Release", "14 other places"]).Select(static a => new MessageArgument { Text = a, EvidenceId = "E9" })],
+            },
+            Subjects = [Subject.Field("Shop.Account.Owner")],
+            EvidenceIds = ["E9", "E6"],
+            NotChecked = [],
+        };
+        return sample with
+        {
+            Findings = [.. sample.Findings, finding],
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E9"] = new MemberUsageEvidence { Title = "Code that sets and uses Shop.Account.Owner", Usage = Usage } },
+            Rules = [.. sample.Rules, Run("DM9012", "missing-value", RuleCost.Stacks, RuleOutcome.Found, findingIds: ["F3"])],
+        };
+    }
+
+    /// <summary>A text in the code of <see cref="Usage"/>.</summary>
+    public const string QuotedText = "acting owner";
+
+    /// <summary>A place of each kind in the code, of which the last expression quotes a text.</summary>
+    public static MemberUsage Usage { get; } = new()
+    {
+        Member = "Shop.Account.Owner",
+        Kind = MemberKind.Field,
+        Parameters = null,
+        Module = "Shop.dll",
+        MetadataToken = "0x04000012",
+        Type = "Shop.Customer",
+        Missing = MissingValue.Null,
+        Sets = new MemberSets(
+            Total: 2,
+            CountClearing: 1,
+            Skip: 0,
+            Truncated: false,
+            [
+                new MemberSet { Method = "Shop.Ledger.Release", Module = "Shop.dll", MetadataToken = "0x06000021", ILOffset = 9, Source = new SourceLocation("/src/Shop/Ledger.cs", 88, 13), Expression = "null", Clears = true, InConstructor = false, Parameter = null },
+                new MemberSet { Method = "Shop.Account.Account", Module = "Shop.dll", MetadataToken = "0x06000007", ILOffset = 8, Source = new SourceLocation("/src/Shop/Account.cs", 14, 9), Expression = "owner", Clears = false, InConstructor = true, Parameter = "owner" },
+            ]),
+        Creations = new MemberCreations(
+            Total: 1,
+            Skip: 0,
+            Truncated: false,
+            [new MemberCreation { Method = "Shop.Import.Read", Module = "Shop.Import.dll", MetadataToken = "0x06000003", ILOffset = 26, Source = null, Type = "Shop.Account", Sometimes = true }]),
+        Uses = new MemberUses(
+            Total: 14,
+            Skip: 0,
+            Truncated: true,
+            [
+                new MemberUse { Method = "Shop.Mail.Greet", Module = "Shop.dll", MetadataToken = "0x06000031", ILOffset = 6, Source = new SourceLocation("/src/Shop/Mail.cs", 23, 27), Expression = "account.Owner", Kind = MemberUseKind.Dereferenced, Target = "Shop.Customer.Name" },
+                new MemberUse { Method = "Shop.Mail.Remind", Module = "Shop.dll", MetadataToken = "0x06000032", ILOffset = 17, Source = new SourceLocation("/src/Shop/Mail.cs", 31, 9), Expression = $"accounts[\"{QuotedText}\"].Owner", Kind = MemberUseKind.Passed, Target = "Shop.Mail.Send" },
+            ]),
+        CountReaders = 17,
+        NotFollowed = ["Shop.Rules.Evaluate"],
+        CountModules = 6,
+        ModulesNotRead = ["Shop.Plugins.dll"],
+    };
+
     /// <summary>The text that the objects of <see cref="Comparison"/> share.</summary>
     public const string SharedText = "import of 14 March";
 

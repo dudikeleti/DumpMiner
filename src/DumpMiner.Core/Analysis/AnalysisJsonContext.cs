@@ -42,6 +42,7 @@ namespace DumpMiner.Analysis;
 [JsonSerializable(typeof(MethodReport))]
 [JsonSerializable(typeof(DecompileReport))]
 [JsonSerializable(typeof(MetadataReport))]
+[JsonSerializable(typeof(MemberUsageReport))]
 [JsonSerializable(typeof(RootPathReport))]
 [JsonSerializable(typeof(ReferrerReport))]
 [JsonSerializable(typeof(HandleReport))]

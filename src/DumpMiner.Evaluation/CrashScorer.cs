@@ -16,11 +16,33 @@ internal static class CrashScorer
             .Where(static e => e.Thread is not null)
             .GroupBy(static e => e.Thread!.ManagedThreadId)
             .ToDictionary(static g => g.Key, static g => g.First().Exception.FaultingValue);
-        IReadOnlyDictionary<int, ValueComparisonEvidence> compared = ComparisonScorer.ByThread(report);
+        IReadOnlyDictionary<int, ValueComparisonEvidence> compared = ByThread<ValueComparisonEvidence>(report);
+        IReadOnlyDictionary<int, MemberUsageEvidence> used = ByThread<MemberUsageEvidence>(report);
         return [.. (labels.Facts?.Crashes ?? []).Select(c => Score(c, values.GetValueOrDefault(c.Thread.ManagedThreadId)) with
         {
             Comparison = c.Comparison is { } comparison ? ComparisonScorer.Score(comparison, compared.GetValueOrDefault(c.Thread.ManagedThreadId)) : null,
+            Usage = c.Usages is { } usages ? UsageScorer.Score(c, usages, used.GetValueOrDefault(c.Thread.ManagedThreadId)?.Usage) : null,
         })];
+    }
+
+    /// <summary>The evidence of a kind that the findings of a report have for each thread's exception, by the thread's managed ID.</summary>
+    public static IReadOnlyDictionary<int, T> ByThread<T>(AnalysisReport report)
+        where T : Evidence
+    {
+        Dictionary<int, T> all = [];
+        foreach (Finding finding in report.Findings)
+        {
+            List<Evidence> evidence = [.. finding.EvidenceIds.Select(id => report.Evidence[id])];
+            if (evidence.OfType<T>().FirstOrDefault() is { } found)
+            {
+                foreach (ThreadRef thread in evidence.OfType<ExceptionEvidence>().Select(static e => e.Thread).OfType<ThreadRef>())
+                {
+                    all[thread.ManagedThreadId] = found;
+                }
+            }
+        }
+
+        return all;
     }
 
     public static CrashResult Score(CrashLabel label, FaultingValue? value)
@@ -43,6 +65,7 @@ internal static class CrashScorer
             Named = [.. named.Select(Text)],
             Unexpected = [.. places.Where(static p => p.Match == Likeness.Other).Select(static p => Text(p.Named))],
             Comparison = null,
+            Usage = null,
         };
 
         bool IsNamed(CrashSourceLabel source) => named.Any(n => Compare(n, source, label) == Likeness.Same);

@@ -87,6 +87,7 @@ public static class Evaluator
             Problems = problems,
             FaultingValues = CrashScorer.Summarize(analyzed),
             Comparisons = ComparisonScorer.Summarize(analyzed),
+            Usages = UsageScorer.Summarize(analyzed),
             Cases = results,
             Series = series,
             Timing = new EvaluationTiming

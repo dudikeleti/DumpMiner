@@ -53,6 +53,7 @@ const documents = {
     'heap-query-report': 'HeapQueryReport',
     'field-list-report': 'FieldListReport',
     'query-catalog': 'QueryCatalog',
+    'member-usage-report': 'MemberUsageReport',
 };
 
 await mkdir(output, { recursive: true });

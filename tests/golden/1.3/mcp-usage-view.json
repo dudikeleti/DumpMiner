@@ -1,0 +1,146 @@
+{
+  "schemaVersion": "1.3",
+  "handle": "abcd-1",
+  "status": "partial",
+  "reasonCode": null,
+  "target": "Shop.Account.Owner",
+  "page": {
+    "total": 14,
+    "truncated": true,
+    "nextCursor": "c6"
+  },
+  "members": [
+    {
+      "member": "Shop.Account.Owner",
+      "kind": "field",
+      "parameters": null,
+      "module": "Shop.dll",
+      "metadataToken": "0x04000012",
+      "type": "Shop.Customer",
+      "missing": "null",
+      "sets": {
+        "total": 2,
+        "countClearing": 1,
+        "skip": 0,
+        "truncated": false,
+        "items": [
+          {
+            "expression": "null",
+            "clears": true,
+            "inConstructor": false,
+            "parameter": null,
+            "method": "Shop.Ledger.Release",
+            "module": "Shop.dll",
+            "metadataToken": "0x06000021",
+            "ilOffset": 9,
+            "source": {
+              "file": "Ledger.cs",
+              "line": 88,
+              "column": 13
+            }
+          },
+          {
+            "expression": "owner",
+            "clears": false,
+            "inConstructor": true,
+            "parameter": "owner",
+            "method": "Shop.Account.Account",
+            "module": "Shop.dll",
+            "metadataToken": "0x06000007",
+            "ilOffset": 8,
+            "source": {
+              "file": "Account.cs",
+              "line": 14,
+              "column": 9
+            }
+          }
+        ]
+      },
+      "creations": {
+        "total": 1,
+        "skip": 0,
+        "truncated": false,
+        "items": [
+          {
+            "type": "Shop.Account",
+            "sometimes": true,
+            "method": "Shop.Import.Read",
+            "module": "Shop.Import.dll",
+            "metadataToken": "0x06000003",
+            "ilOffset": 26,
+            "source": null
+          }
+        ]
+      },
+      "uses": {
+        "total": 14,
+        "skip": 0,
+        "truncated": true,
+        "items": [
+          {
+            "expression": "account.Owner",
+            "kind": "dereferenced",
+            "target": "Shop.Customer.Name",
+            "method": "Shop.Mail.Greet",
+            "module": "Shop.dll",
+            "metadataToken": "0x06000031",
+            "ilOffset": 6,
+            "source": {
+              "file": "Mail.cs",
+              "line": 23,
+              "column": 27
+            }
+          },
+          {
+            "expression": "accounts[\"<withheld>\"].Owner",
+            "kind": "passed",
+            "target": "Shop.Mail.Send",
+            "method": "Shop.Mail.Remind",
+            "module": "Shop.dll",
+            "metadataToken": "0x06000032",
+            "ilOffset": 17,
+            "source": {
+              "file": "Mail.cs",
+              "line": 31,
+              "column": 9
+            }
+          }
+        ]
+      },
+      "countReaders": 17,
+      "notFollowed": [
+        "Shop.Rules.Evaluate"
+      ],
+      "countModules": 6,
+      "modulesNotRead": [
+        "Shop.Plugins.dll"
+      ]
+    }
+  ],
+  "redactions": {
+    "paths": true,
+    "exceptionMessages": 0,
+    "frames": 0,
+    "objectContents": 1
+  },
+  "next": [
+    {
+      "tool": "find_usages",
+      "arguments": {
+        "handle": "abcd-1",
+        "target": "Shop.Account.Owner",
+        "cursor": "c6",
+        "maxItems": 2
+      },
+      "reason": "More places follow."
+    },
+    {
+      "tool": "decompile",
+      "arguments": {
+        "handle": "abcd-1",
+        "target": "Shop.dll!0x06000021"
+      },
+      "reason": "The C# of Shop.Ledger.Release."
+    }
+  ]
+}

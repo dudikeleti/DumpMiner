@@ -24,6 +24,7 @@ namespace DumpMiner.Analysis;
 [JsonDerivedType(typeof(FatalErrorEvidence), "fatal-error")]
 [JsonDerivedType(typeof(ILCheckEvidence), "il-check")]
 [JsonDerivedType(typeof(ValueComparisonEvidence), "value-comparison")]
+[JsonDerivedType(typeof(MemberUsageEvidence), "member-usage")]
 public abstract record Evidence
 {
     /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
