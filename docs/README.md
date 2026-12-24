@@ -1,5 +1,7 @@
 # DumpMiner documentation
 
+- [Practise on a dump](practice.md): a crash to take apart, from the question to the
+  answers, with a dump that comes with each release.
 - [Command-line tool](cli.md): commands, output formats, exit codes and errors.
 - [The analysis report](analysis-report.md): the JSON format every DumpMiner front
   end reads, its versioning rules and the meaning of each field.

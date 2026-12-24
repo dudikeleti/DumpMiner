@@ -42,14 +42,15 @@ public sealed class ExtractToolTests : IDisposable
     public async Task Each_call_writes_what_modules_extract_writes_into_a_new_folder(string id)
     {
         string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw CorpusToolTests.SkipNoCorpus();
+        string program = JsonNode.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(dump)!, "labels.json")))!["dump"]!["program"]!.GetValue<string>();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--write-files-to", FilesFolder, "--offline"]);
         string handle = (await Call(server, "open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 
-        JsonElement first = await Call(server, "extract_modules", new { handle, names = new[] { AppModule } });
-        JsonElement second = await Call(server, "extract_modules", new { handle, names = new[] { AppModule.ToUpperInvariant() }, maxModules = 1 });
+        JsonElement first = await Call(server, "extract_modules", new { handle, names = new[] { program } });
+        JsonElement second = await Call(server, "extract_modules", new { handle, names = new[] { program.ToUpperInvariant() }, maxModules = 1 });
 
         string cliFolder = Path.Combine(_root.FullName, "cli");
-        ModuleReport cli = Cli("modules", dump, "--name", AppModule, "--extract", cliFolder, "--offline");
+        ModuleReport cli = Cli("modules", dump, "--name", program, "--extract", cliFolder, "--offline");
         var redactor = new McpRedactor(includePaths: false, includeExceptionMessages: false);
         string expected = redactor.Finish(JsonSerializer.SerializeToNode<IReadOnlyList<ModuleExtraction>>([.. cli.Extractions.Select(redactor.Extraction)], McpJsonContext.Default.IReadOnlyListModuleExtraction)!).ToJsonString();
         ModuleExtraction app = Assert.Single(cli.Extractions);

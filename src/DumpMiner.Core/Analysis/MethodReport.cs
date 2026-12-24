@@ -268,8 +268,11 @@ public sealed record MethodReport
     // finally into every way out of the protected block, it keeps the clause as a fault, for an exception only.
     private static int? ILClauseOf(NativeExceptionClause clause, IReadOnlyList<ExceptionClause> il, ILToNativeMap[] map)
     {
-        int? tryAt = clause.TryStart == clause.TryEnd ? null : ILOffsetAt(map, clause.TryStart);
         int? handlerAt = ILOffsetAt(map, clause.HandlerStart);
+        // A protected block that starts inside the code of a map entry starts at an IL offset that the map does not have:
+        // a foreach enters its block with a jump, to which the compiler gives no entry. Its handler alone is matched then.
+        bool startMapped = map.Any(e => Hex.Address(e.StartAddress) == clause.TryStart);
+        int? tryAt = clause.TryStart == clause.TryEnd || (!startMapped && handlerAt is not null) ? null : ILOffsetAt(map, clause.TryStart);
         if (tryAt is null && handlerAt is null)
         {
             return null;
@@ -288,7 +291,7 @@ public sealed record MethodReport
                 continue;
             }
 
-            if (found is not { } best || candidate.TryLength < il[best].TryLength)
+            if (found is not { } best || (tryAt is null ? candidate.HandlerLength < il[best].HandlerLength : candidate.TryLength < il[best].TryLength))
             {
                 (found, tied) = (i, false);
             }

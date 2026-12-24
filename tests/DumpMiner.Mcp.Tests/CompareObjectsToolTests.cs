@@ -33,10 +33,10 @@ public sealed class CompareObjectsToolTests
         await using McpServerProcess open = await DumpMinerProcess.StartServerAsync(["--offline", "--include-object-contents"]);
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
         string openHandle = (await open.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
-        string[] arrays = Addresses(await server.CallOkAsync("list_objects", new { handle, type = "System.Byte[]", maxItems = 2 }));
+        string[] arrays = Addresses(await server.CallOkAsync("list_objects", new { handle, type = "System.Int32[]", maxItems = 2 }));
         string[] exceptions = Addresses(await server.CallOkAsync("list_exceptions", new { handle, maxItems = 2 }), "exceptions");
 
-        // Two byte arrays a page of 3 at a time: values withheld, then given when the user allows them.
+        // Two arrays of numbers a page of 3 at a time: values withheld, then given when the user allows them.
         JsonElement withheld = await server.CallOkAsync("compare_objects", new { handle, left = arrays[0], right = arrays[1], maxItems = 3 });
         JsonElement given = await open.CallOkAsync("compare_objects", new { handle = openHandle, left = arrays[0], right = arrays[1], maxItems = 3 });
         ObjectComparison cli = Cli(dump, arrays[0], arrays[1], "--max-elements", "3");

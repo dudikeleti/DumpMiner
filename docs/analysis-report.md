@@ -229,6 +229,12 @@ It says what the dump shows, and not whose mistake it is. Where the dump leaves
 more than one value possible, `faultingValue` is null, never a guess. `eval`
 [measures](cli.md#eval-corpus) how often it is right.
 
+DumpMiner reads the machine code of x64 processes only. In the dump of an Arm64
+process, such as any on a Mac with Apple silicon, the values and the IL must do
+without it, and `faultingValue` is null far more often: in the crashes that
+DumpMiner is tested with, about one in six is named there, and more than nine in
+ten on x64. What follows from it, DM0015 and DM0016, is then missing too.
+
 ### Other objects without the value
 
 When what was null or zero was a field of an object or an element of an array or a

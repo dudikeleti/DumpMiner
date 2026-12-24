@@ -59,6 +59,7 @@
     <!-- The two builds of the crash programs define the same types: CrashCatalog loads each by its name. -->
     <ProjectReference Include="../DumpMiner.CrashPrograms/DumpMiner.CrashPrograms.csproj" />
     <ProjectReference Include="../DumpMiner.CrashPrograms.Debug/DumpMiner.CrashPrograms.Debug.csproj" />
+    <ProjectReference Include="../DumpMiner.PracticeDump/DumpMiner.PracticeDump.csproj" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

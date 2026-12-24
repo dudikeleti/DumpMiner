@@ -97,8 +97,9 @@ public sealed class GcStopPointTests
             }
         }
 
-        // The safe points read are return addresses: frames that wait for a call stand at them.
-        Assert.True(atSafePoints > 0, $"No frame waits at a safe point; the GC information of {unread.Count} frames was not read: {string.Join(", ", unread.Distinct())}.");
+        // The safe points read are return addresses: frames that wait for a call stand at them. A program of its own can
+        // have no frame but those of unoptimized code, which records none.
+        Assert.True(atSafePoints > 0 || !corpusCase.IsCorpusProgram, $"No frame waits at a safe point; the GC information of {unread.Count} frames was not read: {string.Join(", ", unread.Distinct())}.");
         Assert.True(unread.Count == 0 || OperatingSystem.IsWindows(), $"The GC information of {string.Join(", ", unread.Distinct())} was not read.");
     }
 }

@@ -53,6 +53,15 @@ public sealed class CorpusCase
 
     public string TargetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>();
 
+    /// <summary>The assembly of the program that was dumped: the corpus's own, which runs the scenario, or that of the scenario.</summary>
+    public string Program => Labels["dump"]!["program"]!.GetValue<string>();
+
+    /// <summary>The file of <see cref="Program"/>: an executable on .NET Framework.</summary>
+    public string ProgramFile => Program + (IsNetFramework ? ".exe" : ".dll");
+
+    /// <summary>Whether the corpus's own program ran the scenario, and waited or crashed in it.</summary>
+    public bool IsCorpusProgram => Program == "DumpMiner.Corpus";
+
     /// <summary>The processor architecture of the program, such as <c>x64</c>.</summary>
     public string Architecture => Labels["dump"]!["architecture"]!.GetValue<string>();
 

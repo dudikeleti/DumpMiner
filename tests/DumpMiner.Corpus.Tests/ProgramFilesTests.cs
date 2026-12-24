@@ -50,7 +50,7 @@ public sealed class ProgramFilesTests
         Assert.Equal((null, filesHere.Modules), (filesHere.Folder, filesHere.Readable));
 
         using var moved = new MovedDump(corpusCase.DumpPath);
-        string application = corpusCase.IsNetFramework ? "DumpMiner.Corpus.exe" : "DumpMiner.Corpus.dll";
+        string application = corpusCase.ProgramFile;
         ProgramFiles without = Assert.IsType<ProgramFiles>(Analyze(corpusCase, moved.Path).Dump!.ProgramFiles);
         Assert.Equal((null, filesHere.Modules), (without.Folder, without.Modules));
         Assert.Contains(new ProgramFileNotFound(application, OtherBuildInFolder: false), without.NotFound);
@@ -92,7 +92,7 @@ public sealed class ProgramFilesTests
     {
         const int CheckSumInHeader = 64;
         var corpusCase = CorpusCase.Load(id);
-        string application = corpusCase.IsNetFramework ? "DumpMiner.Corpus.exe" : "DumpMiner.Corpus.dll";
+        string application = corpusCase.ProgramFile;
         using var moved = new MovedDump(corpusCase.DumpPath);
         string folder = Directory.CreateTempSubdirectory("dumpminer-copy-").FullName;
         try

@@ -35,6 +35,8 @@ DEB = Installer("*_amd64.deb", "DumpMiner-linux-x64.deb")
 RPM = Installer("*.x86_64.rpm", "DumpMiner-linux-x64.rpm")
 INSTALLERS = [WINDOWS, MACOS, DEB, RPM]
 
+PRACTICE_DUMP = "DumpMiner-practice-dump.zip"
+
 
 class DownloadsError(Exception):
     pass
@@ -86,6 +88,8 @@ The command-line tool and MCP server, `dumpminer`, without the app; it brings it
 
 - **.NET tool**, from nuget.org: `dotnet tool install --global dumpminer --version {version}`, with the .NET 10 SDK or later. The `.nupkg` files here are its packages.
 - **Archives**: `dumpminer-{version}-win-x64.zip`, `dumpminer-{version}-linux-x64.tar.gz` and `dumpminer-{version}-osx-arm64.tar.gz` each hold one folder; run `dumpminer` from it. On macOS, if the system refuses to run it, remove the quarantine attribute: `xattr -dr com.apple.quarantine dumpminer-{version}-osx-arm64`.
+
+A crash to practise on: [`{PRACTICE_DUMP}`]({releases}/download/{quote(tag)}/{PRACTICE_DUMP}), a dump with the program it is of, and [the questions to answer](https://github.com/{repository}/blob/{quote(tag)}/docs/practice.md).
 
 Step by step, with what each system asks the first time: [Installing DumpMiner](https://github.com/{repository}/blob/{quote(tag)}/docs/install.md). Check a download with `SHA256SUMS`, or check where it was built with `gh attestation verify <file> --repo {repository}`. Built by this repository's release workflow from {tag}.
 """

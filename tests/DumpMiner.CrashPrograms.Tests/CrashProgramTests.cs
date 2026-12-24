@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using DumpMiner.CrashContract;
+using DumpMiner.PracticeDump;
 
 namespace DumpMiner.CrashPrograms.Tests;
 
@@ -17,7 +19,7 @@ public sealed partial class CrashProgramTests
 {
     private const string Programs = "DumpMiner.CrashPrograms.";
 
-    private static readonly string[] Builds = ["debug", "release"];
+    private static readonly string[] Builds = ["debug", "release", "practice"];
 
     public static TheoryData<string, string> All => [.. from build in Builds from program in Create(build) select (build, program.Name)];
 
@@ -86,9 +88,9 @@ public sealed partial class CrashProgramTests
         Assert.Equal(program.Label.Exception, thrown.GetType().FullName);
         string frame = new StackTrace(thrown).GetFrames()
             .Select(static f => DiagnosticMethodInfo.Create(f))
-            .Where(static m => m is not null)
+            .Where(m => m is not null && new AssemblyName(m.DeclaringAssemblyName).Name == program.Code.GetName().Name)
             .Select(static m => SourceMethod($"{m!.DeclaringTypeName}.{m.Name}"))
-            .First(m => m.StartsWith(Programs, StringComparison.Ordinal) && !program.Label.Sources.Any(s => s is { Kind: SourceKind.Argument, Key: false } && s.Method == m) && !m.EndsWith(".Fail", StringComparison.Ordinal));
+            .First(m => !program.Label.Sources.Any(s => s is { Kind: SourceKind.Argument, Key: false } && s.Method == m) && !m.EndsWith(".Fail", StringComparison.Ordinal));
         Assert.Contains(frame, new[] { program.Label.Method, program.Label.InlinedInto });
     }
 
@@ -101,6 +103,11 @@ public sealed partial class CrashProgramTests
 
     private static IReadOnlyList<CrashProgram> Create(string build)
     {
+        if (build == "practice")
+        {
+            return [new TeaShopProgram()];
+        }
+
         CrashCatalog catalog = build == "debug" ? CrashCatalog.Debug : CrashCatalog.Release;
         return [.. catalog.CreatePrograms(), .. catalog.CreateCompared(), .. catalog.CreateUsages()];
     }

@@ -14,12 +14,10 @@ namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
 /// The stack report of every thread of every corpus dump, checked against the runtime's own stack walk and stack roots
-/// read independently, against the stack memory each root names, and against the corpus program's sources.
+/// read independently, against the stack memory each root names, and against the program's sources.
 /// </summary>
 public sealed class StackReportTests
 {
-    private const string CorpusModule = "DumpMiner.Corpus";
-
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     [Theory]
@@ -383,12 +381,12 @@ public sealed class StackReportTests
 
         Assert.True(!read || homes > 0, $"No reference of {id} has a home on the stack.");
         // A heap dump of Windows can lack the IL headers that list a method's locals.
-        Assert.True(!read || named > 0 || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
+        Assert.True(!read || named > 0 || !corpusCase.IsCorpusProgram || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
     }
 
     [Theory]
     [MemberData(nameof(Cases))]
-    public void Frames_of_the_corpus_program_name_a_line_of_its_sources(string id)
+    public void Frames_of_the_program_name_a_line_of_its_sources(string id)
     {
         var corpusCase = CorpusCase.Load(id);
         using DumpSession session = Open(corpusCase);
@@ -396,7 +394,7 @@ public sealed class StackReportTests
 
         ThreadFrame[] program = [.. dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId)
             .SelectMany(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items)
-            .Where(f => f.Kind == FrameKind.Managed && Path.GetFileNameWithoutExtension(f.Module) == CorpusModule)];
+            .Where(f => f.Kind == FrameKind.Managed && f.Module == corpusCase.ProgramFile)];
         ThreadFrame[] own = [.. program.Where(f => f.IlOffset is not null)];
 
         // The runtime's library maps every frame of the program, including those that run another version of the code,

@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The program of the practice dump: it crashes every time it runs. It knows nothing of DumpMiner or its corpus, so that
+    its dump looks like that of any small program. What there is to find in it is written down in DumpMiner.PracticeDump.
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
+    <TargetFramework />
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <Description>A small tea shop's nightly run, which crashes. DumpMiner's practice dump is a dump of it.</Description>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- It is written like code that nobody annotated: the compiler warns of nothing. -->
+    <Nullable>disable</Nullable>
+    <NoWarn>$(NoWarn);CA1062</NoWarn>
+  </PropertyGroup>
+
+  <Import Project="../RuntimeAsync.props" />
+
+</Project>

@@ -73,7 +73,7 @@ internal static class CrashFacts
 
     public static JsonObject Of(CrashProgram program, int managedThreadId, string exceptionType)
     {
-        JsonObject crash = Crash(program.Name, program.HeldOut, managedThreadId, exceptionType, program.Label, program.GetType().Assembly);
+        JsonObject crash = Crash(program.Name, program.HeldOut, managedThreadId, exceptionType, program.Label, program.Code);
         if (program is ComparedProgram compared)
         {
             crash["comparison"] = ComparisonFacts.Of(compared);
@@ -126,6 +126,17 @@ internal static class CrashFacts
             .Distinct()
             .Select(static place => new ExpectedFinding(MissingValueProblem, [Subject.Field(place)])),
     ];
+
+    /// <summary>
+    /// What an analysis finds of the one crash's missing value when the objects without it are few among many: these
+    /// objects, and the method that makes them.
+    /// </summary>
+    public static IEnumerable<ExpectedFinding> MissingValueOf(JsonObject facts, string maker)
+    {
+        ExpectedFinding field = Comparisons(facts).Single();
+        string type = facts["crashes"]!.AsArray().Single()!["comparison"]!["type"]!.GetValue<string>();
+        return [new(field.Problem, [.. field.Subjects, Subject.Type(type)]), new(field.Problem, [.. field.Subjects, Subject.Method(maker)])];
+    }
 
     /// <summary>The places that held the null or the zero, by every name that is right.</summary>
     private static IEnumerable<JsonNode> Sources(IEnumerable<JsonNode?> crashes) => crashes

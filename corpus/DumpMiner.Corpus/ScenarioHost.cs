@@ -30,6 +30,12 @@ internal static class ScenarioHost
 
         var context = new ScenarioContext(facts => Send(FactsMarker, Envelope(facts)));
         JsonObject facts = scenario.Arrange(context);
+        if (scenario.OwnProgram is not null)
+        {
+            context.ReportFacts(facts);
+            return 0;
+        }
+
         Send(ReadyMarker, Envelope(facts));
 
         // Keep the state alive until the generator has taken the dump and kills this process.

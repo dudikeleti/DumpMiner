@@ -5,6 +5,7 @@
     <ProjectReference Include="../../corpus/DumpMiner.CrashContract/DumpMiner.CrashContract.csproj" />
     <ProjectReference Include="../../corpus/DumpMiner.CrashPrograms/DumpMiner.CrashPrograms.csproj" />
     <ProjectReference Include="../../corpus/DumpMiner.CrashPrograms.Debug/DumpMiner.CrashPrograms.Debug.csproj" />
+    <ProjectReference Include="../../corpus/DumpMiner.PracticeDump/DumpMiner.PracticeDump.csproj" />
   </ItemGroup>
 
 </Project>

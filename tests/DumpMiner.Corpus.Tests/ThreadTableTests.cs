@@ -31,13 +31,12 @@ public sealed class ThreadTableTests
             return;
         }
 
-        // Read here from the runtime's own stack walk, whole: the corpus program's Main runs the scenario and waits, in the
-        // foreground, called from native code; from .NET 11 on, the runtime calls it from Environment.CallEntryPoint.
+        // Read here from the runtime's own stack walk, whole: the program's Main runs or waits, in the foreground, called from native code; from .NET 11 on, the runtime calls it from Environment.CallEntryPoint.
         int[] startedInMain =
         [
             .. dump.Runtime.Threads
                 .Where(t => t.IsAlive && (t.State & ClrThreadState.TS_Background) == 0)
-                .Where(t => OpenDump.Frames(t) is [.., var outermost] && (outermost is "Program.<Main>$" or "System.Environment.CallEntryPoint"))
+                .Where(t => OpenDump.Frames(t) is [.., var outermost] && (outermost is "Program.<Main>$" or "TeaShop.Program.Main" or "System.Environment.CallEntryPoint"))
                 .Select(t => t.ManagedThreadId),
         ];
         ThreadDetails thread = Assert.Single(main);

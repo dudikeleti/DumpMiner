@@ -26,6 +26,24 @@ export interface CliObject {
     status: string;
     target: { type: string } | null;
     fields: { name: string }[] | null;
+    structs: { name: string; type: string | null }[] | null;
+}
+
+/** Structs of the base library that the page reads as one value, in one row that has the name of the field they are in. */
+const ONE_VALUE: ReadonlySet<string | null> = new Set(['System.Decimal', 'System.DateTime', 'System.DateTimeOffset', 'System.TimeSpan', 'System.Guid']);
+
+/** The names of the rows that the page shows for the fields of an object. */
+function fieldRowsOf({ fields, structs }: CliObject): string[] {
+    const values = (structs ?? []).filter(({ type }) => ONE_VALUE.has(type)).sort((a, b) => a.name.length - b.name.length);
+    const rows: string[] = [];
+    for (const { name } of fields ?? []) {
+        const value = values.find((struct) => name.startsWith(`${struct.name}.`));
+        if (value === undefined || rows.at(-1) !== value.name) {
+            rows.push(value?.name ?? name);
+        }
+    }
+
+    return rows;
 }
 
 export interface CliRoots {
@@ -153,7 +171,7 @@ export async function expectLargestObject(page: Page, cli: CliExplorer): Promise
     const fields = await panel
         .locator('section[aria-labelledby="fields"] > .table-wrap > table > tbody > tr > th')
         .evaluateAll((cells) => cells.map((cell) => cell.childNodes[0]?.textContent ?? ''));
-    expect(fields).toEqual((largest.object.fields ?? []).map((f) => f.name));
+    expect(fields).toEqual(fieldRowsOf(largest.object));
 
     const roots = largest.roots;
     if (roots === null) {

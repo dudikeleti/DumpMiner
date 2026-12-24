@@ -19,7 +19,8 @@ and this project adheres to
   `DivideByZeroException` stands for, for the argument of an
   `ArgumentNullException`, and for an empty `T?`. It is read from the values, the
   IL and the machine code in the dump, so optimized code is read too. Where the
-  dump leaves more than one value possible, none is named
+  dump leaves more than one value possible, none is named, and that is most often so
+  in dumps of Arm64 processes, whose machine code is not read yet
   ([what was null or zero](docs/analysis-report.md#what-was-null-or-zero)).
 - `faultingValue` of an exception in the JSON reports and in MCP's results, with
   what in the dump shows it. MCP withholds the text of a string in the expression,
@@ -44,6 +45,11 @@ and this project adheres to
 - `dumpminer usages <dump> <member>` answers the same for any field, property or
   method, in every module of the dump, .NET's own included. The MCP server has it as
   `find_usages`.
+- A crash to practise on. Each release has a dump of a small, made-up program that
+  crashed, with the program's files, and [a page](docs/practice.md) that leads from
+  "what was null?" to the code to fix, with the answers. CI makes the dump, checks that
+  it holds nothing of the computer it was made on, and follows the page with the
+  release's own files, on Windows and Linux.
 - `eval` measures all three: against cases that label what was null or zero, it gives
   the share of crashes where the right place was named, a wrong one, and where the
   value was followed back to its origin, the share where the numbers of the
@@ -74,6 +80,8 @@ and this project adheres to
   went on without that file, and could miss what only the file tells.
 - `analyze` lists in `symbolNotes` also the files it looked for while its rules
   ran, as every other report does, and so says which download failed.
+- `method` names the IL clause of the `finally` that a `foreach` compiles to in a
+  release build, which it left empty in the table of native exception clauses.
 
 ## [2.2.0] - 2026-12-23
 

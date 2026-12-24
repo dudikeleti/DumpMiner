@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using DumpMiner.CrashContract;
+using DumpMiner.PracticeDump;
 
 namespace DumpMiner.CrashPrograms.Tests;
 
@@ -12,7 +13,7 @@ namespace DumpMiner.CrashPrograms.Tests;
 [Collection(ProgramRuns.Name)]
 public sealed class UsageProgramTests
 {
-    private static readonly string[] Builds = ["debug", "release"];
+    private static readonly string[] Builds = ["debug", "release", "practice"];
 
     public static TheoryData<string, string> All => [.. from build in Builds from program in Create(build) select (build, program.Name)];
 
@@ -20,12 +21,13 @@ public sealed class UsageProgramTests
     [MemberData(nameof(All))]
     public void The_lists_name_every_method_that_reads_sets_or_makes(string build, string name)
     {
-        UsageProgram program = Create(build).Single(p => p.Name == name);
+        CrashProgram program = Create(build).Single(p => p.Name == name);
+        IMemberCode labels = (IMemberCode)program;
         MemberCode code = MemberCode.Of(program);
 
-        Assert.Equal(code.Uses.Where(u => u != Name(program.Label.Method)), Names(program.Uses.Select(static u => u.Method)));
-        Assert.Equal(code.Sets, Names(program.Sets.Select(static s => s.Method)));
-        Assert.Equal(code.Makes, Names(program.Makes.Select(static m => m.Method)));
+        Assert.Equal(code.Uses.Where(u => u != Name(program.Label.Method)), Names(labels.Uses.Select(static u => u.Method)));
+        Assert.Equal(code.Sets, Names(labels.Sets.Select(static s => s.Method)));
+        Assert.Equal(code.Makes, Names(labels.Makes.Select(static m => m.Method)));
     }
 
     /// <summary>The label of a piece of code is what it does when it runs, and that is the same however it was compiled.</summary>
@@ -35,17 +37,18 @@ public sealed class UsageProgramTests
     {
         string[] labels = Labels(build);
 
-        Assert.Equal(Labels("release"), labels);
+        Assert.Equal(Labels(build == "debug" ? "release" : build), labels);
         Assert.Equal(labels, Labels(build));
 
         string[] Labels(string of)
         {
-            UsageProgram program = Create(of).Single(p => p.Name == name);
+            CrashProgram program = Create(of).Single(p => p.Name == name);
+            IMemberCode code = (IMemberCode)program;
             return
             [
-                .. program.Uses.Select(u => $"{u.Method} throws: {u.Throws()}"),
-                .. program.Sets.Select(static s => $"{s.Method} leaves nothing: {s.LeavesNothing()}"),
-                .. program.Makes.Select(static m => $"{m.Method} makes without: {m.LeavesNothing()}"),
+                .. code.Uses.Select(u => $"{u.Method} throws: {u.Throws(program.Code)}"),
+                .. code.Sets.Select(static s => $"{s.Method} leaves nothing: {s.LeavesNothing()}"),
+                .. code.Makes.Select(static m => $"{m.Method} makes without: {m.LeavesNothing()}"),
             ];
         }
     }
@@ -54,5 +57,10 @@ public sealed class UsageProgramTests
 
     private static string Name(string method) => SourceMethod.WithoutTypeArguments(method);
 
-    private static IReadOnlyList<UsageProgram> Create(string build) => (build == "debug" ? CrashCatalog.Debug : CrashCatalog.Release).CreateUsages();
+    private static IReadOnlyList<CrashProgram> Create(string build) => build switch
+    {
+        "debug" => CrashCatalog.Debug.CreateUsages(),
+        "release" => CrashCatalog.Release.CreateUsages(),
+        _ => [new TeaShopProgram()],
+    };
 }
