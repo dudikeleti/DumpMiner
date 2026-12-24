@@ -1,0 +1,43 @@
+name: Probe
+
+on:
+  push:
+    branches: [claude/project-thread-gxliih-probe]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: Compare the live heap with SOS on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+
+      - name: Build
+        run: |
+          dotnet build --configuration Release tests/DumpMiner.Corpus.Tests
+          dotnet build --configuration Release corpus/DumpMiner.Corpus
+          dotnet tool install dotnet-dump --version 10.0.750501 --tool-path "${{ runner.temp }}/tools"
+
+      - name: Generate
+        shell: pwsh
+        run: |
+          1..14 | ForEach-Object -Parallel { dotnet run --project corpus/DumpMiner.Corpus --no-build -c Release --framework net11.0 -- generate --framework net11.0 --out "$env:RUNNER_TEMP/dumps/$_" --scenario aspnetcore-sync-over-async } -ThrottleLimit 3
+          dotnet run --project corpus/DumpMiner.Corpus --no-build -c Release --framework net11.0 -- generate --out "$env:RUNNER_TEMP/dumps/sos" --scenario regex-scan --scenario profiler-rewritten-il --scenario profiler-rewritten-il-crash
+
+      - name: Probe
+        shell: pwsh
+        run: dotnet tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/DumpMiner.Corpus.Tests.dll -showliveoutput -method "*.ZzProbe.Scan"
+        env:
+          PROBE_ROOTS: ${{ runner.temp }}/dumps
+          DUMPMINER_CORPUS: ${{ runner.temp }}/dumps/sos
+          DUMPMINER_DOTNET_DUMP: ${{ runner.temp }}/tools/dotnet-dump.exe
