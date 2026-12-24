@@ -148,7 +148,7 @@ public sealed class NativeUnwindingTests
         Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
         Assert.SkipWhen(runtime.ClrInfo.Flavor == ClrFlavor.Desktop, $"{id}: .NET Framework runs the write barrier in its own module.");
         using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], memory, _ => null);
-        ulong barrier = WriteBarrier(runtime, modules);
+        ulong barrier = WriteBarrier(runtime, modules, corpusCase);
         var called = runtime.Threads.Where(t => t.IsAlive)
             .Select(t => (Thread: t.OSThreadId, Frames: (ClrStackFrame[])[.. t.EnumerateStackTrace(includeContext: true)]))
             .Select(t => (t.Thread, t.Frames, Caller: t.Frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).ElementAtOrDefault(1)))
@@ -227,12 +227,51 @@ public sealed class NativeUnwindingTests
             [.. NativeStack.Read(session.NativeModules, reader, session.Runtime, thread, [], cut: false, TestContext.Current.CancellationToken).Cast<NativeEntry>()];
     }
 
-    // The write barrier is the code in no module that compiled code calls the most by its address: every other call of the
-    // kind goes to a precode, to a method's code, or to a module.
-    private static ulong WriteBarrier(ClrRuntime runtime, NativeModuleSet modules)
+    // Where the runtime runs its write barrier, found in two ways that have to agree where a dump has what both need. The
+    // heap dumps that .NET 10 writes on Windows hold little compiled code but that around the threads' stops, and a dump
+    // of Linux does not list the barrier's memory.
+    private static ulong WriteBarrier(ClrRuntime runtime, NativeModuleSet modules, CorpusCase corpusCase)
+    {
+        MemoryRange[] heaps = [.. runtime.EnumerateClrNativeHeaps().Select(h => h.MemoryRange)];
+        if (runtime.DataTarget.DataReader.TargetPlatform != OSPlatform.Windows)
+        {
+            return MostCalled(runtime, modules, heaps);
+        }
+
+        ulong[] copy = RuntimeCode(runtime, modules, heaps, DumpMemoryMap.Read(corpusCase.DumpPath)!.Regions);
+        if (corpusCase.RuntimeMajorVersion > 10)
+        {
+            Assert.Equal(MostCalled(runtime, modules, heaps) & ~0xFFFUL, copy[0] & ~0xFFFUL);
+        }
+
+        return copy[0];
+    }
+
+    // The addresses the runtime's data holds in one region of code that is in no module and no heap: the region with the
+    // most of them. A dump of Windows records every region of the process's memory.
+    private static ulong[] RuntimeCode(ClrRuntime runtime, NativeModuleSet modules, MemoryRange[] heaps, IEnumerable<MapRegion> regions)
+    {
+        MapRegion[] code = [.. regions.Where(r => r is { Backing: not RegionBacking.Image, Protection: { } p } && p.HasFlag(RegionProtection.Execute)
+            && modules.Find(r.Range.Start) is null && !heaps.Any(h => h.Contains(r.Range.Start)))];
+        ModuleInfo module = runtime.ClrInfo.ModuleInfo;
+        HashSet<ulong> words = [];
+        ulong[] page = new ulong[0x1000 / sizeof(ulong)];
+        for (ulong start = module.ImageBase; start < module.ImageBase + (ulong)module.ImageSize; start += 0x1000)
+        {
+            int read = runtime.DataTarget.DataReader.Read(start, MemoryMarshal.AsBytes(page.AsSpan()));
+            words.UnionWith(page.Take(read / sizeof(ulong)));
+        }
+
+        ulong[][] pointed = [.. code.Select(r => (ulong[])[.. words.Where(w => r.Range.Start <= w && w < r.Range.End).Order()]).OrderByDescending(p => p.Length)];
+        Assert.True(pointed is [[_, ..], ..], $"The runtime's data points to none of {code.Length} regions of code in no module and no heap.");
+        return pointed[0];
+    }
+
+    // The code in no module that compiled code calls the most by its address: every other call of the kind goes to a
+    // precode, to a method's code, or to a module.
+    private static ulong MostCalled(ClrRuntime runtime, NativeModuleSet modules, MemoryRange[] heaps)
     {
         IDataReader memory = runtime.DataTarget.DataReader;
-        MemoryRange[] heaps = [.. runtime.EnumerateClrNativeHeaps().Select(h => h.MemoryRange)];
         Dictionary<ulong, int> calls = [];
         byte[] page = new byte[0x1000];
         foreach (MemoryRange code in runtime.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.LoaderCodeHeap).Select(h => h.MemoryRange).Distinct())
@@ -251,7 +290,7 @@ public sealed class NativeUnwindingTests
             }
         }
 
-        KeyValuePair<ulong, int> most = calls.MaxBy(c => c.Value);
+        KeyValuePair<ulong, int> most = calls.OrderByDescending(c => c.Value).FirstOrDefault();
         Assert.True(most.Value >= 10, $"Compiled code calls no code outside every module more than {most.Value} times.");
         return most.Key;
     }
