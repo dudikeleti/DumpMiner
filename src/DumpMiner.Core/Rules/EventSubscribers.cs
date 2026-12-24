@@ -64,30 +64,29 @@ internal sealed class EventSubscribers
         // Which captured objects many lambdas share is known only once all are read.
         return [.. handlers.Select(h =>
         {
-            (int subscriber, int[] witnesses) = subscribers.StandsFor(h.Called);
-            return new Subscription(h.Event, h.List, h.Handler, subscriber, witnesses);
+            (int subscriber, int[] witnesses, int[] worksOn) = subscribers.StandsFor(h.Called);
+            return new Subscription(h.Event, h.List, h.Handler, subscriber, witnesses, worksOn);
         })];
     }
 
-    // The object that subscribed, and the nodes that tell whether it is in use.
-    private (int Subscriber, int[] Witnesses) StandsFor(Called called)
+    // The object that subscribed, the nodes that tell whether it is in use, and the objects the handler works on.
+    private (int Subscriber, int[] Witnesses, int[] WorksOn) StandsFor(Called called)
     {
         if (called.Closure is not { } closure)
         {
-            return (called.Node, [called.Witness]);
+            return (called.Node, [called.Witness], [called.Node]);
         }
 
-        if (closure.This is { } self && IsOwn(self))
+        Captured[] own = [.. closure.All.Where(c => _captures[c.Node] < _shared)];
+        int[] worksOn = [.. own.Select(static c => c.Node)];
+        if (closure.This is { } self && own.Contains(self))
         {
-            return (self.Node, [self.Witness]);
+            return (self.Node, [self.Witness], worksOn);
         }
 
         // Any of them can be the object the lambda works on, so one in use is enough for the lambda to be.
-        Captured[] own = [.. closure.Others.Where(IsOwn)];
         int program = Array.FindIndex(own, c => _graph.Type(c.Node)?.DisplayName is { } name && ClrTasks.IsProgramMethod(name));
-        return (program >= 0 ? own[program].Node : called.Node, own.Length > 0 ? [.. own.Select(static c => c.Witness)] : [called.Witness]);
-
-        bool IsOwn(Captured captured) => _captures[captured.Node] < _shared;
+        return (program >= 0 ? own[program].Node : called.Node, own.Length > 0 ? [.. own.Select(static c => c.Witness)] : [called.Witness], worksOn);
     }
 
     // The object a handler calls; null for a static method.

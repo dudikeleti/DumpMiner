@@ -170,6 +170,75 @@ public sealed class EventRetentionTests
     }
 
     [Fact]
+    public void A_subscriber_that_holds_what_an_async_call_waits_for_is_in_use()
+    {
+        // Tab -> completion source -> task -> list -> call. Only the source is in a field of the tab.
+        var heap = new Heap();
+        int changed = heap.Event();
+        int resized = heap.Event();
+        int[] tabs = heap.Nodes(4, Tab, 100);
+        foreach (int tab in tabs)
+        {
+            heap.Subscribe(changed, tab);
+            heap.Subscribe(resized, tab);
+            int source = heap.Node(Heap.Signal, 24);
+            int task = heap.Node(Heap.Signal, 72);
+            int continuations = heap.Node(Heap.Link, 32);
+            int call = heap.Node(Heap.Call, 120);
+            heap.Edge(tab, source);
+            heap.Edge(source, task);
+            heap.Edge(task, continuations);
+            heap.Edge(continuations, call);
+            heap.Edge(call, tab);
+        }
+
+        Assert.Empty(heap.Find());
+
+        // Without the waits, the same tabs are leaked.
+        Assert.Equal(tabs, Assert.Single(heap.Find(waits: false)).Subscribers);
+    }
+
+    [Fact]
+    public void A_subscriber_that_only_holds_or_leads_to_an_unfinished_call_can_be_leaked()
+    {
+        var heap = new Heap();
+        int changed = heap.Event();
+        int[] tabs = heap.Nodes(3, Tab, 100);
+        int shared = heap.Node(Other, 8);
+        int source = heap.Node(Heap.Signal, 24);
+        int call = heap.Node(Heap.Call, 120);
+        heap.Edge(shared, source);
+        heap.Edge(source, call);
+        foreach (int tab in tabs)
+        {
+            // The task of a call in a field, and an object of the program that has what some call waits for.
+            heap.Subscribe(changed, tab);
+            heap.Edge(tab, heap.Node(Heap.Call, 120));
+            heap.Edge(tab, shared);
+        }
+
+        Assert.Equal(tabs, Assert.Single(heap.Find()).Subscribers);
+    }
+
+    [Fact]
+    public void A_wait_that_something_in_use_can_end_does_not_keep_the_subscribers_in_use()
+    {
+        var heap = new Heap();
+        int changed = heap.Event();
+        int[] tabs = heap.Nodes(3, Tab, 100);
+        int source = heap.Node(Heap.Signal, 24);
+        heap.Edge(heap.Rooted(Other), source);
+        heap.Edge(source, heap.Node(Heap.Call, 120));
+        foreach (int tab in tabs)
+        {
+            heap.Subscribe(changed, tab);
+            heap.Edge(tab, source);
+        }
+
+        Assert.Equal(tabs, Assert.Single(heap.Find()).Subscribers);
+    }
+
+    [Fact]
     public void Handlers_of_static_methods_keep_what_they_reference_in_use()
     {
         var heap = new Heap();
@@ -314,6 +383,11 @@ public sealed class EventRetentionTests
         public const int Handler = 100;
         public const long HandlerBytes = 64;
 
+        // The types of what an async call that waits is made of.
+        public const int Signal = 101;
+        public const int Link = 102;
+        public const int Call = 103;
+
         private readonly List<(int Type, long Size)> _nodes = [(0, 0)];
         private readonly List<(int From, int To)> _edges = [];
         private readonly List<int> _lists = [];
@@ -358,7 +432,15 @@ public sealed class EventRetentionTests
 
         public long Size(int node) => _nodes[node].Size;
 
-        public IReadOnlyList<EventLeak> Find(int maxLeaks = int.MaxValue)
+        private AsyncRole Role(int node) => _nodes[node].Type switch
+        {
+            Signal => AsyncRole.Signal,
+            Link => AsyncRole.Link,
+            Call => AsyncRole.Call,
+            _ => AsyncRole.None,
+        };
+
+        public IReadOnlyList<EventLeak> Find(int maxLeaks = int.MaxValue, bool waits = true)
         {
             CancellationToken cancellationToken = TestContext.Current.CancellationToken;
             var graph = CompressedGraph.FromEdges(_nodes.Count, [.. _edges]);
@@ -368,7 +450,8 @@ public sealed class EventRetentionTests
                 index,
                 Size,
                 node => _nodes[node].Type,
-                [.. _handlers.Select(h => new Subscription(h.Event, _lists[h.Event], h.Handler, h.Subscriber, [index.IsDeadEnd(h.Subscriber) ? h.Handler : h.Subscriber]))],
+                node => waits ? Role(node) : AsyncRole.None,
+                [.. _handlers.Select(h => new Subscription(h.Event, _lists[h.Event], h.Handler, h.Subscriber, [index.IsDeadEnd(h.Subscriber) ? h.Handler : h.Subscriber], [h.Subscriber]))],
                 MinSubscribers,
                 maxLeaks,
                 cancellationToken);
@@ -382,7 +465,7 @@ public sealed class EventRetentionTests
             CompressedGraph objects = HeapLikeGraph.Create(random, count);
             for (int node = 1; node < count; node++)
             {
-                heap.Node(random.Next(3), random.Next(1, 50));
+                heap.Node(random.Next(10) == 0 ? random.Next(Signal, Call + 1) : random.Next(3), random.Next(1, 50));
             }
 
             // Leaving out some of the tree's edges leaves objects that only events can keep alive.
@@ -417,7 +500,8 @@ public sealed class EventRetentionTests
         /// </summary>
         public HashSet<int> KeptOnlyByEvents(int minSubscribers)
         {
-            HashSet<int> calling = [];
+            HashSet<int> rooted = Reachable([0]);
+            HashSet<int> calling = [.. _handlers.Where(h => LetsCallGoOn(h.Subscriber)).Select(static h => h.Handler)];
             while (true)
             {
                 HashSet<int> alive = Reachable([0, .. calling]);
@@ -430,6 +514,14 @@ public sealed class EventRetentionTests
                     return kept;
                 }
             }
+
+            // By every way through signals and links that the roots do not lead to.
+            bool LetsCallGoOn(int subscriber) => Targets(subscriber).Append(subscriber).Any(n => Role(n) == AsyncRole.Signal && (n == subscriber || !rooted.Contains(n)) && LeadsToCall(n, []));
+
+            bool LeadsToCall(int node, HashSet<int> way) => way.Add(node) && Targets(node).Where(t => !rooted.Contains(t)).Any(
+                t => Role(t) == AsyncRole.Call || (Role(t) != AsyncRole.None && LeadsToCall(t, way)));
+
+            IEnumerable<int> Targets(int node) => _edges.Where(e => e.From == node && !_lists.Contains(node)).Select(static e => e.To);
         }
 
         /// <summary>The nodes that the leaks' handlers lead to and that nothing else does.</summary>

@@ -20,6 +20,7 @@ internal static class ScenarioCatalog
             UiSyncOverAsyncScenario.ApplicationContext, UiSyncOverAsyncScenario.FloodedQueue, UiSyncOverAsyncScenario.WaitAll,
             UiSyncOverAsyncScenario.WaitWithTimeout, UiSyncOverAsyncScenario.NoContext, new ObjectHeadersScenario(), new MemoryShapesScenario(),
             new TypeLayoutsScenario(), new StoredOrdersScenario(), new CollectionShapesScenario(), new HeldObjectsScenario(), new ClinicRecordsScenario(),
+            new EventLeakShapesScenario(), new EventSubscribersInUseScenario(),
         ];
 #else
     [

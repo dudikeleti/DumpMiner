@@ -240,3 +240,59 @@ internal static class Document
 {
     public static readonly List<Line> Lines = [];
 }
+
+/// <summary>Code that waits for the next change of the fonts. Nothing but the event leads to a call that waits.</summary>
+internal static class NextFonts
+{
+    public static async Task WaitWithSource(int page)
+    {
+        var changed = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnChanged(object? sender, EventArgs e) => changed.TrySetResult(true);
+        Fonts.Changed += OnChanged;
+        try
+        {
+            await changed.Task;
+            Editor.Open[page].Close();
+        }
+        finally
+        {
+            Fonts.Changed -= OnChanged;
+        }
+    }
+
+    public static async Task WaitWithSemaphore(int page)
+    {
+        using var changed = new SemaphoreSlim(0);
+        void OnChanged(object? sender, EventArgs e) => changed.Release();
+        Fonts.Changed += OnChanged;
+        try
+        {
+            await changed.WaitAsync();
+            Editor.Open[page].Close();
+        }
+        finally
+        {
+            Fonts.Changed -= OnChanged;
+        }
+    }
+
+    public static async Task WaitWithObject(int page)
+    {
+        using var change = new FontChange();
+        await change.Next;
+        Editor.Open[page].Close();
+    }
+}
+
+internal sealed class FontChange : IDisposable
+{
+    private readonly TaskCompletionSource<bool> _changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    public FontChange() => Fonts.Changed += OnChanged;
+
+    public Task Next => _changed.Task;
+
+    public void Dispose() => Fonts.Changed -= OnChanged;
+
+    private void OnChanged(object? sender, EventArgs e) => _changed.TrySetResult(true);
+}

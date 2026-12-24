@@ -10,7 +10,8 @@ namespace DumpMiner.Analysis;
 /// of handlers, so a subscriber that is not marked would be garbage if no event called it, whatever references it: a
 /// second event, its own field that keeps the handler, or a child that points back at it. A subscriber that is marked is
 /// in use, and so is one of a type with too few unmarked subscribers to look like a leak, such as a service that lives
-/// only to listen: what their handlers lead to is marked as well, until nothing changes.
+/// only to listen: what their handlers lead to is marked as well, until nothing changes. A subscriber that holds what an
+/// async call waits for is in use too: the call waits for the event.
 /// </summary>
 internal sealed class EventRetention
 {
@@ -19,10 +20,14 @@ internal sealed class EventRetention
     // Another type's subscribers share a leak's memory when they lead to at least this share of it, in percent.
     private const int SharedPercent = 10;
 
+    // A TaskCompletionSource has its task between it and the call that waits; a semaphore or a channel has a few objects more.
+    private const int MaxLinks = 64;
+
     private readonly CompressedGraph _graph;
     private readonly RetainedIndex _index;
     private readonly Func<int, long> _size;
     private readonly Func<int, int> _type;
+    private readonly Func<int, AsyncRole> _role;
     private readonly int _minSubscribers;
     private readonly CancellationToken _cancellationToken;
     private readonly ulong[] _lists;
@@ -30,12 +35,13 @@ internal sealed class EventRetention
     private readonly List<int> _pending = [];
     private long _steps;
 
-    private EventRetention(CompressedGraph graph, RetainedIndex index, Func<int, long> size, Func<int, int> type, int minSubscribers, CancellationToken cancellationToken)
+    private EventRetention(CompressedGraph graph, RetainedIndex index, Func<int, long> size, Func<int, int> type, Func<int, AsyncRole> role, int minSubscribers, CancellationToken cancellationToken)
     {
         _graph = graph;
         _index = index;
         _size = size;
         _type = type;
+        _role = role;
         _minSubscribers = minSubscribers;
         _cancellationToken = cancellationToken;
         _lists = new ulong[Words];
@@ -49,6 +55,7 @@ internal sealed class EventRetention
     /// <param name="index">The dominators of <paramref name="graph"/>, for its dead ends.</param>
     /// <param name="size">The size of a node in bytes.</param>
     /// <param name="type">The number of a node's type.</param>
+    /// <param name="role">What a node has to do with an async call that waits.</param>
     /// <param name="subscriptions">The handlers in the events' lists that call an object.</param>
     /// <param name="minSubscribers">The fewest subscribers of one type that make a leak.</param>
     /// <param name="maxLeaks">The most leaks returned.</param>
@@ -58,12 +65,13 @@ internal sealed class EventRetention
         RetainedIndex index,
         Func<int, long> size,
         Func<int, int> type,
+        Func<int, AsyncRole> role,
         IReadOnlyList<Subscription> subscriptions,
         int minSubscribers,
         int maxLeaks,
         CancellationToken cancellationToken)
     {
-        var retention = new EventRetention(graph, index, size, type, minSubscribers, cancellationToken);
+        var retention = new EventRetention(graph, index, size, type, role, minSubscribers, cancellationToken);
         List<Subscription> leaked = retention.KeptOnlyByEvents(subscriptions);
         return leaked.Count == 0 ? [] : retention.Leaks(retention.Grouped(leaked), maxLeaks);
     }
@@ -92,7 +100,10 @@ internal sealed class EventRetention
             }
         }
 
+        // Every wait is looked for before any is marked, as two subscribers can hold what one call waits for.
+        HashSet<int> resuming = [.. subscriptions.Where(s => s.WorksOn.Any(ResumesCall)).Select(static s => s.Handler)];
         List<Subscription> left = [.. subscriptions];
+        MarkInUse(left, subscription => resuming.Contains(subscription.Handler));
         int before;
         do
         {
@@ -104,6 +115,52 @@ internal sealed class EventRetention
         while (left.Count < before);
 
         return left;
+    }
+
+    // Whether an async call that has not finished waits for the object, or for something that the object has in a field. What
+    // is alive without the events does not count: then something else can let the call go on.
+    private bool ResumesCall(int node)
+    {
+        HashSet<int> seen = [];
+        List<int> signals = _role(node) == AsyncRole.Signal ? [node] : [];
+        if (signals.Count == 0)
+        {
+            foreach (int field in _graph.Successors(node))
+            {
+                if (!Get(_marked, field) && _role(field) == AsyncRole.Signal && seen.Add(field))
+                {
+                    signals.Add(field);
+                }
+            }
+        }
+
+        return signals.Any(LeadsToCall);
+
+        bool LeadsToCall(int signal)
+        {
+            List<int> links = [signal];
+            for (int next = 0; next < links.Count; next++)
+            {
+                foreach (int target in _graph.Successors(links[next]))
+                {
+                    if (Get(_marked, target) || !seen.Add(target))
+                    {
+                        continue;
+                    }
+
+                    switch (_role(target))
+                    {
+                        case AsyncRole.Call:
+                            return true;
+                        case not AsyncRole.None when links.Count < MaxLinks:
+                            links.Add(target);
+                            break;
+                    }
+                }
+            }
+
+            return false;
+        }
     }
 
     // Takes the subscriptions in use out of the list and marks what their handlers lead to.
@@ -381,7 +438,8 @@ internal sealed class EventRetention
 /// subscriber itself; for an object with a single referrer, the first object with several on the way back to the handler,
 /// or the handler.
 /// </param>
-internal readonly record struct Subscription(int Event, int List, int Handler, int Subscriber, IReadOnlyList<int> Witnesses);
+/// <param name="WorksOn">The nodes of the objects the handler works on: the subscriber, or what a lambda captured.</param>
+internal readonly record struct Subscription(int Event, int List, int Handler, int Subscriber, IReadOnlyList<int> Witnesses, IReadOnlyList<int> WorksOn);
 
 /// <summary>Subscribers of one type that only events keep alive.</summary>
 /// <param name="Type">The number of their type.</param>

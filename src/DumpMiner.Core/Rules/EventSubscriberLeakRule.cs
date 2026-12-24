@@ -28,9 +28,10 @@ internal sealed class EventSubscriberLeakRule : IRule
             "Reports at least 100 objects of one type that would be garbage if the events they subscribed to did not call "
             + "them. That is the shape of a missing unsubscribe, such as closed windows or finished requests that still "
             + "listen. An object that several events hold counts, and so does one that its own children or fields point back "
-            + "to; one that anything in use references does not, and an event that only a thread's stack holds is skipped. "
-            + "A lambda that captured variables stands for the object it runs for. Medium confidence: a program can keep "
-            + "handler objects alive through an event on purpose. At most 5 findings, largest first.",
+            + "to; one that anything in use references or that an async call waits for does not, and an event that only a "
+            + "thread's stack holds is skipped. A lambda that captured variables stands for the object it runs for. Medium "
+            + "confidence: a program can keep handler objects alive through an event on purpose. At most 5 findings, largest "
+            + "first.",
         MessageFormat = CompositeFormat.Parse("{0} {1} objects are kept alive only by the event {2}, which holds at least {3} through them."),
         OtherMessageFormats = [ByTwoEvents, ByMoreEvents],
     };
@@ -60,7 +61,7 @@ internal sealed class EventSubscriberLeakRule : IRule
         List<BusyEvent> events = BusyEvent.Of(heap, graph, delegates);
         List<Subscription> subscriptions = EventSubscribers.Read(heap, dominators, events, MinLeakedSubscribers, cancellationToken);
         IReadOnlyList<EventLeak> leaks = EventRetention.Find(
-            graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, subscriptions, MinLeakedSubscribers, MaxFindings, cancellationToken);
+            graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, new AsyncRoles(heap, graph).Of, subscriptions, MinLeakedSubscribers, MaxFindings, cancellationToken);
         return leaks.Count > 0
             ? new Detected([.. leaks.Select(l => Report(context, heap, graph, events, l))])
             : new RuledOut($"{Count(events.Count)} {(events.Count == 1 ? "event has" : "events have")} {Count(MinLeakedSubscribers)} or more subscribers, but events alone keep no {Count(MinLeakedSubscribers)} subscribers of one type alive.");

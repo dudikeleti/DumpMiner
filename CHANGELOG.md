@@ -77,7 +77,8 @@ and this project adheres to
 - DM0100 reported a leak where objects in use had subscribed with lambdas: it took the
   object that the compiler makes for a lambda's captured variables for the subscriber.
   The lambda now stands for the object it runs for, and a real leak through lambdas
-  names that object's type.
+  names that object's type. Lambdas that an async call waits for, such as one that
+  completes a `TaskCompletionSource` at the next event, were reported too.
 - `stack`, `get_stack` and the desktop app showed neither arguments nor locals of
   a frame with an `int`, a `bool` or another number among them, when the dump was a
   heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of

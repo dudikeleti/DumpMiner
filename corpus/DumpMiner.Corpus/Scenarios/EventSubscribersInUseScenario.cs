@@ -22,11 +22,15 @@ internal sealed class EventSubscribersInUseScenario : Scenario
         "and to the event that ends the search, which unsubscribes them; only the thread's stack holds the search. 1,000 " +
         "LineColors listen to the theme and to the line they color, and all the lines are in Document.Lines. One " +
         "ExportMonitor lives only through the clock's event, and holds the 1,000 exports that run, which listen to the " +
-        "clock too. A memory-leak finding is a false positive.";
+        "clock too. Three async methods of NextFonts have 1,000 calls each that wait for the next change of the fonts, " +
+        "which completes a TaskCompletionSource, releases a semaphore or completes the source of a FontChange; only the " +
+        "event leads to these calls. A memory-leak finding is a false positive.";
 
     public override string Problem => "none";
 
     public override IReadOnlyList<string> TrapFor => ["memory-leak"];
+
+    public override bool HasAsyncMethods => true;
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
@@ -51,6 +55,9 @@ internal sealed class EventSubscribersInUseScenario : Scenario
                 Editing.Document.Lines.Add(line);
                 _ = new Editing.LineColors(line);
                 monitor.Start();
+                _ = Editing.NextFonts.WaitWithSource(i);
+                _ = Editing.NextFonts.WaitWithSemaphore(i);
+                _ = Editing.NextFonts.WaitWithObject(i);
             }
         }).Join();
 
@@ -68,6 +75,7 @@ internal sealed class EventSubscribersInUseScenario : Scenario
             ["monitorType"] = typeof(Editing.ExportMonitor).FullName,
             ["monitorEvent"] = Namespace + "Clock.Ticked",
             ["themeEvent"] = Namespace + "Theme.Changed",
+            ["asyncMethods"] = new JsonArray(Namespace + "NextFonts.WaitWithSource", Namespace + "NextFonts.WaitWithSemaphore", Namespace + "NextFonts.WaitWithObject"),
             ["countOfEach"] = Count,
             ["types"] = new JsonObject
             {

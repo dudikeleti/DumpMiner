@@ -841,6 +841,9 @@ public sealed class CorpusLabelTests
                     AssertHolds(Assert.Single(dump.Objects(monitorType)), "export");
                     AssertOnlyDelegatesReference(dump, monitorType);
                     Assert.Equal(count + 1, OpenDump.InvocationCount(clock));
+
+                    // Each async call waits.
+                    Assert.All(facts["asyncMethods"]!.AsArray(), m => Assert.Equal(count, dump.AsyncCalls(m!.GetValue<string>()).Count()));
                     break;
 
                     void AssertHolds(ClrObject holder, string kind)
