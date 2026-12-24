@@ -75,6 +75,21 @@ and this project adheres to
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
   the method that awaits it, and named the thread that blocks 100 times.
+- An object that only a `ConditionalWeakTable` keeps alive counted as garbage when
+  its key's type has no reference fields, such as a plain `new object()`. So
+  `roots` said that a collection would free it, and it was missing from the live
+  heap and from what every command that measures it reports: `types`, `retained`,
+  `whatif`, `referrers`, `diff` and the memory rules. A listener of an event that
+  such an entry keeps alive could be reported as leaked. The same goes for any
+  other dependent handle.
+- What only a thread that started while a Windows dump was being written holds counted
+  as garbage. Such a dump does not list the thread, and DumpMiner took it for one that
+  had ended. A starved thread pool adds a worker about twice a second, and in ASP.NET
+  Core a whole request could be missing from the live heap. It is counted now, and where
+  what such a thread holds cannot be told, `unscannedThreadStacks` counts the thread.
+- The number of threads that the report's summary, `info` and the JSON documents give
+  for the dump (`threads` of a runtime) counted threads that had already ended. It
+  now counts the live .NET threads, as `threads` does, and the desktop app says so.
 - A symbol download that failed for a moment, because the connection was refused
   or cut or the server was busy, is tried a second time. Until now the report
   went on without that file, and could miss what only the file tells.

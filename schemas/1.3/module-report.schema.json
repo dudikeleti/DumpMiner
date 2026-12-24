@@ -153,7 +153,7 @@
                 }
               },
               "threads": {
-                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "description": "Number of live .NET threads, or null when the runtime could not be opened. Threads that have ended or not started yet, which the runtime still lists, are not counted.",
                 "type": [
                   "integer",
                   "null"
