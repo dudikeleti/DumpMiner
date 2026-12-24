@@ -100,6 +100,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   derive from each other or a loop that awaits its own stop, and says how many more calls
   wait for them. They were "No known problem was found" before
   ([DM0010](docs/rules/DM0010.md)).
+- DM0010 finds async calls that wait to write to a full `Channel` that nothing reads any
+  more, as when the loop that read it, or a `BackgroundService`, failed and nobody looked.
+  It names the channel, the call that read it and the exception that ended it, and links
+  DM0009's finding on that exception as the cause. `async` gives such calls the verdict
+  `unread-channel`. They counted as calls that can still end before
+  ([DM0010](docs/rules/DM0010.md)).
 - DM0201, a new rule: the same assembly loaded or generated again and again. It finds
   the assembly that `XmlSerializer` generates at each call of a constructor with an
   `XmlRootAttribute`, copies that `Assembly.Load` makes of the same bytes, and load

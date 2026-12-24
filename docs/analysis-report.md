@@ -477,6 +477,9 @@ installed version. In .NET, `PublishedSchema` opens them.
   live heap.
 - What an async chain waits for has the kind `circle`: calls that await each other,
   which no chain listed before.
+- An async call's wait has the verdict `unread-channel`, and a method's counts give
+  `unreadChannel`: calls that wait to write to a full channel that nothing reads. They
+  counted as `can-end` before.
 - A module gives `timesLoaded`: how many assemblies the runtime loaded from its file.
 - A new document: the member usage report of `dumpminer usages`.
 - Schemas are published in `schemas/1.3/`. The files of 1.2 stay as DumpMiner

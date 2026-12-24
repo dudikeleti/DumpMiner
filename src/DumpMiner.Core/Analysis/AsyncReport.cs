@@ -102,7 +102,8 @@ public sealed record AsyncMethodGroup(string Method, string StateMachineType, in
 /// <param name="OnlyStaticFields">Calls that wait, with many others, for the task of a <c>TaskCompletionSource</c> that only the program's static fields reach.</param>
 /// <param name="NotChecked">Calls the checks do not decide, as <see cref="AsyncWaitVerdict.NotChecked"/> says.</param>
 /// <param name="CanEnd">Calls whose wait can still end: code that does not wait reaches what they wait for.</param>
-public sealed record AsyncWaitCounts(int Hung, int UnheldLock, int OnlyStaticFields, int NotChecked, int CanEnd);
+/// <param name="UnreadChannel">Calls that wait to write to a full channel that nothing which can still run reads; 0 in a document of a version before 1.3.</param>
+public sealed record AsyncWaitCounts(int Hung, int UnheldLock, int OnlyStaticFields, int NotChecked, int CanEnd, int UnreadChannel = 0);
 
 /// <summary>
 /// Whether a call of an async method can still go on, by the checks of rule DM0010 (async hang), with no limit on how
@@ -128,6 +129,12 @@ public enum AsyncWaitVerdict
     /// forever unless code that reaches the lock through a static field releases it.
     /// </summary>
     UnheldLock,
+
+    /// <summary>
+    /// It waits to write to a full channel that no async call, thread or timer that can still run reads: it waits forever
+    /// unless code that did not run when the dump was taken reads the channel.
+    /// </summary>
+    UnreadChannel,
 
     /// <summary>
     /// It waits for the task of a <c>TaskCompletionSource</c> that at least 10 calls share, as calls share a gate, and
@@ -198,7 +205,10 @@ public sealed record AsyncChainWait
     /// </summary>
     public required PathRoot? ReachedFrom { get; init; }
 
-    /// <summary>For a lock's wait, the field that holds the lock, as <c>Namespace.Type.Field</c>; null otherwise.</summary>
+    /// <summary>
+    /// The field that holds the lock, or the full channel that nothing reads, as <c>Namespace.Type.Field</c>; null for other
+    /// waits, and for a channel that no field of the program holds.
+    /// </summary>
     public required string? Field { get; init; }
 }
 
@@ -895,7 +905,7 @@ public sealed class AsyncSnapshot
 
     private static AsyncWaitCounts WaitCounts(IEnumerable<AsyncFrame> calls)
     {
-        Span<int> counts = stackalloc int[5];
+        Span<int> counts = stackalloc int[6];
         foreach (AsyncFrame call in calls)
         {
             if (call.Wait is { } wait and >= AsyncWaitVerdict.Hung)
@@ -905,7 +915,7 @@ public sealed class AsyncSnapshot
         }
 
         return new AsyncWaitCounts(counts[(int)AsyncWaitVerdict.Hung], counts[(int)AsyncWaitVerdict.UnheldLock], counts[(int)AsyncWaitVerdict.OnlyStaticFields],
-            counts[(int)AsyncWaitVerdict.NotChecked], counts[(int)AsyncWaitVerdict.CanEnd]);
+            counts[(int)AsyncWaitVerdict.NotChecked], counts[(int)AsyncWaitVerdict.CanEnd], counts[(int)AsyncWaitVerdict.UnreadChannel]);
     }
 
     /// <summary>The report of these chains with <paramref name="options"/>.</summary>

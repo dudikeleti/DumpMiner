@@ -125,7 +125,7 @@ internal sealed record AsyncCircle(
     /// The finding on circles of the same methods. The evidence is the calls of each method, each with the task of the
     /// circle it awaits, how many more calls wait for them, and what keeps a task of theirs alive.
     /// </summary>
-    public static Finding Report(RuleContext context, IReadOnlyList<AsyncCircle> circles, string[] caveatIds, CancellationToken cancellationToken)
+    public static Finding Report(RuleContext context, IReadOnlyList<AsyncCircle> circles, HeapHolders holders, string[] caveatIds)
     {
         string[] methods = [.. Methods(circles[0])];
         bool itself = circles[0].Calls.Count == 1;
@@ -149,7 +149,6 @@ internal sealed record AsyncCircle(
             Unit = CounterUnit.Count,
         });
 
-        using var holders = new HeapHolders(context.Heap, context.Dominators, cancellationToken);
         string? pathId = PathTo(context.Heap, holders, circles[0], calls.Count == 1 ? "What keeps the call alive" : "What keeps the calls alive") is { } path ? context.AddEvidence(path) : null;
 
         string named = methods.Length <= MaxNamed ? RuleSupport.List(methods) : $"{string.Join(", ", methods.Take(MaxNamed))} and {methods.Length - MaxNamed} more";

@@ -96,6 +96,7 @@ AsyncWaitCounts.hung                     generated
 AsyncWaitCounts.notChecked               generated
 AsyncWaitCounts.onlyStaticFields         generated
 AsyncWaitCounts.unheldLock               generated
+AsyncWaitCounts.unreadChannel            generated
 AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
 AttributeUse.type                        dump-name
 AwaitPoint.ilOffset                      dump-name        # the IL offset in MoveNext where it stores that state

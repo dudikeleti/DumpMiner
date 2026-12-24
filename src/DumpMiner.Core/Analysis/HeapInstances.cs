@@ -57,6 +57,9 @@ internal enum InstanceKind
     /// <summary>A <c>System.Threading.SemaphoreSlim</c>: a gate that async calls wait for with <c>WaitAsync</c>.</summary>
     SemaphoreSlim,
 
+    /// <summary>A channel that keeps only so many items, which <c>Channel.CreateBounded</c> makes: a write to a full one waits.</summary>
+    BoundedChannel,
+
     /// <summary>
     /// A continuation of a call that .NET 11's runtime async runs: a <c>System.Runtime.CompilerServices.Continuation</c>,
     /// which keeps the locals of one method of the call until it resumes.
@@ -121,6 +124,7 @@ internal sealed class HeapInstances
         ClrServiceScopes.ScopeType => InstanceKind.ServiceScope,
         ClrRuntimeCaches.StoreType => InstanceKind.RuntimeCacheStore,
         SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
+        { } name when ClrChannels.IsBounded(name) => InstanceKind.BoundedChannel,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ when type.IsException => InstanceKind.Exception,
         _ when ClrMapping.IsOrDerivesFrom(type, ClrMemoryCaches.MemoryCacheType) => InstanceKind.MemoryCache,

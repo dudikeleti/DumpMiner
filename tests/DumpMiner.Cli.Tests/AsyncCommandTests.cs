@@ -115,8 +115,8 @@ public sealed class AsyncCommandTests
     }
 
     // The verdicts are the checks of DM0010 for every call: the calls the rule reports of a method are those that async
-    // says wait forever, on a lock nothing holds or on a source only static fields reach, and async finds such calls only
-    // where the rule finds some. It finds more methods: the rule names only the first of the program's on each chain, while
+    // says wait forever, on a lock nothing holds, on a full channel nothing reads or on a source only static fields reach,
+    // and async finds such calls only where the rule finds some. It finds more methods: the rule names only the first of the program's on each chain, while
     // their callers wait as long. The trap and the dump of pending requests have none.
     [Theory]
     [InlineData("async-hang.net10.0")]
@@ -152,6 +152,12 @@ public sealed class AsyncCommandTests
     [InlineData("async-forwarded-calls.net10.0")]
     [InlineData("async-forwarded-calls.net11.0")]
     [InlineData("async-forwarded-calls.net11.0-runtime-async")]
+    [InlineData("async-full-channels.net10.0")]
+    [InlineData("async-full-channels.net11.0")]
+    [InlineData("async-full-channels.net11.0-runtime-async")]
+    [InlineData("aspnetcore-dead-worker.net10.0")]
+    [InlineData("aspnetcore-dead-worker.net11.0")]
+    [InlineData("aspnetcore-dead-worker.net11.0-runtime-async")]
     public void A_call_waits_forever_where_rule_DM0010_finds_it_does(string corpusCase)
     {
         string dump = CorpusDump(corpusCase);
@@ -167,7 +173,7 @@ public sealed class AsyncCommandTests
         Assert.Equal(findings.Length == 0, stuck.Count == 0);
 
         string scenario = corpusCase[..corpusCase.IndexOf('.', StringComparison.Ordinal)];
-        if (scenario is "async-hang" or "async-dropped-feeds" or "async-method-shapes" or "async-composed-waits" or "async-forwarded-calls")
+        if (scenario is "async-hang" or "async-dropped-feeds" or "async-method-shapes" or "async-composed-waits" or "async-forwarded-calls" or "async-full-channels" or "aspnetcore-dead-worker")
         {
             Assert.NotEmpty(findings);
         }
@@ -176,8 +182,8 @@ public sealed class AsyncCommandTests
             Assert.Empty(stuck);
         }
 
-        static int Sum(AsyncWaitCounts w) => w.Hung + w.UnheldLock + w.OnlyStaticFields + w.NotChecked + w.CanEnd;
-        static int Stuck(AsyncWaitCounts w) => w.Hung + w.UnheldLock + w.OnlyStaticFields;
+        static int Sum(AsyncWaitCounts w) => Stuck(w) + w.NotChecked + w.CanEnd;
+        static int Stuck(AsyncWaitCounts w) => w.Hung + w.UnheldLock + w.UnreadChannel + w.OnlyStaticFields;
         static int Calls(string count) => int.Parse(count.Split(' ')[0], NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
     }
 
@@ -245,6 +251,7 @@ public sealed class AsyncCommandTests
     [InlineData("async-composed-waits")]
     [InlineData("async-dropped-feeds")]
     [InlineData("async-forwarded-calls")]
+    [InlineData("async-full-channels")]
     [InlineData("async-circles")]
     [InlineData("async-hang")]
     [InlineData("async-live-feeds")]
@@ -253,6 +260,7 @@ public sealed class AsyncCommandTests
     [InlineData("async-static-gate")]
     [InlineData("async-waits")]
     [InlineData("awaiting-requests")]
+    [InlineData("aspnetcore-dead-worker")]
     [InlineData("aspnetcore-slow-dependency")]
     [InlineData("efcore-captive-context")]
     [InlineData("http-client-per-request-plain")]
@@ -287,7 +295,7 @@ public sealed class AsyncCommandTests
                 .ToDictionary(g => g.Key, g => (Sum(g, m => m.Count), Sum(g, m => m.Live), Waits(g)), StringComparer.Ordinal);
 
         AsyncWaitCounts? Waits(IEnumerable<AsyncMethodGroup> rows) => rows.Any(m => m.Waits is null) ? null : new(
-            Sum(rows, m => m.Waits!.Hung), Sum(rows, m => m.Waits!.UnheldLock), Sum(rows, m => m.Waits!.OnlyStaticFields), Sum(rows, m => m.Waits!.NotChecked), Sum(rows, m => m.Waits!.CanEnd));
+            Sum(rows, m => m.Waits!.Hung), Sum(rows, m => m.Waits!.UnheldLock), Sum(rows, m => m.Waits!.OnlyStaticFields), Sum(rows, m => m.Waits!.NotChecked), Sum(rows, m => m.Waits!.CanEnd), Sum(rows, m => m.Waits!.UnreadChannel));
 
         int Sum(IEnumerable<AsyncMethodGroup> rows, Func<AsyncMethodGroup, int> count) => Math.Min(rows.Sum(count), countedUpTo);
     }

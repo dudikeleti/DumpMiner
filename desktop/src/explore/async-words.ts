@@ -140,6 +140,7 @@ export function asyncSummary(report: AsyncReport): string {
 const VERDICTS: readonly (readonly [keyof WaitCounts, string, string])[] = [
     ['hung', 'waits forever', 'wait forever'],
     ['unheldLock', 'waits for a lock nothing holds', 'wait for a lock nothing holds'],
+    ['unreadChannel', 'waits to write to a full channel nothing reads', 'wait to write to a full channel nothing reads'],
     ['onlyStaticFields', 'can end only through a static field', 'can end only through a static field'],
     ['notChecked', 'not checked', 'not checked'],
     ['canEnd', 'can still end', 'can still end'],
@@ -163,6 +164,7 @@ function stuckWords(methods: AsyncReport['methods']): string {
     const parts = [
         [total('hung'), 'wait forever: no code can complete what they wait for'],
         [total('unheldLock'), 'wait for a lock that nothing that can still run holds'],
+        [total('unreadChannel'), 'wait to write to a full channel that nothing that can still run reads'],
         [total('onlyStaticFields'), 'share a wait that only static fields can end'],
     ] as const;
     const stuck = parts.filter(([n]) => n > 0).map(([n, words]) => `${plural(n, 'call')} ${words}`);
@@ -192,6 +194,8 @@ export function chainWaitWords(wait: ChainWait): string {
             return `The calls wait for ${what} that nothing but calls that wait references, so no code can complete it: they wait forever.`;
         case 'unheld-lock':
             return `The calls wait for ${what} that ${field} keeps as a lock, and no call or thread that can still run holds it: unless code releases it through that field, they wait forever.`;
+        case 'unread-channel':
+            return `The calls wait to write to ${wait.field === null ? 'a channel' : `the channel ${csharpMember(wait.field)}`} that is full, and no async call, thread or timer that can still run reads it: they wait forever unless code that did not run yet does.`;
         case 'only-static-fields':
             return `The calls wait for ${what} that only ${from ?? 'static fields of the program'} references besides the calls that wait: they wait forever unless code reads it and completes it.`;
         case 'not-checked':

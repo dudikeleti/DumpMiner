@@ -1413,6 +1413,7 @@ completed (`wait.reachedFrom`):
 |---|---|
 | `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it, or the calls await each other in a circle: they wait forever. |
 | `unheld-lock` | A `SemaphoreSlim` that a field keeps as a lock (`wait.field`), which no call or thread that can still run holds. |
+| `unread-channel` | A full channel (`wait.field`), to which they wait to write and which no async call, thread or timer that can still run reads. |
 | `only-static-fields` | A source that at least 10 calls share, as a gate, which only the program's static fields reach: it ends only if code that reads them completes it. |
 | `not-checked` | The checks do not follow what it waits for (a timer, `Task.WhenAny`, `WaitAsync`), cannot tell whether the source of a `ValueTask` that nothing else reaches has completed, or could not read the code that releases a lock; or only methods of .NET wait, none of the program. |
 | `can-end` | Code that does not wait reaches what it waits for. |
@@ -1427,7 +1428,7 @@ notes say: its async calls resume through objects the checks do not follow.
 | `--address <address>` | List only the chain with the task, box or suspended runtime-async method at this address. |
 | `--tasks` | Also list chains with no async method call, as `dumpasync --tasks` does. |
 | `--garbage` | List only chains that no root reaches, which nothing can resume. |
-| `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `only-static-fields`, `not-checked` or `can-end`. |
+| `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `unread-channel`, `only-static-fields`, `not-checked` or `can-end`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/1.3/async-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |

@@ -126,6 +126,63 @@ public sealed class AsyncHangRuleTests
         }
     }
 
+    // Calls that wait to write to a full channel that nothing reads: one finding per method and channel, which names the
+    // channel by its field and what read it, with the exception that ended it. A channel that code can look up later, with
+    // no sign that a reader is over, is not reported, and the findings say so.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Calls_that_wait_for_a_full_channel_that_nothing_reads_name_it_and_its_reader(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["channels"] is not JsonArray channels)
+        {
+            return;
+        }
+
+        const string Unread = "which no async call, thread or timer that can still run reads";
+        AnalysisReport report = Analyze(corpusCase, rule: null, "DM0009");
+        Finding[] findings = [.. report.Findings.Where(static f => f.RuleId == "DM0010")];
+        Assert.Equal(channels.Count, findings.Length);
+        foreach ((JsonNode? channel, Finding finding) in channels.Zip(findings))
+        {
+            string method = channel!["method"]!.GetValue<string>();
+            int calls = channel["calls"]!.GetValue<int>();
+            string? field = channel["field"]?.GetValue<string>();
+            string? failed = channel["failed"]?.GetValue<string>();
+
+            // The task of a call that runtime async ran and that ended without an exception does not say what it ran.
+            string? ended = failed is null && corpusCase.RuntimeAsync ? null : channel["ended"]?.GetValue<string>();
+            string name = field ?? finding.Subjects[1].Id;
+            Assert.Equal(
+                $"{(calls == 1 ? $"1 call of {method} may wait forever: it awaits" : $"{calls} calls of {method} may wait forever: each awaits")} room in the full channel {name}, {Unread}"
+                    + (ended is null ? "." : failed is null ? $"; {ended} has ended." : $"; {ended} failed with {failed}."),
+                finding.Message.Text);
+            Assert.Equal((FindingRole.Cause, Severity.High, Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));
+            Assert.StartsWith("Code that did not run when the dump was taken may still read the channel", finding.Doubt, StringComparison.Ordinal);
+            Subject what = field is null ? Subject.Type("System.Threading.Channels.BoundedChannel<System.String>") : Subject.Field(field);
+            Assert.Equal(
+                [Subject.Method(method), what, .. failed is null ? Array.Empty<Subject>() : [Subject.Type(failed)], .. ended is null ? Array.Empty<Subject>() : [Subject.Method(ended)]],
+                finding.Subjects);
+
+            Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            Assert.Equal(calls, Assert.Single(evidence.OfType<AsyncCallsEvidence>()).Count);
+            Assert.StartsWith("System.Threading.Channels.BoundedChannel<", Assert.Single(evidence.OfType<ObjectPathEvidence>()).Steps[^1].Type, StringComparison.Ordinal);
+            Assert.Equal(failed is null ? [] : [failed], evidence.OfType<ExceptionEvidence>().Select(static e => e.Exception.Type));
+            Assert.Equal(
+                (corpusCase.Facts["lookedUpLater"]?.AsObject() ?? []).Select(static m => ((double)m.Value!.GetValue<int>(), m.Key)),
+                evidence.OfType<CounterEvidence>().Where(static c => c.Name == "full-channels-not-reported").Select(static c => (c.Value, Unquoted(c.Title))));
+
+            // What ended the reader caused the wait, when DM0009 reports it: the host observes what a background service failed with.
+            string[] causes = [.. report.Links.Where(l => l.To == finding.Id).Select(static l => l.From)];
+            Finding[] faults = [.. report.Findings.Where(f => f.RuleId == "DM0009" && ended is not null && f.Subjects.Contains(Subject.Method(ended)))];
+            Assert.Equal(faults.Select(static f => f.Id), causes);
+            Assert.Equal(failed is not null && corpusCase.Scenario == "async-full-channels", causes.Length == 1);
+        }
+
+        // "4 calls of Shop.Orders.PlaceAsync await room in ...".
+        static string Unquoted(string title) => title.Split(' ')[3];
+    }
+
     // Calls that await each other: one finding for the circles of the same methods, whatever holds their tasks, that says how
     // many calls are in them and how many more wait, and whose evidence leads from each call to the one it waits for.
     [Theory]
@@ -592,9 +649,9 @@ public sealed class AsyncHangRuleTests
             .Select(static key => key[..^"Method".Length])
             .Where(group => corpusCase.Facts.ContainsKey($"{group}Calls"));
 
-    private static AnalysisReport Analyze(CorpusCase corpusCase, AsyncHangRule? rule = null) =>
+    private static AnalysisReport Analyze(CorpusCase corpusCase, AsyncHangRule? rule = null, params string[] otherRules) =>
         (rule is not null ? new AnalysisRunner([rule]) : AnalysisRunner.CreateDefault()).Analyze(
             corpusCase.DumpPath,
-            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0010" }, Dump = corpusCase.OpenOptions },
+            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0010" }.Union(otherRules).ToHashSet(), Dump = corpusCase.OpenOptions },
             TestContext.Current.CancellationToken);
 }

@@ -88,8 +88,11 @@ internal sealed class HeapHolders : IDisposable
             ? _heap.DescribePath(chain.Root, through == 0 ? chain.Path : [.. chain.Path, address], title)
             : null;
 
-    /// <summary>A shortest chain of references from a root to the object at <paramref name="address"/>, chosen as <see cref="PathTo"/> chooses it.</summary>
-    public RootChain? ChainTo(ulong address)
+    /// <summary>
+    /// A shortest chain of references from a root to the object at <paramref name="address"/>, chosen as <see cref="PathTo"/>
+    /// chooses it, and not through an object of the type <paramref name="around"/> when another chain exists.
+    /// </summary>
+    public RootChain? ChainTo(ulong address, string? around = null)
     {
         int start = _graph.NodeOf(address);
         if (start < 0)
@@ -114,14 +117,38 @@ internal sealed class HeapHolders : IDisposable
 
                     stack ??= (referrer, node);
                 }
-                else if (_graph.IsObject(referrer) && next.TryAdd(referrer, node))
+                else if (_graph.IsObject(referrer) && (around is null || _graph.Type(referrer)?.DisplayName != around) && next.TryAdd(referrer, node))
                 {
                     queue.Enqueue(referrer);
                 }
             }
         }
 
-        return stack is { } found ? Chain(_graph.Root(found.Root)!, found.Object, next) : null;
+        return stack is { } found ? Chain(_graph.Root(found.Root)!, found.Object, next)
+            : around is not null ? ChainTo(address)
+            : null;
+    }
+
+    /// <summary>What references the object at <paramref name="address"/>: roots, with address 0, and live objects.</summary>
+    public IEnumerable<(GraphRoot? Root, ulong Object)> ReferrersOf(ulong address)
+    {
+        int node = _graph.NodeOf(address);
+        return node < 0 ? [] : Read(node);
+
+        IEnumerable<(GraphRoot?, ulong)> Read(int target)
+        {
+            foreach (int referrer in _referrers.Successors(target).ToArray())
+            {
+                if (_graph.Root(referrer) is { } root)
+                {
+                    yield return (root, 0);
+                }
+                else if (_graph.IsObject(referrer))
+                {
+                    yield return (null, _graph.Address(referrer));
+                }
+            }
+        }
     }
 
     public void Dispose() => _referrers.Dispose();

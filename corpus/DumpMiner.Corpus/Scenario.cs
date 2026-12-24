@@ -133,4 +133,30 @@ internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
             Thread.Sleep(20);
         }
     }
+
+#if !NETFRAMEWORK
+    /// <summary>
+    /// Waits until the thread pool has finished no work item for half a second: what the last request or call started is
+    /// done then, and the threads that ran it are back in the pool.
+    /// </summary>
+    public static void WaitUntilPoolIsQuiet()
+    {
+        long completed = -1;
+        DateTime quietSince = DateTime.UtcNow;
+        WaitUntil(
+            () =>
+            {
+                long now = ThreadPool.CompletedWorkItemCount;
+                if (now != completed || ThreadPool.PendingWorkItemCount > 0)
+                {
+                    completed = now;
+                    quietSince = DateTime.UtcNow;
+                    return false;
+                }
+
+                return DateTime.UtcNow - quietSince >= TimeSpan.FromMilliseconds(500);
+            },
+            "the thread pool has finished no work item for a while");
+    }
+#endif
 }

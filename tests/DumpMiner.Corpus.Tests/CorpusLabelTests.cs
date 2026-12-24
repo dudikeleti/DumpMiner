@@ -1852,6 +1852,47 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "async-full-channels":
+            case "aspnetcore-dead-worker":
+                {
+                    // Every labelled call waits, and each named channel is full and lists the write of each call.
+                    int Waiting(string method) => dump.AsyncCalls(method).Count(static c => c.Type!.GetFieldByName("m_stateFlags") is null || (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0);
+                    Assert.All(facts["canEnd"]!.AsObject(), m => Assert.Equal((m.Key, m.Value!.GetValue<int>()), (m.Key, Waiting(m.Key) - (m.Key.EndsWith(".VisitAsync", StringComparison.Ordinal) ? 3 : 0))));
+                    foreach (JsonNode? channel in facts["channels"]!.AsArray())
+                    {
+                        string method = channel!["method"]!.GetValue<string>();
+                        int calls = channel["calls"]!.GetValue<int>();
+                        Assert.Equal((method, calls), (method, Waiting(method)));
+                        if (channel["field"]?.GetValue<string>() is not { } field)
+                        {
+                            continue;
+                        }
+
+                        int dot = field.LastIndexOf('.');
+                        ClrObject full = Assert.Single(dump.Objects(field[..dot])).ReadObjectField(field[(dot + 1)..]);
+                        ClrObject first = full.ReadObjectField("_blockedWritersHead");
+                        int writes = 1;
+                        for (ClrObject next = Next(first); next.Address != first.Address; next = Next(next))
+                        {
+                            writes++;
+                        }
+
+                        Assert.Equal((field, calls, full.ReadField<int>("_bufferedCapacity")), (field, writes, full.ReadObjectField("_items").ReadField<int>("_size")));
+                        Assert.True(full.ReadObjectField("_blockedReadersHead").IsNull, $"{field} has no read that waits.");
+
+                        // What read it failed: the exception is on the heap, and nothing threw it again.
+                        if (channel["failed"]?.GetValue<string>() is { } failed)
+                        {
+                            Assert.NotEmpty(dump.Objects(failed));
+                        }
+                    }
+
+                    Assert.All(facts["inFlight"]?.AsObject() ?? [], list => Assert.Equal((list.Key, list.Value!.GetValue<int>()), (list.Key, PendingTasks(dump.StaticObject(list.Key)))));
+                    break;
+
+                    static ClrObject Next(ClrObject write) => write.ReadObjectField("<Next>k__BackingField");
+                }
+
             case "async-waits":
                 {
                     // Every wait is still pending.

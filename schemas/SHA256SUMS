@@ -239,7 +239,7 @@ f5d9f6125052c0b4b29421dea6c5c7a785fd53cf0f0bc1f21491467e279a81da  1.2/type-repor
 8fae1107d1aaf1a2452d3f8afbe0fb39cd25d1469cd6de6adc90efeb030f407b  1.2/whatif-report.schema.json
 182ff78025931cf3dc28d71ae87d8def9530b0f22cc2205aa24c59636fe6b882  1.2/whatis-report.schema.json
 c59eed2737eee848e1028d47c348cd8280075d1300bb9eda40e62060a92e3592  1.3/analysis-report.schema.json
-fdb0f1ddf9ae34002d709b474aace2d11cc0e284f0f08aea615d77312fb2a6be  1.3/async-report.schema.json
+1bea7556aba617fa2c639df8ab944399994da290385a944f192e51f06c396d1e  1.3/async-report.schema.json
 2091445c4ede44987f890ef6befd9a0a6a83be5d6bcacc3d19601c2e378ca141  1.3/decompile-report.schema.json
 b5a4e4f8736a0e9735145ffd18c4a2ba7e4402283e31f75765204a08003d2d59  1.3/diff-report.schema.json
 fbcdea729d16dc20a73d4011acc93ce54c978f3d1f0f332b0053f188a3fcb334  1.3/dump-info.schema.json
@@ -255,7 +255,7 @@ d347c5aafdbdf4c0061a7783ac56771dfb96cf4d45dc4053dc5222844f0ec282  1.3/heap-verif
 4896135a3351aee2345fd7175850b5fe02fe88486b3f51dd36401bd92702aa78  1.3/investigation.schema.json
 5e2351d2105f650958aec3bfd9e616a359dcd600425c7a733223f00f043f681e  1.3/lock-report.schema.json
 043b25b01c2e9c654f3c8fae1310c5d873e016364fc51affbf20c913f29203e5  1.3/mcp-analysis-overview.schema.json
-668ac0411fdc25ba1befeb37d8ba7354a79873e80338df1b8965c38fb55ce36a  1.3/mcp-async-list.schema.json
+347ae3623d3caf0768b01639a54d16f36f6668f496d0fcb1d7d216551c948eb8  1.3/mcp-async-list.schema.json
 b8503e225e18944fccb8e012f152e65077beb8cb6f15fc24491e083b426c072f  1.3/mcp-closed-dump.schema.json
 7f664e8e3bbac9b87ff569c24159d691967b0de4a87867e18930ea0bffc4029b  1.3/mcp-decompile-view.schema.json
 d5b0839b79c5a95195fdae830b0c8d96da795e081543a76d51f39c82a0f21b61  1.3/mcp-diff-view.schema.json

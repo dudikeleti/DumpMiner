@@ -119,6 +119,14 @@ internal static partial class ClrTasks
         }
     }
 
+    /// <summary>The first exception that a faulted task keeps; null when it did not fault, or keeps none.</summary>
+    public static ClrException? Fault(ClrObject task) =>
+        (State(task) & Faulted) is not (0 or null) &&
+        task.TryReadObjectField("m_contingentProperties", out ClrObject contingent) && contingent.IsValid &&
+        contingent.TryReadObjectField("m_exceptionsHolder", out ClrObject holder) && holder.IsValid
+            ? FaultExceptions(holder).Select(static e => e.AsException()).FirstOrDefault()
+            : null;
+
     /// <summary>
     /// The method a task runs, as a method subject names it: the async method of a state machine box, or the method of the
     /// delegate that <c>Task.Run</c>, <c>StartNew</c> or <c>ContinueWith</c> started. Null for a promise, such as the task of
@@ -197,7 +205,8 @@ internal static partial class ClrTasks
 
     /// <summary>
     /// The state of the state machine in a box (<c>&lt;&gt;1__state</c>): 0 or more while it awaits the await of that
-    /// number, -1 before it starts or while it runs, -2 once it finished; null when it cannot be read.
+    /// number, -1 before it starts or while it runs, -2 once it finished, and less in an async iterator that nothing asks
+    /// for an item now; null when it cannot be read.
     /// </summary>
     public static int? StateMachineState(ClrObject box) =>
         StateMachineOf(box) is { } machine && machine.Type.GetFieldByName("<>1__state") is { ElementType: ClrElementType.Int32 } field

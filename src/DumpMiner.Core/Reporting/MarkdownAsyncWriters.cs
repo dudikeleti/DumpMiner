@@ -274,7 +274,7 @@ public static class MarkdownAsyncWriter
     {
         (AsyncWaitVerdict Verdict, int Count)[] all =
         [
-            (AsyncWaitVerdict.Hung, counts.Hung), (AsyncWaitVerdict.UnheldLock, counts.UnheldLock), (AsyncWaitVerdict.OnlyStaticFields, counts.OnlyStaticFields),
+            (AsyncWaitVerdict.Hung, counts.Hung), (AsyncWaitVerdict.UnheldLock, counts.UnheldLock), (AsyncWaitVerdict.UnreadChannel, counts.UnreadChannel), (AsyncWaitVerdict.OnlyStaticFields, counts.OnlyStaticFields),
             (AsyncWaitVerdict.NotChecked, counts.NotChecked), (AsyncWaitVerdict.CanEnd, counts.CanEnd),
         ];
         return string.Join(", ", all.Where(static c => c.Count > 0).Select(static c => string.Create(Invariant, $"{Words(c.Verdict)} {c.Count:N0}")));
@@ -298,6 +298,7 @@ public static class MarkdownAsyncWriter
             AsyncWaitVerdict.Hung when wait.Kind == AsyncWaitKind.Circle => "Waits for itself: hung, its calls await each other in a circle, so none can complete.",
             AsyncWaitVerdict.Hung => $"Waits for {what}: hung, nothing but calls that wait reaches it, so no code can complete it.",
             AsyncWaitVerdict.UnheldLock => $"Waits for {what}: unheld lock, {holder} keeps it as a lock, and no call or thread that can still run holds it.",
+            AsyncWaitVerdict.UnreadChannel => $"Waits to write to {(wait.Field is { } channel ? $"the channel {Escape(channel)}" : "a channel")}: unread channel, it is full, and no async call, thread or timer that can still run reads it.",
             AsyncWaitVerdict.OnlyStaticFields => wait.ReachedFrom is { } field
                 ? $"Waits for {what}: only static fields, {MarkdownRetainedWriter.RootName(field.Kind, field.Name)} is all that reaches it besides calls that wait; it ends only if code that reads that field completes it."
                 : $"Waits for {what}: only static fields, the program's static fields are all that reach it besides calls that wait; it ends only if code that reads them completes it.",
