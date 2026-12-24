@@ -55,7 +55,7 @@ public static class MarkdownMemoryWriter
     private static void WriteRow(MemoryCategoryNode node, ulong? total, int depth, TextWriter writer)
     {
         string name = string.Concat(Enumerable.Repeat("&nbsp;&nbsp;", depth * 2)) + Words(node.Category);
-        string share = node.Bytes is { } bytes && total is > 0 ? Share(bytes, total.Value) : "";
+        string share = node.Bytes is { } bytes && total is > 0 ? Share(bytes, total.Value, decimals: 1) : "";
         List<string> notes = [];
         if (node.Count is { } count)
         {

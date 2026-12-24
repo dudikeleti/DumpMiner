@@ -95,8 +95,8 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     {
         (1, true) => "all of it in the dump",
         (1, false) => "all of it in the dump, written during a garbage collection, so a heap walk can miss objects",
-        ({ } share, true) => $"{HeapFindings.Share(share, 1)} of it in the dump, with every object and reference",
-        ({ } share, _) => $"{HeapFindings.Share(share, 1)} of it in the dump, so a heap walk can miss objects",
+        ({ } share, true) => $"{HeapFindings.Share(share, 1, decimals: 1)} of it in the dump, with every object and reference",
+        ({ } share, _) => $"{HeapFindings.Share(share, 1, decimals: 1)} of it in the dump, so a heap walk can miss objects",
         _ => "not measured",
     };
 }

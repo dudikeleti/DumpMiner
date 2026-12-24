@@ -12,10 +12,10 @@ and this project adheres to
 
 - The same share could read differently in two places, such as 98% in the report and
   99% on the desktop app's Memory page, and a part of less than half a percent read
-  as 0%. Every share is now rounded down, on every page and on the command line, and
-  one too small for a figure reads as `<1%`, or as `<0.1%` where shares have a
-  decimal. A dump that holds next to nothing of the heap no longer says that 0.0% of
-  it was read.
+  as 0%. Every share of memory is now rounded down, in the desktop app and on the
+  command line, and one too small for a figure reads as `<1%`, or as `<0.1%` where
+  shares have a decimal. A dump that holds next to nothing of the heap no longer says
+  that 0.0% of it was read.
 - The desktop app gave the times of timers and timeouts to a decimal of the largest
   unit, so that `HttpClient`'s timeout of 100 s read 1.7 min. It now gives the exact
   time.
