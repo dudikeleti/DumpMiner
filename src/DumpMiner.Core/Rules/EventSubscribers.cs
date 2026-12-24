@@ -1,0 +1,248 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Runtime.InteropServices;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Rules;
+
+/// <summary>
+/// Reads which object each handler of some events stands for: the object whose method it calls. A handler that wraps
+/// another delegate stands for that delegate's object. A lambda that captured variables runs on an object of its own,
+/// which only the handler ever references, so that object says nothing of whether the subscriber is in use: the lambda
+/// stands for the object whose method it is in, else for what else it captured.
+/// </summary>
+internal sealed class EventSubscribers
+{
+    // Delegates and closures nest this deep at most in practice; a deeper chain is damage.
+    private const int MaxDepth = 8;
+
+    private readonly HeapGraph _heap;
+    private readonly ReferenceGraph _graph;
+    private readonly RetainedIndex _index;
+    private readonly int _shared;
+    private readonly Dictionary<int, Closure> _closures = [];
+    private readonly Dictionary<int, int> _captures = [];
+
+    private EventSubscribers(HeapGraph heap, HeapDominators dominators, int shared)
+    {
+        _heap = heap;
+        _graph = dominators.Graph;
+        _index = dominators.Index;
+        _shared = shared;
+    }
+
+    /// <summary>The subscriber of each handler of some events that calls an object.</summary>
+    /// <param name="heap">The live heap.</param>
+    /// <param name="dominators">Its graph and dominators.</param>
+    /// <param name="events">The events; a subscription gives the position of its event here.</param>
+    /// <param name="shared">
+    /// An object that the lambdas of this many handlers captured is something they all use, such as the service that
+    /// subscribed them or a logger, and says nothing of any one of them.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the reading.</param>
+    public static List<Subscription> Read(HeapGraph heap, HeapDominators dominators, IReadOnlyList<BusyEvent> events, int shared, CancellationToken cancellationToken)
+    {
+        var subscribers = new EventSubscribers(heap, dominators, shared);
+        List<(int Event, int List, int Handler, Called Called)> handlers = [];
+        for (int number = 0; number < events.Count; number++)
+        {
+            foreach ((int list, HeapDelegate multicast) in events[number].Lists)
+            {
+                foreach (ClrObject handler in ClrDelegates.Invocations(heap.GetObject(multicast.Address), multicast.Layout))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    if (dominators.Graph.NodeOf(handler.Address) is >= 0 and var node && subscribers.CalledBy(handler, node) is { } called)
+                    {
+                        handlers.Add((number, list, node, called));
+                    }
+                }
+            }
+        }
+
+        // Which captured objects many lambdas share is known only once all are read.
+        return [.. handlers.Select(h =>
+        {
+            (int subscriber, int[] witnesses) = subscribers.StandsFor(h.Called);
+            return new Subscription(h.Event, h.List, h.Handler, subscriber, witnesses);
+        })];
+    }
+
+    // The object that subscribed, and the nodes that tell whether it is in use.
+    private (int Subscriber, int[] Witnesses) StandsFor(Called called)
+    {
+        if (called.Closure is not { } closure)
+        {
+            return (called.Node, [called.Witness]);
+        }
+
+        if (closure.This is { } self && IsOwn(self))
+        {
+            return (self.Node, [self.Witness]);
+        }
+
+        // Any of them can be the object the lambda works on, so one in use is enough for the lambda to be.
+        Captured[] own = [.. closure.Others.Where(IsOwn)];
+        int program = Array.FindIndex(own, c => _graph.Type(c.Node)?.DisplayName is { } name && ClrTasks.IsProgramMethod(name));
+        return (program >= 0 ? own[program].Node : called.Node, own.Length > 0 ? [.. own.Select(static c => c.Witness)] : [called.Witness]);
+
+        bool IsOwn(Captured captured) => _captures[captured.Node] < _shared;
+    }
+
+    // The object a handler calls; null for a static method.
+    private Called? CalledBy(ClrObject handler, int node)
+    {
+        if (Callee(handler, node) is not { } target)
+        {
+            return null;
+        }
+
+        return new Called(target.Node, target.Witness, ClrClosures.IsClosure(target.Object.Type!) ? ClosureOf(target) : null);
+    }
+
+    // The object a delegate calls, through any delegates it wraps; null when the last one calls none.
+    private Target? Callee(ClrObject @delegate, int witness)
+    {
+        for (int depth = 0; depth < MaxDepth; depth++)
+        {
+            if (ClrDelegates.Target(@delegate) is not { Type: { } type } target || _graph.NodeOf(target.Address) is not (>= 0 and var node))
+            {
+                return null;
+            }
+
+            witness = WitnessOf(node, witness);
+            if (!ClrDelegates.IsDelegate(type))
+            {
+                return new Target(target, node, witness);
+            }
+
+            @delegate = target;
+        }
+
+        return null;
+    }
+
+    // What the lambda captured. Several handlers can run on one object, as those of two lambdas in one method do.
+    private Closure ClosureOf(Target target)
+    {
+        if (!_closures.TryGetValue(target.Node, out Closure? closure))
+        {
+            closure = new Closure();
+            Read(closure, target, [target.Node], depth: 0);
+            foreach (Captured captured in closure.All)
+            {
+                CollectionsMarshal.GetValueRefOrAddDefault(_captures, captured.Node, out _)++;
+            }
+
+            _closures.Add(target.Node, closure);
+        }
+
+        return closure;
+    }
+
+    // Goes on through a lambda or a delegate it captured, such as the callback that a helper's lambda calls.
+    private void Read(Closure closure, Target from, HashSet<int> seen, int depth)
+    {
+        if (from.Object.TryReadObjectField(ClrClosures.This, out ClrObject self) && self.IsValid && _graph.NodeOf(self.Address) is >= 0 and var selfNode && seen.Add(selfNode))
+        {
+            var captured = new Captured(selfNode, WitnessOf(selfNode, from.Witness));
+            if (closure.This is null)
+            {
+                closure.This = captured;
+            }
+            else
+            {
+                closure.Others.Add(captured);
+            }
+        }
+
+        foreach (int child in _graph.Graph.Successors(from.Node))
+        {
+            // A string or a boxed number does not live or die with a subscriber.
+            if (_graph.Type(child) is not { IsString: false, IsValueType: false } type || !seen.Add(child))
+            {
+                continue;
+            }
+
+            Target? held = new Target(_heap.GetObject(_graph.Address(child)), child, WitnessOf(child, from.Witness));
+            if (ClrDelegates.IsDelegate(type))
+            {
+                held = Callee(held.Value.Object, held.Value.Witness);
+                if (held is null || !seen.Add(held.Value.Node))
+                {
+                    continue;
+                }
+            }
+
+            if (!ClrClosures.IsClosure(held.Value.Object.Type!))
+            {
+                closure.Others.Add(new Captured(held.Value.Node, held.Value.Witness));
+            }
+            else if (depth < MaxDepth)
+            {
+                Read(closure, held.Value, seen, depth + 1);
+            }
+        }
+    }
+
+    // An object with a single referrer is in use when that referrer is.
+    private int WitnessOf(int node, int referrer) => _index.IsDeadEnd(node) ? referrer : node;
+
+    /// <param name="Object">An object that a delegate calls or a lambda captured.</param>
+    /// <param name="Node">Its node.</param>
+    /// <param name="Witness">The node that tells whether it is in use, as in <see cref="Subscription.Witnesses"/>.</param>
+    private readonly record struct Target(ClrObject Object, int Node, int Witness);
+
+    /// <param name="Node">The object a handler calls.</param>
+    /// <param name="Witness">The node that tells whether it is in use.</param>
+    /// <param name="Closure">What it captured, when it is the object of a lambda.</param>
+    private readonly record struct Called(int Node, int Witness, Closure? Closure);
+
+    private readonly record struct Captured(int Node, int Witness);
+
+    private sealed class Closure
+    {
+        /// <summary>The object whose method the lambda is in; null when the lambda does not use it.</summary>
+        public Captured? This { get; set; }
+
+        /// <summary>The other objects it captured.</summary>
+        public List<Captured> Others { get; } = [];
+
+        public IEnumerable<Captured> All => This is { } self ? Others.Prepend(self) : Others;
+    }
+}
+
+/// <summary>An event with many subscribers: a field that holds a multicast delegate, on one object or more.</summary>
+/// <param name="Name">The field, as <c>Namespace.Type.Field</c>; the delegate's type and root where the field is not known.</param>
+/// <param name="Lists">The node of each list of handlers, and the delegate that uses it.</param>
+internal sealed record BusyEvent(string Name, IReadOnlyDictionary<int, HeapDelegate> Lists)
+{
+    public long Invocations => Lists.Values.Sum(static d => d.Invocations);
+
+    /// <summary>The events that <paramref name="delegates"/> hold, each once, however many objects have it, in name order.</summary>
+    public static List<BusyEvent> Of(HeapGraph heap, ReferenceGraph graph, IEnumerable<HeapDelegate> delegates)
+    {
+        // Delegates of different lengths can share one list: the runtime adds to it in place. The longest is the event's.
+        Dictionary<int, HeapDelegate> byList = [];
+        foreach (HeapDelegate multicast in delegates)
+        {
+            if (ClrDelegates.InvocationList(heap.GetObject(multicast.Address), multicast.Layout) is { } list && graph.NodeOf(list) is >= 0 and var node
+                && (!byList.TryGetValue(node, out HeapDelegate other) || other.Invocations < multicast.Invocations))
+            {
+                byList[node] = multicast;
+            }
+        }
+
+        return [.. byList.GroupBy(l => NameOf(heap, l.Value), StringComparer.Ordinal).OrderBy(static g => g.Key, StringComparer.Ordinal).Select(static g => new BusyEvent(g.Key, g.ToDictionary()))];
+    }
+
+    /// <summary>The fields to name with the event: its own, and the static field above it on each object that has it.</summary>
+    public IEnumerable<Subject> Fields(HeapGraph heap) =>
+        Lists.Values.SelectMany(d => HeapFindings.FieldSubjects(FieldOf(heap, d), d.Root)).Distinct();
+
+    private static string NameOf(HeapGraph heap, HeapDelegate multicast) =>
+        FieldOf(heap, multicast) ?? $"{heap.GetObject(multicast.Address).Type?.DisplayName} in {multicast.Root.Name}";
+
+    private static string? FieldOf(HeapGraph heap, HeapDelegate multicast) => HeapFindings.HolderField(heap, multicast.Root, multicast.Address, multicast.Referrer);
+}

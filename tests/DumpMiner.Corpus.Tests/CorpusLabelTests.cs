@@ -797,6 +797,61 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "event-leak-shapes":
+                {
+                    JsonNode[] leaks = [.. facts["leaks"]!.AsArray().Select(static l => l!)];
+                    string[][] events = [.. leaks.Select(static l => l["events"]!.AsArray().Select(static e => e!.GetValue<string>()).ToArray())];
+                    Dictionary<string, ulong> delegates = events.SelectMany(static e => e).Distinct().ToDictionary(static e => e, e => EventDelegate(dump, e).Address);
+
+                    // Without the events only the open views are reached, and each event alone reaches all that listen to it.
+                    foreach (string? followed in (string?[])[null, .. delegates.Keys])
+                    {
+                        HashSet<ulong> reached = Reached(dump, dump.Heap.EnumerateRoots().Where(static r => r.RootKind != ClrRootKind.Stack).Select(static r => r.Object), delegates.Where(d => d.Key != followed).Select(static d => d.Value));
+                        foreach ((JsonNode leak, string[] listensTo) in leaks.Zip(events))
+                        {
+                            int inUse = leak["inUse"]!.GetValue<int>();
+                            int all = inUse + leak["leaked"]!.GetValue<int>();
+                            ClrObject[] views = [.. dump.Objects(leak["type"]!.GetValue<string>())];
+                            Assert.Equal(all, views.Length);
+                            Assert.Equal(listensTo.Contains(followed) ? all : inUse, views.Count(v => reached.Contains(v.Address)));
+                        }
+                    }
+
+                    Assert.Equal(leaks.Sum(static l => l["inUse"]!.GetValue<int>()), dump.StaticObject(facts["openViews"]!.GetValue<string>()).ReadField<int>("_size"));
+                    break;
+                }
+
+            case "event-subscribers-in-use":
+                {
+                    int count = facts["countOfEach"]!.GetValue<int>();
+                    ClrObject clock = dump.StaticObject(facts["monitorEvent"]!.GetValue<string>());
+                    ClrObject theme = dump.StaticObject(facts["themeEvent"]!.GetValue<string>());
+
+                    // The views and the lines' colors hang off static lists, whatever the static events call.
+                    AssertHolds(dump.StaticObject(facts["openViews"]!.GetValue<string>()), "tab");
+                    AssertHolds(dump.StaticObject(facts["openViews"]!.GetValue<string>()), "preview");
+                    AssertHolds(dump.StaticObject(facts["lines"]!.GetValue<string>()), "lineColors");
+
+                    // The search holds its hits, and the stack of the thread that runs it holds the search.
+                    Assert.Contains(facts["searchMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(facts["searchThread"]!.GetValue<int>())));
+                    AssertHolds(AssertOnlyStackHolds(dump, facts["searchType"]!.GetValue<string>()), "hit");
+
+                    // The monitor holds the exports, and only the clock's event holds the monitor.
+                    string monitorType = facts["monitorType"]!.GetValue<string>();
+                    AssertHolds(Assert.Single(dump.Objects(monitorType)), "export");
+                    AssertOnlyDelegatesReference(dump, monitorType);
+                    Assert.Equal(count + 1, OpenDump.InvocationCount(clock));
+                    break;
+
+                    void AssertHolds(ClrObject holder, string kind)
+                    {
+                        ClrObject[] held = [.. dump.Objects(facts["types"]![kind]!.GetValue<string>())];
+                        Assert.Equal(count, held.Length);
+                        HashSet<ulong> reached = Reached(dump, [holder], [clock.Address, theme.Address]);
+                        Assert.All(held, o => Assert.True(reached.Contains(o.Address), $"{holder.Type} does not lead to the {kind} at {o.Address:x}"));
+                    }
+                }
+
             case "subscribed-widgets":
                 {
                     string widgetType = facts["widgetType"]!.GetValue<string>();
@@ -2346,6 +2401,35 @@ public sealed class CorpusLabelTests
     /// <summary>Asserts that only delegates reference the objects of <paramref name="type"/>: an event is all that keeps them alive.</summary>
     private static void AssertOnlyDelegatesReference(OpenDump dump, string type) =>
         Assert.All(dump.ReferrerTypes(type), t => Assert.True(OpenDump.IsDelegate(t), $"{t.DisplayName} references a {type}"));
+
+    /// <summary>The delegate of an event named <c>Namespace.Type.Field</c>: static, or of the type's only object.</summary>
+    private static ClrObject EventDelegate(OpenDump dump, string fieldId)
+    {
+        var (type, field) = OpenDump.SplitMember(fieldId);
+        return dump.Type(type)!.GetStaticFieldByName(field) is null
+            ? Assert.Single(dump.Objects(type)).ReadObjectField(field)
+            : dump.StaticObject(fieldId);
+    }
+
+    /// <summary>Every object that <paramref name="from"/> leads to without what only the objects in <paramref name="closed"/> reference.</summary>
+    private static HashSet<ulong> Reached(OpenDump dump, IEnumerable<ClrObject> from, IEnumerable<ulong> closed)
+    {
+        HashSet<ulong> skipped = [.. closed];
+        HashSet<ulong> reached = [];
+        Stack<ClrObject> pending = new(from);
+        while (pending.TryPop(out ClrObject obj))
+        {
+            if (!obj.IsNull && !skipped.Contains(obj.Address) && reached.Add(obj.Address))
+            {
+                foreach (ulong child in dump.Heap.GetObject(obj.Address).EnumerateReferenceAddresses())
+                {
+                    pending.Push(dump.Heap.GetObject(child));
+                }
+            }
+        }
+
+        return reached;
+    }
 
     /// <summary>
     /// The single object of <paramref name="type"/>, checked to have survived a collection although no object and no GC

@@ -66,6 +66,18 @@ and this project adheres to
 
 ### Fixed
 
+- DM0100 found an event leak only when a single handler was all that referenced each
+  leaked object. It said "ruled out" of objects that listened to two events, that
+  subscribed twice, that kept their handler in a field, or whose own children point
+  back at them, as a window's controls do. It now looks for objects that would be
+  garbage if the events did not call them, names every event that holds them, and
+  counts all the memory that goes with them
+  ([DM0100](docs/rules/DM0100.md)). Its message says "kept alive only by" instead of
+  "referenced only by".
+- DM0100 reported a leak where objects in use had subscribed with lambdas: it took the
+  object that the compiler makes for a lambda's captured variables for the subscriber.
+  The lambda now stands for the object it runs for, and a real leak through lambdas
+  names that object's type.
 - `stack`, `get_stack` and the desktop app showed neither arguments nor locals of
   a frame with an `int`, a `bool` or another number among them, when the dump was a
   heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of
