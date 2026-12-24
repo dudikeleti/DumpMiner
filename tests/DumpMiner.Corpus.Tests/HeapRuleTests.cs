@@ -220,6 +220,74 @@ public sealed class HeapRuleTests
         }
     }
 
+    /// <summary>
+    /// The runtime leaves the addresses of the arrays it keeps thread-static values in on stacks, also of those a thread
+    /// outgrew. They tell nothing of what holds a value: with all of them written to one stack, every root stays the same.
+    /// </summary>
+    [Theory]
+    [InlineData("thread-static-cache.net10.0")]
+    [InlineData("thread-static-cache.net11.0")]
+    [InlineData("collection-shapes.net10.0")]
+    [InlineData("collection-shapes.net11.0")]
+    public void Addresses_of_thread_storage_on_a_stack_make_it_the_root_of_no_value(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        var corpusCase = CorpusCase.Load(id);
+        string folder = Directory.CreateTempSubdirectory("dumpminer-storage-").FullName;
+        try
+        {
+            string copy = Path.Combine(folder, "dump.dmp");
+            File.Copy(corpusCase.DumpPath, copy);
+
+            (List<HeapRoot> Values, long LiveObjects) before = Read(corpusCase.DumpPath, (heap, runtime) =>
+            {
+                HashSet<ulong> values = [.. ThreadStatics(heap).Select(static r => r.Object)];
+                ClrArray[] arrays = [.. runtime.Heap.EnumerateObjects().Where(o => o.Type?.DisplayName == "System.Object[]" && !heap.IsLive(o.Address)).Select(static o => o.AsArray())];
+                HashSet<ulong> containers = [.. ArraysWith(arrays, values)];
+                ulong[] storage = [.. containers, .. ArraysWith(arrays, containers)];
+                Assert.True(storage.Length > containers.Count);
+                foreach ((ulong address, ulong word) in EmptyStackWords(heap, runtime.DataTarget.DataReader).Zip(storage, static (address, word) => (address, word)))
+                {
+                    DumpMemory.Write(copy, address, word);
+                }
+            });
+            (List<HeapRoot> Values, long LiveObjects) after = Read(copy);
+
+            Assert.Equal(before.Values, after.Values);
+            Assert.Equal(before.LiveObjects, after.LiveObjects);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        static List<HeapRoot> ThreadStatics(HeapGraph heap) => [.. heap.RootReferences.Where(static r => r.Kind == RootKind.ThreadStatic)];
+
+        static (List<HeapRoot> Values, long LiveObjects) Read(string dump, Action<HeapGraph, ClrRuntime>? inspect = null)
+        {
+            using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+            var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+            inspect?.Invoke(heap, session.Runtime!);
+            return (ThreadStatics(heap), heap.LiveObjects);
+        }
+
+        static IEnumerable<ulong> ArraysWith(ClrArray[] arrays, HashSet<ulong> objects) =>
+            arrays.Where(a => Enumerable.Range(0, a.Length).Any(i => objects.Contains(a.GetObjectValue(i).Address))).Select(static a => a.Address);
+
+        // Words that hold nothing, between the first and the last managed frame of a stack the graph scanned.
+        static IEnumerable<ulong> EmptyStackWords(HeapGraph heap, IDataReader reader)
+        {
+            ulong[] frames = heap.StackThreads.Values.Select(static t => t.EnumerateStackTrace().Select(static f => f.StackPointer).ToArray()).First(static f => f.Length > 1);
+            for (ulong address = frames[0]; address < frames[^1]; address += (ulong)reader.PointerSize)
+            {
+                if (reader.ReadPointer(address, out ulong word) && word == 0)
+                {
+                    yield return address;
+                }
+            }
+        }
+    }
+
     // The labels only tolerate large-retention and finalizer-backlog, and say nothing of sizes and counts, so the
     // numbers are checked against what each scenario built.
     private static void AssertHeapMeasurements(CorpusCase corpusCase, AnalysisReport report)

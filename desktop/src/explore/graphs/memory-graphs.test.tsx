@@ -281,7 +281,7 @@ describe('ownerTiles', () => {
         expect(boxes.map((b) => b.key)).toEqual(['pending', 'buffers', 'pending/own', 'rest', 'shared']);
         expect(boxes.filter((b) => b.named).map((b) => b.key)).toEqual(['pending', 'buffers', 'pending/own']);
         expect(line).toBe(
-            'Too small to name in the drawing: owners not listed 80.1\u00a0KiB, 5%; owners not listed, kept by several roots together 2.0\u00a0KiB, 0%.',
+            'Too small to name in the drawing: owners not listed 80.1\u00a0KiB, 4%; owners not listed, kept by several roots together 2.0\u00a0KiB, <1%.',
         );
     });
 
@@ -314,8 +314,8 @@ describe('ownerTiles', () => {
         const { titles } = drawing(finalizable());
         expect(titles.slice(2)).toEqual([
             'The 10,000 PendingFinalizable objects themselves: 312.5\u00a0KiB, 19% of the live heap',
-            'Kept alive by owners that are not listed, as each keeps less than 1.0\u00a0MiB alive: 80.1\u00a0KiB, 5% of the live heap',
-            'Kept alive only by several roots together, in owners that are not listed, as each keeps less than 1.0\u00a0MiB alive: 2.0\u00a0KiB, 0% of the live heap',
+            'Kept alive by owners that are not listed, as each keeps less than 1.0\u00a0MiB alive: 80.1\u00a0KiB, 4% of the live heap',
+            'Kept alive only by several roots together, in owners that are not listed, as each keeps less than 1.0\u00a0MiB alive: 2.0\u00a0KiB, <1% of the live heap',
         ]);
     });
 
