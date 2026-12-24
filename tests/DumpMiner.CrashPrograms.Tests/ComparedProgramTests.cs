@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Reflection;
 using DumpMiner.CrashContract;
+using DumpMiner.PracticeDump;
 
 namespace DumpMiner.CrashPrograms.Tests;
 
@@ -20,7 +21,7 @@ public sealed class ComparedProgramTests
 
     private const double NotLabelled = 0.02;
 
-    private static readonly IReadOnlyList<ComparedProgram> Programs = CrashCatalog.Release.CreateCompared();
+    private static readonly IReadOnlyList<ComparedProgram> Programs = [.. CrashCatalog.Release.CreateCompared(), new TeaShopProgram()];
 
     public static TheoryData<string> Names => [.. Programs.Select(static p => p.Name)];
 

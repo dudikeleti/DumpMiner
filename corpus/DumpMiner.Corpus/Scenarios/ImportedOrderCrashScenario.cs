@@ -42,13 +42,8 @@ internal sealed class ImportedOrderCrashScenario : Scenario
     }
 
     // The orders without a customer among the others, and the code that makes them.
-    private static IEnumerable<ExpectedFinding> MissingValue(JsonObject facts)
-    {
-        ExpectedFinding field = CrashFacts.Comparisons(facts).Single();
-        Subject orders = Subject.Type(facts["crashes"]![0]!["comparison"]!["type"]!.GetValue<string>());
-        Subject maker = Subject.Method($"{Program.GetType().FullName}.{nameof(CrashProgram.Arrange)}");
-        return [new(field.Problem, [.. field.Subjects, orders]), new(field.Problem, [.. field.Subjects, maker])];
-    }
+    private static IEnumerable<ExpectedFinding> MissingValue(JsonObject facts) =>
+        CrashFacts.MissingValueOf(facts, $"{Program.GetType().FullName}.{nameof(CrashProgram.Arrange)}");
 
     private static Subject[] ThreadAndType(JsonObject facts) =>
         [Subject.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>()), Subject.Type(facts["exceptionType"]!.GetValue<string>())];

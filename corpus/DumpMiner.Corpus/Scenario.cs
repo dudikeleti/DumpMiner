@@ -63,6 +63,12 @@ internal abstract class Scenario
     public virtual bool NeedsProfiler => false;
 
     /// <summary>
+    /// The assembly of a program that the generator runs and dumps, without this host in its process; the host then only
+    /// tells the facts. Null for a scenario that the host runs itself.
+    /// </summary>
+    public virtual string? OwnProgram => null;
+
+    /// <summary>
     /// Whether the scenario's program has async methods, so the builds whose async methods the runtime suspends, instead of
     /// a state machine, host it too: the same source, whose dump must lead to the same findings.
     /// </summary>

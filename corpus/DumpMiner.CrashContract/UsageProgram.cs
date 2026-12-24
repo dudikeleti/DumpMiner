@@ -1,31 +1,43 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
+
 namespace DumpMiner.CrashContract;
 
 /// <summary>
-/// A <see cref="CrashProgram"/> with more code that sets, makes and uses what was null or zero at its crash, and what a
-/// correct analysis says of that code.
+/// The code of a <see cref="CrashProgram"/> that sets, makes and uses what was null or zero at its crash, and what a correct
+/// analysis says of it.
 /// </summary>
 /// <remarks>
 /// The labels are not written down: the living process runs each piece of code and records what it does. So a method that
 /// crashes as the program does is one that does, and not one that its author takes for one.
 /// </remarks>
-public abstract class UsageProgram : CrashProgram
+public interface IMemberCode
 {
     /// <summary>
     /// Every method but the crashing one that reads the member which the label's key names, or calls the method that it
     /// names. Each runs while the member has no value; the label is the exception that it then throws itself, if any.
     /// </summary>
-    public abstract IReadOnlyList<MemberUse> Uses { get; }
+    IReadOnlyList<MemberUse> Uses { get; }
 
     /// <summary>Every method that gives the member a value or takes it away. The label is whether it takes it away.</summary>
-    public virtual IReadOnlyList<MemberChange> Sets => [];
+    IReadOnlyList<MemberChange> Sets { get; }
 
     /// <summary>
     /// Every method that makes an object which has the member. The label is whether the object has no value there when the
     /// method is done with it.
     /// </summary>
+    IReadOnlyList<MemberChange> Makes { get; }
+}
+
+/// <summary>A <see cref="CrashProgram"/> with more code that sets, makes and uses what was null or zero at its crash.</summary>
+public abstract class UsageProgram : CrashProgram, IMemberCode
+{
+    public abstract IReadOnlyList<MemberUse> Uses { get; }
+
+    public virtual IReadOnlyList<MemberChange> Sets => [];
+
     public virtual IReadOnlyList<MemberChange> Makes => [];
 }
 
@@ -39,8 +51,9 @@ public abstract class UsageProgram : CrashProgram
 public sealed record MemberUse(string Method, params Action[] Runs)
 {
     /// <summary>The type of the exception that the method itself throws without the value in one of the runs; null when it throws none.</summary>
+    /// <param name="code">The program's code.</param>
     /// <exception cref="InvalidOperationException">Another method threw an exception, which says nothing about this one.</exception>
-    public string? Throws()
+    public string? Throws(Assembly code)
     {
         foreach (Action run in Runs)
         {
@@ -50,7 +63,7 @@ public sealed record MemberUse(string Method, params Action[] Runs)
             }
             catch (Exception thrown)
             {
-                return SourceMethod.ThrowerOf(thrown, run.Method.Module.Assembly) == SourceMethod.WithoutTypeArguments(Method)
+                return SourceMethod.ThrowerOf(thrown, code) == SourceMethod.WithoutTypeArguments(Method)
                     ? thrown.GetType().FullName
                     : throw new InvalidOperationException($"{Method} ran into an exception of another method.", thrown);
             }

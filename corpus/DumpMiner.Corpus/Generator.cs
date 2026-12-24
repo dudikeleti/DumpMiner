@@ -21,6 +21,9 @@ internal static class Generator
     public const string MiniDumpFileName = "dump.mini.dmp";
     public const string SeriesLabelsFileName = "series.json";
     public const string AfterFixDumpFileName = "after-fix.dmp";
+
+    /// <summary>Beside the dump of a program: the program's own files.</summary>
+    public const string ProgramDirectoryName = "program";
     private const int SchemaVersion = 2;
     private const int SeriesSchemaVersion = 1;
 
@@ -149,6 +152,11 @@ internal static class Generator
         double heapGigabytes,
         TimeSpan timeout)
     {
+        if (scenario.OwnProgram is { } program)
+        {
+            return GenerateFrom(program, scenario, framework, host, directory, timeout);
+        }
+
         string dumpPath = Path.Combine(directory.FullName, DumpFileName);
         var start = host.StartInfo();
         start.ArgumentList.Add("scenario");
@@ -157,15 +165,7 @@ internal static class Generator
         {
             [LargeHeapScenario.HeapSizeVariable] = heapGigabytes.ToString(CultureInfo.InvariantCulture),
         };
-        if (scenario.Trigger == DumpTrigger.Crash)
-        {
-            // Ask the runtime to write a dump (with heap) when the process crashes.
-            variables["DOTNET_DbgEnableMiniDump"] = "1";
-            variables["DOTNET_DbgMiniDumpType"] = "2";
-            variables["DOTNET_DbgMiniDumpName"] = dumpPath;
-        }
-
-        foreach ((string name, string value) in scenario.ProcessEnvironment)
+        foreach ((string name, string value) in scenario.Trigger == DumpTrigger.Crash ? scenario.ProcessEnvironment.Concat(DumpOnCrash(dumpPath)) : scenario.ProcessEnvironment)
         {
             if (!variables.TryAdd(name, value))
             {
@@ -185,15 +185,7 @@ internal static class Generator
             JsonObject message = scenario.Trigger == DumpTrigger.Crash ? WaitForMessage(process, ScenarioHost.FactsMarker, timeout, stderr) : WaitUntilReady(process, timeout, stderr);
             if (scenario.Trigger == DumpTrigger.Crash)
             {
-                if (!process.WaitForExit(timeout))
-                {
-                    throw new CorpusException("The scenario did not crash in time.");
-                }
-
-                if (!File.Exists(dumpPath))
-                {
-                    throw new CorpusException($"The process exited with {ExitCode(process.ExitCode)} but wrote no dump. {stderr.Result}");
-                }
+                WaitForCrash(process, dumpPath, timeout, stderr);
             }
 
             JsonObject? memory = null;
@@ -230,6 +222,66 @@ internal static class Generator
                 process.Kill(entireProcessTree: true);
                 process.WaitForExit();
             }
+        }
+    }
+
+    /// <summary>Runs the program that a scenario is about, as its user would, and has the runtime write the dump when it crashes.</summary>
+    /// <remarks>Its files stay beside the dump, for a reader on another computer.</remarks>
+    private static JsonObject GenerateFrom(string program, Scenario scenario, string framework, HostBuild host, DirectoryInfo directory, TimeSpan timeout)
+    {
+        var tell = host.StartInfo();
+        tell.ArgumentList.Add("scenario");
+        tell.ArgumentList.Add(scenario.Name);
+        using var teller = Process.Start(tell) ?? throw new CorpusException("Could not start the scenario process.");
+        JsonObject message = WaitForMessage(teller, ScenarioHost.FactsMarker, timeout, teller.StandardError.ReadToEndAsync());
+
+        DirectoryInfo folder = directory.CreateSubdirectory(ProgramDirectoryName);
+        foreach (string extension in (string[])[".dll", ".pdb", ".deps.json", ".runtimeconfig.json"])
+        {
+            File.Copy(Path.Combine(Path.GetDirectoryName(host.AssemblyPath)!, program + extension), Path.Combine(folder.FullName, program + extension));
+        }
+
+        string dumpPath = Path.Combine(directory.FullName, DumpFileName);
+        var start = (host with { AssemblyPath = Path.Combine(folder.FullName, program + ".dll") }).StartInfo();
+
+        // A process's environment is in its dump. This one gets nothing of the computer it runs on but what Windows needs.
+        string? windows = Environment.GetEnvironmentVariable("SystemRoot");
+        start.Environment.Clear();
+        if (windows is not null)
+        {
+            start.Environment["SystemRoot"] = windows;
+        }
+
+        foreach ((string name, string value) in DumpOnCrash(dumpPath))
+        {
+            start.Environment[name] = value;
+        }
+
+        using var process = Process.Start(start) ?? throw new CorpusException($"Could not start {program}.");
+        _ = process.StandardOutput.ReadToEndAsync();
+        WaitForCrash(process, dumpPath, timeout, process.StandardError.ReadToEndAsync());
+        return Labels(scenario, framework, message, dumpPath, netFramework: false, processMemory: null);
+    }
+
+    /// <summary>What has the runtime write a dump, with the heap, when the process crashes.</summary>
+    private static Dictionary<string, string> DumpOnCrash(string dumpPath) => new()
+    {
+        ["DOTNET_DbgEnableMiniDump"] = "1",
+        ["DOTNET_DbgMiniDumpType"] = "2",
+        ["DOTNET_DbgMiniDumpName"] = dumpPath,
+    };
+
+    private static void WaitForCrash(Process process, string dumpPath, TimeSpan timeout, Task<string> stderr)
+    {
+        if (!process.WaitForExit(timeout))
+        {
+            process.Kill(entireProcessTree: true);
+            throw new CorpusException("The process did not crash in time.");
+        }
+
+        if (!File.Exists(dumpPath))
+        {
+            throw new CorpusException($"The process exited with {ExitCode(process.ExitCode)} but wrote no dump. {stderr.Result}");
         }
     }
 

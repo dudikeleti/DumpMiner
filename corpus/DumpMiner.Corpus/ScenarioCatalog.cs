@@ -26,6 +26,7 @@ internal static class ScenarioCatalog
         new IdleScenario(),
         new UnhandledExceptionScenario(),
         new ImportedOrderCrashScenario(),
+        new TeaShopScenario(),
         new AsyncVoidCrashScenario(),
         FatalErrorScenario.StackOverflow,
         FatalErrorScenario.FailFast,

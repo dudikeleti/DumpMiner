@@ -37,10 +37,10 @@ internal sealed class MemberCode
     /// <summary>The methods that make an object of the class that declares the field, or of one derived from it.</summary>
     public IReadOnlyList<string> Makes { get; }
 
-    public static MemberCode Of(UsageProgram program)
+    public static MemberCode Of(CrashProgram program)
     {
         ValueSource key = program.Label.Sources.Single(static s => s.Key);
-        Type[] types = [.. program.GetType().Assembly.GetTypes().Where(t => t.Namespace == program.GetType().Namespace && !IsPartOf(t, program.GetType()))];
+        Type[] types = [.. program.Code.GetTypes().Where(t => program.Code != program.GetType().Assembly || (t.Namespace == program.GetType().Namespace && !IsPartOf(t, program.GetType())))];
         string typeName = SourceMethod.WithoutTypeArguments(key.Name[..key.Name.LastIndexOf('.')]);
         string name = key.Name[(key.Name.LastIndexOf('.') + 1)..];
         Type declaring = types.Single(t => SourceMethod.WithoutTypeArguments(t.FullName!) == typeName);

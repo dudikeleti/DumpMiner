@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
+
 namespace DumpMiner.CrashContract;
 
 /// <summary>
@@ -22,6 +24,9 @@ public abstract class CrashProgram
 
     /// <summary>What a correct analysis says of the crash.</summary>
     public abstract CrashLabel Label { get; }
+
+    /// <summary>The assembly of the code that crashes, which the label is about.</summary>
+    public virtual Assembly Code => GetType().Assembly;
 
     /// <summary>
     /// Whether the program is held out: no output of the analysis on its dumps is looked at while the analysis is built,
