@@ -113,8 +113,8 @@ internal static class Generator
                 try
                 {
                     (JsonObject labels, string file) = scenario is not null
-                        ? (Generate(scenario, framework, host, directory, heapGigabytes, timeout), LabelsFileName)
-                        : (GenerateSeries(series!, framework, host, directory, timeout), SeriesLabelsFileName);
+                        ? (Generate(scenario, framework, host, directory, heapGigabytes, timeout, log), LabelsFileName)
+                        : (GenerateSeries(series!, framework, host, directory, timeout, log), SeriesLabelsFileName);
                     labels["case"] = caseId;
                     File.WriteAllText(Path.Combine(directory.FullName, file), labels.ToJsonString(Indented) + Environment.NewLine);
                     long size = directory.EnumerateFiles("*.dmp").Sum(f => f.Length);
@@ -150,7 +150,8 @@ internal static class Generator
         HostBuild host,
         DirectoryInfo directory,
         double heapGigabytes,
-        TimeSpan timeout)
+        TimeSpan timeout,
+        TextWriter log)
     {
         if (scenario.OwnProgram is { } program)
         {
@@ -179,7 +180,7 @@ internal static class Generator
         }
 
         using var process = Process.Start(start) ?? throw new CorpusException("Could not start the scenario process.");
-        var stderr = process.StandardError.ReadToEndAsync();
+        var stderr = new ErrorOutput(process);
         try
         {
             JsonObject message = scenario.Trigger == DumpTrigger.Crash ? WaitForMessage(process, ScenarioHost.FactsMarker, timeout, stderr) : WaitUntilReady(process, timeout, stderr);
@@ -199,7 +200,7 @@ internal static class Generator
                 }
                 else
                 {
-                    TakeDump(pid, DumpType.WithHeap, dumpPath, timeout);
+                    TakeDump(pid, DumpType.WithHeap, dumpPath, timeout, stderr, log);
                 }
 
                 memory = new JsonObject { ["before"] = before, ["after"] = ProcessMemory.Read(pid) };
@@ -209,7 +210,7 @@ internal static class Generator
                 }
                 else
                 {
-                    TakeDump(pid, DumpType.Normal, Path.Combine(directory.FullName, MiniDumpFileName), timeout);
+                    TakeDump(pid, DumpType.Normal, Path.Combine(directory.FullName, MiniDumpFileName), timeout, stderr, log);
                 }
             }
 
@@ -233,7 +234,7 @@ internal static class Generator
         tell.ArgumentList.Add("scenario");
         tell.ArgumentList.Add(scenario.Name);
         using var teller = Process.Start(tell) ?? throw new CorpusException("Could not start the scenario process.");
-        JsonObject message = WaitForMessage(teller, ScenarioHost.FactsMarker, timeout, teller.StandardError.ReadToEndAsync());
+        JsonObject message = WaitForMessage(teller, ScenarioHost.FactsMarker, timeout, new ErrorOutput(teller));
 
         DirectoryInfo folder = directory.CreateSubdirectory(ProgramDirectoryName);
         foreach (string extension in (string[])[".dll", ".pdb", ".deps.json", ".runtimeconfig.json"])
@@ -259,7 +260,7 @@ internal static class Generator
 
         using var process = Process.Start(start) ?? throw new CorpusException($"Could not start {program}.");
         _ = process.StandardOutput.ReadToEndAsync();
-        WaitForCrash(process, dumpPath, timeout, process.StandardError.ReadToEndAsync());
+        WaitForCrash(process, dumpPath, timeout, new ErrorOutput(process));
         return Labels(scenario, framework, message, dumpPath, netFramework: false, processMemory: null);
     }
 
@@ -271,7 +272,7 @@ internal static class Generator
         ["DOTNET_DbgMiniDumpName"] = dumpPath,
     };
 
-    private static void WaitForCrash(Process process, string dumpPath, TimeSpan timeout, Task<string> stderr)
+    private static void WaitForCrash(Process process, string dumpPath, TimeSpan timeout, ErrorOutput stderr)
     {
         if (!process.WaitForExit(timeout))
         {
@@ -281,7 +282,7 @@ internal static class Generator
 
         if (!File.Exists(dumpPath))
         {
-            throw new CorpusException($"The process exited with {ExitCode(process.ExitCode)} but wrote no dump. {stderr.Result}");
+            throw new CorpusException($"The process exited with {ExitCode(process.ExitCode)} but wrote no dump. {stderr.All}");
         }
     }
 
@@ -289,14 +290,14 @@ internal static class Generator
     public static string StepDumpFileName(int step) => string.Create(CultureInfo.InvariantCulture, $"step{step}.dmp");
 
     /// <summary>Runs a series in one process and dumps it after each step, and after the fix when the series has one.</summary>
-    private static JsonObject GenerateSeries(Series series, string framework, HostBuild host, DirectoryInfo directory, TimeSpan timeout)
+    private static JsonObject GenerateSeries(Series series, string framework, HostBuild host, DirectoryInfo directory, TimeSpan timeout, TextWriter log)
     {
         var start = host.StartInfo();
         start.RedirectStandardInput = true;
         start.ArgumentList.Add("series");
         start.ArgumentList.Add(series.Name);
         using var process = Process.Start(start) ?? throw new CorpusException("Could not start the series process.");
-        var stderr = process.StandardError.ReadToEndAsync();
+        var stderr = new ErrorOutput(process);
         try
         {
             JsonArray steps = [];
@@ -307,7 +308,7 @@ internal static class Generator
             {
                 JsonObject message = WaitUntilReady(process, timeout, stderr);
                 string file = dump <= series.Steps ? StepDumpFileName(dump) : AfterFixDumpFileName;
-                TakeDump(message["pid"]!.GetValue<int>(), DumpType.WithHeap, Path.Combine(directory.FullName, file), timeout);
+                TakeDump(message["pid"]!.GetValue<int>(), DumpType.WithHeap, Path.Combine(directory.FullName, file), timeout, stderr, log);
                 var entry = new JsonObject { ["file"] = file, ["facts"] = message["facts"]?.DeepClone() };
                 if (dump <= series.Steps)
                 {
@@ -325,8 +326,7 @@ internal static class Generator
                 }
                 catch (IOException ex)
                 {
-                    string output = stderr.Wait(TimeSpan.FromSeconds(5)) ? stderr.Result : string.Empty;
-                    throw new CorpusException($"The series process stopped after {file} was taken: {ex.Message} {output}");
+                    throw new CorpusException($"The series process stopped after {file} was taken: {ex.Message} {stderr.Within(TimeSpan.FromSeconds(5))}");
                 }
             }
 
@@ -374,14 +374,14 @@ internal static class Generator
     /// Waits until a process is ready to be dumped. The thread that says so starts to wait right after, which nothing
     /// outside the process sees, so it is given the time to: a dump could find it on its way there.
     /// </summary>
-    private static JsonObject WaitUntilReady(Process process, TimeSpan timeout, Task<string> stderr)
+    private static JsonObject WaitUntilReady(Process process, TimeSpan timeout, ErrorOutput stderr)
     {
         JsonObject message = WaitForMessage(process, ScenarioHost.ReadyMarker, timeout, stderr);
         Thread.Sleep(100);
         return message;
     }
 
-    private static JsonObject WaitForMessage(Process process, string marker, TimeSpan timeout, Task<string> stderr)
+    private static JsonObject WaitForMessage(Process process, string marker, TimeSpan timeout, ErrorOutput stderr)
     {
         var read = Task.Run(() =>
         {
@@ -401,7 +401,7 @@ internal static class Generator
             throw new CorpusException($"The scenario did not get ready within {timeout.TotalSeconds:F0} s.");
         }
 
-        return read.Result ?? throw new CorpusException($"The scenario exited before it was ready: {stderr.Result}");
+        return read.Result ?? throw new CorpusException($"The scenario exited before it was ready: {stderr.All}");
     }
 
     /// <summary>
@@ -409,20 +409,34 @@ internal static class Generator
     /// The runtime starts createdump as its own child, so this needs no ptrace rights over a sibling process
     /// (Linux with Yama ptrace_scope 1) and works the same way on Windows and macOS.
     /// </summary>
-    private static void TakeDump(int pid, DumpType type, string dumpPath, TimeSpan timeout)
+    /// <remarks>
+    /// On Windows createdump very rarely fails on a process that only waits, and is then asked again. The failure is logged
+    /// with its reason, and a second one in a row fails the case.
+    /// </remarks>
+    private static void TakeDump(int pid, DumpType type, string dumpPath, TimeSpan timeout, ErrorOutput stderr, TextWriter log)
     {
-        var client = new DiagnosticsClient(pid);
-        var write = Task.Run(() => client.WriteDump(type, dumpPath, logDumpGeneration: false));
-        try
+        if (WhyNotWritten() is { } reason)
         {
-            if (!write.Wait(timeout))
+            log.WriteLine($"again {Path.GetFileName(Path.GetDirectoryName(dumpPath))}/{Path.GetFileName(dumpPath)}: {reason}");
+            if (WhyNotWritten() is { } second)
             {
-                throw new CorpusException("The runtime did not finish writing the dump in time.");
+                throw new CorpusException($"The runtime could not write {Path.GetFileName(dumpPath)} twice: {second}");
             }
         }
-        catch (AggregateException ex) when (ex.InnerException is ServerErrorException or ServerNotAvailableException)
+
+        string? WhyNotWritten()
         {
-            throw new CorpusException($"The runtime could not write the dump: {ex.InnerException.Message}");
+            var write = Task.Run(() => new DiagnosticsClient(pid).WriteDump(type, dumpPath, logDumpGeneration: false));
+            try
+            {
+                return write.Wait(timeout) ? null : throw new CorpusException("The runtime did not finish writing the dump in time.");
+            }
+            catch (AggregateException ex) when (ex.InnerException is ServerErrorException or ServerNotAvailableException)
+            {
+                // On Windows the runtime answers with a general error code, and createdump writes the reason to the error
+                // stream it inherits, where it can arrive a moment later. Elsewhere the answer has the reason.
+                return OperatingSystem.IsWindows() ? $"{ex.InnerException.Message} {stderr.Within(TimeSpan.FromMilliseconds(500))}" : ex.InnerException.Message.Trim();
+            }
         }
 
         if (!File.Exists(dumpPath))
