@@ -230,7 +230,8 @@ every field of them.
 The finding of these comparisons, `missing-value`, is tolerated in the labels and
 not expected: how many it finds is measured against `comparison`. The scenario
 `imported-order-crash`, which every tool's tests read, is one of these programs in
-a process of its own, and its labels expect the finding.
+a process of its own. Its labels expect that finding, and the one that names the code
+which makes the orders without a customer.
 
 11 of the 31 are held out like those above.
 
