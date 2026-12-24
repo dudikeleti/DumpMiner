@@ -54,6 +54,9 @@ public sealed class RuleContext
     /// <summary>Which lock each blocked thread waits for and who holds it; built on first use and shared by all rules.</summary>
     internal LockTable Locks => _state.Locks;
 
+    /// <summary>Which threads wait for each other, through locks, tasks, reader-writer locks and more; built on first use and shared by all rules.</summary>
+    internal ThreadWaits Waits => _state.Waits;
+
     /// <summary>What the dump file records about the crash it was written for; read on first use.</summary>
     internal CrashRecord Crash => _state.Crash;
 

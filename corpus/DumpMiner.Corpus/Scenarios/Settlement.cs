@@ -17,14 +17,18 @@ internal sealed class DayBook(DateOnly day)
 
 internal static class DayClose
 {
-    /// <summary>Closes the day once <paramref name="export"/> is done, and keeps the book locked meanwhile.</summary>
+    /// <summary>
+    /// Closes the day once <paramref name="work"/> is done, and keeps the book locked meanwhile: harmless when the work
+    /// needs nothing of the book, a deadlock when it books something in it.
+    /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Close(DayBook book, Task export, ManualResetEventSlim locked)
+    public static void Close(DayBook book, Func<Task[]> work, ManualResetEventSlim locked)
     {
         lock (book)
         {
+            Task[] open = work();
             locked.Set();
-            Task.WaitAll(export);
+            Task.WaitAll(open);
             book.Closed = true;
         }
     }

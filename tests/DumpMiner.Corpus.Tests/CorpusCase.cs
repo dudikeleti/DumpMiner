@@ -229,7 +229,16 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     /// <summary>Opens a corpus dump's single runtime with a DAC that matches its build identity.</summary>
     public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion)
     {
-        var target = MachOThreadStates.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature });
+        var options = new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature };
+        return Load(MachOThreadStates.LoadDump(path, options), isNetFramework, runtimeMajorVersion);
+    }
+
+    /// <summary>Opens a .NET corpus dump's single runtime through a reader that changes what the memory of the dump holds.</summary>
+    internal static OpenDump Load(IDataReader changed, bool verifyDacSignature, int runtimeMajorVersion) =>
+        Load(new DataTarget(changed, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature }), isNetFramework: false, runtimeMajorVersion);
+
+    private static OpenDump Load(DataTarget target, bool isNetFramework, int runtimeMajorVersion)
+    {
         try
         {
             ClrInfo clr = Assert.Single(target.ClrVersions);
