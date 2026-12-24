@@ -68,6 +68,18 @@ internal static class InstrumentedMethods
     public static int MissingMethod(int x) => x + 15;
 
     [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int NewCatchType(int x) => x + 17;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int NewLocals(int x) => x + 18;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int NewMethod(int x) => x + 19;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int BranchOutOfTry(int x) => x + 20;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
     public static int ParkedWrongArgType(int x, ManualResetEventSlim gate)
     {
         gate.Wait();

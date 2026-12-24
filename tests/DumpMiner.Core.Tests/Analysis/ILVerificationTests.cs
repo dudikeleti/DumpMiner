@@ -117,6 +117,31 @@ public sealed class ILVerificationTests
         Assert.False(ILVerification.OfUnread(problem, new HashSet<string>()));
     }
 
+    [Fact]
+    public void A_catch_of_a_type_the_metadata_lacks_is_no_problem_where_only_the_file_was_read()
+    {
+        (byte[] metadata, MethodDefinitionHandle method, _) = Module();
+        using MetadataReaderProvider provider = MetadataReaderProvider.FromMetadataImage(ImmutableArray.Create(metadata));
+        MetadataReader reader = provider.GetMetadataReader();
+
+        // A fat header, then try { nop; leave.s 6 } catch 0x01000063 { pop; leave.s 6 } ldc.i4.1; ret.
+        byte[] body =
+        [
+            0x0B, 0x30, 0x01, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+            0x00, 0xDE, 0x03, 0x26, 0xDE, 0x00, 0x17, 0x2A,
+            0x01, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x03, 0x03, 0x00, 0x03, 0x63, 0x00, 0x00, 0x01,
+        ];
+        MethodIL il = ILStructureTests.Body(size: 8, clauses: [ILStructureTests.Clause(ExceptionClauseKind.Catch, 0, 3, 3, 3) with { ClassToken = "0x01000063" }]);
+        HashSet<string> unread = [];
+        Assert.Empty(ILStructure.Tokens(il, reader, rowsWhenRead: false, t => unread.Add(t)));
+
+        VerificationResult result = Assert.Single(Verify(SyntheticImage.Build(metadata, reader, method, body), method));
+        ILProblem problem = Assert.IsType<ILProblem>(ILVerification.Problem(result, il));
+
+        Assert.Equal(("TokenResolve", "0x01000063", "System.TypeLoadException"), (problem.Code, problem.Token, problem.Exception));
+        Assert.True(ILVerification.OfUnread(problem, unread));
+    }
+
     [Theory]
     [InlineData(0x2B, 3, 0, ExceptionClauseKind.Catch, "BranchOutOfTry")]
     [InlineData(0x2B, 0, 3, ExceptionClauseKind.Catch, "BranchIntoTry")]

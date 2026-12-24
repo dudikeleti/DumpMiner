@@ -128,6 +128,19 @@ public sealed class ILStructureTests : IDisposable
     }
 
     [Fact]
+    public void A_catch_of_a_type_past_the_file_metadata_is_unread_where_the_runtime_metadata_was_not_read()
+    {
+        // The module has one TypeRef and no TypeDef or TypeSpec; a MethodDef is no type to catch, whatever the tables hold.
+        string?[] types = ["0x01000001", "0x01000002", "0x02000003", "0x1b000001", "0x06000009", "0x00000000", null];
+        MethodIL il = Body(clauses: [.. types.Select(static type => Clause(ExceptionClauseKind.Catch, 0, 2, 2, 2) with { ClassToken = type })]);
+        List<string> unread = [];
+
+        Assert.Empty(ILStructure.Tokens(il, _metadata, rowsWhenRead: false, unread.Add));
+        Assert.Equal(["0x01000002", "0x02000003", "0x1b000001"], unread);
+        Assert.Empty(ILStructure.Tokens(il, _metadata, rowsWhenRead: true, _ => Assert.Fail("Every row was read.")));
+    }
+
+    [Fact]
     public void Clauses_that_nest_share_a_protected_block_or_lie_apart_have_no_problem()
     {
         // 0..8 try { 2..4 try {} catch 4..6 {} } catch 8..10, then a second catch of the same outer try at 10..12.

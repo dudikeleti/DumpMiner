@@ -121,7 +121,7 @@ enum { FunctionControlSetILFunctionBodySlot = 4 };
 enum { FindTypeDefByNameSlot = 9, FindMethodSlot = 27 };
 
 // IMetaDataEmit.
-enum { DefineTypeRefByNameSlot = 12, DefineMemberRefSlot = 14, DefineUserStringSlot = 28 };
+enum { DefineMethodSlot = 10, DefineTypeRefByNameSlot = 12, DefineMemberRefSlot = 14, GetTokenFromSigSlot = 23, DefineUserStringSlot = 28 };
 
 // IMetaDataAssemblyEmit.
 enum { DefineAssemblyRefSlot = 4 };
@@ -134,6 +134,9 @@ enum
     EnableReJit = 0x40000,
 };
 enum { OpenRead = 0x0, OpenWrite = 0x1 };
+
+// CorMethodAttr.
+enum { MethodPublic = 0x6, MethodStatic = 0x10, MethodHideBySig = 0x80 };
 
 // ASSEMBLYMETADATA from cor.h.
 typedef struct AssemblyMetadata
@@ -204,6 +207,10 @@ enum
     NewTokens,
     MissingType,
     MissingMethod,
+    NewCatchType,
+    NewLocals,
+    NewMethod,
+    BranchOutOfTry,
     ParkedWrongArgType,
     MethodCount,
 };
@@ -226,8 +233,15 @@ static Method methods[MethodCount] = {
     [NewTokens] = { .name = "NewTokens", .replacement = ReplacedAtLoad },
     [MissingType] = { .name = "MissingType", .replacement = ReplacedAtLoad },
     [MissingMethod] = { .name = "MissingMethod", .replacement = ReplacedAtLoad },
+    [NewCatchType] = { .name = "NewCatchType", .replacement = ReplacedAtLoad },
+    [NewLocals] = { .name = "NewLocals", .replacement = ReplacedAtLoad },
+    [NewMethod] = { .name = "NewMethod", .replacement = ReplacedAtLoad },
+    [BranchOutOfTry] = { .name = "BranchOutOfTry", .replacement = ReplacedAtLoad },
     [ParkedWrongArgType] = { .name = "ParkedWrongArgType", .replacement = ReplacedAtLoad },
 };
+
+// A method the profiler adds to the type: the module's file has no row for it, so the report lists it as a reference.
+static Method addedMethod = { .name = "AddedByProfiler", .replacement = ReplacedAtLoad };
 
 // The references the profiler adds to the module's metadata; the new bodies use them.
 typedef struct Reference
@@ -244,6 +258,11 @@ typedef struct Reference
 static const uint8_t InstanceInt32[] = { 0x20, 0x00, 0x08 }; // HASTHIS, no parameters, int32
 static const uint8_t InstanceVoid[] = { 0x20, 0x00, 0x01 }; // HASTHIS, no parameters, void
 static const uint8_t StaticVoid[] = { 0x00, 0x00, 0x01 }; // DEFAULT, no parameters, void
+static const uint8_t StaticInt32OfInt32[] = { 0x00, 0x01, 0x08, 0x08 }; // DEFAULT, one parameter, int32, int32
+
+// LOCAL_SIG of an int32 and an int32[][][]: the runtime returns the token of an equal signature where the module has one,
+// so this is one that the program does not use.
+static const uint8_t Int32AndArrays[] = { 0x07, 0x02, 0x08, 0x1d, 0x1d, 0x1d, 0x08 };
 
 // System.Private.CoreLib's public key token.
 static const uint8_t CoreLibKeyToken[] = { 0x7c, 0xec, 0x85, 0xd7, 0xbe, 0xa7, 0x79, 0x8e };
@@ -258,6 +277,9 @@ enum
     TracerEnter,
     EventType,
     EventWait,
+    ExceptionType,
+    LocalsSignature,
+    AddedMethod,
     Text,
     ReferenceCount,
 };
@@ -274,6 +296,9 @@ static Reference references[ReferenceCount] = {
     [TracerEnter] = { .table = "MemberRef", .name = "Enter", .signature = StaticVoid, .signatureSize = sizeof StaticVoid },
     [EventType] = { .table = "TypeRef", .name = "System.Threading.ManualResetEventSlim" },
     [EventWait] = { .table = "MemberRef", .name = "Wait", .signature = InstanceVoid, .signatureSize = sizeof InstanceVoid },
+    [ExceptionType] = { .table = "TypeRef", .name = "System.Exception" },
+    [LocalsSignature] = { .table = "StandAloneSig", .name = "(int32, int32[][][])", .signature = Int32AndArrays, .signatureSize = sizeof Int32AndArrays },
+    [AddedMethod] = { .table = "MethodDef", .name = "AddedByProfiler", .signature = StaticInt32OfInt32, .signatureSize = sizeof StaticInt32OfInt32 },
     [Text] = { .table = "UserString", .name = "inserted-by-profiler" },
 };
 
@@ -360,9 +385,10 @@ typedef struct Clause
     uint8_t tryLength;
     uint16_t handlerOffset;
     uint8_t handlerLength;
+    mdToken type;
 } Clause;
 
-enum { FinallyClause = 0x2 };
+enum { CatchClause = 0x0, FinallyClause = 0x2 };
 
 static void Put16(uint8_t* at, uint16_t value)
 {
@@ -404,7 +430,7 @@ static void Fat(Method* method, uint16_t maxStack, mdToken localSignature, BOOL 
         body[size + 4] = clause->tryLength;
         Put16(body + size + 5, clause->handlerOffset);
         body[size + 7] = clause->handlerLength;
-        Put32(body + size + 8, 0);
+        Put32(body + size + 8, clause->type);
         size += 12;
     }
 
@@ -456,9 +482,9 @@ static void BuildBodies(void)
     // inside the try, or ends past the code.
     code.size = 0;
     PUT(&code, 0x00, 0xde, 0x02, 0x00, 0xdc, 0x02, 0x2a);
-    Clause valid = { FinallyClause, 0, 3, 3, 2 };
-    Clause overlap = { FinallyClause, 0, 3, 1, 4 };
-    Clause outOfBounds = { FinallyClause, 0, 3, 3, 40 };
+    Clause valid = { FinallyClause, 0, 3, 3, 2, 0 };
+    Clause overlap = { FinallyClause, 0, 3, 1, 4, 0 };
+    Clause outOfBounds = { FinallyClause, 0, 3, 3, 40, 0 };
     Fat(&methods[ValidEH], 1, 0, 0, &code, &valid);
     Fat(&methods[BadEHOverlap], 1, 0, 0, &code, &overlap);
     Fat(&methods[BadEHBounds], 1, 0, 0, &code, &outOfBounds);
@@ -497,6 +523,39 @@ static void BuildBodies(void)
     PutToken(&code, references[GetCount].token);
     PUT(&code, 0x02, 0x58, 0x2a);
     Tiny(&methods[MissingMethod], &code);
+
+    // ldnull; throw | pop; leave.s 5 | ldarg.0; ldc.i4.s 30; add; ret: try [0, 2), catch [2, 5) of the profiler's reference
+    // to Exception. Nothing but the clause uses a token the profiler added.
+    code.size = 0;
+    PUT(&code, 0x14, 0x7a, 0x26, 0xde, 0x00, 0x02, 0x1f, 30, 0x58, 0x2a);
+    Clause catches = { CatchClause, 0, 2, 2, 3, references[ExceptionType].token };
+    Fat(&methods[NewCatchType], 2, 0, 0, &code, &catches);
+
+    // ldstr "inserted-by-profiler"; callvirt String::get_Length; pop; br.s 16 | pop; leave.s 16 | ldarg.0; ret: try [0, 13),
+    // the same catch [13, 16). A branch leaves the try, where only leave may, after a call through an added token.
+    code.size = 0;
+    PUT(&code, 0x72);
+    PutToken(&code, references[Text].token);
+    PUT(&code, 0x6f);
+    PutToken(&code, references[GetLength].token);
+    PUT(&code, 0x26, 0x2b, 0x03, 0x26, 0xde, 0x00, 0x02, 0x2a);
+    Clause left = { CatchClause, 0, 13, 13, 3, references[ExceptionType].token };
+    Fat(&methods[BranchOutOfTry], 1, 0, 0, &code, &left);
+
+    // ldarg.0; stloc.0; ldloc.0; ldc.i4.s 40; add; ret, with the profiler's signature of the local variables.
+    code.size = 0;
+    PUT(&code, 0x02, 0x0a, 0x06, 0x1f, 40, 0x58, 0x2a);
+    Fat(&methods[NewLocals], 2, references[LocalsSignature].token, 1, &code, NULL);
+
+    // ldarg.0; call AddedByProfiler; ret, and AddedByProfiler: x + 50.
+    code.size = 0;
+    PUT(&code, 0x02, 0x28);
+    PutToken(&code, references[AddedMethod].token);
+    PUT(&code, 0x2a);
+    Tiny(&methods[NewMethod], &code);
+    code.size = 0;
+    PUT(&code, 0x02, 0x1f, 50, 0x58, 0x2a);
+    Tiny(&addedMethod, &code);
 
     // ldarg.1; callvirt ManualResetEventSlim::Wait; ldarg.0; callvirt String::get_Length; ret: the JIT accepts it, and
     // the thread waits before it reaches the int32 it passes as a string.
@@ -606,7 +665,7 @@ static void DefineReferences(ComObject* emit, ComObject* assemblyEmit)
         HRESULT(STDCALL*)(ComObject*, const void*, ULONG, const WCHAR16*, const AssemblyMetadata*, const void*, ULONG, DWORD, mdToken*))(
         assemblyEmit, CoreLibKeyToken, sizeof CoreLibKeyToken, name, &version, NULL, 0, 0, &references[CoreLib].token);
 
-    static const int types[] = { StringType, TracerType, EventType };
+    static const int types[] = { StringType, TracerType, EventType, ExceptionType };
     for (size_t i = 0; i < sizeof types / sizeof types[0]; i++)
     {
         Reference* type = &references[types[i]];
@@ -627,6 +686,18 @@ static void DefineReferences(ComObject* emit, ComObject* assemblyEmit)
             emit, member->parent, name, member->signature, member->signatureSize, &member->token);
     }
 
+    Reference* locals = &references[LocalsSignature];
+    locals->defined = CALL(emit, GetTokenFromSigSlot, HRESULT(STDCALL*)(ComObject*, const uint8_t*, ULONG, mdToken*))(
+        emit, locals->signature, locals->signatureSize, &locals->token);
+
+    Reference* added = &references[AddedMethod];
+    added->parent = state.type;
+    Widen(added->name, name, 128);
+    added->defined = CALL(emit, DefineMethodSlot,
+        HRESULT(STDCALL*)(ComObject*, mdToken, const WCHAR16*, DWORD, const uint8_t*, ULONG, ULONG, DWORD, mdToken*))(
+        emit, added->parent, name, MethodPublic | MethodStatic | MethodHideBySig, added->signature, added->signatureSize, 0, 0, &added->token);
+    addedMethod.token = added->token;
+
     Widen(references[Text].name, name, 128);
     references[Text].defined = CALL(emit, DefineUserStringSlot, HRESULT(STDCALL*)(ComObject*, const WCHAR16*, ULONG, mdToken*))(
         emit, name, (ULONG)strlen(references[Text].name), &references[Text].token);
@@ -637,6 +708,26 @@ static void DefineReferences(ComObject* emit, ComObject* assemblyEmit)
         {
             Fail("Defining", references[i].name, references[i].defined);
         }
+    }
+}
+
+static void SetBody(ModuleID module, ComObject* allocator, Method* method)
+{
+    uint8_t* memory = CALL(allocator, AllocSlot, uint8_t*(STDCALL*)(ComObject*, ULONG))(allocator, method->bodySize);
+    if (memory == NULL)
+    {
+        Fail("Alloc for", method->name, E_FAIL);
+        return;
+    }
+
+    memcpy(memory, method->body, method->bodySize);
+    method->ilAddress = memory;
+    method->replaced = CALL(state.info, SetILFunctionBodySlot, HRESULT(STDCALL*)(ComObject*, ModuleID, mdToken, const uint8_t*))(
+        state.info, module, method->token, memory);
+    method->replacedCalled = 1;
+    if (FAILED(method->replaced))
+    {
+        Fail("SetILFunctionBody", method->name, method->replaced);
     }
 }
 
@@ -653,28 +744,15 @@ static void ReplaceAtLoad(ModuleID module)
 
     for (int i = 0; i < MethodCount; i++)
     {
-        Method* method = &methods[i];
-        if (method->replacement != ReplacedAtLoad || method->token == 0)
+        if (methods[i].replacement == ReplacedAtLoad && methods[i].token != 0)
         {
-            continue;
+            SetBody(module, allocator, &methods[i]);
         }
+    }
 
-        uint8_t* memory = CALL(allocator, AllocSlot, uint8_t*(STDCALL*)(ComObject*, ULONG))(allocator, method->bodySize);
-        if (memory == NULL)
-        {
-            Fail("Alloc for", method->name, E_FAIL);
-            continue;
-        }
-
-        memcpy(memory, method->body, method->bodySize);
-        method->ilAddress = memory;
-        method->replaced = CALL(state.info, SetILFunctionBodySlot, HRESULT(STDCALL*)(ComObject*, ModuleID, mdToken, const uint8_t*))(
-            state.info, module, method->token, memory);
-        method->replacedCalled = 1;
-        if (FAILED(method->replaced))
-        {
-            Fail("SetILFunctionBody", method->name, method->replaced);
-        }
+    if (addedMethod.token != 0)
+    {
+        SetBody(module, allocator, &addedMethod);
     }
 
     Release(allocator);

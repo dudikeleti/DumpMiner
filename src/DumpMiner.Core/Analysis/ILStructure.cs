@@ -119,7 +119,8 @@ internal static class ILStructure
     /// <summary>
     /// The tokens of the instructions that are past the end of their table, which the runtime rejects as bad tokens.
     /// Without <paramref name="rowsWhenRead"/>, the metadata read is the module's file, which lacks what a profiler added
-    /// while the program ran, so such tokens go to <paramref name="unread"/> rather than being reported.
+    /// while the program ran, so such tokens, and those of the types the clauses catch, go to <paramref name="unread"/>
+    /// rather than being reported.
     /// </summary>
     public static IEnumerable<ILProblem> Tokens(MethodIL il, MetadataReader metadata, bool rowsWhenRead, Action<string> unread)
     {
@@ -151,6 +152,22 @@ internal static class ILStructure
                         : $"The token {text} of {instruction.OpCode} is past the end of its table, which has {rows:N0} rows.";
                     yield return Problem(instruction.Offset, "TokenRange", message, BadImageFormat) with { Token = text };
                 }
+            }
+        }
+
+        if (rowsWhenRead)
+        {
+            // ILVerify reports a catch of a type that no row defines.
+            yield break;
+        }
+
+        foreach (ExceptionClause clause in il.ExceptionClauses)
+        {
+            if (clause.ClassToken is { } text && Convert.ToInt32(text, 16) is var token
+                && (token >> 24) is 0x01 or 0x02 or 0x1B
+                && (token & 0xFFFFFF) > metadata.GetTableRowCount((TableIndex)(token >> 24)))
+            {
+                unread(text);
             }
         }
     }
