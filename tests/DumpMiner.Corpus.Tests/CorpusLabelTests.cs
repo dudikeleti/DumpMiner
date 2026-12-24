@@ -1619,6 +1619,38 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "grpc-channel-per-call":
+                {
+                    // One pool with one idle HTTP/2 connection for each channel and client, apart from the calls that wait
+                    // and the connections of the disposed ones. The undisposed channels live, though the collections ran.
+                    var pools = HttpPools(dump);
+                    var origins = facts["droppedClients"]!.AsArray().Select(d => (Pools: pools[d!["origin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList(), Facts: d)).ToList();
+                    Assert.All(origins, o => Assert.Equal(o.Facts["count"]!.GetValue<int>() + o.Facts["inUse"]!.GetValue<int>(), o.Pools.Count));
+                    int[] disposed = [.. origins.Select(static o => o.Pools.Count(static p => p.Disposed))];
+                    Assert.Equal([0, origins[1].Facts["count"]!.GetValue<int>(), 0], disposed);
+                    Assert.All(origins[0].Pools.Concat(origins[2].Pools), p => Assert.Equal(1, p.Pool.ReadField<int>("_associatedHttp2ConnectionCount")));
+                    HashSet<ulong> tracking = [.. origins[0].Pools.Select(static p => p.Manager.Address)];
+                    ClrObject[] requests = [.. dump.Objects("System.Net.Http.Http2Connection").Where(c => tracking.Contains(c.ReadObjectField("_pool").ReadObjectField("_poolManager").Address))];
+                    Assert.Equal(tracking.Count, requests.Length);
+                    Assert.All(requests, static c => Assert.Equal(0u, c.ReadField<uint>("_streamsInUse")));
+                    Assert.Equal(tracking.Count + origins[1].Pools.Count, dump.Objects("Grpc.Net.Client.GrpcChannel").Count());
+                    break;
+                }
+
+            case "grpc-channels-in-use":
+                {
+                    var pools = HttpPools(dump);
+                    int Handlers(string origin) => pools[facts[origin]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).Count();
+                    Assert.Equal(
+                        (1, facts["depots"]!.GetValue<int>(), facts["printers"]!.GetValue<int>(), facts["watched"]!.GetValue<int>()),
+                        (Handlers("sharedOrigin"), Handlers("depotsOrigin"), Handlers("labelsOrigin"), Handlers("eventsOrigin")));
+
+                    // Each event stream is a request that its connection still serves, though nothing else keeps its printer.
+                    HashSet<ulong> watched = [.. pools[facts["eventsOrigin"]!.GetValue<string>()].Select(static p => p.Pool.Address)];
+                    Assert.All(dump.Objects("System.Net.Http.Http2Connection").Where(c => watched.Contains(c.ReadObjectField("_pool").Address)), static c => Assert.Equal(1u, c.ReadField<uint>("_streamsInUse")));
+                    break;
+                }
+
             case "http-clients-shared":
                 {
                     // One handler each. Concurrent first requests can each make a pool before one is kept, so a handler

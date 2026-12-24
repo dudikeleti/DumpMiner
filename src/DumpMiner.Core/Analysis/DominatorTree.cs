@@ -358,6 +358,8 @@ internal sealed class DominatorTree : IDisposable
 /// </summary>
 internal sealed class CompressedGraph : IDisposable
 {
+    private const int CancellationInterval = 1 << 16;
+
     private readonly ReadOnlyMemory<int> _offsets;
     private readonly ReadOnlyMemory<int> _targets;
     private readonly IDisposable? _storage;
@@ -381,6 +383,42 @@ internal sealed class CompressedGraph : IDisposable
     public ReadOnlySpan<int> Offsets => _offsets.Span;
 
     public ReadOnlySpan<int> Targets => _targets.Span;
+
+    /// <summary>The nodes that node 0 reaches on a path that enters none of <paramref name="blocked"/>.</summary>
+    public NodeSet ReachedWithout(IEnumerable<int> blocked, CancellationToken cancellationToken)
+    {
+        int words = (NodeCount + 63) >> 6;
+        NodeSet reached = new(words);
+        NodeSet closed = new(words);
+        foreach (int node in blocked)
+        {
+            closed.Add(node);
+        }
+
+        ReadOnlySpan<int> offsets = Offsets;
+        ReadOnlySpan<int> targets = Targets;
+        Stack<int> pending = new([0]);
+        reached.Add(0);
+        long steps = 0;
+        while (pending.TryPop(out int node))
+        {
+            if ((++steps & (CancellationInterval - 1)) == 0)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            foreach (int target in targets[offsets[node]..offsets[node + 1]])
+            {
+                if (!reached.Contains(target) && !closed.Contains(target))
+                {
+                    reached.Add(target);
+                    pending.Push(target);
+                }
+            }
+        }
+
+        return reached;
+    }
 
     public ReadOnlySpan<int> Successors(int node)
     {

@@ -49,6 +49,7 @@
 
   <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
     <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Grpc.Net.Client" />
     <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="System.CommandLine" />

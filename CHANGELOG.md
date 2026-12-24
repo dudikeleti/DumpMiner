@@ -111,6 +111,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `StartAsync` has returned. It names the service and the call that waits. In `async`,
   such a chain waits for `application-start`. "No known problem was found" before
   ([DM0010](docs/rules/DM0010.md)).
+- DM0106 finds a new `GrpcChannel` for each call. The HTTP/2 connection of a channel that nothing disposed keeps the
+  channel live, so the rule took each for one in use. It now asks whether anything but its own idle connections keeps
+  a handler, which also finds `HttpClient` handlers over HTTP/2, and handlers with a `ConnectCallback` or another
+  callback that leads back to them ([DM0106](docs/rules/DM0106.md)).
 - DM0201, a new rule: the same assembly loaded or generated again and again. It finds
   the assembly that `XmlSerializer` generates at each call of a constructor with an
   `XmlRootAttribute`, copies that `Assembly.Load` makes of the same bytes, and load

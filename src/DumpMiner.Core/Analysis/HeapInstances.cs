@@ -36,6 +36,9 @@ internal enum InstanceKind
     /// </summary>
     HttpConnectionHandler,
 
+    /// <summary>A <c>Grpc.Net.Client.GrpcChannel</c>, which keeps the HTTP handler that a gRPC client's calls go through.</summary>
+    GrpcChannel,
+
     /// <summary>A <c>Microsoft.Extensions.Caching.Memory.MemoryCache</c>, the <c>IMemoryCache</c> that <c>AddMemoryCache</c> registers, or a type derived from it.</summary>
     MemoryCache,
 
@@ -122,6 +125,7 @@ internal sealed class HeapInstances
         "System.TimeProvider+SystemTimeProviderTimer" => InstanceKind.TimeProviderTimer,
         "System.Net.Http.HttpConnectionPool" => InstanceKind.HttpConnectionPool,
         "Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry" => InstanceKind.ExpiredHttpClientFactoryHandler,
+        ClrHttp.GrpcChannelType => InstanceKind.GrpcChannel,
         ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,
         ClrChangeTrackers.StateManagerType => InstanceKind.ChangeTracker,
         ClrServiceScopes.ScopeType => InstanceKind.ServiceScope,

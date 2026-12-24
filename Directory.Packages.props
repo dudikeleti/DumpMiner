@@ -35,6 +35,8 @@
     <!-- What programs subscribe to besides events and tokens, for the scenarios of subscriptions. -->
     <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageVersion Include="System.Reactive" Version="6.1.0" />
+    <!-- gRPC's client, whose channels make HTTP handlers of their own. -->
+    <PackageVersion Include="Grpc.Net.Client" Version="2.85.0" />
     <!-- The cache that code from .NET Framework brings along, in the version of each runtime too. -->
     <PackageVersion Include="System.Runtime.Caching" Version="10.0.16" Condition="$(TargetFramework.StartsWith('net10.0'))" />
     <PackageVersion Include="System.Runtime.Caching" Version="11.0.1" Condition="!$(TargetFramework.StartsWith('net10.0'))" />

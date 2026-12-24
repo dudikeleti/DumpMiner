@@ -47,7 +47,8 @@ internal sealed class HttpClientMisuseRule : IRule
             + "connection pool of their own: the sign of a new HttpClient, or a new handler, for each use. A handler's "
             + "connections serve only its own requests, so each new handler opens new connections: every request pays for a "
             + "new TCP connection and TLS handshake, and the connections left behind hold sockets, and ports in TIME_WAIT, "
-            + "until the process runs out of them. A handler counts as dropped when nothing references its last stage, the "
+            + "until the process runs out of them. A gRPC channel makes a handler of its own, so a new GrpcChannel for each call "
+            + "does the same, and is reported apart. A handler counts as dropped when nothing references its last stage, the "
             + "HttpConnectionHandler, any more and that stage is still in generation 0 or 1, or when only its idle "
             + "connections keep it, or its pool manager, live, which they do until they have been idle for the pool's idle "
             + "timeout. A handler in use may be shared, and so may one whose connection serves a request, such as a "
@@ -61,7 +62,11 @@ internal sealed class HttpClientMisuseRule : IRule
             + "System.Net.Http calls they await, hold two or more different ones of them. .NET Framework, whose HttpClient "
             + "pools connections in another way, is not checked, so the problem is not ruled out there.",
         MessageFormat = CompositeFormat.Parse("{0} HttpClient handlers, each with its own connection pool to {1}, were dropped: a handler made for each use, whose connections no other request reuses."),
+        OtherMessageFormats = [Channels],
     };
+
+    private static readonly CompositeFormat Channels =
+        CompositeFormat.Parse("{0} GrpcChannel objects, each with its own connection pool to {1}, were dropped: a channel made for each use, whose connections no other call reuses.");
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
@@ -114,20 +119,22 @@ internal sealed class HttpClientMisuseRule : IRule
             use = (ConnectionUse)Math.Max((int)use, (int)(poolUse ?? ConnectionUse.Unknown));
         }
 
+        HashSet<ulong> onlyConnections = KeptByConnections(context, found.Pools, uses, stages, cancellationToken);
+        HashSet<ulong> channels = ClrHttp.ChannelManagers(context.Instances);
         Dictionary<ulong, Handler> handlers = [];
-        Dictionary<(string Origin, string Identity), Group> groups = [];
+        Dictionary<(string Origin, string Identity, bool OfChannels), Group> groups = [];
         foreach (HttpPool pool in found.Pools)
         {
             cancellationToken.ThrowIfCancellationRequested();
             ref Handler handler = ref CollectionsMarshal.GetValueRefOrAddDefault(handlers, pool.Manager.Address, out bool seen);
             if (!seen)
             {
-                handler = Classify(pool.Manager, uses[pool.Manager.Address], rotated.Managers, stages, heap, clrHeap);
+                handler = Classify(pool.Manager, uses[pool.Manager.Address], onlyConnections.Contains(pool.Manager.Address), rotated.Managers, stages, heap, clrHeap);
             }
 
             if (handler.State is State.Dropped or State.InUse)
             {
-                Group group = CollectionsMarshal.GetValueRefOrAddDefault(groups, (pool.Origin, handler.Identity), out _) ??= new();
+                Group group = CollectionsMarshal.GetValueRefOrAddDefault(groups, (pool.Origin, handler.Identity, channels.Contains(pool.Manager.Address)), out _) ??= new();
                 (handler.State == State.Dropped ? group.Dropped : group.InUse).Add(pool.Manager.Address);
             }
         }
@@ -138,10 +145,11 @@ internal sealed class HttpClientMisuseRule : IRule
         }
 
         var ranked = groups.Where(static g => g.Value.Dropped.Count > 0)
-            .Select(static g => (g.Key.Origin, g.Key.Identity, g.Value))
+            .Select(static g => (g.Key.Origin, g.Key.Identity, g.Key.OfChannels, g.Value))
             .OrderByDescending(static g => g.Value.Dropped.Count)
             .ThenBy(static g => g.Origin, StringComparer.Ordinal)
             .ThenBy(static g => g.Identity, StringComparer.Ordinal)
+            .ThenBy(static g => g.OfChannels)
             .ToList();
         var reported = ranked.TakeWhile(static g => g.Value.Dropped.Count >= MinHandlers).Take(MaxFindings).ToList();
         var unreadable = new Unreadable(found.Unreadable + uncounted, stages.Unreadable, handlers.Values.Count(static h => h.State == State.Unreadable), rotated.Unreadable);
@@ -178,11 +186,45 @@ internal sealed class HttpClientMisuseRule : IRule
         string? doubt = DoubtGivenStackGaps(
             unreadable.Total > 0 ? $"{unreadable} could not be read, so a count may miss handlers, or include rotated ones." : null,
             heap.UnscannedThreads.Count);
-        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt))]);
+        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.OfChannels, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt))]);
+    }
+
+    /// <summary>
+    /// The pool managers of the live handlers that nothing but their own connections keeps: every path from a root to the
+    /// handler's last stage goes through its connections, a stream one of them reads, or its pools. The manager's settings
+    /// hold the program's callbacks, which can lead back to the program's handler: the certificate callback that every
+    /// <c>HttpClientHandler</c> sets does, and so does a <c>ConnectCallback</c> of an object that holds the handler, as a
+    /// gRPC channel's. A handler with a connection that serves a request is not among them.
+    /// </summary>
+    private static HashSet<ulong> KeptByConnections(
+        RuleContext context, IReadOnlyList<HttpPool> pools, Dictionary<ulong, ConnectionUse> uses, HttpStages stages, CancellationToken cancellationToken)
+    {
+        Dictionary<ulong, ulong[]> live = [];
+        foreach ((ulong manager, ConnectionUse use) in uses)
+        {
+            if (use != ConnectionUse.Serving && stages.ByManager.TryGetValue(manager, out List<ClrObject>? own) &&
+                own.Select(static s => s.Address).Where(context.Heap.IsLive).ToArray() is { Length: > 0 } alive)
+            {
+                live.Add(manager, alive);
+            }
+        }
+
+        if (live.Count == 0)
+        {
+            return [];
+        }
+
+        ReferenceGraph graph = context.Dominators.Graph;
+        IEnumerable<int> connections = pools.Where(p => live.ContainsKey(p.Manager.Address))
+            .SelectMany(ClrHttp.ConnectionSide)
+            .Select(o => graph.NodeOf(o.Address))
+            .Where(static node => node >= 0);
+        NodeSet byOthers = graph.Graph.ReachedWithout(connections, cancellationToken);
+        return [.. live.Where(m => !m.Value.Any(stage => byOthers.Contains(graph.NodeOf(stage)))).Select(static m => m.Key)];
     }
 
     /// <summary>Whether a handler counts, from its pool manager, its connections and the last stage of its handler, and who it connects as.</summary>
-    private static Handler Classify(ClrObject manager, ConnectionUse use, IReadOnlySet<ulong> rotated, HttpStages stages, HeapGraph heap, ClrHeap clrHeap)
+    private static Handler Classify(ClrObject manager, ConnectionUse use, bool onlyConnections, IReadOnlySet<ulong> rotated, HttpStages stages, HeapGraph heap, ClrHeap clrHeap)
     {
         if (rotated.Contains(manager.Address))
         {
@@ -222,10 +264,7 @@ internal sealed class HttpClientMisuseRule : IRule
             return new Handler(State.Unreadable, string.Empty);
         }
 
-        // HttpClientHandler's own certificate callback, in the manager's settings, leads back to the program's handler: a
-        // handler whose only reference is that callback is live only because its connections are.
-        if (own.Exists(stage => heap.IsLive(stage.Address)) &&
-            !(ClrHttp.OwnClientHandler(settings) is { } front && heap.HasSingleReferrer(front.Address)))
+        if (!onlyConnections && own.Exists(stage => heap.IsLive(stage.Address)))
         {
             return new Handler(State.InUse, identity);
         }
@@ -549,12 +588,13 @@ internal sealed class HttpClientMisuseRule : IRule
             ? instance
             : null;
 
-    private static Finding Report(RuleContext context, string origin, string identity, Group group, Dictionary<string, HashSet<ulong>>? methods, List<string> caveatIds, Confidence confidence, string? doubt)
+    private static Finding Report(RuleContext context, string origin, string identity, bool ofChannels, Group group, Dictionary<string, HashSet<ulong>>? methods, List<string> caveatIds, Confidence confidence, string? doubt)
     {
         string count = Count(group.Dropped.Count);
+        (string one, string many) = ofChannels ? ("GrpcChannel object", "GrpcChannel objects") : ("HttpClient handler", "HttpClient handlers");
         string countId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{count} HttpClient handlers{SameWay(identity)} with a connection pool to {origin} were dropped",
+            Title = $"{count} {many}{SameWay(identity)} with a connection pool to {origin} were dropped",
             Name = "dropped-handlers",
             Value = group.Dropped.Count,
             Unit = CounterUnit.Count,
@@ -565,7 +605,7 @@ internal sealed class HttpClientMisuseRule : IRule
         {
             evidenceIds.Add(context.AddEvidence(new CounterEvidence
             {
-                Title = $"{Count(inUse)} more HttpClient {(inUse == 1 ? "handler" : "handlers")}{SameWay(identity)} with a connection pool to {origin} {(inUse == 1 ? "is" : "are")} in use",
+                Title = $"{Count(inUse)} more {(inUse == 1 ? one : many)}{SameWay(identity)} with a connection pool to {origin} {(inUse == 1 ? "is" : "are")} in use",
                 Name = "handlers-in-use",
                 Value = inUse,
                 Unit = CounterUnit.Count,
@@ -583,7 +623,7 @@ internal sealed class HttpClientMisuseRule : IRule
         {
             evidenceIds.Add(context.AddEvidence(new CounterEvidence
             {
-                Title = $"Running calls of {method} hold {Count(held.Count)} different HttpClient handlers in use with a connection pool to {origin}",
+                Title = $"Running calls of {method} hold {Count(held.Count)} different {many} in use with a connection pool to {origin}",
                 Name = "handlers-held-by-running-method",
                 Value = held.Count,
                 Unit = CounterUnit.Count,
@@ -601,8 +641,9 @@ internal sealed class HttpClientMisuseRule : IRule
                 new MessageArgument { Text = count, EvidenceId = countId },
                 new MessageArgument { Text = identity.Length == 0 ? origin : $"{origin} (as one user or with one client certificate)", EvidenceId = countId },
             ],
-            subjects: [Subject.Type(ClrHttp.HttpClientType), .. running.Select(static m => Subject.Method(m.Key))],
+            subjects: [Subject.Type(ofChannels ? ClrHttp.GrpcChannelType : ClrHttp.HttpClientType), .. running.Select(static m => Subject.Method(m.Key))],
             evidenceIds: evidenceIds,
+            messageFormat: ofChannels ? Channels : null,
             doubt: doubt);
     }
 

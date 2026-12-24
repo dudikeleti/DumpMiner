@@ -91,6 +91,8 @@ internal static class ScenarioCatalog
         HttpClientScenario.PerRequest,
         HttpClientScenario.PlainHttp,
         HttpClientScenario.Shared,
+        Http2ClientScenario.PerCall,
+        Http2ClientScenario.InUse,
         AsyncHangScenario.Hung,
         AsyncHangScenario.Waiting,
         new AsyncGateScenario(),
