@@ -223,9 +223,10 @@ public sealed partial class SosAgreementTests
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
 
         HeapVerificationReport report = Read(AnalysisJsonContext.Default.HeapVerificationReport, "verify-heap", dump, "--offline", "--top", "0");
-        string output = Assert.Single(Sos(sos, dump, runtimeDirectory, ["verifyheap"]));
+        using var walkable = new WalkableDump(dump);
+        string output = Assert.Single(Sos(sos, walkable.DumpPath, runtimeDirectory, ["verifyheap"]));
 
-        Assert.Equal(SosVerified(output), (report.Objects, report.Corruptions!.Total));
+        Assert.Equal(SosVerified(output), (report.Objects + walkable.Fillers, report.Corruptions!.Total));
         Assert.Equal(0, report.Corruptions.Total);
     }
 
@@ -286,19 +287,20 @@ public sealed partial class SosAgreementTests
             ("no sync block index", headerSlot, 0),
             ("sync block index 0", headerSlot, (ulong)0x08000000 << 32),
         ];
+        using var walkable = new WalkableDump(dump);
         string folder = Directory.CreateTempSubdirectory("dumpminer-corrupt-").FullName;
         try
         {
             foreach ((string name, ulong address, ulong value) in damages)
             {
                 string copy = Path.Combine(folder, "dump.dmp");
-                File.Copy(dump, copy, overwrite: true);
+                File.Copy(walkable.DumpPath, copy, overwrite: true);
                 WriteToDump(copy, address, value);
 
                 HeapVerificationReport report = Read(AnalysisJsonContext.Default.HeapVerificationReport, "verify-heap", copy, "--offline", "--top", "0");
                 string output = Assert.Single(Sos(sos, copy, runtimeDirectory, ["verifyheap"]));
 
-                Assert.Equal(SosVerified(output), (report.Objects, report.Corruptions!.Total));
+                Assert.Equal(SosVerified(output), (report.Objects + walkable.Fillers, report.Corruptions!.Total));
                 Assert.True(report.Corruptions.Total > 0, name);
                 Assert.Equal(
                     SosCorruptions(output).Order(),

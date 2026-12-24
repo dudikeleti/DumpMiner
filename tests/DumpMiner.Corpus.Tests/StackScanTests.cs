@@ -311,9 +311,11 @@ public sealed class StackScanTests
                 continue;
             }
 
-            HashSet<ulong> held = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior).Select(static r => r.Object.Address)];
+            // The runtime of .NET Framework also reports values that are no object's address, such as 1.
+            ClrStackRoot[] reported = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior)];
+            HashSet<ulong> held = [.. reported.Where(static r => r.Object.IsValid).Select(static r => r.Object.Address)];
             Assert.Subset(counted[HeapGraph.StackRootName(thread.ManagedThreadId)].ToHashSet(), held);
-            Assert.Equal(held.Count == 0, unscanned.Contains(thread.Address));
+            Assert.Equal(reported.Length == 0, unscanned.Contains(thread.Address));
             references += held.Count;
         }
 
