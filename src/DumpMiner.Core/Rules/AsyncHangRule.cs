@@ -1116,7 +1116,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         }
 
         from = null;
-        foreach (ClrHandle handle in runtime.EnumerateHandles().Where(static h => !h.IsStrong))
+        foreach (ClrHandle handle in runtime.EnumerateHandles().Where(static h => !HandleTable.IsRoot(h)))
         {
             Step();
             Visit(handle.Object.Address);

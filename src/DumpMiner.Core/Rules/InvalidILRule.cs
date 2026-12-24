@@ -311,7 +311,9 @@ internal sealed class InvalidILRule : IRule
     /// <summary>
     /// The methods a profiler gave IL that the dump lists: those of every module that run a ReJIT version, then those given
     /// a body with <c>SetILFunctionBody</c> where the runtime describes the module's table of such bodies (.NET 11 and
-    /// later). A body of a method the runtime has not loaded has no method descriptor and is left out.
+    /// later). A body of a method the runtime has not loaded has no method descriptor and is left out. A module emitted
+    /// while the program ran has none: a profiler can neither ReJIT nor rewrite it, and the runtime keeps the module's own
+    /// IL where it keeps a profiler's.
     /// </summary>
     private static IEnumerable<ClrMethod> Rewritten(DumpSession session, CancellationToken cancellationToken)
     {
@@ -320,12 +322,11 @@ internal sealed class InvalidILRule : IRule
             yield break;
         }
 
-        foreach (ClrModule module in runtime.EnumerateModules())
+        foreach (ClrModule module in runtime.EnumerateModules().Where(static m => !m.IsDynamic))
         {
             cancellationToken.ThrowIfCancellationRequested();
             IEnumerable<ulong> rejit = dac.RejitMethods(module.Address, out _) ?? [];
-            // The bodies of a module emitted while the program ran are its own.
-            IEnumerable<ulong> bodies = module.IsDynamic ? [] : (session.ProfilerBodies(module, out _) ?? []).Select(b => dac.MethodDescOf(module.Address, b.Token, methodTable: 0));
+            IEnumerable<ulong> bodies = (session.ProfilerBodies(module, out _) ?? []).Select(b => dac.MethodDescOf(module.Address, b.Token, methodTable: 0));
             foreach (ulong methodDesc in rejit.Concat(bodies).Where(static md => md != 0).Distinct())
             {
                 if (runtime.GetMethodByHandle(methodDesc) is { } method)

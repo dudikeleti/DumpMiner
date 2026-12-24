@@ -31,7 +31,7 @@ public sealed class CorpusLabelTests
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
-        "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
+        "native-memory", "repeated-assembly", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
         "exception-storm",
         "high-cpu",
         "fatal-error",
@@ -1971,6 +1971,35 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "assemblies-loaded-again":
+                {
+                    // As many modules as the process counted, and as many as each of the methods was called.
+                    ILookup<string, ClrModule> modules = AssembliesByOrigin(dump.Runtime);
+                    JsonNode loaded = facts["loaded"]!;
+                    Assert.Equal(loaded["fromBytes"]!.GetValue<int>(), modules["bytes"].Count());
+                    Assert.Equal(loaded["fromFile"]!.GetValue<int>(), modules["file"].Count());
+                    Assert.Equal(loaded["generated"]!.GetValue<int>(), modules["generated"].Count());
+                    JsonArray repeated = facts["repeated"]!.AsArray();
+                    Assert.Equal(repeated[0]!["copies"]!.GetValue<int>(), loaded["generated"]!.GetValue<int>());
+                    Assert.Equal(repeated[1]!["copies"]!.GetValue<int>(), loaded["fromBytes"]!.GetValue<int>());
+                    Assert.Equal(repeated[2]!["copies"]!.GetValue<int>(), loaded["fromFile"]!.GetValue<int>());
+
+                    // What holds the load contexts: the list has a type of each.
+                    IEnumerable<ClrObject> held = ListItems(dump.StaticObject(repeated[2]!["heldBy"]!.GetValue<string>()));
+                    Assert.Equal(modules["file"].Select(static m => m.Address).Order(), held.Select(static t => t.AsRuntimeType()!.Module.Address).Order());
+                    break;
+                }
+
+            case "assemblies-in-use":
+                {
+                    ILookup<string, ClrModule> modules = AssembliesByOrigin(dump.Runtime);
+                    Assert.Equal(facts["serializers"]!.GetValue<int>(), modules["generated"].Count());
+                    Assert.Equal(facts["formulas"]!.GetValue<int>(), modules["bytes"].Count());
+                    Assert.Equal(facts["checkedAndUnloaded"]!.GetValue<int>(), modules["file"].Count());
+                    Assert.Equal(0, facts["leftAfterCollection"]!.GetValue<int>());
+                    break;
+                }
+
             case "memory-cache-unbounded" or "memory-cache-size-limit":
                 {
                     // Each request had a key of its own, so each rendered a page. Without a size limit the cache keeps an entry
@@ -2452,6 +2481,12 @@ public sealed class CorpusLabelTests
     }
 
     /// <summary>The elements of a <c>List&lt;T&gt;</c> of references, empty slots included.</summary>
+    // The generated modules, and the copies of the tariffs by whether they have a file.
+    private static ILookup<string, ClrModule> AssembliesByOrigin(ClrRuntime runtime) =>
+        runtime.EnumerateModules()
+            .Where(static m => m.IsDynamic || m.EnumerateTypeDefToMethodTableMap().Any(t => m.AppDomain.Runtime.GetTypeByMethodTable(t.MethodTable)?.Name == "Supplier.Tariff"))
+            .ToLookup(static m => m.IsDynamic ? "generated" : Path.IsPathRooted(m.Name) ? "file" : "bytes");
+
     private static IEnumerable<ClrObject> ListItems(ClrObject list)
     {
         ClrArray items = list.ReadObjectField("_items").AsArray();

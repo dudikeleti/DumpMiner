@@ -121,6 +121,8 @@ internal static class ScenarioCatalog
         MemoryCacheScenario.Limited,
         RuntimeCacheScenario.Lasting,
         RuntimeCacheScenario.Expiring,
+        new RepeatedAssembliesScenario(),
+        new AssembliesInUseScenario(),
         HotLoopScenario.Endless,
         HotLoopScenario.InProgress,
         RegexScenario.Backtracking,

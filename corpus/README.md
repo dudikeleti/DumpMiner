@@ -115,6 +115,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `memory-cache-size-limit` | trap: the same storefront with a `SizeLimit` of 6,000 and a size of 1 per page: the cache compacts and holds at most 6,000 pages | live |
 | `runtime-caching-no-expiration` | a map service caches 640 squares and the names on them for each of 12 editions of its data, under keys with the edition, in `MemoryCache.Default` and in a cache of its own of `System.Runtime.Caching` whose `cacheMemoryLimitMegabytes` is 8: the entries never expire, the limit has no effect on .NET, and all 15,360 are there | live |
 | `runtime-caching-expiring` | trap: the same caches, as large, with a sliding expiration of 20 minutes for each entry | live |
+| `assemblies-loaded-again` | an energy supplier's service has loaded or generated an assembly again at each call, three ways: `ReadingImport.Read` made an `XmlSerializer` with a root of its own for each of 300 documents, `QuoteDesk.Quote` loaded the compiled tariffs from their bytes for each of 200 quotes, and `TariffCheck.Run` checked 150 tariff files in a collectible `AssemblyLoadContext` each, but a static list still holds the type it checked | live |
+| `assemblies-in-use` | trap: the service keeps a serializer for each of 150 grid operators and the compiled price formula of each of 120 contracts, and has just checked 130 tariff files in load contexts that nothing holds any more, which the next garbage collections unload | live |
 | `hot-loop` | three `Repricer` threads run `PriceSolver.Converge`, whose estimates swing between two prices and never come within the tolerance, so each spins on a processor for as long as the process lives | live |
 | `report-in-progress` | trap: one thread adds up a quarter's ledger in `QuarterlyReport.TotalLedger` and another computes an archive's checksum in `QuarterlyReport.ChecksumArchive`; both run, but each computation ends after minutes, and no method runs on two threads | live |
 | `regex-backtracking` | four requests on a thread pool limited to four threads check listing titles, long runs of letters that end with `!`, in `ListingValidator.HasValidTitle` with an interpreted `^(\w+\s?)*$` and no match timeout: the nested quantifiers make the engine try exponentially many ways to split the letters, and three more requests wait in the pool's queue | live |
@@ -156,9 +158,10 @@ accounts for (nor a lock problem, a leak or memory growth), `dedicated-workers`
 does not start a thread for each item of work, `aspnetcore-slow-dependency` is
 not sync over async, `efcore-import-in-progress`, `efcore-units-of-work`,
 `memory-cache-size-limit` and `runtime-caching-expiring` are not memory growth
-or a leak, and `report-in-progress`, `regex-scan` and `native-waits` do not
-keep processors busy without end. A rule that fires on them is wrong, and the
-evaluation counts it as a false positive.
+or a leak, `assemblies-in-use` loads no assembly that it does not need, and
+`report-in-progress`, `regex-scan` and `native-waits` do not keep processors
+busy without end. A rule that fires on them is wrong, and the evaluation counts
+it as a false positive.
 
 The `profiler-rewritten-il` scenarios run with the corpus profiler, a CLR
 profiler written in C without the runtime's headers

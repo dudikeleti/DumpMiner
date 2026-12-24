@@ -127,11 +127,11 @@ internal sealed class HeapGraph
         _dependentKeys = [.. runtime.EnumerateHandles().Where(static h => h.HandleKind == ClrHandleKind.Dependent).Select(static h => h.Object.Address)];
 
         _threadStatics = new ThreadStaticDefinitions([], [], []);
-        List<(HeapRoot Root, ulong Slot)> statics = [.. StaticRoots(runtime, _threadStatics, cancellationToken)];
+        List<StaticRoot> statics = [.. StaticRoots(runtime, _threadStatics, cancellationToken)];
         _staticSlots = [.. statics.Select(static s => s.Slot).Order()];
         _threadStaticSlots.UnionWith(statics.Where(static s => s.Root.Kind == RootKind.ThreadStatic).Select(static s => s.Slot));
         Stack<MarkFrame> pending = new();
-        foreach (HeapRoot root in statics.Select(static s => s.Root).Concat(HandleRoots(runtime)).Concat(FinalizerRoots(_heap)))
+        foreach (HeapRoot root in statics.Where(static s => s.LoaderAllocator == 0).Select(static s => s.Root).Concat(HandleRoots(runtime)).Concat(FinalizerRoots(_heap)))
         {
             _rootReferences.Add(root);
             Mark(root, pending);
@@ -142,8 +142,11 @@ internal sealed class HeapGraph
         _threadStorage.UnionWith(storage.SelectMany(static s => s.Containers.Select(static c => c.Address).Prepend(s.Array.Address)));
         _longestThreadStorage = storage.Select(static s => s.Array.Length).DefaultIfEmpty().Max();
         AddStackRoots(runtime, pending);
+        List<IGrouping<ulong, StaticRoot>> collectible = [.. statics.Where(static s => s.LoaderAllocator != 0).GroupBy(static s => s.LoaderAllocator)];
+        AddCollectibleStaticRoots(collectible, pending);
         AddInstantiationThreadStaticRoots(threads, pending);
         AddThreadStorageRoots(threads, storage, pending);
+        AddCollectibleStaticRoots(collectible, pending);
         _threadStatics = null;
         _objectStarts = null;
         _walkedSegments.Clear();
@@ -489,9 +492,9 @@ internal sealed class HeapGraph
     // Static fields, then [ThreadStatic] fields. ClrMD lists no root for the value a thread holds in a [ThreadStatic]
     // field, which keeps it alive while the thread runs, so each such value is a root of its own. A module lists one
     // type per definition, so the thread-static fields of a generic type are only recorded here, for its instantiations.
-    private static IEnumerable<(HeapRoot Root, ulong Slot)> StaticRoots(ClrRuntime runtime, ThreadStaticDefinitions threadStatics, CancellationToken cancellationToken)
+    private static IEnumerable<StaticRoot> StaticRoots(ClrRuntime runtime, ThreadStaticDefinitions threadStatics, CancellationToken cancellationToken)
     {
-        List<(string Name, ClrThreadStaticField Field)> threadStaticFields = [];
+        List<(string Name, ClrThreadStaticField Field, ulong LoaderAllocator)> threadStaticFields = [];
         bool firstDomain = true;
         foreach (ClrAppDomain domain in runtime.AppDomains)
         {
@@ -500,11 +503,12 @@ internal sealed class HeapGraph
                 cancellationToken.ThrowIfCancellationRequested();
                 foreach (ClrType type in TypesWithStaticFields(module))
                 {
+                    ulong loaderAllocator = type.IsCollectible ? LoaderAllocatorOf(type) : 0;
                     foreach (ClrStaticField field in type.StaticFields)
                     {
                         if (field.IsObjectReference && field.IsInitialized(domain) && field.ReadObject(domain) is { IsValid: true } value)
                         {
-                            yield return (new HeapRoot(RootKind.StaticField, QualifiedName(type, field), value.Address), field.GetAddress(domain));
+                            yield return new StaticRoot(new HeapRoot(RootKind.StaticField, QualifiedName(type, field), value.Address), field.GetAddress(domain), loaderAllocator);
                         }
                     }
 
@@ -512,7 +516,7 @@ internal sealed class HeapGraph
                     {
                         threadStatics.Types.Add(type.MethodTable);
                         threadStatics.Definitions.Add((module.Address, type.MetadataToken));
-                        threadStaticFields.AddRange(type.ThreadStaticFields.Where(static f => f.IsObjectReference).Select(f => (QualifiedName(type, f), f)));
+                        threadStaticFields.AddRange(type.ThreadStaticFields.Where(static f => f.IsObjectReference).Select(f => (QualifiedName(type, f), f, loaderAllocator)));
                         threadStatics.Structs.AddRange(StructFields(type));
                     }
                 }
@@ -524,12 +528,34 @@ internal sealed class HeapGraph
         foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach ((string name, ClrThreadStaticField field) in threadStaticFields)
+            foreach ((string name, ClrThreadStaticField field, ulong loaderAllocator) in threadStaticFields)
             {
                 if (field.IsInitialized(thread) && field.ReadObject(thread) is { IsValid: true } value)
                 {
-                    yield return (new HeapRoot(RootKind.ThreadStatic, name, value.Address), field.GetAddress(thread));
+                    yield return new StaticRoot(new HeapRoot(RootKind.ThreadStatic, name, value.Address), field.GetAddress(thread), loaderAllocator);
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The object that stands for all the types of an assembly that can be unloaded: its load context goes once nothing holds
+    /// it, and each object of such a type does. 0 for a type that stays until the process ends, and when the dump lacks it.
+    /// </summary>
+    internal static ulong LoaderAllocatorOf(ClrType type) =>
+        type.IsCollectible && type.LoaderAllocatorHandle is var handle and not 0 ? type.Heap.Runtime.DataTarget.DataReader.ReadPointer(handle) : 0;
+
+    // The fields of a type that can be unloaded, thread-static ones too, keep their objects alive only as long as something else keeps its
+    // loader allocator: the garbage collector follows them from there. What one of them holds can keep another's.
+    private void AddCollectibleStaticRoots(List<IGrouping<ulong, StaticRoot>> statics, Stack<MarkFrame> pending)
+    {
+        while (statics.FindAll(s => IsLive(s.Key)) is { Count: > 0 } reached)
+        {
+            statics.RemoveAll(s => IsLive(s.Key));
+            foreach (StaticRoot root in reached.SelectMany(static s => s))
+            {
+                _rootReferences.Add(root.Root);
+                Mark(root.Root, pending);
             }
         }
     }
@@ -767,7 +793,7 @@ internal sealed class HeapGraph
 
     private static IEnumerable<HeapRoot> HandleRoots(ClrRuntime runtime) =>
         runtime.EnumerateHandles()
-            .Where(static h => h.IsStrong && h.Object.IsValid)
+            .Where(static h => HandleTable.IsRoot(h) && h.Object.IsValid)
             .Select(static h => new HeapRoot(RootKind.Handle, $"{HandleName(h.HandleKind)} to {h.Object.Type?.DisplayName ?? UnknownType}", h.Object.Address));
 
     private static IEnumerable<HeapRoot> FinalizerRoots(ClrHeap heap) =>
@@ -921,7 +947,8 @@ internal sealed class HeapGraph
 
     // The key of a dependent handle, such as that of a ConditionalWeakTable entry, keeps the handle's other object alive
     // as a field of its own would, also when its type has no reference fields, as a plain object made to be a key.
-    private bool HasReferences(ClrObject obj, ClrType type) => type.ContainsPointers || _dependentKeys.Contains(obj.Address);
+    // So does an object whose type can be unloaded keep the type's loader allocator, whose arrays hold what the type needs.
+    private bool HasReferences(ClrObject obj, ClrType type) => type.ContainsPointers || type.IsCollectible || _dependentKeys.Contains(obj.Address);
 
     // Null for an array of references, whose elements ReadElements reads directly, unless a dependent handle adds one.
     private IEnumerator<ulong>? ReferencesOf(ClrObject obj, ClrType type) =>
@@ -1118,6 +1145,12 @@ internal sealed class HeapGraph
                 foreach (ulong register in registers)
                 {
                     AddStackWord(register, rootName, pending, referenced);
+                }
+
+                // A method that runs keeps its assembly from being unloaded, though no word of the stack need say so.
+                foreach (ClrType type in frames.Select(static f => f.Method?.Type).OfType<ClrType>().Where(static t => t.IsCollectible).Distinct())
+                {
+                    AddStackWord(LoaderAllocatorOf(type), rootName, pending, referenced);
                 }
 
                 ulong address = stackPointer & ~(ulong)(_pointerSize - 1);
@@ -1542,6 +1575,12 @@ internal interface IChildVisitor
     /// <summary>The next references; the span is valid only during the call.</summary>
     void Visit(scoped ReadOnlySpan<ulong> children);
 }
+
+/// <summary>A static or thread-static field that holds an object.</summary>
+/// <param name="Root">The field as a root.</param>
+/// <param name="Slot">Where the runtime keeps the field.</param>
+/// <param name="LoaderAllocator">What the field lives as long as; 0 when it lives until the process, or its thread, ends.</param>
+internal sealed record StaticRoot(HeapRoot Root, ulong Slot, ulong LoaderAllocator);
 
 /// <summary>Receives a live object that a <see cref="HeapGraph"/> collects, with the root that first reached it.</summary>
 internal delegate void CollectedObject(ulong address, ulong size, ClrType type, HeapRoot root);

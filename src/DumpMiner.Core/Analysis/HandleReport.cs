@@ -263,6 +263,13 @@ public sealed class HandleTable
     internal const ClrHandleKind WeakInteriorPointer = (ClrHandleKind)10;
     internal const ClrHandleKind CrossReference = (ClrHandleKind)11;
 
+    /// <summary>
+    /// Whether a handle keeps its object alive by itself. ClrMD takes each kind that it does not name for a strong one, so
+    /// the handles the runtime has to the RuntimeType and the statics of each type that can be unloaded, which are weak,
+    /// would look like what keeps an assembly from being unloaded.
+    /// </summary>
+    internal static bool IsRoot(ClrHandle handle) => handle.IsStrong && handle.HandleKind != WeakInteriorPointer;
+
     internal static GCHandleKind KindOf(ClrHandleKind kind) => kind switch
     {
         ClrHandleKind.Strong => GCHandleKind.Strong,

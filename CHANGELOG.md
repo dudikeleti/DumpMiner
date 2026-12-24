@@ -96,6 +96,13 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `MemoryCache.Default`, whose entries never expire. On .NET their
   `cacheMemoryLimitMegabytes` has no effect, and the finding says so when one is set
   ([DM0107](docs/rules/DM0107.md)).
+- DM0201, a new rule: the same assembly loaded or generated again and again. It finds
+  the assembly that `XmlSerializer` generates at each call of a constructor with an
+  `XmlRootAttribute`, copies that `Assembly.Load` makes of the same bytes, and load
+  contexts that were unloaded but that something still holds. It names the method
+  that makes the call, and what holds the contexts. Nearly all of what such copies
+  take is outside the managed heap, so DM0200 at best said that native memory was
+  large ([DM0201](docs/rules/DM0201.md)).
 
 ### Changed
 
@@ -118,6 +125,18 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   The lambda now stands for the object it runs for, and a real leak through lambdas
   names that object's type. Lambdas that an async call waits for, such as one that
   completes a `TaskCompletionSource` at the next event, were reported too.
+- The runtime's weak handles to the types and statics of an assembly in a collectible
+  `AssemblyLoadContext` counted as strong ones. `roots` then named "strong handle to
+  System.RuntimeType" as what kept a context alive that nothing held, and everything
+  that such a context keeps counted as live. What the static fields of its types hold is
+  now live only as long as something else holds the context, as for the garbage
+  collector.
+- DM0014 took most of the time of an analysis when a process had generated thousands of
+  assemblies: 12 of 14 seconds with 2,800.
+- `modules --image` could not read the headers of an assembly's file smaller than 4 KiB.
+- `modules`, `list_modules` and the desktop app list a file that several load contexts
+  loaded once, as it is in memory once, and did not say that there are more. They now
+  give how many times it is loaded (`timesLoaded`).
 - `stack`, `get_stack` and the desktop app showed neither arguments nor locals of
   a frame with an `int`, a `bool` or another number among them, when the dump was a
   heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of

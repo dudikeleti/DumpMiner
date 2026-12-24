@@ -32,6 +32,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0107](DM0107.md) | Memory cache without a size limit | `memory-growth` | heap | objects |
 | [DM0108](DM0108.md) | Database context that tracks entities it is done with | `memory-growth` | heap | objects |
 | [DM0200](DM0200.md) | Native memory outside the runtime | `native-memory` | stacks | objects |
+| [DM0201](DM0201.md) | Same assembly loaded again and again | `repeated-assembly` | heap | objects |
 
 IDs are grouped by what a rule reads: DM00xx threads, locks and exceptions,
 DM01xx the managed heap, DM02xx the process's memory as a whole.

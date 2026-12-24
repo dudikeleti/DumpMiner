@@ -36,5 +36,6 @@ internal static class BuiltInRules
         new TimerLeakRule(),
         new HttpClientMisuseRule(),
         new NativeMemoryRule(),
+        new RepeatedAssemblyRule(),
     ];
 }

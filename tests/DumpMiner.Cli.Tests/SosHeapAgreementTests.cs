@@ -360,10 +360,13 @@ public sealed partial class SosAgreementTests
         Dictionary<ulong, LiveType> byTable = report.Types!.Items.ToDictionary(t => Address(t.MethodTable!));
         // The runtime keeps thread-static fields in arrays of Object, which SOS counts as live objects. Here each field is a
         // root of its own and such an array counts as dead, so this type can have a few less.
+        // SOS also takes the weak handles that the runtime has to the types of an assembly it can unload for roots, so what
+        // is left of a load context that nothing holds is live to it: of each type, at most one object for each context.
+        int dropped = report.Types.Items.Where(static t => t.Type == "System.Reflection.LoaderAllocator").Sum(static t => (int)(t.Count - t.Live!.Count));
         string[] missed = [.. SosStatistics(output)
             .Where(r => r.Name is not ("Free" or "System.Object[]"))
             .Select(r => (Sos: r, Live: byTable[r.Table].Live!))
-            .Where(static r => r.Live.Count < r.Sos.Count || r.Live.Bytes < r.Sos.Bytes)
+            .Where(r => r.Live.Count < r.Sos.Count - dropped || (r.Live.Bytes < r.Sos.Bytes && r.Live.Count >= r.Sos.Count))
             .Select(static r => $"{r.Sos.Name} ({r.Sos.Table:x}): SOS {r.Sos.Count} live objects of {r.Sos.Bytes} bytes, DumpMiner {r.Live.Count} of {r.Live.Bytes}.")];
         Assert.True(missed.Length == 0, string.Join('\n', missed));
     }
