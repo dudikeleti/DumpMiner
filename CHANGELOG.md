@@ -82,6 +82,10 @@ and this project adheres to
   ran, as every other report does, and so says which download failed.
 - `method` names the IL clause of the `finally` that a `foreach` compiles to in a
   release build, which it left empty in the table of native exception clauses.
+- `stack` showed one native frame of a thread that stopped where Control Flow Guard
+  checks an indirect call, on Windows 11 24H2, Windows Server 2025 and later: they
+  keep the check in a page that belongs to no module. It now shows the caller, and
+  all the frames after it.
 
 ## [2.2.0] - 2026-12-23
 

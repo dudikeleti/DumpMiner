@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
@@ -134,13 +135,40 @@ public sealed class NativeUnwindingTests
         ulong clock = Enumerable.Range(0, (int)(kernel.End - kernel.Base)).Select(i => kernel.Base + (ulong)i)
             .First(a => kernel.FindSymbol(a) is { Offset: 0, Name: "clock_gettime" });
 
+        CalledByANativeThread(session, clock, kernel);
+    }
+
+    // Since Windows 11 24H2 and Windows Server 2025, a guarded indirect call goes through a function in a page that
+    // Windows maps right after ntdll's image and lists in no module.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_stopped_in_the_page_after_ntdll_is_unwound_to_the_code_that_called_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        IDataReader memory = session.Target.DataReader;
+        Assert.SkipUnless(memory.TargetPlatform == OSPlatform.Windows && NativeStack.Supports(memory), $"{id} is a dump of {memory.TargetPlatform} {memory.Architecture}.");
+
+        ulong image = session.Target.EnumerateModules().Single(m => Path.GetFileName(m.FileName).Equals("ntdll.dll", StringComparison.OrdinalIgnoreCase)).ImageBase;
+        ulong page = session.NativeModules.Find(image)!.End;
+        MapRegion? region = session.MemoryMap?.AnyRegionAt(page);
+        Assert.SkipUnless(region?.AllocationBase == image, $"{id}: Windows mapped no page of ntdll's after its image: {region}.");
+
+        CalledByANativeThread(session, page + 0x40, module: null);
+    }
+
+    // A thread without managed code whose innermost frame calls the instruction, which keeps nothing on the stack: its
+    // frames are those it had, after the new one.
+    private static void CalledByANativeThread(DumpSession session, ulong instruction, NativeModule? module)
+    {
+        IDataReader memory = session.Target.DataReader;
         uint thread = ((IThreadReader)memory).EnumerateOSThreadIds().First(t => session.Runtime!.Threads.All(m => m.OSThreadId != t));
         NativeEntry[] before = Walk(memory);
-        Assert.True(before.Length > 1, $"{id}: OS thread {thread} has {before.Length} native frames.");
+        Assert.True(before.Length > 1, $"OS thread {thread} has {before.Length} native frames.");
 
-        NativeEntry[] after = Walk(new ThreadStoppedAt(memory, thread, clock, before[0].StackPointer - 8, before[0].InstructionPointer));
+        NativeEntry[] after = Walk(new ThreadStoppedAt(memory, thread, instruction, before[0].StackPointer - 8, before[0].InstructionPointer));
 
-        Assert.Equal((clock, before[0].StackPointer - 8, kernel, (UnwindNote?)null), (after[0].InstructionPointer, after[0].StackPointer, after[0].Module, after[0].Note));
+        Assert.Equal((instruction, before[0].StackPointer - 8, module, (UnwindNote?)null), (after[0].InstructionPointer, after[0].StackPointer, after[0].Module, after[0].Note));
         Assert.Equal(before.Select(f => (f.InstructionPointer, f.StackPointer, f.Module)), after[1..].Select(f => (f.InstructionPointer, f.StackPointer, f.Module)));
 
         NativeEntry[] Walk(IDataReader reader) =>

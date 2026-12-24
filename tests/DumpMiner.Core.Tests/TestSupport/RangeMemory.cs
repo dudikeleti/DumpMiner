@@ -7,14 +7,14 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.TestSupport;
 
-/// <summary>Memory of a dumped process that holds only the given ranges.</summary>
-internal sealed class RangeMemory(Dictionary<ulong, byte[]> ranges) : IDataReader
+/// <summary>Memory of a dumped x64 process that holds only the given ranges, and the registers of <paramref name="thread"/>.</summary>
+internal sealed class RangeMemory(Dictionary<ulong, byte[]> ranges, OSPlatform? platform = null, (uint Id, ulong Rip, ulong Rsp)? thread = null) : IDataReader
 {
     public string DisplayName => "test";
 
     public bool IsThreadSafe => true;
 
-    public OSPlatform TargetPlatform => OSPlatform.Linux;
+    public OSPlatform TargetPlatform => platform ?? OSPlatform.Linux;
 
     public Architecture Architecture => Architecture.X64;
 
@@ -24,7 +24,17 @@ internal sealed class RangeMemory(Dictionary<ulong, byte[]> ranges) : IDataReade
 
     public IEnumerable<ModuleInfo> EnumerateModules() => [];
 
-    public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context) => false;
+    public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context)
+    {
+        if (threadID != thread?.Id)
+        {
+            return false;
+        }
+
+        context.Clear();
+        MemoryMarshal.AsRef<AMD64Context>(context) = new AMD64Context { ContextFlags = contextFlags, Rip = thread.Value.Rip, Rsp = thread.Value.Rsp };
+        return true;
+    }
 
     public void FlushCachedData()
     {
