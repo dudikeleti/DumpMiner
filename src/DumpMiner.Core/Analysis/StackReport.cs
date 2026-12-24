@@ -953,7 +953,7 @@ internal sealed record StackWalk(
         // frame, though it reports what the thread holds from its last call to native code outwards.
         bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
         // A stack that overflowed holds hundreds of thousands of frames; the innermost show the recursion.
-        ClrStackFrame[] walked = hasRegisters ? [.. thread.EnumerateStackTrace(includeContext: withRegisters, maxFrames: ClrMapping.MaxStackDepth + 1)] : [];
+        ClrStackFrame[] walked = hasRegisters ? [.. ThreadWalk.Frames(thread, includeContext: withRegisters, maxFrames: ClrMapping.MaxStackDepth + 1)] : [];
         bool cut = walked.Length > ClrMapping.MaxStackDepth;
         // ClrMD names no dynamic method, such as the code of a compiled regular expression; the runtime's library does.
         ClrStackFrame[] frames = [.. walked.Take(ClrMapping.MaxStackDepth).Where(f => ClrMapping.Frame(f) is not null || StackReport.DynamicMethodAt(session.Dac, f) is not null)];

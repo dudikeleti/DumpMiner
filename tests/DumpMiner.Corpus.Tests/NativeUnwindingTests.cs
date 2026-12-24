@@ -51,7 +51,7 @@ public sealed class NativeUnwindingTests
             using var set = new NativeModuleSet(modules, damaged, _ => null);
             foreach (uint thread in threads)
             {
-                ClrStackFrame[] frames = managed.TryGetValue(thread, out ClrThread? clrThread) ? [.. clrThread.EnumerateStackTrace(includeContext: true)] : [];
+                ClrStackFrame[] frames = managed.TryGetValue(thread, out ClrThread? clrThread) ? [.. ThreadWalk.Frames(clrThread, includeContext: true)] : [];
                 NativeEntry[] native = [.. NativeStack.Read(set, damaged, dump.Runtime, thread, frames, cut: false, cancellationToken).OfType<NativeEntry>()];
                 Assert.InRange(native.Length, 0, (frames.Length + 1) * NativeStack.MaxNativeFrames);
                 foreach (NativeEntry frame in native)
@@ -102,7 +102,7 @@ public sealed class NativeUnwindingTests
         byte[] registers = new byte[Marshal.SizeOf<AMD64Context>()];
         var (thread, frames, found) = runtime.Threads
             .Where(t => t.IsAlive && memory.GetThreadContext(t.OSThreadId, ControlAndInteger, registers))
-            .Select(t => (Thread: t, Frames: (ClrStackFrame[])[.. t.EnumerateStackTrace(includeContext: true)]))
+            .Select(t => (Thread: t, Frames: (ClrStackFrame[])[.. ThreadWalk.Frames(t, includeContext: true)]))
             .Select(t => (t.Thread, t.Frames, Caller: t.Frames.FirstOrDefault(static f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null, StackPointer: > 8 })))
             .FirstOrDefault(t => t.Caller is not null);
         Assert.SkipWhen(found is null, $"{id}: no thread runs managed code.");
@@ -120,8 +120,7 @@ public sealed class NativeUnwindingTests
     }
 
     // The runtime compiles a method outside every module. ClrMD names no method for the code of a dynamic one, such as a
-    // compiled regular expression's, and it also lists a thread's native instruction as a frame without a method. The
-    // runtime's walk from the crash of damaged-reference, in the runtime's own code, makes up a frame where no memory is.
+    // compiled regular expression's, and it also lists a thread's native instruction as a frame without a method.
     [Theory]
     [MemberData(nameof(Cases))]
     public void Every_managed_frame_outside_modules_stands_in_compiled_code(string id)
@@ -130,9 +129,8 @@ public sealed class NativeUnwindingTests
         using OpenDump dump = corpusCase.Open();
         ClrRuntime runtime = dump.Runtime;
         (ulong Base, ulong Size)[] images = [.. runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, runtime.DataTarget.DataReader)))];
-        ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => t.EnumerateStackTrace())
-            .Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && !images.Any(i => f.InstructionPointer - i.Base < i.Size))
-            .Where(f => f.Method is not null || corpusCase.Scenario != "damaged-reference")];
+        ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => ThreadWalk.Frames(t))
+            .Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && !images.Any(i => f.InstructionPointer - i.Base < i.Size))];
 
         Assert.All(frames, f => Assert.True(ClrCode.IsCompiledCode(runtime, f.InstructionPointer), $"0x{f.InstructionPointer:x}: {f}"));
     }
@@ -154,7 +152,7 @@ public sealed class NativeUnwindingTests
         using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], memory, _ => null);
         ulong barrier = WriteBarrier(runtime, modules, corpusCase);
         var called = runtime.Threads.Where(t => t.IsAlive)
-            .Select(t => (Thread: t.OSThreadId, Frames: (ClrStackFrame[])[.. t.EnumerateStackTrace(includeContext: true)]))
+            .Select(t => (Thread: t.OSThreadId, Frames: (ClrStackFrame[])[.. ThreadWalk.Frames(t, includeContext: true)]))
             .Select(t => (t.Thread, t.Frames, Caller: t.Frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).ElementAtOrDefault(1)))
             .FirstOrDefault(t => t.Caller is not null);
         Assert.SkipWhen(called.Caller is null, $"{id}: no thread runs two managed methods.");
@@ -189,7 +187,7 @@ public sealed class NativeUnwindingTests
         Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
         MemoryRange[] code = [.. dump.Runtime.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.LoaderCodeHeap).Select(h => h.MemoryRange)];
         var (thread, caller) = dump.Runtime.Threads.Where(t => t.IsAlive)
-            .SelectMany(t => t.EnumerateStackTrace(includeContext: true), (t, f) => (t.OSThreadId, Frame: f))
+            .SelectMany(t => ThreadWalk.Frames(t, includeContext: true), (t, f) => (t.OSThreadId, Frame: f))
             .FirstOrDefault(t => t.Frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null } f && code.Any(c => c.Contains(f.InstructionPointer)));
         Assert.SkipWhen(caller is null, $"{id}: no thread runs a method compiled by the JIT compiler.");
         (string library, string name) = memory.TargetPlatform == OSPlatform.Windows ? ("ntdll.dll", "NtClose") : ("libcoreclr.so", "coreclr_initialize");

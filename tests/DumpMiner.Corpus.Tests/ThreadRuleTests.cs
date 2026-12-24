@@ -587,7 +587,7 @@ public sealed class ThreadRuleTests
             }
 
             Assert.True(corpusCase.Scenario == "stack-overflow", $"Thread {thread.ManagedThreadId}: {returnAddresses} return addresses into {string.Join(", ", methods)}");
-            HashSet<string> walked = [.. thread.EnumerateStackTrace().Where(f => f.Method is not null).Select(f => ClrMapping.MethodName(f.Method!))];
+            HashSet<string> walked = [.. ThreadWalk.Frames(thread).Where(f => f.Method is not null).Select(f => ClrMapping.MethodName(f.Method!))];
             if (!methods.Any(walked.Contains))
             {
                 // The walk stopped before the recursion, as it can on Windows, so it cannot vouch for the methods: the
@@ -1058,7 +1058,7 @@ public sealed class ThreadRuleTests
         return string.Join(Environment.NewLine, dump.Runtime.Threads
             .Where(t => t.IsAlive && (t.CurrentException is not null || t.IsFinalizer || (t.State & PoolThread) != 0))
             .Select(t => $"  thread {t.ManagedThreadId} [{t.State}]{(t.CurrentException is { } e ? $" throwing {e.Type?.DisplayName}" : "")}: "
-                + string.Join(" < ", t.EnumerateStackTrace().Take(10).Select(Describe))));
+                + string.Join(" < ", ThreadWalk.Frames(t).Take(10).Select(Describe))));
     }
 
     /// <summary>
@@ -1071,7 +1071,7 @@ public sealed class ThreadRuleTests
         var lines = new List<string>();
         foreach (ClrThread thread in dump.Runtime.Threads.Where(t => t.IsAlive))
         {
-            var frames = thread.EnumerateStackTrace().Take(40).ToList();
+            var frames = ThreadWalk.Frames(thread).Take(40).ToList();
             if (!frames.Exists(f => f.Method?.Type.DisplayName is "System.Threading.Lock" or "System.Threading.Monitor"))
             {
                 continue;

@@ -1106,7 +1106,7 @@ internal sealed class HeapGraph
         {
             foreach ((ClrThread thread, ulong stackPointer, ulong[] registers, bool listed) in stacks)
             {
-                ClrStackFrame[] frames = listed ? [.. thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth)] : [];
+                ClrStackFrame[] frames = listed ? [.. ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth)] : [];
                 if (listed && HoldsNoReferences(thread, frames, protectedObjectsOffset))
                 {
                     continue;
