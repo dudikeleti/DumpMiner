@@ -74,7 +74,7 @@ internal sealed class DeadlockRule : IRule
         int waiters = locks.Locks.Sum(l => l.Waiters.Count);
         string reason = waiters == 0
             ? locks.UnknownWaiters.Count == 0 ? "No thread waits for a lock, so no threads are deadlocked on locks." : "No thread waits for a lock that could be identified."
-            : WhyNoCycle(locks, waiters);
+            : WhyNoCycle(context, locks, waiters);
         reason += RuleSupport.UnidentifiedLockWaits(locks, more: waiters > 0);
 
         if (locks.Locks.Count == 0)
@@ -94,11 +94,12 @@ internal sealed class DeadlockRule : IRule
     /// Why the waits are no deadlock, without the word "cycle", which reads to many as contradicting the waits it counts:
     /// each chain of waits, from a waiter to the owner of its lock and on, ends at a thread that waits for no lock.
     /// </summary>
-    private static string WhyNoCycle(LockTable locks, int waiters)
+    private static string WhyNoCycle(RuleContext context, LockTable locks, int waiters)
     {
         string waiting = RuleSupport.Count(waiters, "thread waits", "threads wait");
         HashSet<ulong> unidentified = [.. locks.UnknownWaiters.Select(t => t.Address)];
         SortedSet<int> ends = [];
+        SortedDictionary<int, string> endsThatWait = [];
         bool chained = false;
         foreach (ContendedLock start in locks.Locks)
         {
@@ -118,6 +119,17 @@ internal sealed class DeadlockRule : IRule
             }
 
             ends.Add(end.ManagedThreadId);
+            if (RuleSupport.WaitsForOther(context.Stacks.ActivityOf(end)) is { } other)
+            {
+                endsThatWait[end.ManagedThreadId] = other;
+            }
+        }
+
+        if (endsThatWait.Count > 0)
+        {
+            // The owner of a lock can wait for a task that needs the lock: no lock shows that circle.
+            string held = RuleSupport.List([.. endsThatWait.Select(e => string.Create(CultureInfo.InvariantCulture, $"thread {e.Key}, which itself waits for {e.Value}"))]);
+            return $"{waiting} for a lock, and no circle of locks holds them, but the waits lead to {held}. If what ends that wait needs one of the locks, the threads are deadlocked, which this rule does not check.";
         }
 
         string holders = ends.Count == 1
