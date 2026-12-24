@@ -63,6 +63,16 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   not ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 117 programs and
   190 more kinds of statement, each compiled in four ways.
 
+- DM0003 finds deadlocks that do not pass through locks alone. It now follows a
+  thread that waits for a `ReaderWriterLockSlim`, for a task that another thread runs
+  or that continues such a task, for `Thread.Join`, or for a cancellation callback
+  when its registration is disposed, and says what each thread of the cycle waits
+  for. So `Task.WaitAll` under a lock that the tasks need is a deadlock in the
+  report, where it was lock contention before.
+- DM0004 also reports threads that wait for the writer of a `ReaderWriterLockSlim`,
+  and threads that wait for a `System.Threading.Lock` so busy that the dump caught it
+  between two owners. It reported neither.
+
 ### Changed
 
 - The JSON documents are at `schemaVersion` 1.3, which only adds to 1.2; the
@@ -133,9 +143,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - DM0004 said "The dump shows no deadlock" of threads that were deadlocked, when the
   thread that held the lock waited for something other than a lock: for tasks that
   needed the lock, for a `ReaderWriterLockSlim`, or for a cancellation callback. It
-  now says so only when that thread waits for nothing, and otherwise says what it
-  waits for, in which method, and that the threads are deadlocked if that needs the
-  lock. DM0003 says the same when it finds no circle of locks.
+  now says so only when that thread waits for nothing. Otherwise, unless DM0003 finds
+  the deadlock, it says what that thread waits for, in which method, and that the
+  threads are deadlocked if that needs the lock. DM0003 then says the same.
 - A Linux process that ended with a signal in a part of the runtime that managed
   code calls directly, as on a reference that native code had damaged, was reported
   as "No known problem was found". DM0013 now reports the crash, with the address.
