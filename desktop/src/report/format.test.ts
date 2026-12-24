@@ -37,6 +37,10 @@ describe('format', () => {
         expect(bytes(1)).toBe('1\u00a0byte');
     });
 
+    it('gives a share as the number it is, when that is a decimal', () => {
+        expect(share(0.29, 1, 1)).toBe('29.0%');
+    });
+
     it('gives a size that rounds up to a unit in that unit', () => {
         expect(bytes(1024 * 1024 - 1)).toBe('1.0\u00a0MiB');
         expect(bytes(1023.9 * 1024)).toBe('1023.9\u00a0KiB');

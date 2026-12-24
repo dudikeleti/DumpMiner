@@ -49,7 +49,7 @@ export function share(part: number, whole: number, decimals = 0): string {
     }
 
     const steps = 10 ** decimals;
-    const rounded = Math.floor((part * 100 * steps) / whole);
+    const rounded = Math.floor((part * (100 * steps)) / whole);
     return rounded === 0 && part > 0 ? `<${(1 / steps).toFixed(decimals)}%` : `${(rounded / steps).toFixed(decimals)}%`;
 }
 

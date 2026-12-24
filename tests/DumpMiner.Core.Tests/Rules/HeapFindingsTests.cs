@@ -49,14 +49,20 @@ public sealed class HeapFindingsTests
         Assert.Equal(percent, HeapFindings.Percent(part, whole));
 
     [Theory]
-    [InlineData(0, 1000, "0.0%")]
-    [InlineData(1, 1_000_000, "<0.1%")]
-    [InlineData(1, 1000, "0.1%")]
-    [InlineData(1199, 10_000, "11.9%")]
-    [InlineData(9999, 10_000, "99.9%")]
-    [InlineData(10_000, 10_000, "100.0%")]
-    public void A_share_never_reads_as_nothing_or_as_all_when_it_is_neither(double part, double whole, string text) =>
-        Assert.Equal(text, HeapFindings.Share(part, whole));
+    [InlineData(0, 1000, 1, "0.0%")]
+    [InlineData(1, 1_000_000, 1, "<0.1%")]
+    [InlineData(1, 1000, 1, "0.1%")]
+    [InlineData(0.29, 1, 1, "29.0%")]
+    [InlineData(1199, 10_000, 1, "11.9%")]
+    [InlineData(9999, 10_000, 1, "99.9%")]
+    [InlineData(10_000, 10_000, 1, "100.0%")]
+    [InlineData(0, 1000, 0, "0%")]
+    [InlineData(9, 1000, 0, "<1%")]
+    [InlineData(10, 1000, 0, "1%")]
+    [InlineData(999, 1000, 0, "99%")]
+    [InlineData(1000, 1000, 0, "100%")]
+    public void A_share_never_reads_as_nothing_or_as_all_when_it_is_neither(double part, double whole, int decimals, string text) =>
+        Assert.Equal(text, HeapFindings.Share(part, whole, decimals));
 
     [Theory]
     [InlineData("<Instance>k__BackingField", "Instance")]

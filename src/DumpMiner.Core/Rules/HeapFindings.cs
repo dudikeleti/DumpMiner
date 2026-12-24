@@ -56,10 +56,14 @@ internal static class HeapFindings
     /// <summary>A whole percentage, rounded down, so a part smaller than the whole never reads as 100%.</summary>
     public static double Percent(long part, long whole) => whole <= 0 ? 0 : Math.Floor(part * 100.0 / whole);
 
-    /// <summary>A share to one decimal, rounded down like <see cref="Percent"/>; one too small for a figure reads as less than 0.1%, not as nothing.</summary>
-    public static string Share(double part, double whole) => Math.Floor(part * 1000 / whole) is var tenths && tenths == 0 && part > 0
-        ? "<0.1%"
-        : string.Create(CultureInfo.InvariantCulture, $"{tenths / 10:0.0}%");
+    /// <summary>A share, rounded down like <see cref="Percent"/>; one too small for a figure reads as less than the smallest, not as nothing.</summary>
+    public static string Share(double part, double whole, int decimals = 0)
+    {
+        double steps = Math.Pow(10, decimals);
+        double rounded = Math.Floor(part * (100 * steps) / whole);
+        bool isLess = rounded == 0 && part > 0;
+        return $"{(isLess ? "<" : "")}{((isLess ? 1 : rounded) / steps).ToString($"F{decimals}", CultureInfo.InvariantCulture)}%";
+    }
 
     /// <summary>
     /// One step lower when the dump lacks some thread stacks: their references are not counted, so an object they
