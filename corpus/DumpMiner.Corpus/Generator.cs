@@ -459,6 +459,7 @@ internal static class Generator
             ["dump"] = new JsonObject
             {
                 ["file"] = Path.GetFileName(dumpPath),
+                ["program"] = scenario.OwnProgram ?? typeof(Generator).Assembly.GetName().Name,
                 ["trigger"] = scenario.Trigger == DumpTrigger.Crash ? "crash" : "live",
                 ["type"] = netFramework ? "full" : "heap",
                 ["os"] = OSName(),

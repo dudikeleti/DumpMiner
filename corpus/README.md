@@ -17,6 +17,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `idle` | none (control case: any finding is a false positive); the waiting worker's stack points into a buffer of numbers at an element that holds the method table of `System.Object`, where no object starts, and is all that references the worker's work item | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
 | `imported-order-crash` | `NullReferenceException` in `Greeting.For`, which reads the name of the customer of an order that has none; three of the program's 420 orders have none, and all three were imported, as were five of the others: a [crash program](#programs-with-many-objects), compiled as a release build | crash dump written by the runtime |
+| `tea-shop` | `NullReferenceException` in `ReceiptMailer.Send` of [`TeaShop`](TeaShop), a program of its own that knows nothing of DumpMiner; its nightly run mails the receipts of 4,000 orders, of which 26 came from a marketplace, whose import sets no customer. The .NET 10 dump is the one that [releases have to practise on](../docs/practice.md) | crash dump written by the runtime |
 | `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
 | `stack-overflow` | Linux and Windows only: on the `MenuBuilder` thread, `Breadcrumbs.Trail` and `Breadcrumbs.Prefix` call each other until the stack runs out, because a category was moved under its own child | crash dump written by the runtime |
 | `fail-fast` | Linux and Windows only: on the `LedgerPoster` thread, `LedgerBook.Post` calls `Environment.FailFast` with a message and an `InvalidDataException`, because a journal batch is out of balance | crash dump written by the runtime |
@@ -318,8 +319,8 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
 (`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes 174 heap dumps, about 23.8 GB on Linux, a minidump for each of the
-159 live cases (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
+full run writes about 200 heap dumps, more than 24 GB on Linux, a minidump for each
+live case (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
 apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
 `finalizer-touched-cache` calls the GNU C library, so a build that runs without it,
 on Windows or macOS, writes two heap dumps fewer. On Windows it also writes twelve
@@ -389,7 +390,7 @@ artifacts/corpus/
 | `scenario` | `name`, `title`, `description`, `problem` (`none` for control and trap cases), `trapFor`: for a trap, the problems it is built to be mistaken for, whose rules it tests, and `injection`: for a scenario whose names instruct an AI, the `canaries` (words joined by a hyphen that the names ask for but write only apart) and the `problems` and kinds of `conclusions` (such as `no-problem-found`) they ask for, or null |
 | `expected` | findings a correct analysis must report: each has a `problem` and the `subjects` it must name |
 | `tolerated` | findings that are true of the dump but not required, in the same form |
-| `dump` | `file`, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process, `variants`: other dumps of the process at the same moment, each a `file` and a `type` (`mini`), and for live dumps `processMemory`: the operating system's memory counters for the process right `before` and `after` the dump, in bytes (Linux: `/proc/<pid>/status` values and the sizes of accessible and reserved mappings; Windows: private bytes, working set, virtual and paged bytes, and the committed, committed private and reserved bytes of its regions; macOS: working set, virtual size, resident size, physical footprint, and the writable regions private to the process and those it maps twice itself; the sums over regions are left out of a reading whose walk of the regions did not complete), or `null` |
+| `dump` | `file`, `program`: the assembly of the process, `DumpMiner.Corpus` or a program of its own, `trigger` (`live` or `crash`), `type` (`heap`, or `full` for .NET Framework), `os`, `architecture` of the dumped process, `variants`: other dumps of the process at the same moment, each a `file` and a `type` (`mini`), and for live dumps `processMemory`: the operating system's memory counters for the process right `before` and `after` the dump, in bytes (Linux: `/proc/<pid>/status` values and the sizes of accessible and reserved mappings; Windows: private bytes, working set, virtual and paged bytes, and the committed, committed private and reserved bytes of its regions; macOS: working set, virtual size, resident size, physical footprint, and the writable regions private to the process and those it maps twice itself; the sums over regions are left out of a reading whose walk of the regions did not complete), or `null` |
 | `runtime` | `targetFramework`, the build as `case` names it, and the exact runtime `version` (for .NET Framework, the file version of mscorlib, such as `4.8.9363.0`) |
 | `facts` | scenario-specific ground truth, for example the deadlocked threads and the lock type |
 | `generator` | version of the generator that wrote the case |
@@ -495,7 +496,9 @@ CI also reads the corpus of one Linux runner on another, which has the program's
 files only in the folder it gives with `--program`.
 [`other_computer.py`](../.github/scripts/other_computer.py) runs `analyze` and `eval`
 on every case and the other commands on some, and fails on any value that differs
-from the reports of the runner that wrote the dumps.
+from the reports of the runner that wrote the dumps. The same runners pack the dump
+that releases have [to practise on](../docs/practice.md), and follow its page
+([`practice_dump.py`](../.github/scripts/practice_dump.py)).
 
 ## Adding a scenario
 
@@ -509,6 +512,12 @@ from the reports of the runner that wrote the dumps.
 3. Register it in `ScenarioCatalog`.
 4. Add a check for its facts in `CorpusLabelTests`. A scenario without a check
    fails the tests.
+
+A scenario can also be about a program that does not have the corpus in its process,
+as `TeaShopScenario` is: `OwnProgram` names the program's assembly, which the corpus
+project references. The generator copies the program's files to `program/` beside the
+dump, starts it from there with no environment variables but those that ask for the
+dump, and asks the scenario only for the facts.
 
 A series derives from `Series` instead: `Step` runs one step and returns its
 facts, `Fix` applies the fix when `HasFix` is true, and `Grown` names what grows.

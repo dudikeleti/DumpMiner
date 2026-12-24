@@ -54,9 +54,6 @@ public sealed class CorpusLabelTests
     private const string Feeds = "DumpMiner.Corpus.Scenarios.Feeds.";
     private const string RegexRunnerType = "System.Text.RegularExpressions.RegexRunner";
 
-    /// <summary>The app every corpus dump is of: the corpus program, by its assembly's file name.</summary>
-    private const string CorpusProgram = "DumpMiner.Corpus";
-
     /// <summary>Before any corpus dump was written; a capture time earlier than this was misread.</summary>
     private static readonly DateTimeOffset CorpusEpoch = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
@@ -77,7 +74,7 @@ public sealed class CorpusLabelTests
         Assert.Equal(corpusCase.IsNetFramework ? RuntimeKind.Framework : RuntimeKind.Core, runtime.Kind);
         Assert.True(runtime.Dac is { Verification: DacVerification.BuildIdentity }, $"DAC not verified: {string.Join(" ", runtime.DacNotes)}");
         Assert.True(runtime.Threads > 0);
-        Assert.Equal(CorpusProgram, summary.EntryAssembly);
+        Assert.Equal(corpusCase.Program, summary.EntryAssembly);
         if (OperatingSystem.IsWindows())
         {
             Assert.True(summary.CapturedAt is { } captured && captured > CorpusEpoch && captured < DateTimeOffset.UtcNow.AddDays(1), $"Capture time {summary.CapturedAt}.");
@@ -98,7 +95,7 @@ public sealed class CorpusLabelTests
         string? program = DumpOrigin.StartedProgram(dump.Runtime);
 
         // .NET Framework keeps no command line on the heap; its dumps name the app by the assemblies' headers.
-        Assert.True(program == CorpusProgram || (corpusCase.IsNetFramework && program is null), $"Program: {program}.");
+        Assert.True(program == corpusCase.Program || (corpusCase.IsNetFramework && program is null), $"Program: {program}.");
     }
 
     [Theory]
@@ -116,7 +113,7 @@ public sealed class CorpusLabelTests
 
         // A Linux core lists every mapped file. A Windows dump lists only the files the system loader loaded, and a macOS
         // dump only Mach-O images, while .NET maps assemblies itself: there only the runtime's own list names them.
-        Assert.True(app == CorpusProgram || (!OperatingSystem.IsLinux() && app is null), $"App: {app}.");
+        Assert.True(app == corpusCase.Program || (!OperatingSystem.IsLinux() && app is null), $"App: {app}.");
     }
 
     [Theory]
@@ -157,7 +154,7 @@ public sealed class CorpusLabelTests
         Assert.True(runtime.Threads > 0);
 
         // The variant has no heap, so only the assemblies' headers can name the app, and a Windows minidump lacks them.
-        Assert.True(summary.EntryAssembly == CorpusProgram || (OperatingSystem.IsWindows() && summary.EntryAssembly is null), $"App: {summary.EntryAssembly}.");
+        Assert.True(summary.EntryAssembly == corpusCase.Program || (OperatingSystem.IsWindows() && summary.EntryAssembly is null), $"App: {summary.EntryAssembly}.");
         DateTimeOffset? fullCaptured = DumpOrigin.CapturedAt(corpusCase.DumpPath);
         if (OperatingSystem.IsWindows())
         {
@@ -696,7 +693,7 @@ public sealed class CorpusLabelTests
                     var workers = PoolWorkers(dump);
                     Assert.Equal(facts["consumers"]!.GetValue<int>(), workers.Count(t => OpenDump.Frames(t).Contains(facts["consumerMethod"]!.GetValue<string>())));
                     Assert.Single(workers, t => OpenDump.Frames(t).Contains(facts["pollerMethod"]!.GetValue<string>()));
-                    int idle = workers.Count(t => !OpenDump.Frames(t).Any(static f => f.StartsWith(CorpusProgram + ".", StringComparison.Ordinal)));
+                    int idle = workers.Count(t => !OpenDump.Frames(t).Any(static f => f.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal)));
                     Assert.True(idle >= facts["minimumIdleThreads"]!.GetValue<int>(), $"only {idle} workers are idle");
                     Assert.Equal(facts["minimumThreads"]!.GetValue<int>(), Assert.IsType<ClrThreadPool>(dump.Runtime.ThreadPool).MinThreads);
                     Assert.Equal(0, ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
@@ -1910,7 +1907,7 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "imported-order-crash":
+            case "imported-order-crash" or "tea-shop":
                 {
                     AssertCrashes(dump, facts);
                     JsonNode comparison = facts["crashes"]![0]!["comparison"]!;

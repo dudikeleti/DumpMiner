@@ -43,8 +43,6 @@ public sealed class ModuleExtractionTests : IDisposable
         Assert.True(files.Modules > 0 && files.Readable == files.Modules, $"Not found: {string.Join(", ", files.NotFound)}");
         var extractor = new ModuleExtractor(session);
 
-        // On .NET Framework the scenarios run in an executable, not a library.
-        string applicationName = corpusCase.IsNetFramework ? "DumpMiner.Corpus.exe" : "DumpMiner.Corpus.dll";
         var results = new List<string>();
         ModuleExtraction? application = null;
         foreach (DumpModule module in extractor.Modules)
@@ -69,7 +67,7 @@ public sealed class ModuleExtractionTests : IDisposable
 
             results.Add($"{module.Name}: {extraction.Source}{(extraction.DataWrittenByProcess is true ? " with data written by the process" : "")}, {comparison} the file on disk");
 
-            if (module.Name == applicationName && module.InRuntimeList)
+            if (module.Name == corpusCase.ProgramFile && module.InRuntimeList)
             {
                 application = extraction;
             }
