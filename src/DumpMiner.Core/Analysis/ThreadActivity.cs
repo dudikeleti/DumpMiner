@@ -110,6 +110,24 @@ internal sealed record ThreadActivity(
     /// <summary>The method that made the blocking call; null when no frame outside the core library is on the stack.</summary>
     public ClrMethod? Caller => CallerIndex < 0 ? null : Frames[CallerIndex].Method;
 
+    /// <summary>The objects that the frames of the thread refer to, each with the index of its frame.</summary>
+    public IEnumerable<(ClrObject Object, int Index)> Roots()
+    {
+        Dictionary<ulong, int> frames = [];
+        for (int i = 0; i < Frames.Count; i++)
+        {
+            frames.TryAdd(Frames[i].StackPointer, i);
+        }
+
+        foreach (ClrStackRoot root in Thread.EnumerateStackRoots())
+        {
+            if (root.StackFrame is { } frame && frames.TryGetValue(frame.StackPointer, out int index) && root.Object is { IsValid: true } obj)
+            {
+                yield return (obj, index);
+            }
+        }
+    }
+
     /// <summary>
     /// Whether the thread sleeps for good: it is blocked in <c>Thread.Sleep</c>, and each call to <c>Thread.Sleep</c> in
     /// the IL of its caller passes <c>Timeout.Infinite</c> or <c>Timeout.InfiniteTimeSpan</c>, so only
@@ -289,6 +307,7 @@ internal sealed record ThreadActivity(
     {
         var blocking = Blocking.None;
         bool waitsForTask = false;
+        bool waitsInSubsystem = false;
         int start = 0;
         for (int i = 0; i < frames.Length; i++)
         {
@@ -316,9 +335,12 @@ internal sealed record ThreadActivity(
 
             if (!frame.InCoreLibrary)
             {
+                // The compiler inlined the call that waits into the program's method.
+                blocking = blocking == Blocking.None && waitsInSubsystem ? Blocking.Wait : blocking;
                 return (InIo(blocking, ioEnd), waitsForTask && blocking != Blocking.None, i);
             }
 
+            waitsInSubsystem |= frame is { Type: "System.Threading.WaitSubsystem", Method: "Wait" };
             if (IsTaskWait(frame.Type, frame.Method))
             {
                 waitsForTask = true;
@@ -399,11 +421,20 @@ internal sealed record ThreadActivity(
         frame.Method is { } method
             ? new FrameDescription(
                 StripGenericArguments(method.Type.DisplayName ?? "?"),
-                method.Name ?? "?",
+                CalledMethod(method.Name) ?? "?",
                 ClrMapping.IsCoreLibrary(method),
                 WaitsForContext: method.Name == "Wait" && ClrMapping.DerivesFrom(method.Type, "System.Threading.SynchronizationContext"),
                 WithoutTimeout: method.Name is "Wait" or "WaitAll" && TakesNoTimeout(method.Signature))
             : new FrameDescription(Type: null, Method: "", InCoreLibrary: false);
+
+    /// <summary>
+    /// The method that a frame stands for. The compiler of C# puts a call into native code in a function inside the method
+    /// that makes it, such as <c>&lt;WaitOneCore&gt;g____PInvoke|0_0</c>, and the runtime's frame for the native call names
+    /// that one. It can be the only frame of a wait: from .NET 10 on, all of <c>WaitHandle.WaitOne</c> can be compiled into
+    /// the method that calls it.
+    /// </summary>
+    internal static string? CalledMethod(string? name) =>
+        name is ['<', ..] && name.IndexOf(">g____PInvoke|", StringComparison.Ordinal) is > 1 and var end ? name[1..end] : name;
 
     /// <summary>Whether the parameters in a method's signature include no timeout and no cancellation token.</summary>
     internal static bool TakesNoTimeout(string? signature)

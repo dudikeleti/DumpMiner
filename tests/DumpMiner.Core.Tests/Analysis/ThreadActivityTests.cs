@@ -46,6 +46,32 @@ public sealed class ThreadActivityTests
         Assert.Equal((Blocking.Lock, false, 2), result);
     }
 
+    // From .NET 10 on, the compiler can put all of WaitHandle.WaitOne into the method that calls it.
+    [Fact]
+    public void A_wait_for_a_handle_that_was_compiled_into_its_caller_is_a_wait()
+    {
+        FrameDescription native = Core("System.Threading.WaitHandle", ThreadActivity.CalledMethod("<WaitOneCore>g____PInvoke|0_0")!);
+
+        Assert.Equal((Blocking.Wait, false, 2), ThreadActivity.Classify([native, native, App("Shop.Journal", "Append")]));
+        Assert.Equal(
+            (Blocking.Wait, false, 3),
+            ThreadActivity.Classify([Transition, Core("System.Threading.WaitSubsystem+NamedMutex", "Wait_Locked"), Core("System.Threading.WaitSubsystem", "Wait"), App("Shop.Journal", "Append")]));
+    }
+
+    [Fact]
+    public void An_idle_worker_that_waits_in_the_runtime_s_own_way_is_not_blocked() =>
+        Assert.Equal(
+            (Blocking.None, false, -1),
+            ThreadActivity.Classify([Transition, Core("System.Threading.WaitSubsystem", "Wait"), Core("System.Threading.PortableThreadPool+WorkerThread", "WorkerThreadStart")]));
+
+    [Theory]
+    [InlineData("<WaitOneCore>g____PInvoke|0_0", "WaitOneCore")]
+    [InlineData("<Open>b__10_0", "<Open>b__10_0")]
+    [InlineData("<>c__DisplayClass1_0", "<>c__DisplayClass1_0")]
+    [InlineData("WaitOne", "WaitOne")]
+    [InlineData(null, null)]
+    public void The_function_for_a_native_call_stands_for_the_method_that_makes_it(string? name, string? method) => Assert.Equal(method, ThreadActivity.CalledMethod(name));
+
     [Fact]
     public void Lock_enter_scope_is_a_lock_wait()
     {

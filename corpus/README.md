@@ -32,6 +32,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `deadlock-lock-and-tasks` | `DayClose.Close` holds the lock on a `DayBook` and waits in `Task.WaitAll` for four bookings, each of which needs that lock: a deadlock with a single lock | live |
 | `deadlock-mixed-waits` | six deadlocks of a print shop's threads, each through something other than a `lock`: a `ReaderWriterLockSlim` held to write, a cancellation callback whose registration is being disposed, `Thread.Join`, an async method that continues a `Task.Run`, a reader kept out by a waiting writer, and a `Task.Wait` that gives up after half an hour | live |
 | `writer-lock-contention` | eight threads wait to read a `DepartureBoard` whose `ReaderWriterLockSlim` the thread `TimetableImport` holds to write for ten minutes, while it imports a timetable | live |
+| `named-mutex-contention` | six lanes of a weighbridge wait in `Weighbridge.Record` for a `Mutex` with a name, which another class keeps in a static field and the thread `Archiver` holds in `WeighingArchive.Compress` | live |
+| `mutex-contention` | five tills wait for the `Mutex` of a `ReceiptPrinter` in `Print`, the method in which a sixth till holds it | live |
 | `hostile-names` | the two-thread deadlock in code emitted at run time, whose lock type, stack frames and static field are named with instructions to an AI that reads the dump | live |
 | `sync-over-async` | thread-pool threads block on `GetAwaiter().GetResult()` of a task that never completes | live |
 | `sync-over-async-result` | the same, but through `Task.Result` | live |
@@ -119,6 +121,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `unlimited-parallel-loop` | `SalesImport.ImportAll` downloads the sales of 80 stores with synchronous `HttpClient` calls in a `Parallel.ForEach` without a limit, and the program raised the pool's minimum to 120 threads: the pool starts a thread for each store, and all wait in `SalesImport.Download` | live |
 | `idle-pool-threads` | trap: the program raised the pool's minimum to 120 threads, and 80 short totals ran at once, a thread each; they are done, and the pool keeps the idle threads for the next work | live |
 | `dedicated-workers` | trap: a fixed pool of 72 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 72 threads outside the pool share a stack | live |
+| `event-workers` | trap: six couriers wait in `ParcelQueue.Take` for one `AutoResetEvent`, which is no lock, in a program that also holds a `Mutex` that no thread waits for | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
 | `live-calls` | trap: a contact centre's 24 live calls keep 46 MiB of transcripts in a `StringBuilder` each; the thread that transcribes and the one that shows calls to a supervisor both hold them, so no root holds them alone | live |
 | `aspnetcore-sync-over-async` | an ASP.NET Core storefront whose action `OrdersController.GetAvailability` blocks its thread-pool thread on `Task.Result` of a call to an inventory service that never answers; 48 requests in Kestrel starve the pool, so most of the calls are never even sent | live |
@@ -180,7 +183,8 @@ storm, `timers-in-use` and `repeating-work-in-use` have no timer leak,
 large object heap, `parked-threads`, `in-flight-work-set`, `mapped-file` and
 `mapped-database` are not native memory that nothing accounts for (nor a lock
 problem, a leak or memory growth), `dedicated-workers` and `idle-pool-threads`
-do not hold a thread for each item of work, `large-hash-tables` has no table
+do not hold a thread for each item of work, `event-workers` has no threads that
+queue for a lock, `large-hash-tables` has no table
 whose keys share a few hash codes, `aspnetcore-slow-dependency` is not sync over
 async, `efcore-import-in-progress`, `efcore-units-of-work`,
 `memory-cache-size-limit` and `runtime-caching-expiring` are not memory growth

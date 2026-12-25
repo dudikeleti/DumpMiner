@@ -24,14 +24,14 @@ internal sealed class LockContentionRule : IRule
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.Objects,
         Description =
-            "Reports a Monitor, a System.Threading.Lock or, on .NET, a ReaderWriterLockSlim that a thread holds to write, "
+            "Reports a Monitor, a System.Threading.Lock, a Mutex or, on .NET, a ReaderWriterLockSlim that a thread holds to write, "
             + "that three or more threads wait for at once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows "
             + "one moment, so the finding has medium confidence: a second dump a few seconds later with the same owner "
             + "and waiters confirms it. When the owner itself waits for a task, a signal or another thread, the finding says "
             + "so: if what ends that wait needs the lock, the threads are deadlocked, and the locks alone do not show it.",
         // Readers who see threads queued on a lock ask whether it is a deadlock first; the message answers when it can.
         MessageFormat = CompositeFormat.Parse(Queue + " The dump shows no deadlock: that thread waits for no other, so they continue once it releases the lock."),
-        OtherMessageFormats = [ChangesHands, OwnerWaitsForLock, OwnerWaitsForTask, OwnerWaitsForSignal, OwnerWaitsForThread, OwnerInIo, OwnerInNativeCode],
+        OtherMessageFormats = [ChangesHands, OwnerWaitsForLock, OwnerWaitsForTask, OwnerWaitsForSignal, OwnerWaitsForThread, OwnerInIo, OwnerInNativeCode, MutexQueue, MutexQueueWithLead],
     };
 
     private const string Queue = "{0} wait for the lock on {1}, held by thread {2}.";
@@ -39,6 +39,11 @@ internal sealed class LockContentionRule : IRule
     /// <summary>For a lock that no thread holds at that moment, because it is so busy that the dump caught it between two owners.</summary>
     private static readonly CompositeFormat ChangesHands = CompositeFormat.Parse(
         "{0} wait for the lock on {1}, which no thread held at the moment of the dump: it was passing from one thread to the next.");
+
+    // Most runtimes keep the owner of a Mutex where a dump does not show it.
+    private static readonly CompositeFormat MutexQueue = CompositeFormat.Parse("{0} wait for the lock on {1}, in {2}. The dump does not show which thread holds it.");
+    private static readonly CompositeFormat MutexQueueWithLead = CompositeFormat.Parse(
+        "{0} wait for the lock on {1}, in {2}. The dump does not show which thread holds it, but thread {3} is in the same method and does not wait for it.");
 
     /// <summary>For an owner that itself waits for another lock, or for a lock that could not be identified.</summary>
     private static readonly CompositeFormat OwnerWaitsForLock = CompositeFormat.Parse(Queue);
@@ -107,15 +112,27 @@ internal sealed class LockContentionRule : IRule
             findings.Add(Report(context, first.Object!.Value.Type?.DisplayName ?? "?", first.On, [.. busy.Select(static w => w.Waiter)], tableId: null));
         }
 
+        List<WaitHandleQueue> queues = WaitHandles.Read(context.Runtime, context.Stacks.Activities, MinWaiters, cancellationToken);
+        foreach (WaitHandleQueue queue in queues.Where(static q => q.IsMutex))
+        {
+            ClrThread[] waiters = [.. queue.Waiters.Select(static w => w.Thread)];
+            findings.Add(queue.Owner is null ? ReportMutex(context, queue, waiters) : Report(context, queue.Type!, queue.Owner, waiters, tableId: null));
+        }
+
         if (findings.Count > 0)
         {
             return new Detected(findings);
         }
 
+        // A queue for a handle that nothing names can be one for a Mutex.
+        string unnamed = queues.Find(static q => q.Type is null) is { } other
+            ? $" {RuleSupport.Count(other.Waiters.Count, "thread", "threads")} wait for one wait handle, and nothing that was read shows whether it is a Mutex or an event."
+            : "";
+
         int most = locks.Locks.Where(l => l.Owner is not null && !deadlocked.Contains(l)).Select(l => l.Waiters.Count).Concat(written.Select(static g => g.Count())).DefaultIfEmpty(0).Max();
         if (most > 0)
         {
-            return new RuledOut($"No lock held by a live thread outside a deadlock has {MinWaiters} or more waiting threads; the most any has is {most}.");
+            return new RuledOut($"No lock held by a live thread outside a deadlock has {MinWaiters} or more waiting threads; the most any has is {most}.{unnamed}");
         }
 
         // Every identified waiter, if any, is in a deadlock or waits for a lock without a live owner: say which, so that
@@ -131,7 +148,39 @@ internal sealed class LockContentionRule : IRule
                 "Every thread that waits for a lock waits for a ReaderWriterLockSlim that no writer holds, or is in a deadlock.",
             (false, false) => locks.UnknownWaiters.Count == 0 ? "No thread waits for a lock." : "No thread waits for a lock that could be identified.",
         };
-        return new RuledOut(reason + RuleSupport.UnidentifiedLockWaits(locks, more: inDeadlock || ownerless));
+        return new RuledOut(reason + RuleSupport.UnidentifiedLockWaits(locks, more: inDeadlock || ownerless) + unnamed);
+    }
+
+    private static Finding ReportMutex(RuleContext context, WaitHandleQueue queue, ClrThread[] waiters)
+    {
+        List<string> evidenceIds = [.. context.AddStacksOf(waiters)];
+        string? leadId = queue.Lead is { } lead ? context.AddStacksOf([lead.Thread]).Single() : null;
+        string waitersId = evidenceIds[0];
+        if (leadId is not null && !evidenceIds.Contains(leadId))
+        {
+            evidenceIds.Add(leadId);
+        }
+
+        return context.CreateFinding(
+            FindingRole.Cause,
+            Severity.Medium,
+            Confidence.Medium,
+            arguments:
+            [
+                new MessageArgument { Text = RuleSupport.Count(waiters.Length, "thread", "threads"), EvidenceId = waitersId },
+                new MessageArgument { Text = queue.Type!, EvidenceId = waitersId },
+                new MessageArgument { Text = ClrMapping.MethodName(queue.Waiters[0].Caller!), EvidenceId = waitersId },
+                .. leadId is null ? Array.Empty<MessageArgument>() : [new MessageArgument { Text = RuleSupport.Id(queue.Lead!.Thread), EvidenceId = leadId }],
+            ],
+            subjects:
+            [
+                Subject.Type(queue.Type!),
+                .. queue.Lead is null ? Array.Empty<Subject>() : [Subject.Thread(queue.Lead.Thread.ManagedThreadId)],
+                .. context.CallerSubjects(waiters),
+            ],
+            evidenceIds: evidenceIds,
+            messageFormat: leadId is null ? MutexQueue : MutexQueueWithLead,
+            doubt: "One dump shows one moment, so it cannot show whether threads queue for this Mutex over time or only at this instant, nor, for one with a name, whether a thread of another process holds it.");
     }
 
     private static Finding Report(RuleContext context, string lockType, ClrThread? owner, IReadOnlyList<ClrThread> waiters, string? tableId)

@@ -684,6 +684,26 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "named-mutex-contention":
+            case "mutex-contention":
+            case "event-workers":
+                {
+                    // Every thread that waits has the same handle, and the wait handle that it belongs to is of the type the label says.
+                    int[] waiters = [.. facts["waiters"]!.AsArray().Select(static w => w!.GetValue<int>())];
+                    Assert.All(waiters, id => Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(id))));
+                    ulong handle = Assert.Single(waiters.Select(id => Assert.Single(
+                        dump.Thread(id).EnumerateStackRoots().Where(static r => r.Object.Type?.Name == "Microsoft.Win32.SafeHandles.SafeWaitHandle").Select(static r => r.Object.Address).Distinct())).Distinct());
+                    string type = corpusCase.Scenario == "event-workers" ? "System.Threading.AutoResetEvent" : "System.Threading.Mutex";
+                    Assert.Single(dump.Objects(type), o => o.ReadObjectField("_waitHandle").Address == handle);
+                    if (facts["owner"] is { } owner)
+                    {
+                        string method = owner["method"]?.GetValue<string>() ?? facts["waitingMethod"]!.GetValue<string>();
+                        Assert.Contains(method, OpenDump.Frames(dump.Thread(owner["managedThreadId"]!.GetValue<int>())));
+                    }
+
+                    break;
+                }
+
             case "busy-lock":
                 {
                     var owner = facts["owner"]!;

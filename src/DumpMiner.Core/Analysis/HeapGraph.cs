@@ -563,7 +563,7 @@ internal sealed class HeapGraph
     // ClrMD reads a type's fields from its module's metadata as it lists the types, and fails on damaged metadata with
     // whatever exception the bad bytes lead to, such as a NullReferenceException in ClrType.CacheFields. Leaving the
     // module out would make the objects its static fields hold look dead, so the walk fails as a damaged dump does.
-    private static ClrType[] TypesWithStaticFields(ClrModule module)
+    internal static ClrType[] TypesWithStaticFields(ClrModule module)
     {
         try
         {

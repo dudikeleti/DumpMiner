@@ -252,6 +252,40 @@ public sealed class ThreadRuleTests
             report.Rules.Single(r => r.RuleId == "DM0003").Message);
     }
 
+    // .NET 11 records the thread that holds a Mutex outside Windows, where .NET waits in code of its own.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_that_wait_for_a_mutex_are_contention_and_those_that_wait_for_an_event_are_not(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        (string Waiters, string? Lead)? expected = corpusCase.Scenario switch
+        {
+            "named-mutex-contention" => ("6 threads wait for the lock on System.Threading.Mutex", null),
+            "mutex-contention" => ("5 threads wait for the lock on System.Threading.Mutex", ", but thread {0} is in the same method and does not wait for it"),
+            "event-workers" => ("", null),
+            _ => null,
+        };
+        if (expected is not { } message)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        if (message.Waiters.Length == 0)
+        {
+            Assert.Empty(report.Findings);
+            Assert.Equal("No thread waits for a lock.", report.Rules.Single(static r => r.RuleId == "DM0004").Message);
+            return;
+        }
+
+        int owner = corpusCase.Facts["owner"]!["managedThreadId"]!.GetValue<int>();
+        string rest = corpusCase.RuntimeMajorVersion >= 11 && !OperatingSystem.IsWindows()
+            ? string.Create(CultureInfo.InvariantCulture, $", held by thread {owner}. The dump shows no deadlock: that thread waits for no other, so they continue once it releases the lock.")
+            : $", in {corpusCase.Facts["waitingMethod"]!.GetValue<string>()}. The dump does not show which thread holds it{string.Format(CultureInfo.InvariantCulture, message.Lead ?? "", owner)}.";
+        Assert.Equal(message.Waiters + rest, Assert.Single(report.Findings).Message.Text);
+    }
+
     // A thread releases a Lock before the next one takes it, so a dump of a busy one can show threads that wait and no owner.
     // The owner of the lock of busy-lock is taken out of the memory here, as the release does.
     [Theory]

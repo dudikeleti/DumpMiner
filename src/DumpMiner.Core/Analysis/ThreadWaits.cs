@@ -270,7 +270,7 @@ internal sealed class ThreadWaits
     /// </summary>
     private void AddJoin(ThreadActivity activity)
     {
-        HashSet<ulong> called = [.. Roots(activity).Where(r => r.Index < activity.CallerIndex).Select(static r => r.Object.Address)];
+        HashSet<ulong> called = [.. activity.Roots().Where(r => r.Index < activity.CallerIndex).Select(static r => r.Object.Address)];
         if (Joined(called) is not { } joined)
         {
             // ClrMD can leave out the roots of a frame, and the compiler can drop them: read the memory of the frames, where
@@ -408,7 +408,7 @@ internal sealed class ThreadWaits
     {
         List<ClrObject> tasks = [];
         HashSet<ulong> seen = [];
-        foreach ((ClrObject obj, int index) in Roots(activity))
+        foreach ((ClrObject obj, int index) in activity.Roots())
         {
             if (index > activity.CallerIndex && activity.Frames[index].Method is { Name: { } name } method && RunningMethods.Contains(name) &&
                 obj.Type is { } type && ClrTasks.IsTask(type) && (method.Type.Name == type.Name || ClrTasks.IsTask(method.Type)) &&
@@ -421,29 +421,11 @@ internal sealed class ThreadWaits
         return tasks;
     }
 
-    /// <summary>The objects that the frames of a thread refer to, each with the index of its frame.</summary>
-    private static IEnumerable<(ClrObject Object, int Index)> Roots(ThreadActivity activity)
-    {
-        Dictionary<ulong, int> frames = [];
-        for (int i = 0; i < activity.Frames.Count; i++)
-        {
-            frames.TryAdd(activity.Frames[i].StackPointer, i);
-        }
-
-        foreach (ClrStackRoot root in activity.Thread.EnumerateStackRoots())
-        {
-            if (root.StackFrame is { } frame && frames.TryGetValue(frame.StackPointer, out int index) && root.Object is { IsValid: true } obj)
-            {
-                yield return (obj, index);
-            }
-        }
-    }
-
     /// <summary>The object that the instance method of a frame runs on, when the frame still refers to it.</summary>
     private static ClrObject? This(ThreadActivity activity, int index)
     {
         string? type = activity.Frames[index].Method?.Type.Name;
-        foreach ((ClrObject obj, int at) in Roots(activity))
+        foreach ((ClrObject obj, int at) in activity.Roots())
         {
             // The frames a method called can hold the reference for it.
             if (at <= activity.CallerIndex && obj.Type?.Name == type)
