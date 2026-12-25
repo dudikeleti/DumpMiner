@@ -37,8 +37,9 @@ internal sealed class BlockedFinalizerRule : IRule
 
         Subject finalizerThread = Subject.Thread(finalizer.Thread.ManagedThreadId);
 
-        // .NET's own code sleeps between two looks at something that other code has to change, so that sleep is a wait.
-        bool looks = finalizer is { Blocking: Blocking.Sleep, WaitsFor: WaitTarget.Signal };
+        // .NET's own code sleeps between two looks at something that other code has to change, so that sleep is a wait. So is
+        // such a look.
+        bool looks = finalizer is { Blocking: Blocking.Sleep, WaitsFor: WaitTarget.Signal } || LooksAtSocket(finalizer);
         SleepCheck? sleep = !looks && context.Session is { } session ? finalizer.CheckSleep(session) : null;
         if (sleep is { ForGood: null })
         {
@@ -147,7 +148,8 @@ internal sealed class BlockedFinalizerRule : IRule
             { WaitsForTask: true } => "a task",
             { Blocking: Blocking.Lock } => "a lock",
             { Blocking: Blocking.Join } => "another thread to end",
-            { Blocking: Blocking.Sleep } => ClosesSocket(finalizer) ? "every call that uses the socket it closes to end" : "what it checks between short sleeps to change",
+            { Blocking: Blocking.Sleep or Blocking.None } when ClosesSocket(finalizer) => "every call that uses the socket it closes to end",
+            { Blocking: Blocking.Sleep } => "what it checks between short sleeps to change",
             _ => "a signal",
         };
         return (waitsFor, stackId, null);
@@ -234,6 +236,11 @@ internal sealed class BlockedFinalizerRule : IRule
     // Closing a socket waits until no call uses its handle any more, on .NET and on .NET Framework.
     private static bool ClosesSocket(ThreadActivity finalizer) =>
         finalizer.Frames.Any(static f => f.Method is { Name: "CloseAsIs", Type.Name: "System.Net.Sockets.SafeSocketHandle" or "System.Net.Sockets.SafeCloseSocket" });
+
+    // While a call still uses the handle, closing the socket tries again and again to end that call, and spins, yields or
+    // sleeps in between.
+    private static bool LooksAtSocket(ThreadActivity finalizer) =>
+        ClosesSocket(finalizer) && finalizer.Frames.Any(static f => f.Method is { Name: "TryUnblockSocket" } or { Type.Name: "System.Threading.SpinWait" });
 
     /// <summary>
     /// The finalizer on the stack, as the finding names it: the outermost <c>Finalize</c> above the runtime's call into
