@@ -24,7 +24,7 @@ public sealed class HeapDominatorTests
     private static readonly string[] RetentionProblems = ["memory-leak", "memory-growth", "large-retention"];
 
     // Facts of the scenarios that keep much memory in several places.
-    private static readonly string[] SeveralHolders = ["leaks", "subscriptions", "jobContextIn", "tables", "queues", "offers"];
+    private static readonly string[] SeveralHolders = ["leaks", "subscriptions", "jobContextIn", "tables", "queues", "offers", "outboxesIn"];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
