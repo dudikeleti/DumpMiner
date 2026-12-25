@@ -180,6 +180,8 @@ public sealed class MethodReportTests
                     a => Assert.True(a is null || report.Code.Any(r => InRegion(r, Address(a)) || Address(a) == Address(r.Start) + (ulong)r.SizeBytes), $"{method.Name}: {a} is outside its code."));
                 Assert.Equal(clause.Kind == ExceptionClauseKind.Filter, clause.FilterStart is not null);
                 Assert.Equal(clause.Kind == ExceptionClauseKind.Catch, clause.CatchType is not null);
+                // A clause can say what it catches without a token, as those of an async method's precompiled wrapper do.
+                Assert.NotEqual("0x00000000", clause.CatchType);
             }
 
             // Clauses can outnumber those of the IL: since .NET 10 the JIT compiler inlines methods with clauses. Where
@@ -211,7 +213,6 @@ public sealed class MethodReportTests
                 mapped += native.Count;
                 traceable ??= $"{method.Signature} ({report.Compilation}, {report.ILToNative.Count(static e => e.ILOffset is not null)} of {report.ILToNative.Count} map entries lead to IL)";
             }
-
 
             expected += report.IL is { ExceptionClauses.Count: > 0 } && report.Compilation == MethodCompilation.Jit ? 1 : 0;
             clauses += native.Count;

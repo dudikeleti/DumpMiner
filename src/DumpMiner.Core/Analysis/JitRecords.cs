@@ -87,7 +87,7 @@ internal sealed record JitRecords(
             At(c.HandlerStart),
             At(c.HandlerEnd),
             c.FilterStart is { } filter ? At(filter) : null,
-            c.Kind == DacClauseKind.Typed ? CatchType(runtime, c, tokens) : null,
+            c.Kind == DacClauseKind.Typed ? CatchType(runtime, c, tokens, precompiled: header?.Kind == DacJitKind.Precompiled) : null,
             c.Kind == DacClauseKind.Typed && c.CatchAll,
             c.Duplicate))];
         int unknown = clauses.Count - known.Length;
@@ -102,11 +102,18 @@ internal sealed record JitRecords(
 
     // The runtime names the caught type by its method table once it cached it, else by the token of the method's module,
     // which the module's maps of loaded types resolve.
-    private static string CatchType(ClrRuntime runtime, DacExceptionClause clause, Dictionary<ulong, Dictionary<int, ulong>> tokens)
+    private static string CatchType(ClrRuntime runtime, DacExceptionClause clause, Dictionary<ulong, Dictionary<int, ulong>> tokens, bool precompiled)
     {
         if (clause.CatchMethodTable != 0)
         {
             return runtime.Heap.GetTypeByMethodTable(clause.CatchMethodTable)?.DisplayName ?? Hex.Address(clause.CatchMethodTable);
+        }
+
+        // The wrapper of an async method catches System.Exception, which its module may have no token for. A precompiled one
+        // says so with a flag that the library does not pass on (COR_ILEXCEPTION_CLAUSE_R2R_SYSTEM_EXCEPTION, .NET 11).
+        if (precompiled && clause.CatchToken == 0)
+        {
+            return "System.Exception";
         }
 
         if (!tokens.TryGetValue(clause.Module, out Dictionary<int, ulong>? loaded))

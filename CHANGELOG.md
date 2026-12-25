@@ -434,6 +434,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   memory that is only reserved. It was then missing from `memory`'s total and from its code.
   The runtime's dump writer gives such a page the access of the page before it, which can be
   one that is not in use.
+- `method` showed `0x00000000` for the exception that the precompiled wrapper of an async
+  method catches on .NET 11, where the runtime keeps no token for it. It is
+  `System.Exception`.
 - DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
   given a method a `catch` of a type it added to the module. They now show such a
   type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
