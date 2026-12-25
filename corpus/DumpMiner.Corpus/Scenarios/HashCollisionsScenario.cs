@@ -11,6 +11,11 @@ internal sealed class HashCollisionsScenario : Scenario
 {
     private const string Namespace = "DumpMiner.Corpus.Scenarios.RoutePlanning";
 
+    // The look-ups allocate all the time, and the heap of a dump that is written during a collection cannot be walked. On
+    // GitHub's machines that was one dump of a hundred. This lets 64 MB pass between two collections; more would leave so
+    // much garbage in the dump that each test of the whole heap takes far longer.
+    private static readonly Dictionary<string, string> _fewCollections = new() { ["DOTNET_GCgen0size"] = "4000000" };
+
     private readonly string _description;
     private readonly Func<JsonObject> _arrange;
 
@@ -62,6 +67,8 @@ internal sealed class HashCollisionsScenario : Scenario
     public override string Description => _description;
 
     public override string Problem { get; }
+
+    public override IReadOnlyDictionary<string, string> ProcessEnvironment => Problem == "none" ? NoVariables : _fewCollections;
 
     public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["hash-collisions", "high-cpu"] : [];
 
