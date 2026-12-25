@@ -361,10 +361,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # macOS runners take about 12 minutes to build and generate the corpus, and over 65 for the tests. So macOS runs the
-    # tests in three parts: the classes that walk whole heaps, those that read stacks and memory, and every other class. A
-    # class named in neither list below runs in the third.
-    timeout-minutes: 60
+    # The corpus takes about 15 minutes to build and generate, and the tests the better part of an hour, twice that on
+    # macOS. So macOS runs them in three parts: the classes that walk whole heaps, those that read stacks and memory, and
+    # every other class. A class named in neither list below runs in the third.
+    timeout-minutes: 90
     env:
       HEAP_TESTS: '"*.WhatIfTests" "*.HeapDominatorTests" "*.ObjectReportTests" "*.ReferrerReportTests"'
       STACK_TESTS: >-
@@ -397,9 +397,10 @@ jobs:
 
       - &generate-corpus
         name: Generate dump corpus
-        run: >-
-          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
-          generate --out "${{ runner.temp }}/corpus"
+        shell: bash
+        run: |
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus"
+          df -h "$RUNNER_TEMP"
 
       - name: Check corpus labels against the dumps
         run: >-
@@ -460,10 +461,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # In one part, the tests took up to 43 minutes on Linux, after about 10 to build and generate the corpus. So Linux and
-    # Windows run them in two: each part checks half of the dumps against SOS, and the first also runs the rest. macOS has
-    # no SOS to check against.
-    timeout-minutes: 60
+    # In one part, the tests would take over an hour, after about 15 minutes to build and generate the corpus. So Linux and
+    # Windows run them in two: each part checks half of the dumps against SOS. The first also runs the tool's other tests,
+    # and the second those of the desktop host. macOS has no SOS to check against.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -522,7 +523,7 @@ jobs:
           DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
 
       - name: Test the desktop host on the corpus
-        if: matrix.part != '2/2'
+        if: matrix.part != '1/2'
         run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
         env:
           DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
@@ -535,10 +536,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # In one part, the tests took up to 37 minutes, after about 10 to build and generate the corpus, which a slow runner
-    # took past the limit. So they run in two: each part runs the tests of every dump on half of the dumps, and the first
-    # also runs the other tests.
-    timeout-minutes: 60
+    # In one part, the tests would take over an hour, after about 15 minutes to build and generate the corpus. So they run
+    # in two: each part runs the tests of every dump on half of the dumps, and the first also runs the other tests.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -573,28 +573,18 @@ jobs:
 
   # The page on every corpus dump must show what the command-line tool reports. One browser covers the page; the app's
   # web views are covered by the launch test. macOS is left out because its runners are few: the host tests above cover
-  # it on its own corpus. The tests took up to 34 minutes in one part on Linux, and Windows takes longer, so Linux runs
-  # them in two parts and Windows in three.
+  # it on its own corpus. In one part the tests would take over two hours, so they run in three.
   desktop-page-corpus:
-    name: Desktop page on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: Desktop page on the corpus (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            part: 1/2
-          - os: ubuntu-latest
-            part: 2/2
-          - os: windows-latest
-            part: 1/3
-          - os: windows-latest
-            part: 2/3
-          - os: windows-latest
-            part: 3/3
+        os: [ubuntu-latest, windows-latest]
+        part: [1/3, 2/3, 3/3]
 
     steps:
       - *checkout
@@ -622,7 +612,7 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build
           # With --fully-parallel a part can take some of a file's tests; one worker still runs them one at a time.
-          npm run e2e -- ${PART:+--shard="$PART" --fully-parallel}
+          npm run e2e -- --shard="$PART" --fully-parallel
         env:
           PART: ${{ matrix.part }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
@@ -634,9 +624,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Every command on every corpus dump takes about 40 minutes, and more than an hour on the slowest runners, so it is
-    # done in two parts: each runs the commands of every dump on half of the dumps, and the first also runs the rest.
-    timeout-minutes: 60
+    # Every command on every corpus dump takes over an hour, so it is done in two parts: each runs the commands of every
+    # dump on half of the dumps, and the first also runs the rest.
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
@@ -848,7 +838,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     outputs:
       # Named by the attempt that wrote it: a rerun of the reader alone still finds the cache of the attempt before.
       key: ${{ steps.key.outputs.key }}
@@ -909,6 +899,9 @@ jobs:
 
       - name: Keep the dumps, the program and the reports for the other computer
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          # The dumps' zeros take no room on this disk (SparseFile.cs), and on the other computers' there may be none.
+          TAR_OPTIONS: --sparse
         with:
           path: other-computer
           key: ${{ steps.key.outputs.key }}
@@ -919,7 +912,7 @@ jobs:
     needs: [changes, corpus-writer]
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:

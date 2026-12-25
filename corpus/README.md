@@ -405,15 +405,17 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
-(`--scenario` also takes series); `list` prints the scenarios and the series. A
-full run writes about 200 heap dumps, more than 24 GB on Linux, a minidump for each
-live case (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework Core
-apps), and 38 series dumps (19 for each .NET build), about 3.6 GB;
-`finalizer-touched-cache` and `native-crash-in-catch` need the GNU C library, so a
-build that runs without it, on Windows or macOS, writes four heap dumps fewer. On Windows it also writes twelve
-.NET Framework full dumps of 110 to 150 MB (the two deadlocks, the two large object
-heap cases and the eight UI cases) and 24 UI cases of about 13 MB from the
-Windows builds, each with its minidump.
+(`--scenario` also takes series); `list` prints the scenarios and the series. On
+Linux a full run writes about 380 files: a heap dump of each case, a minidump of
+each live one (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework
+Core apps) and 38 series dumps. They hold 96 GB, but take about a third of that
+on the disk, since the generator leaves out the zeros, which most of a Linux or
+macOS dump is (`SparseFile`): a copy made with a tool that does not know sparse
+files takes the full size. Dumps of Windows are far smaller, 12 GB in all. Windows
+also gets twelve .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the
+two large object heap cases and the eight UI cases) and 24 UI cases of about 13 MB
+from the Windows builds, each with its minidump. A scenario that needs an operating
+system or the GNU C library says so in the table.
 
 ### Large dumps
 

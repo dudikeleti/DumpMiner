@@ -117,6 +117,13 @@ internal static class Generator
                         : (GenerateSeries(series!, framework, host, directory, timeout, log), SeriesLabelsFileName);
                     labels["case"] = caseId;
                     File.WriteAllText(Path.Combine(directory.FullName, file), labels.ToJsonString(Indented) + Environment.NewLine);
+
+                    // The large heaps, made only on demand, are full of data: a second copy would only take room.
+                    if (!OperatingSystem.IsWindows() && scenario is not { OnDemand: true })
+                    {
+                        Array.ForEach(directory.GetFiles("*.dmp"), static f => SparseFile.DropZeros(f.FullName));
+                    }
+
                     long size = directory.EnumerateFiles("*.dmp").Sum(f => f.Length);
                     log.WriteLine($"ok    {caseId,-36} {size / (1024 * 1024),6} MB  {stopwatch.Elapsed.TotalSeconds,5:F1} s");
                 }
