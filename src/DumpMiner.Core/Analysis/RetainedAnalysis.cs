@@ -35,7 +35,7 @@ public static class RetainedAnalysis
             return Report(dump, options, shortfall, measured: null, new RetainedTiming(Elapsed(start), null, null));
         }
 
-        var heap = new HeapGraph(session.Runtime, cancellationToken, takeCensus: counted is not null);
+        var heap = new HeapGraph(session.Runtime, cancellationToken, takeCensus: counted is not null, session: session);
         counted?.Invoke(LiveCount.Of(dump, heap, start));
         return Measure(dump, heap, options, start, cancellationToken);
     }

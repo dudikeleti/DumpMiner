@@ -231,6 +231,19 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
+    /// <summary>
+    /// The entries that the dump lacks of the runtime's table of those types: the address of each, and that of the method
+    /// table it holds.
+    /// </summary>
+    public IReadOnlyDictionary<ulong, ulong> LackingBasicTypes()
+    {
+        lock (_lock)
+        {
+            SupplyBasicTypes();
+            return _basicTypes ?? [];
+        }
+    }
+
     private void Open(string dacPath, bool verifySignature)
     {
         IDisposable? fileLock = null;

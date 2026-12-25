@@ -23,7 +23,7 @@ public sealed class RootPathReportTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         using RootIndex index = RootIndex.Build(session, cancellationToken);
         ClrHeap heap = session.Runtime!.Heap;
-        var live = new HeapGraph(session.Runtime, cancellationToken);
+        var live = new HeapGraph(session.Runtime, cancellationToken, session: session);
         ClrObject[] objects = [.. heap.EnumerateObjects(carefully: true).Where(o => o.IsValid && !o.IsFree)];
         int step = Math.Max(1, objects.Length / Samples);
 
@@ -97,7 +97,7 @@ public sealed class RootPathReportTests
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         using RootIndex index = RootIndex.Build(session, cancellationToken);
-        var live = new HeapGraph(session.Runtime!, cancellationToken);
+        var live = new HeapGraph(session.Runtime!, cancellationToken, session: session);
         ClrObject dead = session.Runtime!.Heap.EnumerateObjects(carefully: true).FirstOrDefault(o => o.IsValid && !o.IsFree && !live.IsLive(o.Address));
         Assert.SkipWhen(dead.Address == 0, $"Every object of {id} is live.");
 

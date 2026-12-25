@@ -58,20 +58,30 @@ public sealed class ThreadActivityTests
             ThreadActivity.Classify([Transition, Core("System.Threading.WaitSubsystem+NamedMutex", "Wait_Locked"), Core("System.Threading.WaitSubsystem", "Wait"), App("Shop.Journal", "Append")]));
     }
 
-    // On .NET 11 outside Windows, a wait ends in this native call. Once the runtime has optimized the code, the frame of the
-    // method that was called can be the only other one.
+    // On .NET 11, a wait ends in this native call, the last one on Windows. Once the runtime has optimized the code, the frame
+    // of the method that was called can be the only other one.
     [Theory]
-    [InlineData("LowLevelMonitor_Wait")]
-    [InlineData("LowLevelMonitor_TimedWait")]
-    public void A_wait_whose_frames_were_all_compiled_into_the_call_is_a_wait(string native)
+    [InlineData("Interop+Sys", "LowLevelMonitor_Wait")]
+    [InlineData("Interop+Sys", "LowLevelMonitor_TimedWait")]
+    [InlineData("Interop+Kernel32", "WaitForMultipleObjectsEx")]
+    public void A_wait_whose_frames_were_all_compiled_into_the_call_is_a_wait(string type, string native)
     {
-        FrameDescription wait = Core("Interop+Sys", native);
+        FrameDescription wait = Core(type, native);
 
         Assert.Equal((Blocking.Wait, true, 3), ThreadActivity.Classify([wait, wait, Core("System.Threading.Tasks.Task", "InternalWaitCore"), App("Shop.Stock", "Sync")]));
         Assert.Equal((Blocking.Wait, true, -1), ThreadActivity.Classify([wait, Core("System.Threading.Tasks.Task", "InternalWaitCore"), Core("System.Threading.Thread", "StartCallback")]));
         Assert.Equal((Blocking.Wait, false, 1), ThreadActivity.Classify([wait, App("Shop.Stock", "WaitForPulse")]));
         Assert.Equal((Blocking.Sleep, false, 2), ThreadActivity.Classify([wait, Core("System.Threading.Thread", "Sleep"), App("Shop.Stock", "Pause")]));
         Assert.Equal((Blocking.None, false, -1), ThreadActivity.Classify([wait, Core("System.Threading.PortableThreadPool+WorkerThread", "WorkerThreadStart")]));
+    }
+
+    [Fact]
+    public void A_sleep_that_was_compiled_into_its_caller_is_a_sleep()
+    {
+        FrameDescription sleep = Core("Interop+Kernel32", ThreadActivity.CalledMethod("<SleepEx>g____PInvoke|292_0")!);
+
+        Assert.Equal((Blocking.Sleep, false, 2), ThreadActivity.Classify([sleep, sleep, App("Shop.Stock", "Pause")]));
+        Assert.Equal(WaitTarget.None, ThreadActivity.WaitTargetOf(Blocking.Sleep, waitsForTask: false, [sleep, sleep, App("Shop.Stock", "Pause")], callerIndex: 2, inNativeCode: true));
     }
 
     [Fact]

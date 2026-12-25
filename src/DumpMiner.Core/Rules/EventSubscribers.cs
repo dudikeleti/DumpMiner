@@ -292,7 +292,7 @@ internal sealed record BusyEvent(string Name, IReadOnlyDictionary<int, HeapDeleg
     }
 
     public override IEnumerable<Subject> Fields(HeapGraph heap) =>
-        Lists.Values.SelectMany(d => HeapFindings.FieldSubjects(FieldOf(heap, d), d.Root)).Distinct();
+        Lists.Values.SelectMany(d => FieldOf(heap, d) is { } field ? HeapFindings.FieldSubjects(field, d.Root) : [Subject.Type(TypeOf(heap, d)), .. HeapFindings.FieldSubjects(null, d.Root)]).Distinct();
 
     // The chain from the root to the event's delegate, then through the handler to the subscriber: the shortest chain from
     // the root could go through another event of the same object.
@@ -305,7 +305,9 @@ internal sealed record BusyEvent(string Name, IReadOnlyDictionary<int, HeapDeleg
     }
 
     private static string NameOf(HeapGraph heap, HeapDelegate multicast) =>
-        FieldOf(heap, multicast) ?? $"{heap.GetObject(multicast.Address).Type?.DisplayName} in {multicast.Root.Name}";
+        FieldOf(heap, multicast) ?? $"{TypeOf(heap, multicast)} in {multicast.Root.Name}";
+
+    private static string TypeOf(HeapGraph heap, HeapDelegate multicast) => heap.GetObject(multicast.Address).Type?.DisplayName ?? HeapGraph.UnknownType;
 
     private static string? FieldOf(HeapGraph heap, HeapDelegate multicast) => HeapFindings.HolderField(heap, multicast.Root, multicast.Address, multicast.Referrer);
 }

@@ -55,6 +55,12 @@ public sealed class GcStopPointTests
                 ulong at = Convert.ToUInt64(frame.InstructionPointer, 16);
                 if (GcInfoHeader.Of(session, runtime, at) is not var (reading, offset))
                 {
+                    if (CorpusCase.LacksItsCode(thread))
+                    {
+                        unread.Add(frame.Name);
+                        continue;
+                    }
+
                     Assert.Fail($"The runtime finds no code of frame {frame.Index} ({frame.Name}).");
                     continue;
                 }

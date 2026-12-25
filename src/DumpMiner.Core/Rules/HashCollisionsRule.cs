@@ -235,14 +235,14 @@ internal sealed class HashCollisionsRule : IRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             ClrStackFrame[] program = [.. activity.Frames.Where(static f => f.Method is { } method && RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), ClrMapping.FileName(method.Type.Module.Name)))];
-            foreach (ClrStackRoot root in program.Length == 0 ? [] : activity.Thread.EnumerateStackRoots())
+            foreach ((ulong address, ulong stackPointer) in program.Length == 0 ? [] : FrameReferences.Of(activity.Thread, context.Session))
             {
                 // A table calls no method of the program but those that compare and hash its keys. When another runs, its
                 // caller only holds the table.
-                if (root.StackFrame is { } frame && Array.FindIndex(program, f => f.StackPointer >= frame.StackPointer) is >= 0 and var at
-                    && (at == 0 || program[at - 1].Method!.Name is nameof(Equals) or HashMethod))
+                if (Array.FindIndex(program, f => f.StackPointer >= stackPointer) is >= 0 and var at && (at == 0 || program[at - 1].Method!.Name is nameof(Equals) or HashMethod)
+                    && !calls.ContainsKey(address) && ObjectReader.At(context.Runtime.Heap, address) is var (_, type, _))
                 {
-                    calls.TryAdd(root.Object.Address, new LookUp(activity.Thread, ClrMapping.MethodName(program[at].Method!), root.Object.Type?.DisplayName));
+                    calls.Add(address, new LookUp(activity.Thread, ClrMapping.MethodName(program[at].Method!), type.DisplayName));
                 }
             }
         }

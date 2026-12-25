@@ -43,6 +43,62 @@ internal static class DumpMemory
         file.Write([0xFE, 0xFF, 0xFF, 0x7F]);
     }
 
+    /// <summary>
+    /// Takes memory out of a Linux core: each of its PT_LOAD segments becomes those parts of it that are left, in a new table
+    /// of program headers at the end of the file.
+    /// </summary>
+    public static void Hide(string path, IEnumerable<(ulong Start, ulong End)> ranges)
+    {
+        const int EntrySize = 56;
+        (ulong Start, ulong End)[] hidden = [.. ranges.Order()];
+        using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
+        byte[] header = Read(file, 0, 64);
+        long programHeaders = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(32));
+        List<byte[]> entries = [];
+        for (int i = 0; i < BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(56)); i++)
+        {
+            byte[] entry = Read(file, programHeaders + (i * EntrySize), EntrySize);
+            ulong start = BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(16));
+            ulong end = start + BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(32));
+            foreach ((ulong from, ulong to) in BinaryPrimitives.ReadUInt32LittleEndian(entry) == Load ? hidden.Where(h => h.Start < end && h.End > start) : [])
+            {
+                if (from > start)
+                {
+                    entries.Add(Part(entry, start, from));
+                }
+
+                start = Math.Max(start, to);
+            }
+
+            if (start < end || BinaryPrimitives.ReadUInt32LittleEndian(entry) != Load)
+            {
+                entries.Add(Part(entry, start, end));
+            }
+        }
+
+        file.Position = file.Length;
+        BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(32), file.Position);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(56), checked((ushort)entries.Count));
+        entries.ForEach(e => file.Write(e));
+        file.Position = 0;
+        file.Write(header);
+
+        static byte[] Part(byte[] entry, ulong start, ulong end)
+        {
+            byte[] part = [.. entry];
+            ulong skipped = start - BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(16));
+            BinaryPrimitives.WriteUInt64LittleEndian(part.AsSpan(8), BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(8)) + skipped);
+            BinaryPrimitives.WriteUInt64LittleEndian(part.AsSpan(16), start);
+            BinaryPrimitives.WriteUInt64LittleEndian(part.AsSpan(32), end - start);
+            if (skipped > 0 || end - start < BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(32)))
+            {
+                BinaryPrimitives.WriteUInt64LittleEndian(part.AsSpan(40), end - start);
+            }
+
+            return part;
+        }
+    }
+
     private static bool IsMinidump(FileStream file) => BinaryPrimitives.ReadUInt32LittleEndian(Read(file, 0, sizeof(uint))) == 0x504d444d;
 
     private static byte[] Read(FileStream file, long offset, int length)

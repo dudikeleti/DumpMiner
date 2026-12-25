@@ -42,7 +42,7 @@ public sealed class RootIndex : IDisposable
             return new RootIndex(session, dump, shortfall, index: null);
         }
 
-        using ReferenceGraph graph = ReferenceGraph.Build(new HeapGraph(session.Runtime!, cancellationToken), cancellationToken);
+        using ReferenceGraph graph = ReferenceGraph.Build(new HeapGraph(session.Runtime!, cancellationToken, session: session), cancellationToken);
         return Build(session, graph, cancellationToken);
     }
 

@@ -193,13 +193,14 @@ internal sealed class HighCpuRule : IRule
 
     /// <summary>
     /// The innermost method on the stacks of all threads that is outside the module of <paramref name="method"/>, which all of
-    /// them run: who called a library. Null when the method is in the module of the method that the main thread started
-    /// with, which is the program itself, when the main thread shows none, and when the threads share no such method.
+    /// them run: who called a library. Null when the method is in the module of the entry point that a thread's stack
+    /// starts in, which is the program itself, when no stack shows one, and when the threads share no such method.
     /// </summary>
     private static string? CallerOfLibrary(RuleContext context, string method, List<ThreadActivity> threads)
     {
         ClrModule? library = ProgramMethods(threads[0]).FirstOrDefault(m => NameOf(m) == method)?.Type.Module;
-        ClrModule? program = context.Stacks.Activities.FirstOrDefault(static a => a.Thread.ManagedThreadId == 1) is { } main ? ProgramMethods(main).LastOrDefault()?.Type.Module : null;
+        ClrModule? program = context.Stacks.Activities.Select(static a => ProgramMethods(a).LastOrDefault())
+            .FirstOrDefault(static m => m?.Name is { } name && ThreadTable.IsEntryPointName(name))?.Type.Module;
         if (library is null || program is null || library.Address == program.Address)
         {
             return null;

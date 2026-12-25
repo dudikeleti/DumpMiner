@@ -72,7 +72,7 @@ public sealed class LargestHoldingTests
         const string Marker = "kept by a part: ";
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
-        var heap = new HeapGraph(session.Runtime!, Cancellation);
+        var heap = new HeapGraph(session.Runtime!, Cancellation, session: session);
         using HeapDominators dominators = HeapDominators.Compute(heap, Cancellation);
         using var holders = new HeapHolders(heap, dominators, Cancellation);
         JsonObject places = corpusCase.Facts["places"]!.AsObject();
@@ -113,7 +113,7 @@ public sealed class LargestHoldingTests
         facts = corpusCase.Facts;
         using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation))
         {
-            var heap = new HeapGraph(session.Runtime!, Cancellation);
+            var heap = new HeapGraph(session.Runtime!, Cancellation, session: session);
             using HeapDominators dominators = HeapDominators.Compute(heap, Cancellation);
             holding = LargestHolding.Find(heap, dominators, HeapFindings.MinSignificantBytes, Cancellation);
         }

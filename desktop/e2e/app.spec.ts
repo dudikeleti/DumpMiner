@@ -33,7 +33,7 @@ import {
 } from './support';
 
 interface CliReport {
-    dump: { entryAssembly: string | null; capturedAt: string | null };
+    dump: { entryAssembly: string | null; capturedAt: string | null; programFiles: { notFound: { loadedFromMemory: boolean | null }[] } | null };
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; exactMessage?: string | null; findingIds: string[] }[];
@@ -211,6 +211,12 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     expect(sentence.replace(/\s+/g, ' ')).toBe(expected.verdict.text.replace(/\s+/g, ' '));
     // A dump that was not analysed says why instead; any other report that is not complete says what it may miss.
     const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
+    // Every file is on this computer, so all that can be missing is what the process loaded from memory, which a heap dump
+    // that Windows writes leaves out.
+    if (expected.dump.programFiles?.notFound.some((file) => file.loadedFromMemory === true) === true) {
+        banner.push('Assemblies missing from the dump');
+    }
+
     await expect(verdict.locator('.banner b')).toHaveText(banner);
     await expect(verdict).toHaveAttribute('data-kind', expected.verdict.kind);
     // Only a diagnosis gets a label above its sentence: every other verdict's sentence opens with its kind.

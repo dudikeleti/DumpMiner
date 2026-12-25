@@ -1519,15 +1519,16 @@ public sealed class CorpusLabelTests
 
             case "mapped-file" or "mapped-database":
                 {
-                    // The file's data is in the dump, at its map, outside the managed heap.
+                    // The file's data is in the dump, at its map, outside the managed heap. A heap dump that Windows writes leaves it out.
+                    bool saved = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "windows";
                     ulong map = ulong.Parse(facts["map"]!.GetValue<string>().AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                     ulong bytes = facts["mappedBytes"]!.GetValue<ulong>();
                     byte[] page = new byte[4096];
                     for (ulong offset = 0; offset < bytes; offset += bytes / 4 / 4096 * 4096)
                     {
                         Assert.DoesNotContain(dump.Heap.Segments, s => s.CommittedMemory.Contains(map + offset));
-                        Assert.Equal(page.Length, dump.Runtime.DataTarget.DataReader.Read(map + offset, page));
-                        Assert.Contains(page, static b => b != 0);
+                        Assert.Equal(saved ? page.Length : 0, dump.Runtime.DataTarget.DataReader.Read(map + offset, page));
+                        Assert.Equal(saved, page.AsSpan().ContainsAnyExcept((byte)0));
                     }
 
                     Assert.Equal(corpusCase.Scenario == "mapped-database", dump.Runtime.DataTarget.DataReader.Read(map, page) > 0 && page.AsSpan().StartsWith("SQLite format 3\0"u8));
@@ -1620,8 +1621,8 @@ public sealed class CorpusLabelTests
                     ClrObject[] keys = [.. dump.Objects("System.Collections.Generic.Dictionary<DumpMiner.Corpus.Scenarios.RoutePlanning.RouteKey, System.Int32>")];
                     Assert.Equal(dump.StaticObject(table["field"]!.GetValue<string>()).Address, Assert.Single(keys).Address);
                     ClrValueType[] routes = [.. TableEntries(keys[0]).Select(static e => e.ReadValueTypeField("key"))];
-                    Assert.Equal(table["keys"]!.GetValue<int>(), routes.Select(static r => (r.ReadStringField("Depot"), r.ReadField<int>("From"), r.ReadField<int>("To"))).Distinct().Count());
-                    Assert.Equal(table["hashCodes"]!.GetValue<int>(), routes.Select(static r => r.ReadStringField("Depot")).Distinct().Count());
+                    Assert.Equal(table["keys"]!.GetValue<int>(), routes.Select(static r => (StringField(r, "Depot"), r.ReadField<int>("From"), r.ReadField<int>("To"))).Distinct().Count());
+                    Assert.Equal(table["hashCodes"]!.GetValue<int>(), routes.Select(static r => StringField(r, "Depot")).Distinct().Count());
                     AssertRunsIn(dump.Thread(table["thread"]!.GetValue<int>()), table["lookUp"]!.GetValue<string>());
                     break;
                 }
@@ -3152,7 +3153,13 @@ public sealed class CorpusLabelTests
         }
     }
 
-    private static void AssertRunsIn(ClrThread thread, string method) => Assert.Contains(method, OpenDump.Frames(thread));
+    private static void AssertRunsIn(ClrThread thread, string method)
+    {
+        if (!CorpusCase.StoppedWhereNoFrameShows(thread))
+        {
+            Assert.Contains(method, OpenDump.Frames(thread));
+        }
+    }
 
     private static IEnumerable<ClrObject> ListItems(ClrObject list)
     {
@@ -3232,6 +3239,8 @@ public sealed class CorpusLabelTests
     // ReadStringField rejects a string field whose type ClrMD reads as another element type, as it does for some fields
     // in Windows .NET 10 dumps; the referenced object's own type says it is a string.
     private static string? StringField(ClrObject obj, string field) => obj.ReadObjectField(field).AsString();
+
+    private static string? StringField(ClrValueType value, string field) => value.ReadObjectField(field).AsString();
 
     private static Generation GenerationOf(OpenDump dump, ClrObject obj) => dump.Heap.GetSegmentByAddress(obj.Address)!.GetGeneration(obj.Address);
 

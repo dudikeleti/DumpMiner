@@ -84,7 +84,7 @@ internal sealed class HashCollisionsScenario : Scenario
             planner = Environment.CurrentManagedThreadId;
             TravelTimes.Plan();
         });
-        ScenarioContext.WaitUntil(() => TravelTimes.Rounds > 0, "a round of planning finished");
+        ScenarioContext.WaitUntil(() => TravelTimes.Rounds > 2, "three rounds of planning finished");
         return new JsonObject
         {
             ["tables"] = new JsonArray(new JsonObject

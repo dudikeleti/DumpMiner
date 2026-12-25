@@ -65,17 +65,19 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         if (code.IsCall(stop) && !(NativeCode.Number(instruction.MemoryBase) is { } holder && Value(holder) < NativeFaults.NullPage))
         {
             // A stub or a helper that the call goes through faulted, and the runtime reports that at the call. A stub gets the
-            // object of the call first, a helper where to store; the helper that copies has where it reads in Rsi.
-            if (IsNearNull(code.FirstArgument, 0))
+            // object of the call first, a helper where to store; the one that copies reads at Rsi and stores at Rdi. How far from
+            // null that is, the register says itself, also where the dump lacks the code that added a field's place to it.
+            bool copies = code.Target(stop)?.Helper?.Contains("ByRef", StringComparison.OrdinalIgnoreCase) == true;
+            if (!copies && IsNearNull(code.FirstArgument, 0))
             {
-                return Flat(Register(code.FirstArgument, stop), 0);
+                return Flat(Register(code.FirstArgument, stop), 0, Value(code.FirstArgument));
             }
 
             foreach (int register in (ReadOnlySpan<int>)[Rsi, Rdi])
             {
-                if (Value(register) < NativeFaults.NullPage)
+                if (Value(register) is < NativeFaults.NullPage and var held)
                 {
-                    return Flat(Register(register, stop), 0);
+                    return Flat(Register(register, stop), 0, held);
                 }
             }
         }
@@ -216,6 +218,13 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     private static (NativeValue, long?) Flat(NativeValue pointer, long? displacement, ulong? held = null)
     {
         long? distance = displacement + (long?)held;
+        if (pointer.Kind == NativeValueKind.Choice)
+        {
+            // Each way can have added a field's place to a pointer of its own.
+            (NativeValue Pointer, long? Displacement)[] ways = [.. pointer.Choices.Select(c => Flat(c, displacement))];
+            return (Either(ways.Select(static w => w.Pointer)), distance ?? (Array.TrueForAll(ways, w => w.Displacement == ways[0].Displacement) ? ways[0].Displacement : null));
+        }
+
         while (pointer is { Kind: NativeValueKind.Computed, Base: { } inner, Index: null })
         {
             displacement += pointer.Displacement;

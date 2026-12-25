@@ -49,7 +49,7 @@ public static class WhatIfAnalysis
             };
         }
 
-        return Measure(dump, new HeapGraph(session.Runtime!, cancellationToken), cuts, options, start, cancellationToken);
+        return Measure(dump, new HeapGraph(session.Runtime!, cancellationToken, session: session), cuts, options, start, cancellationToken);
     }
 
     /// <summary>The what-if report of a heap whose marking is complete; the time since <paramref name="start"/> counts as graph time.</summary>

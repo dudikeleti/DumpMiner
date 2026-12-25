@@ -218,7 +218,7 @@ public sealed class MemoryCompositionTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = session.Runtime!;
         IReadOnlyList<NativeBlock> blocks = MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, runtime, session.Dac, new MemoryOptions(), TestContext.Current.CancellationToken).Unclaimed!;
-        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken, session: session);
         NativeAllocationScan scan = NativeMemoryRule.Allocations(runtime, session.MemoryMap!, blocks, o => heap.IsLive(o.Address), TestContext.Current.CancellationToken)!;
 
         // glibc maps each buffer by itself behind a 16-byte header; a Windows heap reserves each by itself behind a

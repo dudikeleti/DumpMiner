@@ -27,6 +27,8 @@ public sealed class StackScanTests
 
     public static TheoryData<string> Deadlocks => [.. CorpusCase.CorpusDirectory is null ? [CorpusCase.NoCorpus] : CorpusCase.IdsOf("deadlock")];
 
+    public static TheoryData<string> SharedCases => CorpusCase.IdsOf("live-calls").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+
     /// <summary>
     /// Whether the dump saved the thread's registers outside its stack: on Linux the runtime handles the SIGSEGV of a
     /// stack overflow or of a fault in native code on the thread's alternate signal stack, a small mapping of its own,
@@ -290,16 +292,71 @@ public sealed class StackScanTests
         Assert.Equal((RootKind.StaticField, corpusCase.Facts["retainedBy"]!.GetValue<string>()), (path.Root.Kind, path.Root.Name));
     }
 
+    // A stale word can have the address of any object. The word planted here lies where a thread waits in native code: the
+    // runtime reports no reference there.
+    [Theory]
+    [MemberData(nameof(SharedCases))]
+    public void A_word_that_earlier_work_left_on_a_stack_hides_nothing_that_holds_its_object(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var corpusCase = CorpusCase.Load(id);
+        string field = corpusCase.Facts["heldIn"]!.GetValue<string>();
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            ulong calls;
+            using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken))
+            {
+                (string type, string member) = OpenDump.SplitMember(field);
+                calls = session.Runtime!.Heap.EnumerateObjects().Single(o => o.Type?.Name == type).ReadObjectField(member).Address;
+                ClrThread waiting = session.Runtime.Threads.First(static t => t is { IsAlive: true, IsFinalizer: false, GCMode: GCMode.Preemptive } && ThreadWalk.Frames(t).Any(static f => f.Method is not null));
+                ulong stackPointer = StackPointer(session.Runtime.DataTarget.DataReader, waiting.OSThreadId)!.Value;
+                Assert.True(ThreadWalk.Frames(waiting).First(static f => f.Method is not null).StackPointer > stackPointer);
+                File.Copy(corpusCase.DumpPath, copy);
+                DumpMemory.Write(copy, stackPointer, calls);
+            }
+
+            using var changed = DumpSession.Open(copy, corpusCase.OpenOptions, cancellationToken);
+
+            Assert.Contains(new HeapGraph(changed.Runtime!, cancellationToken).RootReferences, r => r.Kind == RootKind.Stack && r.Object == calls);
+            var heap = new HeapGraph(changed.Runtime!, cancellationToken, session: changed);
+            Assert.DoesNotContain(heap.RootReferences, r => r.Kind == RootKind.Stack && r.Object == calls);
+            Assert.True(heap.HasSingleReferrer(calls));
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
+    // Such a word says that a thread worked with an object, so one that nothing else holds stays in the reports.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_only_a_word_left_on_a_stack_refers_to_is_live(string id)
+    {
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
+
+        var everyWord = new HeapGraph(session.Runtime!, cancellationToken);
+        var heap = new HeapGraph(session.Runtime!, cancellationToken, session: session);
+
+        Assert.Equal((everyWord.LiveObjects, everyWord.LiveBytes), (heap.LiveObjects, heap.LiveBytes));
+        Assert.Subset(everyWord.RootReferences.ToHashSet(), heap.RootReferences.ToHashSet());
+    }
+
     // The scan reads every word of a stack, so it finds at least what the runtime does.
     [Theory]
     [MemberData(nameof(Cases))]
     public void What_the_runtime_reports_that_a_stack_holds_is_a_root(string id)
     {
-        using OpenDump dump = CorpusCase.Load(id).Open();
-        var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
         ILookup<string, ulong> counted = heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
         int references = 0;
-        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t.IsAlive))
+        foreach (ClrThread thread in session.Runtime!.Threads.Where(static t => t.IsAlive))
         {
             // The runtime of .NET Framework also reports values that are no object's address, such as 1.
             HashSet<ulong> held = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior && r.Object.IsValid).Select(static r => r.Object.Address)];

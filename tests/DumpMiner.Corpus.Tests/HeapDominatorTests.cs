@@ -38,7 +38,7 @@ public sealed class HeapDominatorTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
 
         var stopwatch = Stopwatch.StartNew();
         using var dominators = HeapDominators.Compute(heap, TestContext.Current.CancellationToken);
@@ -79,7 +79,7 @@ public sealed class HeapDominatorTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        using var dominators = HeapDominators.Compute(new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken), TestContext.Current.CancellationToken);
+        using var dominators = HeapDominators.Compute(new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session), TestContext.Current.CancellationToken);
         ReferenceGraph references = dominators.Graph;
         if (references.ObjectCount > MaxCheckedObjects)
         {
@@ -151,7 +151,7 @@ public sealed class HeapDominatorTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
 
         // Memory-mapped arrays here, in-memory ones in the test above, so both are checked on every OS.
         using IDisposable mapAll = LargeArrays.MapFrom(0);
@@ -169,7 +169,7 @@ public sealed class HeapDominatorTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
         using var dominators = HeapDominators.Compute(heap, TestContext.Current.CancellationToken);
         HeapOwners owners = HeapOwners.Compute(dominators, TestContext.Current.CancellationToken);
         ReferenceGraph graph = dominators.Graph;

@@ -283,6 +283,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - DM0014 took most of the time of an analysis when a process had generated thousands of
   assemblies: 12 of 14 seconds with 2,800.
 - `modules --image` could not read the headers of an assembly's file smaller than 4 KiB.
+- `programFiles` called an assembly that the program had loaded from a byte array a
+  missing file, and the desktop app asked for the folder that holds it. No file has it. It
+  is now said to be loaded from memory (`loadedFromMemory`), whose code only a full dump
+  holds on Windows, and each name is listed once, with how many assemblies have it (`count`).
 - `modules`, `list_modules` and the desktop app list a file that several load contexts
   loaded once, as it is in memory once, and did not say that there are more. They now
   give how many times it is loaded (`timesLoaded`).
@@ -290,7 +294,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   a frame with an `int`, a `bool` or another number among them, when the dump was a
   heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of
   these types. DumpMiner completes it from the types, which the dump does have, and
-  shows all of them. SOS stops at the first one.
+  shows all of them. SOS stops at the first one. ClrMD, which DumpMiner reads objects
+  with, needs the table too: without it, no `string` field was known as one, and a field
+  of a structure over numbers, such as an `int?`, had no type. It gets the same table now.
 - The desktop app's Async calls, in the plain view, counts a call that many
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
@@ -301,6 +307,13 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   one for owners not listed could be missing. That rectangle now stands only for
   what is not listed, and an owner that several roots keep says so. The list, the
   command-line tool and the MCP server were right.
+- A word that earlier work left on a thread's stack could hide what keeps an object
+  alive. Such a word made the object look shared, so what `retained` and the memory rules
+  said of its owner was too little, and a finding could be missed: in a test on Windows,
+  one word hid that a reused `DbContext` kept 29 MiB. On .NET 5 and later, DumpMiner now
+  asks the runtime which words of the stack of a thread that waits are references. Any
+  other word there counts only for an object that nothing else keeps alive
+  ([what is measured](docs/retained-report.md#what-is-measured)).
 - An object that only a `ConditionalWeakTable` keeps alive counted as garbage when
   its key's type has no reference fields, such as a plain `new object()`. So
   `roots` said that a collection would free it, and it was missing from the live
@@ -360,10 +373,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   native code: from .NET 10 on, the compiler can put all of that call into the
   method that makes it, so that no frame of it is left on the stack. A thread-pool
   thread that waited like this did not count as blocked in DM0007.
-- On .NET 11 outside Windows, a thread that waits for a task counts as blocked also
-  when the runtime has optimized the code of the wait, as it does in a process that has
-  run for a while. Every frame between `Task.Wait` and the operating system can be gone
-  then, so DM0006 missed all such threads and DM0007 did not count them.
+- On .NET 11, a thread that waits counts as blocked also when the runtime has optimized
+  the code of the wait, as it does in a process that has run for a while. Every frame
+  between the call that waits, such as `Task.Wait`, and the operating system can be gone
+  then, so outside Windows DM0006 missed all such threads and DM0007 did not count them. On
+  Windows, a thread in such a wait or in `Thread.Sleep` could count as one that works.
 - DM0004 said "The dump shows no deadlock" of threads that were deadlocked, when the
   thread that held the lock waited for something other than a lock: for tasks that
   needed the lock, for a `ReaderWriterLockSlim`, or for a cancellation callback. It

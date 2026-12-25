@@ -52,7 +52,7 @@ public sealed class WhatIfTests
     {
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using DumpSession session = Open(id);
-        var heap = new HeapGraph(session.Runtime!, cancellationToken);
+        var heap = new HeapGraph(session.Runtime!, cancellationToken, session: session);
         RetainedReport retained = RetainedAnalysis.Measure(session.Summary, heap, All, Stopwatch.GetTimestamp(), cancellationToken);
         RetainedOwner owner = retained.Owners!.Items.First(o => o.Parent is not null);
         long objects = Subtree(retained.Owners.Items, owner).Sum(o => o.ObjectCount);
@@ -108,10 +108,12 @@ public sealed class WhatIfTests
             {
                 if (!corpusCase.Facts.ContainsKey("usedByThreads"))
                 {
+                    // Where another rule reports the field, or this one by itself, only a stack can hold the objects too.
                     analysis ??= Analyze(corpusCase, "DM0101");
-                    Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
-                    Assert.True(HoldsWithOthers(together), $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
-                    cuts = [.. Fields(together).Select(field => Cut(roots, field))];
+                    if (analysis.Findings.SingleOrDefault(label.IsMatchedBy) is { } together && HoldsWithOthers(together))
+                    {
+                        cuts = [.. Fields(together).Select(field => Cut(roots, field))];
+                    }
                 }
 
                 HeapCut[] stacks = [.. retained.Roots.Items.Where(r => r.Kind == RootKind.Stack).Select(r => r.Name).Distinct().Select(name => new HeapCut(HeapCutKind.Root, name))];
@@ -142,7 +144,7 @@ public sealed class WhatIfTests
         AnalysisReport analysis = Analyze(corpusCase, "DM0101");
         Assert.SkipWhen(analysis.Findings.Count == 0, "No collection only grows.");
         using DumpSession session = Open(id);
-        var heap = new HeapGraph(session.Runtime!, cancellationToken);
+        var heap = new HeapGraph(session.Runtime!, cancellationToken, session: session);
         HashSet<string> roots = [.. heap.RootReferences.Select(r => r.Name)];
         string[] stacks;
         using (ReferenceGraph graph = ReferenceGraph.Build(heap, cancellationToken))

@@ -651,7 +651,7 @@ public sealed class AsyncSnapshot
         Dictionary<ulong, HeapRoot> roots = [];
         var graph = new HeapGraph(
             runtime, cancellationToken, collect: static type => ClrTasks.IsTask(type) || ClrTasks.IsRuntimeAsyncContinuation(type),
-            collected: (address, _, _, root) => roots.TryAdd(address, root));
+            collected: (address, _, _, root) => roots.TryAdd(address, root), session: session);
 
         // The nodes: tasks that have not completed, as SOS's dumpasync takes them without --completed.
         Dictionary<ulong, ClrObject> pending = [];

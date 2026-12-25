@@ -501,8 +501,9 @@ public sealed class ThreadRuleTests
 
         string library = corpusCase.Facts["library"]!.GetValue<string>();
         string holder = corpusCase.Facts["holderInLock"]!.GetValue<bool>() ? $" held by thread {corpusCase.Facts["holder"]!["managedThreadId"]!.GetValue<int>()}" : "";
-        Assert.Contains($"waiting for a lock inside {library}{holder}, so", finding.Message.Text, StringComparison.Ordinal);
-        Assert.Contains(AnalysisSubject.Module(library), finding.Subjects);
+        // Windows can list a file whose name ends in .dll as .DLL.
+        Assert.Contains($"waiting for a lock inside {library}{holder}, so", finding.Message.Text, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(finding.Subjects, s => s.Kind == SubjectKind.Module && string.Equals(s.Id, library, StringComparison.OrdinalIgnoreCase));
     }
 
     [Theory]

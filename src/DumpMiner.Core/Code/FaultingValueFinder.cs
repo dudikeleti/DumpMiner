@@ -266,9 +266,7 @@ internal sealed class FaultingValueFinder
             {
                 if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer)
                 {
-                    // A stub is refused only the object of the call, a helper only the place of a field in an object.
-                    Agreement shape = throughCall && (operation.Code == OpCodes.Callvirt || native?.Displacement is null or 0)
-                            ? operation.Code == OpCodes.Callvirt && native?.Displacement is null or 0 ? Agreement.Agrees : Agreement.Contradicts
+                    Agreement shape = throughCall ? ThroughCall(operation, native?.Displacement)
                         : only is not null ? Agreement.Agrees
                         : native?.Displacement is { } displacement ? Shape(operation, displacement) : Agreement.Unknown;
                     candidates.Add(Weigh(operation, pointer, at, shape, Native));
@@ -608,6 +606,9 @@ internal sealed class FaultingValueFinder
         return type?.Kind is ClrElementType.Var or ClrElementType.MVar;
     }
 
+    // Whether the field's value can have fields of its own.
+    private static bool CanBeStruct(CodeMember field) => field.ValueType.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.GenericInstantiation;
+
     private static CodeMember? FieldOf(ScopedOperation operation) => operation.Scope.Flow.FieldAt(operation.Index);
 
     // Whether the operation asks for memory as far from its pointer as the instruction did.
@@ -624,7 +625,7 @@ internal sealed class FaultingValueFinder
 
             long start = offset + sizeof(ulong);
             return displacement == start ? Agreement.Agrees
-                : displacement == 0 || (displacement > start && field.ValueType.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.GenericInstantiation) ? Agreement.Unknown
+                : displacement == 0 || (displacement > start && CanBeStruct(field)) ? Agreement.Unknown
                 : Agreement.Contradicts;
         }
 
@@ -646,6 +647,18 @@ internal sealed class FaultingValueFinder
 
         // An array: its length is read before an element is.
         return displacement == sizeof(ulong) ? Agreement.Agrees : displacement == 0 || (displacement > sizeof(ulong) && code != OpCodes.Ldlen) ? Agreement.Unknown : Agreement.Contradicts;
+    }
+
+    // The same of what the method called. A stub is refused only the object of the call; a helper, the place of a field in an
+    // object, which it stores a reference in or copies a struct from: anything else the method reads itself.
+    private Agreement ThroughCall(ScopedOperation operation, long? displacement)
+    {
+        OpCode code = operation.Code;
+        bool passes = code == OpCodes.Callvirt || code == OpCodes.Stfld || code == OpCodes.Ldflda || (code == OpCodes.Ldfld && CanBeStruct(FieldOf(operation)!));
+        return !passes ? Agreement.Contradicts
+            : displacement is null ? Agreement.Unknown
+            : displacement == 0 ? code == OpCodes.Callvirt ? Agreement.Agrees : Agreement.Contradicts
+            : Shape(operation, displacement.Value);
     }
 
     // The position of the innermost frame of the program's own code; -1 when there is none.

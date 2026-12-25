@@ -221,7 +221,7 @@ public sealed class StringCensus
         }
 
         ClrRuntime runtime = session.Runtime!;
-        var graph = new HeapGraph(runtime, cancellationToken, takeCensus: true);
+        var graph = new HeapGraph(runtime, cancellationToken, takeCensus: true, session: session);
         LiveCount live = LiveCount.Of(dump, graph, start);
         counted?.Invoke(live);
 

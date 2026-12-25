@@ -292,8 +292,8 @@ public sealed class ObjectList : IDisposable
         }
 
         HeapGraph graph = fromRoots
-            ? new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, collect, (ulong)options.MinBytes, (address, size, listed, _) => Pick(address, size, listed, live: true))
-            : new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
+            ? new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, collect, (ulong)options.MinBytes, (address, size, listed, _) => Pick(address, size, listed, live: true), session)
+            : new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, session: session);
         LiveCount live = LiveCount.Of(dump, graph, start);
         counted?.Invoke(live);
         if (!fromRoots)

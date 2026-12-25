@@ -29,6 +29,12 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
     /// <summary>Why <see cref="File"/> found nothing, as the end of a sentence; empty before it is called or when it found a file.</summary>
     public string FileNote { get; private set; } = string.Empty;
 
+    /// <summary>
+    /// Whether the process loaded the module from memory, such as bytes it had read or generated: the runtime then knows it by
+    /// a name without a folder, and there is no file to look for.
+    /// </summary>
+    public bool IsLoadedFromMemory => !module.IsDynamic && FileName is { } name && DacLocator.DirectoryName(name) is null;
+
     /// <summary>The module's metadata and where it was read; null when neither the dump nor a file of the same build has it.</summary>
     public (MetadataReaderProvider Provider, ModuleFileSource Source)? Metadata()
     {
@@ -183,7 +189,9 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
 
         if (Build() is not (not 0 and var timeStamp, not 0 and var imageSize))
         {
-            FileNote = "the dump does not record the module's build, so no file of the same build could be looked for.";
+            FileNote = IsLoadedFromMemory
+                ? "the process loaded the module from memory, not from a file, so there is no file to look for; a full dump holds it."
+                : "the dump does not record the module's build, so no file of the same build could be looked for.";
             return null;
         }
 

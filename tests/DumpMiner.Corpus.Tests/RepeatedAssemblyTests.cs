@@ -36,7 +36,7 @@ public sealed class RepeatedAssemblyTests
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
         ClrRuntime runtime = session.Runtime!;
-        var heap = new HeapGraph(runtime, Cancellation);
+        var heap = new HeapGraph(runtime, Cancellation, session: session);
         using RootIndex index = RootIndex.Build(session, Cancellation);
         ulong[] allocators =
         [

@@ -14,14 +14,26 @@ dumpminer retained app.dmp --json --top 0 --min-bytes 0
 
 Only live objects count: those that a static field, a GC handle, the
 finalization queue or a thread's stack keeps alive, found by the same heap walk
-as the analysis rules. Thread stacks are scanned conservatively: every word of a
-stack that points at an object counts as a reference, so a stale stack slot can
-keep an object alive in the report that the GC would collect, and make an object
-that one field owns look shared, so the field keeps less alive alone. The stack
-of a thread that runs no managed code, such as the background GC thread or a
-finalizer thread that waits for work, is not scanned: the garbage collector
-finds no references there, so every such word on it is left from earlier work
-([`stack`](cli.md#stack-dump---thread-id)).
+as the analysis rules. Thread stacks are scanned word by word, and a word that
+points at an object can be left from earlier work, which the GC knows and a scan
+does not. How such a stale word counts depends on the thread:
+
+- A thread that waits in native code, as in most waits, sleeps and calls of the
+  operating system: the runtime tells which words of its stack are references. Any
+  other word counts only for an object that nothing else keeps alive. So it can keep
+  an object alive in the report that the GC would collect, but it does not make an
+  object that one field owns look shared.
+- A thread that runs managed code or throws, and every thread of .NET Framework:
+  each word counts as a reference. A stale one can make an object that one field owns
+  look shared, so the field keeps less alive alone.
+- A thread that runs no managed code, such as the background GC thread or a
+  finalizer thread that waits for work: its stack is not scanned, since the garbage
+  collector finds no references there
+  ([`stack`](cli.md#stack-dump---thread-id)).
+
+A heap dump that .NET 10 writes on Windows lacks what the runtime needs to tell the
+references of code compiled at run time. What such a method may hold is read from its
+part of the stack, and can include what it no longer uses.
 
 The heap becomes a graph: a virtual root, then one node per root (each static
 field per application domain and each GC handle is a root of its own; each

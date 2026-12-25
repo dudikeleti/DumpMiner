@@ -11,6 +11,7 @@ using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
 using DumpMiner.Memory;
 using DumpMiner.Native;
+using DumpMiner.Rules;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 
@@ -217,6 +218,24 @@ public sealed class CorpusCase
     /// </summary>
     public static bool NeedsNativeFrames(RuleRun run) =>
         OperatingSystem.IsMacOS() && run is { RuleId: "DM0005" or "DM0011", Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.PlatformNotSupported };
+
+    /// <summary>
+    /// Whether no frame shows which method of the program a thread runs. It stopped in native code that managed code called
+    /// without a mark on the stack. Only native frames lead from there to the method, and DumpMiner does not read those on
+    /// macOS; on Windows the dump can lack the code they lead to (see <see cref="LacksItsCode"/>).
+    /// </summary>
+    public static bool StoppedWhereNoFrameShows(ClrThread thread) =>
+        (OperatingSystem.IsMacOS() || LacksItsCode(thread))
+        && !ThreadWalk.Frames(thread).Any(static f => f.Method is { } method && RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), Path.GetFileName(method.Type.Module.Name)));
+
+    /// <summary>
+    /// Whether the dump lacks what the runtime keeps about the code that a thread runs. Up to .NET 10 a heap dump of Windows
+    /// holds that only for the methods that the runtime's own walk of the stacks lists, and the walk lists none of a thread
+    /// that stopped in native code which managed code called without a mark on the stack.
+    /// </summary>
+    public static bool LacksItsCode(ClrThread thread) =>
+        thread.Runtime.DataTarget.DataReader is WalkContextReader reader && reader.TargetPlatform == OSPlatform.Windows
+        && thread.Runtime.ClrInfo.Version.Major <= 10 && reader.ManagedCaller(thread.OSThreadId) is not null;
 }
 
 /// <summary>Another dump of a case's process, written right after the main one.</summary>
