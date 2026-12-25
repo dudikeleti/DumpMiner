@@ -24,7 +24,7 @@ internal sealed class LockContentionRule : IRule
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.Objects,
         Description =
-            "Reports a Monitor, a System.Threading.Lock, a Mutex or, on .NET, a ReaderWriterLockSlim that a thread holds to write, "
+            "Reports a Monitor, a System.Threading.Lock, a Mutex, a SemaphoreSlim that the program uses as a lock or, on .NET, a ReaderWriterLockSlim that a thread holds to write, "
             + "that three or more threads wait for at once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows "
             + "one moment, so the finding has medium confidence: a second dump a few seconds later with the same owner "
             + "and waiters confirms it. When the owner itself waits for a task, a signal or another thread, the finding says "
@@ -40,7 +40,7 @@ internal sealed class LockContentionRule : IRule
     private static readonly CompositeFormat ChangesHands = CompositeFormat.Parse(
         "{0} wait for the lock on {1}, which no thread held at the moment of the dump: it was passing from one thread to the next.");
 
-    // Most runtimes keep the owner of a Mutex where a dump does not show it.
+    // Most runtimes keep the owner of a Mutex where a dump does not show it, and a semaphore has none.
     private static readonly CompositeFormat MutexQueue = CompositeFormat.Parse("{0} wait for the lock on {1}, in {2}. The dump does not show which thread holds it.");
     private static readonly CompositeFormat MutexQueueWithLead = CompositeFormat.Parse(
         "{0} wait for the lock on {1}, in {2}. The dump does not show which thread holds it, but thread {3} is in the same method and does not wait for it.");
@@ -116,7 +116,15 @@ internal sealed class LockContentionRule : IRule
         foreach (WaitHandleQueue queue in queues.Where(static q => q.IsMutex))
         {
             ClrThread[] waiters = [.. queue.Waiters.Select(static w => w.Thread)];
-            findings.Add(queue.Owner is null ? ReportMutex(context, queue, waiters) : Report(context, queue.Type!, queue.Owner, waiters, tableId: null));
+            findings.Add(queue.Owner is null ? ReportWithoutOwner(context, queue, waiters, "nor, for one with a name, whether a thread of another process holds it") : Report(context, queue.Type!, queue.Owner, waiters, tableId: null));
+        }
+
+        if (context.Session is { } session)
+        {
+            foreach (WaitHandleQueue queue in SemaphoreLocks.Read(session, context.Runtime, [.. context.Stacks.Activities.Where(a => !inCircle.Contains(a.Thread.Address))], MinWaiters, cancellationToken))
+            {
+                findings.Add(ReportWithoutOwner(context, queue, [.. queue.Waiters.Select(static w => w.Thread)], "nor whether an async call holds it, which has no thread while it awaits"));
+            }
         }
 
         if (findings.Count > 0)
@@ -151,7 +159,7 @@ internal sealed class LockContentionRule : IRule
         return new RuledOut(reason + RuleSupport.UnidentifiedLockWaits(locks, more: inDeadlock || ownerless) + unnamed);
     }
 
-    private static Finding ReportMutex(RuleContext context, WaitHandleQueue queue, ClrThread[] waiters)
+    private static Finding ReportWithoutOwner(RuleContext context, WaitHandleQueue queue, ClrThread[] waiters, string unknown)
     {
         List<string> evidenceIds = [.. context.AddStacksOf(waiters)];
         string? leadId = queue.Lead is { } lead ? context.AddStacksOf([lead.Thread]).Single() : null;
@@ -180,7 +188,7 @@ internal sealed class LockContentionRule : IRule
             ],
             evidenceIds: evidenceIds,
             messageFormat: leadId is null ? MutexQueue : MutexQueueWithLead,
-            doubt: "One dump shows one moment, so it cannot show whether threads queue for this Mutex over time or only at this instant, nor, for one with a name, whether a thread of another process holds it.");
+            doubt: $"One dump shows one moment, so it cannot show whether threads queue for this lock over time or only at this instant, {unknown}.");
     }
 
     private static Finding Report(RuleContext context, string lockType, ClrThread? owner, IReadOnlyList<ClrThread> waiters, string? tableId)

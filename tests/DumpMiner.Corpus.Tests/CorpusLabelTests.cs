@@ -737,6 +737,43 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "semaphore-lock-contention":
+                {
+                    foreach (string queue in (string[])["machine", "scale"])
+                    {
+                        string method = facts[queue]!["waitingMethod"]!.GetValue<string>();
+                        int[] waiters = [.. facts[queue]!["waiters"]!.AsArray().Select(static w => w!.GetValue<int>())];
+                        Assert.All([facts[queue]!["inside"]!.GetValue<int>(), .. waiters], id => Assert.Contains(method, OpenDump.Frames(dump.Thread(id))));
+                        Assert.Single(dump.Objects("System.Threading.SemaphoreSlim"), s =>
+                            s.ReadField<int>("m_currentCount") == 0 && s.ReadField<int>("m_waitCount") == waiters.Length && s.ReadField<int>("m_maxCount") == (queue == "machine" ? 1 : int.MaxValue));
+                    }
+
+                    break;
+                }
+
+            case "hot-waits":
+                {
+                    var waits = facts["waits"]!.AsArray();
+                    Assert.Equal(15, waits.Count);
+                    Assert.All(waits, w => Assert.Contains(OpenDump.Frames(dump.Thread(w!["managedThreadId"]!.GetValue<int>())), static f => f.Contains("HotWaitsScenario+HotWaits.", StringComparison.Ordinal)));
+                    break;
+                }
+
+            case "semaphore-workers":
+                {
+                    int places = facts["places"]!.GetValue<int>();
+                    foreach ((string threads, string inMethod, int inside, int max) in ((string, string, int, int)[])[("sorters", "sortingMethod", 1, 1), ("vans", "unloadingMethod", places, places), ("loaders", "loadingMethod", 0, 1)])
+                    {
+                        string method = facts[inMethod]!.GetValue<string>();
+                        int[] ids = [.. facts[threads]!.AsArray().Select(static t => t!.GetValue<int>())];
+                        Assert.All(ids, id => Assert.Contains(method, OpenDump.Frames(dump.Thread(id))));
+                        Assert.Single(dump.Objects("System.Threading.SemaphoreSlim"), s =>
+                            s.ReadField<int>("m_currentCount") == 0 && s.ReadField<int>("m_waitCount") == ids.Length - inside && s.ReadField<int>("m_maxCount") == max);
+                    }
+
+                    break;
+                }
+
             case "busy-lock":
                 {
                     var owner = facts["owner"]!;

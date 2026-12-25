@@ -298,6 +298,55 @@ public sealed class ThreadRuleTests
         Assert.Equal(message.Waiters + rest, Assert.Single(report.Findings).Message.Text);
     }
 
+    // A semaphore has no owner. What tells one that is used as a lock from one that announces work or counts places is the code.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_that_wait_for_a_semaphore_are_contention_only_when_it_is_used_as_a_lock(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario is not ("semaphore-lock-contention" or "semaphore-workers"))
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        if (corpusCase.Scenario == "semaphore-workers")
+        {
+            Assert.Empty(report.Findings);
+            Assert.Equal("No thread waits for a lock.", report.Rules.Single(static r => r.RuleId == "DM0004").Message);
+            return;
+        }
+
+        string Contention(string queue) => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{corpusCase.Facts[queue]!["waiters"]!.AsArray().Count} threads wait for the lock on System.Threading.SemaphoreSlim, in {corpusCase.Facts[queue]!["waitingMethod"]!.GetValue<string>()}. The dump does not show which thread holds it, but thread {corpusCase.Facts[queue]!["inside"]!.GetValue<int>()} is in the same method and does not wait for it.");
+
+        Assert.Equal([Contention("machine"), Contention("scale")], report.Findings.Select(static f => f.Message.Text));
+    }
+
+    // A call that a program makes often is compiled again, with the calls inside it in one piece, so the frames that name the wait can be gone.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_that_wait_in_optimized_code_wait(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "hot-waits")
+        {
+            return;
+        }
+
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
+        Dictionary<int, ThreadActivity> activities = new ThreadStacks(session.Runtime!, dac: null, TestContext.Current.CancellationToken).Activities.ToDictionary(static a => a.Thread.ManagedThreadId);
+
+        Assert.All(corpusCase.Facts["waits"]!.AsArray(), wait =>
+        {
+            ThreadActivity activity = activities[wait!["managedThreadId"]!.GetValue<int>()];
+            string kind = activity.WaitsForTask ? "task" : activity.Blocking.ToString().ToLowerInvariant();
+            Assert.True(kind == wait["kind"]!.GetValue<string>(), $"{kind} instead of {wait["kind"]}: {string.Join(" < ", activity.Frames.Take(8).Select(static f => f.Method?.Signature ?? f.FrameName))}");
+        });
+    }
+
     // A thread releases a Lock before the next one takes it, so a dump of a busy one can show threads that wait and no owner.
     // The owner of the lock of busy-lock is taken out of the memory here, as the release does.
     [Theory]

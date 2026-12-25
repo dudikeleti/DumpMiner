@@ -178,7 +178,7 @@ internal sealed class ThreadWaits
             if (activity.Frames[i].Method is { Name: "TryEnterReadLockCore" or "TryEnterWriteLockCore" or "TryEnterUpgradeableReadLockCore" } method &&
                 method.Type.Name == Slim)
             {
-                return This(activity, i) is { } slim ? (slim, method.Name == "TryEnterWriteLockCore") : null;
+                return activity.CalledObject(Slim) is { } slim ? (slim, method.Name == "TryEnterWriteLockCore") : null;
             }
         }
 
@@ -434,7 +434,7 @@ internal sealed class ThreadWaits
     {
         for (int i = 0; i < activity.CallerIndex; i++)
         {
-            if (activity.Frames[i].Method is { Name: "WaitForCallbackToComplete" } && This(activity, i) is { } registrations &&
+            if (activity.Frames[i].Method is { Name: "WaitForCallbackToComplete" } && activity.CalledObject(activity.Frames[i].Method!.Type.Name!) is { } registrations &&
                 registrations.TryReadField("ThreadIDExecutingCallbacks", out int id) && registrations.TryReadField("ExecutingCallbackId", out long callback) && callback != 0 &&
                 _byManagedId.TryGetValue(id, out ClrThread? runner) && runner.Address != activity.Thread.Address)
             {
@@ -513,22 +513,6 @@ internal sealed class ThreadWaits
         }
 
         return tasks;
-    }
-
-    /// <summary>The object that the instance method of a frame runs on, when the frame still refers to it.</summary>
-    private static ClrObject? This(ThreadActivity activity, int index)
-    {
-        string? type = activity.Frames[index].Method?.Type.Name;
-        foreach ((ClrObject obj, int at) in activity.Roots())
-        {
-            // The frames a method called can hold the reference for it.
-            if (at <= activity.CallerIndex && obj.Type?.Name == type)
-            {
-                return obj;
-            }
-        }
-
-        return null;
     }
 
     /// <summary>

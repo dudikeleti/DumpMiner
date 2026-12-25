@@ -156,6 +156,27 @@ internal sealed record ThreadActivity(
         }
     }
 
+    /// <summary>The object of a type that one of its methods runs on in the blocking call, when the frames still refer to it.</summary>
+    /// <param name="type">The name of the type.</param>
+    public ClrObject? CalledObject(string type)
+    {
+        if (!Frames.Take(CallerIndex).Any(f => f.Method?.Type.Name == type))
+        {
+            return null;
+        }
+
+        foreach ((ClrObject obj, int at) in Roots())
+        {
+            // The frames a method called can hold the reference for it.
+            if (at <= CallerIndex && obj.Type?.Name == type)
+            {
+                return obj;
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>
     /// Whether the thread sleeps for good: it is blocked in <c>Thread.Sleep</c>, and each call to <c>Thread.Sleep</c> in
     /// the IL of its caller passes <c>Timeout.Infinite</c> or <c>Timeout.InfiniteTimeSpan</c>, so only
@@ -368,7 +389,8 @@ internal sealed record ThreadActivity(
                 return (InIo(blocking, ioEnd), waitsForTask && blocking != Blocking.None, i);
             }
 
-            waitsInSubsystem |= frame is { Type: "System.Threading.WaitSubsystem", Method: "Wait" };
+            // From .NET 11 on, all waits outside Windows end there, whatever the compiler inlined above it.
+            waitsInSubsystem |= frame is { Type: "System.Threading.WaitSubsystem", Method: "Wait" } or { Type: "Interop+Sys", Method: "LowLevelMonitor_Wait" or "LowLevelMonitor_TimedWait" };
             if (IsTaskWait(frame.Type, frame.Method))
             {
                 waitsForTask = true;
@@ -379,6 +401,7 @@ internal sealed record ThreadActivity(
             }
         }
 
+        blocking = blocking == Blocking.None && waitsInSubsystem && waitsForTask ? Blocking.Wait : blocking;
         return (InIo(blocking, ioEnd), waitsForTask && blocking != Blocking.None, -1);
     }
 

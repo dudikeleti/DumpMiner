@@ -29,6 +29,9 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     private static readonly HashSet<string> Waits = new(StringComparer.Ordinal) { "WaitOne", "Wait" };
     private static readonly HashSet<string> Gives = new(StringComparer.Ordinal) { "Set", "Signal", "Release", "Pulse", "PulseAll" };
 
+    // The waits of code that takes turns; the one that is awaited takes no thread.
+    private static readonly HashSet<string> Turns = new(StringComparer.Ordinal) { "WaitOne", "Wait", "WaitAsync" };
+
     // They end every wait when the program is done with the object, which no thread that is stuck comes to.
     private static readonly HashSet<string> Endings = new(StringComparer.Ordinal) { "Dispose", "DisposeAsync", "Finalize", "Close", "Stop", "StopAsync" };
 
@@ -53,6 +56,25 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     }
 
     /// <summary>
+    /// Whether a method takes turns at what it waits for: it gives that back itself, as code between <c>Wait</c> and
+    /// <c>Release</c> does, and so does each other method that gives it. Where one gives it without a wait of its own, it
+    /// announces something, such as an item to take or a place that is free again.
+    /// </summary>
+    public bool TakesTurns(ClrMethod method) =>
+        _code.Method(method) is { } code && Waiting(code) is [_, ..] waiting && waiting.All(w => w.Fields.All(f =>
+            f.Definition is (var module, var reader, _) && Givers(module, reader, f) is var givers && givers.Any(g => g.Token == w.Code.Token) &&
+                givers.All(g => Endings.Contains(g.Member.Name) || Uses(g, Turns, f))));
+
+    // The method, when it waits itself, else those it calls that do: the compiler can put a short one into its caller.
+    private List<(ILMethod Code, CodeMember[] Fields)> Waiting(ILMethod code)
+    {
+        var own = Fields(code);
+        return own.Fields.Length > 0 ? [own] : [.. Called(code).Select(Fields).Where(static w => w.Fields.Length > 0)];
+
+        (ILMethod Code, CodeMember[] Fields) Fields(ILMethod of) => (of, [.. CallsOn(of, Waits).Select(static w => w.Field).DistinctBy(Id, StringComparer.Ordinal)]);
+    }
+
+    /// <summary>
     /// Who gives the signal: the thread, of those that can, whose stack leads to the code that does, when that code runs on
     /// no other thread and the module of the field has no other. Null when something else can give it.
     /// </summary>
@@ -67,7 +89,7 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
             return null;
         }
 
-        Dictionary<int, ILMethod> giving = Calling(module, reader, Gives).Where(m => CallsOn(m, Gives).Any(c => Id(c.Field) == Id(field))).DistinctBy(static m => m.Token).ToDictionary(static m => m.Token);
+        Dictionary<int, ILMethod> giving = Givers(module, reader, field).DistinctBy(static m => m.Token).ToDictionary(static m => m.Token);
         if (giving.Count == 0 || others.Any(o => Reached(o).Any(giving.ContainsKey)))
         {
             return null;
@@ -83,7 +105,7 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
         }
 
         // A method that takes a semaphore before it gives it back does nothing to it while no thread runs it.
-        return found is (var by, var given) && giving.Values.All(g => stuck.Contains(g.Token) || Endings.Contains(g.Member.Name) || CallsOn(g, Waits).Any(w => Id(w.Field) == Id(field)))
+        return found is (var by, var given) && giving.Values.All(g => stuck.Contains(g.Token) || Endings.Contains(g.Member.Name) || Uses(g, Waits, field))
             ? (by, new SignalField(Id(field), Subject.Method(SourceName.Of(ClrTasks.WithoutTypeArguments(giving[given].Member.Type), giving[given].Member.Name)).Id))
             : null;
 
@@ -119,9 +141,11 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
 
     // The methods that code calls in its own module.
     private IEnumerable<ILMethod> Called(ILMethod code) =>
-        code.Operations.Where(static o => o.Code == OpCodes.Call || o.Code == OpCodes.Callvirt).Select(static o => (int)o.Operand)
-            .Where(static token => MetadataTokens.EntityHandle(token).Kind == HandleKind.MethodDefinition).Distinct()
-            .Select(token => _code.Method(code.Module, code.Reader, (MethodDefinitionHandle)MetadataTokens.EntityHandle(token))).OfType<ILMethod>();
+        code.Operations.Where(static o => o.Code == OpCodes.Call || o.Code == OpCodes.Callvirt).Select(static o => (int)o.Operand).Distinct()
+            .Select(token => MetadataTokens.EntityHandle(token) is { Kind: HandleKind.MethodDefinition } handle ? _code.Method(code.Module, code.Reader, (MethodDefinitionHandle)handle)
+                // A method of a generic type, or a generic method, is named with its type arguments.
+                : _code.Member(code, token) is { } member ? _code.Method(member) : null)
+            .OfType<ILMethod>().Where(m => m.Module.Address == code.Module.Address);
 
     // The calls of some methods of .NET's threading types on an object that a field has, and whether they have no timeout.
     private IEnumerable<(CodeMember Field, bool ForGood)> CallsOn(ILMethod code, HashSet<string> methods)
@@ -152,6 +176,11 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
         ILLocal variable when flow.Values(variable, at) is [{ } only] && only.Unconverted is not ILLocal => FieldOf(flow, at, only),
         _ => null,
     };
+
+    // The methods of a module that give the signal of a field.
+    private List<ILMethod> Givers(ClrModule module, MetadataReader reader, CodeMember field) => [.. Calling(module, reader, Gives).Where(m => Uses(m, Gives, field))];
+
+    private bool Uses(ILMethod code, HashSet<string> methods, CodeMember field) => CallsOn(code, methods).Any(c => Id(c.Field) == Id(field));
 
     // The methods of a module that call one of some methods of .NET's threading types.
     private IEnumerable<ILMethod> Calling(ClrModule module, MetadataReader reader, HashSet<string> methods)

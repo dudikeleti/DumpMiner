@@ -8,7 +8,7 @@ namespace DumpMiner.Analysis;
 
 /// <summary>Threads that wait for one <c>WaitHandle</c>.</summary>
 /// <param name="Type">The type of the wait handle, such as <c>System.Threading.Mutex</c>; null when nothing that was read leads to it.</param>
-/// <param name="IsMutex">Whether the wait handle is a <c>Mutex</c>, which one thread at a time holds.</param>
+/// <param name="IsMutex">Whether the wait handle is a <c>Mutex</c>, which one thread at a time holds, or a <c>SemaphoreSlim</c> that is used as one.</param>
 /// <param name="Waiters">The threads that wait, by managed thread ID.</param>
 /// <param name="Owner">The thread that holds the <c>Mutex</c>; null when the dump does not show it, or it is a thread of another process.</param>
 /// <param name="Lead">
@@ -200,7 +200,8 @@ internal static class WaitHandles
             || (obj.TryReadObjectField("safeWaitHandle", out ClrObject framework) && framework.Address == handle.Address))
         && obj.Type is { } type && ClrMapping.DerivesFrom(type, "System.Threading.WaitHandle");
 
-    private static ThreadActivity? LeadOf(IReadOnlyList<ThreadActivity> activities, List<ThreadActivity> waiters)
+    /// <summary>The only other thread that is in a method in which the waiters wait, but does not wait there itself.</summary>
+    internal static ThreadActivity? LeadOf(IReadOnlyList<ThreadActivity> activities, List<ThreadActivity> waiters)
     {
         HashSet<ulong> methods = [.. waiters.Select(static w => w.Caller?.MethodDesc ?? 0)];
         HashSet<ulong> waiting = [.. waiters.Select(static w => w.Thread.Address)];

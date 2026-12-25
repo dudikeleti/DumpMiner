@@ -85,8 +85,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   was found" before.
 - DM0004 also reports threads that wait for the writer of a `ReaderWriterLockSlim`,
   threads that wait for a `System.Threading.Lock` so busy that the dump caught it
-  between two owners, and threads that wait for a `Mutex`, with a name or without
-  one. It reported none of them, and said of the last that no thread waits for a lock.
+  between two owners, threads that wait for a `Mutex`, with a name or without
+  one, and threads that wait for a `SemaphoreSlim` that the program uses as a lock. It
+  reported none of them, and said of the last two that no thread waits for a lock.
 - DM0105 finds leaks through more than periodic timers of `System.Threading` and
   `System.Timers`: timers of `TimeProvider` and of Rx, `DispatcherTimer` of WPF and
   Avalonia, `System.Windows.Forms.Timer`, timers that fire once and whose method
@@ -328,6 +329,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   native code: from .NET 10 on, the compiler can put all of that call into the
   method that makes it, so that no frame of it is left on the stack. A thread-pool
   thread that waited like this did not count as blocked in DM0007.
+- On .NET 11 outside Windows, a thread that waits for a task counts as blocked also
+  when the runtime has optimized the code of the wait, as it does in a process that has
+  run for a while. Every frame between `Task.Wait` and the operating system can be gone
+  then, so DM0006 missed all such threads and DM0007 did not count them.
 - DM0004 said "The dump shows no deadlock" of threads that were deadlocked, when the
   thread that held the lock waited for something other than a lock: for tasks that
   needed the lock, for a `ReaderWriterLockSlim`, or for a cancellation callback. It
