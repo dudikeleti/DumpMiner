@@ -74,7 +74,11 @@ public sealed partial class ModuleExtractor
                 ImageLayout? layout = PeImageRebuilder.LayoutOf(module.Layout);
                 var runtimeModule = new RuntimeModule(Hex.Address(module.Address), module.AssemblyAddress == 0 ? null : Hex.Address(module.AssemblyAddress), module.Layout.ToString(), (long)module.Size);
                 byBase[module.ImageBase] = byBase.TryGetValue(module.ImageBase, out Candidate? listed)
-                    ? listed with { Module = listed.Module with { InRuntimeList = true, Runtime = runtimeModule }, Layout = layout }
+                    ? listed with
+                    {
+                        Module = listed.Module with { InRuntimeList = true, Runtime = listed.Module.Runtime ?? runtimeModule, TimesLoaded = listed.Module.TimesLoaded + 1 },
+                        Layout = listed.Layout ?? layout,
+                    }
                     : new Candidate(
                         new DumpModule(
                             FileNameOf(name ?? Hex.Address(module.ImageBase)),
@@ -83,7 +87,7 @@ public sealed partial class ModuleExtractor
                             (long)module.Size,
                             InLoaderList: false,
                             InRuntimeList: true)
-                        { Runtime = runtimeModule },
+                        { Runtime = runtimeModule, TimesLoaded = 1 },
                         module.ImageBase,
                         layout,
                         TimeStamp: 0,

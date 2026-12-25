@@ -117,8 +117,9 @@ public sealed class ObjectReportTests
                 Assert.Equal(obj.AsString(int.MaxValue)!.Length, text.Value!.Length);
             }
 
-            // The elements of an array of ints or bytes are the values ClrMD reads, which checks where each one is.
-            if (report.Elements is { Items: [_, ..] values } && obj.Type.ComponentType?.ElementType is ClrElementType.Int32 or ClrElementType.UInt8 && obj.Type.ElementType == ClrElementType.SZArray)
+            // The elements of an array of ints or bytes are the values ClrMD reads, which checks where each one is. ClrMD takes
+            // every enum for an int, also one of a byte each.
+            if (report.Elements is { Items: [_, ..] values } && obj.Type.ComponentType is { IsEnum: false, ElementType: ClrElementType.Int32 or ClrElementType.UInt8 } && obj.Type.ElementType == ClrElementType.SZArray)
             {
                 string[] expected = obj.Type.ComponentType.ElementType == ClrElementType.Int32
                     ? [.. obj.AsArray().ReadValues<int>(0, values.Count)!.Select(v => v.ToString(CultureInfo.InvariantCulture))]

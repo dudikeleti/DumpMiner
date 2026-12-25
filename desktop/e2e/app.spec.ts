@@ -1285,7 +1285,7 @@ test.describe('on the corpus', () => {
         expect(root?.findingIds).toEqual([leak?.id]);
         await expect(page.locator('.checks li[data-rule="DM0100"] .found-text')).toHaveText([leak?.message.text ?? '']);
         await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
-            (root?.message ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
+            (root?.message ?? '').replace(`which ${leak?.id} `, 'which the check “Subscribers kept alive only by their subscriptions” '),
         ]);
 
         // The expert view says each size of the finding to the byte, as SOS prints sizes, wherever the page repeats it.
@@ -1304,7 +1304,7 @@ test.describe('on the corpus', () => {
         await expect(page.locator('.checks li[data-rule="DM0100"] .found-text')).toHaveText([exactSentence]);
         expect(root?.exactMessage).toMatch(/\d{1,3}(,\d{3})+ bytes/);
         await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
-            (root?.exactMessage ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
+            (root?.exactMessage ?? '').replace(`which ${leak?.id} `, 'which the check “Subscribers kept alive only by their subscriptions” '),
         ]);
         const reason = expected.rules.find((r) => r.outcome === 'ruled-out' && r.exactMessage != null);
         const ruledOut = page.locator('section[aria-labelledby="ruled-out"]');

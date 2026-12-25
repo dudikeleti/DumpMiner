@@ -1,0 +1,103 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using System.Text.Json.Nodes;
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>What DM0109 says of tables whose keys share hash codes, and of those whose keys do not.</summary>
+public sealed class HashCollisionsTests
+{
+    private const string Colliding = "colliding-";
+    private const string Spread = "large-hash-tables";
+    private const string Tables = "DumpMiner.Corpus.Scenarios.RoutePlanning.DepotTables";
+
+    public static TheoryData<string> CollidingCases => Cases($"{Colliding}struct-keys", $"{Colliding}hash-methods");
+
+    public static TheoryData<string> SpreadCases => Cases(Spread);
+
+    private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    private static TheoryData<string> Cases(params string[] scenarios) => scenarios.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+
+    [Theory]
+    [MemberData(nameof(CollidingCases))]
+    public void A_table_is_reported_with_its_keys_their_hash_codes_and_the_look_up_under_way(string id)
+    {
+        AnalysisReport report = Analyze(id, out JsonObject facts);
+
+        JsonArray tables = facts["tables"]!.AsArray();
+        Assert.Equal(tables.Count, report.Findings.Count);
+        foreach (JsonNode? table in tables)
+        {
+            string field = table!["field"]!.GetValue<string>();
+            Finding finding = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Field(field)));
+            int keys = table["keys"]!.GetValue<int>();
+            int codes = table["hashCodes"]!.GetValue<int>();
+            Assert.Equal(
+                [keys.ToString("N0", CultureInfo.InvariantCulture), table["keyType"]!.GetValue<string>(), field, codes == 1 ? "1 hash code" : $"{codes} different hash codes", OthersWithTheHashCode(keys, codes)],
+                finding.Message.Arguments.Take(5).Select(static a => a.Text));
+
+            string? thread = table["thread"]?.GetValue<int>().ToString(CultureInfo.InvariantCulture);
+            Assert.Equal(thread is null ? Severity.Medium : Severity.High, finding.Severity);
+            Assert.Equal(thread is null ? [] : [thread], finding.Subjects.Where(static s => s.Kind == SubjectKind.Thread).Select(static s => s.Id));
+            Assert.Equal(
+                new[] { table["hashMethod"], table["lookUp"] }.OfType<JsonNode>().Select(static m => m.GetValue<string>()),
+                finding.Subjects.Where(static s => s.Kind == SubjectKind.Method).Select(static s => s.Id));
+            Assert.Equal(table["hashMethod"] is null, finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().Any(static c => c.Title.Contains("has no GetHashCode of its own", StringComparison.Ordinal)));
+        }
+
+        // The table that a thread works with comes first.
+        Assert.Equal(Severity.High, report.Findings[0].Severity);
+    }
+
+    [Theory]
+    [MemberData(nameof(SpreadCases))]
+    public void Large_tables_whose_hash_codes_spread_are_ruled_out(string id)
+    {
+        AnalysisReport report = Analyze(id, out _);
+
+        Assert.Empty(report.Findings);
+        RuleRun run = Assert.Single(report.Rules);
+        Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+        Assert.Contains("In none of the 5 live dictionaries and sets with 1,000 or more keys", run.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The places of removed keys do not count, and a table is read whole when its keys share hash codes.</summary>
+    [Theory]
+    [MemberData(nameof(SpreadCases))]
+    public void The_hash_codes_of_the_keys_that_are_there_are_counted(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        ClrObject tables = Assert.Single(dump.Objects(Tables));
+        JsonObject keys = corpusCase.Facts["tables"]!.AsObject();
+        int stops = keys["_stops"]!.GetValue<int>();
+        int perStreet = corpusCase.Facts["stopsPerStreet"]!.GetValue<int>();
+
+        Assert.Equal(new HashSpread(stops, stops / perStreet, perStreet), HashSpread.Read(tables.ReadObjectField("_stops"), Cancellation));
+        Assert.Equal(new HashSpread(keys["_vans"]!.GetValue<int>(), 1, keys["_vans"]!.GetValue<int>()), HashSpread.Read(tables.ReadObjectField("_vans"), Cancellation));
+        Assert.All(["_parcels", "_shifts", "_shelves", "_weights"], field => Assert.InRange(HashSpread.Read(tables.ReadObjectField(field), Cancellation)!.Value.Sharing, 1, 1.01));
+        Assert.Null(HashSpread.Read(tables, Cancellation));
+    }
+
+    // The codes of the grid's cells, X ^ Y, are not equally frequent; the others are.
+    private static string OthersWithTheHashCode(int keys, int codes)
+    {
+        int side = (int)Math.Sqrt(keys);
+        double sharing = codes == 256
+            ? Enumerable.Range(0, side).SelectMany(x => Enumerable.Range(0, side).Select(y => x ^ y)).CountBy(static code => code).Sum(static c => (double)c.Value * c.Value) / keys
+            : (double)keys / codes;
+        return ((int)sharing - 1).ToString("N0", CultureInfo.InvariantCulture);
+    }
+
+    private static AnalysisReport Analyze(string id, out JsonObject facts)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        facts = corpusCase.Facts;
+        return AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0109" } }, Cancellation);
+    }
+}

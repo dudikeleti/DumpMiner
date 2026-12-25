@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
@@ -42,6 +43,30 @@ public sealed class ModuleImageReaderTests
         Assert.Equal(ModuleFileSource.Dump, loaded.Source);
         Assert.Null(loaded.SourcePath);
         Assert.Equal((ModuleFileSource.LocalFile, path, "0x1000"), (fromFile.Source, fromFile.SourcePath, fromFile.ImageBase));
+    }
+
+    [Fact]
+    public void A_file_smaller_than_a_page_is_read()
+    {
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName("Small"), typeof(object).Assembly);
+        assembly.DefineDynamicModule("Small").DefineType("Empty").CreateType();
+        string path = Path.GetTempFileName();
+        try
+        {
+            assembly.Save(path);
+            byte[] file = File.ReadAllBytes(path);
+            Assert.InRange(file.Length, 1, 4095);
+
+            ModuleImageInfo image = ModuleImageReader.FromFile(path, ModuleFileSource.LocalFile, "0x0", []);
+
+            Assert.Empty(image.Missing);
+            Assert.Equal(HeadersOf(file).SectionHeaders.Select(static s => s.Name), image.Headers!.Sections.Select(static s => s.Name));
+            Assert.Equal("Small", image.Assembly!.Name);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Theory]

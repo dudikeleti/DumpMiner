@@ -201,7 +201,7 @@ describe('the async calls', () => {
         const markup = render(<ThreadsLists view="async" skip={0} />);
         const shown = textOf(markup);
         expect(shown).toContain(
-            '3 async method calls are in progress, in 2 chains of awaits. 3 tasks in all have not completed. 2 calls wait forever: nothing but calls that wait reaches what they wait for.',
+            '3 async method calls are in progress, in 2 chains of awaits. 3 tasks in all have not completed. 2 calls wait forever: no code can complete what they wait for.',
         );
         expect(shown).toContain('1QuoteClient.GetQuoteAsync11 can still end');
         expect(shown).toContain(
@@ -363,13 +363,22 @@ describe('the async calls', () => {
         expect(chainWaitWords(hung)).toBe(
             'The calls wait for the task of a TaskCompletionSource that nothing but calls that wait references, so no code can complete it: they wait forever.',
         );
+        expect(chainWaitWords({ ...hung, kind: 'circle' })).toBe('The calls await each other in a circle, so none can complete: they wait forever.');
+        expect(chainWaitWords({ ...hung, kind: 'application-start' })).toBe(
+            'The calls wait for the application to have started, and its host signals that only once they have returned: it never starts.',
+        );
         expect(chainWaitWords({ kind: 'semaphore', verdict: 'unheld-lock', reachedFrom: null, field: 'Shop.Prices.PriceBook._gate' })).toBe(
             'The calls wait for a SemaphoreSlim that PriceBook._gate keeps as a lock, and no call or thread that can still run holds it: unless code releases it through that field, they wait forever.',
         );
+        const unread = { kind: 'value-task-source', verdict: 'unread-channel', reachedFrom: null, field: 'Shop.Mail.LetterQueue._letters' } as const;
+        expect(chainWaitWords(unread)).toBe(
+            'The calls wait to write to the channel LetterQueue._letters that is full, and no async call, thread or timer that can still run reads it: they wait forever unless code that did not run yet does.',
+        );
+        expect(chainWaitWords({ ...unread, field: null })).toContain('wait to write to a channel that is full');
         expect(chainWaitWords({ kind: 'value-task-source', verdict: 'not-checked', reachedFrom: null, field: null })).toBe(
             'The calls wait for the source of a ValueTask that nothing but calls that wait references, and its type does not say whether it completed.',
         );
-        expect(waitCountsWords({ hung: 40, unheldLock: 0, onlyStaticFields: 0, notChecked: 2, canEnd: 1 })).toBe(
+        expect(waitCountsWords({ hung: 40, unheldLock: 0, onlyStaticFields: 0, notChecked: 2, canEnd: 1, unreadChannel: 0 })).toBe(
             '40 wait forever, 2 not checked, 1 can still end',
         );
         const [method] = report.methods;
@@ -377,9 +386,9 @@ describe('the async calls', () => {
             throw new Error('The golden async report has no method.');
         }
 
-        const stuck = { ...report, methods: [{ ...method, waits: { hung: 40, unheldLock: 3, onlyStaticFields: 0, notChecked: 0, canEnd: 0 } }] };
+        const stuck = { ...report, methods: [{ ...method, waits: { hung: 40, unheldLock: 3, onlyStaticFields: 0, notChecked: 0, canEnd: 0, unreadChannel: 16 } }] };
         expect(asyncSummary(stuck)).toContain(
-            'have not completed. 40 calls wait forever: nothing but calls that wait reaches what they wait for; 3 calls wait for a lock that nothing that can still run holds.',
+            'have not completed. 40 calls wait forever: no code can complete what they wait for; 3 calls wait for a lock that nothing that can still run holds; 16 calls wait to write to a full channel that nothing that can still run reads.',
         );
         expect(asyncSummary({ ...report, methods: [{ ...method, waits: null }] })).toMatch(/have not completed\.$/);
     });

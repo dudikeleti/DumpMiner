@@ -414,6 +414,10 @@
               "layout",
               "sizeBytes"
             ]
+          },
+          "timesLoaded": {
+            "description": "How many times the runtime has loaded the module: a file that several AssemblyLoadContexts load is in memory once, but each of them has an assembly of its own, whose Runtime is that of the first one listed. 1 for nearly every assembly, 0 for a module that no runtime lists.",
+            "type": "integer"
           }
         },
         "required": [
@@ -423,7 +427,8 @@
           "sizeBytes",
           "inLoaderList",
           "inRuntimeList",
-          "runtime"
+          "runtime",
+          "timesLoaded"
         ]
       }
     },
@@ -475,6 +480,10 @@
               "runtime": {
                 "description": "What the runtime keeps of the module, as SOS clrmodules -v prints it; null when no runtime lists it.",
                 "$ref": "#/properties/modules/items/properties/runtime"
+              },
+              "timesLoaded": {
+                "description": "How many times the runtime has loaded the module: a file that several AssemblyLoadContexts load is in memory once, but each of them has an assembly of its own, whose Runtime is that of the first one listed. 1 for nearly every assembly, 0 for a module that no runtime lists.",
+                "type": "integer"
               }
             },
             "required": [
@@ -484,7 +493,8 @@
               "sizeBytes",
               "inLoaderList",
               "inRuntimeList",
-              "runtime"
+              "runtime",
+              "timesLoaded"
             ]
           },
           "outputPath": {

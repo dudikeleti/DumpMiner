@@ -32,7 +32,8 @@ internal sealed class LargeRetentionRule : IRule
             + "roots share is not attributed to any of them. A large cache can be intended, so the finding is "
             + "information, not a diagnosis. Memory that a memory-leak or memory-growth finding already names by the "
             + "field that holds it is not reported again: the check cites that finding instead. At most 5 findings, "
-            + "largest first.",
+            + "largest first. When no such root holds that much, but more than half of the live heap is held from threads' "
+            + "stacks or by several roots together, the check says what holds it, without a finding.",
         MessageFormat = CompositeFormat.Parse("{0} keeps {1} alive, {2} of the live heap, through {3}; the type with the most bytes is {4}."),
     };
 
@@ -106,10 +107,56 @@ internal sealed class LargeRetentionRule : IRule
             }
         }
 
+        if (findings.Count > 0 || cited.Count > 0)
+        {
+            return new Detected(findings) { ReportedBy = cited, Note = cited.Count > 0 ? string.Join(" ", notes) : null, ExactNote = cited.Count > 0 ? string.Join(" ", exactNotes) : null };
+        }
+
         string NoneLarge(Func<long, string> size) => $"No static field, thread-static field or GC handle keeps {size(threshold)} alive by itself ({SignificantBytesReason(heap.LiveBytes, size: size)}).";
-        return findings.Count > 0 || cited.Count > 0
-            ? new Detected(findings) { ReportedBy = cited, Note = cited.Count > 0 ? string.Join(" ", notes) : null, ExactNote = cited.Count > 0 ? string.Join(" ", exactNotes) : null }
-            : new RuledOut(NoneLarge(Bytes)) { ExactReason = NoneLarge(ExactBytes) };
+        if (LargestHolding.Find(heap, dominators, threshold, cancellationToken) is not { } holding)
+        {
+            return new RuledOut(NoneLarge(Bytes)) { ExactReason = NoneLarge(ExactBytes) };
+        }
+
+        // What several roots reach has no owner whose field could name it, but the way from any of them does.
+        ProgramPlace? place = null;
+        if (holding.Field is null)
+        {
+            using var holders = new HeapHolders(heap, dominators, cancellationToken);
+            place = (holders.ChainTo(holding.Example) is { } chain ? ProgramPlace.On(heap, chain) : null) ?? holders.PlaceNear(holding.Example, cancellationToken);
+        }
+
+        string Held(Func<long, string> size) => MostOfTheHeap(holding, place, heap.LiveBytes, size);
+        return new RuledOut($"{NoneLarge(Bytes)} {Held(Bytes)}")
+        {
+            ExactReason = $"{NoneLarge(ExactBytes)} {Held(ExactBytes)}",
+            Notable = Held(Bytes),
+            Subjects =
+            [
+                .. new[] { holding.Container, holding.Field }.OfType<string>().Select(static f => Subject.Field(f)),
+                .. place is null ? [] : new[] { place.Subject },
+                Subject.Type(holding.Type),
+            ],
+        };
+    }
+
+    // Work in progress holds its memory from a thread's stack, and what several roots share no root holds alone. Neither
+    // is a problem that one dump shows, but a reader who is told only that nothing was found would not look there.
+    private static string MostOfTheHeap(LargestHolding holding, ProgramPlace? place, long liveBytes, Func<long, string> size)
+    {
+        string where = holding switch
+        {
+            { Field: { } field, Container: { } container } => $", which {container} holds through {field}",
+            { Field: { } field } => $", held through {field}",
+            _ when place is not null => $", held through {place.Name}",
+            { Root: RootKind.Stack } => ", held by a thread's stack",
+            { Root: RootKind.FinalizerQueue } => ", held by the finalization queue",
+            _ => string.Empty,
+        };
+        bool one = holding.Objects == 1;
+        string what = one ? $"one {holding.Type} object" : $"{Count(holding.Objects)} {holding.Type} objects";
+        string below = holding.OwnBytes == holding.Bytes ? string.Empty : one ? " and what it alone keeps alive" : " and what they alone keep alive";
+        return $"Most of the live heap, {size(holding.Bytes)} of {size(liveBytes)}, is {what}{below}{where}.";
     }
 
     // Descends the dominator tree from the root's object, through the field that holds most of the root's memory, down
@@ -209,7 +256,7 @@ internal sealed class LargeRetentionRule : IRule
                 new MessageArgument { Text = through, EvidenceId = pathId },
                 new MessageArgument { Text = dominant ?? HeapGraph.UnknownType, EvidenceId = bytesId },
             ],
-            subjects: [.. FieldSubjects(holder.Field, root), .. dominant is null ? [] : new[] { Subject.Type(dominant) }],
+            subjects: [.. FieldSubjects(holder.Field, root), .. new[] { holder.Field is null ? through : null, dominant }.OfType<string>().Where(static t => t != HeapGraph.UnknownType).Distinct().Select(Subject.Type)],
             evidenceIds: [pathId, bytesId, shareId, .. StackGapEvidence(context, heap)],
             doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
     }

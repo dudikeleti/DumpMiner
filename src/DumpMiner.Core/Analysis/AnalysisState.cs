@@ -18,6 +18,7 @@ internal sealed class AnalysisState : IDisposable
     // A failure to build an index is cached too, so every rule that needs it fails the same way, once.
     private readonly Lazy<ThreadStacks> _stacks;
     private readonly Lazy<LockTable> _locks;
+    private readonly Lazy<ThreadWaits> _waits;
     private readonly Lazy<CrashRecord> _crash;
     private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
     private readonly Lazy<IReadOnlyList<FatalError>> _fatalErrors;
@@ -76,6 +77,9 @@ internal sealed class AnalysisState : IDisposable
         _synchronizationContexts = new(
             synchronizationContexts ?? (() => new SynchronizationContexts(runtime, _threadObjects.Value, SynchronizationContexts.Waiters, cancellationToken)),
             LazyThreadSafetyMode.None);
+        _waits = new(
+            () => new ThreadWaits(runtime, Session, _stacks.Value.Activities, _locks.Value, () => _synchronizationContexts.Value, () => _threadObjects.Value, cancellationToken),
+            LazyThreadSafetyMode.None);
         _traces = new(traces ?? (() => ThreadTraces.Read(runtime, () => _threadObjects.Value, cancellationToken)), LazyThreadSafetyMode.None);
 
         _memoryMap = new(() => DumpMemoryMap.Read(dump.Path), LazyThreadSafetyMode.None);
@@ -103,6 +107,8 @@ internal sealed class AnalysisState : IDisposable
 
     public LockTable Locks => _locks.Value;
 
+    public ThreadWaits Waits => _waits.Value;
+
     /// <summary>What the dump records of a crash: as the dump's file says, or, in a test, as the test says.</summary>
     public CrashRecord Crash { get => _crash.Value; internal init => _crash = new(value); }
 
@@ -114,7 +120,7 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>
     /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime
     /// marked unhandled, else the thread's last thrown exception, which a handler that ran after the mark may have replaced.
-    /// It says where the thread caught the exception, when the dump shows that.
+    /// It says where the thread caught the exception, or which finally block it runs before that, when the dump shows it.
     /// </summary>
     public ExceptionEvidence? ExceptionOf(ClrThread thread)
     {
@@ -134,12 +140,14 @@ internal sealed class AnalysisState : IDisposable
 
         ExceptionDetail detail = Describe(exception, thread);
         ThreadRef threadRef = ClrMapping.Thread(thread);
+        (CaughtBy? caughtBy, FinallyRun? runsFinally) = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : default;
         evidence = new ExceptionEvidence
         {
             Title = string.Create(CultureInfo.InvariantCulture, $"{detail.Type} on thread {threadRef.ManagedThreadId}"),
             Thread = threadRef,
             Exception = detail,
-            CaughtBy = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : null,
+            CaughtBy = caughtBy,
+            RunsFinally = runsFinally,
         };
         _exceptions.Add(thread.Address, evidence);
         return evidence;

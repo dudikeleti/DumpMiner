@@ -28,7 +28,7 @@ public sealed class ReferrerReportTests
         using RootIndex index = RootIndex.Build(session, cancellationToken);
         ClrHeap heap = session.Runtime!.Heap;
         var live = new HeapGraph(session.Runtime, cancellationToken);
-        ClrObject[] objects = [.. heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree)];
+        ClrObject[] objects = [.. heap.EnumerateObjects(carefully: true).Where(o => o.IsValid && !o.IsFree)];
 
         // Who references each live object, from ClrMD's references. The runtime's arrays of static fields are the
         // exception: the slots of the static fields that the roots name are not references, which only the marking knows.
@@ -105,7 +105,7 @@ public sealed class ReferrerReportTests
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         using RootIndex index = RootIndex.Build(session, cancellationToken);
-        ClrObject target = session.Runtime!.Heap.EnumerateObjects()
+        ClrObject target = session.Runtime!.Heap.EnumerateObjects(carefully: true)
             .Where(o => o.IsValid && !o.IsFree)
             .Select(o => (Object: o, Report: index.Referrers(o.Address, new ReferrerOptions { Top = 0 }, cancellationToken)))
             .First(r => r.Report.Referrers is { Total: >= 5, ByType.Count: >= 1 }).Object;
@@ -145,7 +145,7 @@ public sealed class ReferrerReportTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         using RootIndex index = RootIndex.Build(session, cancellationToken);
         var live = new HeapGraph(session.Runtime!, cancellationToken);
-        ClrObject dead = session.Runtime!.Heap.EnumerateObjects().FirstOrDefault(o => o.IsValid && !o.IsFree && !live.IsLive(o.Address));
+        ClrObject dead = session.Runtime!.Heap.EnumerateObjects(carefully: true).FirstOrDefault(o => o.IsValid && !o.IsFree && !live.IsLive(o.Address));
         Assert.SkipWhen(dead.Address == 0, $"Every object of {id} is live.");
 
         ReferrerReport report = index.Referrers(dead.Address, new ReferrerOptions(), cancellationToken);
@@ -159,7 +159,7 @@ public sealed class ReferrerReportTests
         var corpusCase = CorpusCase.Load("dictionary-cache.net11.0");
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         using RootIndex index = RootIndex.Build(session, TestContext.Current.CancellationToken);
-        ClrObject obj = session.Runtime!.Heap.EnumerateObjects().First(o => o.IsValid && !o.IsFree && o.Size > 16);
+        ClrObject obj = session.Runtime!.Heap.EnumerateObjects(carefully: true).First(o => o.IsValid && !o.IsFree && o.Size > 16);
 
         Assert.Throws<OperationCanceledException>(() => index.Referrers(obj.Address, new ReferrerOptions(), new CancellationToken(canceled: true)));
         Assert.Throws<UnknownObjectException>(() => index.Referrers(obj.Address + 8, new ReferrerOptions(), TestContext.Current.CancellationToken));

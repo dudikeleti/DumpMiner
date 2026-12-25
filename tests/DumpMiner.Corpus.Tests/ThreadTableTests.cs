@@ -40,10 +40,10 @@ public sealed class ThreadTableTests
                 .Select(t => t.ManagedThreadId),
         ];
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
-        if (corpusCase.Scenario == "damaged-reference")
+        if (corpusCase.Scenario == "damaged-reference" && (reader.TargetPlatform, reader.Architecture) != (OSPlatform.Linux, Architecture.X64) && startedInMain is [])
         {
-            // Main crashed in the runtime's own code, which the runtime's walk does not get past: only Linux tells the thread.
-            Assert.Empty(startedInMain);
+            // Main crashed in the runtime's own code, which its walk gets past only from the registers that native unwinding
+            // finds: without them, only Linux tells the thread.
             Assert.Equal(reader.TargetPlatform == OSPlatform.Linux ? [(uint)reader.ProcessId] : [], main.Select(static t => t.OSThreadId));
             return;
         }

@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -24,12 +25,35 @@ public sealed partial class SosAgreementTests
         ThreadPoolReport pool = Read(AnalysisJsonContext.Default.ThreadPoolReport, "threadpool", dump, "--offline", "--top", "0");
         TimerReport timers = Read(AnalysisJsonContext.Default.TimerReport, "timers", dump, "--offline", "--top", "0");
         AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", dump, "--offline", "--tasks", "--top", "0", "--frames", "0");
-        string[] outputs = Sos(sos, walkable.DumpPath, runtimeDirectory, ["threadpool -wi", "timerinfo", "dumpasync --tasks"]);
+        bool endless = calls.Chains!.Items.Any(LeadsIntoACircle);
+        string[] outputs = Sos(sos, walkable.DumpPath, runtimeDirectory, ["threadpool -wi", "timerinfo", .. endless ? (string[])[] : ["dumpasync --tasks"]]);
 
         AssertSamePool(pool, outputs[0]);
         AssertSameTimers(timers, outputs[1]);
+        Assert.SkipWhen(endless, "A chain leads into a circle of calls that await each other, which dumpasync prints again and again without end.");
         using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
         AssertSameChains(calls, outputs[2], session.Runtime!.DataTarget.DataReader.ReadPointer, () => WalkedWithoutCare(walkable.DumpPath));
+    }
+
+    // Whether a chain comes back to a frame that it goes through, other than its first: dumpasync starts no stack at a task in
+    // a circle, and follows each stack without a look at what it printed before. It ends one at a call that runtime async
+    // runs, so a circle with such a call has an end there.
+    private static bool LeadsIntoACircle(AsyncChain chain)
+    {
+        List<AsyncFrame> path = [];
+        foreach (AsyncFrame frame in chain.Frames)
+        {
+            path.RemoveRange(frame.Depth, path.Count - frame.Depth);
+            int from = path.FindIndex(f => f.Address == frame.Address);
+            if (from > 0 && !path.Skip(from).Any(static f => f.Kind == AsyncFrameKind.RuntimeAsyncContinuation))
+            {
+                return true;
+            }
+
+            path.Add(frame);
+        }
+
+        return false;
     }
 
     // The objects a walk of the heap without care reaches, as dumpasync walks it (ClrHeap.EnumerateObjects()): such a walk
@@ -126,8 +150,12 @@ public sealed partial class SosAgreementTests
             }
         }
 
-        AsyncChain[] chains = AsSosSplits(Assert.IsType<AsyncChainList>(calls.Chains).Items);
+        // Calls that await each other in a circle: dumpasync starts a stack at a task that continues no other, so it prints
+        // neither them nor what awaits them.
+        ILookup<bool, AsyncChain> split = AsSosSplits(Assert.IsType<AsyncChainList>(calls.Chains).Items).ToLookup(static c => c.Frames.Skip(1).Any(f => f.Address == c.Frames[0].Address));
+        AsyncChain[] chains = [.. split[false]];
         HashSet<ulong> printed = [.. stacks.SelectMany(s => s.Select(f => f.Address))];
+        Assert.All(split[true], circle => Assert.DoesNotContain(circle.Frames, f => printed.Contains(Address(f.Address))));
         AsyncFrame[] unprinted = [.. chains.SelectMany(c => c.Frames).Where(f => !printed.Contains(Address(f.Address))).DistinctBy(f => f.Address)];
         if (unprinted.Length == 0)
         {
@@ -181,20 +209,29 @@ public sealed partial class SosAgreementTests
 
     // DumpMiner's chains as dumpasync prints them. A DumpMiner chain goes on through a call that runtime async runs: how the
     // call awaits, its suspended methods, then its task. dumpasync ends a stack at how the call awaits, does not print the
-    // methods, and starts another stack at the call's task, by whose address it takes its place among the others.
+    // methods, and starts another stack at the call's task, by whose address it takes its place among the others. It goes on
+    // with an object each time it comes to it, the chain only the first time.
     private static AsyncChain[] AsSosSplits(IEnumerable<AsyncChain> chains)
     {
         List<AsyncChain> split = [];
         foreach (AsyncChain chain in chains)
         {
-            // For each frame that the current one continues, the nearest last: the stack that SOS goes on with after it, null
-            // when SOS starts another, and the depth of what continues it there.
-            List<(List<AsyncFrame>? Stack, int Depth)> path = [];
-            foreach (AsyncFrame frame in chain.Frames)
+            IReadOnlyList<AsyncFrame> frames = chain.Frames;
+            Dictionary<string, int> first = frames.Select(static (f, i) => (f.Address, i)).DistinctBy(static f => f.Address).ToDictionary(static f => f.Address, static f => f.i);
+            // The frames left to print, each with the stack that SOS prints it in, null when it starts another there, and the
+            // objects above it in that stack.
+            Stack<(int Frame, List<AsyncFrame>? Stack, ImmutableHashSet<string> Above, bool Again)> walk = new([(0, null, [], false)]);
+            while (walk.TryPop(out var at))
             {
-                path.RemoveRange(frame.Depth, path.Count - frame.Depth);
-                (List<AsyncFrame>? stack, int depth) = path.Count > 0 ? path[^1] : (null, 0);
+                AsyncFrame frame = frames[at.Frame];
                 bool howACallAwaits = frame.Kind == AsyncFrameKind.RuntimeAsyncContinuation;
+                bool again = at.Again || frame.Repeated;
+                (List<AsyncFrame>? stack, ImmutableHashSet<string> above) = (at.Stack, at.Above);
+                if (stack is null && frame.Repeated)
+                {
+                    continue;
+                }
+
                 if (frame.Kind != AsyncFrameKind.RuntimeAsyncMethod && !(howACallAwaits && stack is null))
                 {
                     if (stack is null)
@@ -203,10 +240,31 @@ public sealed partial class SosAgreementTests
                         split.Add(chain with { Frames = stack });
                     }
 
-                    stack.Add(frame with { Depth = depth++ });
+                    stack.Add(frame with { Depth = above.Count });
+                    if (above.Contains(frame.Address))
+                    {
+                        continue;
+                    }
+
+                    above = above.Add(frame.Address);
                 }
 
-                path.Add(howACallAwaits ? (null, 0) : (stack, depth));
+                if (howACallAwaits)
+                {
+                    if (again)
+                    {
+                        continue;
+                    }
+
+                    (stack, above) = (null, []);
+                }
+
+                int from = first[frame.Address];
+                int[] next = [.. Enumerable.Range(from + 1, frames.Count - from - 1).TakeWhile(i => frames[i].Depth > frames[from].Depth).Where(i => frames[i].Depth == frames[from].Depth + 1)];
+                foreach (int i in next.Reverse())
+                {
+                    walk.Push((i, stack, above, again));
+                }
             }
         }
 

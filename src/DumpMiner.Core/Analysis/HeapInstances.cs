@@ -18,6 +18,9 @@ internal enum InstanceKind
     /// <summary>A <c>System.Threading.Timer</c>: what code holds to change or dispose a timer.</summary>
     ThreadingTimer,
 
+    /// <summary>The <c>ITimer</c> that <c>TimeProvider.System</c> creates.</summary>
+    TimeProviderTimer,
+
     /// <summary>A <c>System.Net.Http.HttpConnectionPool</c>: the connections one HTTP handler keeps to one origin.</summary>
     HttpConnectionPool,
 
@@ -33,8 +36,14 @@ internal enum InstanceKind
     /// </summary>
     HttpConnectionHandler,
 
+    /// <summary>A <c>Grpc.Net.Client.GrpcChannel</c>, which keeps the HTTP handler that a gRPC client's calls go through.</summary>
+    GrpcChannel,
+
     /// <summary>A <c>Microsoft.Extensions.Caching.Memory.MemoryCache</c>, the <c>IMemoryCache</c> that <c>AddMemoryCache</c> registers, or a type derived from it.</summary>
     MemoryCache,
+
+    /// <summary>A <c>System.Runtime.Caching.MemoryCacheStore</c>: a part of the entries of that library's <c>MemoryCache</c>.</summary>
+    RuntimeCacheStore,
 
     /// <summary>A <c>StateManager</c>: the change tracker of an Entity Framework Core <c>DbContext</c>.</summary>
     ChangeTracker,
@@ -48,8 +57,20 @@ internal enum InstanceKind
     /// <summary>A <c>System.Exception</c> of any type, thrown or not.</summary>
     Exception,
 
+    /// <summary>A <c>System.Collections.Concurrent.ConcurrentDictionary</c>.</summary>
+    ConcurrentDictionary,
+
     /// <summary>A <c>System.Threading.SemaphoreSlim</c>: a gate that async calls wait for with <c>WaitAsync</c>.</summary>
     SemaphoreSlim,
+
+    /// <summary>A channel that keeps only so many items, which <c>Channel.CreateBounded</c> makes: a write to a full one waits.</summary>
+    BoundedChannel,
+
+    /// <summary>The <c>ApplicationLifetime</c> of a generic host of <c>Microsoft.Extensions.Hosting</c>, which signals that the application has started and stops.</summary>
+    HostLifetime,
+
+    /// <summary>A <c>System.Diagnostics.Process</c>: a process that the program started or looks at.</summary>
+    Process,
 
     /// <summary>
     /// A continuation of a call that .NET 11's runtime async runs: a <c>System.Runtime.CompilerServices.Continuation</c>,
@@ -107,12 +128,19 @@ internal sealed class HeapInstances
     {
         "System.Threading.Tasks.TaskExceptionHolder" => InstanceKind.TaskExceptionHolder,
         "System.Threading.Timer" => InstanceKind.ThreadingTimer,
+        "System.TimeProvider+SystemTimeProviderTimer" => InstanceKind.TimeProviderTimer,
         "System.Net.Http.HttpConnectionPool" => InstanceKind.HttpConnectionPool,
         "Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry" => InstanceKind.ExpiredHttpClientFactoryHandler,
+        ClrHttp.GrpcChannelType => InstanceKind.GrpcChannel,
         ClrHttp.ConnectionHandlerType or ClrHttp.AuthenticatedConnectionHandlerType => InstanceKind.HttpConnectionHandler,
         ClrChangeTrackers.StateManagerType => InstanceKind.ChangeTracker,
         ClrServiceScopes.ScopeType => InstanceKind.ServiceScope,
+        ClrRuntimeCaches.StoreType => InstanceKind.RuntimeCacheStore,
         SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
+        ClrHosts.LifetimeType => InstanceKind.HostLifetime,
+        ClrProcesses.ProcessType => InstanceKind.Process,
+        { } name when ClrChannels.IsBounded(name) => InstanceKind.BoundedChannel,
+        { } name when name.StartsWith($"{HashSpread.ConcurrentDictionary}<", StringComparison.Ordinal) && name.EndsWith('>') => InstanceKind.ConcurrentDictionary,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ when type.IsException => InstanceKind.Exception,
         _ when ClrMapping.IsOrDerivesFrom(type, ClrMemoryCaches.MemoryCacheType) => InstanceKind.MemoryCache,

@@ -170,11 +170,12 @@ public sealed partial class SosAgreementTests
             }
         }
 
+        // SOS prints an image once for each load context that loaded it.
         Assert.NotEmpty(printed);
-        var listed = report.Modules.Where(m => m.InRuntimeList)
-            .Select(m => (Address(m.ImageBase), m.Runtime!.SizeBytes, Address(m.Runtime.Address), Address(m.Runtime.AssemblyAddress ?? "0x0"), m.Runtime.Layout))
-            .ToList();
-        Assert.Equal(printed.Order(), listed.Order());
+        DumpModule[] managed = [.. report.Modules.Where(static m => m.InRuntimeList)];
+        Assert.Equal(printed.CountBy(static p => p.ImageBase).OrderBy(static p => p.Key), managed.Select(static m => KeyValuePair.Create(Address(m.ImageBase), m.TimesLoaded)));
+        Assert.All(managed, m => Assert.Contains((Address(m.ImageBase), m.Runtime!.SizeBytes, Address(m.Runtime.Address), Address(m.Runtime.AssemblyAddress ?? "0x0"), m.Runtime.Layout), printed));
+        Assert.All(report.Modules.Where(static m => !m.InRuntimeList), static m => Assert.Equal(0, m.TimesLoaded));
     }
 
     [Theory]
@@ -303,6 +304,12 @@ public sealed partial class SosAgreementTests
                 StackFrames read = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!;
                 ThreadFrame[] frames = [.. read.Items.Where(f => f.Kind != FrameKind.Native)];
                 Match[] rows = StackRow().Matches(block).ToArray();
+                bool startsLater = CalledWithoutAMark(read).Count() is > 0 and var missed && rows.Length + missed == frames.Length;
+                if (startsLater)
+                {
+                    frames = frames[^rows.Length..];
+                }
+
                 // DumpMiner stops the walk of a stack that overflowed, and says so; clrstack prints every frame. The
                 // frames read are the innermost of those clrstack prints.
                 Assert.True(
@@ -311,7 +318,11 @@ public sealed partial class SosAgreementTests
                 foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))
                 {
                     string site = row.Groups["site"].Value.TrimEnd();
-                    Assert.Equal((Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value)), (Address(frame.StackPointer), Address(frame.InstructionPointer)));
+                    // A frame of the runtime has no instruction of its own. SOS prints where its walk stood, which on the first
+                    // row is where the thread stopped, also when it missed the managed code that called the native code there.
+                    Assert.Equal(
+                        (Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value)),
+                        (Address(frame.StackPointer), Address((startsLater && row == rows[0] ? read.Items[0] : frame).InstructionPointer)));
                     if (frame.Kind == FrameKind.Runtime)
                     {
                         Assert.StartsWith($"[{frame.Name}: ", site, StringComparison.Ordinal);
@@ -331,12 +342,15 @@ public sealed partial class SosAgreementTests
                     // "[/src/Shop/Account.cs @ 28]" after the signature when SOS finds the line. When the runtime maps no IL
                     // to the instruction, as when a heap dump of Windows lacks the map of the code that replaced a loop that
                     // runs long, SOS takes IL offset 0 and prints the method's first line; DumpMiner prints none.
+                    // A method whose own instruction the processor refused stands at that instruction. SOS reads the line of
+                    // the one before it, as if the method had called, which can be another statement's or none.
+                    bool refused = Array.IndexOf(frames, frame) is > 0 and var position && frames[position - 1] is { Kind: FrameKind.Runtime, Name: "FaultingExceptionFrame" };
                     Match line = SourceLine().Match(site);
                     Assert.True(
-                        line.Success
+                        refused && (!line.Success || frame.Source is null || frame.Source.File == line.Groups["file"].Value) || (line.Success
                             ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
                                 || frame is { Source: null, IlOffset: null, Method.MethodDesc: { } md } && FirstLine(session.Runtime!.GetMethodByHandle(Address(md))) == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
-                            : frame.Source is null,
+                            : frame.Source is null),
                         $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
                     lines += line.Success ? 1 : 0;
                 }
@@ -350,6 +364,12 @@ public sealed partial class SosAgreementTests
             cache.Delete(recursive: true);
         }
     }
+
+    // The managed frames of a thread that a dump stopped in native code which managed code calls without a frame of the runtime
+    // on the stack, such as the function that reads the clock: they follow the native frames directly. DumpMiner finds them from
+    // the native frames; SOS's clrstack and gcroot start at the first frame of the runtime, so they miss them.
+    private static IEnumerable<ThreadFrame> CalledWithoutAMark(StackFrames frames) =>
+        frames.Items is [{ Kind: FrameKind.Native }, ..] ? frames.Items.SkipWhile(static f => f.Kind == FrameKind.Native).TakeWhile(static f => f.Kind != FrameKind.Runtime).Where(static f => f.Kind == FrameKind.Managed) : [];
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -611,6 +631,7 @@ public sealed partial class SosAgreementTests
             Match[] handlers = HandlerRows().Matches(output).ToArray();
             IReadOnlyList<NativeExceptionClause> native = report.NativeExceptionClauses!;
             Assert.True(handlers.Length == native.Count, $"{method}: SOS printed {handlers.Length} clauses, DumpMiner read {native.Count}:\n{output}");
+            string? previousType = null;
             foreach ((Match row, NativeExceptionClause clause) in handlers.Zip(native))
             {
                 Assert.Equal(row.Groups["kind"].Value, clause.Kind switch
@@ -626,8 +647,11 @@ public sealed partial class SosAgreementTests
                     (Address(clause.TryStart), Address(clause.TryEnd), Address(clause.HandlerStart), Address(clause.HandlerEnd), clause.FilterStart is { } filter ? Address(filter) : null));
                 Assert.Equal(row.Groups["copy"].Success, clause.Duplicate);
                 // SOS writes "..." for a handler of every exception. This SOS cannot name a type the module only refers to:
-                // it writes nothing, or letters that name no type.
-                if (row.Groups["type"] is { Success: true, Value: var type } && (type == "..." || TypeName().IsMatch(type)))
+                // it writes nothing, letters that name no type, or the name it wrote for the clause before.
+                string? before = previousType;
+                previousType = row.Groups["type"].Value;
+                bool repeats = previousType == before && report.IL!.ExceptionClauses.Any(c => c.CatchType?.EndsWith($"]{clause.CatchType}", StringComparison.Ordinal) == true);
+                if (!repeats && row.Groups["type"] is { Success: true, Value: var type } && (type == "..." || TypeName().IsMatch(type)))
                 {
                     Assert.Equal(WithoutGenericArguments(type), clause.CatchesAll ? "..." : WithoutGenericArguments(clause.CatchType!));
                 }

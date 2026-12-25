@@ -9,9 +9,10 @@ namespace DumpMiner.Analysis;
 /// <param name="StateManager">The <c>StateManager</c>, which keeps an entry for each tracked entity.</param>
 /// <param name="Context">The <c>DbContext</c> it tracks entities for.</param>
 /// <param name="Entities">How many entities it tracks, in every state but detached.</param>
+/// <param name="Unchanged">How many of them are as the database has them: loaded or saved, and not changed since that the context knows of.</param>
 /// <param name="EntityTypes">The types of the entities read, most first.</param>
 /// <param name="EntitiesRead">How many entities <paramref name="EntityTypes"/> counts: all of them unless there are more than were read.</param>
-internal sealed record ChangeTracker(ClrObject StateManager, ClrObject Context, long Entities, IReadOnlyList<(string Type, long Count)> EntityTypes, long EntitiesRead);
+internal sealed record ChangeTracker(ClrObject StateManager, ClrObject Context, long Entities, long Unchanged, IReadOnlyList<(string Type, long Count)> EntityTypes, long EntitiesRead);
 
 /// <summary>
 /// Reads the change trackers of Entity Framework Core. A context's <c>StateManager</c> keeps an entry for every entity the
@@ -24,8 +25,10 @@ internal static class ClrChangeTrackers
 
     public const string DbContextType = "Microsoft.EntityFrameworkCore.DbContext";
 
+    private const string UnchangedMap = "_unchangedReferenceMap";
+
     // The maps of the tracked states; detached entries are not tracked.
-    private static readonly string[] StateMaps = ["_unchangedReferenceMap", "_addedReferenceMap", "_modifiedReferenceMap", "_deletedReferenceMap"];
+    private static readonly string[] StateMaps = [UnchangedMap, "_addedReferenceMap", "_modifiedReferenceMap", "_deletedReferenceMap"];
 
     /// <summary>Reads a change tracker; null when it has no context or its maps cannot be read.</summary>
     /// <param name="stateManager">The <c>StateManager</c>.</param>
@@ -40,6 +43,7 @@ internal static class ClrChangeTrackers
         }
 
         long entities = 0;
+        long unchanged = 0;
         long read = 0;
         Dictionary<string, long> types = new(StringComparer.Ordinal);
         foreach (string field in StateMaps)
@@ -54,7 +58,9 @@ internal static class ClrChangeTrackers
                 return null;
             }
 
-            entities += ClrCollections.ReadHistory(dictionary, layout).Count;
+            int count = ClrCollections.ReadHistory(dictionary, layout).Count;
+            entities += count;
+            unchanged += field == UnchangedMap ? count : 0;
             if (read < sample && layout.Storage.ReadObject(dictionary.Address, interior: false) is { IsValid: true, IsArray: true } storage)
             {
                 ClrArray entries = storage.AsArray();
@@ -73,6 +79,7 @@ internal static class ClrChangeTrackers
             stateManager,
             context,
             entities,
+            unchanged,
             [.. types.OrderByDescending(static t => t.Value).ThenBy(static t => t.Key, StringComparer.Ordinal).Select(static t => (t.Key, t.Value))],
             read);
     }

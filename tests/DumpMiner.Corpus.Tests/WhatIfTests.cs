@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
@@ -65,9 +66,11 @@ public sealed class WhatIfTests
 
     /// <summary>
     /// Removing the holder a retention label names frees the objects of the type it names, unless the case names another
-    /// holder that keeps them. When the label names several, such as two events, only removing all of them does. When other collections hold them too, they stay alive until all of those let go: then
-    /// removing every collection that the finding matching the label names does, once no thread's stack holds them
-    /// either, as the finding counts them.
+    /// holder that keeps them. When the label names several, such as two events, only removing all of them does. A job in
+    /// use holds its registration, and through it the token's source, so the jobs in use are removed too. When other
+    /// collections hold them too, they stay alive until all of those let go: then removing every collection that the
+    /// finding matching the label names does, once no thread's stack holds them either, as the finding counts them. Threads
+    /// that use what the holder holds can keep it alive too, and then removing the holder has to free more than their stacks.
     /// </summary>
     [Theory]
     [MemberData(nameof(HeldCases))]
@@ -78,10 +81,14 @@ public sealed class WhatIfTests
         RetainedReport retained = RetainedAnalysis.Measure(session, All, TestContext.Current.CancellationToken);
         HashSet<string> roots = [.. retained.Roots!.Items.Select(r => r.Name)];
         AnalysisReport? analysis = null;
-        bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy");
+        HashSet<string> shared =
+        [
+            .. (corpusCase.Facts["subscriptions"]?.AsArray() ?? []).Where(static s => s!["alsoHeldBy"] is not null).Select(static s => s!["type"]!.GetValue<string>()),
+        ];
 
         foreach ((LabelledFinding label, string[] holders, string type) in Held(corpusCase))
         {
+            bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy") && !corpusCase.Facts.ContainsKey("heldByHandles") && !shared.Contains(type);
             List<HeapCut> cuts = [.. holders.Select(holder => Cut(roots, holder))];
             if (cuts.Count > 1)
             {
@@ -90,15 +97,25 @@ public sealed class WhatIfTests
                     t => t.Type == type));
             }
 
+            if (corpusCase.Facts["runningJobs"]?.GetValue<string>() is { } running)
+            {
+                cuts.Add(Cut(roots, running));
+            }
+
             WhatIfReport report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
             bool freesType = report.Freed!.Types.Items.Any(t => t.Type == type);
             if (alone && !freesType)
             {
-                analysis ??= Analyze(corpusCase, "DM0101");
-                Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
-                Assert.True(HoldsWithOthers(together), $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
+                if (!corpusCase.Facts.ContainsKey("usedByThreads"))
+                {
+                    analysis ??= Analyze(corpusCase, "DM0101");
+                    Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
+                    Assert.True(HoldsWithOthers(together), $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
+                    cuts = [.. Fields(together).Select(field => Cut(roots, field))];
+                }
+
                 HeapCut[] stacks = [.. retained.Roots.Items.Where(r => r.Kind == RootKind.Stack).Select(r => r.Name).Distinct().Select(name => new HeapCut(HeapCutKind.Root, name))];
-                cuts = [.. Fields(together).Select(field => Cut(roots, field)), .. stacks];
+                cuts = [.. cuts, .. stacks];
                 report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
                 long byStacks = stacks.Length == 0 ? 0 : WhatIfAnalysis.Measure(session, stacks, All, TestContext.Current.CancellationToken).Freed!.Types.Items.Where(t => t.Type == type).Sum(t => t.Bytes);
                 freesType = report.Freed!.Types.Items.Where(t => t.Type == type).Sum(t => t.Bytes) > byStacks;
@@ -111,10 +128,10 @@ public sealed class WhatIfTests
 
     /// <summary>
     /// Removing the collections a growth finding names frees at least what it says they keep alive, and exactly that when
-    /// it names one collection that a root holds. When it names other collections that hold the items too, removing the
-    /// collection alone frees less. Threads' stacks hold what a running method uses, and their scan also reads values
-    /// left from earlier work, so what the collections keep alive with others is counted once no stack holds any of it:
-    /// what cutting every stack too frees, less what cutting the stacks alone does.
+    /// it names one collection that a root holds itself, not one inside another. When it names other collections that
+    /// hold the items too, removing the collection alone frees less. Threads' stacks hold what a running method uses, and
+    /// their scan also reads values left from earlier work, so what the collections keep alive with others is counted
+    /// once no stack holds any of it: what cutting every stack too frees, less what cutting the stacks alone does.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -137,7 +154,8 @@ public sealed class WhatIfTests
         long heldByStacks = stacks.Length == 0 ? 0 : Freed(stacks);
         long FreedOnceStacksLetGo(params string[] fields) => Freed([.. fields, .. stacks]) - heldByStacks;
 
-        foreach (Finding growth in analysis.Findings)
+        // A variable of a method that holds a collection is no field to cut.
+        foreach (Finding growth in analysis.Findings.Where(static g => Fields(g).Any()))
         {
             long claimed = (long)growth.EvidenceIds.Select(e => analysis.Evidence[e]).OfType<CounterEvidence>().Single(c => c.Name == "retained-bytes").Value;
             string[] fields = [.. Fields(growth)];
@@ -147,7 +165,8 @@ public sealed class WhatIfTests
             {
                 // What the collection keeps alive by itself, or, when a stack also holds some of it, what it keeps alive
                 // once the stacks let go.
-                Assert.True(!roots.Contains(fields[0]) || Freed(fields[0]) == claimed || freed == claimed, $"Cutting {fields[0]} frees {Freed(fields[0]):N0} bytes, and {freed:N0} once the stacks let go, not the {claimed:N0} that {growth.Id} claims.");
+                bool held = roots.Contains(fields[0]) && growth.Message.Arguments[0].Text == fields[0];
+                Assert.True(!held || Freed(fields[0]) == claimed || freed == claimed, $"Cutting {fields[0]} frees {Freed(fields[0]):N0} bytes, and {freed:N0} once the stacks let go, not the {claimed:N0} that {growth.Id} claims.");
                 continue;
             }
 
@@ -167,9 +186,9 @@ public sealed class WhatIfTests
     private static AnalysisReport Analyze(CorpusCase corpusCase, string ruleId) =>
         AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { ruleId } }, TestContext.Current.CancellationToken);
 
-    // A DM0101 finding about a collection whose items other collections hold too uses another template than the main one.
+    // A DM0101 finding about a collection whose items other collections hold too says so in its template.
     private static bool HoldsWithOthers(Finding growth) =>
-        growth.RuleId == "DM0101" && growth.Message.Template != new AppendOnlyCollectionRule().Descriptor.MessageFormat.Format;
+        growth.RuleId == "DM0101" && Regex.IsMatch(growth.Message.Template, "also holds? them");
 
     private static IEnumerable<string> Fields(Finding finding) => finding.Subjects.Where(s => s.Kind == SubjectKind.Field).Select(s => s.Id);
 
@@ -234,12 +253,13 @@ public sealed class WhatIfTests
         }
     }
 
-    // The field and type subjects of each expected retention label that names both.
+    // The field and type subjects of each expected retention label that names both. A field of the type itself is a part of
+    // what the others hold, not another holder of it.
     private static IEnumerable<(LabelledFinding Label, string[] Holders, string Type)> Held(CorpusCase corpusCase) =>
         from label in corpusCase.Expected
         where label.Problem is "memory-leak" or "memory-growth" or "large-retention"
-        let fields = label.Subjects.Where(s => s.Kind == SubjectKind.Field).Select(s => s.Id).ToArray()
-        where fields.Length > 0
         from type in label.Subjects.Where(s => s.Kind == SubjectKind.Type)
+        let fields = label.Subjects.Where(s => s.Kind == SubjectKind.Field && !s.Id.StartsWith($"{type.Id}.", StringComparison.Ordinal)).Select(s => s.Id).ToArray()
+        where fields.Length > 0
         select (label, fields, type.Id);
 }

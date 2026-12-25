@@ -34,12 +34,24 @@ and that no earlier category took:
 | `runtime` | `loader-heaps` (type and method data), `code` (JIT-compiled code), `stubs` (precode, dispatch and other stubs) and `other-runtime-heaps` | The runtime's native heaps |
 | `stacks` | The stack of every thread in the dump, managed or not; `count` is the number of threads | Each thread's stack pointer, and the region that holds it |
 | `images` | `managed-images` and `native-images`: executable files mapped into the process; `count` is the number of modules | Windows: image regions. Linux: the files of native modules and of the runtime's assemblies. macOS: the segments each loaded image's load commands list, the span of the dyld shared cache, and the runtime's assemblies |
-| `mapped-files` | Other mapped files and shared memory | Windows: mapped regions. Linux: the core's list of mapped files |
+| `mapped-files` | Other mapped files and shared memory | Windows: mapped regions. Linux: the core's list of mapped files, memory that the process may only read, and the views of the program's `MemoryMappedFile`s. macOS: those views |
 | `native-unclaimed` | Everything else: memory native code allocated, such as with `malloc`, `HeapAlloc`, `NativeMemory.Alloc` or `Marshal.AllocHGlobal`, and the runtime's own allocations from the C runtime; `writtenBytes` is the part in pages that hold data, `missingBytes` the part in pages the dump lacks | What is left |
 
 The managed heap's object spaces also give `freeBytes`, the free space between
 objects, which needs a walk of the heap; `--no-free-space` skips it and leaves
 `freeBytes` null.
+
+A dump that .NET writes on Linux or macOS names only the files of the modules, and
+holds the memory of any other file as if the process had allocated it. Two things
+tell it apart. The handle of a view that a `MemoryMappedFile` gave the program
+says where the view is, until the view is disposed or finalized. And on Linux,
+memory that the process may only read, and that nothing above claims, is a
+file's: a program writes to what it allocates, while a library that reads a
+database, a model or a table of locales through a map asks for no more than to
+read it. So a file that native code maps to write, or on macOS to read, still
+counts as `native-unclaimed`. `dotnet-dump collect --type Heap` leaves memory
+that the process may only read out of a Linux dump, and the totals are smaller
+by it.
 
 `native-unclaimed` also gives `writtenBytes`: its bytes in pages that hold a
 non-zero byte, read from the dump. Linux and macOS back a page with memory only

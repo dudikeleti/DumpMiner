@@ -101,8 +101,9 @@ public sealed class StackScanTests
         int? found = HeapGraph.ScanCachedStackBounds(reader, threads);
         Assert.NotNull(found);
 
-        // From .NET 11 on, the search must find the offsets the runtime publishes.
-        if (RuntimeDataDescriptor.TryRead(reader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor)
+        // From .NET 11 on, the search must find the offsets the runtime publishes. .NET 10 publishes others, which only a full
+        // dump holds.
+        if (dump.RuntimeMajorVersion >= 11 && RuntimeDataDescriptor.TryRead(reader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor)
         {
             Assert.True(descriptor.TryGetOffset("Thread", "CachedStackBase", out int baseOffset));
             Assert.True(descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset));
@@ -186,7 +187,7 @@ public sealed class StackScanTests
         Assert.DoesNotContain(heap.RootReferences, r => r.Object == lookalike);
 
         // An object only the stack references is still found.
-        ulong item = Assert.Single(dump.Runtime.Heap.EnumerateObjects(), o => o.Type?.DisplayName == facts["stackOnlyType"]!.GetValue<string>()).Address;
+        ulong item = Assert.Single(dump.Runtime.Heap.EnumerateObjects(carefully: true), o => o.Type?.DisplayName == facts["stackOnlyType"]!.GetValue<string>()).Address;
         Assert.True(heap.IsLive(item));
         Assert.Contains(heap.Roots, r => r.Object == item && r.Kind == RootKind.Stack && r.Name == $"stack of thread {worker.ManagedThreadId}");
     }
@@ -205,7 +206,8 @@ public sealed class StackScanTests
         foreach (var bySegment in words.GroupBy(clrHeap.GetSegmentByAddress))
         {
             Assert.NotNull(bySegment.Key);
-            HashSet<ulong> starts = [.. bySegment.Key.EnumerateObjects().Select(static o => o.Address)];
+            // Carefully, since a thread can be stopped while it makes an object: a walk with no care ends there.
+            HashSet<ulong> starts = [.. bySegment.Key.EnumerateObjects(carefully: true).Select(static o => o.Address)];
             Assert.All(bySegment, word => Assert.True(starts.Contains(word), $"No object starts at {word:x}."));
         }
     }
@@ -288,6 +290,26 @@ public sealed class StackScanTests
         Assert.Equal((RootKind.StaticField, corpusCase.Facts["retainedBy"]!.GetValue<string>()), (path.Root.Kind, path.Root.Name));
     }
 
+    // The scan reads every word of a stack, so it finds at least what the runtime does.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_the_runtime_reports_that_a_stack_holds_is_a_root(string id)
+    {
+        using OpenDump dump = CorpusCase.Load(id).Open();
+        var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+        ILookup<string, ulong> counted = heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
+        int references = 0;
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t.IsAlive))
+        {
+            // The runtime of .NET Framework also reports values that are no object's address, such as 1.
+            HashSet<ulong> held = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior && r.Object.IsValid).Select(static r => r.Object.Address)];
+            Assert.Subset(counted[HeapGraph.StackRootName(thread.ManagedThreadId)].ToHashSet(), held);
+            references += held.Count;
+        }
+
+        Assert.SkipWhen(references == 0, "The runtime reports no object on any stack.");
+    }
+
     // A Windows dump lists the threads that its writer stopped, so one that started later, such as a worker that a starved
     // thread pool added, is in the dump's memory alone. Every thread is read here as though it had started then, and where
     // the runtime's library looks for its registers, a walk of another thread has left that one's.
@@ -299,7 +321,7 @@ public sealed class StackScanTests
         using OpenDump dump = corpusCase.Open();
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
         ClrThread[] threads = [.. dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && StackPointer(reader, t.OSThreadId) is not null)];
-        using OpenDump unlisted = corpusCase.Open(new ClearedContextReader(new StartedLater(reader, LeftBehind(threads))));
+        using OpenDump unlisted = corpusCase.Open(new WalkContextReader(new StartedLater(reader, LeftBehind(threads)), new Dictionary<uint, X64Registers>()));
 
         var heap = new HeapGraph(unlisted.Runtime, TestContext.Current.CancellationToken);
 
@@ -352,7 +374,8 @@ public sealed class StackScanTests
         try
         {
             using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
-            Assert.Equal(LacksRegisters(session), session.Runtime!.DataTarget.DataReader is ClearedContextReader);
+            var walk = session.Runtime!.DataTarget.DataReader as WalkContextReader;
+            Assert.Equal(LacksRegisters(session) || session.Runtime.Threads.Any(t => walk?.ManagedCaller(t.OSThreadId) is not null), walk is not null);
             ClrThread thread = session.Runtime.Threads.First(static t => t is { IsAlive: true, GCMode: GCMode.Preemptive, CurrentException: null } && t.EnumerateStackRoots().Any());
             File.Copy(corpusCase.DumpPath, copy);
             DumpMemory.HideThread(copy, thread.OSThreadId);
@@ -360,7 +383,7 @@ public sealed class StackScanTests
             using var hidden = DumpSession.Open(copy, corpusCase.OpenOptions, cancellationToken);
 
             Assert.True(LacksRegisters(hidden));
-            Assert.IsType<ClearedContextReader>(hidden.Runtime!.DataTarget.DataReader);
+            Assert.IsType<WalkContextReader>(hidden.Runtime!.DataTarget.DataReader);
             Assert.Same(hidden.Runtime.DataTarget, hidden.Target);
             Assert.Equal(
                 thread.EnumerateStackRoots().Select(static r => (r.Address, r.Object.Address)),
@@ -407,7 +430,7 @@ public sealed class StackScanTests
         Assert.DoesNotContain(heap.UnscannedThreads, t => t.Address == thread.Address);
         ulong innermost = interrupted?.StackPointer ?? ThreadWalk.Frames(thread, maxFrames: 100).First(static f => f.Kind == ClrStackFrameKind.ManagedMethod).StackPointer;
         HashSet<ulong> counted = [.. heap.RootReferences.Where(r => r.Kind == RootKind.Stack && r.Name == HeapGraph.StackRootName(thread.ManagedThreadId)).Select(static r => r.Object)];
-        HashSet<ulong> held = [.. Words(reader, innermost, stackBase).Intersect(dump.Runtime.Heap.EnumerateObjects().Where(static o => o.IsValid && !o.IsFree).Select(static o => o.Address))
+        HashSet<ulong> held = [.. Words(reader, innermost, stackBase).Intersect(dump.Runtime.Heap.EnumerateObjects(carefully: true).Where(static o => o.IsValid && !o.IsFree).Select(static o => o.Address))
             .Where(o => !dump.Runtime.Heap.IsObjectCorrupted(o, out _))];
         Assert.NotEmpty(held);
         Assert.Subset(counted, held);
@@ -463,18 +486,8 @@ public sealed class StackScanTests
             : [.. registers, .. MemoryMarshal.Cast<byte, uint>(words).ToArray().Select(static w => (ulong)w)];
     }
 
-    private static ulong? StackPointer(IDataReader reader, uint osThreadId)
-    {
-        byte[] context = new byte[Math.Max(Unsafe.SizeOf<AMD64Context>(), Unsafe.SizeOf<Arm64Context>())];
-        return reader.Architecture switch
-        {
-            Architecture.X64 when reader.GetThreadContext(osThreadId, AMD64Context.Context | AMD64Context.ContextControl, context.AsSpan(0, Unsafe.SizeOf<AMD64Context>())) =>
-                MemoryMarshal.Read<AMD64Context>(context).Rsp,
-            Architecture.Arm64 when reader.GetThreadContext(osThreadId, Arm64Context.Context | Arm64Context.ContextControl, context.AsSpan(0, Unsafe.SizeOf<Arm64Context>())) =>
-                MemoryMarshal.Read<Arm64Context>(context).Sp,
-            _ => null,
-        };
-    }
+    private static ulong? StackPointer(IDataReader reader, uint osThreadId) =>
+        ThreadRegisters.Pointers(reader, osThreadId, new byte[ThreadRegisters.ContextSize])?.StackPointer;
 
     // By thread, the registers that the walk of another one ends with: those of its outermost method.
     private static Dictionary<uint, byte[]> LeftBehind(ClrThread[] threads)

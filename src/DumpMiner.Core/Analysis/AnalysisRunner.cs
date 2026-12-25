@@ -248,7 +248,7 @@ public sealed class AnalysisRunner
                         code,
                         ruledOut.ExactReason is { } exact ? $"{exact} This does not rule the problem out, because {state.HeapState.Explain(code)}." : null) with
                     { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
-                RuledOut ruledOut => (AnalysisRecorder.Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason, exactMessage: ruledOut.ExactReason) with { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
+                RuledOut ruledOut => (AnalysisRecorder.Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason, exactMessage: ruledOut.ExactReason) with { Notable = ruledOut.Notable, EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
                 NotApplicable notApplicable => (AnalysisRecorder.Entry(descriptor, RuleOutcome.NotApplicable, notApplicable.Reason), []),
                 Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code, inconclusive.ExactReason), []),
                 _ => throw new UnreachableException("The validator rejects any other result."),

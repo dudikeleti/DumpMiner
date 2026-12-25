@@ -164,9 +164,9 @@ check, and why, so a program can tell a stronger finding that was ruled out
 from one that was not looked at without reading `message.text`. An empty list
 means the rule names no such problem; it does not rule any other problem out.
 Nor does a rule in `rules` with the same `problem` decide an item of
-`notChecked`: DM0003 looks only for cycles of locks, so it does not check a UI
-thread's deadlock on its own queue. For example, DM0006 reports a UI thread blocked on a
-task with severity `high`. That thread is also deadlocked when the task needs a
+`notChecked`: DM0003 looks for threads that wait for each other, so it does not check
+a UI thread's deadlock on its own queue. For example, DM0006 reports a UI thread
+blocked on a task with severity `high`. That thread is also deadlocked when the task needs a
 callback queued to it, which only the heap shows. On a minidump the finding has
 `"notChecked": [{ "problem": "deadlock", "reasonCode": "heap-not-in-dump" }]`;
 on a full dump where the queue holds no such callback, it is `[]`.
@@ -195,7 +195,7 @@ the title.
 | Kind | Content |
 |---|---|
 | `thread-group` | Threads with identical stacks, the stack, and a `stackSignature` that is the same for the same stack in another dump of the same code. A single thread's stack is a group of one. |
-| `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. When the dump shows the thread running the handler of a catch clause for it, `caughtBy` gives that clause: the method and its `methodDesc`, the type it catches, its try and handler ranges as IL offsets, where the exception passed through the try block (`passedAt`) and where the thread runs in the handler (`runsAt`), both where the method's IL-to-native map starts that statement, with that line's `source`, or a `sourceNote` that says why it is not known. `faultingValue` says [what was null or zero](#what-was-null-or-zero) at the statement that threw it; null when the exception tells of no missing value, or the dump does not show which it was. |
+| `exception` | A managed exception, its stack, inner exceptions, and the thread it was thrown on. When the dump shows the thread running the handler of a catch clause for it, `caughtBy` gives that clause: the method and its `methodDesc`, the type it catches, its try and handler ranges as IL offsets, where the exception passed through the try block (`passedAt`) and where the thread runs in the handler (`runsAt`), both where the method's IL-to-native map starts that statement, with that line's `source`, or a `sourceNote` that says why it is not known; for a clause with a filter, C#'s `when`, `filterOffset` is where the filter starts, and the type is the one that the filter checks first. When the thread runs a `finally` block for the exception, on the way to the catch block that takes it, `runsFinally` gives that block in the same way, with the method that catches the exception in `catchMethod`. `faultingValue` says [what was null or zero](#what-was-null-or-zero) at the statement that threw it; null when the exception tells of no missing value, or the dump does not show which it was. |
 | `lock-table` | Locks, their owners and their waiters. `sync-block` is a monitor on .NET 10 and earlier; `threading-lock` is a `System.Threading.Lock`, which also backs `Monitor` from .NET 11. |
 | `object-path` | A chain of references from a GC root to an object, and a `signature` of that chain without addresses, used to compare dumps: the root's kind and name (not the thread, for a stack) and the steps' types, computed as an [owner signature](retained-report.md#signatures). The stack of a thread that runs no managed code is not a root ([`stack`](cli.md#stack-dump---thread-id)). |
 | `counter` | One measured value with a unit (`count`, `bytes`, `milliseconds`, `percent`). A counter of objects lists them in `objects`, up to the first 20 by address, each to open or to give to SOS's `dumpobj`: the timers' objects, the unobserved faulted tasks, an event's subscribers, the objects of a type in the finalization queue and the HttpClient handlers a rule counts; `null` where the counter counts no objects. A counter of native allocations lists them in `allocations`, up to the first 20 by address, each with `start` (where the allocation starts, the allocator's header included), `address` (the address the allocator handed out to the program) and `sizeBytes`; `null` where the counter counts no allocations. |
@@ -296,6 +296,12 @@ same sentence with each size to the byte, and `null` when the message states no
 size. A `counter`'s `title` and `exactTitle` are the same pair, and so are a
 finding's message argument's `text` and `exactText`.
 
+`notable` is a fact that a rule saw while it ruled its problem out, and that a
+reader should know before taking the dump for a healthy one: DM0102 gives [what
+holds most of the live heap](rules/DM0102.md#memory-that-no-single-root-holds).
+It is part of `message` too, and the verdict repeats it when there are no
+findings; it is `null` for every other rule run.
+
 `reasonCode` gives the cause for programs. It is `null` for `found`,
 `ruled-out` and `not-applicable`, and for a `failed` or `cancelled` rule unless
 it gives the cause: `null` on a `failed` rule means the rule threw, and on a
@@ -350,7 +356,7 @@ The verdict is built from the findings by fixed templates, never by a model.
 |---|---|
 | `diagnosed` | A finding with role `cause` has high confidence. When some rules did not decide, because they were `inconclusive`, `failed` or `cancelled`, the text also says how many checks did not decide and why, and, when it helps, what can decide: a dump that includes the heap, a longer time limit, or leaving out the check that stopped the engine, which it names by its title. It names the rules that failed by ID. |
 | `inconclusive` | There are findings, but no cause with high confidence. The text names the best candidate, as the likely cause when it is a cause and as the best lead otherwise, with what keeps it from being proven; when every finding has role `info`, it gives the fact worth knowing instead, as one to check, and the kind stays `inconclusive`, never `no-findings`, because a rule found something. Either way it adds the checks that did not decide, as for `diagnosed`. Or there are no findings, but some rules were `inconclusive`, `failed` or `cancelled`, and the text says what the dump lacks, which checks could not be done because they do not read the dump's runtime, or what stopped the rules, naming the time limit when it was that, and what can decide. When more than half of the rules did not decide, the text opens with why rather than with "No known problem was found": that the dump cannot answer most checks, or the checks, when what it lacks kept them from deciding, as a minidump does; that the time limit stopped most checks, or every check; otherwise that most checks could not decide, or that no check could. |
-| `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it, and the text counts them apart from the checks that ruled their problem out. This is not a clean bill of health: the text says what was ruled out and what was not checked. |
+| `no-findings` | No rule found its problem, and every rule that ran decided: none was `inconclusive`, `failed` or `cancelled`. Rules that are `skipped` or `not-applicable` still allow it, and the text counts them apart from the checks that ruled their problem out. This is not a clean bill of health: the text says what was ruled out and what was not checked, and first a fact that a check saw while it ruled its problem out and that a reader should know, such as [what holds most of the heap](rules/DM0102.md#memory-that-no-single-root-holds). The same fact follows the reason when some checks did not decide and there are no findings. |
 | `not-analyzed` | Nothing could be analysed, for example because no .NET runtime in the dump could be opened. |
 
 When the process loaded more than one .NET runtime, the text of every verdict
@@ -462,10 +468,23 @@ installed version. In .NET, `PublishedSchema` opens them.
 - An exception gives `faultingValue`: the expression that was null or zero at the
   statement that threw it, and where its value came from. DM0001 and DM0002 name
   the expression in their sentences.
+- Exception evidence gives `runsFinally`: the `finally` block that the thread runs for
+  the exception before the catch block that takes it. `caughtBy` gives `filterOffset`,
+  and is given for clauses with a filter too.
 - Evidence kind `value-comparison`, which DM0015 cites: how many other objects are
   without the value, and what sets them apart.
 - Evidence kind `member-usage`, which DM0016 cites: the code that sets the field that
   had no value, and the code that uses it without a check.
+- A rule run gives `notable`: a fact that a rule saw while it ruled its problem out
+  and that the verdict repeats when nothing was found, such as what holds most of the
+  live heap.
+- What an async chain waits for has the kind `circle`: calls that await each other,
+  which no chain listed before. Or `application-start`: calls that the start of a host
+  waits for, and that wait for the host to have started, when nothing else can end the wait.
+- An async call's wait has the verdict `unread-channel`, and a method's counts give
+  `unreadChannel`: calls that wait to write to a full channel that nothing reads. They
+  counted as `can-end` before.
+- A module gives `timesLoaded`: how many assemblies the runtime loaded from its file.
 - A new document: the member usage report of `dumpminer usages`.
 - Schemas are published in `schemas/1.3/`. The files of 1.2 stay as DumpMiner
   2.2.0 released them.

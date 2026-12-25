@@ -46,6 +46,48 @@ public sealed class ThreadActivityTests
         Assert.Equal((Blocking.Lock, false, 2), result);
     }
 
+    // From .NET 10 on, the compiler can put all of WaitHandle.WaitOne into the method that calls it.
+    [Fact]
+    public void A_wait_for_a_handle_that_was_compiled_into_its_caller_is_a_wait()
+    {
+        FrameDescription native = Core("System.Threading.WaitHandle", ThreadActivity.CalledMethod("<WaitOneCore>g____PInvoke|0_0")!);
+
+        Assert.Equal((Blocking.Wait, false, 2), ThreadActivity.Classify([native, native, App("Shop.Journal", "Append")]));
+        Assert.Equal(
+            (Blocking.Wait, false, 3),
+            ThreadActivity.Classify([Transition, Core("System.Threading.WaitSubsystem+NamedMutex", "Wait_Locked"), Core("System.Threading.WaitSubsystem", "Wait"), App("Shop.Journal", "Append")]));
+    }
+
+    // On .NET 11 outside Windows, a wait ends in this native call. Once the runtime has optimized the code, the frame of the
+    // method that was called can be the only other one.
+    [Theory]
+    [InlineData("LowLevelMonitor_Wait")]
+    [InlineData("LowLevelMonitor_TimedWait")]
+    public void A_wait_whose_frames_were_all_compiled_into_the_call_is_a_wait(string native)
+    {
+        FrameDescription wait = Core("Interop+Sys", native);
+
+        Assert.Equal((Blocking.Wait, true, 3), ThreadActivity.Classify([wait, wait, Core("System.Threading.Tasks.Task", "InternalWaitCore"), App("Shop.Stock", "Sync")]));
+        Assert.Equal((Blocking.Wait, true, -1), ThreadActivity.Classify([wait, Core("System.Threading.Tasks.Task", "InternalWaitCore"), Core("System.Threading.Thread", "StartCallback")]));
+        Assert.Equal((Blocking.Wait, false, 1), ThreadActivity.Classify([wait, App("Shop.Stock", "WaitForPulse")]));
+        Assert.Equal((Blocking.Sleep, false, 2), ThreadActivity.Classify([wait, Core("System.Threading.Thread", "Sleep"), App("Shop.Stock", "Pause")]));
+        Assert.Equal((Blocking.None, false, -1), ThreadActivity.Classify([wait, Core("System.Threading.PortableThreadPool+WorkerThread", "WorkerThreadStart")]));
+    }
+
+    [Fact]
+    public void An_idle_worker_that_waits_in_the_runtime_s_own_way_is_not_blocked() =>
+        Assert.Equal(
+            (Blocking.None, false, -1),
+            ThreadActivity.Classify([Transition, Core("System.Threading.WaitSubsystem", "Wait"), Core("System.Threading.PortableThreadPool+WorkerThread", "WorkerThreadStart")]));
+
+    [Theory]
+    [InlineData("<WaitOneCore>g____PInvoke|0_0", "WaitOneCore")]
+    [InlineData("<Open>b__10_0", "<Open>b__10_0")]
+    [InlineData("<>c__DisplayClass1_0", "<>c__DisplayClass1_0")]
+    [InlineData("WaitOne", "WaitOne")]
+    [InlineData(null, null)]
+    public void The_function_for_a_native_call_stands_for_the_method_that_makes_it(string? name, string? method) => Assert.Equal(method, ThreadActivity.CalledMethod(name));
+
     [Fact]
     public void Lock_enter_scope_is_a_lock_wait()
     {
@@ -77,6 +119,13 @@ public sealed class ThreadActivityTests
     [Fact]
     public void A_program_that_sleeps_waits_for_nothing() =>
         Assert.Equal(WaitTarget.None, TargetOf([Transition, Core("System.Threading.Thread", "SleepInternal"), Core("System.Threading.Thread", "Sleep"), App("Ledger", "Close")]));
+
+    // On .NET 11 outside Windows the runtime sleeps in managed code, which ends in a call into its own native library.
+    [Fact]
+    public void A_program_that_sleeps_waits_for_nothing_whatever_the_runtime_calls_to_sleep() =>
+        Assert.Equal(
+            WaitTarget.None,
+            TargetOf([Core("Interop+Sys", "LowLevelMonitor_TimedWait"), Core("System.Threading.WaitSubsystem+ThreadWaitInfo", "Sleep"), Core("System.Threading.Thread", "Sleep"), App("Ledger", "Close")]));
 
     [Fact]
     public void Library_code_that_sleeps_between_two_looks_waits_for_a_signal() =>
@@ -568,6 +617,22 @@ public sealed class ThreadActivityTests
         ];
 
         Assert.Equal(expected, ThreadActivity.WaitsUntilCompletion(frames, callerIndex: 5));
+    }
+
+    [Fact]
+    public void A_task_run_synchronously_on_another_thread_is_waited_for_until_it_completes()
+    {
+        FrameDescription[] frames =
+        [
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalRunSynchronously"),
+            Core("System.Threading.Tasks.Task", "RunSynchronously"),
+            App("Orders.Screen", "RefreshTotal"),
+        ];
+
+        Assert.True(ThreadActivity.WaitsUntilCompletion(frames, callerIndex: 5));
     }
 
     [Theory]

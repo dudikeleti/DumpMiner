@@ -147,6 +147,9 @@ internal sealed unsafe class DacProcess : IDisposable
     // The last address of a pointer that the library asked for and the dump lacks.
     private ulong _missed;
 
+    // What the library gets for the registers of managed code that are lost, since native code it called need not keep them.
+    private ulong _lostRegister;
+
     private GCHandle _self;
     private nint _target;
     private nint _locator;
@@ -369,38 +372,61 @@ internal sealed unsafe class DacProcess : IDisposable
 
         lock (_lock)
         {
-            if (_process == 0)
+            List<DacFrame>? frames = Walk(osThreadId, last);
+            if (frames is [var first, ..] && (_reader as WalkContextReader)?.ManagedCaller(osThreadId) is not null)
             {
-                return null;
+                // The library tells that a variable is in a register, not in which: one in a lost register changes with it.
+                _lostRegister = ulong.MaxValue;
+                try
+                {
+                    if (Walk(osThreadId, (first.StackPointer, first.InstructionPointer)) is [var changed, ..])
+                    {
+                        frames[0] = first.WithoutWhatChangedIn(changed);
+                    }
+                }
+                finally
+                {
+                    _lostRegister = 0;
+                }
             }
 
-            nint task;
-            if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)_process)[GetTaskByOSThreadID])(_process, osThreadId, &task) != S_OK || task == 0)
+            return frames;
+        }
+    }
+
+    private List<DacFrame>? Walk(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last)
+    {
+        if (_process == 0)
+        {
+            return null;
+        }
+
+        nint task;
+        if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)_process)[GetTaskByOSThreadID])(_process, osThreadId, &task) != S_OK || task == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            nint walk;
+            if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)task)[CreateStackWalk])(task, AllFrames, &walk) != S_OK || walk == 0)
             {
                 return null;
             }
 
             try
             {
-                nint walk;
-                if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)task)[CreateStackWalk])(task, AllFrames, &walk) != S_OK || walk == 0)
-                {
-                    return null;
-                }
-
-                try
-                {
-                    return Walk(walk, last);
-                }
-                finally
-                {
-                    ReleaseInstance(walk);
-                }
+                return Walk(walk, last);
             }
             finally
             {
-                ReleaseInstance(task);
+                ReleaseInstance(walk);
             }
+        }
+        finally
+        {
+            ReleaseInstance(task);
         }
     }
 
@@ -1927,7 +1953,12 @@ internal sealed unsafe class DacProcess : IDisposable
     {
         try
         {
-            return Of(instance)._reader.GetThreadContext(threadId, flags, new Span<byte>(context, checked((int)size))) ? S_OK : E_FAIL;
+            DacProcess process = Of(instance);
+            var registers = new Span<byte>(context, checked((int)size));
+            bool read = process._reader is WalkContextReader walk
+                ? walk.GetThreadContext(threadId, flags, registers, process._lostRegister)
+                : process._reader.GetThreadContext(threadId, flags, registers);
+            return read ? S_OK : E_FAIL;
         }
         catch (Exception)
         {
@@ -1982,6 +2013,19 @@ internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IR
     /// that faulted or a method that throws; 0 when none does.
     /// </summary>
     public ulong RuntimeFrame { get; init; }
+
+    /// <summary>
+    /// The frame without the values that differ in <paramref name="other"/>, the same frame read with other values in the
+    /// registers that the dump lost.
+    /// </summary>
+    public DacFrame WithoutWhatChangedIn(DacFrame other)
+    {
+        return new DacFrame(StackPointer, InstructionPointer, Unchanged(ReadArguments, other.ReadArguments), Unchanged(ReadLocals, other.ReadLocals)) { Registers = Registers, RuntimeFrame = RuntimeFrame };
+
+        static IReadOnlyList<DacVariable?>? Unchanged(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
+            others is null || others.Count != variables?.Count ? variables
+            : [.. variables.Zip(others, static (one, two) => one is { Bytes: { } bytes } && two?.Bytes?.AsSpan().SequenceEqual(bytes) != true ? one with { Bytes = null, Home = null, InRegister = false } : one)];
+    }
 
     private static IReadOnlyList<DacVariable>? Whole(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
         variables is null || variables.Contains(null) || others?.Contains(null) == true ? null : [.. variables.OfType<DacVariable>()];

@@ -10,10 +10,14 @@ internal static class SourceName
     /// The method whose source holds the code of a method, as <c>Namespace.Type.Method</c>: for a lambda, a local function,
     /// an iterator or an async method, the one that it is written in.
     /// </summary>
-    public static string Of(CodeMember method)
+    public static string Of(CodeMember method) => Of(method.Type, method.Name);
+
+    /// <inheritdoc cref="Of(CodeMember)"/>
+    /// <param name="type">The full name of the type that declares the method.</param>
+    /// <param name="method">The method's name.</param>
+    public static string Of(string type, string method)
     {
-        string type = method.Type;
-        string? written = WrittenIn(method.Name);
+        string? written = WrittenIn(method);
         while (type.LastIndexOf('+') is > 0 and var nested && type[nested + 1] == '<')
         {
             // The object that holds the variables of a lambda says nothing of the method; the one that an iterator runs in does.
@@ -21,7 +25,7 @@ internal static class SourceName
             type = type[..nested];
         }
 
-        return $"{type}.{written ?? method.Name}";
+        return $"{type}.{written ?? method}";
     }
 
     // <Main>b__0, <Main>g__Local|0_1, <Main>d__3, and of a lambda that is itself such a method, <<Main>b__0>d.

@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Win32.SafeHandles;
 
@@ -46,18 +47,19 @@ internal static class MachOThreadStates
 
     /// <summary>
     /// Opens the dump of <paramref name="target"/> once more, so that the runtime's data access library finds no registers
-    /// for a thread that has none (see <see cref="ClearedContextReader"/>). It reads through <paramref name="target"/>,
-    /// which has to stay open. Its heap is walked about a third slower, without ClrMD's memory-mapped reader.
+    /// for a thread that has none, and those of <paramref name="managedCallers"/> and <paramref name="throws"/> for their
+    /// threads (see <see cref="WalkContextReader"/>). It reads through <paramref name="target"/>, which has to stay open. Its heap is
+    /// walked about a third slower, without ClrMD's memory-mapped reader.
     /// </summary>
-    public static DataTarget WithClearedContexts(DataTarget target, DataTargetOptions options)
+    public static DataTarget WithWalkContexts(DataTarget target, IReadOnlyDictionary<uint, X64Registers> managedCallers, ThrowRegisters? throws, DataTargetOptions options)
     {
-        var cleared = new DataTarget(new ClearedContextReader(target.DataReader), options);
+        var walked = new DataTarget(new WalkContextReader(target.DataReader, managedCallers, throws), options);
         if (HiddenThreads.TryGetValue(target, out IReadOnlySet<uint>? threads))
         {
-            HiddenThreads.Add(cleared, threads);
+            HiddenThreads.Add(walked, threads);
         }
 
-        return cleared;
+        return walked;
     }
 
     /// <summary>

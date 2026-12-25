@@ -85,7 +85,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
             : context.AddEvidence(new CounterEvidence { Title = "Thread-pool threads that run code", Name = "running-thread-pool-threads", Value = running.Count, Unit = CounterUnit.Count });
         List<string> stateIds = state?.AddEvidence(context) ?? [];
         List<string> stackIds = context.AddStacksOf(blocked.Concat(running).Select(a => a.Thread));
-        List<string> callers = [.. blocked.Select(a => a.Caller).OfType<ClrMethod>().Select(ClrMapping.MethodName).Distinct(StringComparer.Ordinal)];
+        List<string> callers = [.. blocked.Select(static a => a.CallerName()).OfType<string>().Distinct(StringComparer.Ordinal)];
 
         var (confidence, doubt) = Assess(blocked.Count, pool.Count, state);
         var blockedArgument = new MessageArgument

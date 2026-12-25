@@ -22,7 +22,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0014](DM0014.md) | Invalid IL | `invalid-il` | heap | objects |
 | [DM0015](DM0015.md) | Other objects without the value | `missing-value` | heap | objects |
 | [DM0016](DM0016.md) | Code that sets and uses the value | `missing-value` | stacks | objects |
-| [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
+| [DM0100](DM0100.md) | Subscribers kept alive only by their subscriptions | `memory-leak` | heap | objects |
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
 | [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |
 | [DM0103](DM0103.md) | Finalization queue backlog | `finalizer-backlog` | stacks | objects |
@@ -30,8 +30,11 @@ that walk the heap, so a first verdict is available early.
 | [DM0105](DM0105.md) | Timer leak | `timer-leak` | heap | objects |
 | [DM0106](DM0106.md) | HttpClient created per use | `http-client-misuse` | heap | objects |
 | [DM0107](DM0107.md) | Memory cache without a size limit | `memory-growth` | heap | objects |
-| [DM0108](DM0108.md) | Database context that lives as long as the app | `memory-growth` | heap | objects |
+| [DM0108](DM0108.md) | Database context that tracks entities it is done with | `memory-growth` | heap | objects |
+| [DM0109](DM0109.md) | Keys that share hash codes | `hash-collisions` | heap | objects |
+| [DM0110](DM0110.md) | Backlog in a queue without a limit | `memory-growth` | heap | objects |
 | [DM0200](DM0200.md) | Native memory outside the runtime | `native-memory` | stacks | objects |
+| [DM0201](DM0201.md) | Same assembly loaded again and again | `repeated-assembly` | heap | objects |
 
 IDs are grouped by what a rule reads: DM00xx threads, locks and exceptions,
 DM01xx the managed heap, DM02xx the process's memory as a whole.

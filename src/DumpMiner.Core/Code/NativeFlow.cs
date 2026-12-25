@@ -62,10 +62,22 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     public (NativeValue Pointer, long? Displacement)? NearNull()
     {
         Instruction instruction = code.Instructions[stop];
-        if (code.IsCall(stop) && IsNearNull(code.FirstArgument, 0) && !(NativeCode.Number(instruction.MemoryBase) is { } holder && Value(holder) < NativeFaults.NullPage))
+        if (code.IsCall(stop) && !(NativeCode.Number(instruction.MemoryBase) is { } holder && Value(holder) < NativeFaults.NullPage))
         {
-            // A stub or a helper that the call goes through faulted, and the runtime reports that at the call.
-            return Flat(Register(code.FirstArgument, stop), 0);
+            // A stub or a helper that the call goes through faulted, and the runtime reports that at the call. A stub gets the
+            // object of the call first, a helper where to store; the helper that copies has where it reads in Rsi.
+            if (IsNearNull(code.FirstArgument, 0))
+            {
+                return Flat(Register(code.FirstArgument, stop), 0);
+            }
+
+            foreach (int register in (ReadOnlySpan<int>)[Rsi, Rdi])
+            {
+                if (Value(register) < NativeFaults.NullPage)
+                {
+                    return Flat(Register(register, stop), 0);
+                }
+            }
         }
 
         for (int operand = 0; operand < instruction.OpCount; operand++)

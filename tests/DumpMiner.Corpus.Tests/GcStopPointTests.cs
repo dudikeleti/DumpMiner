@@ -42,7 +42,8 @@ public sealed class GcStopPointTests
         List<string> unread = [];
         foreach (ClrThread thread in runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
-            if (ThreadRegisters.Pointers(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not var (ip, sp))
+            // The runtime takes the frame its walk starts at for the one that runs.
+            if (ThreadRegisters.WalkStart(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not var (ip, sp))
             {
                 continue;
             }

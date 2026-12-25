@@ -159,13 +159,15 @@ public sealed partial class SosAgreementTests
         // a starved pool added. The runtime's library walks none of its frames, so its stack report and its root paths
         // say the dump has no registers for it, while gcroot lists the references the runtime reports for its stack.
         HashSet<uint> unwalked = [.. stacks.Where(s => s.RootsNote == StackRootsNote.NoThreadContext).Select(s => s.Thread!.OSThreadId)];
+        // gcroot reports nothing for the frames that SOS does not find.
+        HashSet<(uint, ulong)> unmarked = [.. stacks.SelectMany(s => CalledWithoutAMark(s.Frames!).Select(f => (s.Thread!.OSThreadId, Address(f.StackPointer))))];
         foreach ((string address, string output) in objects.Zip(outputs))
         {
             RootPathReport roots = index.Find(Address(address), new RootPathOptions { MaxPaths = 0 }, TestContext.Current.CancellationToken);
             Dictionary<(uint Thread, ulong StackPointer, string Where), int> mine = roots.Roots!.Items
                 .Where(p => p.StackSlots is not null)
                 .SelectMany(p => p.StackSlots!.Select(s => (Key: (p.Thread!.OSThreadId, Address(s.StackPointer), SosLocation(s.Root)), s.Length)))
-                .Where(s => !interior.Contains(s.Key))
+                .Where(s => !interior.Contains(s.Key) && !unmarked.Contains((s.Key.OSThreadId, s.Key.Item2)))
                 .GroupBy(s => s.Key, s => s.Length)
                 .ToDictionary(g => g.Key, g => g.Min());
 
@@ -180,7 +182,7 @@ public sealed partial class SosAgreementTests
                 .Where(s => !unwalked.Contains(s.Thread))
                 .Where(s => !s.Chain[..^1].Any(o => IsStaticStorage(heap, staticSlots, o)))
                 .Where(s => s.Slot is not { } slot || !memory.ReadPointer(slot, out ulong value) || heap.GetSegmentByAddress(value) is not null)
-                .Where(s => !interior.Contains((s.Thread, s.StackPointer, s.Where)))
+                .Where(s => !interior.Contains((s.Thread, s.StackPointer, s.Where)) && !unmarked.Contains((s.Thread, s.StackPointer)))
                 .ToArray();
             string message = $"{id}, gcroot {address}: SOS listed\n{string.Join('\n', listed.Select(s => (s.Thread, s.StackPointer, s.Where, s.Chain.Count)).Order())}\nDumpMiner listed\n{string.Join('\n', mine.Select(m => (m.Key.Thread, m.Key.StackPointer, m.Key.Where, m.Value)).Order())}\n{output}";
 

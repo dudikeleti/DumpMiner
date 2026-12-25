@@ -3,11 +3,15 @@
 
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Dumps;
 
-/// <summary>Reads a thread's stack pointer and integer registers from the context the dump saved for it.</summary>
+/// <summary>
+/// Reads a thread's registers from the context the dump saved for it, also through the reader of a runtime whose library
+/// gets others to walk the stack from (see <see cref="WalkContextReader"/>).
+/// </summary>
 internal static class ThreadRegisters
 {
     /// <summary>Bytes a context buffer needs for any architecture <see cref="Read"/> supports.</summary>
@@ -22,6 +26,7 @@ internal static class ThreadRegisters
     /// <param name="context">A buffer of at least <see cref="ContextSize"/> bytes.</param>
     public static (ulong StackPointer, ulong[] Registers)? Read(IDataReader reader, uint osThreadId, Span<byte> context)
     {
+        reader = Saved(reader);
         switch (reader.Architecture)
         {
             case Architecture.X64 when GetContext<AMD64Context>(reader, osThreadId, AMD64Context.Context | AMD64Context.ContextControl | AMD64Context.ContextInteger, context):
@@ -50,7 +55,19 @@ internal static class ThreadRegisters
     /// <param name="reader">The dump's reader.</param>
     /// <param name="osThreadId">The operating system's thread ID.</param>
     /// <param name="context">A buffer of at least <see cref="ContextSize"/> bytes.</param>
-    public static (ulong InstructionPointer, ulong StackPointer)? Pointers(IDataReader reader, uint osThreadId, Span<byte> context) => reader.Architecture switch
+    public static (ulong InstructionPointer, ulong StackPointer)? Pointers(IDataReader reader, uint osThreadId, Span<byte> context) =>
+        WalkStart(Saved(reader), osThreadId, context);
+
+    /// <summary>
+    /// The instruction and stack pointers from which the runtime's library walks a thread's stack through
+    /// <paramref name="reader"/>: where the thread runs, or the managed code that called the native code it runs (see
+    /// <see cref="ManagedCallers"/>). Null when the dump holds no context for the thread, or for an architecture other than
+    /// x64, Arm64 and x86.
+    /// </summary>
+    /// <param name="reader">The runtime's reader.</param>
+    /// <param name="osThreadId">The operating system's thread ID.</param>
+    /// <param name="context">A buffer of at least <see cref="ContextSize"/> bytes.</param>
+    public static (ulong InstructionPointer, ulong StackPointer)? WalkStart(IDataReader reader, uint osThreadId, Span<byte> context) => reader.Architecture switch
     {
         Architecture.X64 when GetContext<AMD64Context>(reader, osThreadId, AMD64Context.Context | AMD64Context.ContextControl, context) =>
             (MemoryMarshal.Read<AMD64Context>(context).Rip, MemoryMarshal.Read<AMD64Context>(context).Rsp),
@@ -60,6 +77,17 @@ internal static class ThreadRegisters
             (MemoryMarshal.Read<X86Context>(context).Eip, MemoryMarshal.Read<X86Context>(context).Esp),
         _ => null,
     };
+
+    /// <summary>The registers of a thread on x64 as the dump saved them; null when it holds none.</summary>
+    public static X64Registers? OfX64(IDataReader reader, uint osThreadId)
+    {
+        byte[] context = new byte[Unsafe.SizeOf<AMD64Context>()];
+        return GetContext<AMD64Context>(Saved(reader), osThreadId, AMD64Context.Context | AMD64Context.ContextControl | AMD64Context.ContextInteger, context)
+            ? X64Registers.From(MemoryMarshal.Read<AMD64Context>(context))
+            : null;
+    }
+
+    private static IDataReader Saved(IDataReader reader) => reader is WalkContextReader walk ? walk.Dump : reader;
 
     private static bool GetContext<T>(IDataReader reader, uint osThreadId, uint flags, Span<byte> context)
         where T : unmanaged => reader.GetThreadContext(osThreadId, flags, context[..Unsafe.SizeOf<T>()]);

@@ -104,11 +104,86 @@ internal sealed record ThreadActivity(
     /// <summary>Whether the thread waits in a call instead of running code: blocked, sleeping or in synchronous I/O.</summary>
     public bool IsWaiting => IsBlocked || Blocking is Blocking.Sleep or Blocking.Io;
 
+    /// <summary>
+    /// Whether the thread runs managed code, or native code that managed code called, that its stack does not show. A thread
+    /// that waits lets the garbage collector run; one in cooperative mode does not, since it works with references. The
+    /// runtime's walk misses its code when it stopped in native code that was called without a frame of the runtime, and
+    /// <see cref="Native.ManagedCallers"/> finds it on x64 Windows and Linux only.
+    /// </summary>
+    public bool RunsUnseenCode => Thread.GCMode == GCMode.Cooperative && !Frames.Any(static f => f.Method is not null);
+
     /// <summary>What must happen before the thread goes on.</summary>
     public WaitTarget WaitsFor { get; private init; }
 
     /// <summary>The method that made the blocking call; null when no frame outside the core library is on the stack.</summary>
     public ClrMethod? Caller => CallerIndex < 0 ? null : Frames[CallerIndex].Method;
+
+    /// <summary>
+    /// The name of <see cref="Caller"/>. When that is a method of .NET that runs a delegate of the program, and the compiler
+    /// put the delegate's method into it, as it does with the body of a hot parallel loop, the name of that method: the
+    /// object of .NET's method has the delegate.
+    /// </summary>
+    public string? CallerName()
+    {
+        if (Caller is not { } caller)
+        {
+            return null;
+        }
+
+        string name = ClrMapping.MethodName(caller);
+        if (ClrTasks.IsProgramMethod(name) || !ClrClosures.IsClosure(caller.Type))
+        {
+            return name;
+        }
+
+        string[] bodies =
+        [
+            .. Roots().Where(r => r.Index == CallerIndex).Select(static r => r.Object).Where(static o => ClrClosures.IsClosure(o.Type!)).DistinctBy(static o => o.Address)
+                .SelectMany(static o => o.Type!.Fields.Where(static f => f.IsObjectReference).Select(f => f.ReadObject(o.Address, interior: false)))
+                .Where(static d => d is { IsValid: true, Type: { } type } && ClrDelegates.IsDelegate(type))
+                .Select(static d => ClrDelegates.Method(d)).OfType<ClrMethod>().Select(ClrMapping.MethodName).Where(ClrTasks.IsProgramMethod).Distinct(StringComparer.Ordinal),
+        ];
+        return bodies is [var body] ? body : name;
+    }
+
+    /// <summary>The objects that the frames of the thread refer to, each with the index of its frame.</summary>
+    public IEnumerable<(ClrObject Object, int Index)> Roots()
+    {
+        Dictionary<ulong, int> frames = [];
+        for (int i = 0; i < Frames.Count; i++)
+        {
+            frames.TryAdd(Frames[i].StackPointer, i);
+        }
+
+        foreach (ClrStackRoot root in Thread.EnumerateStackRoots())
+        {
+            if (root.StackFrame is { } frame && frames.TryGetValue(frame.StackPointer, out int index) && root.Object is { IsValid: true } obj)
+            {
+                yield return (obj, index);
+            }
+        }
+    }
+
+    /// <summary>The object of a type that one of its methods runs on in the blocking call, when the frames still refer to it.</summary>
+    /// <param name="type">The name of the type.</param>
+    public ClrObject? CalledObject(string type)
+    {
+        if (!Frames.Take(CallerIndex).Any(f => f.Method?.Type.Name == type))
+        {
+            return null;
+        }
+
+        foreach ((ClrObject obj, int at) in Roots())
+        {
+            // The frames a method called can hold the reference for it.
+            if (at <= CallerIndex && obj.Type?.Name == type)
+            {
+                return obj;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>
     /// Whether the thread sleeps for good: it is blocked in <c>Thread.Sleep</c>, and each call to <c>Thread.Sleep</c> in
@@ -244,14 +319,15 @@ internal sealed record ThreadActivity(
         };
 
         // SpinWait sleeps between two looks at what it waits for, such as a cancellation callback that still runs, or a
-        // reader-writer lock: the core library's code calls Thread.Sleep then, not the program's.
+        // reader-writer lock: the core library's code calls Thread.Sleep then, not the program's. The frames inside
+        // Thread.Sleep are the runtime's own way of sleeping, which is managed code on .NET 11 outside Windows.
         static bool SleepsBetweenLooks(ReadOnlySpan<FrameDescription> blockingCall)
         {
-            foreach (FrameDescription frame in blockingCall)
+            for (int i = blockingCall.Length - 1; i >= 0; i--)
             {
-                if (frame.Type is { } type && type != "System.Threading.Thread" && !type.StartsWith("System.Threading.WaitSubsystem", StringComparison.Ordinal))
+                if (blockingCall[i].Type is { } type)
                 {
-                    return true;
+                    return type != "System.Threading.Thread" && !type.StartsWith("System.Threading.WaitSubsystem", StringComparison.Ordinal);
                 }
             }
 
@@ -288,6 +364,7 @@ internal sealed record ThreadActivity(
     {
         var blocking = Blocking.None;
         bool waitsForTask = false;
+        bool waitsInSubsystem = false;
         int start = 0;
         for (int i = 0; i < frames.Length; i++)
         {
@@ -315,9 +392,13 @@ internal sealed record ThreadActivity(
 
             if (!frame.InCoreLibrary)
             {
+                // The compiler inlined the call that waits into the program's method.
+                blocking = blocking == Blocking.None && waitsInSubsystem ? Blocking.Wait : blocking;
                 return (InIo(blocking, ioEnd), waitsForTask && blocking != Blocking.None, i);
             }
 
+            // From .NET 11 on, all waits outside Windows end there, whatever the compiler inlined above it.
+            waitsInSubsystem |= frame is { Type: "System.Threading.WaitSubsystem", Method: "Wait" } or { Type: "Interop+Sys", Method: "LowLevelMonitor_Wait" or "LowLevelMonitor_TimedWait" };
             if (IsTaskWait(frame.Type, frame.Method))
             {
                 waitsForTask = true;
@@ -328,6 +409,7 @@ internal sealed record ThreadActivity(
             }
         }
 
+        blocking = blocking == Blocking.None && waitsInSubsystem && waitsForTask ? Blocking.Wait : blocking;
         return (InIo(blocking, ioEnd), waitsForTask && blocking != Blocking.None, -1);
     }
 
@@ -371,14 +453,20 @@ internal sealed record ThreadActivity(
 
     /// <summary>
     /// Whether the outermost task wait above <paramref name="callerIndex"/>, the API the caller used, has no timeout and
-    /// no cancellation token: <c>Task.Result</c>, an awaiter's <c>GetResult</c>, <c>Task.Wait()</c> or
-    /// <c>Task.WaitAll(tasks)</c>. The JIT can inline <c>Task.Wait()</c> into its caller, which leaves
+    /// no cancellation token: <c>Task.Result</c>, an awaiter's <c>GetResult</c>, <c>Task.Wait()</c>,
+    /// <c>Task.RunSynchronously()</c> or <c>Task.WaitAll(tasks)</c>. The JIT can inline <c>Task.Wait()</c> into its caller, which leaves
     /// <c>Wait(Int32, CancellationToken)</c> on the stack, so that one counts as a wait that can time out.
     /// </summary>
     internal static bool WaitsUntilCompletion(ReadOnlySpan<FrameDescription> frames, int callerIndex)
     {
         for (int i = callerIndex - 1; i >= 0; i--)
         {
+            // Task.RunSynchronously waits for the task when its scheduler runs it on another thread.
+            if (frames[i] is { Type: "System.Threading.Tasks.Task", Method: "RunSynchronously" or "InternalRunSynchronously", InCoreLibrary: true })
+            {
+                return true;
+            }
+
             if (frames[i] is { Type: { } type, InCoreLibrary: true } frame && IsTaskWait(type, frame.Method))
             {
                 return (type, frame.Method) switch
@@ -398,11 +486,20 @@ internal sealed record ThreadActivity(
         frame.Method is { } method
             ? new FrameDescription(
                 StripGenericArguments(method.Type.DisplayName ?? "?"),
-                method.Name ?? "?",
+                CalledMethod(method.Name) ?? "?",
                 ClrMapping.IsCoreLibrary(method),
                 WaitsForContext: method.Name == "Wait" && ClrMapping.DerivesFrom(method.Type, "System.Threading.SynchronizationContext"),
                 WithoutTimeout: method.Name is "Wait" or "WaitAll" && TakesNoTimeout(method.Signature))
             : new FrameDescription(Type: null, Method: "", InCoreLibrary: false);
+
+    /// <summary>
+    /// The method that a frame stands for. The compiler of C# puts a call into native code in a function inside the method
+    /// that makes it, such as <c>&lt;WaitOneCore&gt;g____PInvoke|0_0</c>, and the runtime's frame for the native call names
+    /// that one. It can be the only frame of a wait: from .NET 10 on, all of <c>WaitHandle.WaitOne</c> can be compiled into
+    /// the method that calls it.
+    /// </summary>
+    internal static string? CalledMethod(string? name) =>
+        name is ['<', ..] && name.IndexOf(">g____PInvoke|", StringComparison.Ordinal) is > 1 and var end ? name[1..end] : name;
 
     /// <summary>Whether the parameters in a method's signature include no timeout and no cancellation token.</summary>
     internal static bool TakesNoTimeout(string? signature)

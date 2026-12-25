@@ -27,7 +27,7 @@ public sealed class HeapRuleTests
     public void Heap_rules_report_only_labelled_problems(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104", "DM0107", "DM0108"];
+        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104", "DM0107", "DM0108", "DM0110"];
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
 
@@ -78,6 +78,28 @@ public sealed class HeapRuleTests
         Assert.Equal(Severity.High, fragmentation.Severity);
         CausalLink link = Assert.Single(report.Links);
         Assert.Equal((fragmentation.Id, crash.Id, CausalRelation.ContributesTo), (link.From, link.To, link.Relation));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Channels_whose_readers_left_are_counted_with_those_that_still_have_one(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "event-streams-left")
+        {
+            return;
+        }
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0100" } }, TestContext.Current.CancellationToken);
+
+        JsonObject facts = corpusCase.Facts;
+        string end = $"while {facts["watching"]} others have one: the code that read them has ended.";
+        Assert.Equal(
+            [
+                $"{facts["others"]} channels in {facts["channelIn"]} have no reader, and only {facts["listenersIn"]} keeps them alive, {end}",
+                $"{facts["others"]} channels in {facts["outboxesIn"]} have no reader, {end}",
+            ],
+            report.Findings.Select(static f => f.Message.Text).Order(StringComparer.Ordinal));
     }
 
     [Theory]
@@ -350,6 +372,53 @@ public sealed class HeapRuleTests
                 Assert.Equal(events.Length, paths.Length);
                 Assert.All(events, e => Assert.Single(paths, p => p.Root.Name == e || p.Steps[1].Field == OpenDump.SplitMember(e).Member));
                 Assert.All(paths, p => Assert.Equal(leak["type"]!.GetValue<string>(), p.Steps[^1].Type));
+            }
+        }
+
+        if (Has("subscriptions", "leakedOfEach"))
+        {
+            JsonArray subscriptions = facts["subscriptions"]!.AsArray();
+            Assert.Equal(subscriptions.Count, report.Findings.Count(static f => f.RuleId == "DM0100"));
+            foreach (JsonNode? subscription in subscriptions)
+            {
+                string type = subscription!["type"]!.GetValue<string>();
+                string? subscribedTo = subscription["subscribedTo"]?.GetValue<string>();
+                Finding finding = Single("DM0100", type);
+
+                // Stale addresses on a stack, as above.
+                long fewest = Fact("leakedOfEach") - 20;
+                Assert.InRange(Counter(finding, "subscribers-referenced-only-by-event"), fewest, Fact("leakedOfEach"));
+                Assert.True(Counter(finding, "retained-bytes") >= fewest * subscription["bytesOfEachAtLeast"]!.GetValue<long>());
+
+                // The path goes from the root to one subscriber, and leaves out the callbacks before its own.
+                ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ObjectPathEvidence>());
+                if (subscribedTo is null)
+                {
+                    Assert.Contains("only by their subscriptions to the thread pool's list of registered waits,", finding.Message.Text, StringComparison.Ordinal);
+                }
+                else if (Has("runningJobs"))
+                {
+                    // The message names the field that has the callbacks, a library's own when a library has them, and
+                    // the subjects name the program's field that leads there too.
+                    Assert.Equal(subscribedTo, path.Root.Name);
+                    Assert.Contains(Subject.Field(subscribedTo), finding.Subjects);
+                    Assert.Contains(finding.Subjects, s => s.Kind == SubjectKind.Field && finding.Message.Text.Contains($" {s.Id},", StringComparison.Ordinal));
+                }
+                else
+                {
+                    Assert.Equal(subscribedTo, path.Root.Name);
+                    Assert.Contains($"only by their subscriptions to {subscribedTo},", finding.Message.Text, StringComparison.Ordinal);
+                }
+
+                Assert.Equal(type, path.Steps[^1].Type);
+                Assert.InRange(path.Steps.Count, 3, 20);
+            }
+
+            // Its handlers are the only collection that keeps much alive, and the leak says so already.
+            if (report.Findings.SingleOrDefault(f => f.Subjects.Any(static s => s.Id.EndsWith(".Bus.Handlers", StringComparison.Ordinal))) is { } handlers)
+            {
+                Assert.Equal([handlers.Id], Cited("DM0101"));
+                Assert.Equal([handlers.Id], Cited("DM0102"));
             }
         }
 

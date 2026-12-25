@@ -176,7 +176,7 @@ public sealed record StackReport
             };
         }
 
-        StackWalk walk = StackWalk.Read(session, runtime, thread, withRegisters: nativeFramesNote is null);
+        StackWalk walk = StackWalk.Read(session, runtime, thread, withNative: nativeFramesNote is null);
         ClrStackFrame[] frames = walk.Frames;
         IReadOnlyList<StackEntry> entries = walk.Entries(session, cancellationToken);
         using var sources = new SourceLines(session);
@@ -198,7 +198,7 @@ public sealed record StackReport
 
             var (index, unwindNote) = (RuntimeEntry)entries[i];
             ClrStackFrame frame = frames[index];
-            ThreadFrame described = Describe(i, index, frame, walk.RootsOf(frame), sources, session) with { RootsNote = walk.RootsNoteOf(frame), UnwindNote = unwindNote };
+            ThreadFrame described = Describe(i, index == 0 ? null : frames[index - 1], frame, walk.RootsOf(frame), sources, session) with { RootsNote = walk.RootsNoteOf(frame), UnwindNote = unwindNote };
             if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: var method })
             {
                 // The library walks a runtime frame that stands in a method, such as an InlinedCallFrame, at the method's own
@@ -250,7 +250,7 @@ public sealed record StackReport
     // than risk it. ClrMD reads a Linux runtime's file version as 0.0, so the version is the product's.
     internal static bool DispatchesException(DumpSession session, ClrRuntime runtime, ClrStackFrame[] frames)
     {
-        if (!frames.Any(f => f is { Kind: ClrStackFrameKind.Runtime, FrameName: "SoftwareExceptionFrame" }))
+        if (!frames.Any(f => f is { Kind: ClrStackFrameKind.Runtime, FrameName: ThrowRegisters.FrameName }))
         {
             return false;
         }
@@ -267,11 +267,10 @@ public sealed record StackReport
     internal static bool RefersToStack(ClrStackRoot root, ClrHeap heap, IDataReader memory) =>
         root is { IsInterior: true, Address: not 0 } && memory.ReadPointer(root.Address, out ulong value) && heap.GetSegmentByAddress(value) is null;
 
-    private static ThreadFrame Describe(int index, int walked, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DumpSession session)
+    private static ThreadFrame Describe(int index, ClrStackFrame? above, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DumpSession session)
     {
         DacProcess? dac = session.Dac;
-        // A caller's frame stands at the instruction after its call, which can belong to the next line.
-        ulong at = walked == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
+        ulong at = ThreadWalk.CodeAddress(frame, above);
         if (DynamicMethodAt(dac, frame) is { } dynamic)
         {
             return DynamicMethodFrame(index, frame, at, dynamic, roots, dac!);
@@ -919,7 +918,7 @@ public enum StackThreadNote
 /// </summary>
 /// <param name="Thread">The thread.</param>
 /// <param name="Frames">The frames the runtime walks, innermost first.</param>
-/// <param name="WithRegisters">Whether each frame's registers were read, which native unwinding starts from.</param>
+/// <param name="WithNative">Whether the native frames between them were asked for, which unwinding from each frame's registers finds.</param>
 /// <param name="Cut">
 /// Whether the walk stopped at <see cref="ClrMapping.MaxStackDepth"/> frames, as in runaway recursion: the thread has
 /// frames past <see cref="Frames"/>.
@@ -933,7 +932,7 @@ public enum StackThreadNote
 internal sealed record StackWalk(
     ClrThread Thread,
     ClrStackFrame[] Frames,
-    bool WithRegisters,
+    bool WithNative,
     bool Cut,
     StackRootsNote? RootsNote,
     ILookup<(ulong StackPointer, ulong InstructionPointer), ClrStackRoot>? Roots,
@@ -945,15 +944,15 @@ internal sealed record StackWalk(
     /// <param name="session">The open dump.</param>
     /// <param name="runtime">Its runtime.</param>
     /// <param name="thread">The thread.</param>
-    /// <param name="withRegisters">Whether to read each frame's registers, which native unwinding starts from.</param>
-    public static StackWalk Read(DumpSession session, ClrRuntime runtime, ClrThread thread, bool withRegisters = false)
+    /// <param name="withNative">Whether the native frames between them will be asked for, which unwinding from each frame's registers finds.</param>
+    public static StackWalk Read(DumpSession session, ClrRuntime runtime, ClrThread thread, bool withNative = false)
     {
         IDataReader memory = runtime.DataTarget.DataReader;
         // A stack is walked from the registers the dump saved for the thread. Without them the runtime's library walks no
         // frame, though it reports what the thread holds from its last call to native code outwards.
         bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
         // A stack that overflowed holds hundreds of thousands of frames; the innermost show the recursion.
-        ClrStackFrame[] walked = hasRegisters ? [.. ThreadWalk.Frames(thread, includeContext: withRegisters, maxFrames: ClrMapping.MaxStackDepth + 1)] : [];
+        ClrStackFrame[] walked = hasRegisters ? [.. ThreadWalk.Frames(thread, includeContext: true, maxFrames: ClrMapping.MaxStackDepth + 1)] : [];
         bool cut = walked.Length > ClrMapping.MaxStackDepth;
         // ClrMD names no dynamic method, such as the code of a compiled regular expression; the runtime's library does.
         ClrStackFrame[] frames = [.. walked.Take(ClrMapping.MaxStackDepth).Where(f => ClrMapping.Frame(f) is not null || StackReport.DynamicMethodAt(session.Dac, f) is not null)];
@@ -968,7 +967,7 @@ internal sealed record StackWalk(
                 .Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, runtime.Heap, memory))
                 .ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;
-        return new StackWalk(thread, frames, withRegisters, cut, rootsNote, roots, roots is null ? null : NotesOf(session, runtime, thread, frames));
+        return new StackWalk(thread, frames, withNative, cut, rootsNote, roots, roots is null ? null : NotesOf(session, runtime, thread, frames));
     }
 
     /// <summary>Why the references of <paramref name="frame"/> may not be exactly those it holds; null when they are, or were not read.</summary>
@@ -983,10 +982,11 @@ internal sealed record StackWalk(
         Dictionary<(ulong, ulong), FrameRootsNote> notes = [];
         // A recursion repeats one return address thousands of times.
         Dictionary<ulong, (GcInfoReading, uint)?> read = [];
-        (ulong, ulong)? registers = ThreadRegisters.Pointers(runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]);
-        for (int i = 0; i < frames.Length; i++)
+        (ulong, ulong)? registers = ThreadRegisters.WalkStart(runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]);
+        // The frame that the thread runs need not be the first: a method that calls native code stands below the frame that it
+        // made for the runtime, also before the call and after it.
+        foreach (ClrStackFrame frame in frames)
         {
-            ClrStackFrame frame = frames[i];
             if (frame.Kind != ClrStackFrameKind.ManagedMethod)
             {
                 continue;
@@ -1006,7 +1006,7 @@ internal sealed record StackWalk(
             {
                 notes[(frame.StackPointer, frame.InstructionPointer)] = FrameRootsNote.GCInformationMissing;
             }
-            else if (i == 0 && registers == (frame.InstructionPointer, frame.StackPointer) && reading.Header is { } gc && !gc.ReportsRunningCodeAt(offset))
+            else if (registers == (frame.InstructionPointer, frame.StackPointer) && reading.Header is { } gc && !gc.ReportsRunningCodeAt(offset))
             {
                 notes[(frame.StackPointer, frame.InstructionPointer)] = FrameRootsNote.StoppedOutsideSafePoint;
             }
@@ -1028,7 +1028,7 @@ internal sealed record StackWalk(
         {
             IDataReader memory = session.Runtime!.DataTarget.DataReader;
             // Native unwinding starts from the thread's registers and those of the frames, so it needs both.
-            _entries = WithRegisters && RootsNote != StackRootsNote.NoThreadContext && NativeStack.Supports(memory)
+            _entries = WithNative && RootsNote != StackRootsNote.NoThreadContext && NativeStack.Supports(memory)
                 ? NativeStack.Read(session.NativeModules, memory, session.Runtime, Thread.OSThreadId, Frames, Cut, cancellationToken)
                 : [.. Frames.Select((_, i) => new RuntimeEntry(i, null))];
         }

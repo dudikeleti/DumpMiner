@@ -106,6 +106,13 @@ public sealed record DumpModule(string Name, string? Path, string ImageBase, lon
 {
     /// <summary>What the runtime keeps of the module, as SOS <c>clrmodules -v</c> prints it; null when no runtime lists it.</summary>
     public RuntimeModule? Runtime { get; init; }
+
+    /// <summary>
+    /// How many times the runtime has loaded the module: a file that several <c>AssemblyLoadContext</c>s load is in memory
+    /// once, but each of them has an assembly of its own, whose <see cref="Runtime"/> is that of the first one listed. 1 for
+    /// nearly every assembly, 0 for a module that no runtime lists.
+    /// </summary>
+    public int TimesLoaded { get; init; }
 }
 
 /// <summary>What a .NET runtime keeps of a module it loaded, as SOS <c>clrmodules -v</c> prints it.</summary>

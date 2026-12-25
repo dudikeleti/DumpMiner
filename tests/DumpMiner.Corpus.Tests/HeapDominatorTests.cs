@@ -18,7 +18,13 @@ public sealed class HeapDominatorTests
     // the on-demand large heap).
     private const int MaxCheckedObjects = 1_000_000;
 
+    // How many objects the check of single objects may visit: a long chain of objects would take hours to check link by link.
+    private const long MaxVisitedObjects = 100_000_000;
+
     private static readonly string[] RetentionProblems = ["memory-leak", "memory-growth", "large-retention"];
+
+    // Facts of the scenarios that keep much memory in several places.
+    private static readonly string[] SeveralHolders = ["leaks", "subscriptions", "jobContextIn", "tables", "queues", "offers", "outboxesIn"];
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
@@ -110,7 +116,8 @@ public sealed class HeapDominatorTests
             }
         }
 
-        for (int node = references.FirstObject; node < graph.NodeCount; node++)
+        int step = 1 + (int)(subtree.Skip(references.FirstObject).Sum() / MaxVisitedObjects);
+        for (int node = references.FirstObject; node < graph.NodeCount; node += step)
         {
             ObjectRetained retained = dominators.Object(references.Address(node));
             Assert.True(retained.Live);
@@ -131,7 +138,7 @@ public sealed class HeapDominatorTests
         }
 
         // An object no root reaches retains nothing.
-        ulong dead = session.Runtime!.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Select(o => o.Address).FirstOrDefault(a => references.NodeOf(a) < 0);
+        ulong dead = session.Runtime!.Heap.EnumerateObjects(carefully: true).Where(o => o.IsValid && !o.IsFree).Select(o => o.Address).FirstOrDefault(a => references.NodeOf(a) < 0);
         if (dead != 0)
         {
             Assert.Equal(new ObjectRetained(Live: false, 0, 0, null, null), dominators.Object(dead));
@@ -196,7 +203,8 @@ public sealed class HeapDominatorTests
     public void The_owner_that_retains_the_most_is_the_labelled_one(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        Assert.SkipWhen(corpusCase.Facts.ContainsKey("leaks"), $"{id} has several leaks, and the largest owner is on the path of one at most.");
+        Assert.SkipWhen(SeveralHolders.Any(corpusCase.Facts.ContainsKey), $"{id} has several holders of much memory, and the largest owner is on the path of one at most.");
+        Assert.SkipWhen(corpusCase.Facts.ContainsKey("heldByHandles"), $"GC handles hold what the labelled fields of {id} lead to.");
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         RetainedReport report = RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = 0 }, TestContext.Current.CancellationToken);
 

@@ -90,6 +90,33 @@ internal sealed class ValueTaskWaits
     public IReadOnlyList<ClrObject> WaitingFor(ulong source) => _waiting.GetValueOrDefault(source) ?? [];
 
     /// <summary>
+    /// The objects that cannot go on before <paramref name="awaited"/> completes: what continues it, and the calls that
+    /// await a <c>ValueTask</c> whose source it, or its state machine, is. Without a task that can complete before it,
+    /// such as the promise of <c>Task.WhenAny</c>.
+    /// </summary>
+    public IEnumerable<ClrObject> Waiting(ClrObject awaited) => Continuing(awaited).Where(static w => !MayEndBefore(w));
+
+    /// <summary>What continues <paramref name="awaited"/>: what <see cref="Waiting"/> gives, and the tasks that can complete before it.</summary>
+    public IEnumerable<ClrObject> Continuing(ClrObject awaited)
+    {
+        IEnumerable<ClrObject> waiting = SynchronizationContexts.Resumes(awaited, int.MaxValue).Select(static link => link.Object);
+        if (_sources.Count > 0)
+        {
+            ulong stateMachine = StateMachineObject(awaited);
+            waiting = waiting.Concat(WaitingFor(awaited.Address)).Concat(stateMachine == 0 ? [] : WaitingFor(stateMachine));
+        }
+
+        return waiting;
+    }
+
+    /// <summary>Whether what continues a task is itself a task that can complete before it, such as the promise of <c>Task.WhenAny</c>.</summary>
+    public static bool MayEndBefore(ClrObject waiter) => waiter.Type is { } type && ClrTasks.IsTask(type) && SynchronizationContexts.CanCompleteWithoutItsAntecedent(waiter);
+
+    /// <summary>The state machine of a call when it is an object of its own, as an async iterator's is, and any in a debug build; else 0.</summary>
+    public static ulong StateMachineObject(ClrObject call) =>
+        call.Type?.GetFieldByName("StateMachine") is { IsObjectReference: true } && call.TryReadObjectField("StateMachine", out ClrObject machine) && machine.IsValid ? machine.Address : 0;
+
+    /// <summary>
     /// Whether a source is a call of an async method of its own, which completes when the method does: an async iterator,
     /// or the box of a method that returns a pooled <c>ValueTask</c>.
     /// </summary>
@@ -103,7 +130,7 @@ internal sealed class ValueTaskWaits
     /// read. A <c>PeriodicTimer</c> counts as one that does not say: with an infinite period it never ticks, by design.
     /// </summary>
     public bool IsPending(ClrObject source) =>
-        source.Type is { } type && type.DisplayName != "System.Threading.PeriodicTimer+State" &&
+        source.Type is { } type && type.DisplayName != ClrTimers.PeriodicTimerState &&
         WaitingFor(source.Address).All(call => Holds(type, source.Address, room: int.MaxValue, interior: false, call.Address, MaxStructDepth));
 
     private static bool Holds(ClrType type, ulong address, int room, bool interior, ulong call, int depth)

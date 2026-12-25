@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
@@ -122,6 +123,148 @@ public sealed class AsyncHangRuleTests
             Assert.EndsWith(".InFlight", path.Root.Name, StringComparison.Ordinal);
             Assert.Contains(path.Steps, s => IsCallOf(corpusCase, s.Type, method) || (corpusCase.RuntimeAsync && s.Type is RuntimeAsyncAwait or RuntimeAsyncValueTaskAwait));
             Assert.Matches(Awaited(waits), path.Steps[^1].Type);
+        }
+    }
+
+    // Calls that wait to write to a full channel that nothing reads: one finding per method and channel, which names the
+    // channel by its field and what read it, with the exception that ended it. A channel that code can look up later, with
+    // no sign that a reader is over, is not reported, and the findings say so.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Calls_that_wait_for_a_full_channel_that_nothing_reads_name_it_and_its_reader(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["channels"] is not JsonArray channels)
+        {
+            return;
+        }
+
+        const string Unread = "which no async call, thread or timer that can still run reads";
+        AnalysisReport report = Analyze(corpusCase, rule: null, "DM0009");
+        Finding[] findings = [.. report.Findings.Where(static f => f.RuleId == "DM0010")];
+        Assert.Equal(channels.Count, findings.Length);
+        foreach ((JsonNode? channel, Finding finding) in channels.Zip(findings))
+        {
+            string method = channel!["method"]!.GetValue<string>();
+            int calls = channel["calls"]!.GetValue<int>();
+            string? field = channel["field"]?.GetValue<string>();
+            string? failed = channel["failed"]?.GetValue<string>();
+
+            // The task of a call that runtime async ran and that ended without an exception does not say what it ran.
+            string? ended = failed is null && corpusCase.RuntimeAsync ? null : channel["ended"]?.GetValue<string>();
+            string name = field ?? finding.Subjects[1].Id;
+            Assert.Equal(
+                $"{(calls == 1 ? $"1 call of {method} may wait forever: it awaits" : $"{calls} calls of {method} may wait forever: each awaits")} room in the full channel {name}, {Unread}"
+                    + (ended is null ? "." : failed is null ? $"; {ended} has ended." : $"; {ended} failed with {failed}."),
+                finding.Message.Text);
+            Assert.Equal((FindingRole.Cause, Severity.High, Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));
+            Assert.StartsWith("Code that did not run when the dump was taken may still read the channel", finding.Doubt, StringComparison.Ordinal);
+            Subject what = field is null ? Subject.Type("System.Threading.Channels.BoundedChannel<System.String>") : Subject.Field(field);
+            Assert.Equal(
+                [Subject.Method(method), what, .. failed is null ? Array.Empty<Subject>() : [Subject.Type(failed)], .. ended is null ? Array.Empty<Subject>() : [Subject.Method(ended)]],
+                finding.Subjects);
+
+            Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            Assert.Equal(calls, Assert.Single(evidence.OfType<AsyncCallsEvidence>()).Count);
+            Assert.StartsWith("System.Threading.Channels.BoundedChannel<", Assert.Single(evidence.OfType<ObjectPathEvidence>()).Steps[^1].Type, StringComparison.Ordinal);
+            Assert.Equal(failed is null ? [] : [failed], evidence.OfType<ExceptionEvidence>().Select(static e => e.Exception.Type));
+            Assert.Equal(
+                (corpusCase.Facts["lookedUpLater"]?.AsObject() ?? []).Select(static m => ((double)m.Value!.GetValue<int>(), m.Key)),
+                evidence.OfType<CounterEvidence>().Where(static c => c.Name == "full-channels-not-reported").Select(static c => (c.Value, Unquoted(c.Title))));
+
+            // What ended the reader caused the wait, when DM0009 reports it: the host observes what a background service failed with.
+            string[] causes = [.. report.Links.Where(l => l.To == finding.Id).Select(static l => l.From)];
+            Finding[] faults = [.. report.Findings.Where(f => f.RuleId == "DM0009" && ended is not null && f.Subjects.Contains(Subject.Method(ended)))];
+            Assert.Equal(faults.Select(static f => f.Id), causes);
+            Assert.Equal(failed is not null && corpusCase.Scenario == "async-full-channels", causes.Length == 1);
+        }
+
+        // "4 calls of Shop.Orders.PlaceAsync await room in ...".
+        static string Unquoted(string title) => title.Split(' ')[3];
+    }
+
+    // Calls that await each other: one finding for the circles of the same methods, whatever holds their tasks, that says how
+    // many calls are in them and how many more wait, and whose evidence leads from each call to the one it waits for.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Calls_that_await_each_other_in_a_circle_are_reported_with_what_each_awaits(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "async-circles" || corpusCase.Facts["circles"] is not JsonArray circles)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+        Assert.Equal(
+            circles.Select(static c => string.Join(' ', Methods(c!))),
+            report.Findings.Take(circles.Count).Select(static f => string.Join(' ', f.Subjects.Select(static s => s.Id))));
+        foreach ((JsonNode? circle, Finding finding) in circles.Zip(report.Findings))
+        {
+            string[] methods = [.. Methods(circle!)];
+            int calls = circle!["calls"]!.GetValue<int>();
+            int count = circle["circles"]!.GetValue<int>();
+            int waiting = circle["waiting"]!.GetValue<int>();
+            Assert.Equal((Severity.High, Confidence.High, null), (finding.Severity, finding.Confidence, finding.Doubt));
+            string named = string.Join(" and ", methods);
+            Assert.Equal(
+                calls == count
+                    ? $"{calls} calls of {named} wait forever: each awaits its own task, directly or through others."
+                    : $"{calls} calls of {named} await each other in {(count == 1 ? "a circle" : $"{count} circles")}, so they wait forever{(waiting == 0 ? "" : $", and so do {waiting} more calls that wait for them")}.",
+                finding.Message.Text);
+
+            Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            Dictionary<string, AsyncCall> byAddress = evidence.OfType<AsyncCallsEvidence>().SelectMany(static e => e.Calls).ToDictionary(static c => c.Call.Address);
+            Assert.Equal((calls, methods.Length), (byAddress.Count, evidence.OfType<AsyncCallsEvidence>().Count()));
+            Assert.All(byAddress.Values, static c => Assert.NotNull(c.WaitsAt));
+            Assert.Equal(waiting, evidence.OfType<CounterEvidence>().SingleOrDefault(static c => c.Name == "calls-waiting-for-the-circle")?.Value ?? 0);
+            ObjectPathEvidence path = Assert.Single(evidence.OfType<ObjectPathEvidence>());
+            Assert.EndsWith(".InFlight", path.Root.Name, StringComparison.Ordinal);
+
+            // With state machines the task of a call is the call, so what each awaits is the next, except through Task.WhenAll.
+            if (!corpusCase.RuntimeAsync)
+            {
+                Assert.All(byAddress.Values, c => Assert.True(byAddress.ContainsKey(c.Awaits.Address) || c.Awaits.Type.StartsWith("System.Threading.Tasks.Task+WhenAllPromise", StringComparison.Ordinal)));
+                Assert.Contains(path.Steps[^1].Address, byAddress.Keys);
+            }
+        }
+
+        static IEnumerable<string> Methods(JsonNode circle) => circle["methods"]!.AsArray().Select(static m => m!.GetValue<string>());
+    }
+
+    // A hosted service that waits in StartAsync for its own application to have started: one finding, before those of other
+    // waits, that names the service and the call that waits. Others that wait for something else, for the start in their
+    // background work or for that of another host are not named, though some of them wait in the same method.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_hosted_service_that_waits_for_its_own_application_to_start_is_named(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["startWaits"] is not JsonArray waits)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+        Assert.Equal(waits.Count, report.Findings.Count);
+        foreach ((JsonNode? wait, Finding finding) in waits.Zip(report.Findings))
+        {
+            string start = wait!["start"]!.GetValue<string>();
+            string method = wait["method"]!.GetValue<string>();
+            bool certain = wait["certain"]!.GetValue<bool>();
+            Assert.Equal(
+                $"{start} keeps the application from starting: {(start == method ? "it awaits" : $"it waits in {method} for")} ApplicationStarted, which the host signals only once the call has returned.",
+                finding.Message.Text);
+            Assert.Equal((FindingRole.Cause, Severity.High, certain ? Confidence.High : Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));
+            Assert.Equal(certain, finding.Doubt is null);
+            Assert.Equal(new[] { start, method }.Distinct().Select(Subject.Method), finding.Subjects);
+
+            Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
+            Assert.Equal(new[] { start, method }.Distinct().Select(static m => (m, 1)), evidence.OfType<AsyncCallsEvidence>().Select(static e => (e.Method, e.Count)));
+            ObjectPathEvidence path = Assert.Single(evidence.OfType<ObjectPathEvidence>());
+            string[] steps = [.. path.Steps.Select(static s => s.Type)];
+            Assert.Contains("Microsoft.Extensions.Hosting.Internal.ApplicationLifetime", steps);
+            Assert.Equal(evidence.OfType<AsyncCallsEvidence>().Last().Calls[0].Awaits.Type is var awaited && awaited.Contains("WhenAny", StringComparison.Ordinal) ? "System.Threading.Tasks.Task" : awaited, steps[^1]);
         }
     }
 
@@ -542,9 +685,9 @@ public sealed class AsyncHangRuleTests
             .Select(static key => key[..^"Method".Length])
             .Where(group => corpusCase.Facts.ContainsKey($"{group}Calls"));
 
-    private static AnalysisReport Analyze(CorpusCase corpusCase, AsyncHangRule? rule = null) =>
+    private static AnalysisReport Analyze(CorpusCase corpusCase, AsyncHangRule? rule = null, params string[] otherRules) =>
         (rule is not null ? new AnalysisRunner([rule]) : AnalysisRunner.CreateDefault()).Analyze(
             corpusCase.DumpPath,
-            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0010" }, Dump = corpusCase.OpenOptions },
+            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0010" }.Union(otherRules).ToHashSet(), Dump = corpusCase.OpenOptions },
             TestContext.Current.CancellationToken);
 }

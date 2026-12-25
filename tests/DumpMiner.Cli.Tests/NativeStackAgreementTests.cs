@@ -103,8 +103,8 @@ public sealed partial class NativeStackAgreementTests
             bool IsNativeFrame((ulong InstructionPointer, ulong StackPointer) frame) =>
                 IsNative(frame.InstructionPointer) || frame == thread.Frames[0] && !IsManaged(frame.InstructionPointer);
 
-            // Where the runtime's walk lists no managed frame, as for a thread whose stack overflowed on Windows or that
-            // stopped in a precode or in the write barrier, native unwinding ends at the first managed code: DumpMiner does
+            // Where the runtime's walk lists no managed frame, as for a thread whose stack overflowed on Windows, native
+            // unwinding ends at the first managed code: DumpMiner does
             // not unwind code the runtime compiled, and the runtime gives no registers past it.
             bool listsManagedCode = frames.Any(f => f.Kind == FrameKind.Managed);
             bool endsAtManagedCode = !listsManagedCode && frames.Any(f => f.UnwindNote == UnwindNote.ManagedCodeNotListed);
@@ -132,6 +132,13 @@ public sealed partial class NativeStackAgreementTests
                 actual.SequenceEqual(expected),
                 $"OS thread {thread.Id} ({scope}): the debugger found\n{Rows(expected)}\nDumpMiner unwound\n{Rows(actual)}\nDumpMiner's whole stack:\n{string.Join('\n', frames.Select(f => $"{f.Kind} {f.Name} {f.InstructionPointer} {f.StackPointer} {f.UnwindNote}"))}\nThe debugger wrote:\n{string.Join('\n', thread.Output.Take(80))}");
             compared += expected.Length;
+
+            // Where managed code called the native code without a frame of the runtime on the stack, DumpMiner walks from the
+            // registers that native unwinding gives for the managed code. They are those of the debugger's next frame.
+            if (frames is [{ Kind: FrameKind.Native }, ..] && frames.FirstOrDefault(static f => f.Kind != FrameKind.Native) is { Kind: FrameKind.Managed } caller)
+            {
+                Assert.Equal(thread.Frames.SkipWhile(IsNativeFrame).First(), (Convert.ToUInt64(caller.InstructionPointer, 16), Convert.ToUInt64(caller.StackPointer, 16)));
+            }
 
             // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native
             // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame

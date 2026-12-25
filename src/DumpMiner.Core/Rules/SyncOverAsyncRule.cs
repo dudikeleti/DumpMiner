@@ -34,11 +34,20 @@ internal sealed class SyncOverAsyncRule : IRule
             + "finding per thread. When the dump holds the heap and a callback queued to that thread must run before "
             + "the task can complete, the finding cites the references from the thread to the task, and when the wait "
             + "has no timeout or cancellation token, says it is a deadlock; when the queue was read and nothing in it "
-            + "leads to the task, it says the dump shows no deadlock. Any other thread that blocks on a task, "
-            + "such as the main thread of a console app, is not reported.",
+            + "leads to the task, it says the dump shows no deadlock. Two or more threads that the program started itself "
+            + "and that block in a method until its own async form completes, as Dispose does on DisposeAsync, are reported "
+            + "with medium confidence, when the dump holds the heap, which shows the call. Any other thread that the program "
+            + "started and that blocks on a task, such as the main thread of a console app or one that runs an async loop, is "
+            + "not reported.",
         MessageFormat = CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}."),
-        OtherMessageFormats = [Deadlock, DeadlockUnlessTimedOut, CanEndOtherwise, QueueNotChecked, NothingQueued],
+        OtherMessageFormats = [Deadlock, DeadlockUnlessTimedOut, CanEndOtherwise, QueueNotChecked, NothingQueued, OwnThreads],
     };
+
+    /// <summary>How many threads of the program's own that block in a method on its async form make a finding.</summary>
+    internal const int MinOwnThreads = 2;
+
+    private static readonly CompositeFormat OwnThreads =
+        CompositeFormat.Parse("{0} blocks until {1} completes instead of awaiting it, on {2} that the program started.");
 
     private static readonly CompositeFormat Deadlock =
         CompositeFormat.Parse("{0} blocks on a task instead of awaiting it, on {1}, which must run a callback queued to it before the task can complete: a deadlock.");
@@ -62,7 +71,7 @@ internal sealed class SyncOverAsyncRule : IRule
         List<ThreadActivity> pool = context.ThreadPoolThreads();
         var blocking = pool
             .Where(a => a.WaitsForTask && a.Caller is not null)
-            .GroupBy(a => ClrMapping.MethodName(a.Caller!), StringComparer.Ordinal)
+            .GroupBy(a => a.CallerName()!, StringComparer.Ordinal)
             .OrderByDescending(g => g.Count())
             .ThenBy(g => g.Key, StringComparer.Ordinal)
             .ToList();
@@ -75,7 +84,21 @@ internal sealed class SyncOverAsyncRule : IRule
             }
         }
 
-        if (blocking.Count == 0 && uiThreads.Count == 0)
+        List<IGrouping<string, ThreadActivity>> own = OwnThreadsOnTasks(context);
+        OutcomeReason? heapShortfall = context.HeapState.Shortfall(HeapAccess.Objects);
+        if (blocking.Count == 0 && uiThreads.Count == 0 && own.Count > 0 && heapShortfall is { } code)
+        {
+            return new Inconclusive(
+                code,
+                $"{RuleSupport.Count(own[0].Count(), "thread", "threads")} that the program started block on a task in {own[0].Key}. "
+                    + $"Whether they wait for the async form of that method was not checked, because {context.HeapState.Explain(code)}.");
+        }
+
+        List<(List<ThreadActivity> Threads, string Method, string AsyncForm)> wrapped = heapShortfall is not null ? [] : [.. own
+            .Select(g => (Threads: g.ToList(), Method: g.Key, AsyncForm: AsyncFormOf(context, [.. g])))
+            .Where(static t => t.AsyncForm is not null)
+            .Select(static t => (t.Threads, t.Method, t.AsyncForm!))];
+        if (blocking.Count == 0 && uiThreads.Count == 0 && wrapped.Count == 0)
         {
             return new RuledOut(pool.Count == 0
                 ? "The process has no thread-pool threads, and no thread that runs a Windows Forms or WPF message loop blocks on a task."
@@ -116,8 +139,75 @@ internal sealed class SyncOverAsyncRule : IRule
             findings.Add(OnUiThread(context, activity, caller));
         }
 
+        foreach ((List<ThreadActivity> threads, string method, string asyncForm) in wrapped)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            List<string> stackIds = context.AddStacksOf(threads.Select(static a => a.Thread));
+            findings.Add(context.CreateFinding(
+                FindingRole.Cause,
+                Severity.Medium,
+                Confidence.Medium,
+                arguments:
+                [
+                    new MessageArgument { Text = method, EvidenceId = stackIds[0] },
+                    new MessageArgument { Text = asyncForm, EvidenceId = stackIds[0] },
+                    new MessageArgument { Text = RuleSupport.Count(threads.Count, "thread", "threads"), EvidenceId = stackIds[0] },
+                ],
+                subjects: [Subject.Method(method), Subject.Method(asyncForm)],
+                evidenceIds: stackIds,
+                messageFormat: OwnThreads,
+                doubt: "Threads of the program's own hold up only what they do themselves, not the thread pool, so they matter only when that work is what is slow or stuck."));
+        }
+
         return new Detected(findings);
     }
+
+    /// <summary>
+    /// The threads outside the pool, UI threads aside, that block on a task, by the method that blocks, where at least
+    /// <see cref="MinOwnThreads"/> do and none is in a deadlock that a finding shows; most threads first.
+    /// </summary>
+    private static List<IGrouping<string, ThreadActivity>> OwnThreadsOnTasks(RuleContext context) =>
+        [.. context.Stacks.Activities
+            .Where(static a => a is { IsThreadPoolThread: false, WaitsForTask: true, Caller: not null } && !RunsMessageLoop(a))
+            .GroupBy(static a => a.CallerName()!, StringComparer.Ordinal)
+            .Where(g => g.Count() >= MinOwnThreads && !g.Any(a => InDeadlock(context, a.Thread)))
+            .OrderByDescending(static g => g.Count())
+            .ThenBy(static g => g.Key, StringComparer.Ordinal)];
+
+    /// <summary>
+    /// The async form of the method that blocks the threads, such as <c>DisposeAsync</c> for <c>Dispose</c>, when each of
+    /// them waits for a call of it and for nothing else; null otherwise. Such a method looks synchronous to its callers.
+    /// One that a thread of its own runs and that blocks on another async method, such as the loop of a consumer, is as
+    /// often a design in which that thread is meant to wait.
+    /// </summary>
+    private static string? AsyncFormOf(RuleContext context, List<ThreadActivity> threads)
+    {
+        string prefix = $"{RuntimeAsyncCalls.NameOf(threads[0].Caller!)}Async";
+        string? form = null;
+        foreach (ThreadActivity thread in threads)
+        {
+            if (context.SynchronizationContexts.WaitedTasks(thread) is not { Count: > 0 } tasks)
+            {
+                return null;
+            }
+
+            foreach (ulong task in tasks)
+            {
+                if (AsyncMethodOf(context, context.Runtime.Heap.GetObject(task)) is not { } method || !method.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return null;
+                }
+
+                form ??= method;
+            }
+        }
+
+        return form;
+    }
+
+    /// <summary>The async method whose call completes the task; null for a task of another kind.</summary>
+    private static string? AsyncMethodOf(RuleContext context, ClrObject task) =>
+        ClrTasks.AsyncMethod(task.Type?.DisplayName ?? "") ?? context.RuntimeAsync.Of(task)?.Methods.LastOrDefault(static m => m.IsAsync).Name;
 
     /// <summary>
     /// A UI thread that blocks on a task. The finding rests on the stack alone. When the dump holds the heap, the queue
@@ -148,7 +238,7 @@ internal sealed class SyncOverAsyncRule : IRule
         };
         CompositeFormat? message = notChecked is not null ? QueueNotChecked
             : search?.Outcome == ContinuationSearch.CanEndOtherwise ? CanEndOtherwise
-            : search?.Outcome == ContinuationSearch.NotQueued ? NothingQueued
+            : search?.Outcome == ContinuationSearch.NotQueued ? InDeadlock(context, activity.Thread) ? null : NothingQueued
             : chainId is null ? null
             : deadlock ? Deadlock
             : DeadlockUnlessTimedOut;
@@ -173,6 +263,10 @@ internal sealed class SyncOverAsyncRule : IRule
             notChecked: notChecked is { Code: var code } ? [new NotCheckedProblem { Problem = "deadlock", ReasonCode = code }] : [],
             messageFormat: message);
     }
+
+    /// <summary>Whether DM0003 reports the thread: it waits for a task that another thread runs, which waits for it.</summary>
+    private static bool InDeadlock(RuleContext context, ClrThread thread) =>
+        context.Waits.Circles.Any(c => c.Any(w => w.Waiter.Address == thread.Address));
 
     private static bool RunsMessageLoop(ThreadActivity activity) =>
         activity.Frames.Skip(activity.CallerIndex + 1).Any(f =>

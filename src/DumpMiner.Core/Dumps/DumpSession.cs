@@ -188,6 +188,7 @@ public sealed partial class DumpSession : IDisposable
             {
                 target = MachOThreadStates.LoadDump(fullPath, targetOptions);
                 owned.Add(target);
+                CoreNotes.LeaveOutOfMemory(target.DataReader);
                 clrs = target.ClrVersions;
             }
             catch (Exception ex) when (truncation is not null && ex is not OperationCanceledException)
@@ -214,7 +215,7 @@ public sealed partial class DumpSession : IDisposable
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 (RuntimeSummary summary, ClrRuntime? runtime) = truncation is null
-                    ? OpenRuntime(target, targetOptions, clr, os, options, locator, map?.SavedRanges, owned, cancellationToken)
+                    ? OpenRuntime(target, targetOptions, clr, os, options, locator, files, map, owned, cancellationToken)
                     : (Unopened(clr, truncation), null);
                 runtimes.Add(summary);
                 if (kept is null && runtime is not null)
@@ -432,7 +433,8 @@ public sealed partial class DumpSession : IDisposable
         DumpOS os,
         DumpOpenOptions options,
         DacLocator locator,
-        IReadOnlyList<(ulong Start, ulong End)>? fileRanges,
+        SymbolStoreFileLocator files,
+        DumpMemoryMap? map,
         List<IDisposable> owned,
         CancellationToken cancellationToken)
     {
@@ -496,13 +498,12 @@ public sealed partial class DumpSession : IDisposable
             // ClrMD's version check is skipped: it compares against the runtime version, which ClrMD 4.2 reads as 0.0
             // from Linux dumps. Dac.Verification says how the DAC was matched instead, or that it was not (--dac).
             runtime = clr.CreateRuntime(found.Path, ignoreMismatch: true);
-            if (LacksRegisters(runtime))
+            if (WithWalkContexts(runtime, target, targetOptions, () => new NativeModuleSet(target, map, files), cancellationToken) is { } walked)
             {
+                owned.Add(walked);
                 runtime.Dispose();
                 runtime = null;
-                DataTarget cleared = MachOThreadStates.WithClearedContexts(target, targetOptions);
-                owned.Add(cleared);
-                runtime = cleared.ClrVersions.Single(c => c.ModuleInfo.ImageBase == clr.ModuleInfo.ImageBase).CreateRuntime(found.Path, ignoreMismatch: true);
+                runtime = walked.ClrVersions.Single(c => c.ModuleInfo.ImageBase == clr.ModuleInfo.ImageBase).CreateRuntime(found.Path, ignoreMismatch: true);
             }
 
             ClrHeap gcHeap;
@@ -526,7 +527,7 @@ public sealed partial class DumpSession : IDisposable
                 heapBytes += segment.Length;
             }
 
-            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, gcHeap, fileRanges, cancellationToken);
+            HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, gcHeap, map?.SavedRanges, cancellationToken);
             var summary = new RuntimeSummary(kind, version, fileVersion, modulePath, found, lookup.Notes, runtime.Threads.Count(static t => t.IsAlive), heapBytes, heap.Coverage, heap.Walkable, gcHeap.IsServer, Error: null, ErrorCode: null);
             ClrRuntime opened = runtime;
             runtime = null;
@@ -541,6 +542,18 @@ public sealed partial class DumpSession : IDisposable
             // Still set only when the runtime is not handed to the caller.
             runtime?.Dispose();
         }
+    }
+
+    /// <summary>
+    /// The dump opened once more, where the runtime's library would walk the stack of a thread of <paramref name="runtime"/>
+    /// with the wrong registers (see <see cref="WalkContextReader"/>); null when it walks each with the right ones.
+    /// </summary>
+    internal static DataTarget? WithWalkContexts(
+        ClrRuntime runtime, DataTarget target, DataTargetOptions options, Func<NativeModuleSet> openModules, CancellationToken cancellationToken)
+    {
+        IReadOnlyDictionary<uint, X64Registers> managedCallers = ManagedCallers.Find(runtime, openModules, cancellationToken);
+        ThrowRegisters? throws = ThrowRegisters.Find(runtime, cancellationToken);
+        return managedCallers.Count > 0 || throws is not null || LacksRegisters(runtime) ? MachOThreadStates.WithWalkContexts(target, managedCallers, throws, options) : null;
     }
 
     /// <summary>

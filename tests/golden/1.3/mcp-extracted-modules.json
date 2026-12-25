@@ -11,7 +11,8 @@
         "sizeBytes": 65536,
         "inLoaderList": true,
         "inRuntimeList": true,
-        "runtime": null
+        "runtime": null,
+        "timesLoaded": 1
       },
       "outputPath": "Shop.dll",
       "source": "dump",
@@ -30,7 +31,8 @@
         "sizeBytes": 131072,
         "inLoaderList": true,
         "inRuntimeList": true,
-        "runtime": null
+        "runtime": null,
+        "timesLoaded": 1
       },
       "outputPath": "Shop.Data.dll",
       "source": "dump",

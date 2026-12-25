@@ -274,7 +274,7 @@ internal sealed class FrameStateReader
         }
 
         Dictionary<string, List<ulong>> byClass = _heapSearches.Select(s => s.Declared).Distinct(StringComparer.Ordinal).ToDictionary(n => n, _ => new List<ulong>(), StringComparer.Ordinal);
-        foreach (ClrObject obj in _heap.EnumerateObjects())
+        foreach (ClrObject obj in _heap.EnumerateObjects(carefully: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (obj.Type is not { IsString: false, IsArray: false } type)

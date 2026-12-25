@@ -206,7 +206,8 @@ internal sealed class MemberScan
         }
     }
 
-    private static unsafe ReadOnlySpan<byte> Body(PEReader file, int address)
+    /// <summary>The IL at an address of a module's file; empty when it is damaged.</summary>
+    public static unsafe ReadOnlySpan<byte> Body(PEReader file, int address)
     {
         try
         {

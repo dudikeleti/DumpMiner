@@ -388,8 +388,11 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
   the current one, such as tier-0 code or code compiled to replace a long-running
   loop on the stack, has the offset of the code it runs. For every frame but the
   innermost, the instruction is the call the frame made, as debuggers show it, not
-  the instruction it returns to. An instruction in the method's prolog or epilog,
-  or one the runtime maps to no IL, has no offset and `ilOffsetNote` says which.
+  the instruction it returns to. Below a `FaultingExceptionFrame` it is the one that
+  the processor refused, such as the read through a null reference, where SOS takes
+  the one before it, which can be another statement's. An instruction in the
+  method's prolog or epilog, or one the runtime maps to no IL, has no offset and
+  `ilOffsetNote` says which.
   Where the library has no map for the instruction, as for the precompiled
   marshalling code of some platform calls, the map of the method's current native
   code is read, as ClrMD offers it; when that has none, `ilOffsetNote` is
@@ -455,8 +458,20 @@ from managed code; SOS's `gcroot` crashes on such a dump too. For such a thread
 the report lists no roots, each frame's `roots` is null, and `rootsNote` is
 `exception-dispatch`. .NET 11 reads them.
 
-A stack is walked from the registers the dump saved for the thread. For a thread
-the dump holds no registers for, the report lists no frames and `rootsNote` is
+A stack is walked from the registers the dump saved for the thread, with one
+exception. .NET calls some short native functions, such as the one that reads the
+clock, without a mark on the stack (`[SuppressGCTransition]`), and code that
+belongs to no method, such as the write barrier, never leaves one. A thread that
+the dump stopped there runs managed code, and the runtime's own walk, SOS's `clrstack`
+with it, lists none. In x64 dumps of Windows and Linux, DumpMiner unwinds the
+native frames down to the managed code and starts the walk there: the stack shows
+the methods, their references and the values of their variables, but for a variable
+in a register that the native code may have changed, which reads as not available.
+A dump that lacks what this takes, such as a minidump of Linux, shows no .NET frame,
+and [DM0005](rules/DM0005.md) and [DM0011](rules/DM0011.md) then say that they did
+not see what the thread runs.
+
+For a thread the dump holds no registers for, the report lists no frames and `rootsNote` is
 `no-thread-context`. When the runtime's walk finds no .NET frame, `rootsNote` is
 `no-frames`: the thread runs no managed code, or it stopped in native code that
 the walk cannot get past, as a thread that overflowed its stack can on Windows.
@@ -526,9 +541,7 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   call, whose unwind information says the same. So is that of a thread stopped in
   the runtime's write barrier, the code that stores a reference in an object,
   which the runtime copies to memory in no module: it is recognized by the
-  addresses in it that the runtime's own data holds. .NET's walk lists no
-  managed frame of such a thread, so its stack ends there, with the note
-  `managed-code-not-listed`. And so is that of a thread
+  addresses in it that the runtime's own data holds. And so is that of a thread
   stopped at an entry of an ELF module's procedure linkage table, the stub
   through which a call reaches a function of another module, which linkers write
   no call frame information for: the entry is recognized by its jump, read from
@@ -1370,7 +1383,12 @@ that blocks on its task in `Task.Wait`, `.Result` or `GetAwaiter().GetResult()`
 frames continue, such as the task of `Task.WhenAll`, is listed under each, as
 SOS lists it, with `repeated` after its first listing. Chains are numbered as
 `dumpasync --tasks` numbers them, by the address of the object they start at, and
-listed with the most frames first. Every async method with calls in progress is
+listed with the most frames first. Calls that await each other in a circle have
+none that the chain starts at, and SOS lists neither them nor what awaits them:
+`async` starts their chain at one of them, lists that one again where the circle
+closes (`repeated`), and numbers such chains after the others. Where a chain
+leads into a circle, as when two calls await each other with a time limit,
+`dumpasync` goes round it without end, and `async` once. Every async method with calls in progress is
 counted by state. The first call walks the heap and marks what roots reach.
 
 .NET 11 can run an async method without a state machine (runtime async), as its
@@ -1399,14 +1417,16 @@ looks like one that waits for a reply: both are live and suspended at an await.
 not only those the rule reports. Each method counts its live calls by verdict
 (`waits`), each live call has one (`wait`), and a chain that waits for something
 only one party can complete (a `TaskCompletionSource`'s task, a `SemaphoreSlim`
-wait, a task never started, or the source of a `ValueTask`) says what it is, its
+wait, a task never started, or the source of a `ValueTask`), or for itself
+(`circle`), says what it is, its
 verdict and the root that first reaches it, through which it can still be
 completed (`wait.reachedFrom`):
 
 | Verdict | Meaning |
 |---|---|
-| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it: they wait forever. |
+| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it, or the calls await each other in a circle, or they keep an application from starting while they wait for it to have started: they wait forever. |
 | `unheld-lock` | A `SemaphoreSlim` that a field keeps as a lock (`wait.field`), which no call or thread that can still run holds. |
+| `unread-channel` | A full channel (`wait.field`), to which they wait to write and which no async call, thread or timer that can still run reads. |
 | `only-static-fields` | A source that at least 10 calls share, as a gate, which only the program's static fields reach: it ends only if code that reads them completes it. |
 | `not-checked` | The checks do not follow what it waits for (a timer, `Task.WhenAny`, `WaitAsync`), cannot tell whether the source of a `ValueTask` that nothing else reaches has completed, or could not read the code that releases a lock; or only methods of .NET wait, none of the program. |
 | `can-end` | Code that does not wait reaches what it waits for. |
@@ -1421,7 +1441,7 @@ notes say: its async calls resume through objects the checks do not follow.
 | `--address <address>` | List only the chain with the task, box or suspended runtime-async method at this address. |
 | `--tasks` | Also list chains with no async method call, as `dumpasync --tasks` does. |
 | `--garbage` | List only chains that no root reaches, which nothing can resume. |
-| `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `only-static-fields`, `not-checked` or `can-end`. |
+| `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `unread-channel`, `only-static-fields`, `not-checked` or `can-end`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/1.3/async-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -1433,7 +1453,7 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`. The CLI tests compare `threadpool`, `timers` and `async --tasks` with
 SOS's `threadpool -wi`, `timerinfo` and `dumpasync --tasks`, as `dotnet-dump
 analyze` prints them, on every corpus dump of .NET: the same counters and work
-items, the same timers, and the same chains, frame by frame; a chain that goes on
+items, the same timers, and the same chains, frame by frame, those of circles left out; a chain that goes on
 through runtime-async calls is compared in the pieces SOS prints.
 
 ### `reproduce <dump>`

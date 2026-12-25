@@ -48,9 +48,13 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Grpc.Net.Client" />
     <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="System.CommandLine" />
+    <PackageReference Include="System.Reactive" />
+    <PackageReference Include="System.Runtime.Caching" />
     <!-- The web, hosting, caching and IHttpClientFactory scenarios run on the ASP.NET Core of each runtime. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Remove="NetFramework/**" />

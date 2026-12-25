@@ -266,8 +266,9 @@ internal sealed class FaultingValueFinder
             {
                 if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer)
                 {
-                    // A stub is refused only the object of the call.
-                    Agreement shape = throughCall ? operation.Code == OpCodes.Callvirt ? Agreement.Agrees : Agreement.Contradicts
+                    // A stub is refused only the object of the call, a helper only the place of a field in an object.
+                    Agreement shape = throughCall && (operation.Code == OpCodes.Callvirt || native?.Displacement is null or 0)
+                            ? operation.Code == OpCodes.Callvirt && native?.Displacement is null or 0 ? Agreement.Agrees : Agreement.Contradicts
                         : only is not null ? Agreement.Agrees
                         : native?.Displacement is { } displacement ? Shape(operation, displacement) : Agreement.Unknown;
                     candidates.Add(Weigh(operation, pointer, at, shape, Native));

@@ -50,6 +50,12 @@ internal abstract class Scenario
     /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>
     public virtual bool OnDemand => false;
 
+    /// <summary>
+    /// Whether the dump holds all the memory of the process: on Linux a dump with the heap leaves out what the process may
+    /// only read, unless the runtime needs it.
+    /// </summary>
+    public virtual bool FullDump => false;
+
     /// <summary>Whether the scenario runs a Windows UI framework, so only the builds for Windows host it.</summary>
     public virtual bool NeedsDesktop => false;
 
@@ -78,6 +84,14 @@ internal abstract class Scenario
     public virtual IReadOnlyDictionary<string, string> ProcessEnvironment => NoVariables;
 
     protected static IReadOnlyDictionary<string, string> NoVariables { get; } = new Dictionary<string, string>();
+
+    /// <summary>
+    /// Compiles each method once, for scenarios whose threads are counted by their stacks. Otherwise the JIT optimizes the
+    /// threads' methods while they start, and on a busy machine the later threads run other code: one method becomes a part of
+    /// its caller, and the stacks differ or do not name the method that the case is about.
+    /// </summary>
+    protected static IReadOnlyDictionary<string, string> OneVersionOfEachMethod { get; } =
+        new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" };
 
     /// <summary>
     /// Builds the scenario's state in this process and returns facts that are only known at run time
@@ -133,4 +147,30 @@ internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
             Thread.Sleep(20);
         }
     }
+
+#if !NETFRAMEWORK
+    /// <summary>
+    /// Waits until the thread pool has finished no work item for half a second: what the last request or call started is
+    /// done then, and the threads that ran it are back in the pool.
+    /// </summary>
+    public static void WaitUntilPoolIsQuiet()
+    {
+        long completed = -1;
+        DateTime quietSince = DateTime.UtcNow;
+        WaitUntil(
+            () =>
+            {
+                long now = ThreadPool.CompletedWorkItemCount;
+                if (now != completed || ThreadPool.PendingWorkItemCount > 0)
+                {
+                    completed = now;
+                    quietSince = DateTime.UtcNow;
+                    return false;
+                }
+
+                return DateTime.UtcNow - quietSince >= TimeSpan.FromMilliseconds(500);
+            },
+            "the thread pool has finished no work item for a while");
+    }
+#endif
 }

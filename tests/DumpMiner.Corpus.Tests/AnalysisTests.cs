@@ -157,7 +157,44 @@ public sealed partial class AnalysisTests
             Assert.InRange(by.PassedAt, by.TryOffset, by.TryOffset + by.TryLength - 1);
             Assert.InRange(by.RunsAt, by.HandlerOffset, by.HandlerOffset + by.HandlerLength - 1);
             Assert.NotNull(by.Source);
-            Assert.Equal("retry.Wait();", File.ReadLines(RepositoryFiles.SourceOf(by.Source.File)).ElementAt(by.Source.Line - 1).Trim());
+            Assert.Equal("retry.Wait();", LineOf(by.Source));
+        }
+
+        // The same for a catch block with a filter, and for a finally block that runs before the catch block. An exception that
+        // the catch block of another one led to is not caught by that catch block.
+        if (corpusCase.Scenario == "exceptions-being-handled")
+        {
+            JsonNode filtered = corpusCase.Facts["filtered"]!;
+            Finding caught = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(Text(filtered, "handlingMethod"))));
+            Assert.Equal("Threads {0} were running the catch block in {3} that caught {1}, thrown in {2}, when the dump was taken.", caught.Message.Template);
+            Assert.All(caught.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>(), e =>
+            {
+                Assert.Equal((Text(filtered, "handlingMethod"), corpusCase.Facts["exceptionType"]!.GetValue<string>()), (e.CaughtBy!.Method, e.CaughtBy.CatchType));
+                Assert.InRange(e.CaughtBy.FilterOffset!.Value, e.CaughtBy.TryOffset + e.CaughtBy.TryLength, e.CaughtBy.HandlerOffset - 1);
+                Assert.Equal("next.Wait();", LineOf(e.CaughtBy.Source));
+                Assert.Null(e.RunsFinally);
+            });
+
+            JsonNode disposing = corpusCase.Facts["disposing"]!;
+            Finding cleaning = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(Text(disposing, "handlingMethod"))));
+            Assert.Equal("Thread {0} was running the finally block in {3} before the catch block in {4} that takes {1}, thrown in {2}, when the dump was taken.", cleaning.Message.Template);
+            ExceptionEvidence passed = Assert.Single(cleaning.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>());
+            Assert.Null(passed.CaughtBy);
+            FinallyRun cleanup = Assert.IsType<FinallyRun>(passed.RunsFinally);
+            Assert.Equal((Text(disposing, "handlingMethod"), Text(disposing, "handlingMethod")), (cleanup.Method, cleanup.CatchMethod));
+            Assert.InRange(cleanup.PassedAt, cleanup.TryOffset, cleanup.TryOffset + cleanup.TryLength - 1);
+            Assert.InRange(cleanup.RunsAt, cleanup.HandlerOffset, cleanup.HandlerOffset + cleanup.HandlerLength - 1);
+            Assert.All([caught, cleaning], static f => Assert.Equal((FindingRole.Info, Severity.Info, Confidence.High, null), (f.Role, f.Severity, f.Confidence, f.Doubt)));
+
+            Finding thrown = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(Text(corpusCase.Facts["thrown"]!, "throwingMethod"))));
+            Assert.Equal(("Thread {0} was throwing {1} in {2} when the dump was taken.", FindingRole.Cause), (thrown.Message.Template, thrown.Role));
+            Assert.Equal(3, report.Findings.Count);
+        }
+
+        // The process ended in the catch block, by the throw that ended it.
+        if (corpusCase.Scenario == "rethrown-exception")
+        {
+            Assert.Equal("Thread {0} was throwing {1} in {2} when the dump was taken.", Assert.Single(report.Findings).Message.Template);
         }
 
         if (corpusCase.Scenario != "unhandled-exception")
@@ -180,6 +217,11 @@ public sealed partial class AnalysisTests
         Assert.IsType<ThreadGroupEvidence>(report.Evidence[crash.EvidenceIds[1]]);
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Equal([crash.Id], report.Verdict.FindingIds);
+
+        static string Text(JsonNode node, string name) => node[name]!.GetValue<string>();
+
+        static string LineOf(SourceLocation? source) =>
+            File.ReadLines(RepositoryFiles.SourceOf(Assert.IsType<SourceLocation>(source).File)).ElementAt(source!.Line - 1).Trim();
     }
 
     [Theory]
@@ -244,7 +286,11 @@ public sealed partial class AnalysisTests
             Assert.NotEqual(RuleOutcome.Failed, full[rule.Id].Outcome);
             if (rule.HeapAccess == HeapAccess.None)
             {
-                Assert.Equal(full[rule.Id], mini[rule.Id]);
+                // DM0006 needs the heap for one thing: what the threads that the program started and that block on a task wait for.
+                // DM0011 can need it too: a minidump holds what the runtime says of the code its own walk of a stack shows only.
+                Assert.True(
+                    mini[rule.Id] == full[rule.Id] || (rule.Id is "DM0006" or "DM0011" && mini[rule.Id] is { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump }),
+                    $"{rule.Id} on the minidump: {mini[rule.Id]}, on the full dump: {full[rule.Id]}");
             }
             else
             {
@@ -300,7 +346,11 @@ public sealed partial class AnalysisTests
                     .ToDictionary(static g => g.Key, static g => string.Join("; ", g.Select(Described).Order(StringComparer.Ordinal)), StringComparer.Ordinal));
         }
 
-        static string Described(Finding finding) => $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Select(Named))}]";
+        static string Described(Finding finding) => $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Where(s => !IsEndedCall(finding, s)).Select(Named))}]";
+
+        // A call of a state machine that ended leaves its object on the heap for a while, and with it the method's name. Runtime
+        // async leaves nothing, so a finding can only name a reader that is gone where a state machine ran it.
+        static bool IsEndedCall(Finding finding, Subject subject) => subject.Kind == SubjectKind.Method && finding.Message.Text.Contains($"{subject.Id} has ended", StringComparison.Ordinal);
 
         // An await of no task fails in the method that awaits when a state machine runs it. Otherwise it fails in the runtime's
         // own method, or in the one that returned no task when that is compiled into it.

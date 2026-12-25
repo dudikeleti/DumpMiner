@@ -225,7 +225,11 @@ public sealed class StackReportTests
                     return;
                 }
 
-                ulong at = Address(frame.InstructionPointer) - (walked == 0 ? 0UL : 1UL);
+                // Only a frame at the thread's own stack pointer stands at an instruction, and one whose instruction the
+                // processor refused: the exception keeps that address. Every other waits for a call to return.
+                bool refused = walked > 0 && items[walked - 1].Name == ThreadWalk.FaultFrameName
+                    && thread.CurrentException?.StackTrace is [var kept, ..] && (kept.StackPointer, kept.InstructionPointer) == (Address(frame.StackPointer), Address(frame.InstructionPointer));
+                ulong at = Address(frame.InstructionPointer) - (refused || (walked == 0 && Address(frame.StackPointer) == registers.StackPointer) ? 0UL : 1UL);
                 // The wrapper of an async method runs none of its IL, so a map to IL is to other IL.
                 if (IsAsyncWrapper(session, method, metadata) is { } wrapper)
                 {
@@ -347,6 +351,8 @@ public sealed class StackReportTests
                         continue;
                     }
 
+                    Assert.True(variable is not { Kind: ObjectValueKind.Struct, Home: { } place } || memory.Read(Address(place), out byte _), $"{where}: nothing is at the home of {variable}.");
+
                     // A reference, or the ref a struct's method has to its struct, is the pointer its home holds; the type
                     // is that of the object the heap has there.
                     if (variable.Home is { } home && (variable.Kind == ObjectValueKind.Reference || variable is { Kind: ObjectValueKind.Struct, Value: not null }))
@@ -370,18 +376,20 @@ public sealed class StackReportTests
                     }
 
                     FrameVariable scenario = Assert.Single(locals, l => l.Name == "scenario");
-                    Assert.Equal(("DumpMiner.Corpus.Scenario", ObjectValueKind.Reference), (scenario.Type, scenario.Kind));
+                    // The dump that .NET writes at a crash holds what names a local's type only where the runtime's own walk
+                    // gets to the frame, which it does not from the runtime's code that damaged-reference crashed in.
+                    string? Named(string type) => corpusCase.Scenario == "damaged-reference" ? null : type;
+                    Assert.Equal((Named("DumpMiner.Corpus.Scenario"), ObjectValueKind.Reference), (scenario.Type, scenario.Kind));
                     Assert.Equal("DumpMiner.Corpus.Scenario", dump.Heap.GetObject(Address(scenario.Address!)).Type!.BaseType!.DisplayName);
-                    Assert.Equal("DumpMiner.Corpus.ScenarioContext", Assert.Single(locals, l => l.Name == "context").Type);
+                    Assert.Equal(Named("DumpMiner.Corpus.ScenarioContext"), Assert.Single(locals, l => l.Name == "context").Type);
                     named++;
                 }
             }
         }
 
         Assert.True(!read || homes > 0, $"No reference of {id} has a home on the stack.");
-        // A heap dump of Windows can lack the IL headers that list a method's locals, and the runtime's walk does not get
-        // past the crash of damaged-reference on the main thread.
-        Assert.True(!read || named > 0 || !corpusCase.IsCorpusProgram || corpusCase.Scenario == "damaged-reference" || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
+        // A heap dump of Windows can lack the IL headers that list a method's locals.
+        Assert.True(!read || named > 0 || !corpusCase.IsCorpusProgram || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
     }
 
     [Theory]
@@ -406,7 +414,13 @@ public sealed class StackReportTests
             // The compiler gives no line to the code that starts an async method's state machine, whose MoveNext it called.
             if (frame.SourceNote is SourceNote.NoSequencePoint)
             {
+                // Nor to the members that it writes for a record.
                 int dot = frame.Name.LastIndexOf('.');
+                if (frame.Name[dot..] is ".GetHashCode" or ".Equals")
+                {
+                    return;
+                }
+
                 Assert.Contains(program, f => f.Name.StartsWith($"{frame.Name[..dot]}+<{frame.Name[(dot + 1)..]}>d__", StringComparison.Ordinal) && f.Name.EndsWith(".MoveNext", StringComparison.Ordinal));
                 return;
             }

@@ -77,6 +77,7 @@ public sealed class EngineClient : IAsyncDisposable
     private readonly SemaphoreSlim _writeLock = new(1, 1);
     private readonly Queue<string> _errorLines = new();
     private readonly TimeSpan _cancelGracePeriod;
+    private readonly Task _exit;
     private readonly Task _readOutput;
     private readonly Task _readErrors;
     private long _nextId;
@@ -89,6 +90,10 @@ public sealed class EngineClient : IAsyncDisposable
         _process = process;
         _log = log;
         _cancelGracePeriod = cancelGracePeriod;
+
+        // The only wait for the exit: each one adds a handler to the process's event, and .NET can lose one of two that
+        // are added at the same time, whose wait then never ends.
+        _exit = process.WaitForExitAsync();
         _readErrors = Task.Run(ReadErrorsAsync);
         _readOutput = Task.Run(ReadOutputAsync);
     }
@@ -242,12 +247,12 @@ public sealed class EngineClient : IAsyncDisposable
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         try
         {
-            await _process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            await _exit.WaitAsync(timeout.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
             _process.Kill(entireProcessTree: true);
-            await _process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            await _exit.ConfigureAwait(false);
         }
 
         await Task.WhenAll(_readOutput, _readErrors).ConfigureAwait(false);
@@ -357,7 +362,7 @@ public sealed class EngineClient : IAsyncDisposable
         }
         finally
         {
-            await _process.WaitForExitAsync().ConfigureAwait(false);
+            await _exit.ConfigureAwait(false);
             await _readErrors.ConfigureAwait(false);
             _exitCode = _process.ExitCode;
             _ended = true;

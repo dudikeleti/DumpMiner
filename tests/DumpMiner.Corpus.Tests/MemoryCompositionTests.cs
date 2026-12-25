@@ -167,6 +167,22 @@ public sealed class MemoryCompositionTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void A_file_that_the_program_or_a_library_maps_is_no_native_memory(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario is "mapped-file" or "mapped-database", "Only these two map a file of their own.");
+
+        (MemoryReport report, IReadOnlyList<NativeBlock>? blocks) = Measure(corpusCase.DumpPath, corpusCase.OpenOptions);
+
+        // A core names only the files of loaded modules, and marks the memory of any other file private.
+        ulong mapped = corpusCase.Facts["mappedBytes"]!.GetValue<ulong>();
+        Assert.True(Category(report, MemoryCategory.MappedFiles).Bytes >= mapped, $"{Category(report, MemoryCategory.MappedFiles).Bytes:N0} bytes of mapped files");
+        Assert.True(report.Totals.CommittedBytes - report.Totals.PrivateBytes >= mapped, $"{report.Totals.PrivateBytes:N0} of {report.Totals.CommittedBytes:N0} bytes are private");
+        Assert.All(blocks!, b => Assert.True(b.Range.Length < mapped, $"{b.Range.Length:N0} bytes at 0x{b.Range.Start:x}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Leaked_native_buffers_are_native_memory_nothing_claims(string id)
     {
         var corpusCase = CorpusCase.Load(id);

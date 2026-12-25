@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers;
+using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -11,6 +12,10 @@ namespace DumpMiner.Tests.Corpus;
 public sealed class ThreadWalkTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    public static TheoryData<string> Crashes => CorpusCase.CrashIds("crash-programs-");
+
+    public static TheoryData<string> AllCrashes => CorpusCase.CrashIds();
 
     // For a thread on whose stack the runtime's walk finds no frame, ClrMD gives what was last in a shared buffer. Here that
     // is always a method of another thread, as after a walk of the main thread, whose outermost frame is Main's. The
@@ -45,4 +50,103 @@ public sealed class ThreadWalkTests
 
         static (ulong, ulong) Position(ClrStackFrame frame) => (frame.StackPointer, frame.InstructionPointer);
     }
+
+    // The library of .NET 10 crashes the test, too, when it reads the registers of code that threw from its own memory.
+    // Which objects they refer to is checked against the registers that its walk gives for the same frame.
+    [Theory]
+    [MemberData(nameof(Crashes))]
+    public void A_thread_that_throws_refers_to_what_its_registers_hold(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        int throwing = 0, inRegisters = 0;
+        foreach (ClrThread thread in session.Runtime!.Threads.Where(static t => t.IsAlive))
+        {
+            ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread, includeContext: true)];
+            int thrown = Array.FindIndex(frames, static f => f is { Kind: ClrStackFrameKind.Runtime, FrameName: ThrowRegisters.FrameName });
+            if (thrown < 0)
+            {
+                continue;
+            }
+
+            throwing++;
+            Dictionary<ulong, ClrStackFrame> callers = frames[thrown..].Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod).DistinctBy(static f => f.StackPointer).ToDictionary(static f => f.StackPointer);
+            foreach (ClrStackRoot root in thread.EnumerateStackRoots())
+            {
+                Assert.True(root.IsInterior || root.Object.IsNull || root.Object.IsValid, $"Thread {thread.ManagedThreadId} refers to {root.Object.Address:x}, which is no object.");
+                // Of a reference to a struct on the stack or to a field, the library names the object there.
+                if (root is { Address: 0, IsInterior: false, RegisterName: { } register, StackFrame: { } holder } && callers.TryGetValue(holder.StackPointer, out ClrStackFrame? frame) && Register(corpusCase.Architecture, frame.Context, register) is { } value)
+                {
+                    Assert.True(value == root.Object.Address, $"Thread {thread.ManagedThreadId}, {holder.Method}: {register} is {value:x}, and the frame refers to {root.Object.Address:x}.");
+                    inRegisters++;
+                }
+            }
+        }
+
+        Assert.NotEqual(0, throwing);
+        // Code that the JIT did not optimize keeps its variables on the stack.
+        Assert.True(inRegisters > 0 || corpusCase is not { Architecture: "x64", Scenario: "crash-programs-hot" }, "No frame refers to an object through a register.");
+    }
+
+    // The exception keeps where each method was: the instruction that was refused, or a place inside the call that did not
+    // return. The walk gives where that call returns to instead, so the two are the same only for the former, and the code
+    // before that can belong to another statement.
+    [Theory]
+    [MemberData(nameof(AllCrashes))]
+    public void The_line_of_a_crash_is_the_one_that_the_exception_kept(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        int crashes = 0, refused = 0, inHelper = 0;
+        foreach (ClrThread thread in session.Runtime!.Threads.Where(static t => t.IsAlive))
+        {
+            if (thread.CurrentException is not { StackTrace: [{ Method: { } method } kept, ..] })
+            {
+                continue;
+            }
+
+            ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread, includeContext: true)];
+            if (Array.FindIndex(frames, f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == kept.StackPointer && f.InstructionPointer - kept.InstructionPointer <= 1) is not (> 0 and var at))
+            {
+                continue;
+            }
+
+            crashes++;
+            bool ofFault = frames[at - 1].FrameName == ThreadWalk.FaultFrameName;
+            refused += ofFault && frames[at].InstructionPointer == kept.InstructionPointer ? 1 : 0;
+            inHelper += ofFault && frames[at].InstructionPointer != kept.InstructionPointer ? 1 : 0;
+            ulong read = ThreadWalk.CodeAddress(frames[at], frames[at - 1]);
+            Assert.True(read == kept.InstructionPointer, $"Thread {thread.ManagedThreadId}, {method.Signature}: read at {read:x}, and the exception kept {kept.InstructionPointer:x}.");
+
+            // The whole report takes long to read: only where the byte before belongs to other IL.
+            int? offset = StackReport.IlOffset(method, kept.InstructionPointer, session).Offset;
+            if (offset != StackReport.IlOffset(method, kept.InstructionPointer - 1, session).Offset)
+            {
+                StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
+                ThreadFrame frame = Assert.Single(report.Frames!.Items, f => f.Kind == FrameKind.Managed && f.StackPointer == Hex.Address(kept.StackPointer));
+                Assert.Equal((method.Signature, offset), (method.Signature, frame.IlOffset));
+            }
+        }
+
+        Assert.NotEqual(0, crashes);
+        if (corpusCase.Scenario.StartsWith("crash-shapes-", StringComparison.Ordinal))
+        {
+            Assert.NotEqual(0, refused);
+            Assert.NotEqual(0, inHelper);
+        }
+    }
+
+    private static ulong? Register(string architecture, ReadOnlySpan<byte> context, string name) =>
+        architecture != "x64" ? null : name.ToUpperInvariant() switch
+        {
+            "RBX" => MemoryMarshal.Read<AMD64Context>(context).Rbx,
+            "RBP" => MemoryMarshal.Read<AMD64Context>(context).Rbp,
+            "RSI" => MemoryMarshal.Read<AMD64Context>(context).Rsi,
+            "RDI" => MemoryMarshal.Read<AMD64Context>(context).Rdi,
+            "R12" => MemoryMarshal.Read<AMD64Context>(context).R12,
+            "R13" => MemoryMarshal.Read<AMD64Context>(context).R13,
+            "R14" => MemoryMarshal.Read<AMD64Context>(context).R14,
+            "R15" => MemoryMarshal.Read<AMD64Context>(context).R15,
+            _ => null,
+        };
 }

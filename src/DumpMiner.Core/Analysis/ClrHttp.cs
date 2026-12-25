@@ -31,10 +31,10 @@ internal enum ConnectionUse
     /// <summary>Connections that wait in the pool for the next request, until they have been idle for its idle timeout.</summary>
     Idle,
 
-    /// <summary>HTTP/2 or HTTP/3 connections, whose requests the pool does not count.</summary>
+    /// <summary>HTTP/3 connections, or HTTP/2 connections that do not say how many requests they serve.</summary>
     Unknown,
 
-    /// <summary>An HTTP/1.1 connection that serves a request, or one being opened for a request.</summary>
+    /// <summary>A connection that serves a request, or one being opened for a request.</summary>
     Serving,
 }
 
@@ -45,13 +45,28 @@ internal enum ConnectionUse
 /// </summary>
 internal static class ClrHttp
 {
+    public const string Namespace = "System.Net.Http.";
+
     public const string HttpClientType = "System.Net.Http.HttpClient";
+
+    /// <summary>A gRPC client's channel, which makes a handler of its own unless it is given one.</summary>
+    public const string GrpcChannelType = "Grpc.Net.Client.GrpcChannel";
 
     /// <summary>The last stage of a <c>SocketsHttpHandler</c>, which holds its pool manager.</summary>
     public const string ConnectionHandlerType = "System.Net.Http.HttpConnectionHandler";
 
     /// <summary>The last stage of a <c>SocketsHttpHandler</c> that authenticates its connections, before .NET 10.</summary>
     public const string AuthenticatedConnectionHandlerType = "System.Net.Http.HttpAuthenticatedConnectionHandler";
+
+    /// <summary>An HTTP/1.1 connection of a pool.</summary>
+    public const string ConnectionType = "System.Net.Http.HttpConnection";
+
+    /// <summary>The connections of one handler to one origin, and the requests that wait for one.</summary>
+    public const string PoolType = "System.Net.Http.HttpConnectionPool";
+
+    // What waits in a pool for a connection: an array of requests, each with the completion source of its wait.
+    private const string RequestQueueItems = $"System.Net.Http.RequestQueue<{ConnectionType}>+QueueItem[]";
+    private const string WaitForConnection = $"System.Threading.Tasks.Task<{ConnectionType}>";
 
     private const string ManagerType = "System.Net.Http.HttpConnectionPoolManager";
     private const string ClientHandlerType = "System.Net.Http.HttpClientHandler";
@@ -68,8 +83,16 @@ internal static class ClrHttp
 
     // Handlers wrap one another: HttpClient (HttpMessageInvoker) and SocketsHttpHandler hold the next in _handler,
     // HttpClientHandler in _underlyingHandler, a DelegatingHandler or a handler stage in _innerHandler (RedirectHandler in
-    // _initialInnerHandler before .NET 10), and the last stage holds the pool manager.
-    private static readonly string[] NextHandler = ["_poolManager", "_underlyingHandler", "_handler", "_innerHandler", "_initialInnerHandler"];
+    // _initialInnerHandler before .NET 10), and the last stage holds the pool manager. A GrpcChannel holds its client in
+    // HttpInvoker.
+    private static readonly string[] NextHandler = ["_poolManager", "_underlyingHandler", "_handler", "_innerHandler", "_initialInnerHandler", "<HttpInvoker>k__BackingField"];
+
+    // The pool's lists of connections that can take another request.
+    private static readonly string[] AvailableConnections = ["_availableHttp2Connections", "_availableHttp3Connections"];
+
+    // The streams a connection reads through, one around the other, such as TLS around a socket's: the limit guards only
+    // against a program's own stream that references many others.
+    private const int MaxStreams = 16;
 
     /// <summary>
     /// The pools found in the heap, with what each one connects to. A pool that sends CONNECT to a proxy is left out:
@@ -174,21 +197,43 @@ internal static class ClrHttp
     }
 
     /// <summary>
-    /// The <c>HttpClientHandler</c> a handler belongs to, from the certificate selection callback that it sets in its
-    /// settings, which captures it; null for any other handler. The pool manager keeps a copy of those settings, so the
-    /// manager references the program's handler: while connections keep the manager live, the handler is live too.
+    /// The objects through which a pool's idle connections lead to the program's handler: the pool and its manager, whose
+    /// settings hold the program's callbacks, such as a <c>ConnectCallback</c> or the certificate callback that
+    /// <c>HttpClientHandler</c> sets, and the connections with the streams they read, one of which can be the program's,
+    /// as the stream that a <c>GrpcChannel</c> connects through references its channel. The socket engine keeps the read
+    /// that waits on each idle connection, and with it all of these.
     /// </summary>
-    public static ClrObject? OwnClientHandler(ClrObject settings) =>
-        settings.TryReadObjectField("_sslOptions", out ClrObject ssl) && ssl.IsValid &&
-        ssl.TryReadObjectField("<LocalCertificateSelectionCallback>k__BackingField", out ClrObject selector) && selector.IsValid &&
-        ClrDelegates.Target(selector) is { Type: { } type } target && ClrMapping.IsOrDerivesFrom(type, ClientHandlerType)
-            ? target
-            : null;
+    public static IEnumerable<ClrObject> ConnectionSide(HttpPool pool)
+    {
+        yield return pool.Manager;
+        yield return pool.Pool;
+        foreach (ClrObject connection in IdleConnections(pool.Pool))
+        {
+            yield return connection;
+            HashSet<ulong> seen = [];
+            Queue<ClrObject> streams = new(Streams(connection));
+            while (seen.Count < MaxStreams && streams.TryDequeue(out ClrObject stream))
+            {
+                if (seen.Add(stream.Address))
+                {
+                    yield return stream;
+                    foreach (ClrObject inner in Streams(stream))
+                    {
+                        streams.Enqueue(inner);
+                    }
+                }
+            }
+        }
+
+        static IEnumerable<ClrObject> Streams(ClrObject obj) =>
+            obj.EnumerateReferences(carefully: true).Where(static r => r.Type is { } type && ClrMapping.DerivesFrom(type, "System.IO.Stream"));
+    }
 
     /// <summary>
     /// What a pool's connections do. A pool counts its HTTP/1.1 connections, and keeps the idle ones in a stack: the
-    /// others serve a request, which they do until its response has been read. Null when the pool does not have the
-    /// counts of .NET 10 and 11.
+    /// others serve a request, which they do until its response has been read. An HTTP/2 connection counts the requests it
+    /// serves, and leaves the pool's list while it has no room for another. Null when the pool does not have the counts
+    /// of .NET 10 and 11.
     /// </summary>
     public static ConnectionUse? Use(ClrObject pool)
     {
@@ -200,11 +245,52 @@ internal static class ClrHttp
             return null;
         }
 
-        return pending > 0 || connections > idleCount ? ConnectionUse.Serving
-            : http2 > 0 || pendingHttp2 || http3 > 0 || pendingHttp3 ? ConnectionUse.Unknown
-            : connections > 0 ? ConnectionUse.Idle
+        ConnectionUse http2Use = http2 > 0 ? Http2Use(pool, http2) : ConnectionUse.None;
+        return pending > 0 || connections > idleCount || pendingHttp2 || http2Use == ConnectionUse.Serving ? ConnectionUse.Serving
+            : http2Use == ConnectionUse.Unknown || http3 > 0 || pendingHttp3 ? ConnectionUse.Unknown
+            : connections > 0 || http2 > 0 ? ConnectionUse.Idle
             : ConnectionUse.None;
     }
+
+    /// <summary>
+    /// How many HTTP/1.1 connections a pool has when that is as many as its handler allows and each of them serves a
+    /// request, so that the next request waits for one; null when it is not so, or the counts cannot be read.
+    /// </summary>
+    public static int? AllTaken(ClrObject pool) =>
+        pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) && pool.TryReadField("_maxHttp11Connections", out int most) && connections > 0 && connections >= most &&
+        pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) && pending == 0 &&
+        pool.TryReadObjectField("_http11Connections", out ClrObject idle) && idle.IsValid && StackCount(idle, connections) == 0
+            ? connections
+            : null;
+
+    /// <summary>The tasks of the requests that wait in a pool for an HTTP/1.1 connection.</summary>
+    public static IEnumerable<ulong> WaitsForConnection(ClrObject pool)
+    {
+        foreach (ClrObject queue in pool.EnumerateReferences(carefully: true).Where(static r => r.Type?.DisplayName == RequestQueueItems))
+        {
+            foreach (ClrObject waiter in queue.EnumerateReferences(carefully: true))
+            {
+                if (waiter.TryReadObjectField("_task", out ClrObject task) && task.IsValid && IsWaitForConnection(task))
+                {
+                    yield return task.Address;
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether a task ends when a request gets an HTTP/1.1 connection.</summary>
+    public static bool IsWaitForConnection(ClrObject task) => task.Type?.DisplayName == WaitForConnection;
+
+    /// <summary>
+    /// Whether one of the calls at <paramref name="waiting"/>, which wait for a response, is an <c>HttpClient</c>'s own that
+    /// gives the request up after a time, <c>HttpClient.Timeout</c> or that of the token it got: the source of the token
+    /// that it cancels the request with has a timer.
+    /// </summary>
+    public static bool TimesOut(ClrHeap heap, IEnumerable<ulong> waiting) =>
+        waiting.Select(heap.GetObject)
+            .Where(static o => o.Type?.DisplayName is { } name && ClrTasks.AsyncMethod(name)?.StartsWith(HttpClientType + ".", StringComparison.Ordinal) == true)
+            .SelectMany(static o => o.EnumerateReferences(carefully: true))
+            .Any(static r => r.Type is { } type && ClrMapping.IsOrDerivesFrom(type, "System.Threading.CancellationTokenSource") && r.TryReadObjectField("_timer", out ClrObject timer) && timer.IsValid);
 
     /// <summary>
     /// Whether a handler never reuses a connection: its <c>PooledConnectionLifetime</c> is zero, as for the handler that
@@ -303,9 +389,19 @@ internal static class ClrHttp
         return null;
     }
 
-    /// <summary>Whether an object is an <c>HttpClient</c>, another <c>HttpMessageInvoker</c>, or a handler, whose chain leads to a pool manager.</summary>
+    /// <summary>
+    /// The pool managers of the handlers that gRPC channels send their calls through, whether anything references the
+    /// channel or not.
+    /// </summary>
+    public static HashSet<ulong> ChannelManagers(HeapInstances instances) =>
+        [.. instances.Of(InstanceKind.GrpcChannel).Select(Manager).OfType<ClrObject>().Select(static m => m.Address)];
+
+    /// <summary>
+    /// Whether an object is an <c>HttpClient</c>, another <c>HttpMessageInvoker</c>, a handler, or a <c>GrpcChannel</c>,
+    /// whose chain leads to a pool manager.
+    /// </summary>
     public static bool IsInvokerOrHandler(ClrType type) =>
-        ClrMapping.IsOrDerivesFrom(type, "System.Net.Http.HttpMessageInvoker") || ClrMapping.DerivesFrom(type, "System.Net.Http.HttpMessageHandler");
+        type.DisplayName == GrpcChannelType || ClrMapping.IsOrDerivesFrom(type, "System.Net.Http.HttpMessageInvoker") || ClrMapping.DerivesFrom(type, "System.Net.Http.HttpMessageHandler");
 
     /// <summary>
     /// The origin a pool connects to: scheme, host and port, and the proxy it goes through; null when an address cannot be
@@ -351,6 +447,60 @@ internal static class ClrHttp
 
     private static ulong Pointer(ClrObject obj, string field) =>
         obj.Type?.GetFieldByName(field) is { } pointer ? obj.Type.Heap.Runtime.DataTarget.DataReader.ReadPointer(pointer.GetAddress(obj.Address)) : 0;
+
+    private static ConnectionUse Http2Use(ClrObject pool, int connections)
+    {
+        int available = 0;
+        foreach (ClrObject connection in ListItems(pool, AvailableConnections[0]))
+        {
+            if (!connection.TryReadField("_streamsInUse", out uint requests))
+            {
+                return ConnectionUse.Unknown;
+            }
+
+            if (requests > 0)
+            {
+                return ConnectionUse.Serving;
+            }
+
+            available++;
+        }
+
+        return available < connections ? ConnectionUse.Serving : ConnectionUse.Idle;
+    }
+
+    // The connections that wait in a pool for a request: HTTP/1.1 ones in a ConcurrentStack, the others in a list.
+    private static IEnumerable<ClrObject> IdleConnections(ClrObject pool)
+    {
+        int count = pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) ? connections : 0;
+        ClrObject node = pool.TryReadObjectField("_http11Connections", out ClrObject stack) && stack.IsValid && stack.TryReadObjectField("_head", out ClrObject head) ? head : default;
+        for (; count > 0 && node.IsValid; count--)
+        {
+            if (node.TryReadObjectField("_value", out ClrObject connection) && connection.IsValid)
+            {
+                yield return connection;
+            }
+
+            node = node.TryReadObjectField("_next", out ClrObject next) ? next : default;
+        }
+
+        foreach (ClrObject connection in AvailableConnections.SelectMany(list => ListItems(pool, list)))
+        {
+            yield return connection;
+        }
+    }
+
+    private static IEnumerable<ClrObject> ListItems(ClrObject obj, string field)
+    {
+        if (!obj.TryReadObjectField(field, out ClrObject list) || !list.IsValid || !list.TryReadField("_size", out int size) ||
+            !list.TryReadObjectField("_items", out ClrObject items) || !items.IsValid || !items.IsArray)
+        {
+            return [];
+        }
+
+        ClrArray array = items.AsArray();
+        return Enumerable.Range(0, Math.Min(size, array.Length)).Select(i => array.GetObjectValue(i)).Where(static o => o.IsValid);
+    }
 
     // A ConcurrentStack is a linked list of nodes; null when it cannot be read or holds more than max items.
     private static int? StackCount(ClrObject stack, int max)

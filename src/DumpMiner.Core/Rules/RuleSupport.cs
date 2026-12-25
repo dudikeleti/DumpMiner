@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
@@ -20,7 +21,7 @@ internal static class RuleSupport
 
     /// <summary>The methods that made the blocking calls of <paramref name="threads"/>, each once.</summary>
     public static IEnumerable<Subject> CallerSubjects(this RuleContext context, IEnumerable<ClrThread> threads) =>
-        threads.Select(t => context.Stacks.ActivityOf(t)?.Caller).OfType<ClrMethod>().Select(m => Subject.Method(ClrMapping.MethodName(m))).Distinct();
+        threads.Select(t => context.Stacks.ActivityOf(t)?.CallerName()).OfType<string>().Select(Subject.Method).Distinct();
 
     /// <summary>Links each of <paramref name="causes"/> to the finding it causes.</summary>
     public static IEnumerable<CausalLink> LinkTo(this IEnumerable<Finding> causes, Finding effect) =>
@@ -158,6 +159,16 @@ internal static class RuleSupport
     public static string UnidentifiedLockWaits(LockTable locks, bool more) => locks.UnknownWaiters.Count == 0
         ? ""
         : $" The lock that {Count(locks.UnknownWaiters.Count, more ? "more thread waits" : "thread waits", more ? "more threads wait" : "threads wait")} for could not be identified.";
+
+    /// <summary>
+    /// The outcome of a rule that did not see what a thread runs (see <see cref="ThreadActivity.RunsUnseenCode"/>):
+    /// <paramref name="which"/> says which thread, with its verb, and <paramref name="unchecked"/> what the rule did not
+    /// check for that.
+    /// </summary>
+    public static Inconclusive UnseenCode(RuleContext context, string which, string @unchecked) => new(
+        (NativeStack.Supports(context.Runtime.DataTarget.DataReader) ? context.HeapState.Shortfall(HeapAccess.Objects) : null) ?? OutcomeReason.RuntimeNotSupported,
+        $"{which} managed code, or native code that managed code called, that the runtime's walk of the stack does not show, so {@unchecked} was not checked. "
+        + "DumpMiner finds such code from native frames, in x64 dumps of Windows and Linux that hold the heap.");
 
     /// <summary>A count with its noun: "1 thread", "3 threads".</summary>
     public static string Count(long count, string singular, string plural) =>
