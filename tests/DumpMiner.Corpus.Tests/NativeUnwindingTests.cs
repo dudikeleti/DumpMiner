@@ -175,8 +175,8 @@ public sealed class NativeUnwindingTests
 
     // The runtime names a method by a header in front of its code. The heap dumps that .NET 10 writes on Windows lack it for
     // a method that the runtime's walk does not list, such as one that crashed in a helper of the runtime. Here a dump
-    // lacks the JIT compiler's code but for the start of its memory, where .NET 11 records its size, and a thread enters a
-    // native function that a method called from there.
+    // lacks the JIT compiler's code but for the start of its memory, where .NET 11 records its size, and a thread stops in
+    // the precode of a method, called from there.
     [Theory]
     [MemberData(nameof(Cases))]
     public void Native_frames_end_at_compiled_code_that_the_runtime_cannot_name(string id)
@@ -190,18 +190,17 @@ public sealed class NativeUnwindingTests
             .SelectMany(t => ThreadWalk.Frames(t, includeContext: true), (t, f) => (t.OSThreadId, Frame: f))
             .FirstOrDefault(t => t.Frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null } f && code.Any(c => c.Contains(f.InstructionPointer)));
         Assert.SkipWhen(caller is null, $"{id}: no thread runs a method compiled by the JIT compiler.");
-        (string library, string name) = memory.TargetPlatform == OSPlatform.Windows ? ("ntdll.dll", "NtClose") : ("libcoreclr.so", "coreclr_initialize");
-        ulong function = dump.Runtime.DataTarget.EnumerateModules().Single(m => Path.GetFileName(m.FileName).Equals(library, StringComparison.OrdinalIgnoreCase)).GetExportSymbolAddress(name);
-        Assert.NotEqual(0UL, function);
+        ulong precode = FixupPrecode(dump.Runtime);
+        Assert.SkipWhen(precode == 0, $"{id}: the dump keeps the code of no fixup precode.");
 
         using OpenDump without = corpusCase.Open(new MemoryWithout(memory, [.. code.Select(static c => new MemoryRange(c.Start + 0x100, c.End))]));
         Assert.Null(without.Runtime.GetMethodByInstructionPointer(caller.InstructionPointer));
-        var stopped = new ThreadStoppedAt(memory, thread, function, caller.StackPointer - 8, caller.InstructionPointer);
+        var stopped = new ThreadStoppedAt(memory, thread, precode, caller.StackPointer - 8, caller.InstructionPointer);
         using var modules = new NativeModuleSet([.. dump.Runtime.DataTarget.EnumerateModules()], stopped, _ => null);
 
         NativeEntry frame = Assert.Single(NativeStack.Read(modules, stopped, without.Runtime, thread, [], cut: false, TestContext.Current.CancellationToken).Cast<NativeEntry>());
 
-        Assert.Equal((function, UnwindNote.ManagedCodeNotListed), (frame.InstructionPointer, frame.Note));
+        Assert.Equal((precode, UnwindNote.ManagedCodeNotListed), (frame.InstructionPointer, frame.Note));
     }
 
     // Reading the clock, as Stopwatch and DateTime.UtcNow do, runs in the shared object the Linux kernel maps into every

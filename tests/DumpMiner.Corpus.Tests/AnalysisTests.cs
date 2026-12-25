@@ -312,22 +312,40 @@ public sealed partial class AnalysisTests
         var machines = CorpusCase.Load(corpusCase.StateMachineCase!);
         var runner = AnalysisRunner.CreateDefault();
 
-        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> expected = Outcomes(machines);
-        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> actual = Outcomes(corpusCase);
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> expected, Dictionary<string, string> expectedUncounted) = Outcomes(machines);
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> actual, Dictionary<string, string> actualUncounted) = Outcomes(corpusCase);
 
         // How many pool threads block is a matter of timing where the labels tolerate starvation: one run can show it and
         // the other not.
         bool canStarve = corpusCase.Tolerated.Any(static f => f.Problem == Starvation);
         Assert.All(runner.Rules.Where(rule => !(canStarve && rule.Problem == Starvation)), rule => Assert.Equal(expected[rule.Id], actual[rule.Id]));
+        Assert.All(expectedUncounted.Keys.Intersect(actualUncounted.Keys), field => Assert.Equal(expectedUncounted[field], actualUncounted[field]));
 
         // Two runs give a thread another ID and a server another port, which orders findings of the same size.
-        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Outcomes(CorpusCase of)
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Rules, Dictionary<string, string> Uncounted) Outcomes(CorpusCase of)
         {
             AnalysisReport report = runner.Analyze(of.DumpPath, new AnalysisOptions { Dump = of.OpenOptions }, TestContext.Current.CancellationToken);
-            return report.Rules.ToDictionary(static r => r.RuleId, r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
-                .Select(static f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(Named))}]")
-                .Order(StringComparer.Ordinal))));
+
+            // An address that finished work left on the stack of a waiting pool thread can keep an object live in one run and
+            // not in the other, and only the first then has others to compare with. So where the labels do not count the
+            // objects of a crash, the runs have to agree only on the fields that both compare.
+            HashSet<int>? counted = of.Parsed.Facts?.Crashes is { } crashes
+                ? [.. crashes.Where(static c => c.Comparison is not null).Select(static c => c.Thread.ManagedThreadId)]
+                : null;
+            HashSet<Finding> uncounted = counted is null ? [] : [.. report.Findings.Where(f => f.RuleId == "DM0015"
+                && !f.EvidenceIds.Select(id => report.Evidence[id]).OfType<ExceptionEvidence>().Any(e => e.Thread is { } thread && counted.Contains(thread.ManagedThreadId)))];
+            return (
+                report.Rules.ToDictionary(static r => r.RuleId, r =>
+                {
+                    Finding[] all = [.. report.Findings.Where(f => f.RuleId == r.RuleId)];
+                    Finding[] compared = [.. all.Where(f => !uncounted.Contains(f))];
+                    return (all.Length > 0 && compared.Length == 0 ? RuleOutcome.RuledOut : r.Outcome, r.ReasonCode, string.Join("; ", compared.Select(Described).Order(StringComparer.Ordinal)));
+                }),
+                uncounted.GroupBy(static f => f.Subjects.First(static s => s.Kind == SubjectKind.Field).Id, StringComparer.Ordinal)
+                    .ToDictionary(static g => g.Key, static g => string.Join("; ", g.Select(Described).Order(StringComparer.Ordinal)), StringComparer.Ordinal));
         }
+
+        static string Described(Finding finding) => $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Select(Named))}]";
 
         // An await of no task fails in the method that awaits when a state machine runs it. Otherwise it fails in the runtime's
         // own method, or in the one that returned no task when that is compiled into it.

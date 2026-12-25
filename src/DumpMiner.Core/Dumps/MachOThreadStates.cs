@@ -45,6 +45,22 @@ internal static class MachOThreadStates
     }
 
     /// <summary>
+    /// Opens the dump of <paramref name="target"/> once more, so that the runtime's data access library finds no registers
+    /// for a thread that has none (see <see cref="ClearedContextReader"/>). It reads through <paramref name="target"/>,
+    /// which has to stay open. Its heap is walked about a third slower, without ClrMD's memory-mapped reader.
+    /// </summary>
+    public static DataTarget WithClearedContexts(DataTarget target, DataTargetOptions options)
+    {
+        var cleared = new DataTarget(new ClearedContextReader(target.DataReader), options);
+        if (HiddenThreads.TryGetValue(target, out IReadOnlySet<uint>? threads))
+        {
+            HiddenThreads.Add(cleared, threads);
+        }
+
+        return cleared;
+    }
+
+    /// <summary>
     /// Whether the dump lists the thread, but <see cref="LoadDump"/> hid its registers, which were zero but the status
     /// flags: ClrMD has no registers for it, although it had not exited.
     /// </summary>

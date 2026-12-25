@@ -6,73 +6,138 @@ using System.Buffers.Binary;
 namespace DumpMiner.Tests;
 
 /// <summary>
-/// Changes the process's memory in a copy of a dump, for what no program can be made to hold. A Linux core has it in its
-/// PT_LOAD segments; a Windows minidump in the ranges of its memory list (stream 5) or full memory list (stream 9).
+/// Changes a copy of a dump, for what no program can be made to hold or no dump to lack: a Linux core or a Windows minidump.
 /// </summary>
 internal static class DumpMemory
 {
+    private const uint ThreadList = 3;
+    private const uint MemoryList = 5;
+    private const uint FullMemoryList = 9;
+    private const uint Load = 1;
+    private const uint Note = 4;
+
+    /// <summary>
+    /// Changes the process's memory. A core has it in its PT_LOAD segments; a minidump in the ranges of its memory list or
+    /// full memory list.
+    /// </summary>
     public static void Write(string path, ulong address, ulong value)
     {
         using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
-        Span<byte> header = stackalloc byte[64];
-        file.ReadExactly(header);
-        long? at = BinaryPrimitives.ReadUInt32LittleEndian(header) == 0x504d444d ? MinidumpOffset(file, header, address) : CoreOffset(file, header, address);
-        if (at is null)
-        {
-            throw new InvalidOperationException($"The dump holds no memory at 0x{address:x}.");
-        }
-
+        long at = (IsMinidump(file) ? MinidumpOffset(file, address) : CoreOffset(file, address))
+            ?? throw new InvalidOperationException($"The dump holds no memory at 0x{address:x}.");
         Span<byte> bytes = stackalloc byte[sizeof(ulong)];
         BinaryPrimitives.WriteUInt64LittleEndian(bytes, value);
-        file.Position = at.Value;
+        file.Position = at;
         file.Write(bytes);
     }
 
-    private static long? CoreOffset(FileStream file, ReadOnlySpan<byte> header, ulong address)
+    /// <summary>
+    /// Lists a thread under an ID that no thread has, so that the dump has no registers for the thread. A minidump lists the
+    /// threads in a stream; a core has a note with each one's ID and registers (NT_PRSTATUS).
+    /// </summary>
+    public static void HideThread(string path, uint osThreadId)
     {
-        ulong programHeaders = BinaryPrimitives.ReadUInt64LittleEndian(header[32..]);
-        int entrySize = BinaryPrimitives.ReadUInt16LittleEndian(header[54..]);
-        int entries = BinaryPrimitives.ReadUInt16LittleEndian(header[56..]);
-        Span<byte> entry = stackalloc byte[56];
-        for (int i = 0; i < entries; i++)
+        using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
+        long at = (IsMinidump(file) ? MinidumpThreadIds(file) : CoreThreadIds(file)).First(id => BinaryPrimitives.ReadUInt32LittleEndian(Read(file, id, sizeof(uint))) == osThreadId);
+        file.Position = at;
+        file.Write([0xFE, 0xFF, 0xFF, 0x7F]);
+    }
+
+    private static bool IsMinidump(FileStream file) => BinaryPrimitives.ReadUInt32LittleEndian(Read(file, 0, sizeof(uint))) == 0x504d444d;
+
+    private static byte[] Read(FileStream file, long offset, int length)
+    {
+        byte[] bytes = new byte[length];
+        file.Position = offset;
+        file.ReadExactly(bytes);
+        return bytes;
+    }
+
+    // Where the ID of each thread is in the file: first in each entry of 48 bytes.
+    private static IEnumerable<long> MinidumpThreadIds(FileStream file)
+    {
+        long list = Streams(file).First(static s => s.Type == ThreadList).Offset;
+        uint threads = BinaryPrimitives.ReadUInt32LittleEndian(Read(file, list, sizeof(uint)));
+        return Enumerable.Range(0, (int)threads).Select(t => list + sizeof(uint) + (t * 48L));
+    }
+
+    // Where the ID of each thread is in the file: 32 bytes into the status that a note of type 1 holds.
+    private static IEnumerable<long> CoreThreadIds(FileStream file)
+    {
+        foreach ((_, long offset, _, long size) in Segments(file).Where(static s => s.Type == Note))
         {
-            file.Position = (long)programHeaders + (i * entrySize);
-            file.ReadExactly(entry);
-            ulong offset = BinaryPrimitives.ReadUInt64LittleEndian(entry[8..]);
-            ulong start = BinaryPrimitives.ReadUInt64LittleEndian(entry[16..]);
-            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(entry[32..]);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(entry) == 1 && address >= start && address + sizeof(ulong) <= start + size)
+            for (long note = offset; note < offset + size;)
             {
-                return (long)(offset + (address - start));
+                byte[] header = Read(file, note, 12);
+                long description = note + header.Length + Aligned(BinaryPrimitives.ReadUInt32LittleEndian(header));
+                if (BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(8)) == 1)
+                {
+                    yield return description + 32;
+                }
+
+                note = description + Aligned(BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4)));
+            }
+        }
+
+        static long Aligned(uint length) => (length + 3L) & ~3L;
+    }
+
+    private static long? CoreOffset(FileStream file, ulong address)
+    {
+        foreach ((_, long offset, ulong start, long size) in Segments(file).Where(static s => s.Type == Load))
+        {
+            if (address >= start && address + sizeof(ulong) <= start + (ulong)size)
+            {
+                return offset + (long)(address - start);
             }
         }
 
         return null;
     }
 
-    private static long? MinidumpOffset(FileStream file, ReadOnlySpan<byte> header, ulong address)
+    private static IEnumerable<(uint Type, long Offset, ulong Start, long Size)> Segments(FileStream file)
     {
-        uint streams = BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
-        uint directory = BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
-        Span<byte> entry = stackalloc byte[16];
+        byte[] header = Read(file, 0, 64);
+        long programHeaders = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(32));
+        int entrySize = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(54));
+        int entries = BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(56));
+        for (int i = 0; i < entries; i++)
+        {
+            byte[] entry = Read(file, programHeaders + (i * entrySize), 56);
+            yield return (
+                BinaryPrimitives.ReadUInt32LittleEndian(entry),
+                BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(8)),
+                BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(16)),
+                BinaryPrimitives.ReadInt64LittleEndian(entry.AsSpan(32)));
+        }
+    }
+
+    private static IEnumerable<(uint Type, long Offset)> Streams(FileStream file)
+    {
+        byte[] header = Read(file, 0, 16);
+        uint streams = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(8));
+        uint directory = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12));
         for (uint i = 0; i < streams; i++)
         {
-            file.Position = directory + (i * 12);
-            file.ReadExactly(entry[..12]);
-            uint type = BinaryPrimitives.ReadUInt32LittleEndian(entry);
-            uint rva = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
-            if (type == 9)
+            byte[] entry = Read(file, directory + (i * 12), 12);
+            yield return (BinaryPrimitives.ReadUInt32LittleEndian(entry), BinaryPrimitives.ReadUInt32LittleEndian(entry.AsSpan(8)));
+        }
+    }
+
+    private static long? MinidumpOffset(FileStream file, ulong address)
+    {
+        foreach ((uint type, long offset) in Streams(file))
+        {
+            if (type == FullMemoryList)
             {
-                file.Position = rva;
-                file.ReadExactly(entry);
-                ulong ranges = BinaryPrimitives.ReadUInt64LittleEndian(entry);
-                ulong data = BinaryPrimitives.ReadUInt64LittleEndian(entry[8..]);
+                byte[] header = Read(file, offset, 16);
+                ulong ranges = BinaryPrimitives.ReadUInt64LittleEndian(header);
+                ulong data = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(8));
                 for (ulong r = 0; r < ranges; r++)
                 {
-                    file.Position = (long)(rva + 16 + (r * 16));
-                    file.ReadExactly(entry);
-                    ulong start = BinaryPrimitives.ReadUInt64LittleEndian(entry);
-                    ulong size = BinaryPrimitives.ReadUInt64LittleEndian(entry[8..]);
+                    byte[] range = Read(file, offset + 16 + ((long)r * 16), 16);
+                    ulong start = BinaryPrimitives.ReadUInt64LittleEndian(range);
+                    ulong size = BinaryPrimitives.ReadUInt64LittleEndian(range.AsSpan(8));
                     if (address >= start && address + sizeof(ulong) <= start + size)
                     {
                         return (long)(data + (address - start));
@@ -81,20 +146,17 @@ internal static class DumpMemory
                     data += size;
                 }
             }
-            else if (type == 5)
+            else if (type == MemoryList)
             {
-                file.Position = rva;
-                file.ReadExactly(entry[..4]);
-                uint ranges = BinaryPrimitives.ReadUInt32LittleEndian(entry);
+                uint ranges = BinaryPrimitives.ReadUInt32LittleEndian(Read(file, offset, sizeof(uint)));
                 for (uint r = 0; r < ranges; r++)
                 {
-                    file.Position = rva + 4 + (r * 16);
-                    file.ReadExactly(entry);
-                    ulong start = BinaryPrimitives.ReadUInt64LittleEndian(entry);
-                    uint size = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
+                    byte[] range = Read(file, offset + sizeof(uint) + (r * 16L), 16);
+                    ulong start = BinaryPrimitives.ReadUInt64LittleEndian(range);
+                    uint size = BinaryPrimitives.ReadUInt32LittleEndian(range.AsSpan(8));
                     if (address >= start && address + sizeof(ulong) <= start + size)
                     {
-                        return BinaryPrimitives.ReadUInt32LittleEndian(entry[12..]) + (long)(address - start);
+                        return BinaryPrimitives.ReadUInt32LittleEndian(range.AsSpan(12)) + (long)(address - start);
                     }
                 }
             }

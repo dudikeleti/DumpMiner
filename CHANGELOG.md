@@ -245,6 +245,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   had ended. A starved thread pool adds a worker about twice a second, and in ASP.NET
   Core a whole request could be missing from the live heap. It is counted now, and where
   what such a thread holds cannot be told, `unscannedThreadStacks` counts the thread.
+- `async` could name another thread than the one that blocks on a task, when the dump has
+  no registers for a thread, such as one that started while a Windows dump was being
+  written. .NET's own library, which reads what a stack holds, then starts from whatever
+  registers it read last, those of another thread among them. It now starts from none.
 - The number of threads that the report's summary, `info` and the JSON documents give
   for the dump (`threads` of a runtime) counted threads that had already ended. It
   now counts the live .NET threads, as `threads` does, and the desktop app says so.
@@ -326,6 +330,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - A command could hang after it had printed its result, once in thousands of runs:
   it waited twice at the same time for the engine process to end, and .NET can lose
   one of two such waits.
+- DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
+  given a method a `catch` of a type it added to the module. They now show such a
+  type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
+  or a handler without `leave`, and no longer reports a method that works as broken
+  because its local variables' signature, or a method it calls, was added too.
 
 ## [2.2.0] - 2026-12-23
 

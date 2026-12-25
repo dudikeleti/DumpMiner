@@ -25,6 +25,8 @@ public sealed class StackScanTests
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    public static TheoryData<string> Deadlocks => [.. CorpusCase.CorpusDirectory is null ? [CorpusCase.NoCorpus] : CorpusCase.IdsOf("deadlock")];
+
     /// <summary>
     /// Whether the dump saved the thread's registers outside its stack: on Linux the runtime handles the SIGSEGV of a
     /// stack overflow or of a fault in native code on the thread's alternate signal stack, a small mapping of its own,
@@ -287,7 +289,8 @@ public sealed class StackScanTests
     }
 
     // A Windows dump lists the threads that its writer stopped, so one that started later, such as a worker that a starved
-    // thread pool added, is in the dump's memory alone. Every thread is read here as though it had started then.
+    // thread pool added, is in the dump's memory alone. Every thread is read here as though it had started then, and where
+    // the runtime's library looks for its registers, a walk of another thread has left that one's.
     [Theory]
     [MemberData(nameof(Cases))]
     public void A_thread_that_a_Windows_dump_does_not_list_holds_what_the_runtime_reports_for_it(string id)
@@ -296,7 +299,7 @@ public sealed class StackScanTests
         using OpenDump dump = corpusCase.Open();
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
         ClrThread[] threads = [.. dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && StackPointer(reader, t.OSThreadId) is not null)];
-        using OpenDump unlisted = corpusCase.Open(new StartedLater(reader, [.. threads.Select(static t => t.OSThreadId)]));
+        using OpenDump unlisted = corpusCase.Open(new ClearedContextReader(new StartedLater(reader, LeftBehind(threads))));
 
         var heap = new HeapGraph(unlisted.Runtime, TestContext.Current.CancellationToken);
 
@@ -335,6 +338,41 @@ public sealed class StackScanTests
 
         static ILookup<string, ulong> StackReferences(HeapGraph heap) =>
             heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
+    }
+
+    // The same through a file: a copy of the dump that lists one of its threads under an ID that no managed thread has.
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void A_session_reads_what_a_thread_holds_that_its_dump_has_no_registers_for(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var corpusCase = CorpusCase.Load(id);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
+            Assert.Equal(LacksRegisters(session), session.Runtime!.DataTarget.DataReader is ClearedContextReader);
+            ClrThread thread = session.Runtime.Threads.First(static t => t is { IsAlive: true, GCMode: GCMode.Preemptive, CurrentException: null } && t.EnumerateStackRoots().Any());
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.HideThread(copy, thread.OSThreadId);
+
+            using var hidden = DumpSession.Open(copy, corpusCase.OpenOptions, cancellationToken);
+
+            Assert.True(LacksRegisters(hidden));
+            Assert.IsType<ClearedContextReader>(hidden.Runtime!.DataTarget.DataReader);
+            Assert.Same(hidden.Runtime.DataTarget, hidden.Target);
+            Assert.Equal(
+                thread.EnumerateStackRoots().Select(static r => (r.Address, r.Object.Address)),
+                hidden.Runtime.Threads.Single(t => t.Address == thread.Address).EnumerateStackRoots().Select(static r => (r.Address, r.Object.Address)));
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+
+        static bool LacksRegisters(DumpSession session) =>
+            session.Runtime!.Threads.Any(t => t is { IsAlive: true, OSThreadId: not 0 } && StackPointer(session.Target.DataReader, t.OSThreadId) is null);
     }
 
     // A thread that crashed in native code on Linux wrote its dump from its signal stack, and one whose stack overflowed
@@ -438,8 +476,22 @@ public sealed class StackScanTests
         };
     }
 
-    /// <summary>A dump as a Windows dump is whose writer listed the process's threads before <paramref name="threads"/> started.</summary>
-    private sealed class StartedLater(IDataReader dump, HashSet<uint> threads) : IDataReader, IThreadReader
+    // By thread, the registers that the walk of another one ends with: those of its outermost method.
+    private static Dictionary<uint, byte[]> LeftBehind(ClrThread[] threads)
+    {
+        (uint Thread, byte[] Registers)[] ends = [.. threads
+            .Where(static t => t.CurrentException is null)
+            .Select(static t => (t.OSThreadId, Frame: ThreadWalk.Frames(t, includeContext: true).LastOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod)))
+            .Where(static t => t.Frame is not null)
+            .Select(static t => (t.OSThreadId, t.Frame!.Context.ToArray()))];
+        return threads.ToDictionary(static t => t.OSThreadId, t => ends.FirstOrDefault(e => e.Thread != t.OSThreadId).Registers ?? []);
+    }
+
+    /// <summary>
+    /// A dump as a Windows dump is whose writer listed the process's threads before those of <paramref name="threads"/>
+    /// started, and which answers for one as ClrMD's readers do: that it has no registers, with what was in the buffer.
+    /// </summary>
+    private sealed class StartedLater(IDataReader dump, Dictionary<uint, byte[]> threads) : IDataReader, IThreadReader
     {
         public string DisplayName => dump.DisplayName;
 
@@ -455,11 +507,20 @@ public sealed class StackScanTests
 
         public IEnumerable<ModuleInfo> EnumerateModules() => dump.EnumerateModules();
 
-        public IEnumerable<uint> EnumerateOSThreadIds() => ((IThreadReader)dump).EnumerateOSThreadIds().Where(t => !threads.Contains(t));
+        public IEnumerable<uint> EnumerateOSThreadIds() => ((IThreadReader)dump).EnumerateOSThreadIds().Where(t => !threads.ContainsKey(t));
 
-        public ulong GetThreadTeb(uint osThreadId) => threads.Contains(osThreadId) ? 0 : ((IThreadReader)dump).GetThreadTeb(osThreadId);
+        public ulong GetThreadTeb(uint osThreadId) => threads.ContainsKey(osThreadId) ? 0 : ((IThreadReader)dump).GetThreadTeb(osThreadId);
 
-        public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context) => !threads.Contains(threadID) && dump.GetThreadContext(threadID, contextFlags, context);
+        public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context)
+        {
+            if (!threads.TryGetValue(threadID, out byte[]? inBuffer))
+            {
+                return dump.GetThreadContext(threadID, contextFlags, context);
+            }
+
+            inBuffer.AsSpan(0, Math.Min(inBuffer.Length, context.Length)).CopyTo(context);
+            return false;
+        }
 
         public void FlushCachedData() => dump.FlushCachedData();
 

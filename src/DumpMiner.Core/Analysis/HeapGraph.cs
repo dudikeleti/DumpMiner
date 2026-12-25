@@ -1229,8 +1229,8 @@ internal sealed class HeapGraph
     /// that throws is not read, since that can crash the library.
     /// <para>
     /// A frame of the runtime's own, which has no instruction pointer, can be the first that the library meets, before it
-    /// worked out any register: its stack pointer is then whatever the library's memory held. Such a frame is where the
-    /// references it reports are, as when a thread of .NET Framework waits in <c>Monitor.Enter</c>.
+    /// worked out any register, so it has no stack pointer either (see <see cref="ClearedContextReader"/>). Such a frame is
+    /// where the references it reports are, as when a thread of .NET Framework waits in <c>Monitor.Enter</c>.
     /// </para>
     /// </summary>
     private (ulong StackPointer, ulong[] Objects)? ReadUnlisted(ClrThread thread)

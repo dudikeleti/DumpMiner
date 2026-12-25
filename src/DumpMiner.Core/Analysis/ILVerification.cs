@@ -6,6 +6,7 @@ using System.Collections.Frozen;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
@@ -65,9 +66,11 @@ internal static class ILVerification
         MetadataReader reader = provider.GetMetadataReader();
         var limits = new List<string>();
         var unreadTokens = new SortedSet<string>(StringComparer.Ordinal);
-        problems.AddRange(ILStructure.Locals(il, reader));
-        problems.AddRange(ILStructure.Tokens(il, reader, rowsWhenRead: change is MetadataChange.Read or MetadataChange.Unchanged, t => unreadTokens.Add(t)));
+        bool rowsWhenRead = change is MetadataChange.Read or MetadataChange.Unchanged;
+        problems.AddRange(ILStructure.Locals(il, reader, rowsWhenRead, t => unreadTokens.Add(t)));
+        problems.AddRange(ILStructure.Tokens(il, reader, rowsWhenRead, t => unreadTokens.Add(t)));
         problems.AddRange(ILStructure.Clauses(il));
+        problems.AddRange(Branches(il, body.AsSpan(il.Header.Bytes.Length / 2, il.SizeBytes)));
         if (unreadTokens.Count > 0)
         {
             string tokens = string.Join(", ", unreadTokens.Take(5)) + (unreadTokens.Count > 5 ? ", ..." : string.Empty);
@@ -124,18 +127,10 @@ internal static class ILVerification
 
             foreach (VerificationResult result in results)
             {
-                if (Problem(result, il) is not { } problem)
+                if (Problem(result, il) is { } problem && !OfUnread(problem, unreadTokens))
                 {
-                    continue;
+                    problems.Add(problem);
                 }
-
-                if (problem.Token is { } token && unreadTokens.Contains(token))
-                {
-                    // ILVerify cannot resolve a token the readable metadata lacks; that it was added is in the limits.
-                    continue;
-                }
-
-                problems.Add(problem);
             }
 
             if (resolver.Missing.Count > 0)
@@ -150,6 +145,55 @@ internal static class ILVerification
         {
             limits.Add($"ILVerify could not check the code: {ex.Message.TrimEnd('.')}");
             return [];
+        }
+    }
+
+    // Whether ILVerify only met a token that was not read, which the limits say; it does not always name the token.
+    internal static bool OfUnread(ILProblem problem, IReadOnlySet<string> unreadTokens) =>
+        problem.Token is { } token ? unreadTokens.Contains(token) : problem.Code == nameof(VerifierError.TokenResolve) && unreadTokens.Count > 0;
+
+    // The branches that cross the edge of a block; ILVerify finds only those before the first token it cannot resolve.
+    internal static IReadOnlyList<ILProblem> Branches(MethodIL il, ReadOnlySpan<byte> code)
+    {
+        List<ILProblem> problems = [];
+        foreach (ILOperation branch in ILDecoder.Read(code))
+        {
+            if (branch.Code == OpCodes.Leave || branch.Code == OpCodes.Leave_S)
+            {
+                continue;
+            }
+
+            foreach (int target in branch.Targets)
+            {
+                foreach (ExceptionClause clause in il.ExceptionClauses)
+                {
+                    // Code may enter a protected block at its start.
+                    if (target != clause.TryOffset)
+                    {
+                        Cross(branch.Offset, target, clause.TryOffset, clause.TryLength, VerifierError.BranchIntoTry, VerifierError.BranchOutOfTry);
+                    }
+
+                    Cross(branch.Offset, target, clause.HandlerOffset, clause.HandlerLength, VerifierError.BranchIntoHandler,
+                        clause.Kind == ExceptionClauseKind.Finally ? VerifierError.BranchOutOfFinally : VerifierError.BranchOutOfHandler);
+                    if (clause.FilterOffset is { } filter)
+                    {
+                        Cross(branch.Offset, target, filter, clause.HandlerOffset - filter, VerifierError.BranchIntoFilter, VerifierError.BranchOutOfFilter);
+                    }
+                }
+            }
+        }
+
+        return problems;
+
+        void Cross(int from, int to, int start, int length, VerifierError into, VerifierError outOf)
+        {
+            bool leaves = from >= start && from < start + length;
+            if (leaves != (to >= start && to < start + length))
+            {
+                VerifierError code = leaves ? outOf : into;
+                (ILProblemEffect effect, string? exception) = EffectOf(code, token: null);
+                problems.Add(new ILProblem(from, effect, code.ToString(), MessageOf(code, string.Empty, il, null, null), null, null, null, exception));
+            }
         }
     }
 
@@ -185,8 +229,8 @@ internal static class ILVerification
         }
 
         return result.Code == VerifierError.InitLocals
-            ? new ILProblem(null, effect, result.Code.ToString(), MessageOf(result, il, found, expected), null, null, null, null)
-            : new ILProblem(offset, effect, result.Code.ToString(), MessageOf(result, il, found, expected), found, expected, token, exception);
+            ? new ILProblem(null, effect, result.Code.ToString(), MessageOf(result.Code, result.Message, il, found, expected), null, null, null, null)
+            : new ILProblem(offset, effect, result.Code.ToString(), MessageOf(result.Code, result.Message, il, found, expected), found, expected, token, exception);
     }
 
     /// <summary>
@@ -261,7 +305,7 @@ internal static class ILVerification
         _ => (ILProblemEffect.Unverifiable, null),
     };
 
-    private static string MessageOf(VerificationResult result, MethodIL il, string? found, string? expected) => result.Code switch
+    private static string MessageOf(VerifierError code, string message, MethodIL il, string? found, string? expected) => code switch
     {
         VerifierError.StackUnderflow => "The instruction takes more values than the evaluation stack holds.",
         VerifierError.StackOverflow => $"The evaluation stack grows past the most values the header allows ({il.MaxStack}).",
@@ -307,7 +351,7 @@ internal static class ILVerification
         VerifierError.TypeAccess => "The code uses a type it may not use.",
         VerifierError.InitLocals => "The method does not zero its local variables (no localsinit), as SkipLocalsInit makes it; the code must write each before it reads it.",
         VerifierError.UnmanagedPointer => "The instruction uses an unmanaged pointer.",
-        _ => Plain(result.Message),
+        _ => Plain(message),
     };
 
     private static string FoundExpected(string? found, string? expected) =>
