@@ -140,6 +140,11 @@ public sealed class ThreadRuleTests
         Assert.Equal(
             string.Create(CultureInfo.InvariantCulture, $"4 threads wait for a lock, and no circle of locks holds them, but the waits lead to thread {owner}, which itself waits for a task. The dump does not show that what ends that wait needs one of the locks; if it does, the threads are deadlocked."),
             report.Rules.Single(r => r.RuleId == "DM0003").Message);
+
+        // The verdict of a dump without a finding repeats this one.
+        Assert.Equal(
+            string.Create(CultureInfo.InvariantCulture, $"4 threads wait for a lock, and the waits lead to thread {owner}, which itself waits for a task: if what ends that wait needs one of the locks, the threads are deadlocked."),
+            report.Rules.Single(r => r.RuleId == "DM0003").Notable);
     }
 
     [Theory]

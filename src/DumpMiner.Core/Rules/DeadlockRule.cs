@@ -165,18 +165,19 @@ internal sealed class DeadlockRule : IRule
     {
         int waiters = locks.Locks.Sum(l => l.Waiters.Count);
         int others = context.Waits.All.Where(static w => w.Kind != WaitKind.Lock).Select(static w => w.Waiter.Address).Distinct().Count();
+        string? notable = null;
         string reason = (waiters, others, locks.UnknownWaiters.Count) switch
         {
             (0, > 0, _) => $"{RuleSupport.Count(others, "thread waits", "threads wait")} for another thread, but following each wait to the thread it is for never comes back to the same thread.",
             (0, _, 0) => "No thread waits for a lock, so no threads are deadlocked on locks.",
             (0, _, _) => "No thread waits for a lock that could be identified.",
-            _ => WhyNoCycle(context, locks, waiters),
+            _ => WhyNoCycle(context, locks, waiters, out notable),
         };
         reason += RuleSupport.UnidentifiedLockWaits(locks, more: waiters > 0);
 
         if (locks.Locks.Count == 0)
         {
-            return new RuledOut(reason);
+            return new RuledOut(reason) { Notable = notable };
         }
 
         string tableId = context.AddEvidence(new LockTableEvidence
@@ -184,15 +185,18 @@ internal sealed class DeadlockRule : IRule
             Title = RuleSupport.Count(locks.Locks.Count, "lock that threads wait for", "locks that threads wait for"),
             Locks = [.. locks.Locks.Select(l => l.ToEntry())],
         });
-        return new RuledOut(reason) { EvidenceIds = [tableId] };
+        return new RuledOut(reason) { Notable = notable, EvidenceIds = [tableId] };
     }
 
     /// <summary>
     /// Why the waits are no deadlock, without the word "cycle", which reads to many as contradicting the waits it counts:
     /// each chain of waits, from a waiter to the owner of its lock and on, ends at a thread that waits for no lock.
+    /// <paramref name="notable"/> says that the threads can be deadlocked all the same, when such a thread waits for
+    /// something else.
     /// </summary>
-    private static string WhyNoCycle(RuleContext context, LockTable locks, int waiters)
+    private static string WhyNoCycle(RuleContext context, LockTable locks, int waiters, out string? notable)
     {
+        notable = null;
         string waiting = RuleSupport.Count(waiters, "thread waits", "threads wait");
         HashSet<ulong> unidentified = [.. locks.UnknownWaiters.Select(t => t.Address)];
         SortedSet<int> ends = [];
@@ -226,6 +230,7 @@ internal sealed class DeadlockRule : IRule
         {
             // The owner of a lock can wait for a task that needs the lock: no lock shows that circle.
             string held = RuleSupport.List([.. endsThatWait.Select(e => string.Create(CultureInfo.InvariantCulture, $"thread {e.Key}, which itself waits for {e.Value}"))]);
+            notable = $"{waiting} for a lock, and the waits lead to {held}: if what ends that wait needs one of the locks, the threads are deadlocked.";
             return $"{waiting} for a lock, and no circle of locks holds them, but the waits lead to {held}. The dump does not show that what ends that wait needs one of the locks; if it does, the threads are deadlocked.";
         }
 

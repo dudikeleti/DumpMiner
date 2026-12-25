@@ -284,7 +284,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   needed the lock, for a `ReaderWriterLockSlim`, or for a cancellation callback. It
   now says so only when that thread waits for nothing. Otherwise, unless DM0003 finds
   the deadlock, it says what that thread waits for, in which method, and that the
-  threads are deadlocked if that needs the lock. DM0003 then says the same.
+  threads are deadlocked if that needs the lock. DM0003 then says the same, and so
+  does the verdict when no rule reports a problem.
 - A Linux process that ended with a signal in a part of the runtime that managed
   code calls directly, as on a reference that native code had damaged, was reported
   as "No known problem was found". DM0013 now reports the crash, with the address.
