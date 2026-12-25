@@ -72,7 +72,7 @@ internal sealed class LockContentionRule : IRule
     /// <summary>The method in which the owner waits, for the messages that name it.</summary>
     private static MessageArgument[] WaitPlace(ThreadActivity? activity, CompositeFormat? format, string evidenceId) =>
         format?.MinimumArgumentCount == 4
-            ? [new MessageArgument { Text = activity?.Caller is { } caller ? ClrMapping.MethodName(caller) : "code of .NET", EvidenceId = evidenceId }]
+            ? [new MessageArgument { Text = activity?.CallerName() ?? "code of .NET", EvidenceId = evidenceId }]
             : [];
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -169,7 +169,7 @@ internal sealed class LockContentionRule : IRule
             [
                 new MessageArgument { Text = RuleSupport.Count(waiters.Length, "thread", "threads"), EvidenceId = waitersId },
                 new MessageArgument { Text = queue.Type!, EvidenceId = waitersId },
-                new MessageArgument { Text = ClrMapping.MethodName(queue.Waiters[0].Caller!), EvidenceId = waitersId },
+                new MessageArgument { Text = queue.Waiters[0].CallerName()!, EvidenceId = waitersId },
                 .. leadId is null ? Array.Empty<MessageArgument>() : [new MessageArgument { Text = RuleSupport.Id(queue.Lead!.Thread), EvidenceId = leadId }],
             ],
             subjects:

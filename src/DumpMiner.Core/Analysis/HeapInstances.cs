@@ -69,6 +69,9 @@ internal enum InstanceKind
     /// <summary>The <c>ApplicationLifetime</c> of a generic host of <c>Microsoft.Extensions.Hosting</c>, which signals that the application has started and stops.</summary>
     HostLifetime,
 
+    /// <summary>A <c>System.Diagnostics.Process</c>: a process that the program started or looks at.</summary>
+    Process,
+
     /// <summary>
     /// A continuation of a call that .NET 11's runtime async runs: a <c>System.Runtime.CompilerServices.Continuation</c>,
     /// which keeps the locals of one method of the call until it resumes.
@@ -135,6 +138,7 @@ internal sealed class HeapInstances
         ClrRuntimeCaches.StoreType => InstanceKind.RuntimeCacheStore,
         SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
         ClrHosts.LifetimeType => InstanceKind.HostLifetime,
+        ClrProcesses.ProcessType => InstanceKind.Process,
         { } name when ClrChannels.IsBounded(name) => InstanceKind.BoundedChannel,
         { } name when name.StartsWith($"{HashSpread.ConcurrentDictionary}<", StringComparison.Ordinal) && name.EndsWith('>') => InstanceKind.ConcurrentDictionary,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,

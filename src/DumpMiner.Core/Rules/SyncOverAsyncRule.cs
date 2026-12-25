@@ -71,7 +71,7 @@ internal sealed class SyncOverAsyncRule : IRule
         List<ThreadActivity> pool = context.ThreadPoolThreads();
         var blocking = pool
             .Where(a => a.WaitsForTask && a.Caller is not null)
-            .GroupBy(a => ClrMapping.MethodName(a.Caller!), StringComparer.Ordinal)
+            .GroupBy(a => a.CallerName()!, StringComparer.Ordinal)
             .OrderByDescending(g => g.Count())
             .ThenBy(g => g.Key, StringComparer.Ordinal)
             .ToList();
@@ -169,7 +169,7 @@ internal sealed class SyncOverAsyncRule : IRule
     private static List<IGrouping<string, ThreadActivity>> OwnThreadsOnTasks(RuleContext context) =>
         [.. context.Stacks.Activities
             .Where(static a => a is { IsThreadPoolThread: false, WaitsForTask: true, Caller: not null } && !RunsMessageLoop(a))
-            .GroupBy(static a => ClrMapping.MethodName(a.Caller!), StringComparer.Ordinal)
+            .GroupBy(static a => a.CallerName()!, StringComparer.Ordinal)
             .Where(g => g.Count() >= MinOwnThreads && !g.Any(a => InDeadlock(context, a.Thread)))
             .OrderByDescending(static g => g.Count())
             .ThenBy(static g => g.Key, StringComparer.Ordinal)];

@@ -9,7 +9,7 @@ namespace DumpMiner.Rules;
 
 /// <summary>
 /// Reads which object each handler of some events, or of something else that has subscribers, stands for: the object whose method it calls. A handler that wraps
-/// another delegate stands for that delegate's object. A lambda that captured variables runs on an object of its own,
+/// another delegate stands for that delegate's object, also when a library keeps that delegate in an object of its own. A lambda that captured variables runs on an object of its own,
 /// which only the handler ever references, so that object says nothing of whether the subscriber is in use: the lambda
 /// stands for the object whose method it is in, else for what else it captured.
 /// </summary>
@@ -17,6 +17,9 @@ internal sealed class EventSubscribers
 {
     // Delegates and closures nest this deep at most in practice; a deeper chain is damage.
     private const int MaxDepth = 8;
+
+    // The fields of an object that only passes a call on: a delegate and what it is registered with.
+    private const int MaxFieldsOfForwarder = 4;
 
     private const string LinkedCancellation = "System.Threading.CancellationTokenSource+Linked";
 
@@ -97,13 +100,19 @@ internal sealed class EventSubscribers
 
         Captured[] own = [.. closure.All.Where(c => _captures[c.Node] < _shared)];
         int[] worksOn = [.. own.Select(static c => c.Node)];
+
+        // Any of them can be the object the lambda works on, so one in use is enough for the lambda to be.
+        int program = Array.FindIndex(own, c => IsOfProgram(_graph.Type(c.Node)));
+        if (called.IsForwarder && program < 0)
+        {
+            return (called.Node, [called.Witness], [called.Node]);
+        }
+
         if (closure.This is { } self && own.Contains(self))
         {
             return (self.Node, [self.Witness], worksOn);
         }
 
-        // Any of them can be the object the lambda works on, so one in use is enough for the lambda to be.
-        int program = Array.FindIndex(own, c => _graph.Type(c.Node)?.DisplayName is { } name && ClrTasks.IsProgramMethod(name));
         return (program >= 0 ? own[program].Node : called.Node, own.Length > 0 ? [.. own.Select(static c => c.Witness)] : [called.Witness], worksOn);
     }
 
@@ -113,8 +122,21 @@ internal sealed class EventSubscribers
         Target? called = ClrDelegates.IsDelegate(handler.Called.Type!)
             ? Callee(handler.Called, handler.Witness)
             : _graph.NodeOf(handler.Called.Address) is >= 0 and var node ? new Target(handler.Called, node, handler.Witness) : null;
-        return called is not { } target ? null : new Called(target.Node, target.Witness, ClrClosures.IsClosure(target.Object.Type!) ? ClosureOf(target) : null);
+        if (called is not { } target)
+        {
+            return null;
+        }
+
+        bool forwards = IsForwarder(target);
+        return new Called(target.Node, target.Witness, forwards || ClrClosures.IsClosure(target.Object.Type!) ? ClosureOf(target) : null, forwards);
     }
+
+    // A library's small object around one delegate, as OptionsMonitor makes for each listener.
+    private bool IsForwarder(Target target) =>
+        !IsOfProgram(target.Object.Type) && !ClrClosures.IsClosure(target.Object.Type!) && target.Object.Type!.Fields.Length <= MaxFieldsOfForwarder &&
+        _graph.Graph.Successors(target.Node).ToArray().Count(n => _graph.Type(n) is { } type && ClrDelegates.IsDelegate(type)) == 1;
+
+    private static bool IsOfProgram(ClrType? type) => type?.DisplayName is { } name && ClrTasks.IsProgramMethod(name);
 
     // The object a delegate calls, through any delegates it wraps; null when the last one calls none.
     private Target? Callee(ClrObject @delegate, int witness)
@@ -211,8 +233,9 @@ internal sealed class EventSubscribers
 
     /// <param name="Node">The object a handler calls.</param>
     /// <param name="Witness">The node that tells whether it is in use.</param>
-    /// <param name="Closure">What it captured, when it is the object of a lambda.</param>
-    private readonly record struct Called(int Node, int Witness, Closure? Closure);
+    /// <param name="Closure">What it captured, when it is the object of a lambda, or holds, when it passes the call on.</param>
+    /// <param name="IsForwarder">Whether it is a library's object that passes the call on.</param>
+    private readonly record struct Called(int Node, int Witness, Closure? Closure, bool IsForwarder);
 
     private readonly record struct Captured(int Node, int Witness);
 

@@ -118,22 +118,37 @@ internal sealed class LargeRetentionRule : IRule
             return new RuledOut(NoneLarge(Bytes)) { ExactReason = NoneLarge(ExactBytes) };
         }
 
-        string Held(Func<long, string> size) => MostOfTheHeap(holding, heap.LiveBytes, size);
+        // What several roots reach has no owner whose field could name it, but the way from any of them does.
+        ProgramPlace? place = null;
+        if (holding.Field is null)
+        {
+            using var holders = new HeapHolders(heap, dominators, cancellationToken);
+            place = holders.ChainTo(holding.Example) is { } chain ? ProgramPlace.On(heap, chain) : null;
+        }
+
+        string Held(Func<long, string> size) => MostOfTheHeap(holding, place, heap.LiveBytes, size);
         return new RuledOut($"{NoneLarge(Bytes)} {Held(Bytes)}")
         {
             ExactReason = $"{NoneLarge(ExactBytes)} {Held(ExactBytes)}",
             Notable = Held(Bytes),
-            Subjects = [.. holding.Field is null ? [] : new[] { Subject.Field(holding.Field) }, Subject.Type(holding.Type)],
+            Subjects =
+            [
+                .. new[] { holding.Container, holding.Field }.OfType<string>().Select(static f => Subject.Field(f)),
+                .. place is null ? [] : new[] { place.Subject },
+                Subject.Type(holding.Type),
+            ],
         };
     }
 
     // Work in progress holds its memory from a thread's stack, and what several roots share no root holds alone. Neither
     // is a problem that one dump shows, but a reader who is told only that nothing was found would not look there.
-    private static string MostOfTheHeap(LargestHolding holding, long liveBytes, Func<long, string> size)
+    private static string MostOfTheHeap(LargestHolding holding, ProgramPlace? place, long liveBytes, Func<long, string> size)
     {
         string where = holding switch
         {
+            { Field: { } field, Container: { } container } => $", which {container} holds through {field}",
             { Field: { } field } => $", held through {field}",
+            _ when place is not null => $", held through {place.Name}",
             { Root: RootKind.Stack } => ", held by a thread's stack",
             { Root: RootKind.FinalizerQueue } => ", held by the finalization queue",
             _ => string.Empty,

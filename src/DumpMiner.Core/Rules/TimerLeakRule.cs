@@ -18,6 +18,9 @@ internal sealed class TimerLeakRule : IRule
     // At most this many other methods, or types of other objects, get a line of evidence each.
     private const int MaxListed = 5;
 
+    // What a timer of a library often works on, so that it does not keep the object that the reference leads to.
+    private const string WeakReference = "System.WeakReference";
+
     private const string Incomplete = "Some lists of timers could not be read to their end, so there can be more.";
 
     private static readonly CompositeFormat ByLoop = CompositeFormat.Parse(
@@ -43,11 +46,14 @@ internal sealed class TimerLeakRule : IRule
             + "references stay in memory, and the callback keeps running, until the process ends. It looks at "
             + "System.Threading.Timer, System.Timers.Timer, the timers of TimeProvider and of Rx, those that fire once but whose "
             + "method starts them again, loops of async methods that await a PeriodicTimer or a delay and that nothing awaits, "
-            + "and the timers of a WPF, Avalonia or Windows Forms user interface. An object that anything in "
+            + "and the timers of a WPF, Avalonia or Windows Forms user interface. It also reports at least 100 "
+            + "CancellationTokenSource objects that were dropped without Dispose before their time-out went off, when they keep "
+            + "at least 16 MiB and 10% of the live heap alive until then, and at least 20 objects of one type that only their own "
+            + "threads still work on while the program keeps others of that type. An object that anything in "
             + "use references does not count, nor does one whose timer something in use can still stop, or that an async call "
             + "waits for. A lambda stands for the object it runs for. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("{0} objects that nothing in use references stay alive only because periodic timers that call {1} hold them."),
-        OtherMessageFormats = [ByStartingAgain, ByLoop, ByDelayLoop],
+        OtherMessageFormats = [ByStartingAgain, ByLoop, ByDelayLoop, DroppedTimeOuts.Message, DroppedTimeOuts.MessageWithCallback, DroppedWorkers.Message],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -74,7 +80,7 @@ internal sealed class TimerLeakRule : IRule
         foreach ((Subscription subscription, _) in EventSubscribers.Read(heap, dominators, calls.Select(static (c, i) => (i, c.Handler)), MinObjects, cancellationToken))
         {
             TimedCall call = calls[subscription.Event];
-            if (graph.Type(subscription.Subscriber) is not { DisplayName: { } name } type || !ClrTasks.IsProgramMethod(name) || ClrClosures.IsClosure(type) ||
+            if (graph.Type(subscription.Subscriber) is not { DisplayName: { } name } type || name.StartsWith(WeakReference, StringComparison.Ordinal) || ClrClosures.IsClosure(type) ||
                 call.MethodOn(graph.Address(subscription.Subscriber)) is not { } method)
             {
                 continue;
@@ -92,7 +98,14 @@ internal sealed class TimerLeakRule : IRule
 
         IReadOnlyList<EventLeak> leaks = subscriptions.Count < MinObjects ? [] : EventRetention.Find(
             graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, Role, subscriptions, MinObjects, MaxFindings, cancellationToken);
-        if (leaks.Count == 0)
+        string[] gapIds = StackGapEvidence(context, heap);
+        Finding[] others =
+        [
+            .. (DroppedWorkers.Find(context, roles, gapIds, cancellationToken) is { } workers ? [workers] : Enumerable.Empty<Finding>())
+                .Concat(DroppedTimeOuts.Find(context, queues, roles, MinObjects, gapIds, cancellationToken))
+                .Take(MaxFindings - leaks.Count),
+        ];
+        if (leaks.Count + others.Length == 0)
         {
             string message = (queues.Count, timers) switch
             {
@@ -104,9 +117,8 @@ internal sealed class TimerLeakRule : IRule
         }
 
         ILookup<(int, int), ulong> queueOf = calls.ToLookup(static c => (c.Handler.List, c.Handler.Item), static c => c.Queue);
-        string[] gapIds = StackGapEvidence(context, heap);
         using var holders = new HeapHolders(heap, dominators, cancellationToken);
-        return new Detected([.. leaks.Select(l => Report(context, heap, graph, holders, l, methods, kinds, queueOf, queues.Complete, gapIds))]);
+        return new Detected([.. leaks.Select(l => Report(context, heap, graph, holders, l, methods, kinds, queueOf, queues.Complete, gapIds)), .. others]);
 
         // An object leads to its own loop, which is not a call that it has to resume.
         AsyncRole Role(int node) => loopCalls.Contains(node) ? AsyncRole.None : roles.Of(node);

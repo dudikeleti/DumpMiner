@@ -1,10 +1,12 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics.Metrics;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Runtime.CompilerServices;
 using CommunityToolkit.Mvvm.Messaging;
+using Microsoft.Extensions.Options;
 
 namespace DumpMiner.Corpus.Scenarios.Depot;
 
@@ -12,6 +14,34 @@ namespace DumpMiner.Corpus.Scenarios.Depot;
 internal static class App
 {
     public static readonly CancellationTokenSource Stopping = new();
+
+    /// <summary>Signaled each time the gate opens.</summary>
+    public static readonly AutoResetEvent GateOpened = new(initialState: false);
+}
+
+/// <summary>What the depot measures of itself.</summary>
+internal static class Measures
+{
+    public static readonly Meter Depot = new("Depot");
+}
+
+/// <summary>Tells who asked of every change to a thing of one kind.</summary>
+internal static class Changes<T>
+{
+    public static event Action<T>? Saved;
+
+    public static void Save(T thing) => Saved?.Invoke(thing);
+}
+
+/// <summary>What the depot charges, as its settings say now.</summary>
+internal sealed class RateOptions
+{
+    public decimal PerKilogram { get; set; } = 1.2m;
+}
+
+internal static class Rates
+{
+    public static readonly OptionsMonitor<RateOptions> Current = new(new OptionsFactory<RateOptions>([], []), [], new OptionsCache<RateOptions>());
 }
 
 /// <summary>Where parcels are, as the vans report it.</summary>
@@ -130,6 +160,44 @@ internal sealed class CallJob : Job
     }
 
     public bool HungUp => _hangUp.IsCancellationRequested;
+}
+
+/// <summary>Runs a callback on a pool thread each time the gate opens.</summary>
+internal sealed class DoorJob : Job
+{
+    public DoorJob()
+        : base(LabelSize) => ThreadPool.RegisterWaitForSingleObject(App.GateOpened, OnOpened, null, Timeout.Infinite, executeOnlyOnce: false);
+
+    private void OnOpened(object? state, bool timedOut) => Stop();
+}
+
+/// <summary>Reports how much is left of it, each time something reads the depot's metrics.</summary>
+internal sealed class WeighJob : Job
+{
+    private int _left = 10;
+
+    public WeighJob(int parcel)
+        : base(LabelSize) => Measures.Depot.CreateObservableGauge($"parcel-{parcel}-left", () => _left);
+
+    public void Weigh() => _left--;
+}
+
+/// <summary>Follows every change to a position, through an event of a class that is made for each kind of thing.</summary>
+internal sealed class MapJob : Job
+{
+    public MapJob()
+        : base(LabelSize) => Changes<Position>.Saved += OnSaved;
+
+    private void OnSaved(Position position) => Stop();
+}
+
+/// <summary>Listens for new rates. The library that reads the settings holds its method in an object of its own.</summary>
+internal sealed class ChargeJob : Job
+{
+    public ChargeJob()
+        : base(LabelSize) => Rates.Current.OnChange(OnRates);
+
+    private void OnRates(RateOptions rates) => Stop();
 }
 
 /// <summary>Code that waits until the depot stops. Nothing but the token leads to most of the calls that wait.</summary>

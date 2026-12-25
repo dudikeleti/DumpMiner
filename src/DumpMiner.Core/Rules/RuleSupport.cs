@@ -20,7 +20,7 @@ internal static class RuleSupport
 
     /// <summary>The methods that made the blocking calls of <paramref name="threads"/>, each once.</summary>
     public static IEnumerable<Subject> CallerSubjects(this RuleContext context, IEnumerable<ClrThread> threads) =>
-        threads.Select(t => context.Stacks.ActivityOf(t)?.Caller).OfType<ClrMethod>().Select(m => Subject.Method(ClrMapping.MethodName(m))).Distinct();
+        threads.Select(t => context.Stacks.ActivityOf(t)?.CallerName()).OfType<string>().Select(Subject.Method).Distinct();
 
     /// <summary>Links each of <paramref name="causes"/> to the finding it causes.</summary>
     public static IEnumerable<CausalLink> LinkTo(this IEnumerable<Finding> causes, Finding effect) =>

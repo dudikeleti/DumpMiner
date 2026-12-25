@@ -13,12 +13,18 @@ internal sealed class SubscriptionsInUseScenario : Scenario
 
     private const string Namespace = "DumpMiner.Corpus.Scenarios.Depot.";
 
+    private static readonly Type[] JobTypes =
+    [
+        typeof(Depot.ScanJob), typeof(Depot.SortJob), typeof(Depot.LoadJob), typeof(Depot.TrackJob), typeof(Depot.ScreenJob), typeof(Depot.CallJob),
+        typeof(Depot.DoorJob), typeof(Depot.WeighJob), typeof(Depot.MapJob), typeof(Depot.ChargeJob),
+    ];
+
     public override string Name => "subscriptions-in-use";
 
     public override string Title => "Many subscriptions that are not events, all in use (trap)";
 
     public override string Description =>
-        "The depot of token-callback-leak and subscription-leaks with nothing finished: 1,000 of each type of job run, in Job.Running. Four async " +
+        "The depot of token-callback-leak, subscription-leaks and library-subscription-leaks with nothing finished: 1,000 of each type of job run, in Job.Running. Four async " +
         "methods of UntilStopped have 1,000 calls each that wait until the depot stops: in Task.Delay and " +
         "SemaphoreSlim.WaitAsync with the token of App.Stopping, and for a TaskCompletionSource that a callback of the " +
         "token completes, once in a lambda and once in an object. Command.Table has 1,000 commands that only the table's " +
@@ -40,6 +46,7 @@ internal sealed class SubscriptionsInUseScenario : Scenario
             for (int i = 0; i < Count; i++)
             {
                 Depot.Job.Running.AddRange([new Depot.ScanJob(), new Depot.SortJob(), new Depot.LoadJob(i), new Depot.TrackJob(i), new Depot.ScreenJob(), new Depot.CallJob()]);
+                Depot.Job.Running.AddRange([new Depot.DoorJob(), new Depot.WeighJob(i), new Depot.MapJob(), new Depot.ChargeJob()]);
                 _ = Depot.UntilStopped.WithDelay(i);
                 _ = Depot.UntilStopped.WithSemaphore(i);
                 _ = Depot.UntilStopped.WithSource(i);
@@ -70,7 +77,7 @@ internal sealed class SubscriptionsInUseScenario : Scenario
             ["stopping"] = Namespace + "App.Stopping",
             ["asyncMethods"] = new JsonArray(Namespace + "UntilStopped.WithDelay", Namespace + "UntilStopped.WithSemaphore", Namespace + "UntilStopped.WithSource", Namespace + "UntilStopped.WithObject"),
             ["countOfEach"] = Count,
-            ["jobTypes"] = new JsonArray([.. new[] { typeof(Depot.ScanJob), typeof(Depot.SortJob), typeof(Depot.LoadJob), typeof(Depot.TrackJob), typeof(Depot.ScreenJob), typeof(Depot.CallJob) }.Select(static t => JsonValue.Create(t.FullName))]),
+            ["jobTypes"] = new JsonArray([.. JobTypes.Select(static t => JsonValue.Create(t.FullName))]),
             ["commandType"] = typeof(Depot.Command).FullName,
             ["labelType"] = typeof(Depot.Print).FullName,
         };

@@ -45,6 +45,8 @@ internal enum ConnectionUse
 /// </summary>
 internal static class ClrHttp
 {
+    public const string Namespace = "System.Net.Http.";
+
     public const string HttpClientType = "System.Net.Http.HttpClient";
 
     /// <summary>A gRPC client's channel, which makes a handler of its own unless it is given one.</summary>
@@ -55,6 +57,13 @@ internal static class ClrHttp
 
     /// <summary>The last stage of a <c>SocketsHttpHandler</c> that authenticates its connections, before .NET 10.</summary>
     public const string AuthenticatedConnectionHandlerType = "System.Net.Http.HttpAuthenticatedConnectionHandler";
+
+    /// <summary>An HTTP/1.1 connection of a pool.</summary>
+    public const string ConnectionType = "System.Net.Http.HttpConnection";
+
+    // What waits in a pool for a connection: an array of requests, each with the completion source of its wait.
+    private const string RequestQueueItems = $"System.Net.Http.RequestQueue<{ConnectionType}>+QueueItem[]";
+    private const string WaitForConnection = $"System.Threading.Tasks.Task<{ConnectionType}>";
 
     private const string ManagerType = "System.Net.Http.HttpConnectionPoolManager";
     private const string ClientHandlerType = "System.Net.Http.HttpClientHandler";
@@ -239,6 +248,46 @@ internal static class ClrHttp
             : connections > 0 || http2 > 0 ? ConnectionUse.Idle
             : ConnectionUse.None;
     }
+
+    /// <summary>
+    /// How many HTTP/1.1 connections a pool has when that is as many as its handler allows and each of them serves a
+    /// request, so that the next request waits for one; null when it is not so, or the counts cannot be read.
+    /// </summary>
+    public static int? AllTaken(ClrObject pool) =>
+        pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) && pool.TryReadField("_maxHttp11Connections", out int most) && connections > 0 && connections >= most &&
+        pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) && pending == 0 &&
+        pool.TryReadObjectField("_http11Connections", out ClrObject idle) && idle.IsValid && StackCount(idle, connections) == 0
+            ? connections
+            : null;
+
+    /// <summary>The tasks of the requests that wait in a pool for an HTTP/1.1 connection.</summary>
+    public static IEnumerable<ulong> WaitsForConnection(ClrObject pool)
+    {
+        foreach (ClrObject queue in pool.EnumerateReferences(carefully: true).Where(static r => r.Type?.DisplayName == RequestQueueItems))
+        {
+            foreach (ClrObject waiter in queue.EnumerateReferences(carefully: true))
+            {
+                if (waiter.TryReadObjectField("_task", out ClrObject task) && task.IsValid && IsWaitForConnection(task))
+                {
+                    yield return task.Address;
+                }
+            }
+        }
+    }
+
+    /// <summary>Whether a task ends when a request gets an HTTP/1.1 connection.</summary>
+    public static bool IsWaitForConnection(ClrObject task) => task.Type?.DisplayName == WaitForConnection;
+
+    /// <summary>
+    /// Whether one of the calls at <paramref name="waiting"/>, which wait for a response, is an <c>HttpClient</c>'s own that
+    /// gives the request up after a time, <c>HttpClient.Timeout</c> or that of the token it got: the source of the token
+    /// that it cancels the request with has a timer.
+    /// </summary>
+    public static bool TimesOut(ClrHeap heap, IEnumerable<ulong> waiting) =>
+        waiting.Select(heap.GetObject)
+            .Where(static o => o.Type?.DisplayName is { } name && ClrTasks.AsyncMethod(name)?.StartsWith(HttpClientType + ".", StringComparison.Ordinal) == true)
+            .SelectMany(static o => o.EnumerateReferences(carefully: true))
+            .Any(static r => r.Type is { } type && ClrMapping.IsOrDerivesFrom(type, "System.Threading.CancellationTokenSource") && r.TryReadObjectField("_timer", out ClrObject timer) && timer.IsValid);
 
     /// <summary>
     /// Whether a handler never reuses a connection: its <c>PooledConnectionLifetime</c> is zero, as for the handler that

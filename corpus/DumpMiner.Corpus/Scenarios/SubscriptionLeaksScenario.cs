@@ -33,15 +33,29 @@ internal sealed class SubscriptionLeaksScenario : Scenario
         (typeof(Depot.ScreenJob).FullName!, static _ => new Depot.ScreenJob(), "CommunityToolkit.Mvvm.Messaging.StrongReferenceMessenger.Default", Depot.Job.LabelSize),
         (typeof(Depot.BillJob).FullName!, static _ => new Depot.BillJob(), Namespace + "Bus.Handlers", Depot.BillJob.LabelSize));
 
+    /// <summary>What .NET and its libraries hold for the program: a wait, a metric and a listener; and an event of a generic class.</summary>
+    public static readonly SubscriptionLeaksScenario Libraries = new(
+        "library-subscription-leaks",
+        "Memory leaks through a registered wait, a metric, a library's list and an event of a generic class",
+        "A depot never ends the subscriptions of the jobs it finishes: 800 of each of four types are leaked, and 200 of each " +
+        "run, in Job.Running. A DoorJob registers a method with the thread pool for an event that opens the gate, a WeighJob " +
+        "makes an observable gauge of the meter Measures.Depot, a MapJob adds a handler to the static event of the generic " +
+        "class Changes, and a ChargeJob listens for new settings with OptionsMonitor.OnChange, which keeps its method in an " +
+        "object of its own.",
+        (typeof(Depot.DoorJob).FullName!, static _ => new Depot.DoorJob(), null, Depot.Job.LabelSize),
+        (typeof(Depot.WeighJob).FullName!, static parcel => new Depot.WeighJob(parcel), Namespace + "Measures.Depot", Depot.Job.LabelSize),
+        (typeof(Depot.MapJob).FullName!, static _ => new Depot.MapJob(), Namespace + "Changes<" + Namespace + "Position>.Saved", Depot.Job.LabelSize),
+        (typeof(Depot.ChargeJob).FullName!, static _ => new Depot.ChargeJob(), Namespace + "Rates.Current", Depot.Job.LabelSize));
+
     private const int Finished = 800;
     private const int Running = 200;
 
     private const string Namespace = "DumpMiner.Corpus.Scenarios.Depot.";
     private const string Stopping = Namespace + "App.Stopping";
 
-    private readonly (string Type, Func<int, Depot.Job> Create, string SubscribedTo, int Bytes)[] _leaks;
+    private readonly (string Type, Func<int, Depot.Job> Create, string? SubscribedTo, int Bytes)[] _leaks;
 
-    private SubscriptionLeaksScenario(string name, string title, string description, params (string Type, Func<int, Depot.Job> Create, string SubscribedTo, int Bytes)[] leaks)
+    private SubscriptionLeaksScenario(string name, string title, string description, params (string Type, Func<int, Depot.Job> Create, string? SubscribedTo, int Bytes)[] leaks)
     {
         Name = name;
         Title = title;
@@ -61,7 +75,7 @@ internal sealed class SubscriptionLeaksScenario : Scenario
     [
         .. facts["subscriptions"]!.AsArray().Select(leak => new ExpectedFinding(
             Problem,
-            [Subject.Type(leak!["type"]!.GetValue<string>()), Subject.Field(leak["subscribedTo"]!.GetValue<string>())])),
+            [Subject.Type(leak!["type"]!.GetValue<string>()), .. leak["subscribedTo"] is { } field ? new[] { Subject.Field(field.GetValue<string>()) } : []])),
     ];
 
     public override JsonObject Arrange(ScenarioContext context)

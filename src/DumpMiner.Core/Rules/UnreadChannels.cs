@@ -16,17 +16,8 @@ namespace DumpMiner.Rules;
 /// that wraps the channel. What holds only the channel's writer does not count, nor what references the waiting writes, as
 /// a cancellation token does.
 /// </summary>
-internal sealed class UnreadChannel
+internal sealed class UnreadChannel : BlockedResource
 {
-    /// <summary>
-    /// How many objects the rule follows from code that can run to the channel, without those that only hold others: a
-    /// collection, a delegate, a closure, a state machine.
-    /// </summary>
-    private const int MaxSteps = 3;
-
-    // Objects the search from one channel visits at most: past them, something is taken to read it.
-    private const int MaxVisited = 1_000_000;
-
     public static readonly CompositeFormat Calls =
         CompositeFormat.Parse("{0} of {1} may wait forever: each awaits room in the full channel {2}, which no async call, thread or timer that can still run reads.");
 
@@ -39,26 +30,8 @@ internal sealed class UnreadChannel
     public static readonly CompositeFormat OneCallAndEnd =
         CompositeFormat.Parse("{0} of {1} may wait forever: it awaits room in the full channel {2}, which no async call, thread or timer that can still run reads; {3} {4}.");
 
-    // Objects that hold much of a program for others to look up, not because their code works on it: the host, the services
-    // of a provider, the endpoints of a web app, what flows with a call.
-    private static readonly string[] Registries =
-    [
-        "Microsoft.Extensions.DependencyInjection.", "Microsoft.Extensions.Hosting.", "Microsoft.AspNetCore.Builder.", "Microsoft.AspNetCore.Routing.",
-        "System.Threading.CancellationToken", "System.Threading.ExecutionContext", "System.Threading.AsyncLocal",
-    ];
-
-    // Objects that only hold others.
-    private static readonly string[] Holders = ["System.Collections.", "System.Lazy<", "System.Linq.", "System.Threading.Tasks.Parallel", "System.Tuple<", "System.ValueTuple<", ClrChannels.Namespace];
-
-    // What the runtime runs when a thread starts, a thread-pool thread is free or a timer is due.
-    private static readonly string[] Runs =
-        ["System.Threading.Thread+", "System.Threading.ThreadPool", "System.Threading.QueueUserWorkItemCallback", "System.Threading.TimerQueueTimer"];
-
-    // A token leads to every call that registered with it, whatever else the calls have in common.
+    // A token leads to every call that registered with it.
     private const string Registration = ClrHosts.CallbackType;
-
-    // The state of an iterator method that nothing has asked for an item yet; after an item it is less.
-    private const int NotAsked = -3;
 
     // Of how many channels the search looks for what keeps them alive.
     private const int MaxPaths = 20;
@@ -66,17 +39,16 @@ internal sealed class UnreadChannel
     // The fields of a channel with what a program can hold in its place.
     private static readonly string[] Parts = ["<Reader>k__BackingField", "<Writer>k__BackingField"];
 
-    // The channels whose waiting writes lead here: their calls read this one, if anything reads theirs.
-    private readonly HashSet<UnreadChannel> _readers = [];
-
     private UnreadChannel(ClrObject channel, IReadOnlyList<(ClrObject Write, AsyncHangRule.WaitChain Chain)> waits)
     {
         Channel = channel;
         Waits = waits;
-        Waiting = [.. waits.SelectMany(static w => w.Chain.Objects), .. waits.Select(static w => w.Write.Address)];
+        Waiting = new HashSet<ulong>([.. waits.SelectMany(static w => w.Chain.Objects), .. waits.Select(static w => w.Write.Address)]);
     }
 
     public ClrObject Channel { get; }
+
+    public override IReadOnlySet<ulong> Waiting { get; }
 
     /// <summary>The writes that calls of the program wait for, each with what waits for it.</summary>
     public IReadOnlyList<(ClrObject Write, AsyncHangRule.WaitChain Chain)> Waits { get; }
@@ -90,17 +62,8 @@ internal sealed class UnreadChannel
     /// <summary>What to call the channel: the field that holds it, or its type.</summary>
     public string Name => Field ?? Channel.Type?.DisplayName ?? HeapGraph.UnknownType;
 
-    // The objects that cannot go on before something reads the channel, and the writes themselves.
-    private HashSet<ulong> Waiting { get; }
-
     // A chain of references from a root to it.
     private RootChain? Path { get; set; }
-
-    // Whether something that can still run may read it.
-    private bool IsRead { get; set; }
-
-    // Whether code that does not run now can look the channel up, in a static field or through a service provider.
-    private bool IsOpen { get; set; }
 
     /// <summary>
     /// The full channels that nothing which can still run reads: those to report, and those that are not, since code that
@@ -138,22 +101,8 @@ internal sealed class UnreadChannel
         }
 
         HeapHolders holders = references();
-        var search = new Search(context, holders, channels, cannotRun, quietStacks);
-        foreach (UnreadChannel channel in channels)
-        {
-            search.From(channel, cancellationToken);
-        }
-
-        // What waits to write to a channel that is read goes on, and may read the channel that led to it.
-        while (channels.Exists(static c => !c.IsRead && c._readers.Any(static r => r.IsRead)))
-        {
-            foreach (UnreadChannel channel in channels)
-            {
-                channel.IsRead |= channel._readers.Any(static r => r.IsRead);
-            }
-        }
-
-        UnreadChannel[] unread = [.. channels.Where(static c => !c.IsRead)];
+        Search(context, holders, [.. channels.Select(static c => (c, (IReadOnlyList<ulong>)[c.Channel.Address]))], cannotRun, quietStacks, cancellationToken);
+        UnreadChannel[] unread = [.. channels.Where(static c => !c.IsServed)];
         foreach ((int index, UnreadChannel channel) in unread.Index())
         {
             channel.Field = Parts.Select(part => channel.Channel.TryReadObjectField(part, out ClrObject held) ? held.Address : 0).Prepend(channel.Channel.Address)
@@ -282,208 +231,46 @@ internal sealed class UnreadChannel
 
     private static string Capital(string text) => string.Concat(text[..1].ToUpperInvariant(), text.AsSpan(1));
 
-    /// <summary>Walks from a channel back to what references it.</summary>
-    private sealed class Search(RuleContext context, HeapHolders holders, List<UnreadChannel> channels, IReadOnlySet<ulong> cannotRun, Func<HashSet<string>> quietStacks)
+    // Task.Run and a call that runtime async ran name no method once they are over; the exception's stack does: the
+    // outermost method of the object that holds the task, else of the program. What awaited the task is outside of both.
+    private static string? OutermostMethod(RuleContext context, ClrException exception, string holder)
     {
-        private readonly ClrHeap _heap = context.Runtime.Heap;
-        private readonly Dictionary<string, HashSet<ulong>> _waitedBy = [];
+        string[] methods = [.. context.RuntimeAsync.MethodsOf(exception).OfType<string>().Select(static m => Subject.Method(m).Id).Where(ClrTasks.IsProgramMethod)];
+        return Array.Find(methods, m => IsOf(m, holder)) ?? methods.FirstOrDefault();
+    }
 
-        private enum Kind
+    private static bool IsOf(string method, string type) => method.StartsWith($"{ClrTasks.WithoutTypeArguments(type)}.", StringComparison.Ordinal);
+
+    // A task of an object on the way to the channel that failed, or an async method of that object's own type that is
+    // over: what read the channel, most likely. The nearest to the channel is met first; one that failed says more.
+    protected override void Met(RuleContext context, ClrObject holder)
+    {
+        if (Reader is { Exception: not null } || holder is not { IsArray: false, Type: { DisplayName: { } name } type } || OnlyHolds(name))
         {
-            /// <summary>Nothing beyond it reads the channel.</summary>
-            End,
-
-            /// <summary>Code that can still run, which may read the channel.</summary>
-            Runs,
-
-            /// <summary>It only holds others.</summary>
-            Holds,
-
-            /// <summary>An object that code works on.</summary>
-            Data,
+            return;
         }
 
-        public void From(UnreadChannel channel, CancellationToken cancellationToken)
+        foreach (ClrObject task in holder.EnumerateReferences(carefully: true))
         {
-            HashSet<ulong> seen = [channel.Channel.Address];
-            Queue<ulong> near = new([channel.Channel.Address]);
-            for (int step = 0; near.Count > 0; step++)
+            if (task.Type is not { DisplayName: { } taskType } || !ClrTasks.IsTask(task.Type) || ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) == 0)
             {
-                Queue<ulong> further = [];
-                while (near.TryDequeue(out ulong address))
+                continue;
+            }
+
+            ClrException? exception = ClrTasks.Fault(task);
+            string? method = ClrTasks.AsyncMethod(taskType) ?? (exception is null ? null : OutermostMethod(context, exception, name));
+            if (exception is null && (Reader is not null || method is null || !IsOf(method, name)))
+            {
+                continue;
+            }
+
+            string? field = ClrTasks.IsTask(type) ? null : context.Heap.FieldId(holder.Address, task.Address);
+            if (method is not null || field is not null)
+            {
+                Reader = new EndedReader(task.Address, method, field, name, exception);
+                if (exception is not null)
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    foreach ((GraphRoot? root, ulong referrer) in holders.ReferrersOf(address))
-                    {
-                        if (root is not null)
-                        {
-                            FromRoot(channel, root);
-                        }
-                        else if (seen.Add(referrer))
-                        {
-                            ClrObject obj = _heap.GetObject(referrer);
-                            switch (KindOf(channel, obj))
-                            {
-                                case Kind.Runs:
-                                    channel.IsRead = true;
-                                    break;
-                                case Kind.Holds:
-                                    near.Enqueue(referrer);
-                                    break;
-                                case Kind.Data when step < MaxSteps:
-                                    further.Enqueue(referrer);
-                                    LookForReader(channel, obj);
-                                    break;
-                            }
-                        }
-
-                        if (channel.IsRead || seen.Count > MaxVisited)
-                        {
-                            channel.IsRead = true;
-                            return;
-                        }
-                    }
-                }
-
-                near = further;
-            }
-        }
-
-        private void FromRoot(UnreadChannel channel, GraphRoot root)
-        {
-            switch (root.Kind)
-            {
-                case RootKind.Stack when !quietStacks().Contains(root.Name):
-                    // A thread that waits for calls that wait to write goes on only when they do.
-                    HashSet<ulong> waited = WaitedBy(root.Name);
-                    if (waited.Overlaps(channel.Waiting) || waited.Overlaps(cannotRun))
-                    {
-                        break;
-                    }
-
-                    if (channels.Find(c => waited.Overlaps(c.Waiting)) is { } other)
-                    {
-                        channel._readers.Add(other);
-                        break;
-                    }
-
-                    channel.IsRead = true;
-                    break;
-                case RootKind.StaticField or RootKind.ThreadStatic when ClrTasks.IsProgramMethod(root.Name):
-                case RootKind.Handle:
-                    channel.IsOpen = true;
-                    break;
-            }
-        }
-
-        private Kind KindOf(UnreadChannel channel, ClrObject obj)
-        {
-            if (channel.Waiting.Contains(obj.Address))
-            {
-                LookForReader(channel, obj);
-                return Kind.End;
-            }
-
-            if (cannotRun.Contains(obj.Address))
-            {
-                return Kind.End;
-            }
-
-            if (channels.Find(c => c.Waiting.Contains(obj.Address)) is { } other)
-            {
-                channel._readers.Add(other);
-                return Kind.End;
-            }
-
-            if (obj.Type is not { DisplayName: { } name } type)
-            {
-                return Kind.Runs;
-            }
-
-            if (ClrTasks.IsTask(type))
-            {
-                // A completed task holds its result. An async iterator between two items runs when its reader asks for the
-                // next. A promise, such as that of a TaskCompletionSource, runs no code.
-                return ClrTasks.State(obj) is not { } state ? Kind.Runs
-                    : (state & ClrTasks.Completed) != 0 || ClrTasks.StateMachineState(obj) <= NotAsked ? Kind.Holds
-                    : ClrTasks.StateMachineType(name) is not null || ClrTasks.IsRuntimeAsyncTask(type) || (obj.TryReadObjectField("m_action", out ClrObject action) && action.IsValid) ? Kind.Runs
-                    : Kind.End;
-            }
-
-            if (ClrTasks.IsRuntimeAsyncContinuation(type) || name.Contains("+StateMachineBox<", StringComparison.Ordinal) || Starts(name, Runs))
-            {
-                return Kind.Runs;
-            }
-
-            if (ClrChannels.IsWriter(name) || ClrChannels.IsOperation(name) || Starts(name, Registries))
-            {
-                return Kind.End;
-            }
-
-            if (obj.IsArray || AsyncHangRule.IsCode(obj, type) || Starts(name, Holders))
-            {
-                LookForReader(channel, obj);
-                return Kind.Holds;
-            }
-
-            return Kind.Data;
-
-            static bool Starts(string name, string[] starts) => Array.Exists(starts, start => name.StartsWith(start, StringComparison.Ordinal));
-        }
-
-        // Task.Run and a call that runtime async ran name no method once they are over; the exception's stack does: the
-        // outermost method of the object that holds the task, else of the program. What awaited the task is outside of both.
-        private string? OutermostMethod(ClrException exception, string holder)
-        {
-            string[] methods = [.. context.RuntimeAsync.MethodsOf(exception).OfType<string>().Select(static m => Subject.Method(m).Id).Where(ClrTasks.IsProgramMethod)];
-            return Array.Find(methods, m => IsOf(m, holder)) ?? methods.FirstOrDefault();
-        }
-
-        private static bool IsOf(string method, string type) => method.StartsWith($"{ClrTasks.WithoutTypeArguments(type)}.", StringComparison.Ordinal);
-
-        // The tasks that the thread with a stack of this name waits for.
-        private HashSet<ulong> WaitedBy(string stack)
-        {
-            if (!_waitedBy.TryGetValue(stack, out HashSet<ulong>? waited))
-            {
-                ThreadActivity? activity = context.Stacks.Activities.FirstOrDefault(a => HeapGraph.StackRootName(a.Thread.ManagedThreadId) == stack);
-                _waitedBy[stack] = waited = (activity is null ? null : context.SynchronizationContexts.WaitedTasks(activity)) ?? [];
-            }
-
-            return waited;
-        }
-
-        // A task of an object on the way to the channel that failed, or an async method of that object's own type that is
-        // over: what read the channel, most likely. The nearest to the channel is met first; one that failed says more.
-        private void LookForReader(UnreadChannel channel, ClrObject holder)
-        {
-            if (channel.Reader is { Exception: not null } || holder is not { IsArray: false, Type: { DisplayName: { } name } type } || Array.Exists(Holders, start => name.StartsWith(start, StringComparison.Ordinal)))
-            {
-                return;
-            }
-
-            foreach (ClrObject task in holder.EnumerateReferences(carefully: true))
-            {
-                if (task.Type is not { DisplayName: { } taskType } || !ClrTasks.IsTask(task.Type) || ClrTasks.State(task) is not { } state || (state & ClrTasks.Completed) == 0)
-                {
-                    continue;
-                }
-
-                ClrException? exception = ClrTasks.Fault(task);
-                string? method = ClrTasks.AsyncMethod(taskType) ?? (exception is null ? null : OutermostMethod(exception, name));
-                if (exception is null && (channel.Reader is not null || method is null || !IsOf(method, name)))
-                {
-                    continue;
-                }
-
-                string? field = ClrTasks.IsTask(type) ? null : context.Heap.FieldId(holder.Address, task.Address);
-                if (method is not null || field is not null)
-                {
-                    channel.Reader = new EndedReader(task.Address, method, field, name, exception);
-                    if (exception is not null)
-                    {
-                        return;
-                    }
+                    return;
                 }
             }
         }

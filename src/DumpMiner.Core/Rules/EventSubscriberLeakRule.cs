@@ -27,12 +27,13 @@ internal sealed class EventSubscriberLeakRule : IRule
         Description =
             "Reports at least 100 objects of one type that would be garbage if what they subscribed to did not call "
             + "them. That is the shape of a missing unsubscribe, such as closed windows or finished requests that still "
-            + "listen. Besides events, it looks at callbacks registered with a cancellation token, observers of an Rx "
-            + "subject, recipients of a messenger and collections of handlers. An object that several subscriptions hold "
+            + "listen. Besides events, it looks at callbacks registered with a cancellation token, waits registered with the "
+            + "thread pool, observers of an Rx subject, recipients of a messenger, and collections of handlers or of objects of "
+            + "a library that each have one, such as the instruments of a meter. An object that several subscriptions hold "
             + "counts, and so does one that its own children or fields point back to; one that anything in use references or "
             + "that an async call waits for does not, and an event that only a thread's stack holds is skipped. A lambda that "
-            + "captured variables stands for the object it runs for. A collection of handlers that the program made counts "
-            + "only when it keeps at least 16 MiB and 10% of the live heap alive this way. Medium confidence: a program can "
+            + "captured variables stands for the object it runs for. A collection whose name does not say that it has handlers "
+            + "counts only when it keeps at least 16 MiB and 10% of the live heap alive this way. Medium confidence: a program can "
             + "keep handler objects alive on purpose. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("{0} {1} objects are kept alive only by the event {2}, which holds at least {3} through them."),
         OtherMessageFormats = [ByTwoEvents, ByMoreEvents, ByOneSubscription, ByTwoSubscriptions, ByMoreSubscriptions],
@@ -63,7 +64,7 @@ internal sealed class EventSubscriberLeakRule : IRule
         HeapGraph heap = context.Heap;
         HeapDominators dominators = context.Dominators;
         ReferenceGraph graph = dominators.Graph;
-        List<BusyEvent> events = BusyEvent.Of(heap, graph, heap.MulticastDelegates.Where(static d => d.Invocations >= MinLeakedSubscribers && d.Root.Kind != RootKind.Stack));
+        List<BusyEvent> events = BusyEvent.Of(heap, graph, heap.MulticastDelegates.Where(static d => d.Invocations >= MinLeakedSubscribers && !d.Root.IsPassing));
         HashSet<int> delegateLists = [.. heap.MulticastDelegates.Select(d => ClrDelegates.InvocationList(heap.GetObject(d.Address), d.Layout)).OfType<ulong>().Select(graph.NodeOf)];
         List<HandlerList> lists = SubscriptionLists.Find(heap, dominators, delegateLists, MinLeakedSubscribers, cancellationToken);
         List<SubscriptionSource> sources = [.. events, .. lists];
@@ -74,17 +75,30 @@ internal sealed class EventSubscriberLeakRule : IRule
 
         List<Subscription> subscriptions = EventSubscribers.Read(heap, dominators, sources, MinLeakedSubscribers, cancellationToken);
         long threshold = SignificantBytes(heap.LiveBytes);
-        EventLeak[] leaks =
-        [
-            .. EventRetention.Find(
-                    graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, new AsyncRoles(heap, graph).Of, subscriptions, MinLeakedSubscribers, MaxFindings + lists.Count, cancellationToken)
-                .Where(l => l.Bytes >= threshold || l.Events.Any(e => sources[e.Event] is not HandlerList { IsCertain: false }))
-                .Take(MaxFindings),
-        ];
-        return leaks.Length > 0
-            ? new Detected([.. leaks.Select(l => Report(context, heap, graph, sources, l))])
-            : new RuledOut(NoLeak(events.Count, lists.Count));
+        IReadOnlyList<EventLeak> held = EventRetention.Find(
+            graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, new AsyncRoles(heap, graph).Of, subscriptions, MinLeakedSubscribers, MaxFindings + lists.Count, cancellationToken);
+        EventLeak[] leaks = [.. held.Where(l => l.Bytes >= threshold || l.Events.Any(e => IsCertain(sources[e.Event], graph.Types[l.Type]))).Take(MaxFindings)];
+        if (leaks.Length > 0)
+        {
+            return new Detected([.. leaks.Select(l => Report(context, heap, graph, sources, l))]);
+        }
+
+        if (held is [var largest, ..])
+        {
+            string type = graph.Types[largest.Type].DisplayName ?? HeapGraph.UnknownType;
+            SubscriptionSource source = sources[largest.Events[0].Event];
+            string TooLittle(Func<long, string> size) =>
+                $"{Count(largest.Subscribers.Count)} {type} objects are kept alive only by the delegates in {source.Name}, but that holds only {size(largest.Bytes)} through them, less than {size(threshold)} ({SignificantBytesReason(heap.LiveBytes, size: size)}), and may be no list of subscriptions.";
+            return new RuledOut(TooLittle(Bytes)) { ExactReason = TooLittle(ExactBytes), Subjects = [Subject.Type(type), .. source.Fields(heap)] };
+        }
+
+        return new RuledOut(NoLeak(events.Count, lists.Count));
     }
+
+    // Of a lambda that captured no object of the program, only the list tells what it is for: a weak event, for one, keeps
+    // one for each of its listeners, and drops those whose listener is gone now and then.
+    private static bool IsCertain(SubscriptionSource source, ClrType subscriber) =>
+        source is not HandlerList list || (list.IsCertain && (list.Kind != SubscriptionKind.Handlers || !ClrClosures.IsClosure(subscriber)));
 
     private static string NoLeak(int events, int lists)
     {
@@ -193,6 +207,7 @@ internal sealed class EventSubscriberLeakRule : IRule
                 SubscriptionKind.Recipients => $"{Count(share.Subscribers)} of the {Count(source.Count)} recipients registered with {name} are {subscribers}",
                 SubscriptionKind.Cancellation => $"{of} callbacks registered with the CancellationTokenSource {name} call {subscribers}",
                 SubscriptionKind.Observers => $"{of} observers of {name} call {subscribers}",
+                SubscriptionKind.Waits => $"{of} waits registered with the thread pool call {subscribers}",
                 SubscriptionKind.Handlers => $"{of} handlers in {name} call {subscribers}",
                 _ => $"{of} handlers of {name} call {subscribers}",
             };

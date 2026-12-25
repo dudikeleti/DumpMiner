@@ -62,7 +62,7 @@ internal sealed class HttpClientMisuseRule : IRule
             + "System.Net.Http calls they await, hold two or more different ones of them. .NET Framework, whose HttpClient "
             + "pools connections in another way, is not checked, so the problem is not ruled out there.",
         MessageFormat = CompositeFormat.Parse("{0} HttpClient handlers, each with its own connection pool to {1}, were dropped: a handler made for each use, whose connections no other request reuses."),
-        OtherMessageFormats = [Channels],
+        OtherMessageFormats = [Channels, LostClients.Message],
     };
 
     private static readonly CompositeFormat Channels =
@@ -153,7 +153,15 @@ internal sealed class HttpClientMisuseRule : IRule
             .ToList();
         var reported = ranked.TakeWhile(static g => g.Value.Dropped.Count >= MinHandlers).Take(MaxFindings).ToList();
         var unreadable = new Unreadable(found.Unreadable + uncounted, stages.Unreadable, handlers.Values.Count(static h => h.State == State.Unreadable), rotated.Unreadable);
-        if (reported.Count == 0)
+        List<Finding> lost =
+        [
+            .. LostClients.Find(
+                context,
+                [.. groups.SelectMany(g => g.Value.InUse.SelectMany(m => stages.ByManager.GetValueOrDefault(m) ?? []).Select(s => (g.Key.Origin, s.Address)))],
+                MinHandlers,
+                cancellationToken).Take(MaxFindings - reported.Count),
+        ];
+        if (reported.Count + lost.Count == 0)
         {
             return new RuledOut(NotFound(ranked.Count == 0 ? null : (ranked[0].Origin, ranked[0].Value.Dropped.Count), handlers.Values, unreadable));
         }
@@ -186,7 +194,7 @@ internal sealed class HttpClientMisuseRule : IRule
         string? doubt = DoubtGivenStackGaps(
             unreadable.Total > 0 ? $"{unreadable} could not be read, so a count may miss handlers, or include rotated ones." : null,
             heap.UnscannedThreads.Count);
-        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.OfChannels, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt))]);
+        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.OfChannels, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt)), .. lost]);
     }
 
     /// <summary>

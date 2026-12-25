@@ -23,6 +23,9 @@ internal enum SubscriptionKind
 
     /// <summary>A collection of handlers.</summary>
     Handlers,
+
+    /// <summary>What the thread pool calls when a wait handle is signaled.</summary>
+    Waits,
 }
 
 /// <summary>Something with many subscribers.</summary>
@@ -65,8 +68,9 @@ internal readonly record struct ListedHandler(int List, int Item, ClrObject Call
 /// <param name="Count">How many of its items call something; for a messenger, how many recipients it has.</param>
 /// <param name="Objects">How many objects have it.</param>
 /// <param name="Items">What its items call.</param>
+/// <param name="IsLoose">Whether its items are objects of libraries that say nothing of a subscription but the delegate in each.</param>
 /// <param name="Chains">For the node of each list, a chain of references from a root to it, or to what has the first item of a linked list.</param>
-internal sealed record HandlerList(string Name, SubscriptionKind Kind, bool IsField, long Count, int Objects, IReadOnlyList<ListedHandler> Items, IReadOnlyDictionary<int, RootChain> Chains) : SubscriptionSource(Name, Kind)
+internal sealed record HandlerList(string Name, SubscriptionKind Kind, bool IsField, long Count, int Objects, IReadOnlyList<ListedHandler> Items, bool IsLoose, IReadOnlyDictionary<int, RootChain> Chains) : SubscriptionSource(Name, Kind)
 {
     public override long Count { get; } = Count;
 
@@ -74,9 +78,12 @@ internal sealed record HandlerList(string Name, SubscriptionKind Kind, bool IsFi
 
     /// <summary>
     /// Whether what it has are certainly subscriptions. A collection of delegates that the program made can be something
-    /// else, such as a table of commands, so little memory held through one says nothing.
+    /// else, such as a table of commands, so little memory held through one says nothing, unless its name says what it is.
     /// </summary>
-    public bool IsCertain => Kind != SubscriptionKind.Handlers || (IsField && !ClrTasks.IsProgramMethod(Name));
+    public bool IsCertain => Kind != SubscriptionKind.Handlers || IsMeter || (IsField && !IsLoose && (!ClrTasks.IsProgramMethod(Name) || SubscriptionLists.IsNamedForSubscriptions(Name[(Name.LastIndexOf('.') + 1)..])));
+
+    // A meter calls the observable instruments made with it for as long as it lives: only its own Dispose ends that.
+    private bool IsMeter => Name.StartsWith("System.Diagnostics.Metrics.", StringComparison.Ordinal);
 
     public override IEnumerable<ListedHandler> Handlers(HeapGraph heap, ReferenceGraph graph) => Items;
 

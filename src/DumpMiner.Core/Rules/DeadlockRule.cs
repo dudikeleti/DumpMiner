@@ -23,8 +23,10 @@ internal sealed class DeadlockRule : IRule
             "Reports threads that wait for each other in a cycle, so that none of them can continue. A thread can wait "
             + "for a lock that another one holds: Monitor, which the C# lock statement uses, System.Threading.Lock and, on "
             + ".NET, ReaderWriterLockSlim. It can also wait for a task that another one runs or that continues such a task, for "
-            + "another thread to end, or for a cancellation callback that another one runs. Events and semaphores do not "
-            + "record who gives the signal, so a cycle that passes through one of them is not found.",
+            + "another thread to end, for a cancellation callback that another one runs or, from .NET 9 on, for a static "
+            + "constructor that another one runs. Events and semaphores do not "
+            + "record who gives the signal. A cycle through one of them is found, with medium confidence, when a field has it and "
+            + "all the code of the program that gives the signal runs on threads of the cycle.",
         MessageFormat = CompositeFormat.Parse("Threads {0} wait for each other's locks on {1} in a cycle, so none of them can continue."),
         OtherMessageFormats = [Circle, CircleUnlessEnded],
     };
@@ -103,17 +105,18 @@ internal sealed class DeadlockRule : IRule
         List<string> stackIds = context.AddStacksOf(waiters);
         string[] chainIds = [.. circle.Where(static w => w.Chain.Count > 1).Select(w => context.AddEvidence(DescribeChain(w)))];
         bool forGood = circle.All(static w => w.ForGood);
+        SignalField[] signals = [.. circle.Select(static w => w.Signal).OfType<SignalField>()];
         List<string> waits = [.. circle.Take(MaxWaitsInMessage).Select(Describe)];
         if (circle.Count > MaxWaitsInMessage)
         {
             waits.Add(string.Create(CultureInfo.InvariantCulture, $"and so on through {RuleSupport.Count(circle.Count - MaxWaitsInMessage, "more thread", "more threads")}"));
         }
 
-        string[] types = [.. circle.Select(static w => w.Lock?.LockObject.Type ?? (w.Kind is WaitKind.Task ? null : w.Object?.Type?.DisplayName)).OfType<string>().Distinct(StringComparer.Ordinal)];
+        string[] types = [.. circle.Select(static w => w.Lock?.LockObject.Type ?? w.Initialized?.DisplayName ?? (w.Kind is WaitKind.Task ? null : w.Object?.Type?.DisplayName)).OfType<string>().Distinct(StringComparer.Ordinal)];
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Critical,
-            forGood ? Confidence.High : Confidence.Medium,
+            forGood && signals.Length == 0 ? Confidence.High : Confidence.Medium,
             arguments:
             [
                 new MessageArgument { Text = threads, EvidenceId = tableId ?? stackIds[0] },
@@ -123,11 +126,13 @@ internal sealed class DeadlockRule : IRule
             [
                 .. waiters.Select(static t => Subject.Thread(t.ManagedThreadId)),
                 .. types.Select(Subject.Type),
-                .. context.CallerSubjects(waiters),
+                .. context.CallerSubjects(waiters).Concat(signals.SelectMany(static s => new[] { Subject.Method(s.GivenBy), Subject.Field(s.Field) })).Distinct(),
             ],
             evidenceIds: [.. tableId is null ? Array.Empty<string>() : [tableId], .. stackIds, .. chainIds],
             messageFormat: forGood ? Circle : CircleUnlessEnded,
-            doubt: forGood ? null : "One of the waits has, or may have, a timeout or a cancellation token, which would end it.");
+            doubt: signals.Length > 0 ? "Who gives a signal is read from the code that names its field; code that has the event in another way could give it too."
+                : forGood ? null
+                : "One of the waits has, or may have, a timeout or a cancellation token, which would end it.");
     }
 
     /// <summary>One wait of a cycle, as its message says it.</summary>
@@ -139,9 +144,12 @@ internal sealed class DeadlockRule : IRule
             WaitKind.Lock => $"the lock on {wait.Lock?.LockObject.Type} that thread {on} holds",
             WaitKind.ReaderWriterLock => $"a ReaderWriterLockSlim that thread {on} holds",
             WaitKind.WaitingWriter => $"a ReaderWriterLockSlim that lets thread {on} write first",
+            WaitKind.Task when wait.Chain is [_, .., { Field: SynchronizationContexts.ParentField }] => $"a task that is not done before a child task that thread {on} runs",
             WaitKind.Task => wait.Chain.Count > 1 ? $"a task that continues one that thread {on} runs" : $"a task that thread {on} runs",
             WaitKind.Thread => $"thread {on} to end",
             WaitKind.CancellationCallback => $"a cancellation callback that thread {on} runs",
+            WaitKind.Signal => $"the signal of {wait.Signal!.Field}, which only {wait.Signal.GivenBy} gives, on thread {on}",
+            WaitKind.StaticConstructor => $"the static constructor of {wait.Initialized?.DisplayName}, which thread {on} runs",
             _ => throw new UnreachableException(),
         };
         return $"thread {RuleSupport.Id(wait.Waiter)} waits for {what}";

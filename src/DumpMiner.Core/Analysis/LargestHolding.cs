@@ -12,8 +12,13 @@ namespace DumpMiner.Analysis;
 /// <param name="Objects">How many objects they are.</param>
 /// <param name="Type">Their type.</param>
 /// <param name="Field">The innermost field of a type of the program on the way to them; null when there is none.</param>
+/// <param name="Container">
+/// The innermost such field that one object alone holds, when <paramref name="Field"/> is a field of many objects: where
+/// those objects are kept. Null when there is none.
+/// </param>
+/// <param name="Example">The address of one of them.</param>
 /// <param name="Root">The kind of root that keeps them alive; <see cref="RootKind.Multiple"/> when several do together.</param>
-internal sealed record LargestHolding(long Bytes, long OwnBytes, long Objects, string Type, string? Field, RootKind Root)
+internal sealed record LargestHolding(long Bytes, long OwnBytes, long Objects, string Type, string? Field, string? Container, ulong Example, RootKind Root)
 {
     // An owner below that holds at least this share of the largest owner's memory, in percent, is where the memory is.
     private const int DescentPercent = 80;
@@ -38,13 +43,19 @@ internal sealed record LargestHolding(long Bytes, long OwnBytes, long Objects, s
 
         HeapOwner holder = top;
         string? field = null;
+        string? container = null;
         while (children[holder.Number].SingleOrDefault() is { } child && child.RetainedBytes >= top.RetainedBytes / 100 * DescentPercent)
         {
+            bool oneHolds = holder.ObjectCount == 1;
             holder = child;
-            field = ProgramField(heap, dominators.Graph, holder) ?? field;
+            if (ProgramField(heap, dominators.Graph, holder) is { } next)
+            {
+                field = next;
+                container = oneHolds ? next : container;
+            }
         }
 
-        return new LargestHolding(holder.RetainedBytes, holder.ShallowBytes, holder.ObjectCount, owners.TypeName(holder), field, owners.Root(holder).Kind);
+        return new LargestHolding(holder.RetainedBytes, holder.ShallowBytes, holder.ObjectCount, owners.TypeName(holder), field, container == field ? null : container, dominators.Graph.Address(holder.FirstObject), owners.Root(holder).Kind);
     }
 
     // Types that the compiler makes, such as the state machine of an async method, have names no source shows.

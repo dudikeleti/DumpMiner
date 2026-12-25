@@ -9,22 +9,26 @@ namespace DumpMiner.Corpus.Scenarios;
 
 /// <summary>
 /// Pairs and trios of threads where one waits for another through something other than a <c>lock</c>: a reader-writer
-/// lock, a cancellation callback, a thread, a task, a writer in the queue. In one case the other thread waits for the first
-/// one, a deadlock; in the trap it works, and the same waits end when it is done.
+/// lock, a cancellation callback, a thread, a task, a writer in the queue, a static constructor, an event. In one case the
+/// other thread waits for the first one, a deadlock; in the trap it works, or another one can end the same wait.
 /// </summary>
 internal sealed class PrintShopScenario : Scenario
 {
     private static readonly TimeSpan Work = TimeSpan.FromMinutes(30);
 
+    private static System.Threading.Timer? s_switch;
+
     private readonly bool _deadlocked;
+    private readonly bool _bindery;
     private readonly Dictionary<string, int> _threads = [];
 
-    private PrintShopScenario(string name, string title, string description, bool deadlocked)
+    private PrintShopScenario(string name, string title, string description, bool deadlocked, bool bindery = false)
     {
         Name = name;
         Title = title;
         Description = description;
         _deadlocked = deadlocked;
+        _bindery = bindery;
     }
 
     public static PrintShopScenario Deadlocked { get; } = new(
@@ -45,6 +49,25 @@ internal sealed class PrintShopScenario : Scenario
         "needs no lock: it works for half an hour. Every wait ends when the work does, so a deadlock finding is a false positive.",
         deadlocked: false);
 
+    public static PrintShopScenario DeadlockedInBindery { get; } = new(
+        "deadlock-through-signals",
+        "Deadlocks through a static constructor, an event and a child task",
+        "Three circles in the print shop's bindery. FontUse runs the static constructor of Fonts, which joins FontReader, which calls " +
+        "a method of Fonts and so waits for the static constructor to end. FoldClear holds the lock of a FoldingMachine's sheets and waits " +
+        "for the event _stopped, which only Stop sets, and FoldStop waits in Stop for that lock. BookClose holds the jobs' lock " +
+        "and waits for a task that has ended but for its child, which waits for the lock on the thread BookIndex.",
+        deadlocked: true,
+        bindery: true);
+
+    public static PrintShopScenario SignalsInProgress { get; } = new(
+        "signals-in-progress",
+        "The waits of deadlock-through-signals, which something else ends (trap)",
+        "The threads of deadlock-through-signals wait in the same calls, but FontReader and BookIndex work for half an hour and need " +
+        "nothing that is held, and a timer stops the machine, a StitchingMachine, with SwitchOff, which sets the event without the lock. " +
+        "A deadlock finding is a false positive.",
+        deadlocked: false,
+        bindery: true);
+
     public override string Name { get; }
 
     public override string Title { get; }
@@ -62,28 +85,41 @@ internal sealed class PrintShopScenario : Scenario
 
     public override JsonObject Arrange(ScenarioContext context)
     {
+        string[][] circles = _bindery ? ArrangeBindery() : ArrangeShop();
+
+        // Let the threads go from spinning to blocking.
+        Thread.Sleep(500);
+        return new JsonObject { ["circles"] = new JsonArray([.. circles.Select(Circle)]) };
+    }
+
+    private string[][] ArrangeShop()
+    {
         ChangePriceWhileTheLogCloses();
         FinishJobThatIsCanceled();
         StopCourier();
         CloseLedger();
         PrintListWhileItChanges();
         CountStock();
-
-        // Let the threads go from spinning to blocking.
-        Thread.Sleep(500);
-        return new JsonObject
-        {
-            ["circles"] = new JsonArray(
-                Circle("PriceChange", "AuditClose"),
-                Circle("PressFinish", "PressCancel"),
-                Circle("CourierStop", "CourierWorker"),
-                Circle("LedgerClose", "LedgerWrite"),
-                Circle("ListPrint", "ListCover", "ListChange"),
-                Circle("StockCount", "StockCounter")),
-        };
+        return
+        [
+            ["PriceChange", "AuditClose"],
+            ["PressFinish", "PressCancel"],
+            ["CourierStop", "CourierWorker"],
+            ["LedgerClose", "LedgerWrite"],
+            ["ListPrint", "ListCover", "ListChange"],
+            ["StockCount", "StockCounter"],
+        ];
     }
 
-    private JsonObject Circle(params string[] threads) => new JsonObject
+    private string[][] ArrangeBindery()
+    {
+        ReadFonts();
+        ClearMachine();
+        CloseBook();
+        return [["FontUse", "FontReader"], ["FoldClear", "FoldStop"], ["BookClose", "BookIndex"]];
+    }
+
+    private JsonNode Circle(string[] threads) => new JsonObject
     {
         ["threads"] = new JsonArray([.. threads.Select(t => (JsonNode)new JsonObject { ["name"] = t, ["managedThreadId"] = _threads[t] })]),
     };
@@ -233,6 +269,78 @@ internal sealed class PrintShopScenario : Scenario
         })));
         counting.Wait();
         WaitUntilBlocked(count);
+    }
+
+    private void ReadFonts()
+    {
+        using var reading = new ManualResetEventSlim();
+        FontFolder.Read = found =>
+        {
+            Note("FontReader");
+            reading.Set();
+            found(_deadlocked ? "Garamond" : DoWork("Garamond"));
+        };
+        Thread use = Run("FontUse", static () => _ = Fonts.Count);
+        reading.Wait();
+        WaitUntilBlocked(use);
+    }
+
+    private void ClearMachine()
+    {
+        using var clearing = new ManualResetEventSlim();
+        var folding = new FoldingMachine();
+        var stitching = new StitchingMachine();
+        Thread clear = Run("FoldClear", () =>
+        {
+            if (_deadlocked)
+            {
+                folding.Clear(clearing.Set);
+            }
+            else
+            {
+                stitching.Clear(clearing.Set);
+            }
+        });
+        clearing.Wait();
+        Thread stop = Run("FoldStop", _deadlocked ? folding.Stop : stitching.Stop);
+        if (!_deadlocked)
+        {
+            s_switch = new System.Threading.Timer(static machine => ((StitchingMachine)machine!).SwitchOff(), stitching, Work, Timeout.InfiniteTimeSpan);
+        }
+
+        WaitUntilBlocked(clear, stop);
+    }
+
+    private void CloseBook()
+    {
+        using var indexing = new ManualResetEventSlim();
+        var book = new JobBook();
+        Thread close = Run("BookClose", () => book.Close(() => Task.Factory.StartNew(
+            () =>
+            {
+                _ = Task.Factory.StartNew(
+                    () =>
+                    {
+                        Note("BookIndex");
+                        indexing.Set();
+                        if (_deadlocked)
+                        {
+                            book.Copies();
+                        }
+                        else
+                        {
+                            DoWork("indexed");
+                        }
+                    },
+                    CancellationToken.None,
+                    TaskCreationOptions.LongRunning | TaskCreationOptions.AttachedToParent,
+                    TaskScheduler.Default);
+            },
+            CancellationToken.None,
+            TaskCreationOptions.None,
+            TaskScheduler.Default)));
+        indexing.Wait();
+        WaitUntilBlocked(close);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

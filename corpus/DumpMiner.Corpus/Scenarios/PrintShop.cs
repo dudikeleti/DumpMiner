@@ -145,7 +145,7 @@ internal sealed class Courier
 /// <summary>The day's sales, saved by code that has only an async form.</summary>
 internal sealed class SalesLedger(Action<SalesLedger> write)
 {
-    private readonly List<decimal> _sales = [12.50m, 3.60m];
+    private readonly List<decimal> _sales = Enumerable.Repeat(12.50m, 2).ToList();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public decimal Sum()

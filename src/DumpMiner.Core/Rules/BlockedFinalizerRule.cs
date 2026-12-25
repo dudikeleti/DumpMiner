@@ -155,6 +155,8 @@ internal sealed class BlockedFinalizerRule : IRule
         WaitKind.ReaderWriterLock => $"a reader-writer lock held by thread {RuleSupport.Id(wait.On)}",
         WaitKind.WaitingWriter => $"a reader-writer lock that thread {RuleSupport.Id(wait.On)} waits to write",
         WaitKind.CancellationCallback => $"a cancellation callback that thread {RuleSupport.Id(wait.On)} runs",
+        WaitKind.StaticConstructor => $"a static constructor that thread {RuleSupport.Id(wait.On)} runs",
+        WaitKind.Signal => $"a signal that only code on thread {RuleSupport.Id(wait.On)} gives",
         _ => null,
     };
 

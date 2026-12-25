@@ -190,7 +190,7 @@ public sealed class AsyncHangRuleTests
     public void Calls_that_await_each_other_in_a_circle_are_reported_with_what_each_awaits(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Facts["circles"] is not JsonArray circles)
+        if (corpusCase.Scenario != "async-circles" || corpusCase.Facts["circles"] is not JsonArray circles)
         {
             return;
         }

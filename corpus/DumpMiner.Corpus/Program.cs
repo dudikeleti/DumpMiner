@@ -2,7 +2,26 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.CommandLine;
+using System.Globalization;
 using DumpMiner.Corpus;
+using DumpMiner.Corpus.Scenarios;
+using DumpMiner.Corpus.Scenarios.DeedArchive;
+
+if (args is ["scenario", JournalInMainScenario.ScenarioName])
+{
+    // The scenario is about what nothing but a variable of Main holds.
+    var journal = new Queue<JournalEntry>();
+    JournalInMainScenario.Work(journal);
+    int exitCode = ScenarioHost.Run(JournalInMainScenario.ScenarioName);
+    GC.KeepAlive(journal);
+    return exitCode;
+}
+
+if (args is ["lines", var lines])
+{
+    // The process that the scenarios about another process's output start.
+    return Tools.Write(int.Parse(lines, CultureInfo.InvariantCulture));
+}
 
 var outOption = new Option<DirectoryInfo>("--out") { Description = "Folder to write the corpus to.", Required = true };
 var scenarioOption = new Option<string[]>("--scenario")

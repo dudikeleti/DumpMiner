@@ -110,6 +110,34 @@ internal sealed record ThreadActivity(
     /// <summary>The method that made the blocking call; null when no frame outside the core library is on the stack.</summary>
     public ClrMethod? Caller => CallerIndex < 0 ? null : Frames[CallerIndex].Method;
 
+    /// <summary>
+    /// The name of <see cref="Caller"/>. When that is a method of .NET that runs a delegate of the program, and the compiler
+    /// put the delegate's method into it, as it does with the body of a hot parallel loop, the name of that method: the
+    /// object of .NET's method has the delegate.
+    /// </summary>
+    public string? CallerName()
+    {
+        if (Caller is not { } caller)
+        {
+            return null;
+        }
+
+        string name = ClrMapping.MethodName(caller);
+        if (ClrTasks.IsProgramMethod(name) || !ClrClosures.IsClosure(caller.Type))
+        {
+            return name;
+        }
+
+        string[] bodies =
+        [
+            .. Roots().Where(r => r.Index == CallerIndex).Select(static r => r.Object).Where(static o => ClrClosures.IsClosure(o.Type!)).DistinctBy(static o => o.Address)
+                .SelectMany(static o => o.Type!.Fields.Where(static f => f.IsObjectReference).Select(f => f.ReadObject(o.Address, interior: false)))
+                .Where(static d => d is { IsValid: true, Type: { } type } && ClrDelegates.IsDelegate(type))
+                .Select(static d => ClrDelegates.Method(d)).OfType<ClrMethod>().Select(ClrMapping.MethodName).Where(ClrTasks.IsProgramMethod).Distinct(StringComparer.Ordinal),
+        ];
+        return bodies is [var body] ? body : name;
+    }
+
     /// <summary>The objects that the frames of the thread refer to, each with the index of its frame.</summary>
     public IEnumerable<(ClrObject Object, int Index)> Roots()
     {
@@ -394,14 +422,20 @@ internal sealed record ThreadActivity(
 
     /// <summary>
     /// Whether the outermost task wait above <paramref name="callerIndex"/>, the API the caller used, has no timeout and
-    /// no cancellation token: <c>Task.Result</c>, an awaiter's <c>GetResult</c>, <c>Task.Wait()</c> or
-    /// <c>Task.WaitAll(tasks)</c>. The JIT can inline <c>Task.Wait()</c> into its caller, which leaves
+    /// no cancellation token: <c>Task.Result</c>, an awaiter's <c>GetResult</c>, <c>Task.Wait()</c>,
+    /// <c>Task.RunSynchronously()</c> or <c>Task.WaitAll(tasks)</c>. The JIT can inline <c>Task.Wait()</c> into its caller, which leaves
     /// <c>Wait(Int32, CancellationToken)</c> on the stack, so that one counts as a wait that can time out.
     /// </summary>
     internal static bool WaitsUntilCompletion(ReadOnlySpan<FrameDescription> frames, int callerIndex)
     {
         for (int i = callerIndex - 1; i >= 0; i--)
         {
+            // Task.RunSynchronously waits for the task when its scheduler runs it on another thread.
+            if (frames[i] is { Type: "System.Threading.Tasks.Task", Method: "RunSynchronously" or "InternalRunSynchronously", InCoreLibrary: true })
+            {
+                return true;
+            }
+
             if (frames[i] is { Type: { } type, InCoreLibrary: true } frame && IsTaskWait(type, frame.Method))
             {
                 return (type, frame.Method) switch

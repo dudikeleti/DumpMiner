@@ -17,6 +17,8 @@ internal sealed class SubscriptionLists
 {
     private const string CallbackNode = ClrHosts.CallbackType;
     private const string CancellationToken = "System.Threading.CancellationToken";
+    private const string RegisteredWait = "System.Threading.RegisteredWaitHandle";
+    private const string RegisteredWaits = "the waits registered with the thread pool";
 
     // The key of the maps that the MVVM Toolkit's messenger keeps its recipients in.
     private const string Recipient = ".Mvvm.Messaging.StrongReferenceMessenger+Recipient";
@@ -40,7 +42,7 @@ internal sealed class SubscriptionLists
         "System.Threading.ThreadPoolWorkQueue",
     ];
 
-    // What the types that stand between a list and a handler are called.
+    // What the types that stand between a list and a handler are called, and the fields that have such lists.
     private static readonly string[] SubscriptionWords = ["Subscri", "Handler", "Observer", "Listener", "Callback", "Registration", "Subject", "EventInvoke", "System.Reactive."];
 
     // Types that only pass on what they are part of: the field to name is above them.
@@ -78,6 +80,12 @@ internal sealed class SubscriptionLists
         /// <summary>A callback registered with a cancellation token source: an item of a linked list.</summary>
         Callback,
 
+        /// <summary>The waits that one of the thread pool's wait threads watches.</summary>
+        Waits,
+
+        /// <summary>An object of a library whose name does not tell that it stands between a list and a delegate.</summary>
+        Library,
+
         /// <summary>An object that can stand between a list and a delegate.</summary>
         Link,
     }
@@ -94,6 +102,7 @@ internal sealed class SubscriptionLists
     private List<HandlerList> Find(IReadOnlySet<int> events)
     {
         List<int> arrays = [];
+        List<int> waits = [];
         HashSet<int> queued = [];
         Dictionary<ulong, List<int>> callbacks = [];
         for (int node = _graph.FirstObject; node < _graph.NodeCount; node++)
@@ -107,6 +116,9 @@ internal sealed class SubscriptionLists
             {
                 case TypeKind.Array when _graph.Graph.Successors(node).Length >= _minHandlers && !events.Contains(node):
                     arrays.Add(node);
+                    break;
+                case TypeKind.Waits:
+                    waits.Add(node);
                     break;
                 case TypeKind.Queue:
                     foreach (int part in _graph.Graph.Successors(node))
@@ -128,6 +140,11 @@ internal sealed class SubscriptionLists
             {
                 found.Add(list);
             }
+        }
+
+        if (Waits(waits) is { } registeredWaits)
+        {
+            found.Add(registeredWaits);
         }
 
         foreach (int array in arrays)
@@ -166,7 +183,35 @@ internal sealed class SubscriptionLists
         return registered >= _minHandlers
             ? new Found(
                 _heap.GetObject(registrations).TryReadObjectField("Source", out ClrObject source) && source.IsValid ? source.Address : registrations,
-                registrations, nodes, handlers, registered, SubscriptionKind.Cancellation, [.. nodes.Select(_graph.Address)])
+                registrations, nodes, handlers, registered, SubscriptionKind.Cancellation, [.. nodes.Select(_graph.Address)], IsLoose: false)
+            : null;
+    }
+
+    // What the thread pool calls when wait handles are signaled. Each of its wait threads watches at most 63 of them. Code
+    // that still has the handle of a wait can end it.
+    private Found? Waits(List<int> arrays)
+    {
+        List<ListedHandler> handlers = [];
+        foreach (int array in arrays)
+        {
+            foreach (int wait in _graph.Graph.Successors(array))
+            {
+                if (_heap.GetObject(_graph.Address(wait)).TryReadObjectField("_callbackHelper", out ClrObject helper) && helper.IsValid &&
+                    helper.TryReadObjectField("_waitOrTimerCallback", out ClrObject callback) && callback.IsValid && ClrDelegates.IsDelegate(callback.Type!))
+                {
+                    // A static method, and a lambda that captures nothing, work on the state.
+                    bool usesState = ClrDelegates.Target(callback) is not { Type.DisplayName: { } target } || target.EndsWith("+<>c", StringComparison.Ordinal);
+                    ClrObject called = usesState && helper.TryReadObjectField("_state", out ClrObject state) ? state : callback;
+                    if (called is { IsValid: true, Type: not null } && _graph.NodeOf(called.Address) is >= 0 and var node)
+                    {
+                        handlers.Add(new ListedHandler(array, wait, called, node, [wait]));
+                    }
+                }
+            }
+        }
+
+        return handlers.Count >= _minHandlers
+            ? new Found(_graph.Address(arrays[0]), _graph.Address(arrays[0]), arrays, handlers, handlers.Count, SubscriptionKind.Waits, [], IsLoose: false)
             : null;
     }
 
@@ -179,6 +224,7 @@ internal sealed class SubscriptionLists
         List<ListedHandler> handlers = [];
         HashSet<ulong> inside = [];
         HashSet<int> read = [];
+        bool loose = false;
         int registered = 0;
         for (int i = 0; i < items.Length; i++)
         {
@@ -202,6 +248,7 @@ internal sealed class SubscriptionLists
             else
             {
                 handlers.AddRange(ThroughLinks(array, item, inside));
+                loose |= handlers.Count > before && Kind(item) == TypeKind.Library;
             }
 
             registered += handlers.Count > before ? 1 : 0;
@@ -211,7 +258,8 @@ internal sealed class SubscriptionLists
             ? new Found(
                 _graph.Address(array), _graph.Address(array), [array], handlers, registered,
                 messenger ? SubscriptionKind.Recipients : type.Contains("System.Reactive.", StringComparison.Ordinal) || type.StartsWith("System.IObserver<", StringComparison.Ordinal) ? SubscriptionKind.Observers : SubscriptionKind.Handlers,
-                inside)
+                inside,
+                loose)
             : null;
     }
 
@@ -224,26 +272,41 @@ internal sealed class SubscriptionLists
             return Single(item, item).Select(d => new ListedHandler(array, item, d.Delegate, d.Witness));
         }
 
-        if (Kind(item) is not (TypeKind.Link or TypeKind.Array))
+        if (Kind(item) is not (TypeKind.Link or TypeKind.Array or TypeKind.Library))
         {
             return [];
         }
 
+        // Other parts of the library can have the object too, as a listener has the instruments it reads. So the delegate
+        // is what it keeps, whoever has the object itself.
+        bool isLoose = Kind(item) == TypeKind.Library;
         List<(int Node, int Witness)> links = [(item, item)];
         HashSet<int> seen = [item];
-        List<(int Node, int Witness)> delegates = [];
+        List<(int Link, int Node, int Witness)> delegates = [];
         for (int next = 0; next < links.Count && links.Count <= MaxLinks; next++)
         {
             (int node, int witness) = links[next];
+
+            // A library that keeps a delegate with a result calls it for that, as an instrument that is read again and again does.
+            bool isLibrary = Kind(node) == TypeKind.Library;
             foreach (int child in _graph.Graph.Successors(node))
             {
                 TypeKind kind = Kind(child);
-                if (kind is not (TypeKind.Link or TypeKind.Array or TypeKind.Delegate) || !IsOnlyFor(child, seen) || !seen.Add(child))
+                bool isDelegate = kind == TypeKind.Delegate || (isLibrary && kind == TypeKind.Factory);
+                if (!(isDelegate || kind is TypeKind.Link or TypeKind.Array || (isLibrary && kind == TypeKind.Library)) || !IsOnlyFor(child, seen) || !seen.Add(child))
                 {
                     continue;
                 }
 
-                (kind == TypeKind.Delegate ? delegates : links).Add((child, _dominators.Index.IsDeadEnd(child) ? witness : child));
+                int own = _dominators.Index.IsDeadEnd(child) ? witness : child;
+                if (isDelegate)
+                {
+                    delegates.Add((node, child, own));
+                }
+                else
+                {
+                    links.Add((child, own));
+                }
             }
         }
 
@@ -255,9 +318,9 @@ internal sealed class SubscriptionLists
         inside.UnionWith(seen.Select(_graph.Address));
         return
         [
-            .. delegates.SelectMany(d => Single(d.Node, d.Witness))
+            .. delegates.SelectMany(d => Single(d.Node, isLoose ? d.Node : d.Witness).Select(each => (d.Link, d.Node, each.Delegate, each.Witness)))
                 .Where(d => ClrDelegates.Target(d.Delegate) is not { } target || !seen.Contains(_graph.NodeOf(target.Address)))
-                .Select(d => new ListedHandler(array, item, d.Delegate, d.Witness)),
+                .Select(d => isLoose ? new ListedHandler(d.Link, d.Node, d.Delegate, d.Witness) : new ListedHandler(array, item, d.Delegate, d.Witness)),
         ];
 
         bool IsOnlyFor(int child, HashSet<int> links) => _dominators.Index.IsDeadEnd(child) || (_dominators.Index.KeptNumber(child) >= 0 && links.Contains(_dominators.Index.Dominator(child)));
@@ -291,6 +354,7 @@ internal sealed class SubscriptionLists
                         : g.Sum(static l => (long)l.List.Registered),
                     g.Select(static l => l.Owner.Address).Distinct().Count(),
                     [.. g.SelectMany(static l => l.List.Handlers)],
+                    g.All(static l => l.List.IsLoose),
                     Chains(g.Select(static l => l.List), holders))),
         ];
     }
@@ -302,7 +366,7 @@ internal sealed class SubscriptionLists
         {
             if (holders.ChainTo(list.Container) is { } chain)
             {
-                foreach (int node in list.Lists)
+                foreach (int node in list.Lists.Concat(list.Handlers.Select(static h => h.List)))
                 {
                     chains[node] = chain;
                 }
@@ -316,6 +380,11 @@ internal sealed class SubscriptionLists
     // and its handlers often point back at it, and a token is a copy that many objects have.
     private (string Name, bool IsField, ulong Address) OwnerOf(Found list, HeapHolders holders)
     {
+        if (list.Kind == SubscriptionKind.Waits)
+        {
+            return (RegisteredWaits, false, list.Address);
+        }
+
         ulong address = list.Address;
         HashSet<ulong> subscribers = [.. list.Handlers.Select(static h => h.Called.Address)];
         string? nearest = null;
@@ -361,7 +430,7 @@ internal sealed class SubscriptionLists
         string name = type.DisplayName ?? "";
         if (type.IsArray)
         {
-            return TypeKind.Array;
+            return name == $"{RegisteredWait}[]" ? TypeKind.Waits : TypeKind.Array;
         }
 
         if (ClrDelegates.IsDelegate(type))
@@ -371,11 +440,20 @@ internal sealed class SubscriptionLists
                 : TypeKind.Delegate;
         }
 
+        if (name == RegisteredWait)
+        {
+            return TypeKind.Library;
+        }
+
         return name == CallbackNode ? TypeKind.Callback
             : QueuePrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)) ? TypeKind.Queue
-            : _heap.IsContainer(type) || SubscriptionWords.Any(w => WithoutArguments(name).Contains(w, StringComparison.Ordinal)) ? TypeKind.Link
+            : _heap.IsContainer(type) || IsNamedForSubscriptions(WithoutArguments(name)) ? TypeKind.Link
+            : type.ContainsPointers && !ClrTasks.IsProgramMethod(name) && !ClrTasks.IsTask(type) && !name.StartsWith("System.Lazy<", StringComparison.Ordinal) ? TypeKind.Library
             : TypeKind.Other;
     }
+
+    /// <summary>Whether a type or a field is called by a word for a subscription or for what has them.</summary>
+    public static bool IsNamedForSubscriptions(string name) => SubscriptionWords.Any(w => name.Contains(w, StringComparison.OrdinalIgnoreCase));
 
     // Task<OrderHandler> is not a handler.
     private static string WithoutArguments(string name)
@@ -409,5 +487,6 @@ internal sealed class SubscriptionLists
     /// <param name="Registered">How many of its items call something.</param>
     /// <param name="Kind">What it is.</param>
     /// <param name="Inside">The objects between the list and the delegates.</param>
-    private sealed record Found(ulong Address, ulong Container, IReadOnlyList<int> Lists, List<ListedHandler> Handlers, int Registered, SubscriptionKind Kind, HashSet<ulong> Inside);
+    /// <param name="IsLoose">As in <see cref="HandlerList"/>.</param>
+    private sealed record Found(ulong Address, ulong Container, IReadOnlyList<int> Lists, List<ListedHandler> Handlers, int Registered, SubscriptionKind Kind, HashSet<ulong> Inside, bool IsLoose);
 }

@@ -28,6 +28,7 @@ internal static class BuiltInRules
         new MemberUsageRule(),
         new EventSubscriberLeakRule(),
         new AppendOnlyCollectionRule(),
+        new QueueBacklogRule(),
         new MemoryCacheWithoutLimitRule(),
         new LongLivedDbContextRule(),
         new LargeRetentionRule(),

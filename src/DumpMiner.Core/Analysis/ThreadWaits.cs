@@ -27,6 +27,12 @@ internal enum WaitKind
 
     /// <summary>The end of a cancellation callback that the other thread runs.</summary>
     CancellationCallback,
+
+    /// <summary>The end of a static constructor that the other thread runs: until then no other thread may use the type.</summary>
+    StaticConstructor,
+
+    /// <summary>A signal that no code but the other thread's gives: an event that it sets, or a semaphore that it releases.</summary>
+    Signal,
 }
 
 /// <summary>One thread that cannot go on before another one does.</summary>
@@ -40,13 +46,19 @@ internal sealed record ThreadWait(ClrThread Waiter, ClrThread On, WaitKind Kind,
     /// <summary>The lock that <see cref="WaitKind.Lock"/> is about.</summary>
     public ContendedLock? Lock { get; init; }
 
+    /// <summary>The type whose static constructor <see cref="WaitKind.StaticConstructor"/> is about.</summary>
+    public ClrType? Initialized { get; init; }
+
+    /// <summary>The field that <see cref="WaitKind.Signal"/> is about, and the method that gives the signal.</summary>
+    public SignalField? Signal { get; init; }
+
     /// <summary>For <see cref="WaitKind.Task"/>, the references from the task that the other thread runs to the task waited for.</summary>
     public IReadOnlyList<ChainLink> Chain { get; init; } = [];
 }
 
 /// <summary>
 /// The waits of one thread for another that the dump shows, beyond the locks of <see cref="LockTable"/>: tasks,
-/// reader-writer locks, threads and cancellation callbacks. Each is a wait that the other thread has to end, so threads
+/// reader-writer locks, threads, cancellation callbacks, static constructors and signals. Each is a wait that the other thread has to end, so threads
 /// that wait for each other in a circle are deadlocked.
 /// </summary>
 internal sealed class ThreadWaits
@@ -99,6 +111,7 @@ internal sealed class ThreadWaits
         }
 
         List<(ThreadActivity Activity, ClrObject Lock, bool Writes)> slim = [];
+        List<(ThreadActivity Activity, ClrType User)> uninitialized = [];
         foreach (ThreadActivity activity in activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -114,6 +127,10 @@ internal sealed class ThreadWaits
             {
                 AddJoin(activity);
             }
+            else if (UserOfUninitialized(activity) is { } user)
+            {
+                uninitialized.Add((activity, user));
+            }
             else
             {
                 AddCancellationCallback(activity);
@@ -121,7 +138,9 @@ internal sealed class ThreadWaits
         }
 
         AddSlimLocks(slim, activities);
+        AddStaticConstructors(uninitialized, activities);
         AddTasks(activities, cancellationToken);
+        AddSignals(activities, cancellationToken);
         Circles = ReadCircles();
     }
 
@@ -223,6 +242,81 @@ internal sealed class ThreadWaits
                 {
                     Add(new(activity.Thread, thread, kind, slim, forGood));
                 }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The type of the method that uses a type whose static constructor has not ended, where the thread waits in the
+    /// runtime for that: null when it does not. From .NET 9 on the runtime waits in a method of its own.
+    /// </summary>
+    private static ClrType? UserOfUninitialized(ThreadActivity activity)
+    {
+        ClrMethod[] methods = [.. activity.Frames.Select(static f => f.Method).OfType<ClrMethod>()];
+        return methods is [{ Type.Name: "System.Runtime.CompilerServices.InitHelpers" }, ..]
+            ? methods.FirstOrDefault(static m => m.Type.Name?.StartsWith("System.Runtime.CompilerServices.", StringComparison.Ordinal) == false)?.Type
+            : null;
+    }
+
+    /// <summary>
+    /// Who runs the static constructor that each of these threads waits for: a thread whose stack holds the constructor. Of
+    /// several, the one that initializes the type whose own method waits.
+    /// </summary>
+    private void AddStaticConstructors(List<(ThreadActivity Activity, ClrType User)> waiting, IReadOnlyList<ThreadActivity> activities)
+    {
+        if (waiting.Count == 0)
+        {
+            return;
+        }
+
+        (ClrThread Thread, ClrType Type)[] running =
+            [.. activities.SelectMany(static a => a.Frames.Select(static f => f.Method).OfType<ClrMethod>().Where(static m => m.Name == ".cctor").Select(m => (a.Thread, m.Type)))];
+        foreach ((ThreadActivity activity, ClrType user) in waiting)
+        {
+            (ClrThread Thread, ClrType Type)[] others = [.. running.Where(r => r.Thread.Address != activity.Thread.Address)];
+            if ((others.Length == 1 ? others : [.. others.Where(r => r.Type.MethodTable == user.MethodTable || r.Type.Name == user.Name)]) is [var (thread, type)])
+            {
+                Add(new(activity.Thread, thread, WaitKind.StaticConstructor, Object: null, ForGood: true) { Initialized = type });
+            }
+        }
+    }
+
+    /// <summary>
+    /// The threads that wait for a signal that only a thread that waits for them, directly or not, can give. Who gives a
+    /// signal is read from the code, and only for these, as every other wait for a signal is no part of a circle.
+    /// </summary>
+    private void AddSignals(IReadOnlyList<ThreadActivity> activities, CancellationToken cancellationToken)
+    {
+        if (_session is null)
+        {
+            return;
+        }
+
+        ILookup<ulong, ulong> waiters = _waits.Values.SelectMany(static w => w).ToLookup(static w => w.On.Address, static w => w.Waiter.Address);
+        SignalCode? code = null;
+        foreach (ThreadActivity activity in activities.Where(a => a is { Blocking: Blocking.Wait, WaitsForTask: false, Caller: not null } && waiters.Contains(a.Thread.Address)).ToList())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            code ??= new SignalCode(_session, _runtime);
+            if (_waits.ContainsKey(activity.Thread.Address) || code.WaitedOn(activity.Caller!) is not var (field, forGood))
+            {
+                continue;
+            }
+
+            HashSet<ulong> stuck = [activity.Thread.Address];
+            List<ulong> pending = [activity.Thread.Address];
+            for (int next = 0; next < pending.Count; next++)
+            {
+                pending.AddRange(waiters[pending[next]].Where(stuck.Add));
+            }
+
+            if (code.GivenBy(
+                field,
+                activity,
+                [.. activities.Where(a => a.Thread.Address != activity.Thread.Address && stuck.Contains(a.Thread.Address))],
+                activities.Where(a => !stuck.Contains(a.Thread.Address))) is var (thread, signal))
+            {
+                Add(new(activity.Thread, thread.Thread, WaitKind.Signal, Object: null, forGood) { Signal = signal });
             }
         }
     }

@@ -274,8 +274,8 @@ internal sealed class SynchronizationContexts
     }
 
     /// <summary>
-    /// The objects that cannot go on before <paramref name="obj"/> runs or completes: the continuations of a task, the
-    /// target of a callback, the state machine a .NET Framework runner resumes, the continuation that a wrapper for
+    /// The objects that cannot go on before <paramref name="obj"/> runs or completes: the continuations of a task and the
+    /// task it is attached to, the target of a callback, the state machine a .NET Framework runner resumes, the continuation that a wrapper for
     /// tracing runs, the task a state machine completes, the action or task of a continuation, and the task of a
     /// runtime-async call that awaits a task. Of a task's list of continuations, the first
     /// <paramref name="maxContinuations"/>.
@@ -292,6 +292,11 @@ internal sealed class SynchronizationContexts
             if (Reference(obj, "m_continuationObject") is { } continuation)
             {
                 yield return continuation;
+            }
+
+            if (AttachedParent(obj) is { } parent)
+            {
+                yield return parent;
             }
         }
         else if (ClrDelegates.IsDelegate(type))
@@ -353,6 +358,15 @@ internal sealed class SynchronizationContexts
             }
         }
     }
+
+    /// <summary>Where a task that is attached to another, its parent, refers to it: the parent does not complete before it.</summary>
+    internal const string ParentField = "m_contingentProperties.m_parent";
+
+    // A parallel loop or query starts its parts as such tasks.
+    private static ChainLink? AttachedParent(ClrObject task) =>
+        ClrTasks.State(task) is { } state && (state & 0x4) != 0 && Reference(task, "m_contingentProperties") is { } properties && Reference(properties.Object, "m_parent") is { } parent
+            ? new(parent.Object, ParentField)
+            : null;
 
     /// <summary>
     /// The task an async method's state machine completes, from its builder: <c>&lt;&gt;t__builder.m_task</c>, or
