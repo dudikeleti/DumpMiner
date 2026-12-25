@@ -225,8 +225,11 @@ public sealed class StackReportTests
                     return;
                 }
 
-                // Only a frame at the thread's own stack pointer stands at an instruction; every other waits for a call to return.
-                ulong at = Address(frame.InstructionPointer) - (walked == 0 && Address(frame.StackPointer) == registers.StackPointer ? 0UL : 1UL);
+                // Only a frame at the thread's own stack pointer stands at an instruction, and one whose instruction the
+                // processor refused: the exception keeps that address. Every other waits for a call to return.
+                bool refused = walked > 0 && items[walked - 1].Name == ThreadWalk.FaultFrameName
+                    && thread.CurrentException?.StackTrace is [var kept, ..] && (kept.StackPointer, kept.InstructionPointer) == (Address(frame.StackPointer), Address(frame.InstructionPointer));
+                ulong at = Address(frame.InstructionPointer) - (refused || (walked == 0 && Address(frame.StackPointer) == registers.StackPointer) ? 0UL : 1UL);
                 // The wrapper of an async method runs none of its IL, so a map to IL is to other IL.
                 if (IsAsyncWrapper(session, method, metadata) is { } wrapper)
                 {
@@ -347,6 +350,8 @@ public sealed class StackReportTests
                         Assert.Equal((null, false, null, null, null, null), (variable.Home, variable.InRegister, variable.Value, variable.Address, variable.ObjectType, variable.Fields));
                         continue;
                     }
+
+                    Assert.True(variable is not { Kind: ObjectValueKind.Struct, Home: { } place } || memory.Read(Address(place), out byte _), $"{where}: nothing is at the home of {variable}.");
 
                     // A reference, or the ref a struct's method has to its struct, is the pointer its home holds; the type
                     // is that of the object the heap has there.

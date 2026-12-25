@@ -73,8 +73,7 @@ internal static class NativeStack
         // A thread stops in the runtime's write barrier as managed code stores a reference in an object: the barrier has
         // no unwind information and keeps nothing on the stack, so the code that called it is on top of it.
         bool InWriteBarrier(X64Registers registers) =>
-            runtime is not null && registers.RipIsExact
-            && stack.TryReadPointer(registers.StackPointer, out ulong caller) && IsManaged(caller) && ClrCode.InRuntimeCopy(runtime, memory, registers.Rip);
+            runtime is not null && stack.TryReadPointer(registers.StackPointer, out ulong caller) && IsManaged(caller) && ClrCode.InRuntimeCopy(runtime, memory, registers.Rip);
 
         List<(X64Registers Registers, NativeFrameSource Source, int After)> starts = [];
         if (ThreadRegisters.OfX64(memory, osThreadId) is { } stopped)

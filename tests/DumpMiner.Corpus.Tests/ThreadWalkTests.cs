@@ -74,7 +74,8 @@ public sealed class ThreadWalkTests
             foreach (ClrStackRoot root in thread.EnumerateStackRoots())
             {
                 Assert.True(root.IsInterior || root.Object.IsNull || root.Object.IsValid, $"Thread {thread.ManagedThreadId} refers to {root.Object.Address:x}, which is no object.");
-                if (root is { Address: 0, RegisterName: { } register, StackFrame: { } holder } && callers.TryGetValue(holder.StackPointer, out ClrStackFrame? frame) && Register(corpusCase.Architecture, frame.Context, register) is { } value)
+                // Of a reference to a struct on the stack or to a field, the library names the object there.
+                if (root is { Address: 0, IsInterior: false, RegisterName: { } register, StackFrame: { } holder } && callers.TryGetValue(holder.StackPointer, out ClrStackFrame? frame) && Register(corpusCase.Architecture, frame.Context, register) is { } value)
                 {
                     Assert.True(value == root.Object.Address, $"Thread {thread.ManagedThreadId}, {holder.Method}: {register} is {value:x}, and the frame refers to {root.Object.Address:x}.");
                     inRegisters++;
@@ -117,9 +118,14 @@ public sealed class ThreadWalkTests
             ulong read = ThreadWalk.CodeAddress(frames[at], frames[at - 1]);
             Assert.True(read == kept.InstructionPointer, $"Thread {thread.ManagedThreadId}, {method.Signature}: read at {read:x}, and the exception kept {kept.InstructionPointer:x}.");
 
-            StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
-            ThreadFrame frame = Assert.Single(report.Frames!.Items, f => f.Kind == FrameKind.Managed && f.StackPointer == Hex.Address(kept.StackPointer));
-            Assert.Equal((method.Signature, StackReport.IlOffset(method, kept.InstructionPointer, session).Offset), (method.Signature, frame.IlOffset));
+            // The whole report takes long to read: only where the byte before belongs to other IL.
+            int? offset = StackReport.IlOffset(method, kept.InstructionPointer, session).Offset;
+            if (offset != StackReport.IlOffset(method, kept.InstructionPointer - 1, session).Offset)
+            {
+                StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
+                ThreadFrame frame = Assert.Single(report.Frames!.Items, f => f.Kind == FrameKind.Managed && f.StackPointer == Hex.Address(kept.StackPointer));
+                Assert.Equal((method.Signature, offset), (method.Signature, frame.IlOffset));
+            }
         }
 
         Assert.NotEqual(0, crashes);

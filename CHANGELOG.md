@@ -263,6 +263,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - `stack` could show the line of the statement before the one that failed, or no line,
   for a `NullReferenceException` in optimized code: in 25 of 153 such crashes in the test
   programs. It took the method for one that waits for a call to return.
+- In a Linux dump, reading near address 0 gave bytes of the dump's list of threads
+  instead of nothing: ClrMD's memory-mapped reader takes that list for memory. `stack`
+  could show such bytes as the fields of a struct.
 - `async`, the desktop app's list of async calls and some rules could end with a
   segmentation fault on a dump of .NET 10 or earlier in which a thread throws an
   exception. The runtime's data access library reads the thread's registers there at

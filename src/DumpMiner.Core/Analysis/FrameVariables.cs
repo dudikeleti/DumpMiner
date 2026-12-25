@@ -157,7 +157,8 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             ObjectType = null,
             Fields = null,
         };
-        if (variable.Bytes is not { } bytes)
+        // Of optimized code, the library can name a place for a struct where the process has no memory.
+        if (variable.Bytes is not { } bytes || (kind == ObjectValueKind.Struct && variable.Home is { } place && !runtime.DataTarget.DataReader.Read(place, out byte _)))
         {
             return empty with { Home = null, InRegister = false };
         }

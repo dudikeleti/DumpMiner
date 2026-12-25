@@ -188,6 +188,7 @@ public sealed partial class DumpSession : IDisposable
             {
                 target = MachOThreadStates.LoadDump(fullPath, targetOptions);
                 owned.Add(target);
+                CoreNotes.LeaveOutOfMemory(target.DataReader);
                 clrs = target.ClrVersions;
             }
             catch (Exception ex) when (truncation is not null && ex is not OperationCanceledException)
