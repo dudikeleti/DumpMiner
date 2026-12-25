@@ -128,11 +128,24 @@ internal sealed class Handover(TimeSpan limit)
 {
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Task _closes = Task.Delay(limit);
+    public static readonly System.Diagnostics.Stopwatch Watch = System.Diagnostics.Stopwatch.StartNew();
+    public static readonly ConcurrentQueue<string> Log = new();
+    private readonly bool _short = limit < TimeSpan.FromSeconds(1);
+
+    public void Say(string what)
+    {
+        if (_short)
+        {
+            Log.Enqueue($"{Watch.Elapsed.TotalMilliseconds:F1} {what}");
+        }
+    }
     private Task _given = Task.CompletedTask;
     private Task _taken = Task.CompletedTask;
 
     public Task[] Start()
     {
+        Say("start");
+        _closes.ContinueWith(_ => Say("delay-over"), TaskContinuationOptions.ExecuteSynchronously);
         _given = GiveAsync();
         _taken = TakeAsync();
         _started.SetResult();
@@ -142,14 +155,18 @@ internal sealed class Handover(TimeSpan limit)
     private async Task GiveAsync()
     {
         await _started.Task.ConfigureAwait(false);
+        Say("give-started");
         // The other side goes on at the limit. A busy machine can be late to see that, so this side gives it an hour more.
         await _taken.WaitAsync(limit + TimeSpan.FromHours(1)).ConfigureAwait(false);
+        Say("give-over");
     }
 
     private async Task TakeAsync()
     {
         await _started.Task.ConfigureAwait(false);
+        Say("take-started");
         await Task.WhenAny(_given, _closes).ConfigureAwait(false);
+        Say("take-over");
     }
 }
 

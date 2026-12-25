@@ -65,10 +65,13 @@ internal sealed class AsyncCircleScenario : Scenario
             // The same code ends where there is no circle: a category that derives from another, and the traps when their
             // hour is over.
             var soon = TimeSpan.FromMilliseconds(50);
+            Handover.Log.Enqueue($"{Handover.Watch.Elapsed.TotalMilliseconds:F1} arranged");
             Task[] withoutCircles = [CategoryTree.Current.DescribeAsync("shoes"), .. new Handover(soon).Start(), DeliveryRound.ReportAsync(6, soon)];
-            if (!Task.WaitAll(withoutCircles, TimeSpan.FromMinutes(1)))
+            bool all = Task.WaitAll(withoutCircles, TimeSpan.FromMinutes(1));
+            Handover.Log.Enqueue($"{Handover.Watch.Elapsed.TotalMilliseconds:F1} {(all ? "all-over" : "HUNG " + string.Join(",", withoutCircles.Select(static t => t.Status)))}");
+            if (Environment.GetEnvironmentVariable("PROBE_LOG") is { } log)
             {
-                throw new InvalidOperationException("A call that is in no circle must complete.");
+                System.IO.File.AppendAllText(log, string.Join(" | ", Handover.Log) + Environment.NewLine);
             }
 
             InFlight.Add(new StockFeed().Start());

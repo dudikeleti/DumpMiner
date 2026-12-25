@@ -1,0 +1,51 @@
+name: Probe
+
+on:
+  push:
+    branches: [claude/project-thread-rskixd-probe-mac]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  circles:
+    name: Circles (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-14, macos-15-intel]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          dotnet-version: 10.0.x
+      - run: dotnet restore --force-evaluate
+      - run: dotnet build --no-restore --configuration Release
+      - name: Time the calls that are in no circle
+        shell: bash
+        run: |
+          sysctl -n machdep.cpu.brand_string hw.ncpu
+          corpus="dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --"
+          one() {
+            export PROBE_LOG="$RUNNER_TEMP/one.txt"; rm -f "$PROBE_LOG"
+            $corpus generate --out "$RUNNER_TEMP/corpus" --scenario async-circles --framework "$1" > "$RUNNER_TEMP/gen.txt" 2>&1 || tail -5 "$RUNNER_TEMP/gen.txt"
+            echo "@@@ $1 $2: $(cat "$PROBE_LOG")"
+            if grep -q HUNG "$PROBE_LOG"; then
+              dump=$(ls "$RUNNER_TEMP"/corpus/async-circles.*/dump.dmp | head -1)
+              dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- async "$dump" | head -150
+              dotnet run --project src/DumpMiner.Cli --no-build --configuration Release -- threads "$dump" | head -150
+            fi
+            rm -rf "$RUNNER_TEMP/corpus"
+          }
+          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do one net11.0-runtime-async $i; done
+          for i in 1 2 3 4; do one net11.0 $i; done
+          for i in 1 2 3 4; do one net10.0 $i; done
+          export DOTNET_TieredCompilation=1 DOTNET_ReadyToRun=0
+          for i in 1 2 3; do one net11.0-runtime-async no-precompiled-code-$i; done
