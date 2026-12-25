@@ -54,7 +54,7 @@ internal sealed class BlockedFinalizerRule : IRule
         if (native is null && finalizer is { WaitsFor: WaitTarget.NativeCode, Caller: { } caller } && context.Session is { } unread && !NativeWait.CanRead(unread))
         {
             return new Inconclusive(
-                OutcomeReason.RuntimeNotSupported,
+                OutcomeReason.PlatformNotSupported,
                 $"The finalizer thread is in native code that {ClrMapping.MethodName(caller)} called. DumpMiner reads the native frames of x64 Windows and x64 Linux dumps only, "
                 + "so whether the thread waits there, which blocks every other finalizer, was not checked.");
         }

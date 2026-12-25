@@ -186,6 +186,20 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
+    public void A_check_that_does_not_read_the_platform_makes_the_verdict_inconclusive_and_says_what_it_needs()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.RuledOut), Run(RuleOutcome.Inconclusive, OutcomeReason.PlatformNotSupported)],
+            OneRuntime);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 3 checks could not be done, because it needs what DumpMiner reads in x64 dumps of Windows and Linux only. Ruled out 2 of 3 checks.",
+            verdict.Text);
+    }
+
+    [Fact]
     public void A_check_that_does_not_read_the_runtime_is_counted_apart_from_checks_the_dump_could_not_decide()
     {
         var verdict = VerdictBuilder.Build(

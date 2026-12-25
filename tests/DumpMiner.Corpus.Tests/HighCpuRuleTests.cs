@@ -33,7 +33,7 @@ public sealed class HighCpuRuleTests
         AnalysisReport report = Analyze(corpusCase.DumpPath, corpusCase);
 
         RuleRun run = Assert.Single(report.Rules);
-        if (MissesCode(run))
+        if (CorpusCase.NeedsNativeFrames(run))
         {
             return;
         }
@@ -345,9 +345,6 @@ public sealed class HighCpuRuleTests
         counters.Add(("cpu-share", share));
         return (counters, share >= 90 && lives.All(static l => l >= TimeSpan.FromSeconds(10)) ? Confidence.Medium : Confidence.Low);
     }
-
-    // On Arm64, where native frames are not read, a thread stopped in a short native call, as for the clock, shows no code.
-    private static bool MissesCode(RuleRun run) => OperatingSystem.IsMacOS() && run is { Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.RuntimeNotSupported };
 
     private static AnalysisReport Analyze(string dump, CorpusCase corpusCase) =>
         AnalysisRunner.CreateDefault().Analyze(

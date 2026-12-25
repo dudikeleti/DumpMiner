@@ -426,6 +426,10 @@
               "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
             },
             {
+              "const": "platform-not-supported",
+              "description": "The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it did not look for its problem. Another dump of the same program on the same platform cannot decide either."
+            },
+            {
               "type": "null"
             }
           ],

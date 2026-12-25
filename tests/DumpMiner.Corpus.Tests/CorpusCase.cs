@@ -210,6 +210,13 @@ public sealed class CorpusCase
         System.IO.Directory.EnumerateFiles(root, LabelledCorpus.LabelsFileName, SearchOption.AllDirectories)
             .Order(StringComparer.Ordinal)
             .Select(labels => Path.GetFileName(Path.GetDirectoryName(labels)!));
+
+    /// <summary>
+    /// Whether a rule could not decide because it needs native frames, which DumpMiner does not read on macOS: DM0005 when the
+    /// finalizer thread is in native code, and both rules when a thread stopped in a short native call, as for the clock.
+    /// </summary>
+    public static bool NeedsNativeFrames(RuleRun run) =>
+        OperatingSystem.IsMacOS() && run is { RuleId: "DM0005" or "DM0011", Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.PlatformNotSupported };
 }
 
 /// <summary>Another dump of a case's process, written right after the main one.</summary>
