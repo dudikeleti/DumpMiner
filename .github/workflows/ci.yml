@@ -377,12 +377,12 @@ jobs:
     # The corpus takes about 15 minutes to build and generate, and the tests the better part of an hour, twice that on
     # macOS. So macOS runs them in three parts: the classes that walk whole heaps, those that read stacks and memory, and
     # every other class. A class named in neither list below runs in the third.
-    timeout-minutes: 90
+    timeout-minutes: 110
     env:
-      HEAP_TESTS: '"*.WhatIfTests" "*.HeapDominatorTests" "*.ObjectReportTests" "*.ReferrerReportTests"'
+      HEAP_TESTS: '"*.WhatIfTests" "*.HeapDominatorTests" "*.ObjectReportTests" "*.ReferrerReportTests" "*.HeapRuleTests" "*.ObjectComparisonTests"'
       STACK_TESTS: >-
         "*.StackReportTests" "*.StackScanTests" "*.NativeUnwindingTests" "*.ThreadWalkTests" "*.ThreadRuleTests"
-        "*.MethodReportTests" "*.MemoryCompositionTests"
+        "*.MethodReportTests" "*.MemoryCompositionTests" "*.ThreadPoolStateTests" "*.GcStopPointTests" "*.ExceptionStackTests"
     strategy:
       fail-fast: false
       matrix:
@@ -407,6 +407,22 @@ jobs:
       - *restore
 
       - *build
+
+      # A macOS runner comes with several Xcodes of 10 GB and more, and these jobs need only the C compiler of the selected
+      # one. With the corpus its disk was 97% full, and in one run two such runners broke down.
+      - &make-room
+        name: Make room for the corpus
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          df -h "$RUNNER_TEMP"
+          selected="$(realpath "$(xcode-select -p)/../..")"
+          for xcode in /Applications/Xcode*.app; do
+            if [[ ! -L "$xcode" && "$(realpath "$xcode")" != "$selected" ]]; then
+              sudo rm -rf "$xcode"
+            fi
+          done
+          df -h "$RUNNER_TEMP"
 
       - &generate-corpus
         name: Generate dump corpus
@@ -481,7 +497,7 @@ jobs:
     # In one part, the tests would take over an hour, after about 15 minutes to build and generate the corpus. So Linux and
     # Windows run them in two: each part checks half of the dumps against SOS. The first also runs the tool's other tests,
     # and the second those of the desktop host. macOS has no SOS to check against.
-    timeout-minutes: 90
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -504,6 +520,8 @@ jobs:
       - *restore
 
       - *build
+
+      - *make-room
 
       - *generate-corpus
 
@@ -557,7 +575,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # In one part, the tests would take over an hour, after about 15 minutes to build and generate the corpus. So they run
     # in two: each part runs the tests of every dump on half of the dumps, and the first also runs the other tests.
-    timeout-minutes: 90
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -572,6 +590,8 @@ jobs:
       - *restore
 
       - *build
+
+      - *make-room
 
       - *generate-corpus
 
@@ -600,7 +620,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 90
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -647,7 +667,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     # Every command on every corpus dump takes over an hour, so it is done in two parts: each runs the commands of every
     # dump on half of the dumps, and the first also runs the rest.
-    timeout-minutes: 90
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
@@ -666,6 +686,8 @@ jobs:
       - *restore
 
       - *build
+
+      - *make-room
 
       - *generate-corpus
 
