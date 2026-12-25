@@ -14,7 +14,7 @@ const shown = (programFiles: Files, onAgain: (() => void) | undefined = () => un
     return textOf(renderToStaticMarkup(<ProgramFiles report={report} options={DEFAULT_OPTIONS} onAgain={onAgain} />));
 };
 
-const missing = (...names: string[]) => names.map((name) => ({ name, otherBuildInFolder: false }));
+const missing = (...names: string[]) => names.map((name) => ({ name, otherBuildInFolder: false, loadedFromMemory: false, count: 1 }));
 
 describe('ProgramFiles', () => {
     it('says nothing when there is nothing to know', () => {
@@ -36,12 +36,33 @@ describe('ProgramFiles', () => {
             folder: '/srv/shop',
             modules: 2,
             readable: 0,
-            notFound: [{ name: 'Shop.dll', otherBuildInFolder: true }, ...missing('Shop.Mail.dll')],
+            notFound: [...missing('Shop.dll').map((file) => ({ ...file, otherBuildInFolder: true })), ...missing('Shop.Mail.dll')],
         });
 
         expect(text).toContain("neither the dump nor the folder you chose has the code of any of the program's 2 assemblies.");
         expect(text).toContain('Shop.dll: the folder holds another build of it, not the one in the dumpShop.Mail.dll');
         expect(text).toContain('Looked in /srv/shop and its subfolders.');
+    });
+
+    it('asks for a full dump and for no folder when the process loaded what is missing from memory', () => {
+        const tariffs = { name: 'Supplier.Tariffs', otherBuildInFolder: false, loadedFromMemory: true, count: 120 };
+        const text = shown({ folder: null, modules: 125, readable: 5, notFound: [tariffs] });
+
+        expect(text).toContain("Assemblies missing from the dump: neither the dump nor this computer has the code of 120 of the program's 125 assemblies.");
+        expect(text).toContain('Supplier.Tariffs, loaded 120 times from memory');
+        expect(text).toContain('Take a full dump: dotnet-dump collect --type Full');
+        expect(text).not.toMatch(/Choose the folder|more/);
+
+        const both = shown({ folder: null, modules: 125, readable: 4, notFound: [...missing('Shop.dll'), tariffs] });
+        expect(both).toContain('Program files not found');
+        expect(both).toContain('Take a full dump');
+        expect(both).toContain('Choose the folder');
+    });
+
+    it('reads a report of a version that does not tell how a file was loaded', () => {
+        const old = { name: 'Shop.dll', otherBuildInFolder: false, loadedFromMemory: null, count: null };
+
+        expect(shown({ folder: null, modules: 1, readable: 0, notFound: [old] })).toContain('Shop.dllChoose the folder');
     });
 
     it('counts the files beyond those listed', () => {

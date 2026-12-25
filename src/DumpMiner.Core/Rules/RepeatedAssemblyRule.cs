@@ -38,6 +38,10 @@ internal sealed class RepeatedAssemblyRule : IRule
     private static readonly CompositeFormat CopiesByCall = CompositeFormat.Parse(Copies.Format + AnotherOne);
     private static readonly CompositeFormat HeldCopies = CompositeFormat.Parse($"{{0}} loaded assemblies define the same types, such as {{1}}, and nothing uses {{2}} of them, {Held}");
     private static readonly CompositeFormat HeldCopiesByCall = CompositeFormat.Parse(HeldCopies.Format + AnotherOne);
+    private static readonly CompositeFormat Namesakes = CompositeFormat.Parse($"{{0}} loaded assemblies have the same name, {{1}}, and the same size, and nothing uses {{2}} of them, {Never}");
+    private static readonly CompositeFormat NamesakesByCall = CompositeFormat.Parse(Namesakes.Format + AnotherOne);
+    private static readonly CompositeFormat HeldNamesakes = CompositeFormat.Parse($"{{0}} loaded assemblies have the same name, {{1}}, and the same size, and nothing uses {{2}} of them, {Held}");
+    private static readonly CompositeFormat HeldNamesakesByCall = CompositeFormat.Parse(HeldNamesakes.Format + AnotherOne);
     private static readonly CompositeFormat Serializers = CompositeFormat.Parse($"XmlSerializer generated {{0}} assemblies for the type {{1}}, and nothing uses {{2}} of them, {Never}");
     private static readonly CompositeFormat SerializersByCall = CompositeFormat.Parse(Serializers.Format + " A call of {3} in {4} generates another one each time.");
 
@@ -51,14 +55,14 @@ internal sealed class RepeatedAssemblyRule : IRule
         Description =
             "Reports an assembly that the process loaded or generated at least 100 times and no longer uses: no live object "
             + "has a type of the copy, no live delegate calls a method of it, and no thread runs one. Copies come from the "
-            + "same file, or, when they were loaded from bytes or generated, define types with the same names. The runtime "
-            + "unloads an assembly only with a collectible AssemblyLoadContext that nothing holds any more, so every other "
+            + "same file, or, when they were loaded from bytes or generated, define types with the same names, or have the same "
+            + "name and size where the dump lacks what names their types. The runtime unloads an assembly only with a collectible AssemblyLoadContext that nothing holds any more, so every other "
             + "copy keeps its memory, most of it outside the managed heap, until the process ends. The usual sources are an "
             + "XmlSerializer made with a constructor that takes more than a type and a namespace, Assembly.Load of bytes, "
             + "and an AssemblyLoadContext per call. The finding names the methods of the program that make such a call. "
             + "Severity is high from 1,000 unused copies or 128 MiB of their images.",
         MessageFormat = Copies,
-        OtherMessageFormats = [CopiesByCall, HeldCopies, HeldCopiesByCall, Serializers, SerializersByCall],
+        OtherMessageFormats = [CopiesByCall, HeldCopies, HeldCopiesByCall, Namesakes, NamesakesByCall, HeldNamesakes, HeldNamesakesByCall, Serializers, SerializersByCall],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -81,7 +85,7 @@ internal sealed class RepeatedAssemblyRule : IRule
         }
 
         HeapGraph heap = context.Heap;
-        HashSet<ulong> used = AssemblyCopies.InUse(repeated, runtime, heap, cancellationToken);
+        HashSet<ulong> used = AssemblyCopies.InUse(repeated, runtime, session.Dac, heap, cancellationToken);
         List<Unused> unused = [];
         foreach (AssemblyCopies copies in repeated)
         {
@@ -107,7 +111,7 @@ internal sealed class RepeatedAssemblyRule : IRule
         {
             AssemblyCopies most = repeated[0];
             return new RuledOut(
-                $"The process has {Count(most.Modules.Count)} assemblies that define the same types, such as {FirstType(most)}, but of no assembly are "
+                $"The process has {Count(most.Modules.Count)} assemblies that {(most.Types.Count > 0 ? $"define the same types, such as {FirstType(most)}" : $"have the same name, {most.Name}, and the same size")}, but of no assembly are "
                 + $"there {Count(MinUnused)} copies that nothing uses and that the next garbage collections cannot unload.");
         }
 
@@ -140,10 +144,13 @@ internal sealed class RepeatedAssemblyRule : IRule
         string origin = copies.Path is not null ? $"loaded from one file, {ClrMapping.FileName(copies.Path)}"
             : generated ? "that code generated"
             : copies.Builds == 1 ? "loaded from the bytes of one build" : "loaded from bytes";
+        bool typed = copies.Types.Count > 0;
+        string alike = typed
+            ? $"which define the same {(copies.Types.Count == 1 ? "type" : $"{Count(copies.Types.Count)} types")}: {string.Join(", ", copies.Types.Where(IsNamedInSource).Take(MaxNamed))}{(copies.Types.Count > MaxNamed ? ", ..." : "")}"
+            : $"which have the same name, {copies.Name}, and the same size; the dump lacks what names their types, and a full dump has it";
         string countId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"The process has {Count(copies.Modules.Count)} assemblies {origin}, which define the same {(copies.Types.Count == 1 ? "type" : $"{Count(copies.Types.Count)} types")}: "
-                + $"{string.Join(", ", copies.Types.Where(IsNamedInSource).Take(MaxNamed))}{(copies.Types.Count > MaxNamed ? ", ..." : "")}",
+            Title = $"The process has {Count(copies.Modules.Count)} assemblies {origin}, {alike}",
             Name = "assembly-copies",
             Value = copies.Modules.Count,
             Unit = CounterUnit.Count,
@@ -188,7 +195,7 @@ internal sealed class RepeatedAssemblyRule : IRule
             writer is not null ? AssemblyLoadKind.Serializer : copies.Path is not null ? AssemblyLoadKind.Context : generated ? AssemblyLoadKind.Builder : AssemblyLoadKind.Bytes,
             serialized,
             cancellationToken);
-        string type = serialized ?? FirstType(copies);
+        string what = serialized ?? (typed ? FirstType(copies) : copies.Name);
 
         // What uses a generated serializer has an object of its types, and one build loaded again and again is one assembly
         // whatever uses it. Of others, code can use a copy through reflection alone, which leaves nothing on the heap.
@@ -196,7 +203,7 @@ internal sealed class RepeatedAssemblyRule : IRule
         List<MessageArgument> arguments =
         [
             new MessageArgument { Text = Count(copies.Modules.Count), EvidenceId = countId },
-            new MessageArgument { Text = type, EvidenceId = countId },
+            new MessageArgument { Text = what, EvidenceId = countId },
             new MessageArgument { Text = unused.Modules.Count == copies.Modules.Count ? "any" : Count(unused.Modules.Count), EvidenceId = unusedId },
         ];
         if (calls.Count > 0)
@@ -224,16 +231,16 @@ internal sealed class RepeatedAssemblyRule : IRule
             unused.Modules.Count >= ManyUnused || images >= LargeImages ? Severity.High : Severity.Medium,
             certain ? Confidence.High : Confidence.Medium,
             arguments: arguments,
-            subjects: [.. calls.Take(MaxNamed).Select(static c => Subject.Method(c.Method)).Distinct(), .. holders, Subject.Type(type)],
+            subjects: [.. calls.Take(MaxNamed).Select(static c => Subject.Method(c.Method)).Distinct(), .. holders, typed ? Subject.Type(what) : Subject.Module(what)],
             evidenceIds: evidenceIds,
             messageFormat: (serialized is not null, unused.IsHeld, calls.Count > 0) switch
             {
                 (true, _, true) => SerializersByCall,
                 (true, _, false) => Serializers,
-                (_, true, true) => HeldCopiesByCall,
-                (_, true, false) => HeldCopies,
-                (_, _, true) => CopiesByCall,
-                _ => Copies,
+                (_, true, true) => typed ? HeldCopiesByCall : HeldNamesakesByCall,
+                (_, true, false) => typed ? HeldCopies : HeldNamesakes,
+                (_, _, true) => typed ? CopiesByCall : NamesakesByCall,
+                _ => typed ? Copies : Namesakes,
             },
             doubt: certain ? null : "A program that loaded them once, as it started, and calls their static methods only through reflection would look the same.");
     }

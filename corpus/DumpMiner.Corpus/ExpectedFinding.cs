@@ -15,6 +15,9 @@ internal readonly record struct Subject(string Kind, string Id)
     /// <summary>A type, by its full name as the runtime reports it.</summary>
     public static Subject Type(string fullName) => new("type", fullName);
 
+    /// <summary>A module, by its file name, or by its assembly's name when it has no file.</summary>
+    public static Subject Module(string name) => new("module", name);
+
     /// <summary>A method, by <c>Namespace.Type.Method</c> without a signature.</summary>
     public static Subject Method(string fullName) => new("method", fullName);
 

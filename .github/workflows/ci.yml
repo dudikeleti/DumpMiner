@@ -673,14 +673,19 @@ jobs:
               Invoke-DumpMiner $analyzed '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
             }
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
-            foreach ($runtime in (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump.runtimes) {
+            $opened = (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump
+            foreach ($runtime in $opened.runtimes) {
               if ($null -ne $runtime.managedHeapCoverage -and $runtime.managedHeapCoverage -lt 1) {
                 Write-Host "$name holds $($runtime.managedHeapCoverage) of the managed heap, walkable: $($runtime.managedHeapWalkable)"
               }
             }
+            # A heap dump that Windows writes lacks what the process loaded from memory; there is no file to extract instead.
             $modules = Join-Path $out modules "$name.json"
-            Invoke-DumpMiner 0 $modules @('modules', $dump.FullName, '--extract', $extracted, '--offline', '--json')
+            $lacking = @($opened.programFiles.notFound | Where-Object loadedFromMemory)
+            Invoke-DumpMiner $(if ($lacking) { 1 } else { 0 }) $modules @('modules', $dump.FullName, '--extract', $extracted, '--offline', '--json')
             $extractions = (Get-Content $modules -Raw | ConvertFrom-Json).extractions
+            $others = @($extractions | Where-Object { -not $_.isComplete -and ($_.module.path -or -not $IsWindows) })
+            if ($others) { throw "dumpminer modules --extract did not write every module that has a file: $($others[0] | ConvertTo-Json -Depth 5)" }
             $sources = $extractions | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }
             $written = @($extractions | Where-Object dataWrittenByProcess).Count
             Write-Host "modules ${name}: $($sources -join ' ') dataWrittenByProcess=$written"

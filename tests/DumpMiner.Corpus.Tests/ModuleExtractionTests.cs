@@ -40,7 +40,7 @@ public sealed class ModuleExtractionTests : IDisposable
         using var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken);
         Assert.NotNull(session.Runtime);
         ProgramFiles files = Assert.IsType<ProgramFiles>(session.Summary.ProgramFiles);
-        Assert.True(files.Modules > 0 && files.Readable == files.Modules, $"Not found: {string.Join(", ", files.NotFound)}");
+        Assert.True(files.Modules > 0 && files.NotFound.All(static f => OperatingSystem.IsWindows() && f.LoadedFromMemory is true), $"Not found: {string.Join(", ", files.NotFound)}");
         var extractor = new ModuleExtractor(session);
 
         var results = new List<string>();
@@ -48,6 +48,11 @@ public sealed class ModuleExtractionTests : IDisposable
         foreach (DumpModule module in extractor.Modules)
         {
             ModuleExtraction extraction = extractor.Extract(module, _output);
+            if (!extraction.IsComplete && IsLeftOut(files, module))
+            {
+                continue;
+            }
+
             Assert.True(extraction.IsComplete, $"{module.Name} at {module.ImageBase}: {string.Join(" ", extraction.Notes)}");
             Assert.NotNull(extraction.DataWrittenByProcess);
 
@@ -150,6 +155,11 @@ public sealed class ModuleExtractionTests : IDisposable
             ModuleImageInfo image = extractor.ReadImage(module);
             string where = $"{module.Name} at {module.ImageBase} lacks {string.Join(", ", image.Missing)}: {string.Join(" ", image.Notes)}";
 
+            if (image.Missing.Count > 0 && IsLeftOut(session.Summary.ProgramFiles!, module))
+            {
+                continue;
+            }
+
             // Every file is on this machine, so a part the dump lacks is read from it.
             Assert.True(image.Missing.Count == 0, where);
             sources.Add($"{module.Name}: {image.Source}");
@@ -181,6 +191,10 @@ public sealed class ModuleExtractionTests : IDisposable
             return JsonSerializer.Serialize(comparable, AnalysisJsonContext.Default.ModuleImageInfo);
         }
     }
+
+    // A heap dump that Windows writes lacks what the process loaded from memory, and there is no file to read instead.
+    private static bool IsLeftOut(ProgramFiles files, DumpModule module) =>
+        OperatingSystem.IsWindows() && module.Path is null && files.NotFound.Any(f => f.LoadedFromMemory is true && f.Name == module.Name);
 
     /// <summary>
     /// A dump holds the pages of the application's image that the process read, which depends on the build; every byte

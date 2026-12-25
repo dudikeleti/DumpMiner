@@ -53,8 +53,8 @@ public sealed class ProgramFilesTests
         string application = corpusCase.ProgramFile;
         ProgramFiles without = Assert.IsType<ProgramFiles>(Analyze(corpusCase, moved.Path).Dump!.ProgramFiles);
         Assert.Equal((null, filesHere.Modules), (without.Folder, without.Modules));
-        Assert.Contains(new ProgramFileNotFound(application, OtherBuildInFolder: false), without.NotFound);
-        Assert.Equal(without.Modules - without.Readable, without.NotFound.Count);
+        Assert.Contains(FromFile(application, otherBuild: false), without.NotFound);
+        Assert.Equal(without.Modules - without.Readable, without.NotFound.Sum(static f => f.Count));
 
         string folder = ProgramFolder(corpusCase);
         AnalysisReport with = Analyze(corpusCase, moved.Path, folder);
@@ -62,6 +62,31 @@ public sealed class ProgramFilesTests
         Assert.Equal(filesHere with { Folder = folder, NotFound = with.Dump!.ProgramFiles!.NotFound }, with.Dump.ProgramFiles);
         Assert.Empty(with.Dump.ProgramFiles.NotFound);
         Assert.Equal(Comparable(here), Comparable(with));
+    }
+
+    [Fact]
+    public void An_assembly_loaded_from_memory_that_the_dump_lacks_is_told_from_a_missing_file()
+    {
+        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("assemblies-in-use").FirstOrDefault() ?? CorpusCase.NoCorpus);
+        using var dump = new DumpWithoutImages(corpusCase);
+        string extracted = Directory.CreateTempSubdirectory("dumpminer-extract-").FullName;
+        try
+        {
+            using var session = DumpSession.Open(dump.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            ProgramFiles files = session.Summary.ProgramFiles!;
+            ProgramFileNotFound assembly = Assert.Single(files.NotFound);
+            Assert.True(assembly is { LoadedFromMemory: true, OtherBuildInFolder: false, Count: > 100 }, assembly.ToString());
+            Assert.Equal(files.Modules - files.Readable, assembly.Count);
+
+            var extractor = new ModuleExtractor(session);
+            ModuleExtraction[] missing = [.. extractor.Extract(extractor.Modules, extracted, TestContext.Current.CancellationToken).Where(static e => !e.IsComplete)];
+            Assert.Equal(assembly.Count, missing.Length);
+            Assert.All(missing, static e => Assert.Contains(e.Notes, static n => n.StartsWith("The process loaded the module from memory", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            Directory.Delete(extracted, recursive: true);
+        }
     }
 
     [Fact]
@@ -77,7 +102,7 @@ public sealed class ProgramFilesTests
 
             using var session = DumpSession.Open(moved.Path, corpusCase.OpenOptions with { ProgramFolder = other }, TestContext.Current.CancellationToken);
 
-            Assert.Equal(new ProgramFileNotFound("DumpMiner.Corpus.dll", OtherBuildInFolder: true), session.Summary.ProgramFiles!.NotFound[0]);
+            Assert.Equal(FromFile("DumpMiner.Corpus.dll", otherBuild: true), session.Summary.ProgramFiles!.NotFound[0]);
         }
         finally
         {
@@ -167,6 +192,8 @@ public sealed class ProgramFilesTests
             Directory.Delete(cache, recursive: true);
         }
     }
+
+    private static ProgramFileNotFound FromFile(string name, bool otherBuild) => new(name, otherBuild) { LoadedFromMemory = false, Count = 1 };
 
     // The folder of the program's file on this computer, which wrote the dump.
     private static string ProgramFolder(CorpusCase corpusCase)

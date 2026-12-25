@@ -944,15 +944,17 @@ internal sealed class HeapGraph
     // refers to itself, which does not make it shared) and the slots of static storage. The runtime stores static
     // fields in arrays held by handles; a reference from such a slot is the static field itself, which its own root
     // counts and follows. The span is a shared buffer, valid until the next call.
-    private ReadOnlySpan<ulong> NextChildren(ulong address, ref int next, IEnumerator<ulong>? references)
+    private ReadOnlySpan<ulong> NextChildren(ulong address, ref int next, IEnumerator<ulong>? references, HashSet<ulong>? without = null)
     {
         ReadOnlySpan<ulong> all = NextReferences(address, ref next, references, out ulong firstSlot);
         bool storage = references is null && _staticStorage.Contains(address);
+        without = references is null && without is { Count: > 0 } ? without : null;
         int count = 0;
         for (int i = 0; i < all.Length; i++)
         {
             ulong child = all[i];
-            if (child == 0 || child == address || (storage && Array.BinarySearch(_staticSlots, firstSlot + ((ulong)i * (ulong)_pointerSize)) >= 0))
+            ulong slot = firstSlot + ((ulong)i * (ulong)_pointerSize);
+            if (child == 0 || child == address || (storage && Array.BinarySearch(_staticSlots, slot) >= 0) || without?.Contains(slot) == true)
             {
                 continue;
             }
@@ -978,9 +980,10 @@ internal sealed class HeapGraph
     /// ones included, and those of an array straight from the dump, so a large array costs no more memory than a small
     /// one. With <paramref name="withoutStaticFields"/>, the slots of the runtime's storage for static fields are left
     /// out, as are null references and an object's references to itself: a static field is a root of its own in
-    /// <see cref="RootReferences"/>. The span is a shared buffer, valid until the next call.
+    /// <see cref="RootReferences"/>. So are the elements of an array at the addresses <paramref name="without"/>, such as the
+    /// static fields of types whose metadata the dump lacks. The span is a shared buffer, valid until the next call.
     /// </summary>
-    internal ReadOnlySpan<ulong> NextReferences(ref ReferenceCursor cursor, bool withoutStaticFields = false)
+    internal ReadOnlySpan<ulong> NextReferences(ref ReferenceCursor cursor, bool withoutStaticFields = false, HashSet<ulong>? without = null)
     {
         if (cursor.Next == Unvisited)
         {
@@ -991,7 +994,7 @@ internal sealed class HeapGraph
         }
 
         return cursor.IsDone ? []
-            : withoutStaticFields ? NextChildren(cursor.Address, ref cursor.Next, cursor.References)
+            : withoutStaticFields ? NextChildren(cursor.Address, ref cursor.Next, cursor.References, without)
             : NextReferences(cursor.Address, ref cursor.Next, cursor.References, out _);
     }
 
@@ -1628,7 +1631,7 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
-    /// Where a walk is in the references of one object, for <see cref="NextReferences(ref ReferenceCursor, bool)"/>, with
+    /// Where a walk is in the references of one object, for <see cref="NextReferences(ref ReferenceCursor, bool, HashSet{ulong})"/>, with
     /// <see cref="MarkFrame"/>'s encoding of <c>Next</c>.
     /// </summary>
     internal struct ReferenceCursor
