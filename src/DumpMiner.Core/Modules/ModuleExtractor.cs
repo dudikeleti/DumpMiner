@@ -517,7 +517,7 @@ public sealed partial class ModuleExtractor
             }
 
             string name = DacLocator.FileName(module.FileName);
-            long size = (long)ModuleImage.Size(module, memory);
+            long size = (long)ModuleImage.Size(module, memory, session.MemoryMap);
             libraries[module.ImageBase] = new NativeLibrary(
                 name,
                 string.IsNullOrEmpty(module.FileName) ? null : module.FileName,

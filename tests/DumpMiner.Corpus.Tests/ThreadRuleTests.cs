@@ -50,6 +50,7 @@ public sealed class ThreadRuleTests
             });
             (RuleOutcome, OutcomeReason?) outcome = findings.Count > 0 ? (RuleOutcome.Found, null)
                 : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? (RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)
+                : CorpusCase.NeedsNativeFrames(run) ? (RuleOutcome.Inconclusive, OutcomeReason.PlatformNotSupported)
                 : (RuleOutcome.RuledOut, null);
             Assert.Equal(outcome, (run.Outcome, run.ReasonCode));
         });

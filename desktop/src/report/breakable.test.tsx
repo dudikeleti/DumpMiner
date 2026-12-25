@@ -16,6 +16,24 @@ describe('breakPoints', () => {
         ]);
     });
 
+    it('breaks a generic type after its angle only when it and the first word of its argument are long', () => {
+        expect(breakPoints('System.Reactive.ObserveOnObserverLongRunning<DumpMiner.PriceChange>.Drain')).toEqual([
+            'System.',
+            'Reactive.',
+            'ObserveOnObserverLongRunning<',
+            'DumpMiner.',
+            'PriceChange>.',
+            'Drain',
+        ]);
+        expect(breakPoints('LoggingBehavior`2<ValidationBehavior`2<Orders.Order>>')).toEqual([
+            'LoggingBehavior`2<',
+            'ValidationBehavior`2<',
+            'Orders.',
+            'Order>>',
+        ]);
+        expect(breakPoints('<ObserveOnObserverLongRunning>k__BackingField')).toEqual(['<ObserveOnObserverLongRunning>k__BackingField']);
+    });
+
     it('breaks an IL operand after its assembly, its dots, the "::" before the member and the parenthesis of the signature', () => {
         expect(breakPoints('void [System.Threading]System.Threading.Monitor::Enter(object, bool&)')).toEqual([
             'void [System.',

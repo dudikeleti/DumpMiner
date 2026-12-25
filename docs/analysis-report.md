@@ -317,6 +317,7 @@ already knows.
 | `memory-map-not-in-dump` | The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump that includes the heap can decide. |
 | `memory-not-in-dump` | The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide. |
 | `runtime-not-supported` | On `inconclusive`: the rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem; `message` says what it does not read. Another dump of the same process cannot decide. DM0007, DM0010 and DM0106 give it on .NET Framework. |
+| `platform-not-supported` | On `inconclusive`: the rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames; `message` says what. Another dump of the same process cannot decide. DM0005 and DM0011 can give it on macOS and Arm64. |
 | `time-limit` | On `cancelled`: the analysis ran out of the time the caller or the server allowed, such as `analyze --time-limit` or the MCP server's `--call-time-limit`, while the rule ran or before it started. A larger limit can decide. On a small dump, a rule cut off this way is likely stuck in the runtime's DAC on a damaged dump. |
 | `engine-crashed` | The engine process that analysed the dump crashed, usually because the runtime's DAC crashed on a damaged dump. On `failed`: the rule was running. On `cancelled`: the rule never started. Analysing again without the rule that was running may check the others. |
 | `resource-limit` | On `failed`: DumpMiner ran out of memory, or of stack space, while the rule ran. This is a limit of the machine, not a bug, and the verdict says so; analysing the dump on a machine with more memory can check the rule. |
@@ -485,6 +486,8 @@ installed version. In .NET, `PublishedSchema` opens them.
   `unreadChannel`: calls that wait to write to a full channel that nothing reads. They
   counted as `can-end` before.
 - A module gives `timesLoaded`: how many assemblies the runtime loaded from its file.
+- `rules[].reasonCode` can be `platform-not-supported`: the rule needs what DumpMiner
+  reads in x64 dumps of Windows and Linux only.
 - A new document: the member usage report of `dumpminer usages`.
 - Schemas are published in `schemas/1.3/`. The files of 1.2 stay as DumpMiner
   2.2.0 released them.

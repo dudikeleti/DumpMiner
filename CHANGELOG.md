@@ -340,7 +340,15 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   reference, had an empty stack too. In x64 dumps of Windows and Linux, DumpMiner now
   finds the method from the native frames, and every view and rule goes on from there. In
   other dumps the two rules say that they did not see what the thread runs
-  ([`stack`](docs/cli.md#stack-dump---thread-id)).
+  ([`stack`](docs/cli.md#stack-dump---thread-id)). The same goes for a thread that a dump
+  stopped in a stub of the runtime, such as the one that a call to an interface's method
+  goes through.
+- In a dump of Linux, `whatis` said of objects and of other memory that they were in the
+  image of an assembly that lies before them. The runtime maps an assembly as its file is,
+  and DumpMiner took it for as large as one that is laid out by its sections. In 182 of 234
+  test dumps, an assembly reached into the managed heap or the runtime's own memory like
+  this. Where a dump lacks memory of an assembly mapped like this, DumpMiner also read
+  other bytes of its file than those that belong there.
 - `stack` listed the managed code that a crash in the runtime's own code came from as a
   native frame without a name, in a heap dump that .NET 10 wrote on Windows. Such a dump
   lacks what names the method. It now says that managed code called the runtime there.
@@ -426,6 +434,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   memory that is only reserved. It was then missing from `memory`'s total and from its code.
   The runtime's dump writer gives such a page the access of the page before it, which can be
   one that is not in use.
+- `method` showed `0x00000000` for the exception that the precompiled wrapper of an async
+  method catches on .NET 11, where the runtime keeps no token for it. It is
+  `System.Exception`.
 - DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
   given a method a `catch` of a type it added to the module. They now show such a
   type by its token. On these dumps DM0014 also finds a branch that leaves a `try`

@@ -57,7 +57,7 @@ internal static class NativeFaults
         }
 
         ulong? rip = registers?.Rip ?? record?.InstructionAddress;
-        AddressLookup? lookup = session.Runtime is { } runtime ? new AddressLookup(runtime, session.Dac, session.MemoryMap?.Held) : null;
+        AddressLookup? lookup = session.Runtime is { } runtime ? new AddressLookup(runtime, session.Dac, session.MemoryMap) : null;
         string where = location?.ToString() ?? (rip is { } at ? Hex.Address(at) : "native code");
 
         // The fault was for the instruction's own address: the thread jumped where no code may run.
@@ -183,7 +183,7 @@ internal static class NativeFaults
     public static NativeFault Raised(DumpSession session, CrashRecord record, SavedContext? saved, bool withRegisters, List<string> explanation, List<string> limits, CxxThrow? cxx, FailFastReason? failFast, CancellationToken cancellationToken)
     {
         X64Registers? registers = withRegisters ? saved?.Registers ?? record.Registers : null;
-        AddressLookup? lookup = registers is not null && session.Runtime is { } runtime ? new AddressLookup(runtime, session.Dac, session.MemoryMap?.Held) : null;
+        AddressLookup? lookup = registers is not null && session.Runtime is { } runtime ? new AddressLookup(runtime, session.Dac, session.MemoryMap) : null;
         return new NativeFault
         {
             RegistersFrom = registers is null ? null : saved?.Kind switch

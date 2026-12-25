@@ -667,11 +667,15 @@ jobs:
           $dumps = @(for ($i = $part - 1; $i -lt $every.Count; $i += $parts) { $every[$i] })
           foreach ($dump in $dumps) {
             $name = $dump.Directory.Name
-            # Some checks do not read .NET Framework's data, so its analyses are partial, and so are their explanations.
-            $analyzed = if ($name -like '*.net48') { 1 } else { 0 }
-            foreach ($format in 'json', 'sarif') {
-              Invoke-DumpMiner $analyzed '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
-            }
+            # Some checks do not read .NET Framework's data, so its analyses are partial, and so are their explanations. On
+            # macOS that is so of a dump with a thread in native code that a check needs the frames of; the report tells.
+            $analysis = Join-Path $out analysis "$name.json"
+            dotnet $env:DUMPMINER_CLI analyze $dump.FullName --format json --output $analysis
+            $exitCode = $LASTEXITCODE
+            $needsNativeFrames = $IsMacOS -and @((Get-Content $analysis -Raw | ConvertFrom-Json).rules | Where-Object reasonCode -eq 'platform-not-supported').Count -gt 0
+            $analyzed = if ($name -like '*.net48' -or $needsNativeFrames) { 1 } else { 0 }
+            if ($exitCode -ne $analyzed) { throw "dumpminer analyze exited with $exitCode on $name, expected $analyzed" }
+            Invoke-DumpMiner $analyzed '' @('analyze', $dump.FullName, '--format', 'sarif', '--output', (Join-Path $out analysis "$name.sarif"))
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
             $opened = (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump
             foreach ($runtime in $opened.runtimes) {

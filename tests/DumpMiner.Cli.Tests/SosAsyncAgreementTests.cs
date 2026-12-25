@@ -108,12 +108,14 @@ public sealed partial class SosAgreementTests
         Assert.All(rows.Where(r => r.Groups["callback"].Value.Length > 0), r => Assert.Equal(r.Groups["callback"].Value, callbacks[Parse(r.Groups["timer"].Value)]));
     }
 
+    private const int WaitingOnChildren = 0x800000;
+
     // The flags of a task's state that dumpasync names in its row, lowest bit first, as SOS's DescribeTaskFlags does: it
     // leaves out the others, so a task that waits to be completed shows none.
     private static readonly (int Bit, string Name)[] SosTaskStates =
     [
         (0x10000, "Started"), (0x20000, "DelegateInvoked"), (0x40000, "Disposed"), (0x80000, "ExceptionObservedByParent"),
-        (0x100000, "CancellationAcknowledged"), (0x200000, "Faulted"), (0x400000, "Canceled"), (0x800000, "WaitingOnChildren"),
+        (0x100000, "CancellationAcknowledged"), (0x200000, "Faulted"), (0x400000, "Canceled"), (WaitingOnChildren, "WaitingOnChildren"),
         (0x1000000, "RanToCompletion"), (0x4000000, "CompletionReserved"),
     ];
 
@@ -209,8 +211,9 @@ public sealed partial class SosAgreementTests
 
     // DumpMiner's chains as dumpasync prints them. A DumpMiner chain goes on through a call that runtime async runs: how the
     // call awaits, its suspended methods, then its task. dumpasync ends a stack at how the call awaits, does not print the
-    // methods, and starts another stack at the call's task, by whose address it takes its place among the others. It goes on
-    // with an object each time it comes to it, the chain only the first time.
+    // methods, and starts another stack at the call's task, by whose address it takes its place among the others. So it does
+    // at a task that ran to its end and waits for its child tasks, to which a chain goes on from a child. It goes on with an
+    // object each time it comes to it, the chain only the first time.
     private static AsyncChain[] AsSosSplits(IEnumerable<AsyncChain> chains)
     {
         List<AsyncChain> split = [];
@@ -226,7 +229,7 @@ public sealed partial class SosAgreementTests
                 AsyncFrame frame = frames[at.Frame];
                 bool howACallAwaits = frame.Kind == AsyncFrameKind.RuntimeAsyncContinuation;
                 bool again = at.Again || frame.Repeated;
-                (List<AsyncFrame>? stack, ImmutableHashSet<string> above) = (at.Stack, at.Above);
+                (List<AsyncFrame>? stack, ImmutableHashSet<string> above) = (frame.StateFlags & WaitingOnChildren) is null or 0 ? (at.Stack, at.Above) : (null, []);
                 if (stack is null && frame.Repeated)
                 {
                     continue;
@@ -308,7 +311,7 @@ public sealed partial class SosAgreementTests
     [GeneratedRegex(@"^\[Global[^\]]*\]\s+(?<address>[0-9a-fA-F]+)\s+(?<type>\S+)", RegexOptions.Multiline)]
     private static partial Regex SosWorkItem();
 
-    [GeneratedRegex(@"^\((?<list>[SL])\) 0x(?<timer>[0-9A-Fa-f]+) @\s+(?<due>\d+) ms every\s+(?<period>\S+) ms \|\s+(?<state>[0-9A-Fa-f]+) \((?<stateType>[^)]*)\) -> ?(?<callback>.*?)\s*$", RegexOptions.Multiline)]
+    [GeneratedRegex(@"^\((?<list>[SL])\) 0x(?<timer>[0-9A-Fa-f]+) @\s*(?<due>\d+) ms every\s+(?<period>\S+) ms \|\s+(?<state>[0-9A-Fa-f]+) \((?<stateType>[^)]*)\) -> ?(?<callback>.*?)\s*$", RegexOptions.Multiline)]
     private static partial Regex SosTimer();
 
     [GeneratedRegex(@"^<< Awaiting: (?<address>[0-9a-fA-F]{16}) (?<mt>[0-9a-fA-F]{16}) .+ >>")]

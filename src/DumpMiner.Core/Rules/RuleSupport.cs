@@ -166,7 +166,7 @@ internal static class RuleSupport
     /// check for that.
     /// </summary>
     public static Inconclusive UnseenCode(RuleContext context, string which, string @unchecked) => new(
-        (NativeStack.Supports(context.Runtime.DataTarget.DataReader) ? context.HeapState.Shortfall(HeapAccess.Objects) : null) ?? OutcomeReason.RuntimeNotSupported,
+        !NativeStack.Supports(context.Runtime.DataTarget.DataReader) ? OutcomeReason.PlatformNotSupported : context.HeapState.Shortfall(HeapAccess.Objects) ?? OutcomeReason.ImageNotFound,
         $"{which} managed code, or native code that managed code called, that the runtime's walk of the stack does not show, so {@unchecked} was not checked. "
         + "DumpMiner finds such code from native frames, in x64 dumps of Windows and Linux that hold the heap.");
 

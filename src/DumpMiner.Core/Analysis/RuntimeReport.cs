@@ -249,7 +249,7 @@ public sealed record RuntimeReport
         }
 
         ModuleInfo self = runtime.ClrInfo.ModuleInfo;
-        ulong selfSize = ModuleImage.Size(self, runtime.DataTarget.DataReader);
+        ulong selfSize = ModuleImage.Size(self, runtime.DataTarget.DataReader, map: null);
         List<RuntimeSlot> listed = new(slots.Count);
         foreach (DacSlot slot in slots)
         {

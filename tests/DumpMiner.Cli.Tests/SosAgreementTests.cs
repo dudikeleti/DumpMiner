@@ -314,7 +314,7 @@ public sealed partial class SosAgreementTests
                 // frames read are the innermost of those clrstack prints.
                 Assert.True(
                     read.TotalIsLowerBound ? rows.Length > frames.Length : rows.Length == frames.Length,
-                    $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}{(read.TotalIsLowerBound ? " and stopped" : string.Empty)}:\n{(rows.Length > 200 ? string.Join('\n', rows.Take(200).Select(r => r.Value.TrimEnd())) : block)}");
+                    $"Thread {thread.ManagedThreadId}: SOS printed {rows.Length} frames, DumpMiner read {frames.Length}{(read.TotalIsLowerBound ? " and stopped" : string.Empty)}:\n{(rows.Length > 200 ? string.Join('\n', rows.Take(200).Select(r => r.Value.TrimEnd())) : block)}\n{string.Join('\n', read.Items.Take(200).Select(static f => $"{f.StackPointer} {f.InstructionPointer} {f.Kind} {f.Name}"))}");
                 foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))
                 {
                     string site = row.Groups["site"].Value.TrimEnd();
@@ -631,7 +631,6 @@ public sealed partial class SosAgreementTests
             Match[] handlers = HandlerRows().Matches(output).ToArray();
             IReadOnlyList<NativeExceptionClause> native = report.NativeExceptionClauses!;
             Assert.True(handlers.Length == native.Count, $"{method}: SOS printed {handlers.Length} clauses, DumpMiner read {native.Count}:\n{output}");
-            string? previousType = null;
             foreach ((Match row, NativeExceptionClause clause) in handlers.Zip(native))
             {
                 Assert.Equal(row.Groups["kind"].Value, clause.Kind switch
@@ -646,21 +645,20 @@ public sealed partial class SosAgreementTests
                     (Pointer(row, "tryStart"), Pointer(row, "tryEnd"), Pointer(row, "handlerStart"), Pointer(row, "handlerEnd"), row.Groups["filter"].Success ? Pointer(row, "filter") : (ulong?)null),
                     (Address(clause.TryStart), Address(clause.TryEnd), Address(clause.HandlerStart), Address(clause.HandlerEnd), clause.FilterStart is { } filter ? Address(filter) : null));
                 Assert.Equal(row.Groups["copy"].Success, clause.Duplicate);
-                // SOS writes "..." for a handler of every exception. This SOS cannot name a type the module only refers to:
-                // it writes nothing, letters that name no type, or the name it wrote for the clause before.
-                string? before = previousType;
-                previousType = row.Groups["type"].Value;
-                bool repeats = previousType == before && report.IL!.ExceptionClauses.Any(c => c.CatchType?.EndsWith($"]{clause.CatchType}", StringComparison.Ordinal) == true);
-                if (!repeats && row.Groups["type"] is { Success: true, Value: var type } && (type == "..." || TypeName().IsMatch(type)))
+                // SOS writes "..." for a handler of every exception, and "[*]" for one without a token, which catches
+                // System.Exception. It cannot name a type the module only refers to, nor one that the runtime's own code
+                // catches, which has no IL here: it writes what it named last, whole or in part, or nothing.
+                bool named = report.IL is { } il && !il.ExceptionClauses.Any(c => c.CatchType?.EndsWith($"]{clause.CatchType}", StringComparison.Ordinal) == true);
+                if (named && row.Groups["type"] is { Success: true, Value: var type })
                 {
-                    Assert.Equal(WithoutGenericArguments(type), clause.CatchesAll ? "..." : WithoutGenericArguments(clause.CatchType!));
+                    Assert.Equal(type == "[*]" ? "System.Exception" : WithoutGenericArguments(type), clause.CatchesAll ? "..." : WithoutGenericArguments(clause.CatchType!));
                 }
 
                 clauses++;
             }
         }
 
-        Assert.True(clauses > 0 || lacking is not null || reports.All(static r => r.Code.Count == 0), $"No method of the stacks of {id} has an exception clause to compare.");
+        Assert.True(clauses > 0 || lacking is not null || reports.All(static r => r.Code.Count == 0 || r.IL is { ExceptionClauses.Count: 0 }), $"No method of the stacks of {id} has an exception clause to compare.");
 
         static ulong Pointer(Match row, string group) => Parse(row.Groups[group].Value.Replace("`", string.Empty, StringComparison.Ordinal));
     }
@@ -1126,9 +1124,6 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@" \[(?<file>.+) @ (?<line>\d+)\]$")]
     private static partial Regex SourceLine();
-
-    [GeneratedRegex(@"^[\w`]+(\.[\w`]+)+([+][\w`]+)*(\[.*\])?$")]
-    private static partial Regex TypeName();
 
     [GeneratedRegex(@"^GC info ([0-9a-fA-F]+)", RegexOptions.Multiline)]
     private static partial Regex GCInfoLine();

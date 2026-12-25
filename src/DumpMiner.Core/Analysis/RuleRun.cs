@@ -191,4 +191,10 @@ public enum OutcomeReason
     /// damaged dump. The rule failed; a machine with more memory can decide.
     /// </summary>
     ResourceLimit,
+
+    /// <summary>
+    /// The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it
+    /// did not look for its problem. Another dump of the same program on the same platform cannot decide either.
+    /// </summary>
+    PlatformNotSupported,
 }

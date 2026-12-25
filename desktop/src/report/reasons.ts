@@ -35,6 +35,10 @@ const REASONS: Record<string, Reason> = {
         text: 'it does not read the data of this kind of .NET runtime, such as .NET Framework',
         advice: 'Another dump of the same process cannot decide either.',
     },
+    'platform-not-supported': {
+        text: 'it needs what DumpMiner reads in x64 dumps of Windows and Linux only',
+        advice: 'Another dump of the same process cannot decide either.',
+    },
     // What helps is under the verdict: analysing again with a longer time limit, or without the check that stopped it.
     'engine-crashed': { text: 'the part of DumpMiner that reads the dump stopped working on it', advice: null },
     'time-limit': { text: 'the analysis ran out of time', advice: null },
