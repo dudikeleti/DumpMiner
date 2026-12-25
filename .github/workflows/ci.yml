@@ -138,6 +138,19 @@ jobs:
           # The runner fails the step on a non-zero LASTEXITCODE, which is expected here.
           $global:LASTEXITCODE = 0
 
+      # A program that a signal ends leaves only its exit code in the log. macOS writes a report on it, a few seconds later;
+      # a fault that comes from the machine shows in the kernel's own log.
+      - &show-crashes
+        name: Show why a program crashed
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          sleep 15
+          df -h "$RUNNER_TEMP"
+          sysctl vm.swapusage
+          python3 .github/scripts/crash_reports.py ~/Library/Logs/DiagnosticReports
+          sudo log show --last 3m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS[c] "error"' | tail -n 40
+
   desktop-page:
     name: Desktop app's page
     needs: changes
@@ -409,6 +422,8 @@ jobs:
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+      - *show-crashes
+
   # What was null or zero where a program crashed, how many other objects are without the value, and which code sets and
   # uses it, against the labels of the crash programs and the crash shapes. Their dumps show the other jobs nothing that the rest of the corpus does not,
   # so only this job makes them.
@@ -455,6 +470,8 @@ jobs:
         if: success() || failure()
         shell: bash
         run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - *show-crashes
 
   corpus-tool-tests:
     name: Tool tests on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
@@ -529,6 +546,8 @@ jobs:
           DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+      - *show-crashes
+
   # The MCP server on the corpus runs apart from the command-line tool's tests: on Windows the two took over an hour
   # together.
   corpus-mcp-tests:
@@ -570,6 +589,8 @@ jobs:
       - name: Validate the output against its schemas
         shell: pwsh
         run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected mcp
+
+      - *show-crashes
 
   # The page on every corpus dump must show what the command-line tool reports. One browser covers the page; the app's
   # web views are covered by the launch test. macOS is left out because its runners are few: the host tests above cover
@@ -837,6 +858,8 @@ jobs:
           $missing = Info @('--offline') 1
           if ($missing.errorCode -ne 'dac-unavailable-offline') { throw 'An offline miss was not reported.' }
           exit 0
+
+      - *show-crashes
 
   # A dump is mostly read on a computer that did not write it. One job writes the corpus and reports on it where the
   # program that was dumped still is; another gets the dumps and a copy of the program's files, and its reports must hold
