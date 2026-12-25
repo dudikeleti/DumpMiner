@@ -465,18 +465,8 @@ public sealed class StackScanTests
             : [.. registers, .. MemoryMarshal.Cast<byte, uint>(words).ToArray().Select(static w => (ulong)w)];
     }
 
-    private static ulong? StackPointer(IDataReader reader, uint osThreadId)
-    {
-        byte[] context = new byte[Math.Max(Unsafe.SizeOf<AMD64Context>(), Unsafe.SizeOf<Arm64Context>())];
-        return reader.Architecture switch
-        {
-            Architecture.X64 when reader.GetThreadContext(osThreadId, AMD64Context.Context | AMD64Context.ContextControl, context.AsSpan(0, Unsafe.SizeOf<AMD64Context>())) =>
-                MemoryMarshal.Read<AMD64Context>(context).Rsp,
-            Architecture.Arm64 when reader.GetThreadContext(osThreadId, Arm64Context.Context | Arm64Context.ContextControl, context.AsSpan(0, Unsafe.SizeOf<Arm64Context>())) =>
-                MemoryMarshal.Read<Arm64Context>(context).Sp,
-            _ => null,
-        };
-    }
+    private static ulong? StackPointer(IDataReader reader, uint osThreadId) =>
+        ThreadRegisters.Pointers(reader, osThreadId, new byte[ThreadRegisters.ContextSize])?.StackPointer;
 
     // By thread, the registers that the walk of another one ends with: those of its outermost method.
     private static Dictionary<uint, byte[]> LeftBehind(ClrThread[] threads)

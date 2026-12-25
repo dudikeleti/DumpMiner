@@ -326,9 +326,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   stores a reference in an object, finds no managed code. SOS shows none either.
   A third of the threads that waited by reading the clock in a loop were there: DM0011
   did not count them, and DM0005 said "The finalizer thread is idle" of one that a
-  finalizer blocked. In x64 dumps of Windows and Linux, DumpMiner now finds the method
-  from the native frames, and every view and rule goes on from there. In other dumps the
-  two rules say that they did not see what the thread runs
+  finalizer blocked. A thread that crashed in the runtime's own code, as on a damaged
+  reference, had an empty stack too. In x64 dumps of Windows and Linux, DumpMiner now
+  finds the method from the native frames, and every view and rule goes on from there. In
+  other dumps the two rules say that they did not see what the thread runs
   ([`stack`](docs/cli.md#stack-dump---thread-id)).
 - `stack` listed the managed code that a crash in the runtime's own code came from as a
   native frame without a name, in a heap dump that .NET 10 wrote on Windows. Such a dump
