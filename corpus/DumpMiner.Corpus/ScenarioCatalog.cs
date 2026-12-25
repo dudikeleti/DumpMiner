@@ -118,6 +118,8 @@ internal static class ScenarioCatalog
         LohFragmentationScenario.MostlyLive,
         LohFragmentationScenario.OutOfMemory,
         new NativeMemoryLeakScenario(),
+        MappedFilesScenario.Managed,
+        MappedFilesScenario.Native,
         new ParkedThreadsScenario(),
         new DedicatedWorkersScenario(),
         ManyPoolThreadsScenario.Blocked,

@@ -37,6 +37,8 @@ public static class MemoryComposition
     private const int ScanBytes = 1024 * 1024;
     private const uint MaxLoadCommandBytes = 1024 * 1024;
     private const uint DylibInSharedCache = 0x8000_0000; // MH_DYLIB_IN_CACHE
+    private const string ViewHandleType = "Microsoft.Win32.SafeHandles.SafeMemoryMappedViewHandle";
+    private const int HandleClosed = 1; // SafeHandle.StateBits.Closed
 
     /// <summary>Twice the largest shared region macOS maps (8 GiB on x64): a wider span comes from a damaged header.</summary>
     private const ulong MaxSharedCacheBytes = 16UL << 30;
@@ -112,6 +114,7 @@ public static class MemoryComposition
         private readonly AddressRange? _sharedCache;
         private readonly AddressRanges _committed;
         private AddressRanges _unclaimed;
+        private AddressRanges _unnamedFiles = AddressRanges.From([]);
         private List<ClrNativeHeapInfo>? _nativeHeaps;
 
         public Composer(DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, DacProcess? dac, HeapState heap, CancellationToken cancellationToken)
@@ -154,10 +157,11 @@ public static class MemoryComposition
         [MemberNotNullWhen(true, nameof(_map))]
         private bool Described => _map is not null && (Reason is null || (_map.Source == MemoryMapKind.MinidumpMemoryInfo && (_runtime is null || _runtime.Heap.Segments.IsEmpty)));
 
+        /// <summary>The totals, once <see cref="Compose"/> has found the mapped files.</summary>
         public MemoryTotals Totals => new()
         {
             CommittedBytes = Described ? _committed.Length : null,
-            PrivateBytes = Described ? _committed.Subtract(AddressRanges.From([.. Ranges(RegionBacking.Image), .. Ranges(RegionBacking.Mapped), .. MachOImageRanges()])).Length : null,
+            PrivateBytes = Described ? _committed.Subtract(AddressRanges.From([.. Ranges(RegionBacking.Image), .. Ranges(RegionBacking.Mapped), .. MachOImageRanges(), .. _unnamedFiles.Ranges])).Length : null,
             ReservedBytes = _map is { KnowsReserved: true } ? _map.Regions.Where(static r => !r.Committed).Aggregate(0UL, static (sum, r) => sum + r.Range.Length) : null,
             ResidentBytes = _map?.Counters?.WorkingSetBytes,
         };
@@ -165,7 +169,7 @@ public static class MemoryComposition
         public (IReadOnlyList<MemoryCategoryNode> Categories, IReadOnlyList<NativeBlock>? Unclaimed, long WalkMs) Compose(bool measureFreeSpace)
         {
             MemoryCategoryNode managed = ManagedHeap(measureFreeSpace, out long walkMs);
-            List<MemoryCategoryNode> categories = [managed, Runtime(), Stacks(), Images(), Leaf(MemoryCategory.MappedFiles, Described ? Claim(Ranges(RegionBacking.Mapped)) : null)];
+            List<MemoryCategoryNode> categories = [managed, Runtime(), Stacks(), Images(), MappedFiles()];
             if (!Complete)
             {
                 categories.Add(Leaf(MemoryCategory.NativeUnclaimed, null));
@@ -433,6 +437,53 @@ public static class MemoryComposition
                 Leaf(MemoryCategory.ManagedImages, Claim(managed)) with { Count = managedSeen.Count },
                 Leaf(MemoryCategory.NativeImages, Claim(native)) with { Count = nativeSeen.Count },
             ]);
+        }
+
+        private MemoryCategoryNode MappedFiles()
+        {
+            if (!Described)
+            {
+                return Leaf(MemoryCategory.MappedFiles, null);
+            }
+
+            ulong named = Claim(Ranges(RegionBacking.Mapped));
+            _unnamedFiles = AddressRanges.From(UnnamedFiles()).Intersect(_unclaimed);
+            return Leaf(MemoryCategory.MappedFiles, named + Claim(_unnamedFiles.Ranges));
+        }
+
+        /// <summary>
+        /// The mapped files and shared memory that a core does not tell from private memory: createdump names only the
+        /// files of loaded modules. Two things show them: the handles of the program's own views, and in an ELF core a
+        /// segment that the process may only read, since a program writes to the memory it allocates.
+        /// </summary>
+        private IEnumerable<AddressRange> UnnamedFiles()
+        {
+            if (_map!.Source is not (MemoryMapKind.ElfCore or MemoryMapKind.MachOCore))
+            {
+                return [];
+            }
+
+            IEnumerable<AddressRange> readOnly = Committed(RegionBacking.Private).Where(static r => r.Protection == RegionProtection.Read).Select(static r => r.Range);
+            return _runtime is null || !_heap.Holds(HeapAccess.Objects) ? readOnly : [.. readOnly, .. MappedViews(_runtime.Heap)];
+        }
+
+        /// <summary>
+        /// The views of the program's <c>MemoryMappedFile</c>s. A view stays mapped until its handle is closed or
+        /// finalized, and until then the handle is in the finalization queue.
+        /// </summary>
+        private IEnumerable<AddressRange> MappedViews(ClrHeap heap)
+        {
+            foreach (ClrObject handle in heap.EnumerateFinalizableObjects().Concat(heap.EnumerateFinalizerRoots().Select(static r => r.Object)))
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                if (handle.Type?.DisplayName == ViewHandleType
+                    && handle.TryReadField("_state", out int state) && (state & HandleClosed) == 0
+                    && handle.TryReadField("handle", out nuint start) && start != 0
+                    && handle.TryReadField("_numBytes", out nuint length) && length > 0 && length < nuint.MaxValue - start)
+                {
+                    yield return new(start, NextPage(start + length - 1, _map!.PageSize));
+                }
+            }
         }
 
         /// <summary>

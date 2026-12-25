@@ -113,10 +113,12 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `loh-compacted` | trap: the import of `loh-fragmentation`, then a compacting collection of the large object heap; no holes are left | live |
 | `loh-mostly-live` | trap: 21 MiB of holes between 1.25 MiB previews, which take 59% of the large object heap | live |
 | `native-memory-leak` | a decoder allocates a 4 MiB pixel buffer with `NativeMemory.Alloc` for each of 64 images and frees none: 256 MiB of native memory that nothing accounts for | live |
+| `mapped-file` | trap: a table of 136 MiB lives in a memory-mapped file, and the program changes it through a writable view | live |
+| `mapped-database` | trap: SQLite reads a database of 136 MiB through a map of its file (Linux with glibc only, and the one dump with all of the memory: a dump with the heap leaves out what the process may only read) | live |
 | `parked-threads` | a thread for each of 100 idle clients: 100 connection threads, each with its own 512 KiB stack, wait on an event with one stack; their stacks account for the memory | live |
 | `unlimited-parallel-loop` | `SalesImport.ImportAll` downloads the sales of 80 stores with synchronous `HttpClient` calls in a `Parallel.ForEach` without a limit, and the program raised the pool's minimum to 120 threads: the pool starts a thread for each store, and all wait in `SalesImport.Download` | live |
 | `idle-pool-threads` | trap: the program raised the pool's minimum to 120 threads, and 80 short totals ran at once, a thread each; they are done, and the pool keeps the idle threads for the next work | live |
-| `dedicated-workers` | trap: a fixed pool of 40 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 40 threads outside the pool share a stack | live |
+| `dedicated-workers` | trap: a fixed pool of 72 dedicated workers that take jobs from one queue, 60 device pollers, 20 in each of three methods, and 8 thread-pool threads that wait with one stack; no more than 72 threads outside the pool share a stack | live |
 | `in-flight-work-set` | trap: a reconciliation's locals hold 256 MiB of parsed pages, most of the process's memory, while it waits for the database | live |
 | `live-calls` | trap: a contact centre's 24 live calls keep 46 MiB of transcripts in a `StringBuilder` each; the thread that transcribes and the one that shows calls to a supervisor both hold them, so no root holds them alone | live |
 | `aspnetcore-sync-over-async` | an ASP.NET Core storefront whose action `OrdersController.GetAvailability` blocks its thread-pool thread on `Task.Result` of a call to an inventory service that never answers; 48 requests in Kestrel starve the pool, so most of the calls are never even sent | live |
@@ -175,14 +177,14 @@ storm, `timers-in-use` and `repeating-work-in-use` have no timer leak,
 `http-clients-shared` does not create an `HttpClient` per use, `async-waits`,
 `async-busy-locks` and `async-live-feeds` have no async call that waits forever,
 `loh-few-holes`, `loh-compacted` and `loh-mostly-live` are not a fragmented
-large object heap, `parked-threads` and `in-flight-work-set` are not native
-memory that nothing accounts for (nor a lock problem, a leak or memory growth),
-`dedicated-workers` and `idle-pool-threads` do not hold a thread for each item
-of work, `large-hash-tables` has no table whose keys share a few hash codes,
-`aspnetcore-slow-dependency` is not sync over async,
-`efcore-import-in-progress`, `efcore-units-of-work`, `memory-cache-size-limit`
-and `runtime-caching-expiring` are not memory growth or a leak,
-`assemblies-in-use` loads no assembly that it does not need, and
+large object heap, `parked-threads`, `in-flight-work-set`, `mapped-file` and
+`mapped-database` are not native memory that nothing accounts for (nor a lock
+problem, a leak or memory growth), `dedicated-workers` and `idle-pool-threads`
+do not hold a thread for each item of work, `large-hash-tables` has no table
+whose keys share a few hash codes, `aspnetcore-slow-dependency` is not sync over
+async, `efcore-import-in-progress`, `efcore-units-of-work`,
+`memory-cache-size-limit` and `runtime-caching-expiring` are not memory growth
+or a leak, `assemblies-in-use` loads no assembly that it does not need, and
 `report-in-progress`, `regex-scan` and `native-waits` do not keep processors
 busy without end. A rule that fires on them is wrong, and the evaluation counts
 it as a false positive.

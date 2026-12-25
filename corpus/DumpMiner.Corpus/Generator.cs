@@ -200,7 +200,7 @@ internal static class Generator
                 }
                 else
                 {
-                    TakeDump(pid, DumpType.WithHeap, dumpPath, timeout, stderr, log);
+                    TakeDump(pid, scenario.FullDump ? DumpType.Full : DumpType.WithHeap, dumpPath, timeout, stderr, log);
                 }
 
                 memory = new JsonObject { ["before"] = before, ["after"] = ProcessMemory.Read(pid) };

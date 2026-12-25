@@ -11,17 +11,26 @@ using static DumpMiner.Rules.HeapFindings;
 namespace DumpMiner.Rules;
 
 /// <summary>DM0008: many threads that the program started outside the thread pool share one stack.</summary>
-/// <param name="minThreads">How many threads with one stack make a finding.</param>
+/// <param name="minThreads">How many threads with one stack make a finding; a lower bar than the pool's holds for the pool too.</param>
 internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule.MinThreads) : IRule
 {
-    // A fixed pool of one or two dedicated workers per core stays below this on a machine of up to 24 cores; a thread for
-    // each connection or item of work grows past it with the load.
-    internal const int MinThreads = 50;
+    // A fixed pool of one or two dedicated workers per core stays below this on a machine of up to 48 cores, and so does a
+    // thread for each of some tens of devices or consumers, which costs little; a thread for each connection or item of
+    // work grows past it with the load.
+    internal const int MinThreads = 100;
+
+    // Threads of the pool that one method blocks. The rest of the program shares the pool, which has far fewer by default.
+    internal const int MinPoolThreads = 50;
+
+    // From here a group of threads is a fact that the verdict repeats, though no finding.
+    private const int NotableThreads = 50;
 
     // Stacks cited for threads of the pool that one method blocks.
     private const int MaxStacks = 3;
 
     private readonly int _minThreads = minThreads >= 2 ? minThreads : throw new ArgumentOutOfRangeException(nameof(minThreads));
+
+    private readonly int _minPoolThreads = Math.Min(minThreads, MinPoolThreads);
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -36,7 +45,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             + "reserves a stack of its own and the operating system schedules it, so their number follows the load "
             + "instead of the machine, and most of them wait. Thread-pool threads, and threads with no method of the "
             + $"program on their stack, are not counted. One finding per stack, at most {MaxFindings} findings, most "
-            + $"threads first. Also reports {minThreads} or more threads of the thread pool that one method of the program "
+            + $"threads first. Also reports {Math.Min(minThreads, MinPoolThreads)} or more threads of the thread pool that one method of the program "
             + "blocks at the same time, asleep, waiting for a signal or in synchronous I/O, when no other finding is about "
             + "that method: a parallel loop without a limit over calls that block, with the pool's minimum raised, starts a "
             + "thread for each call.",
@@ -89,6 +98,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             {
                 EvidenceIds = [context.AddEvidence(largest.Group)],
                 Subjects = [Subject.Method(largest.Method)],
+                Notable = largest.Threads >= NotableThreads ? $"{Count(largest.Threads)} threads outside the thread pool run {largest.Method} with the same stack." : null,
             };
         }
 
@@ -108,7 +118,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             .Select(static a => (Thread: a, Method: ProgramMethods(a).FirstOrDefault()))
             .Where(static t => t.Method is not null)
             .GroupBy(static t => ClrMapping.MethodName(t.Method!), static t => t.Thread, StringComparer.Ordinal)
-            .Where(g => g.Count() >= _minThreads && !reported.Contains(Subject.Method(g.Key)))
+            .Where(g => g.Count() >= _minPoolThreads && !reported.Contains(Subject.Method(g.Key)))
             .OrderByDescending(static g => g.Count())
             .ThenBy(static g => g.Key, StringComparer.Ordinal);
     }
@@ -156,7 +166,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             subjects: [.. new[] { method, starter }.Distinct(StringComparer.Ordinal).Select(Subject.Method)],
             evidenceIds: evidenceIds,
             messageFormat: PoolThreads,
-            doubt: "One dump shows one moment, and 50 threads is a rule of thumb: a program that needs this many blocking calls at once looks the same.");
+            doubt: $"One dump shows one moment, and {MinPoolThreads} threads is a rule of thumb: a program that needs this many blocking calls at once looks the same.");
     }
 
     /// <summary>The methods of the program on the thread's stack, innermost first.</summary>
@@ -186,7 +196,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             ],
             subjects: [Subject.Method(method)],
             evidenceIds: [countId, stackId],
-            doubt: "One dump shows one moment, and 50 threads is a rule of thumb: a fixed pool of workers sized for a large machine looks the same.");
+            doubt: $"One dump shows one moment, and {MinThreads} threads is a rule of thumb: a fixed pool of workers sized for a large machine looks the same.");
     }
 
     /// <summary>

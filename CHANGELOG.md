@@ -180,6 +180,16 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `throw;` and that then ended the process, on .NET 10 and earlier. It said the same of a
   catch block that called the method that throws now, as a retry does. DM0002 said "before
   any handler ran" of such an exception in a dump that records no crash.
+- DM0200 and `dumpminer memory` counted a file that the program or a library maps as
+  native memory, in a dump that .NET wrote on Linux or macOS: such a dump names only
+  the files of the modules. A process that read a large file through a
+  `MemoryMappedFile`, or a database or a model that a library maps, was reported as
+  holding native memory that nothing accounts for. They count as mapped files now, and
+  no longer as private memory ([memory composition](docs/memory.md#what-is-counted)).
+- DM0008 asked for 50 threads with the same stack, outside the thread pool, and so
+  reported programs that keep a thread for each of some tens of devices or consumers.
+  It asks for 100 now; from 50 on, the verdict of a dump with no problem says that the
+  threads are there ([DM0008](docs/rules/DM0008.md)).
 - DM0100 found an event leak only when a single handler was all that referenced each
   leaked object. It said "ruled out" of objects that listened to two events, that
   subscribed twice, that kept their handler in a field, or whose own children point

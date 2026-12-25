@@ -124,6 +124,11 @@ public sealed class ExcessiveThreadsRuleTests
         Assert.Equal(
             string.Create(CultureInfo.InvariantCulture, $"At most {workers.GetValue<int>()} threads outside the thread pool that run methods of the program share a stack, in {method}; a finding needs {ExcessiveThreadsRule.MinThreads}."),
             run.Message);
+
+        // Too few to be a problem, but enough for the verdict to say so.
+        string fact = string.Create(CultureInfo.InvariantCulture, $"{workers.GetValue<int>()} threads outside the thread pool run {method} with the same stack.");
+        Assert.Equal(fact, run.Notable);
+        Assert.Contains(fact, report.Verdict.Text, StringComparison.Ordinal);
         ThreadGroupEvidence stack = Assert.IsType<ThreadGroupEvidence>(report.Evidence[Assert.Single(run.EvidenceIds)]);
         Assert.Equal(workers.GetValue<int>(), stack.Threads.Count);
         Assert.Equal([Subject.Method(method)], run.Subjects);
@@ -147,7 +152,7 @@ public sealed class ExcessiveThreadsRuleTests
         CounterEvidence[] counters = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>()];
         Assert.Equal(["blocked-thread-pool-threads", "thread-pool-minimum-threads"], counters.Select(static c => c.Name));
         int threads = (int)counters[0].Value;
-        Assert.InRange(threads, ExcessiveThreadsRule.MinThreads, corpusCase.Facts["stores"]!.GetValue<int>());
+        Assert.InRange(threads, ExcessiveThreadsRule.MinPoolThreads, corpusCase.Facts["stores"]!.GetValue<int>());
         Assert.Equal(corpusCase.Facts["minimumThreads"]!.GetValue<int>(), counters[1].Value);
         Assert.Equal($"{threads} threads of the thread pool are blocked in {method} at the same time.", finding.Message.Text);
         Assert.Equal((FindingRole.Cause, Severity.Medium, Confidence.Medium), (finding.Role, finding.Severity, finding.Confidence));

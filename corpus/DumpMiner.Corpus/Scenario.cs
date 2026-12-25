@@ -50,6 +50,12 @@ internal abstract class Scenario
     /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>
     public virtual bool OnDemand => false;
 
+    /// <summary>
+    /// Whether the dump holds all the memory of the process: on Linux a dump with the heap leaves out what the process may
+    /// only read, unless the runtime needs it.
+    /// </summary>
+    public virtual bool FullDump => false;
+
     /// <summary>Whether the scenario runs a Windows UI framework, so only the builds for Windows host it.</summary>
     public virtual bool NeedsDesktop => false;
 

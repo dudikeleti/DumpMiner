@@ -1339,6 +1339,24 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "mapped-file" or "mapped-database":
+                {
+                    // The file's data is in the dump, at its map, outside the managed heap.
+                    ulong map = ulong.Parse(facts["map"]!.GetValue<string>().AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    ulong bytes = facts["mappedBytes"]!.GetValue<ulong>();
+                    byte[] page = new byte[4096];
+                    for (ulong offset = 0; offset < bytes; offset += bytes / 4 / 4096 * 4096)
+                    {
+                        Assert.DoesNotContain(dump.Heap.Segments, s => s.CommittedMemory.Contains(map + offset));
+                        Assert.Equal(page.Length, dump.Runtime.DataTarget.DataReader.Read(map + offset, page));
+                        Assert.Contains(page, static b => b != 0);
+                    }
+
+                    Assert.Equal(corpusCase.Scenario == "mapped-database", dump.Runtime.DataTarget.DataReader.Read(map, page) > 0 && page.AsSpan().StartsWith("SQLite format 3\0"u8));
+                    Assert.Equal(corpusCase.Scenario == "mapped-file" ? 1 : 0, dump.Objects("DumpMiner.Corpus.Scenarios.StreetMaps.StreetCounts").Count());
+                    break;
+                }
+
             case "parked-threads":
                 {
                     string method = facts["threadMethod"]!.GetValue<string>();
