@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Corpus.Scenarios.Listings;
@@ -152,10 +153,16 @@ internal sealed class RegexScenario : Scenario
         });
         ScenarioContext.WaitUntil(() => FeedImport.Scanning == 1, "the import scans");
 
-        // The pool measures the process's CPU use every half second while it has work, which the ticks are.
+        // The pool measures the process's CPU use every half second while it has work, which the ticks are. The dump holds the
+        // last measurement only, and on a machine with other work to do that can miss the scan, so another is waited for.
         int ticks = 0;
         Ticker = new System.Threading.Timer(_ => Interlocked.Increment(ref ticks), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
-        ScenarioContext.WaitUntil(() => Volatile.Read(ref ticks) >= 20, "the pool has measured the CPU use");
+        Type pool = typeof(ThreadPool).Assembly.GetType("System.Threading.PortableThreadPool", throwOnError: true)!;
+        object instance = pool.GetField("ThreadPoolInstance", BindingFlags.Static | BindingFlags.Public)!.GetValue(null)!;
+        FieldInfo measured = pool.GetField("_cpuUtilization", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        ScenarioContext.WaitUntil(
+            () => Volatile.Read(ref ticks) is >= 20 and var passed && (passed >= 100 || (int)measured.GetValue(instance)! * Environment.ProcessorCount >= 85),
+            "the pool has measured the CPU use");
         return new JsonObject
         {
             ["scanMethod"] = "DumpMiner.Corpus.Scenarios.Listings.FeedImport.CountSkus",
