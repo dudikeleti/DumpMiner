@@ -80,6 +80,9 @@ public sealed partial class NativeStackAgreementTests
         MemoryRange[] compiledCode = Heaps(NativeHeapKind.LoaderCodeHeap);
         ulong afterNtdll = modules.FirstOrDefault(m => windows && m.FileName.EndsWith("ntdll.dll", StringComparison.OrdinalIgnoreCase)) is { } ntdll ? ntdll.ImageBase + (ulong)ntdll.ImageSize : ulong.MaxValue;
         bool IsManaged(ulong address) => dynamicCode.Any(h => h.Contains(address)) || session.Runtime?.GetMethodByInstructionPointer(address) is not null;
+        // The heap dumps that .NET 10 writes on Windows lack what names a method that the runtime's walk does not list, so where
+        // the JIT compiler keeps code tells too.
+        bool IsCompiled(ulong address) => IsManaged(address) || compiledCode.Any(h => h.Contains(address));
         bool IsNative(ulong address) =>
             precodes.Any(p => p.Contains(address))
             || address >= afterNtdll && address - afterNtdll < 0x1000
@@ -111,7 +114,10 @@ public sealed partial class NativeStackAgreementTests
             (ulong, ulong)[] expected;
             (ulong, ulong)[] actual;
             string scope;
-            if (thread.UnwindsManagedCode && !endsAtManagedCode)
+            // cdb can take managed code that called native code directly for a function that calls nothing, and end there. No thread
+            // starts in managed code.
+            bool debuggerEndsAtManagedCode = thread.Frames is [.., var outermost] && IsCompiled(outermost.InstructionPointer);
+            if (thread.UnwindsManagedCode && !endsAtManagedCode && !debuggerEndsAtManagedCode)
             {
                 // Every native frame up to the managed frame, if any, past which DumpMiner says it finds no caller.
                 ulong end = frames.FirstOrDefault(f => f.UnwindNote == UnwindNote.NoCallerRegisters) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
@@ -149,12 +155,10 @@ public sealed partial class NativeStackAgreementTests
             // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame
             // can unwinding reach managed code the runtime does not list: the code that overflowed, the exception
             // dispatcher's caller, or the code that called a precode or the write barrier. The debugger's next frame is that
-            // code too: the runtime names its method, or it is where the JIT compiler keeps code, as the heap dumps that .NET 10
-            // writes on Windows lack what names a method that the walk does not list.
+            // code too.
             bool CallsManagedCode(ThreadFrame frame) =>
                 thread.Frames.IndexOf((Convert.ToUInt64(frame.InstructionPointer, 16), Convert.ToUInt64(frame.StackPointer, 16))) is var at and >= 0
-                && at + 1 < thread.Frames.Count && thread.Frames[at + 1].InstructionPointer is var caller
-                && (IsManaged(caller) || compiledCode.Any(h => h.Contains(caller)));
+                && at + 1 < thread.Frames.Count && IsCompiled(thread.Frames[at + 1].InstructionPointer);
             Assert.All(frames, f => Assert.True(
                 f.UnwindNote is null or UnwindNote.NoCallerRegisters || f.UnwindNote == UnwindNote.ManagedCodeNotListed && !listsManagedCode && CallsManagedCode(f),
                 $"OS thread {thread.Id}, frame {f.Index} ({f.Name}): {f.UnwindNote}"));

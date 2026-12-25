@@ -166,8 +166,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   the loop ([DM0008](docs/rules/DM0008.md)).
 - DM0011 also finds threads that work in native code: in .NET's compression and
   cryptography, in the allocation of objects, and in the socket calls of async methods,
-  where a loop that ignores a closed connection spends its time. When the threads are in
-  a library, it also names the method that called it, and it names an async method as
+  where a loop that ignores a closed connection spends its time. A thread that the runtime
+  stops for a moment to count the calls of a new method counts too. When the threads are
+  in a library, it also names the method that called it, and it names an async method as
   the source does. When no rule reports a problem and one thread alone kept a processor
   busy, "No known problem was found" now names the thread and its method
   ([DM0011](docs/rules/DM0011.md)).

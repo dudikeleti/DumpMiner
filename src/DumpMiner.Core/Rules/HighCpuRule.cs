@@ -36,8 +36,9 @@ internal sealed class HighCpuRule : IRule
     private const string RegexRunner = "System.Text.RegularExpressions.RegexRunner";
     private const string SocketsNamespace = "System.Net.Sockets.";
 
-    // The runtime puts this frame on the stack while a helper of its own runs for managed code, as to allocate an object.
-    private const string RuntimeHelperFrame = "DynamicHelperFrame";
+    // The runtime puts these frames on the stack while it works for managed code itself: in a helper, as to allocate an object,
+    // and when a method was called often enough to be compiled again, optimized.
+    private static readonly FrozenSet<string> RuntimeWorkFrames = FrozenSet.Create(StringComparer.Ordinal, "DynamicHelperFrame", "CallCountingHelperFrame");
 
     // The namespaces whose calls into native code only compute. The namespace of certificates is not one, as checking a
     // certificate can wait for a download.
@@ -222,7 +223,7 @@ internal sealed class HighCpuRule : IRule
         }
 
         return innermost.Kind == ClrStackFrameKind.ManagedMethod
-            || innermost.FrameName == RuntimeHelperFrame
+            || innermost.FrameName is { } frame && RuntimeWorkFrames.Contains(frame)
             || OnlyWorks(frames.SkipWhile(static f => f.Kind != ClrStackFrameKind.ManagedMethod).Select(static f => f.Method).TakeWhile(static m => m is not null && !IsProgram(m))
                 .Select(static m => (m!.Type.DisplayName ?? "?", m.Name ?? "?")));
     }

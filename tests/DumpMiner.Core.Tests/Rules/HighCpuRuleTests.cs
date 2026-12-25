@@ -30,11 +30,13 @@ public sealed class HighCpuRuleTests
         Assert.False(HighCpuRule.WaitsForNothing(Activity(Blocking.None, waitsForTask: false)));
     }
 
-    [Fact]
-    public void A_thread_in_a_helper_of_the_runtime_works()
+    [Theory]
+    [InlineData("DynamicHelperFrame")]
+    [InlineData("CallCountingHelperFrame")]
+    public void A_thread_for_which_the_runtime_works_waits_for_nothing(string frame)
     {
-        Assert.True(HighCpuRule.WaitsForNothing(Activity(Blocking.None, waitsForTask: false, Runtime("DynamicHelperFrame"), Managed())));
-        Assert.False(HighCpuRule.WaitsForNothing(Activity(Blocking.Wait, waitsForTask: false, Runtime("DynamicHelperFrame"), Managed())));
+        Assert.True(HighCpuRule.WaitsForNothing(Activity(Blocking.None, waitsForTask: false, Runtime(frame), Managed())));
+        Assert.False(HighCpuRule.WaitsForNothing(Activity(Blocking.Wait, waitsForTask: false, Runtime(frame), Managed())));
     }
 
     [Theory]
