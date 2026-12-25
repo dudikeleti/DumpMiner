@@ -386,7 +386,10 @@ describe('the async calls', () => {
             throw new Error('The golden async report has no method.');
         }
 
-        const stuck = { ...report, methods: [{ ...method, waits: { hung: 40, unheldLock: 3, onlyStaticFields: 0, notChecked: 0, canEnd: 0, unreadChannel: 16 } }] };
+        const stuck = {
+            ...report,
+            methods: [{ ...method, waits: { hung: 40, unheldLock: 3, onlyStaticFields: 0, notChecked: 0, canEnd: 0, unreadChannel: 16 } }],
+        };
         expect(asyncSummary(stuck)).toContain(
             'have not completed. 40 calls wait forever: no code can complete what they wait for; 3 calls wait for a lock that nothing that can still run holds; 16 calls wait to write to a full channel that nothing that can still run reads.',
         );
