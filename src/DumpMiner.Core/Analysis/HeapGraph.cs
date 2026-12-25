@@ -1395,7 +1395,8 @@ internal sealed class HeapGraph
                 continue;
             }
 
-            ulong[] words = [.. frame.Select(static r => r.Address).Where(IsObject).Distinct()];
+            // The arrays that the runtime keeps thread-static values in lead to objects of the program, but no method holds one.
+            ulong[] words = [.. frame.Select(static r => r.Address).Where(address => IsObject(address) && !IsThreadStorage(address)).Distinct()];
             HashSet<ulong> kept = [.. words];
             if (words.Length > 1)
             {
