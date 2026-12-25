@@ -107,6 +107,7 @@ CallTarget.cell                          dump-name
 CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
 CallTarget.throughStub                   generated
 CaughtBy.catchType                       dump-name        # the type the catch clause names in the method's metadata
+CaughtBy.filterOffset                    dump-name        # read from the method's IL
 CaughtBy.handlerLength                   dump-name        # read from the method's IL
 CaughtBy.handlerOffset                   dump-name        # read from the method's IL
 CaughtBy.method                          dump-name
@@ -382,6 +383,16 @@ FinalizerQueueView.reasonCode            generated
 FinalizerQueueView.registered            generated
 FinalizerQueueView.schemaVersion         generated
 FinalizerQueueView.status                generated
+FinallyRun.catchMethod                   dump-name
+FinallyRun.handlerLength                 dump-name        # read from the method's IL
+FinallyRun.handlerOffset                 dump-name        # read from the method's IL
+FinallyRun.method                        dump-name
+FinallyRun.methodDesc                    dump-name
+FinallyRun.passedAt                      dump-name        # the IL offset of the exception's stack trace frame
+FinallyRun.runsAt                        dump-name        # the IL offset of the thread's frame
+FinallyRun.sourceNote                    generated
+FinallyRun.tryLength                     dump-name        # read from the method's IL
+FinallyRun.tryOffset                     dump-name        # read from the method's IL
 Finding.confidence                       generated
 Finding.doubt                            generated-text
 Finding.evidenceIds                      generated

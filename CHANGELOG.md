@@ -170,6 +170,16 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 
 ### Fixed
 
+- DM0001 took an exception for one that nothing had caught when the catch block that
+  caught it has a filter (`when`), or when the thread was still in a `finally` block or
+  in the `Dispose` of a `using` statement on the way to the catch block. A thread that
+  waits there before a retry, or cleans up slowly, was reported as a likely cause. It is
+  a fact worth knowing now, which names the block
+  ([DM0001](docs/rules/DM0001.md)).
+- DM0001 said that a catch block "caught" an exception that it had thrown again with
+  `throw;` and that then ended the process, on .NET 10 and earlier. It said the same of a
+  catch block that called the method that throws now, as a retry does. DM0002 said "before
+  any handler ran" of such an exception in a dump that records no crash.
 - DM0100 found an event leak only when a single handler was all that referenced each
   leaked object. It said "ruled out" of objects that listened to two events, that
   subscribed twice, that kept their handler in a field, or whose own children point

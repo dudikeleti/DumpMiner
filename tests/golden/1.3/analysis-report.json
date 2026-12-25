@@ -365,7 +365,8 @@
           "innerException": null
         }
       },
-      "caughtBy": null
+      "caughtBy": null,
+      "runsFinally": null
     },
     "E7": {
       "kind": "activity",

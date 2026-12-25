@@ -26,6 +26,7 @@ internal static class ScenarioCatalog
     [
         new IdleScenario(),
         new UnhandledExceptionScenario(),
+        new RethrownExceptionScenario(),
         new ImportedOrderCrashScenario(),
         new TeaShopScenario(),
         new AsyncVoidCrashScenario(),
@@ -76,6 +77,7 @@ internal static class ScenarioCatalog
         new SlowFinalizerScenario(),
         FinalizerWaitsScenario.NativeSleep,
         new HandledExceptionScenario(),
+        new ExceptionsBeingHandledScenario(),
         new AwaitingRequestsScenario(),
         new PoolConsumersScenario(),
         new SubscribedWidgetsScenario(),

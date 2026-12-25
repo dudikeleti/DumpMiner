@@ -16,6 +16,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 |---|---|---|
 | `idle` | none (control case: any finding is a false positive); the waiting worker's stack points into a buffer of numbers at an element that holds the method table of `System.Object`, where no object starts, and is all that references the worker's work item | live |
 | `unhandled-exception` | `NullReferenceException` thrown in `OrderService.Apply` on the `OrderProcessor` thread | crash dump written by the runtime |
+| `rethrown-exception` | `ForecastPublisher.Publish` throws a `StationException` on the `Publisher` thread; the catch block of `ForecastPublisher.Run` writes how far it came and throws it again, and nothing else catches it | crash dump written by the runtime |
 | `imported-order-crash` | `NullReferenceException` in `Greeting.For`, which reads the name of the customer of an order that has none; three of the program's 420 orders have none, and all three were imported, as were five of the others: a [crash program](#programs-with-many-objects), compiled as a release build | crash dump written by the runtime |
 | `tea-shop` | `NullReferenceException` in `ReceiptMailer.Send` of [`TeaShop`](TeaShop), a program of its own that knows nothing of DumpMiner; its nightly run mails the receipts of 4,000 orders, of which 26 came from a marketplace, whose import sets no customer. The .NET 10 dump is the one that [releases have to practise on](../docs/practice.md) | crash dump written by the runtime |
 | `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
@@ -69,6 +70,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `slow-finalizer` | trap: the finalizer sleeps 20 ms for each object and 5,000 objects are queued, but it makes progress | live |
 | `finalizer-native-sleep` | trap: the finalizer calls native code that sleeps 20 ms for each of 2,000 sensors, so the finalizer thread is always in native code, but it makes progress | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
+| `exceptions-being-handled` | trap: two threads wait in a catch block with a filter, `when (e.Transient)`, until they ask a weather station again, and one waits in the `Dispose` of a `using` statement that runs before the catch block around it; on a fourth, `MapDownload.Fetch` called itself from its catch block and failed again, and the filter of its caller looks at that exception | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
 | `own-threads-on-work` | trap: four conveyor belts, a thread each, block on the task of a `TaskCompletionSource` until the hall opens, two sorting tables, a thread each, wait in `Task.WaitAll` for work they gave to the pool, and three lanes of the returns desk, a thread each, block on their async loops from start to end | live |
 | `pool-consumers` | trap: 6 consumers hold pool threads in `NetworkStream.Read` in `StockEventConsumers.Consume`, and `LinkHealth.Poll` sleeps on another between checks, but the program raised the pool's minimum, short errands left pool threads idle, and nothing is queued | live |
@@ -162,24 +164,25 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 Traps look like a problem to a careless rule but are not one: `busy-lock`,
 `lock-held-over-task` and `mixed-waits-in-progress` are not a deadlock,
 `bounded-cache` is not memory growth, `slow-finalizer` and
-`finalizer-native-sleep` are not a blocked finalizer, `handled-exception` is not
-a crash, `awaiting-requests` and `own-threads-on-work` are not sync over async,
-`pool-consumers` is not thread-pool starvation,
-`subscribed-widgets`, `event-subscribers-in-use` and `subscriptions-in-use` are
-not leaks, `batch-in-progress` and `live-calls` are neither a leak nor memory growth,
-`observed-task-failures` has no unobserved task exception, `exception-log` and
-`scattered-exceptions` have no exception storm, `timers-in-use` and
-`repeating-work-in-use` have no timer leak, `http-clients-shared` does not
-create an `HttpClient` per use, `async-waits`, `async-busy-locks` and
-`async-live-feeds` have no async call that waits forever, `loh-few-holes`,
-`loh-compacted` and `loh-mostly-live` are not a fragmented large object heap,
-`parked-threads` and `in-flight-work-set` are not native memory that nothing
-accounts for (nor a lock problem, a leak or memory growth), `dedicated-workers`
-and `idle-pool-threads` do not hold a thread for each item of work,
-`large-hash-tables` has no table whose keys share a few hash codes,
-`aspnetcore-slow-dependency` is not sync over async, `efcore-import-in-progress`, `efcore-units-of-work`,
-`memory-cache-size-limit` and `runtime-caching-expiring` are not memory growth
-or a leak, `assemblies-in-use` loads no assembly that it does not need, and
+`finalizer-native-sleep` are not a blocked finalizer, `handled-exception` and
+`exceptions-being-handled` are not a crash, `awaiting-requests` and
+`own-threads-on-work` are not sync over async, `pool-consumers` is not
+thread-pool starvation, `subscribed-widgets`, `event-subscribers-in-use` and
+`subscriptions-in-use` are not leaks, `batch-in-progress` and `live-calls` are
+neither a leak nor memory growth, `observed-task-failures` has no unobserved
+task exception, `exception-log` and `scattered-exceptions` have no exception
+storm, `timers-in-use` and `repeating-work-in-use` have no timer leak,
+`http-clients-shared` does not create an `HttpClient` per use, `async-waits`,
+`async-busy-locks` and `async-live-feeds` have no async call that waits forever,
+`loh-few-holes`, `loh-compacted` and `loh-mostly-live` are not a fragmented
+large object heap, `parked-threads` and `in-flight-work-set` are not native
+memory that nothing accounts for (nor a lock problem, a leak or memory growth),
+`dedicated-workers` and `idle-pool-threads` do not hold a thread for each item
+of work, `large-hash-tables` has no table whose keys share a few hash codes,
+`aspnetcore-slow-dependency` is not sync over async,
+`efcore-import-in-progress`, `efcore-units-of-work`, `memory-cache-size-limit`
+and `runtime-caching-expiring` are not memory growth or a leak,
+`assemblies-in-use` loads no assembly that it does not need, and
 `report-in-progress`, `regex-scan` and `native-waits` do not keep processors
 busy without end. A rule that fires on them is wrong, and the evaluation counts
 it as a false positive.

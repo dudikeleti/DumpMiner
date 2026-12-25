@@ -617,6 +617,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         </p>
                     )}
                     {evidence.caughtBy != null && <Caught by={evidence.caughtBy} />}
+                    {evidence.runsFinally != null && <RunsFinally run={evidence.runsFinally} />}
                     <ExceptionChain exception={evidence.exception} />
                     {expert && (
                         <Sos commands={[`pe ${evidence.exception.address}`]} {...(hasFrames(evidence.exception) ? { note: EXCEPTION_FRAME_ADDRESSES } : {})} />
@@ -1131,31 +1132,61 @@ export function Caught({ by }: { by: NonNullable<Of<'exception'>['caughtBy']> })
         <div className="box caught">
             <h3>Where it was caught</h3>
             <p>
-                By the <code>catch</code> for <TypeName type={by.catchType} /> in <MethodName name={by.method} />: the exception came out of a call inside its{' '}
-                <code>try</code> block, and the thread runs the <code>catch</code> block,{' '}
-                {by.source === null ? (
-                    <>with no source line: {noLine({ module: null, sourceNote: by.sourceNote })}.</>
-                ) : (
+                By the <code>catch</code> for <TypeName type={by.catchType} /> in <MethodName name={by.method} />
+                {by.filterOffset != null && (
                     <>
-                        at line {String(by.source.line)} of{' '}
-                        <span className="mono">
-                            <Breakable text={sourceFile(by.source.file, expert)} />
-                        </span>
-                        .
+                        , whose <code>when</code> accepted it
                     </>
                 )}
+                : the exception came out of a call inside its <code>try</code> block, and the thread runs the <code>catch</code> block, <RunsLine at={by} />.
             </p>
-            {expert && (
-                <p className="small mute">
-                    The exception passed through <span className="mono">{ilLabel(by.passedAt)}</span>, in the try block from{' '}
-                    <span className="mono">{ilLabel(by.tryOffset)}</span> up to <span className="mono">{ilLabel(by.tryOffset + by.tryLength)}</span>; the thread
-                    runs <span className="mono">{ilLabel(by.runsAt)}</span>, in the handler from <span className="mono">{ilLabel(by.handlerOffset)}</span> up to{' '}
-                    <span className="mono">{ilLabel(by.handlerOffset + by.handlerLength)}</span>. Both offsets are where the method&apos;s IL-to-native map
-                    starts a statement, so the call the exception came out of, and the instruction the thread runs, can come a few bytes after them.
-                </p>
-            )}
+            {expert && <ClauseRanges of={by} />}
             {expert && <Sos commands={[`dumpil ${by.methodDesc}`, `ehinfo ${by.methodDesc}`]} where="for the method that caught it" />}
         </div>
+    );
+}
+
+/** The finally block that a thread runs for an exception, which the runtime does once it has found the catch block that takes it. */
+export function RunsFinally({ run }: { run: NonNullable<Of<'exception'>['runsFinally']> }) {
+    const expert = useExpert();
+    return (
+        <div className="box caught">
+            <h3>Where it is handled</h3>
+            <p>
+                A <code>catch</code> block in <MethodName name={run.catchMethod} /> takes the exception. Before that, the thread runs the <code>finally</code>{' '}
+                block, or the end of a <code>using</code> statement, in <MethodName name={run.method} />, <RunsLine at={run} />.
+            </p>
+            {expert && <ClauseRanges of={run} />}
+            {expert && <Sos commands={[`dumpil ${run.methodDesc}`, `ehinfo ${run.methodDesc}`]} where="for the method with the finally block" />}
+        </div>
+    );
+}
+
+type Clause = NonNullable<Of<'exception'>['caughtBy']> | NonNullable<Of<'exception'>['runsFinally']>;
+
+function RunsLine({ at }: { at: Clause }) {
+    const expert = useExpert();
+    return at.source === null ? (
+        <>with no source line: {noLine({ module: null, sourceNote: at.sourceNote })}</>
+    ) : (
+        <>
+            at line {String(at.source.line)} of{' '}
+            <span className="mono">
+                <Breakable text={sourceFile(at.source.file, expert)} />
+            </span>
+        </>
+    );
+}
+
+function ClauseRanges({ of }: { of: Clause }) {
+    return (
+        <p className="small mute">
+            The exception passed through <span className="mono">{ilLabel(of.passedAt)}</span>, in the try block from{' '}
+            <span className="mono">{ilLabel(of.tryOffset)}</span> up to <span className="mono">{ilLabel(of.tryOffset + of.tryLength)}</span>; the thread runs{' '}
+            <span className="mono">{ilLabel(of.runsAt)}</span>, in the handler from <span className="mono">{ilLabel(of.handlerOffset)}</span> up to{' '}
+            <span className="mono">{ilLabel(of.handlerOffset + of.handlerLength)}</span>. Both offsets are where the method&apos;s IL-to-native map starts a
+            statement, so the call the exception came out of, and the instruction the thread runs, can come a few bytes after them.
+        </p>
     );
 }
 

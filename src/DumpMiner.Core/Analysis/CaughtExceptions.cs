@@ -6,33 +6,43 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
-/// <summary>Where a thread caught the exception it is throwing, for the evidence of that exception that every rule cites.</summary>
+/// <summary>
+/// How far the handling of the exception that a thread is throwing has come, for the evidence of that exception that every
+/// rule cites: the catch block that caught it, or the finally block that runs before that catch block does.
+/// </summary>
 internal static class CaughtExceptions
 {
     /// <summary>
     /// The catch clause whose handler the thread runs for the exception it throws, which the dump then shows caught: a
     /// frame of a method the exception passed through stands in the handler of a catch clause for the exception's type
-    /// or a base type of it. Null when the exception is marked unhandled, when no frame stands in such a handler, and
-    /// when the frames' IL offsets or the methods' clauses cannot be read, as for code whose IL-to-native map the dump
+    /// or a base type of it, or of one with a filter, which accepted it. Or the finally block that the thread runs for it:
+    /// the runtime runs those once it has found the catch block that takes the exception. Both null when the exception is
+    /// marked unhandled, when the thread raises it, for the first time or again, when no frame stands in such a handler,
+    /// and when the frames' IL offsets or the methods' clauses cannot be read, as for code whose IL-to-native map the dump
     /// lacks.
     /// </summary>
-    public static CaughtBy? Find(DumpSession session, IReadOnlyDictionary<ulong, DispatchedException>? dispatched, ClrThread thread, ExceptionDetail detail, SourceLines sources)
+    public static (CaughtBy? CaughtBy, FinallyRun? RunsFinally) Find(DumpSession session, IReadOnlyDictionary<ulong, DispatchedException>? dispatched, ClrThread thread, ExceptionDetail detail, SourceLines sources)
     {
         if (dispatched?.GetValueOrDefault(thread.Address) is { Unhandled: true }
             || thread.CurrentException is not { Type: { } type } exception
             || Hex.Address(exception.Address) != detail.Address)
         {
-            return null;
+            return default;
         }
 
         // Where the exception passed through each method, by the IL offset of its stack trace's frame: a return
         // address, so the call that threw or that the exception passed through is the instruction before it.
         Dictionary<ulong, int?> passedThrough = [];
+        ClrMethod? outermost = null;
         foreach (ClrStackFrame traced in exception.StackTrace)
         {
-            if (traced.Method is { MethodDesc: not 0 } through && !passedThrough.ContainsKey(through.MethodDesc))
+            if (traced.Method is { MethodDesc: not 0 } through)
             {
-                passedThrough.Add(through.MethodDesc, traced.InstructionPointer == 0 ? null : StackReport.IlOffset(through, traced.InstructionPointer - 1, session).Offset);
+                outermost = through;
+                if (!passedThrough.ContainsKey(through.MethodDesc))
+                {
+                    passedThrough.Add(through.MethodDesc, traced.InstructionPointer == 0 ? null : StackReport.IlOffset(through, traced.InstructionPointer - 1, session).Offset);
+                }
             }
         }
 
@@ -45,8 +55,10 @@ internal static class CaughtExceptions
             }
         }
 
+        // The handler of an exception runs on top of the frames that raised it, so a frame below them, as the catch block
+        // that called the method which now throws, handles another one.
         bool innermost = true;
-        foreach (ClrStackFrame frame in ThreadWalk.Frames(thread))
+        foreach (ClrStackFrame frame in ThreadWalk.Frames(thread).TakeWhile(FramesAbove(exception)))
         {
             ulong ip = innermost ? frame.InstructionPointer : frame.InstructionPointer - 1;
             innermost = false;
@@ -60,17 +72,24 @@ internal static class CaughtExceptions
 
             // The exception passed through the clause's try block and the frame runs its handler: an exception thrown
             // inside that handler, which no clause has caught yet, passed through the handler, not the try block.
-            if (il.ExceptionClauses.FirstOrDefault(c => c.Kind == ExceptionClauseKind.Catch
-                && through >= c.TryOffset && through < c.TryOffset + c.TryLength
+            ExceptionClause? clause = il.ExceptionClauses.FirstOrDefault(c => c.Kind != ExceptionClauseKind.Unknown
+                && Covers(c, through)
                 && offset >= c.HandlerOffset && offset < c.HandlerOffset + c.HandlerLength
-                && c.CatchType is { } caught && catches.Contains(Unscoped(caught))) is { CatchType: { } catchType } clause)
+                && (c.Kind != ExceptionClauseKind.Catch || c.CatchType is { } caught && catches.Contains(Unscoped(caught))));
+            if (clause is null)
             {
-                (SourceLocation? source, SourceNote? note) = sources.Find(method, offset);
-                return new CaughtBy
+                continue;
+            }
+
+            (SourceLocation? source, SourceNote? note) = sources.Find(method, offset);
+            if (clause.Kind is ExceptionClauseKind.Catch or ExceptionClauseKind.Filter)
+            {
+                return (new CaughtBy
                 {
                     Method = ClrMapping.MethodName(method),
                     MethodDesc = Hex.Address(method.MethodDesc),
-                    CatchType = Unscoped(catchType),
+                    CatchType = clause.CatchType is { } caught ? Unscoped(caught) : FilteredType(il, clause),
+                    FilterOffset = clause.FilterOffset,
                     PassedAt = through,
                     TryOffset = clause.TryOffset,
                     TryLength = clause.TryLength,
@@ -79,13 +98,142 @@ internal static class CaughtExceptions
                     RunsAt = offset,
                     Source = source,
                     SourceNote = note,
-                };
+                }, null);
+            }
+
+            // The trace of an exception ends in the method that catches it.
+            return outermost is { } catching && MayCatch(session, catching, passedThrough[catching.MethodDesc])
+                ? (null, new FinallyRun
+                {
+                    Method = ClrMapping.MethodName(method),
+                    MethodDesc = Hex.Address(method.MethodDesc),
+                    CatchMethod = ClrMapping.MethodName(catching),
+                    PassedAt = through,
+                    TryOffset = clause.TryOffset,
+                    TryLength = clause.TryLength,
+                    HandlerOffset = clause.HandlerOffset,
+                    HandlerLength = clause.HandlerLength,
+                    RunsAt = offset,
+                    Source = source,
+                    SourceNote = note,
+                })
+                : default;
+        }
+
+        return default;
+    }
+
+    /// <summary>
+    /// Whether the thread is stopped where its exception was raised: above the runtime's exception frame there are
+    /// only runtime transitions and the core library's exception dispatch (<c>System.Runtime.EH</c>, .NET 9 and
+    /// later), as on Windows, where dispatch calls into the runtime to write the dump. A thread running a catch block has
+    /// the handler's frames above them.
+    /// </summary>
+    /// <param name="frames">The thread's innermost frames.</param>
+    /// <param name="exception">The exception that the thread is throwing.</param>
+    /// <param name="again">Whether an earlier throw raised it first, as when a catch block throws it again: its trace then starts elsewhere.</param>
+    public static bool IsAtThrow(IReadOnlyList<ClrStackFrame> frames, ClrException? exception, out bool again)
+    {
+        again = false;
+        bool dispatching = false;
+        for (int i = 0; i < frames.Count; i++)
+        {
+            ClrStackFrame frame = frames[i];
+            if (frame.Kind == ClrStackFrameKind.Runtime)
+            {
+                if (Raises(frame, frames.ElementAtOrDefault(i + 1), exception, dispatching))
+                {
+                    again = frame.FrameName != "PrestubMethodFrame"
+                        && frames.Skip(i + 1).FirstOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod)?.Method is { } raising
+                        && exception?.EnumerateExceptionStackTrace().FirstOrDefault()?.Method is { } first
+                        && first.MethodDesc != raising.MethodDesc;
+                    return true;
+                }
+            }
+            else if (IsDispatch(frame))
+            {
+                dispatching = true;
+            }
+            else
+            {
+                return false;
             }
         }
 
-        return null;
-
-        // A type of another assembly, as "[System.Runtime]System.FormatException", by its full name.
-        static string Unscoped(string type) => type[(type.StartsWith('[') ? type.IndexOf(']', StringComparison.Ordinal) + 1 : 0)..];
+        return false;
     }
+
+    /// <summary>Whether a frame, taken innermost first, stands above every frame that raises an exception.</summary>
+    private static Func<ClrStackFrame, bool> FramesAbove(ClrException exception)
+    {
+        ClrStackFrame? pending = null;
+        bool dispatching = false;
+        return frame =>
+        {
+            // Whether a helper's frame raises shows only in the frame that called it.
+            if (pending is not null && Raises(pending, frame, exception, dispatching))
+            {
+                return false;
+            }
+
+            pending = frame.Kind == ClrStackFrameKind.Runtime ? frame : null;
+            dispatching = frame.Kind == ClrStackFrameKind.Runtime ? dispatching : IsDispatch(frame);
+            return true;
+        };
+    }
+
+    private static bool IsDispatch(ClrStackFrame frame) => frame.Method is { Type.DisplayName: "System.Runtime.EH" } method && ClrMapping.IsCoreLibrary(method);
+
+    /// <summary>
+    /// Whether the runtime raises an exception from a frame of its own. An exception that a runtime helper raises, such as
+    /// the <c>OutOfMemoryException</c> of an allocation, is dispatched from the helper's frame, and on Linux and macOS the
+    /// helper's frame is the innermost one. Before .NET 9, and on .NET Framework, the runtime dispatches every exception
+    /// from a helper, so a <c>throw</c> leaves the frame of the throw helper innermost. What preparing a method fails with,
+    /// such as the <c>InvalidProgramException</c> of IL the JIT rejects, is raised from the prestub's frame, and the
+    /// exception's trace starts at the method that frame prepares.
+    /// </summary>
+    private static bool Raises(ClrStackFrame frame, ClrStackFrame? caller, ClrException? exception, bool dispatching) => frame.FrameName switch
+    {
+        { } name when name.EndsWith("ExceptionFrame", StringComparison.Ordinal) => true,
+        "DynamicHelperFrame" => dispatching || RaisedBy(caller, exception),
+        { } name when name.StartsWith("HelperMethodFrame", StringComparison.Ordinal) => RaisedBy(caller, exception),
+        "PrestubMethodFrame" => Prepared(frame, exception) && RaisedBy(caller, exception),
+        _ => false,
+    };
+
+    /// <summary>
+    /// Whether the exception was raised in the frame that called the helper, so the helper is not one that a catch
+    /// block or a finally block calls: the exception's stack trace has the same frame, at the same stack address. A
+    /// handler runs as a funclet, with a frame of its own. Any frame of the trace counts, not only the first: an
+    /// exception that <c>ExceptionDispatchInfo</c> throws again keeps the frames of its first throw ahead of the
+    /// frames of this one.
+    /// </summary>
+    private static bool RaisedBy(ClrStackFrame? caller, ClrException? exception) =>
+        caller is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } &&
+        exception is not null &&
+        exception.EnumerateExceptionStackTrace().Any(f =>
+            f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer && f.Method?.MethodDesc == method.MethodDesc);
+
+    /// <summary>Whether the exception's trace starts at the method that the prestub's frame prepares.</summary>
+    private static bool Prepared(ClrStackFrame prestub, ClrException? exception) =>
+        prestub.Method is { } method &&
+        exception?.EnumerateExceptionStackTrace().FirstOrDefault() is { Method: { } first } &&
+        first.MethodDesc == method.MethodDesc;
+
+    /// <summary>Whether a clause of the method may catch what passed through it at an offset, as far as its IL can be read.</summary>
+    private static bool MayCatch(DumpSession session, ClrMethod method, int? passedAt) =>
+        passedAt is { } offset && MethodBodyReader.Read(session, method).IL is { } il
+        && il.ExceptionClauses.Any(c => c.Kind is ExceptionClauseKind.Catch or ExceptionClauseKind.Filter && Covers(c, offset));
+
+    private static bool Covers(ExceptionClause clause, int offset) => offset >= clause.TryOffset && offset < clause.TryOffset + clause.TryLength;
+
+    /// <summary>
+    /// The type that a clause with a filter takes: a compiler starts the filter with a check of the type that the source
+    /// gives, and leaves the check out when it gives none.
+    /// </summary>
+    private static string FilteredType(MethodIL il, ExceptionClause clause) =>
+        il.Instructions.FirstOrDefault(i => i.Offset == clause.FilterOffset) is { OpCode: "isinst", Operand: { } filtered } ? Unscoped(filtered) : "System.Object";
+
+    // A type of another assembly, as "[System.Runtime]System.FormatException", by its full name.
+    private static string Unscoped(string type) => type[(type.StartsWith('[') ? type.IndexOf(']', StringComparison.Ordinal) + 1 : 0)..];
 }

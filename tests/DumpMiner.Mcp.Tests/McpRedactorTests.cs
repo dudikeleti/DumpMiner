@@ -45,7 +45,7 @@ public sealed class McpRedactorTests
     [Theory]
     [InlineData(false, "Ledger.cs")]
     [InlineData(true, "/src/Shop/Ledger.cs")]
-    public void The_source_file_of_the_catch_that_caught_an_exception_becomes_its_name_unless_paths_are_included(bool includePaths, string expected)
+    public void The_source_file_of_the_catch_or_finally_that_handles_an_exception_becomes_its_name_unless_paths_are_included(bool includePaths, string expected)
     {
         var caught = Exception with
         {
@@ -54,6 +54,7 @@ public sealed class McpRedactorTests
                 Method = "Shop.Ledger.TryTransfer",
                 MethodDesc = "0x7f5a0c3b1f28",
                 CatchType = "System.InvalidOperationException",
+                FilterOffset = null,
                 PassedAt = 0x12,
                 TryOffset = 0x10,
                 TryLength = 0x08,
@@ -63,11 +64,26 @@ public sealed class McpRedactorTests
                 Source = new SourceLocation("/src/Shop/Ledger.cs", 57, 13),
                 SourceNote = null,
             },
+            RunsFinally = new FinallyRun
+            {
+                Method = "Shop.Ledger.Post",
+                MethodDesc = "0x7f5a0c3b1f40",
+                CatchMethod = "Shop.Ledger.TryTransfer",
+                PassedAt = 0x08,
+                TryOffset = 0x06,
+                TryLength = 0x0a,
+                HandlerOffset = 0x10,
+                HandlerLength = 0x07,
+                RunsAt = 0x12,
+                Source = new SourceLocation("/src/Shop/Ledger.cs", 81, 9),
+                SourceNote = null,
+            },
         };
 
         var redacted = (ExceptionEvidence)new McpRedactor(includePaths, includeExceptionMessages: false).Evidence(caught, maxFrames: 2);
 
         Assert.Equal(caught.CaughtBy with { Source = new SourceLocation(expected, 57, 13) }, redacted.CaughtBy);
+        Assert.Equal(caught.RunsFinally with { Source = new SourceLocation(expected, 81, 9) }, redacted.RunsFinally);
     }
 
     [Theory]

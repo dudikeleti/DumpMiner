@@ -399,6 +399,39 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "rethrown-exception":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    AssertException(thread.CurrentException, facts);
+
+                    // The method that throws the exception again is on the stack twice: its catch block, and the frame it is of.
+                    Assert.Equal(2, OpenDump.Frames(thread).Count(f => f == facts["rethrowingMethod"]!.GetValue<string>()));
+                    break;
+                }
+
+            case "exceptions-being-handled":
+                {
+                    foreach (JsonNode? group in new[] { facts["filtered"], facts["disposing"], facts["thrown"] })
+                    {
+                        string throwing = group!["throwingMethod"]!.GetValue<string>();
+                        string handling = group["handlingMethod"]!.GetValue<string>();
+                        Assert.All(group["managedThreadIds"]!.AsArray(), id =>
+                        {
+                            ClrThread thread = dump.Thread(id!.GetValue<int>());
+                            ClrException exception = Assert.IsType<ClrException>(thread.CurrentException);
+                            Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Type.DisplayName);
+                            Assert.Equal([throwing, handling], OpenDump.Frames(exception.StackTrace).Take(2));
+
+                            // A handler runs above the frame that threw. The two calls of Fetch are below it, and the first is in its
+                            // catch block, for the exception before this one.
+                            string[] frames = [.. OpenDump.Frames(thread)];
+                            Assert.Equal(group == facts["thrown"], Array.IndexOf(frames, handling) > Array.IndexOf(frames, throwing));
+                        });
+                    }
+
+                    break;
+                }
+
             case "handled-exception":
                 {
                     // Caught and done: the exception is only in the job's log, and nothing is in flight on the thread.

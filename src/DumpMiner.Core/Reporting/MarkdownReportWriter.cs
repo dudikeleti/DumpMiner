@@ -120,7 +120,13 @@ public static class MarkdownReportWriter
                 if (exception.CaughtBy is { } caught)
                 {
                     writer.WriteLine();
-                    writer.WriteLine(string.Create(Invariant, $"Caught by `catch ({Escape(caught.CatchType)})` in {Escape(caught.Method)}: the exception passed through IL_{caught.PassedAt:x4}, inside the try block from IL_{caught.TryOffset:x4} up to IL_{caught.TryOffset + caught.TryLength:x4}, and the thread runs IL_{caught.RunsAt:x4}, inside the handler from IL_{caught.HandlerOffset:x4} up to IL_{caught.HandlerOffset + caught.HandlerLength:x4}{(caught.Source is { } source ? $", {Escape(source.File)}:{source.Line}" : "")}."));
+                    writer.WriteLine(string.Create(Invariant, $"Caught by `catch ({Escape(caught.CatchType)}){(caught.FilterOffset is null ? "" : " when (...)")}` in {Escape(caught.Method)}: the exception passed through IL_{caught.PassedAt:x4}, inside the try block from IL_{caught.TryOffset:x4} up to IL_{caught.TryOffset + caught.TryLength:x4}, and the thread runs IL_{caught.RunsAt:x4}, inside the handler from IL_{caught.HandlerOffset:x4} up to IL_{caught.HandlerOffset + caught.HandlerLength:x4}{(caught.Source is { } source ? $", {Escape(source.File)}:{source.Line}" : "")}."));
+                }
+
+                if (exception.RunsFinally is { } run)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(string.Create(Invariant, $"The thread runs the finally block in {Escape(run.Method)}, before the catch block in {Escape(run.CatchMethod)}: the exception passed through IL_{run.PassedAt:x4}, inside the try block from IL_{run.TryOffset:x4} up to IL_{run.TryOffset + run.TryLength:x4}, and the thread runs IL_{run.RunsAt:x4}, inside the finally block from IL_{run.HandlerOffset:x4} up to IL_{run.HandlerOffset + run.HandlerLength:x4}{(run.Source is { } at ? $", {Escape(at.File)}:{at.Line}" : "")}."));
                 }
 
                 for (ExceptionDetail? detail = exception.Exception; detail is not null; detail = detail.InnerException)

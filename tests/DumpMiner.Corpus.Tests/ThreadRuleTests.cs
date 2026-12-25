@@ -446,10 +446,15 @@ public sealed class ThreadRuleTests
         Assert.All(crashes, label => Assert.Contains(findings, label.IsMatchedBy));
 
         // Without a record the exception may still have been caught, so the sentence does not say that it ended the process,
-        // and the doubt adds only what the sentence does not say.
+        // and the doubt adds only what the sentence does not say. Of an exception that a catch block, or the thread pool for an
+        // async void method, threw again, it does not say that no handler ran.
+        bool again = corpusCase.Facts["rethrowingMethod"] is not null || corpusCase.Scenario == "async-void-crash";
         Assert.All(findings, finding =>
         {
-            Assert.Equal("Thread {0} was stopped where it threw {1} in {2}, before any handler ran.", finding.Message.Template);
+            Assert.Equal(
+                again ? "Thread {0} was stopped where it threw {1} again, first thrown in {2}, before another handler ran."
+                    : "Thread {0} was stopped where it threw {1} in {2}, before any handler ran.",
+                finding.Message.Template);
             Assert.Equal("The dump does not record a crash, so a handler may still have caught the exception.", finding.Doubt);
         });
     }

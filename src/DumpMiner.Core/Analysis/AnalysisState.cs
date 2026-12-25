@@ -120,7 +120,7 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>
     /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime
     /// marked unhandled, else the thread's last thrown exception, which a handler that ran after the mark may have replaced.
-    /// It says where the thread caught the exception, when the dump shows that.
+    /// It says where the thread caught the exception, or which finally block it runs before that, when the dump shows it.
     /// </summary>
     public ExceptionEvidence? ExceptionOf(ClrThread thread)
     {
@@ -140,12 +140,14 @@ internal sealed class AnalysisState : IDisposable
 
         ExceptionDetail detail = Describe(exception, thread);
         ThreadRef threadRef = ClrMapping.Thread(thread);
+        (CaughtBy? caughtBy, FinallyRun? runsFinally) = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : default;
         evidence = new ExceptionEvidence
         {
             Title = string.Create(CultureInfo.InvariantCulture, $"{detail.Type} on thread {threadRef.ManagedThreadId}"),
             Thread = threadRef,
             Exception = detail,
-            CaughtBy = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : null,
+            CaughtBy = caughtBy,
+            RunsFinally = runsFinally,
         };
         _exceptions.Add(thread.Address, evidence);
         return evidence;
