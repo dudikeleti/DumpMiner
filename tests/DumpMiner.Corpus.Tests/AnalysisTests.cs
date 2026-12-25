@@ -345,7 +345,11 @@ public sealed partial class AnalysisTests
                     .ToDictionary(static g => g.Key, static g => string.Join("; ", g.Select(Described).Order(StringComparer.Ordinal)), StringComparer.Ordinal));
         }
 
-        static string Described(Finding finding) => $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Select(Named))}]";
+        static string Described(Finding finding) => $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Where(s => !IsEndedCall(finding, s)).Select(Named))}]";
+
+        // A call of a state machine that ended leaves its object on the heap for a while, and with it the method's name. Runtime
+        // async leaves nothing, so a finding can only name a reader that is gone where a state machine ran it.
+        static bool IsEndedCall(Finding finding, Subject subject) => subject.Kind == SubjectKind.Method && finding.Message.Text.Contains($"{subject.Id} has ended", StringComparison.Ordinal);
 
         // An await of no task fails in the method that awaits when a state machine runs it. Otherwise it fails in the runtime's
         // own method, or in the one that returned no task when that is compiled into it.
