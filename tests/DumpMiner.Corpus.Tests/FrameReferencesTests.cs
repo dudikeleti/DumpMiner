@@ -168,7 +168,7 @@ public sealed class FrameReferencesTests
     // A byte of the GC information of each method compiled at run time that a stack shows. Without the first one the
     // runtime's library reads none of it, and does not tell where the method's code starts either. It reads words of eight
     // bytes, and with the first of them alone it knows the size of the code, but not where the code keeps references.
-    private static List<(ulong Start, ulong End)> GCInformation(CorpusCase corpusCase, bool start)
+    internal static List<(ulong Start, ulong End)> GCInformation(CorpusCase corpusCase, bool start)
     {
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
         return

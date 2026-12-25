@@ -249,24 +249,34 @@ public sealed class HeapRuleTests
 
     /// <summary>
     /// The runtime leaves the addresses of the arrays it keeps thread-static values in on stacks, also of those a thread
-    /// outgrew. They tell nothing of what holds a value: with all of them written to one stack, every root stays the same.
+    /// outgrew. They tell nothing of what holds a value: with all of them written to one stack, every root stays the same,
+    /// also where the dump lacks the GC information that tells them from what a frame holds.
     /// </summary>
     [Theory]
-    [InlineData("thread-static-cache.net10.0")]
-    [InlineData("thread-static-cache.net11.0")]
-    [InlineData("collection-shapes.net10.0")]
-    [InlineData("collection-shapes.net11.0")]
-    public void Addresses_of_thread_storage_on_a_stack_make_it_the_root_of_no_value(string id)
+    [InlineData("thread-static-cache.net10.0", false)]
+    [InlineData("thread-static-cache.net10.0", true)]
+    [InlineData("thread-static-cache.net11.0", false)]
+    [InlineData("collection-shapes.net10.0", false)]
+    [InlineData("collection-shapes.net10.0", true)]
+    [InlineData("collection-shapes.net11.0", false)]
+    public void Addresses_of_thread_storage_on_a_stack_make_it_the_root_of_no_value(string id, bool withoutGCInformation)
     {
         Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        Assert.SkipWhen(withoutGCInformation && !OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
         var corpusCase = CorpusCase.Load(id);
         string folder = Directory.CreateTempSubdirectory("dumpminer-storage-").FullName;
         try
         {
+            string original = Path.Combine(folder, "original.dmp");
             string copy = Path.Combine(folder, "dump.dmp");
-            File.Copy(corpusCase.DumpPath, copy);
+            File.Copy(corpusCase.DumpPath, original);
+            if (withoutGCInformation)
+            {
+                DumpMemory.Hide(original, FrameReferencesTests.GCInformation(corpusCase, start: true));
+            }
 
-            (List<HeapRoot> Values, long LiveObjects) before = Read(corpusCase.DumpPath, (heap, runtime) =>
+            File.Copy(original, copy);
+            (List<HeapRoot> Values, long LiveObjects) before = Read(original, (heap, runtime) =>
             {
                 HashSet<ulong> values = [.. ThreadStatics(heap).Select(static r => r.Object)];
                 ClrArray[] arrays = [.. runtime.Heap.EnumerateObjects().Where(o => o.Type?.DisplayName == "System.Object[]" && !heap.IsLive(o.Address)).Select(static o => o.AsArray())];
