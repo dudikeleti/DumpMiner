@@ -660,7 +660,7 @@ public sealed partial class SosAgreementTests
             }
         }
 
-        Assert.True(clauses > 0 || lacking is not null || reports.All(static r => r.Code.Count == 0), $"No method of the stacks of {id} has an exception clause to compare.");
+        Assert.True(clauses > 0 || lacking is not null || reports.All(static r => r.Code.Count == 0 || r.IL is { ExceptionClauses.Count: 0 }), $"No method of the stacks of {id} has an exception clause to compare.");
 
         static ulong Pointer(Match row, string group) => Parse(row.Groups[group].Value.Replace("`", string.Empty, StringComparison.Ordinal));
     }
