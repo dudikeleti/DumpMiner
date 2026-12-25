@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
@@ -121,8 +122,18 @@ internal sealed class ReadingCursor(sqlite3_stmt statement)
     }
 }
 
+/// <summary>A device whose finalizer shuts it down through its native driver.</summary>
+internal interface IDriverHandle
+{
+    /// <summary>How many are shut down.</summary>
+    static abstract int Closed { get; }
+
+    /// <summary>The innermost method while the finalizer is in the operating system's own sleep, where it spends its time.</summary>
+    static abstract string NativeMethod { get; }
+}
+
 /// <summary>A sensor on a slow bus, whose native driver sleeps while the sensor shuts down.</summary>
-internal sealed partial class SensorHandle
+internal sealed partial class SensorHandle : IDriverHandle
 {
     private const int ShutdownMilliseconds = 20;
 
@@ -130,7 +141,6 @@ internal sealed partial class SensorHandle
 
     public static int Closed => Volatile.Read(ref s_closed);
 
-    /// <summary>The operating system's own sleep, in which the finalizer spends its time.</summary>
     public static string NativeMethod => OperatingSystem.IsWindows()
         ? "DumpMiner.Corpus.Scenarios.Weather.SensorHandle.SleepWindows"
         : "DumpMiner.Corpus.Scenarios.Weather.SensorHandle.SleepUnix";
@@ -153,6 +163,50 @@ internal sealed partial class SensorHandle
     [LibraryImport("libc", EntryPoint = "usleep")]
     private static partial int SleepUnix(uint microseconds);
 
+    [LibraryImport("kernel32", EntryPoint = "Sleep")]
+    private static partial void SleepWindows(uint milliseconds);
+}
+
+/// <summary>A probe on the bus of the <see cref="SensorHandle"/>, whose driver is called as if it answered at once.</summary>
+internal sealed partial class ProbeHandle : IDriverHandle
+{
+    private const int ShutdownMilliseconds = 20;
+
+    private static int s_closed;
+
+    public static int Closed => Volatile.Read(ref s_closed);
+
+    public static string NativeMethod => OperatingSystem.IsWindows()
+        ? "DumpMiner.Corpus.Scenarios.Weather.ProbeHandle.ShutDownWindows"
+        : "DumpMiner.Corpus.Scenarios.Weather.ProbeHandle.ShutDownUnix";
+
+    ~ProbeHandle()
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            ShutDownWindows();
+        }
+        else
+        {
+            ShutDownUnix();
+        }
+
+        Interlocked.Increment(ref s_closed);
+    }
+
+    // The runtime loads the library of such a call when it compiles the method that makes it, so each has its own.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ShutDownUnix() => _ = SleepUnix(ShutdownMilliseconds * 1000);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void ShutDownWindows() => SleepWindows(ShutdownMilliseconds);
+
+    // The defect: the attribute is for calls that take less than a microsecond. A garbage collection waits for this one.
+    [SuppressGCTransition]
+    [LibraryImport("libc", EntryPoint = "usleep")]
+    private static partial int SleepUnix(uint microseconds);
+
+    [SuppressGCTransition]
     [LibraryImport("kernel32", EntryPoint = "Sleep")]
     private static partial void SleepWindows(uint milliseconds);
 }

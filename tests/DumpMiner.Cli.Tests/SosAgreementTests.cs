@@ -304,6 +304,12 @@ public sealed partial class SosAgreementTests
                 StackFrames read = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!;
                 ThreadFrame[] frames = [.. read.Items.Where(f => f.Kind != FrameKind.Native)];
                 Match[] rows = StackRow().Matches(block).ToArray();
+                bool startsLater = CalledWithoutAMark(read).Count() is > 0 and var missed && rows.Length + missed == frames.Length;
+                if (startsLater)
+                {
+                    frames = frames[^rows.Length..];
+                }
+
                 // DumpMiner stops the walk of a stack that overflowed, and says so; clrstack prints every frame. The
                 // frames read are the innermost of those clrstack prints.
                 Assert.True(
@@ -312,7 +318,11 @@ public sealed partial class SosAgreementTests
                 foreach ((Match row, ThreadFrame frame) in rows.Zip(frames))
                 {
                     string site = row.Groups["site"].Value.TrimEnd();
-                    Assert.Equal((Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value)), (Address(frame.StackPointer), Address(frame.InstructionPointer)));
+                    // A frame of the runtime has no instruction of its own. SOS prints where its walk stood, which on the first
+                    // row is where the thread stopped, also when it missed the managed code that called the native code there.
+                    Assert.Equal(
+                        (Parse(row.Groups["sp"].Value), Parse(row.Groups["ip"].Value)),
+                        (Address(frame.StackPointer), Address((startsLater && row == rows[0] ? read.Items[0] : frame).InstructionPointer)));
                     if (frame.Kind == FrameKind.Runtime)
                     {
                         Assert.StartsWith($"[{frame.Name}: ", site, StringComparison.Ordinal);
@@ -351,6 +361,12 @@ public sealed partial class SosAgreementTests
             cache.Delete(recursive: true);
         }
     }
+
+    // The managed frames of a thread that a dump stopped in native code which managed code calls without a frame of the runtime
+    // on the stack, such as the function that reads the clock: they follow the native frames directly. DumpMiner finds them from
+    // the native frames; SOS's clrstack and gcroot start at the first frame of the runtime, so they miss them.
+    private static IEnumerable<ThreadFrame> CalledWithoutAMark(StackFrames frames) =>
+        frames.Items is [{ Kind: FrameKind.Native }, ..] ? frames.Items.SkipWhile(static f => f.Kind == FrameKind.Native).TakeWhile(static f => f.Kind != FrameKind.Runtime).Where(static f => f.Kind == FrameKind.Managed) : [];
 
     [Theory]
     [MemberData(nameof(Cases))]

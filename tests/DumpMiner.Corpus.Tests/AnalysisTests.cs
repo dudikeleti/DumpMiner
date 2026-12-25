@@ -287,8 +287,9 @@ public sealed partial class AnalysisTests
             if (rule.HeapAccess == HeapAccess.None)
             {
                 // DM0006 needs the heap for one thing: what the threads that the program started and that block on a task wait for.
+                // DM0011 can need it too: a minidump holds what the runtime says of the code its own walk of a stack shows only.
                 Assert.True(
-                    mini[rule.Id] == full[rule.Id] || (rule.Id == "DM0006" && mini[rule.Id] is { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump }),
+                    mini[rule.Id] == full[rule.Id] || (rule.Id is "DM0006" or "DM0011" && mini[rule.Id] is { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump }),
                     $"{rule.Id} on the minidump: {mini[rule.Id]}, on the full dump: {full[rule.Id]}");
             }
             else

@@ -13,6 +13,7 @@ internal sealed class X64Registers
 {
     public const int Rsp = 4;
     public const int Rbp = 5;
+    public const int Rdi = 7;
     public const int Count = 16;
 
     // DWARF numbers the x64 registers rax, rdx, rcx, rbx, rsi, rdi, rbp, rsp, r8 to r15.
@@ -77,25 +78,27 @@ internal sealed class X64Registers
         return copy;
     }
 
-    /// <summary>Writes the known registers into a context record, for the runtime's library to walk from.</summary>
-    public void CopyTo(ref AMD64Context context)
+    /// <summary>Writes the registers into a context record, for the runtime's library to walk from, with <paramref name="unknown"/> in those not known.</summary>
+    public void CopyTo(ref AMD64Context context, ulong unknown = 0)
     {
         context.Rip = Rip;
-        context.Rax = _values[0];
-        context.Rcx = _values[1];
-        context.Rdx = _values[2];
-        context.Rbx = _values[3];
-        context.Rsp = _values[4];
-        context.Rbp = _values[5];
-        context.Rsi = _values[6];
-        context.Rdi = _values[7];
-        context.R8 = _values[8];
-        context.R9 = _values[9];
-        context.R10 = _values[10];
-        context.R11 = _values[11];
-        context.R12 = _values[12];
-        context.R13 = _values[13];
-        context.R14 = _values[14];
-        context.R15 = _values[15];
+        context.Rax = Known(0);
+        context.Rcx = Known(1);
+        context.Rdx = Known(2);
+        context.Rbx = Known(3);
+        context.Rsp = Known(4);
+        context.Rbp = Known(5);
+        context.Rsi = Known(6);
+        context.Rdi = Known(7);
+        context.R8 = Known(8);
+        context.R9 = Known(9);
+        context.R10 = Known(10);
+        context.R11 = Known(11);
+        context.R12 = Known(12);
+        context.R13 = Known(13);
+        context.R14 = Known(14);
+        context.R15 = Known(15);
+
+        ulong Known(int register) => IsKnown(register) ? _values[register] : unknown;
     }
 }

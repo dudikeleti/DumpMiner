@@ -9,6 +9,9 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
+using DumpMiner.Memory;
+using DumpMiner.Native;
+using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -225,33 +228,62 @@ public enum LockMechanism
 /// <summary>A thread waits for a lock that another thread owns.</summary>
 public readonly record struct LockWait(int OwnerManagedThreadId, ulong LockAddress, LockMechanism Mechanism);
 
-public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int runtimeMajorVersion) : IDisposable
+public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int runtimeMajorVersion, DataTarget? walked = null) : IDisposable
 {
     private Dictionary<ulong, int>? _monitorOwners;
     private Dictionary<ulong, string>? _suspendedMethods;
 
-    /// <summary>Opens a corpus dump's single runtime with a DAC that matches its build identity.</summary>
-    public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion) =>
-        Load(MachOThreadStates.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature }), isNetFramework, runtimeMajorVersion);
+    /// <summary>
+    /// Opens a corpus dump's single runtime with a DAC that matches its build identity, and with the registers that DumpMiner
+    /// walks its stacks from.
+    /// </summary>
+    public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion)
+    {
+        var options = new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature };
+        DataTarget target = MachOThreadStates.LoadDump(path, options);
+        OpenDump dump = Load(target, isNetFramework, runtimeMajorVersion);
+        try
+        {
+            using var symbols = new SymbolStore(new SymbolStoreOptions { Offline = true });
+            var files = new SymbolStoreFileLocator(symbols, TestContext.Current.CancellationToken);
+            files.SetDump([], target.EnumerateModules(), target.DataReader.Read);
+            if (DumpSession.WithWalkContexts(dump.Runtime, target, options, () => new NativeModuleSet(target, DumpMemoryMap.Read(path), files), TestContext.Current.CancellationToken) is not { } walked)
+            {
+                return dump;
+            }
+
+            dump.Runtime.Dispose();
+            return new OpenDump(target, CreateRuntime(walked, isNetFramework), runtimeMajorVersion, walked);
+        }
+        catch
+        {
+            dump.Dispose();
+            throw;
+        }
+    }
 
     /// <summary>Opens the single runtime of <paramref name="target"/>, which the open dump disposes.</summary>
     public static OpenDump Load(DataTarget target, bool isNetFramework, int runtimeMajorVersion)
     {
         try
         {
-            ClrInfo clr = Assert.Single(target.ClrVersions);
-            var identity = new ModuleIdentity(Convert.ToHexString(clr.BuildId.AsSpan()), clr.IndexTimeStamp, clr.IndexFileSize);
-            var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
-            var kind = isNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
-            var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
-            ClrRuntime runtime = lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
-            return new OpenDump(target, runtime, runtimeMajorVersion);
+            return new OpenDump(target, CreateRuntime(target, isNetFramework), runtimeMajorVersion);
         }
         catch
         {
             target.Dispose();
             throw;
         }
+    }
+
+    private static ClrRuntime CreateRuntime(DataTarget target, bool isNetFramework)
+    {
+        ClrInfo clr = Assert.Single(target.ClrVersions);
+        var identity = new ModuleIdentity(Convert.ToHexString(clr.BuildId.AsSpan()), clr.IndexTimeStamp, clr.IndexFileSize);
+        var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
+        var kind = isNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
+        var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
+        return lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
     }
 
     public ClrRuntime Runtime { get; } = runtime;
@@ -268,6 +300,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     public void Dispose()
     {
         Runtime.Dispose();
+        walked?.Dispose();
         target.Dispose();
     }
 

@@ -225,7 +225,8 @@ public sealed class StackReportTests
                     return;
                 }
 
-                ulong at = Address(frame.InstructionPointer) - (walked == 0 ? 0UL : 1UL);
+                // Only a frame at the thread's own stack pointer stands at an instruction; every other waits for a call to return.
+                ulong at = Address(frame.InstructionPointer) - (walked == 0 && Address(frame.StackPointer) == registers.StackPointer ? 0UL : 1UL);
                 // The wrapper of an async method runs none of its IL, so a map to IL is to other IL.
                 if (IsAsyncWrapper(session, method, metadata) is { } wrapper)
                 {

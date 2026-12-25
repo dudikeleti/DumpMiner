@@ -466,17 +466,23 @@ public sealed class ThreadRuleTests
     public void A_finalizer_that_waits_inside_a_library_is_blocked_and_one_that_sleeps_there_is_not(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Scenario is not ("finalizer-socket-close" or "finalizer-native-lock" or "finalizer-native-sleep"))
+        if (corpusCase.Scenario is not ("finalizer-socket-close" or "finalizer-native-lock" or "finalizer-native-sleep" or "finalizer-short-call"))
         {
             return;
         }
 
         AnalysisReport report = Analyze(corpusCase);
         RuleRun run = report.Rules.Single(r => r.RuleId == "DM0005");
-        if (corpusCase.Scenario == "finalizer-native-sleep")
+        if (corpusCase.Scenario is "finalizer-native-sleep" or "finalizer-short-call")
         {
             bool read = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "macos";
             Assert.Equal(read ? RuleOutcome.RuledOut : RuleOutcome.Inconclusive, run.Outcome);
+            if (corpusCase.Scenario == "finalizer-short-call" && !read)
+            {
+                Assert.Contains("that the runtime's walk of the stack does not show", run.Message, StringComparison.Ordinal);
+                return;
+            }
+
             Assert.Contains(corpusCase.Facts["nativeMethod"]!.GetValue<string>(), run.Message, StringComparison.Ordinal);
             return;
         }

@@ -12,6 +12,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using DumpMiner.Rules;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
@@ -1294,9 +1295,20 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "slow-finalizer" or "finalizer-native-sleep":
+            case "slow-finalizer" or "finalizer-native-sleep" or "finalizer-short-call":
                 {
                     ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
+                    if (corpusCase.Scenario == "finalizer-short-call")
+                    {
+                        // Only the native frames lead to the finalizer's code, from native code in cooperative mode.
+                        Assert.Equal(GCMode.Cooperative, finalizer.GCMode);
+                        if (!NativeStack.Supports(dump.Runtime.DataTarget.DataReader))
+                        {
+                            Assert.Empty(OpenDump.Frames(finalizer));
+                            break;
+                        }
+                    }
+
                     Assert.Contains(facts["finalizerMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
                     int queued = AssertQueuedForFinalization(dump, facts["wrapperType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
 
@@ -1576,6 +1588,17 @@ public sealed class CorpusLabelTests
                     Assert.Equal(3, threads.Length);
                     Assert.All(threads, t => Assert.Equal(method, RunningMethod(t)));
                     AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Pricing.PriceSolver._running"));
+                    break;
+                }
+
+            case "clock-polling":
+                {
+                    // A thread stopped in the operating system's clock function still shows the method that reads the clock.
+                    string method = facts["hotMethod"]!.GetValue<string>();
+                    ClrThread[] threads = [.. facts["hotThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(3, threads.Length);
+                    Assert.All(threads, t => Assert.Contains(method, OpenDump.Frames(t)));
+                    AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Rehearsal.Metronome.s_running"));
                     break;
                 }
 

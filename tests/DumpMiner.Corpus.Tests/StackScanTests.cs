@@ -300,7 +300,7 @@ public sealed class StackScanTests
         using OpenDump dump = corpusCase.Open();
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
         ClrThread[] threads = [.. dump.Runtime.Threads.Where(t => t.IsAlive && t.OSThreadId != 0 && StackPointer(reader, t.OSThreadId) is not null)];
-        using OpenDump unlisted = corpusCase.Open(new ClearedContextReader(new StartedLater(reader, LeftBehind(threads))));
+        using OpenDump unlisted = corpusCase.Open(new WalkContextReader(new StartedLater(reader, LeftBehind(threads)), new Dictionary<uint, X64Registers>()));
 
         var heap = new HeapGraph(unlisted.Runtime, TestContext.Current.CancellationToken);
 
@@ -353,7 +353,8 @@ public sealed class StackScanTests
         try
         {
             using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
-            Assert.Equal(LacksRegisters(session), session.Runtime!.DataTarget.DataReader is ClearedContextReader);
+            var walk = session.Runtime!.DataTarget.DataReader as WalkContextReader;
+            Assert.Equal(LacksRegisters(session) || session.Runtime.Threads.Any(t => walk?.ManagedCaller(t.OSThreadId) is not null), walk is not null);
             ClrThread thread = session.Runtime.Threads.First(static t => t is { IsAlive: true, GCMode: GCMode.Preemptive, CurrentException: null } && t.EnumerateStackRoots().Any());
             File.Copy(corpusCase.DumpPath, copy);
             DumpMemory.HideThread(copy, thread.OSThreadId);
@@ -361,7 +362,7 @@ public sealed class StackScanTests
             using var hidden = DumpSession.Open(copy, corpusCase.OpenOptions, cancellationToken);
 
             Assert.True(LacksRegisters(hidden));
-            Assert.IsType<ClearedContextReader>(hidden.Runtime!.DataTarget.DataReader);
+            Assert.IsType<WalkContextReader>(hidden.Runtime!.DataTarget.DataReader);
             Assert.Same(hidden.Runtime.DataTarget, hidden.Target);
             Assert.Equal(
                 thread.EnumerateStackRoots().Select(static r => (r.Address, r.Object.Address)),

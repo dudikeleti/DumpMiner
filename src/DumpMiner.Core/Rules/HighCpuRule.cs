@@ -124,9 +124,18 @@ internal sealed class HighCpuRule : IRule
             return new Detected(findings);
         }
 
+        // Two threads whose code is not shown can be in one method, and one can be in the method of a thread that is shown.
+        int unseen = context.Stacks.Activities.Count(static a => a.RunsUnseenCode);
+        if (unseen + Math.Min(alone.Count, 1) >= MinThreads)
+        {
+            return RuleSupport.UnseenCode(context, RuleSupport.Count(unseen, "thread runs", "threads run"), "whether threads run one method of the program and wait for nothing");
+        }
+
         if (alone.Count == 0)
         {
-            return new RuledOut("No thread runs code of the program and waits for nothing.");
+            return new RuledOut(unseen == 0
+                ? "No thread runs code of the program and waits for nothing."
+                : "No thread is seen to run code of the program and wait for nothing. One thread runs code that the runtime's walk of its stack does not show, and one thread alone is no finding.");
         }
 
         List<string> shown = [.. alone.Take(3).Select(static t => string.Create(CultureInfo.InvariantCulture, $"thread {t.Thread.Thread.ManagedThreadId} in {t.Method}"))];

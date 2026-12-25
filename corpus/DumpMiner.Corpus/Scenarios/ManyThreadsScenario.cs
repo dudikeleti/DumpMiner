@@ -55,6 +55,13 @@ internal sealed class ManyThreadsScenario : Scenario
 
     public override string Problem => "excessive-threads";
 
+    /// <summary>
+    /// The JIT may not optimize the threads' methods while they start: on a busy machine the later threads then run code in which
+    /// the method that the case is about is a part of its caller, and no stack names it.
+    /// </summary>
+    public override IReadOnlyDictionary<string, string> ProcessEnvironment { get; } =
+        new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" };
+
     public override JsonObject Arrange(ScenarioContext context) => _arrange();
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>

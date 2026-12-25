@@ -81,6 +81,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `finalizer-native-lock` | a finalizer cleans up an SQLite statement, which waits inside SQLite for the lock of a connection whose query, on another thread, does not end; the runtime only knows that native code runs; Linux and Windows only | live |
 | `slow-finalizer` | trap: the finalizer sleeps 20 ms for each object and 5,000 objects are queued, but it makes progress | live |
 | `finalizer-native-sleep` | trap: the finalizer calls native code that sleeps 20 ms for each of 2,000 sensors, so the finalizer thread is always in native code, but it makes progress | live |
+| `finalizer-short-call` | trap: the same with a method marked `[SuppressGCTransition]`, which leaves no frame on the stack, so the runtime's own walk finds no managed code on the finalizer thread, as on an idle one | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `exceptions-being-handled` | trap: two threads wait in a catch block with a filter, `when (e.Transient)`, until they ask a weather station again, and one waits in the `Dispose` of a `using` statement that runs before the catch block around it; on a fourth, `MapDownload.Fetch` called itself from its catch block and failed again, and the filter of its caller looks at that exception | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
@@ -165,6 +166,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `assemblies-in-use` | trap: the service keeps a serializer for each of 150 grid operators and the compiled price formula of each of 120 contracts, and has just checked 130 tariff files in load contexts that nothing holds any more, which the next garbage collections unload | live |
 | `hot-loop` | three `Repricer` threads run `PriceSolver.Converge`, whose estimates swing between two prices and never come within the tolerance, so each spins on a processor for as long as the process lives | live |
 | `report-in-progress` | trap: one thread adds up a quarter's ledger in `QuarterlyReport.TotalLedger` and another computes an archive's checksum in `QuarterlyReport.ChecksumArchive`; both run, but each computation ends after minutes, and no method runs on two threads | live |
+| `clock-polling` | the metronomes of three rehearsal rooms wait for the next beat in `Metronome.KeepTime` by reading the clock in a loop, each on a thread of its own; the runtime leaves no frame on the stack before it calls the clock function, so its own walk of a thread that is in there finds no managed code; Linux and Windows only | live |
 | `regex-backtracking` | four requests on a thread pool limited to four threads check listing titles, long runs of letters that end with `!`, in `ListingValidator.HasValidTitle` with an interpreted `^(\w+\s?)*$` and no match timeout: the nested quantifiers make the engine try exponentially many ways to split the letters, and three more requests wait in the pool's queue | live |
 | `regex-backtracking-compiled` | the same with `RegexOptions.Compiled`, whose code the runtime makes at run time, so the innermost frames have no method the dump can name | live |
 | `regex-scan` | trap: one thread counts the SKUs of a 3 MB feed with `\bSKU-(?:\d+-)*\d+\b` in `FeedImport.CountSkus`, again for each of many feeds; the repeated group nests a quantifier, but each repetition ends with a hyphen that no digit matches, so a match takes one pass and the work ends; a timer keeps the thread pool measuring the CPU use, one processor of all | live |
@@ -195,8 +197,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 Traps look like a problem to a careless rule but are not one: `busy-lock`,
 `lock-held-over-task`, `mixed-waits-in-progress` and `signals-in-progress` are not
 a deadlock, `bounded-cache`, `matching-keys`, `queues-with-limit` and
-`replaced-tables` are not memory growth, `slow-finalizer` and
-`finalizer-native-sleep` are not a blocked finalizer, `handled-exception` and
+`replaced-tables` are not memory growth, `slow-finalizer`,
+`finalizer-native-sleep` and `finalizer-short-call` are not a blocked finalizer, `handled-exception` and
 `exceptions-being-handled` are not a crash, `awaiting-requests` and
 `own-threads-on-work` are not sync over async, `pool-consumers` is not
 thread-pool starvation, `subscribed-widgets`, `event-subscribers-in-use`,

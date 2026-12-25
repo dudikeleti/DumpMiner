@@ -320,11 +320,16 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   checks an indirect call, on Windows 11 24H2, Windows Server 2025 and later: they
   keep the check in a page that belongs to no module. It now shows the caller, and
   all the frames after it.
-- `stack` said of a thread that stopped in the runtime's write barrier, the code
-  that stores a reference in an object, that nothing is known about its caller. It
-  now says that managed code called it, which .NET's own walk of the thread does
-  not list. Code of a dynamic method, such as a compiled regular expression's, is
-  taken for managed code there too, and no longer for native code.
+- A thread that ran the program's code could show none of it. .NET calls some short
+  native functions without a mark on the stack, such as the one that reads the clock,
+  and .NET's own walk of a thread that a dump stopped in there, or in the code that
+  stores a reference in an object, finds no managed code. SOS shows none either.
+  A third of the threads that waited by reading the clock in a loop were there: DM0011
+  did not count them, and DM0005 said "The finalizer thread is idle" of one that a
+  finalizer blocked. In x64 dumps of Windows and Linux, DumpMiner now finds the method
+  from the native frames, and every view and rule goes on from there. In other dumps the
+  two rules say that they did not see what the thread runs
+  ([`stack`](docs/cli.md#stack-dump---thread-id)).
 - `stack` listed the managed code that a crash in the runtime's own code came from as a
   native frame without a name, in a heap dump that .NET 10 wrote on Windows. Such a dump
   lacks what names the method. It now says that managed code called the runtime there.

@@ -16,7 +16,20 @@ internal static class FinalizerWaitsScenario
 
     public static Scenario NativeLock { get; } = new WaitsForNativeLock();
 
-    public static Scenario NativeSleep { get; } = new SleepsInNativeCode();
+    public static Scenario NativeSleep { get; } = new SleepsInNativeCode<SensorHandle>(
+        "finalizer-native-sleep",
+        "Slow finalizer in native code, not blocked (trap)",
+        "The finalizer of each SensorHandle calls a native driver that sleeps 20 ms while the sensor shuts down, and 2,000 " +
+        "sensors became unreachable at once. The finalizer thread is always in native code, which it also is when it " +
+        "waits for a native lock, but it finishes one sensor after another: a blocked-finalizer finding is a false positive.");
+
+    public static Scenario ShortCall { get; } = new SleepsInNativeCode<ProbeHandle>(
+        "finalizer-short-call",
+        "Slow finalizer in native code that the runtime's walk does not show, not blocked (trap)",
+        "The finalizer of each of 2,000 ProbeHandles calls the native driver of finalizer-native-sleep through a method with " +
+        "[SuppressGCTransition], which is meant for calls that take less than a microsecond: the runtime leaves no frame on the " +
+        "stack before it, so its own walk finds no managed code on the finalizer thread, as on an idle one. It finishes one " +
+        "probe after another: a blocked-finalizer finding is a false positive, and an answer that the thread is idle is wrong.");
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void CreateGarbage<T>()
@@ -158,18 +171,16 @@ internal static class FinalizerWaitsScenario
         }
     }
 
-    private sealed class SleepsInNativeCode : Scenario
+    private sealed class SleepsInNativeCode<T>(string name, string title, string description) : Scenario
+        where T : IDriverHandle, new()
     {
         private const int ClosedBeforeReady = 3;
 
-        public override string Name => "finalizer-native-sleep";
+        public override string Name => name;
 
-        public override string Title => "Slow finalizer in native code, not blocked (trap)";
+        public override string Title => title;
 
-        public override string Description =>
-            "The finalizer of each SensorHandle calls a native driver that sleeps 20 ms while the sensor shuts down, and 2,000 " +
-            "sensors became unreachable at once. The finalizer thread is always in native code, which it also is when it " +
-            "waits for a native lock, but it finishes one sensor after another: a blocked-finalizer finding is a false positive.";
+        public override string Description => description;
 
         public override string Problem => "none";
 
@@ -178,20 +189,20 @@ internal static class FinalizerWaitsScenario
         public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [];
 
         public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
-            [new("finalizer-backlog", [Subject.Type(typeof(SensorHandle).FullName!)])];
+            [new("finalizer-backlog", [Subject.Type(typeof(T).FullName!)])];
 
         public override JsonObject Arrange(ScenarioContext context)
         {
-            CreateGarbage<SensorHandle>();
+            CreateGarbage<T>();
             GC.Collect();
-            ScenarioContext.WaitUntil(() => SensorHandle.Closed >= ClosedBeforeReady, "the finalizer makes progress");
+            ScenarioContext.WaitUntil(static () => T.Closed >= ClosedBeforeReady, "the finalizer makes progress");
             return new JsonObject
             {
-                ["wrapperType"] = typeof(SensorHandle).FullName,
-                ["finalizerMethod"] = $"{typeof(SensorHandle).FullName}.Finalize",
-                ["nativeMethod"] = SensorHandle.NativeMethod,
+                ["wrapperType"] = typeof(T).FullName,
+                ["finalizerMethod"] = $"{typeof(T).FullName}.Finalize",
+                ["nativeMethod"] = T.NativeMethod,
                 ["created"] = Queued,
-                ["finalizedBeforeDump"] = SensorHandle.Closed,
+                ["finalizedBeforeDump"] = T.Closed,
                 ["minimumQueued"] = Queued / 2,
             };
         }

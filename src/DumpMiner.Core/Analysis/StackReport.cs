@@ -270,8 +270,7 @@ public sealed record StackReport
     private static ThreadFrame Describe(int index, int walked, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DumpSession session)
     {
         DacProcess? dac = session.Dac;
-        // A caller's frame stands at the instruction after its call, which can belong to the next line.
-        ulong at = walked == 0 ? frame.InstructionPointer : frame.InstructionPointer - 1;
+        ulong at = ThreadWalk.CodeAddress(frame, innermost: walked == 0);
         if (DynamicMethodAt(dac, frame) is { } dynamic)
         {
             return DynamicMethodFrame(index, frame, at, dynamic, roots, dac!);
@@ -983,7 +982,7 @@ internal sealed record StackWalk(
         Dictionary<(ulong, ulong), FrameRootsNote> notes = [];
         // A recursion repeats one return address thousands of times.
         Dictionary<ulong, (GcInfoReading, uint)?> read = [];
-        (ulong, ulong)? registers = ThreadRegisters.Pointers(runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]);
+        (ulong, ulong)? registers = ThreadRegisters.WalkStart(runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]);
         for (int i = 0; i < frames.Length; i++)
         {
             ClrStackFrame frame = frames[i];

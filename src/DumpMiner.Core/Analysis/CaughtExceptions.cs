@@ -60,7 +60,7 @@ internal static class CaughtExceptions
         bool innermost = true;
         foreach (ClrStackFrame frame in ThreadWalk.Frames(thread).TakeWhile(FramesAbove(exception)))
         {
-            ulong ip = innermost ? frame.InstructionPointer : frame.InstructionPointer - 1;
+            ulong ip = ThreadWalk.CodeAddress(frame, innermost);
             innermost = false;
             if (frame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method }
                 || !passedThrough.TryGetValue(method.MethodDesc, out int? thrownAt) || thrownAt is not { } through

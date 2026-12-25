@@ -36,9 +36,6 @@ internal sealed record NativeWait(NativeWaitKind Kind, string Library, string? F
     // Between a function that waits and the library that called it lie a few frames at most.
     private const int MaxFrames = 64;
 
-    // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
-    private const uint ControlAndInteger = 0x100003;
-
     // glibc's pthread_mutex_t on 64-bit systems: int lock, unsigned count, int owner, ...
     private const int MutexOwnerOffset = 8;
 
@@ -127,14 +124,8 @@ internal sealed record NativeWait(NativeWaitKind Kind, string Library, string? F
             return null;
         }
 
-        byte[] context = new byte[Marshal.SizeOf<AMD64Context>()];
-        if (!memory.GetThreadContext(waiter, ControlAndInteger, context))
-        {
-            return null;
-        }
-
         Span<byte> mutex = stackalloc byte[MutexOwnerOffset + sizeof(uint)];
-        if (memory.Read(MemoryMarshal.Read<AMD64Context>(context).Rdi, mutex) != mutex.Length || BinaryPrimitives.ReadUInt32LittleEndian(mutex) == 0)
+        if (ThreadRegisters.OfX64(memory, waiter)?.TryGet(X64Registers.Rdi, out ulong address) != true || memory.Read(address, mutex) != mutex.Length || BinaryPrimitives.ReadUInt32LittleEndian(mutex) == 0)
         {
             return null;
         }

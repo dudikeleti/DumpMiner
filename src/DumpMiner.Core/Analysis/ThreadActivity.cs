@@ -104,6 +104,14 @@ internal sealed record ThreadActivity(
     /// <summary>Whether the thread waits in a call instead of running code: blocked, sleeping or in synchronous I/O.</summary>
     public bool IsWaiting => IsBlocked || Blocking is Blocking.Sleep or Blocking.Io;
 
+    /// <summary>
+    /// Whether the thread runs managed code, or native code that managed code called, that its stack does not show. A thread
+    /// that waits lets the garbage collector run; one in cooperative mode does not, since it works with references. The
+    /// runtime's walk misses its code when it stopped in native code that was called without a frame of the runtime, and
+    /// <see cref="Native.ManagedCallers"/> finds it on x64 Windows and Linux only.
+    /// </summary>
+    public bool RunsUnseenCode => Thread.GCMode == GCMode.Cooperative && !Frames.Any(static f => f.Method is not null);
+
     /// <summary>What must happen before the thread goes on.</summary>
     public WaitTarget WaitsFor { get; private init; }
 

@@ -3,6 +3,7 @@
 
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Native;
@@ -30,8 +31,7 @@ internal static class NativeStack
     /// <summary>Most native frames read in one run.</summary>
     public const int MaxNativeFrames = 1024;
 
-    // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
-    private const uint ControlAndInteger = 0x100003;
+    private static readonly int ContextSize = Marshal.SizeOf<AMD64Context>();
 
     /// <summary>Whether native frames of a dump of <paramref name="reader"/>'s platform are unwound.</summary>
     public static bool Supports(IDataReader reader) =>
@@ -46,7 +46,22 @@ internal static class NativeStack
     /// <param name="cut">Whether the runtime's walk stopped before the outermost frame, so managed code called the last of <paramref name="frames"/>.</param>
     /// <param name="cancellationToken">Cancels the walk.</param>
     public static IReadOnlyList<StackEntry> Read(
-        NativeModuleSet modules, IDataReader memory, ClrRuntime? runtime, uint osThreadId, IReadOnlyList<ClrStackFrame> frames, bool cut, CancellationToken cancellationToken)
+        NativeModuleSet modules, IDataReader memory, ClrRuntime? runtime, uint osThreadId, IReadOnlyList<ClrStackFrame> frames, bool cut, CancellationToken cancellationToken) =>
+        Read(modules, memory, runtime, osThreadId, frames, cut, reachedManaged: null, cancellationToken);
+
+    /// <summary>
+    /// The registers of the managed code that called the native code the thread runs, as its call returns to them; null when
+    /// the thread runs managed code, or when unwinding reaches none.
+    /// </summary>
+    public static X64Registers? ManagedCaller(NativeModuleSet modules, IDataReader memory, ClrRuntime runtime, uint osThreadId, CancellationToken cancellationToken)
+    {
+        X64Registers? caller = null;
+        Read(modules, memory, runtime, osThreadId, [], cut: false, registers => caller ??= registers, cancellationToken);
+        return caller;
+    }
+
+    private static List<StackEntry> Read(
+        NativeModuleSet modules, IDataReader memory, ClrRuntime? runtime, uint osThreadId, IReadOnlyList<ClrStackFrame> frames, bool cut, Action<X64Registers>? reachedManaged, CancellationToken cancellationToken)
     {
         var stack = new StackMemory(memory);
         HashSet<ulong> managedStackPointers = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.StackPointer)];
@@ -62,15 +77,14 @@ internal static class NativeStack
             && stack.TryReadPointer(registers.StackPointer, out ulong caller) && IsManaged(caller) && ClrCode.InRuntimeCopy(runtime, memory, registers.Rip);
 
         List<(X64Registers Registers, NativeFrameSource Source, int After)> starts = [];
-        byte[] buffer = new byte[Marshal.SizeOf<AMD64Context>()];
-        if (memory.GetThreadContext(osThreadId, ControlAndInteger, buffer))
+        if (ThreadRegisters.OfX64(memory, osThreadId) is { } stopped)
         {
-            starts.Add((X64Registers.From(MemoryMarshal.Read<AMD64Context>(buffer)), NativeFrameSource.ThreadContext, -1));
+            starts.Add((stopped, NativeFrameSource.ThreadContext, -1));
         }
 
         for (int i = 0; i < frames.Count; i++)
         {
-            if (frames[i].Kind == ClrStackFrameKind.Runtime && frames[i].Context.Length >= buffer.Length)
+            if (frames[i].Kind == ClrStackFrameKind.Runtime && frames[i].Context.Length >= ContextSize)
             {
                 X64Registers registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(frames[i].Context));
                 // Where the runtime's walk left managed code: the native code that called it, after the call.
@@ -84,7 +98,7 @@ internal static class NativeStack
 
         // The outermost frame the runtime lists, when managed, was called by native code the runtime kept no record of.
         // A method precompiled into a module has unwind information there, which finds that caller.
-        if (!cut && frames.Count > 0 && frames[^1] is { Kind: ClrStackFrameKind.ManagedMethod } outermost && outermost.Context.Length >= buffer.Length
+        if (!cut && frames.Count > 0 && frames[^1] is { Kind: ClrStackFrameKind.ManagedMethod } outermost && outermost.Context.Length >= ContextSize
             && modules.Find(outermost.InstructionPointer) is { Unwind: { } precompiled })
         {
             X64Registers registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(outermost.Context));
@@ -131,6 +145,11 @@ internal static class NativeStack
                     if (!managedStackPointers.Contains(sp) && !(otherStack && ip == next?.InstructionPointer))
                     {
                         Note(UnwindNote.ManagedCodeNotListed);
+                    }
+
+                    if (last is not null)
+                    {
+                        reachedManaged?.Invoke(registers);
                     }
 
                     return;
