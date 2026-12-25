@@ -418,6 +418,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - On macOS and Arm64 Linux, `memory`, and the desktop app's Memory page, counted
   whatever memory lay right above a thread's stack as part of the stack, such as a file
   that the program maps. A stack ends now where the runtime recorded its end.
+- On macOS, a command with `--output` could fail and say that it found no file at the
+  output path. The system had not found the file with the text, which had just been
+  written beside it. DumpMiner now tries again for up to a second.
 - `memory`, and the desktop app's Memory page, left the code that the JIT compiler made
   out of a Linux dump of .NET 10, and counted it as native memory that nothing explains,
   which DM0200 reads. `runtime` had it right.

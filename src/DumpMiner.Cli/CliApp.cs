@@ -643,33 +643,7 @@ internal sealed partial class CliApp
     }
 
     private int? Save(FileInfo file, string text, bool json) =>
-        WriteFile(file, text) is { } failure ? Fail(ErrorCode.OutputNotWritable, $"Cannot write {file.FullName}: {failure}", null, json) : null;
-
-    // Written beside the target and moved over it, so a link at the output path is replaced, never the file it
-    // points to, which could be the dump itself.
-    private static string? WriteFile(FileInfo output, string text)
-    {
-        string temporary = Path.Combine(output.DirectoryName ?? ".", $".{output.Name}.{Path.GetRandomFileName()}");
-        try
-        {
-            File.WriteAllText(temporary, text + Environment.NewLine);
-            File.Move(temporary, output.FullName, overwrite: true);
-            return null;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            try
-            {
-                File.Delete(temporary);
-            }
-            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
-            {
-                // The move failed and so did the cleanup; the first error is the one to report.
-            }
-
-            return ex.Message;
-        }
-    }
+        OutputFile.Write(file, text) is { } failure ? Fail(ErrorCode.OutputNotWritable, $"Cannot write {file.FullName}: {failure}", null, json) : null;
 
     private string ToSarif(AnalysisReport report)
     {
