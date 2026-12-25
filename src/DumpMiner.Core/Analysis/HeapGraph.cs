@@ -1795,6 +1795,12 @@ internal sealed record HeapRoot(RootKind Kind, string Name, ulong Object)
     /// <summary>Whether the root is a static or thread-static field, whose name is the field's ID.</summary>
     public bool IsField => Kind is RootKind.StaticField or RootKind.ThreadStatic;
 
+    /// <summary>
+    /// The root as a sentence names it after "in". What a GC handle refers to is the object itself, or an array of the
+    /// runtime's that holds static fields the dump does not name, so its type adds nothing.
+    /// </summary>
+    public string Place => Kind == RootKind.Handle ? "a GC handle" : Name;
+
     /// <summary>Whether the root is a variable of the program's <c>Main</c>, which lives as long as the process does.</summary>
     public bool OfMain { get; init; }
 

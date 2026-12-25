@@ -21,7 +21,7 @@ internal sealed partial record ProgramPlace(string Name, Subject Subject, bool I
     /// type and root when only libraries lead to it.
     /// </summary>
     public static string NameOf(string type, ProgramPlace? place, HeapRoot root) =>
-        place is null ? $"{type} in {root.Name}" : place.IsAmongOthers ? $"{type} in {place.Name}" : place.Name;
+        place is null ? $"{type} in {root.Place}" : place.IsAmongOthers ? $"{type} in {place.Name}" : place.Name;
 
     /// <summary>The subject that <see cref="NameOf"/> adds when it names an object by its type.</summary>
     public static IEnumerable<Subject> TypeIn(string type, ProgramPlace? place) => place is { IsAmongOthers: false } ? [] : [Subject.Type(type)];

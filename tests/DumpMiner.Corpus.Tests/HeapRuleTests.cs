@@ -396,6 +396,11 @@ public sealed class HeapRuleTests
                 {
                     Assert.Contains("only by their subscriptions to the thread pool's list of registered waits,", finding.Message.Text, StringComparison.Ordinal);
                 }
+                else if (subscription["knownBy"]?.GetValue<string>() is { } known)
+                {
+                    Assert.Contains(Subject.Type(known), finding.Subjects);
+                    Assert.Contains($"only by the event {known} in a GC handle,", finding.Message.Text, StringComparison.Ordinal);
+                }
                 else if (Has("runningJobs"))
                 {
                     // The message names the field that has the callbacks, a library's own when a library has them, and

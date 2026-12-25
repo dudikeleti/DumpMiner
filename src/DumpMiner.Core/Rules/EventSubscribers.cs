@@ -305,7 +305,7 @@ internal sealed record BusyEvent(string Name, IReadOnlyDictionary<int, HeapDeleg
     }
 
     private static string NameOf(HeapGraph heap, HeapDelegate multicast) =>
-        FieldOf(heap, multicast) ?? $"{TypeOf(heap, multicast)} in {multicast.Root.Name}";
+        FieldOf(heap, multicast) ?? $"{TypeOf(heap, multicast)} in {multicast.Root.Place}";
 
     private static string TypeOf(HeapGraph heap, HeapDelegate multicast) => heap.GetObject(multicast.Address).Type?.DisplayName ?? HeapGraph.UnknownType;
 

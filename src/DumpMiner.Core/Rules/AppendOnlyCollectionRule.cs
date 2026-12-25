@@ -390,7 +390,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         string? field = HolderField(heap, collection.Root, collection.Address, collection.Referrer);
         return (field is null || !ProgramPlace.IsProgramField(field)) && heap.FindPath(collection.Root.Object, collection.Address) is { } path && ProgramPlace.On(heap, new RootChain(collection.Root, path)) is { } place
             ? new Held(ProgramPlace.NameOf(typeName, place, collection.Root), place.Subject.Kind == SubjectKind.Field ? place.Subject.Id : null, typeName, place)
-            : new Held(field ?? $"{typeName} in {collection.Root.Name}", field, typeName, Place: null);
+            : new Held(field ?? $"{typeName} in {collection.Root.Place}", field, typeName, Place: null);
     }
 
     private static IEnumerable<Subject> SubjectsOf(Held holder, HeapCollection collection) =>

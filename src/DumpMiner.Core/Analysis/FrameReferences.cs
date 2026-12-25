@@ -9,8 +9,8 @@ namespace DumpMiner.Analysis;
 
 /// <summary>
 /// Which frame of a thread holds which reference. The runtime reports that from the GC information of the frame's code,
-/// and reports nothing of a frame whose information the dump lacks: a heap dump that .NET 10 writes on Windows lacks it
-/// for all code that was compiled at run time, which is most of a program's own. What such a frame may hold is read from
+/// and reports nothing of a frame whose information the dump lacks: a heap dump that .NET 10 writes on Windows has only
+/// its first bytes for code that was compiled at run time, which is most of a program's own. What such a frame may hold is read from
 /// its part of the stack and from the registers it keeps values in, so it can include what the frame no longer uses.
 /// </summary>
 internal static class FrameReferences
@@ -43,12 +43,27 @@ internal static class FrameReferences
             [
                 .. ThreadWalk.Frames(thread, includeContext: true, maxFrames: ClrMapping.MaxStackDepth).Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod),
             ];
+            // A recursion repeats one return address thousands of times.
+            Dictionary<ulong, bool> lacks = [];
             for (int i = 0; i < frames.Length; i++)
             {
-                if (!reported.Contains(frames[i].StackPointer) && session.Dac is { } dac && LacksGCInformation(dac, frames[i].InstructionPointer))
+                if (!reported.Contains(frames[i].StackPointer) && LacksGCInformation(frames[i].InstructionPointer))
                 {
                     references.AddRange(Words(thread, frames[i], i + 1 < frames.Length ? frames[i + 1] : null).Select(word => (word, frames[i].StackPointer)));
                 }
+            }
+
+            // The runtime's library gives no header of code whose size it cannot read, which the GC information starts with.
+            bool LacksGCInformation(ulong instruction)
+            {
+                if (!lacks.TryGetValue(instruction, out bool missing))
+                {
+                    missing = session.Dac is { } dac
+                        && (dac.CodeHeaderAt(instruction) is not { GCInfo: not 0 } || GcInfoHeader.Of(session, thread.Runtime, instruction) is { Reading.Missing: true });
+                    lacks.Add(instruction, missing);
+                }
+
+                return missing;
             }
         }
 
@@ -60,10 +75,6 @@ internal static class FrameReferences
     /// for four arguments, which the method called may use as it likes.
     /// </summary>
     public static int HomeOfArguments(IDataReader reader) => reader.Architecture == Architecture.X64 && reader.TargetPlatform == OSPlatform.Windows ? 32 : 0;
-
-    // The runtime's library gives no header of code whose size it cannot read, which the GC information starts with.
-    private static bool LacksGCInformation(DacProcess dac, ulong instruction) =>
-        dac.CodeHeaderAt(instruction) is not { GCInfo: not 0 and var information } || dac.Read(information, stackalloc byte[1]) == 0;
 
     // A method saves the registers of its caller among its own words, so those words are the caller's. A register that a
     // caller has with the same value is one that this method leaves alone.
