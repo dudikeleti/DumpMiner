@@ -452,6 +452,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   whose damage crashed the program. It is live now when the runtime reports it too.
 - `stack` did not say that what a frame holds may be inexact (`stopped-outside-safe-point`) when
   the thread stopped in it between a call of native code and the end of that call's bookkeeping.
+- An open dump kept memory that nothing used. In the desktop app and the MCP server, the
+  process that analysed it held on to what the analysis had left behind for as long as it
+  waited for the next request: 7 GB in all for a dump of 4.3 GB. It gives that back after a
+  second now, and keeps the 3 GB that make the next questions fast.
 - A command could hang after it had printed its result, once in thousands of runs:
   it waited twice at the same time for the engine process to end, and .NET can lose
   one of two such waits.

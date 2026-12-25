@@ -4,6 +4,9 @@
 
   big_dumps.py run --name NAME --results FILE --stdout FILE [--max-seconds S] [--max-private-mb M] [--status complete] -- COMMAND...
       Runs the command and records its time, its peak private memory and its peak mapped temporary files.
+  big_dumps.py idle --name NAME --results FILE --dump DUMP [--max-private-mb M] -- ENGINE...
+      Starts the engine (docs/engine.md), analyses the dump in it and records the private memory that the engine keeps
+      while it waits for the next request.
   big_dumps.py evaluation FILE [--analysis FILE]
       Checks an evaluation report (dumpminer eval --json): every case analysed completely, every expected finding found,
       no finding with the wrong subjects or an unexpected problem. With the analysis report of the same dump, it also
@@ -24,6 +27,8 @@ import sys
 import time
 
 SAMPLE_SECONDS = 0.25
+# The engine gives memory back a second after its last answer.
+IDLE_SECONDS = 5
 
 
 def processes_under(root: int) -> list[int]:
@@ -67,8 +72,12 @@ def mapped_temporary_files(pid: int, seen: dict[str, int]) -> None:
         pass
 
 
+def command_of(arguments: argparse.Namespace) -> list[str]:
+    return arguments.command[1:] if arguments.command[:1] == ["--"] else arguments.command
+
+
 def run(arguments: argparse.Namespace) -> int:
-    command = arguments.command[1:] if arguments.command[:1] == ["--"] else arguments.command
+    command = command_of(arguments)
     started = time.monotonic()
     with open(arguments.stdout, "wb") as stdout:
         process = subprocess.Popen(command, stdout=stdout)
@@ -96,7 +105,7 @@ def run(arguments: argparse.Namespace) -> int:
         if status != arguments.status:
             problems.append(f"reported status {status}, not {arguments.status}")
 
-    result = {
+    record(arguments, {
         "name": arguments.name,
         "seconds": round(seconds, 1),
         "peakPrivateMB": round(private_mb),
@@ -105,13 +114,59 @@ def run(arguments: argparse.Namespace) -> int:
         "maxSeconds": arguments.max_seconds,
         "maxPrivateMB": arguments.max_private_mb,
         "problems": problems,
-    }
+    })
+    return 0
+
+
+def ask(engine: subprocess.Popen, number: int, method: str, parameters: dict) -> str | None:
+    """Sends the engine one request and waits for its answer. Returns why it failed, or None."""
+    try:
+        engine.stdin.write(json.dumps({"jsonrpc": "2.0", "id": number, "method": method, "params": parameters}) + "\n")
+        engine.stdin.flush()
+    except BrokenPipeError:
+        return f"{method}: the engine ended"
+    for line in engine.stdout:
+        message = json.loads(line)
+        # Notifications of progress, which have no id, come before the answer.
+        if message.get("id") == number:
+            return f"{method}: {message['error']['message']}" if "error" in message else None
+    return f"{method}: the engine ended"
+
+
+def idle(arguments: argparse.Namespace) -> int:
+    started = time.monotonic()
+    engine = subprocess.Popen(command_of(arguments), stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8")
+    problem = ask(engine, 1, "open", {"path": arguments.dump}) or ask(engine, 2, "analyze", {})
+    seconds = time.monotonic() - started
+    answered_mb = private_bytes(engine.pid) / 2**20
+    if not problem:
+        time.sleep(IDLE_SECONDS)
+    kept_mb = private_bytes(engine.pid) / 2**20
+    engine.communicate()
+
+    problems = [problem] if problem else []
+    if arguments.max_private_mb and kept_mb > arguments.max_private_mb:
+        problems.append(f"kept {kept_mb:,.0f} MB of private memory, more than the limit of {arguments.max_private_mb:,} MB")
+    print(f"{answered_mb:,.0f} MB of private memory with the answer, {kept_mb:,.0f} MB {IDLE_SECONDS} s later")
+    record(arguments, {
+        "name": arguments.name,
+        "seconds": round(seconds, 1),
+        "peakPrivateMB": round(kept_mb),
+        "peakMappedMB": 0,
+        "exitCode": engine.returncode,
+        "maxSeconds": 0,
+        "maxPrivateMB": arguments.max_private_mb,
+        "problems": problems,
+    })
+    return 0
+
+
+def record(arguments: argparse.Namespace, result: dict) -> None:
     with open(arguments.results, "a", encoding="utf-8") as results:
         results.write(json.dumps(result) + "\n")
     print(json.dumps(result))
-    for problem in problems:
-        print(f"::error title={arguments.name}::{problem}")
-    return 0
+    for problem in result["problems"]:
+        print(f"::error title={result['name']}::{problem}")
 
 
 def reported_status(path: str) -> str | None:
@@ -180,7 +235,7 @@ def check(arguments: argparse.Namespace) -> int:
     if summary:
         with open(summary, "a", encoding="utf-8") as out:
             out.write("\n## Time and memory\n\n")
-            out.write("| Command | Time | Limit | Private memory, peak | Limit | Mapped, peak | Result |\n")
+            out.write("| Command | Time | Limit | Private memory, peak or kept | Limit | Mapped, peak | Result |\n")
             out.write("|---|---:|---:|---:|---:|---:|---|\n")
             for r in recorded:
                 seconds_limit = f"{r['maxSeconds']} s" if r["maxSeconds"] else ""
@@ -207,6 +262,13 @@ def main(argv: list[str] | None = None) -> int:
     measure.add_argument("--status")
     measure.add_argument("command", nargs=argparse.REMAINDER)
     measure.set_defaults(handler=run)
+    waiting = commands.add_parser("idle")
+    waiting.add_argument("--name", required=True)
+    waiting.add_argument("--results", required=True)
+    waiting.add_argument("--dump", required=True)
+    waiting.add_argument("--max-private-mb", type=int, default=0)
+    waiting.add_argument("command", nargs=argparse.REMAINDER)
+    waiting.set_defaults(handler=idle)
     evaluate = commands.add_parser("evaluation")
     evaluate.add_argument("report")
     evaluate.add_argument("--analysis", help="The analysis report (dumpminer analyze --json) of the same dump, to say why a rule missed.")

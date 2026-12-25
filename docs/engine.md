@@ -137,6 +137,11 @@ included.
   them.
 - `memory` and `exceptions` do not share these walks.
 
+A second after its last answer, the engine gives the memory that the request left behind
+back to the system, and keeps what the list above says. On a 4.3 GB dump with 81 million
+objects it had 7 GB of private memory when `analyze` ended and 3 GB a second later. The
+desktop app's host does the same.
+
 ## Versions
 
 A host ignores notifications, and properties of results and notifications, that it
