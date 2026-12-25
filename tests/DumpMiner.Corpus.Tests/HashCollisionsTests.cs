@@ -69,24 +69,15 @@ public sealed class HashCollisionsTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
+        ClrType[] types = [.. session.Runtime!.Heap.EnumerateObjects().Select(static o => o.Type!).Distinct().Where(static t => !t.IsArray && t.DisplayName?.Contains('<', StringComparison.Ordinal) == false)];
 
-        Dictionary<string, string> listed = [];
-        List<string> differences = [];
-        foreach (ClrType type in session.Runtime!.Heap.EnumerateObjects().Select(static o => o.Type!).Distinct())
-        {
-            if (type is { IsArray: false, DisplayName: { } name } && !name.Contains('<', StringComparison.Ordinal) && HashCollisionsRule.ListedHashMethod(type) is { } method)
-            {
-                listed[name] = method;
-                if (HashCollisionsRule.DeclaredHashMethod(session, type) is var declared && declared != method)
-                {
-                    differences.Add($"{name}: {method}, {declared}");
-                }
-            }
-        }
+        (string? Type, string Listed, string? Declared)[] methods =
+            [.. from type in types let listed = HashCollisionsRule.ListedHashMethod(type) where listed is not null select (type.DisplayName, listed, HashCollisionsRule.DeclaredHashMethod(session, type))];
+        Assert.Contains(methods, static m => m.Listed == $"{m.Type}.GetHashCode");
+        Assert.True(methods.All(static m => m.Declared == m.Listed), string.Join(Environment.NewLine, methods.Where(static m => m.Declared != m.Listed)));
 
-        Assert.True(differences.Count == 0, string.Join(Environment.NewLine, differences));
-        Assert.Contains("System.Object.GetHashCode", listed.Values);
-        Assert.Contains(listed, static l => l.Value == $"{l.Key}.GetHashCode");
+        // A dump of .NET 10 on macOS cannot name the one that classes inherit.
+        Assert.Equal("System.Object.GetHashCode", HashCollisionsRule.DeclaredHashMethod(session, types.First(static t => t.DisplayName == "System.OutOfMemoryException")));
     }
 
     [Theory]
