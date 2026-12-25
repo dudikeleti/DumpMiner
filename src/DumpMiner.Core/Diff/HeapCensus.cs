@@ -142,7 +142,7 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
         HeapGraph graph;
         try
         {
-            graph = new HeapGraph(runtime, cancellationToken, takeCensus: true);
+            graph = new HeapGraph(runtime, cancellationToken, takeCensus: true, session: session);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

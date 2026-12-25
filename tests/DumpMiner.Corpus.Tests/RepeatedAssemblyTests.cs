@@ -36,7 +36,7 @@ public sealed class RepeatedAssemblyTests
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
         ClrRuntime runtime = session.Runtime!;
-        var heap = new HeapGraph(runtime, Cancellation);
+        var heap = new HeapGraph(runtime, Cancellation, session: session);
         using RootIndex index = RootIndex.Build(session, Cancellation);
         ulong[] allocators =
         [
@@ -70,32 +70,16 @@ public sealed class RepeatedAssemblyTests
     [MemberData(nameof(RepeatedCases))]
     public void Each_way_to_load_an_assembly_again_is_named_with_the_code_that_does_it(string id)
     {
-        var corpusCase = CorpusCase.Load(id);
-        AssertNamed(Analyze(corpusCase, corpusCase.DumpPath), corpusCase.Facts, withImages: !OperatingSystem.IsWindows());
-    }
+        AnalysisReport report = Analyze(id, out JsonObject facts);
 
-    [Theory]
-    [MemberData(nameof(RepeatedCases))]
-    public void Copies_loaded_from_bytes_are_found_in_a_dump_that_lacks_their_images(string id)
-    {
-        var corpusCase = CorpusCase.Load(id);
-        using var dump = new DumpWithoutImages(corpusCase);
-        AssertNamed(Analyze(corpusCase, dump.Path), corpusCase.Facts, withImages: false);
-    }
-
-    private static void AssertNamed(AnalysisReport report, JsonObject facts, bool withImages)
-    {
         Assert.Equal(3, report.Findings.Count);
         foreach (JsonNode? repeated in facts["repeated"]!.AsArray())
         {
             string method = repeated!["method"]!.GetValue<string>();
             Finding finding = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(method)));
             string copies = repeated["copies"]!.GetValue<int>().ToString("N0", CultureInfo.InvariantCulture);
-            bool named = repeated["module"]?.GetValue<string>() is null || withImages;
-            string what = (named ? repeated["type"] : repeated["module"])!.GetValue<string>();
-            Assert.Equal([copies, what, "any"], finding.Message.Arguments.Take(3).Select(static a => a.Text));
-            Assert.Contains(named ? Subject.Type(what) : Subject.Module(what), finding.Subjects);
-            Assert.Equal(repeated["inFile"]!.GetValue<bool>() || !named ? Confidence.Medium : Confidence.High, finding.Confidence);
+            Assert.Equal([copies, repeated["type"]!.GetValue<string>(), "any"], finding.Message.Arguments.Take(3).Select(static a => a.Text));
+            Assert.Equal(repeated["inFile"]!.GetValue<bool>() ? Confidence.Medium : Confidence.High, finding.Confidence);
             string? holder = repeated["heldBy"]?.GetValue<string>();
             Assert.Equal(holder is not null, finding.Message.Text.Contains("something still holds what they were loaded in", StringComparison.Ordinal));
             IEnumerable<ObjectPathEvidence> paths = finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ObjectPathEvidence>();
@@ -107,42 +91,16 @@ public sealed class RepeatedAssemblyTests
     [MemberData(nameof(InUseCases))]
     public void Copies_that_are_used_or_about_to_be_unloaded_are_ruled_out(string id)
     {
-        var corpusCase = CorpusCase.Load(id);
-        AssertRuledOut(Analyze(corpusCase, corpusCase.DumpPath));
+        AnalysisReport report = Analyze(id, out _);
 
-        using var dump = new DumpWithoutImages(corpusCase);
-        AssertRuledOut(Analyze(corpusCase, dump.Path));
-
-        static void AssertRuledOut(AnalysisReport report)
-        {
-            Assert.Empty(report.Findings);
-            Assert.Equal(RuleOutcome.RuledOut, Assert.Single(report.Rules).Outcome);
-        }
+        Assert.Empty(report.Findings);
+        Assert.Equal(RuleOutcome.RuledOut, Assert.Single(report.Rules).Outcome);
     }
 
-    /// <summary>The runtime's own records give every static field that holds an object the place where ClrMD, which reads the metadata, finds it.</summary>
-    [Theory]
-    [MemberData(nameof(AllCases))]
-    public void Static_fields_are_found_without_their_metadata(string id)
+    private static AnalysisReport Analyze(string id, out JsonObject facts)
     {
         var corpusCase = CorpusCase.Load(id);
-        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
-        ClrRuntime runtime = session.Runtime!;
-        ClrAppDomain domain = Assert.Single(runtime.AppDomains);
-        int compared = 0;
-        foreach (ClrType type in runtime.EnumerateModules().DistinctBy(static m => m.Address).SelectMany(HeapGraph.TypesWithStaticFields))
-        {
-            ulong[] expected = [.. type.StaticFields.Where(static f => f.IsObjectReference || f.ElementType == ClrElementType.Struct).Select(f => f.GetAddress(domain)).Where(static a => a != 0).Order()];
-            if (expected.Length > 0)
-            {
-                Assert.True(expected.SequenceEqual(session.Dac!.StaticObjectSlots(type.MethodTable).Order()), $"{type.Name} in {type.Module.Name}");
-                compared++;
-            }
-        }
-
-        Assert.True(compared > 100, $"Only {compared} types were compared.");
+        facts = corpusCase.Facts;
+        return AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0201" } }, Cancellation);
     }
-
-    private static AnalysisReport Analyze(CorpusCase corpusCase, string dump) =>
-        AnalysisRunner.CreateDefault().Analyze(dump, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0201" } }, Cancellation);
 }

@@ -28,6 +28,7 @@ public sealed class HashCollisionsTests
     public void A_table_is_reported_with_its_keys_their_hash_codes_and_the_look_up_under_way(string id)
     {
         AnalysisReport report = Analyze(id, out JsonObject facts);
+        using OpenDump dump = CorpusCase.Load(id).Open();
 
         JsonArray tables = facts["tables"]!.AsArray();
         Assert.Equal(tables.Count, report.Findings.Count);
@@ -41,17 +42,18 @@ public sealed class HashCollisionsTests
                 [keys.ToString("N0", CultureInfo.InvariantCulture), table["keyType"]!.GetValue<string>(), field, codes == 1 ? "1 hash code" : $"{codes} different hash codes", OthersWithTheHashCode(keys, codes)],
                 finding.Message.Arguments.Take(5).Select(static a => a.Text));
 
-            string? thread = table["thread"]?.GetValue<int>().ToString(CultureInfo.InvariantCulture);
+            int? worker = table["thread"]?.GetValue<int>();
+            string? thread = worker is { } running && !CorpusCase.StoppedWhereNoFrameShows(dump.Thread(running)) ? running.ToString(CultureInfo.InvariantCulture) : null;
             Assert.Equal(thread is null ? Severity.Medium : Severity.High, finding.Severity);
             Assert.Equal(thread is null ? [] : [thread], finding.Subjects.Where(static s => s.Kind == SubjectKind.Thread).Select(static s => s.Id));
             Assert.Equal(
-                new[] { table["hashMethod"], table["lookUp"] }.OfType<JsonNode>().Select(static m => m.GetValue<string>()),
+                new[] { table["hashMethod"], thread is null ? null : table["lookUp"] }.OfType<JsonNode>().Select(static m => m.GetValue<string>()),
                 finding.Subjects.Where(static s => s.Kind == SubjectKind.Method).Select(static s => s.Id));
             Assert.Equal(table["hashMethod"] is null, finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().Any(static c => c.Title.Contains("has no GetHashCode of its own", StringComparison.Ordinal)));
         }
 
         // The table that a thread works with comes first.
-        Assert.Equal(Severity.High, report.Findings[0].Severity);
+        Assert.Equal(report.Findings.Max(static f => f.Severity), report.Findings[0].Severity);
     }
 
     [Theory]

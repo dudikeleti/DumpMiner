@@ -400,14 +400,18 @@ public sealed class StackReportTests
         using DumpSession session = Open(corpusCase);
         using OpenDump dump = corpusCase.Open();
 
-        ThreadFrame[] program = [.. dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId)
-            .SelectMany(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items)
-            .Where(f => f.Kind == FrameKind.Managed && f.Module == corpusCase.ProgramFile)];
+        HashSet<int> withoutCode = [.. session.Runtime!.Threads.Where(t => t.IsAlive && CorpusCase.LacksItsCode(t)).Select(static t => t.ManagedThreadId)];
+        (int Thread, ThreadFrame Frame)[] frames = [.. dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId)
+            .SelectMany(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items.Select(f => (Thread: t.ManagedThreadId, Frame: f)))
+            .Where(f => f.Frame.Kind == FrameKind.Managed && f.Frame.Module == corpusCase.ProgramFile)];
+        ThreadFrame[] program = [.. frames.Select(static f => f.Frame)];
         ThreadFrame[] own = [.. program.Where(f => f.IlOffset is not null)];
 
         // The runtime's library maps every frame of the program, including those that run another version of the code,
         // such as one compiled to replace a long-running loop.
-        Assert.All(program, f => Assert.False(f.IlOffsetNote is IlOffsetNote.MapNotRead or IlOffsetNote.OtherCode, $"{f.Name} at {f.InstructionPointer}: {f.IlOffsetNote}."));
+        Assert.All(frames, f => Assert.False(
+            f.Frame.IlOffsetNote is IlOffsetNote.OtherCode || (f.Frame.IlOffsetNote is IlOffsetNote.MapNotRead && !withoutCode.Contains(f.Thread)),
+            $"{f.Frame.Name} at {f.Frame.InstructionPointer}: {f.Frame.IlOffsetNote}."));
         Assert.NotEmpty(own);
         Assert.All(own, frame =>
         {

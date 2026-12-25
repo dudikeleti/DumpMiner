@@ -200,7 +200,7 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         if (_marked is not var (heap, _))
         {
             long start = Stopwatch.GetTimestamp();
-            heap = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
+            heap = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, session: session);
             Counted(LiveCount.Of(Summary(), heap, start));
             _marked = (heap, RetainedAnalysis.Elapsed(start));
         }

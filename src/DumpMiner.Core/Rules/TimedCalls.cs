@@ -445,10 +445,11 @@ internal sealed class TimedCalls
                 AddUiTimer(list, item, item, "Tick", running.Address);
                 if (_heap.GetObject(_graph.Address(item)).TryReadObjectField("_operation", out ClrObject queued) && _graph.NodeOf(queued.Address) is >= 0 and var operation)
                 {
-                    // A timer that is due waits in the dispatcher's queue for its turn, and what is queued calls the timer.
+                    // A timer waits in the dispatcher's queue for its turn, in WPF from its start on, and what is queued has
+                    // the timer as its argument, or calls it.
                     foreach (int callback in _graph.Graph.Successors(operation))
                     {
-                        if (ClrDelegates.IsDelegate(_graph.Type(callback)!) && ClrDelegates.Target(_heap.GetObject(_graph.Address(callback)))?.Address == _graph.Address(item))
+                        if (callback == item || (ClrDelegates.IsDelegate(_graph.Type(callback)!) && ClrDelegates.Target(_heap.GetObject(_graph.Address(callback)))?.Address == _graph.Address(item)))
                         {
                             AddUiTimer(operation, callback, item, "Tick", running.Address);
                         }

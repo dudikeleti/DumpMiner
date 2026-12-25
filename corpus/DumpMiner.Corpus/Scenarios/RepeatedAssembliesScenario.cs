@@ -34,8 +34,7 @@ internal sealed class RepeatedAssembliesScenario : Scenario
             [
                 Subject.Method(r!["method"]!.GetValue<string>()),
                 .. r["heldBy"] is { } holder ? [Subject.Field(holder.GetValue<string>())] : Array.Empty<Subject>(),
-                // A heap dump that Windows writes lacks what names the types of an assembly loaded from bytes.
-                OperatingSystem.IsWindows() && r["module"] is { } module ? Subject.Module(module.GetValue<string>()) : Subject.Type(r["type"]!.GetValue<string>()),
+                Subject.Type(r["type"]!.GetValue<string>()),
             ])),
     ];
 
@@ -65,7 +64,7 @@ internal sealed class RepeatedAssembliesScenario : Scenario
         {
             ["repeated"] = new JsonArray(
                 Repeated($"{typeof(ReadingImport).FullName}.{nameof(ReadingImport.Read)}", typeof(MeterReading).FullName!, Documents, inFile: false, heldBy: null),
-                Repeated($"{typeof(QuoteDesk).FullName}.{nameof(QuoteDesk.Quote)}", TariffCompiler.TypeName, Quotes, inFile: false, heldBy: null, module: TariffCompiler.AssemblyName),
+                Repeated($"{typeof(QuoteDesk).FullName}.{nameof(QuoteDesk.Quote)}", TariffCompiler.TypeName, Quotes, inFile: false, heldBy: null),
                 Repeated($"{typeof(TariffCheck).FullName}.{nameof(TariffCheck.Run)}", TariffCompiler.TypeName, Checks, inFile: true, $"{typeof(TariffCheck).FullName}.{TariffCheck.ReportList}")),
             ["loaded"] = TariffFile.Loaded(),
         };
@@ -73,14 +72,13 @@ internal sealed class RepeatedAssembliesScenario : Scenario
 
     private static string Operator(int document) => string.Create(CultureInfo.InvariantCulture, $"Grid{document % 7}");
 
-    private static JsonObject Repeated(string method, string type, int copies, bool inFile, string? heldBy, string? module = null) => new()
+    private static JsonObject Repeated(string method, string type, int copies, bool inFile, string? heldBy) => new()
     {
         ["method"] = method,
         ["type"] = type,
         ["copies"] = copies,
         ["inFile"] = inFile,
         ["heldBy"] = heldBy,
-        ["module"] = module,
     };
 }
 

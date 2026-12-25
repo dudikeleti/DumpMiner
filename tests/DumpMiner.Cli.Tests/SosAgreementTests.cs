@@ -304,7 +304,15 @@ public sealed partial class SosAgreementTests
                 StackFrames read = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!;
                 ThreadFrame[] frames = [.. read.Items.Where(f => f.Kind != FrameKind.Native)];
                 Match[] rows = StackRow().Matches(block).ToArray();
-                bool startsLater = CalledWithoutAMark(read).Count() is > 0 and var missed && rows.Length + missed == frames.Length;
+                int missed = CalledWithoutAMark(read).Count();
+                if (missed > 0 && missed == frames.Length && rows.All(static r => r.Groups["site"].Value.StartsWith('[')))
+                {
+                    // Nor does DumpMiner get to what clrstack prints then, where a heap dump of Windows lacks the code in between.
+                    Assert.True(session.Runtime.DataTarget.DataReader.TargetPlatform == System.Runtime.InteropServices.OSPlatform.Windows, block);
+                    continue;
+                }
+
+                bool startsLater = missed > 0 && rows.Length + missed == frames.Length;
                 if (startsLater)
                 {
                     frames = frames[^rows.Length..];

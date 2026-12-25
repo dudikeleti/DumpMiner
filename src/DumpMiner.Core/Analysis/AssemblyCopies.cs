@@ -4,7 +4,6 @@
 using System.Collections;
 using System.Reflection.Metadata;
 using DumpMiner.Dumps;
-using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -26,16 +25,10 @@ internal sealed class AssemblyCopies
         Builds = builds;
     }
 
-    /// <summary>The name they have; empty when the dump gives none.</summary>
-    public string Name => NameOf(Modules[0]);
-
     /// <summary>The copies, in the order the runtime lists them.</summary>
     public IReadOnlyList<ClrModule> Modules { get; }
 
-    /// <summary>
-    /// The names of the types that each of them defines, in the order of its metadata; none when the dump lacks the metadata,
-    /// as a heap dump that Windows writes does for assemblies loaded from bytes.
-    /// </summary>
+    /// <summary>The names of the types that each of them defines, in the order of its metadata.</summary>
     public IReadOnlyList<string> Types { get; }
 
     /// <summary>The file they were all loaded from; null for assemblies that were loaded from bytes or generated.</summary>
@@ -50,8 +43,7 @@ internal sealed class AssemblyCopies
 
     /// <summary>
     /// The assemblies that the process has at least <paramref name="minCopies"/> of, the most copies first. Copies have the
-    /// same file, or, without a file, define types with the same names; where the dump lacks what names the types, they have
-    /// the same name and size.
+    /// same file, or, without a file, define types with the same names.
     /// </summary>
     public static List<AssemblyCopies> Find(DumpSession session, ClrRuntime runtime, int minCopies, CancellationToken cancellationToken)
     {
@@ -71,17 +63,17 @@ internal sealed class AssemblyCopies
                 continue;
             }
 
-            Dictionary<(string Names, ulong Size), (List<ClrModule> Modules, IReadOnlyList<string> Types, HashSet<Guid?> Builds)> alike = [];
+            Dictionary<string, (List<ClrModule> Modules, IReadOnlyList<string> Types, HashSet<Guid?> Builds)> byTypes = new(StringComparer.Ordinal);
             foreach (ClrModule module in same)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 (IReadOnlyList<string> types, Guid? build) = Read(session, runtime, module);
-                (string Names, ulong Size) key = types.Count > 0 || build is not null || module.IsDynamic ? (string.Join('\n', types), 0) : (NameOf(module), module.Size);
-                if (key.Names.Length > 0)
+                if (types.Count > 0)
                 {
-                    if (!alike.TryGetValue(key, out var copies))
+                    string key = string.Join('\n', types);
+                    if (!byTypes.TryGetValue(key, out var copies))
                     {
-                        alike.Add(key, copies = ([], types, []));
+                        byTypes.Add(key, copies = ([], types, []));
                     }
 
                     copies.Modules.Add(module);
@@ -89,7 +81,7 @@ internal sealed class AssemblyCopies
                 }
             }
 
-            found.AddRange(alike.Values
+            found.AddRange(byTypes.Values
                 .Where(c => c.Modules.Count >= minCopies)
                 .Select(static c => new AssemblyCopies(c.Modules, c.Types, path: null, c.Builds.Contains(null) ? 0 : c.Builds.Count)));
         }
@@ -102,20 +94,10 @@ internal sealed class AssemblyCopies
     /// delegate calls a method of theirs, or a thread runs one. What only the static fields of the copies' own types keep
     /// alive does not count: nothing outside them reaches it.
     /// </summary>
-    /// <param name="copies">The copies to look for.</param>
-    /// <param name="runtime">The runtime that loaded them.</param>
-    /// <param name="dac">What tells where the static fields are of types that have no metadata in the dump, and so no roots of their own.</param>
-    /// <param name="heap">The live objects.</param>
-    /// <param name="cancellationToken">Stops the search.</param>
-    public static HashSet<ulong> InUse(IReadOnlyList<AssemblyCopies> copies, ClrRuntime runtime, DacProcess? dac, HeapGraph heap, CancellationToken cancellationToken)
+    public static HashSet<ulong> InUse(IReadOnlyList<AssemblyCopies> copies, ClrRuntime runtime, HeapGraph heap, CancellationToken cancellationToken)
     {
         HashSet<ulong> among = [.. copies.SelectMany(static c => c.Modules).Select(static m => m.Address)];
         HashSet<string> defined = [.. copies.SelectMany(static c => c.Types)];
-        HashSet<ulong> ownFields = dac is null ? [] :
-        [
-            .. copies.Where(static c => c.Types.Count == 0).SelectMany(static c => c.Modules)
-                .SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).SelectMany(t => dac.StaticObjectSlots(t.MethodTable)),
-        ];
         HashSet<ulong> used = [];
         foreach (ClrThread thread in runtime.Threads)
         {
@@ -147,7 +129,7 @@ internal sealed class AssemblyCopies
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                ReadOnlySpan<ulong> references = heap.NextReferences(ref cursor, withoutStaticFields: true, ownFields);
+                ReadOnlySpan<ulong> references = heap.NextReferences(ref cursor, withoutStaticFields: true);
                 if (!cursor.IsDone)
                 {
                     pending.Push(cursor);
@@ -228,8 +210,6 @@ internal sealed class AssemblyCopies
     // The file the module was loaded from; the name of an assembly loaded from bytes is no path.
     private static string? PathOf(ClrModule module) =>
         !module.IsDynamic && module.Name is { } name && name.AsSpan().ContainsAny('/', '\\') ? name : null;
-
-    private static string NameOf(ClrModule module) => ModuleExtractor.FileNameOf(module.Name ?? module.AssemblyName ?? string.Empty);
 
     // The names of the types a module defines, and the ID its compiler gave it. A type builder has no metadata in the dump,
     // but the runtime loads each type as it is created.

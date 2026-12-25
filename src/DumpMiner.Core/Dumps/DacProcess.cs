@@ -1,7 +1,6 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Buffers.Binary;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
@@ -229,6 +228,19 @@ internal sealed unsafe class DacProcess : IDisposable
         if (runtime.Heap.GetTypeByName(library, "System.Delegate") is { } target)
         {
             yield return (runtime.Heap.ObjectType.MethodTable, target.MethodTable);
+        }
+    }
+
+    /// <summary>
+    /// The entries that the dump lacks of the runtime's table of those types: the address of each, and that of the method
+    /// table it holds.
+    /// </summary>
+    public IReadOnlyDictionary<ulong, ulong> LackingBasicTypes()
+    {
+        lock (_lock)
+        {
+            SupplyBasicTypes();
+            return _basicTypes ?? [];
         }
     }
 
@@ -1258,82 +1270,6 @@ internal sealed unsafe class DacProcess : IDisposable
                     data.Module, data.Class, data.ParentMethodTable, data.NumInterfaces, data.NumMethods, data.NumVtableSlots, data.NumVirtuals, data.BaseSize,
                     data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0,
                     hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null);
-            }
-            finally
-            {
-                ReleaseInstance(sos);
-            }
-        }
-    }
-
-    /// <summary>
-    /// Where the static fields of the type at <paramref name="methodTable"/> that hold an object, or a struct in its box, keep
-    /// it. It is read from the runtime's own records (<c>FieldDesc</c> and <c>DynamicStaticsInfo</c>), so it needs none of
-    /// the metadata that ClrMD reads fields from. Empty for a type without such fields or whose fields were not given a
-    /// place yet, before .NET 9, which kept them elsewhere, and in a 32-bit process.
-    /// </summary>
-    public IReadOnlyList<ulong> StaticObjectSlots(ulong methodTable)
-    {
-        // A method table has the address of its auxiliary data, right before which lie the address of its static fields that
-        // hold objects, with a flag in the lowest bit, that of the others, and its own address.
-        const int AuxiliaryDataOffset = 0x20;
-        const int StaticsSize = 3 * sizeof(ulong);
-        const ulong Flags = 1;
-
-        // A field's record: the method table of its type; 24 bits of token, then whether it is static, thread-static and in
-        // the module's image; 27 bits of offset and 5 of type.
-        const int FieldSize = 16;
-        const uint Static = 1 << 24, ElsewhereThanStatics = 0b11 << 25;
-        const int OffsetBits = 27;
-
-        IDataReader memory = _reader;
-        Span<ulong> statics = stackalloc ulong[3];
-        if (memory.PointerSize != sizeof(ulong)
-            || !memory.ReadPointer(methodTable + AuxiliaryDataOffset, out ulong auxiliary) || auxiliary <= StaticsSize
-            || memory.Read(auxiliary - StaticsSize, MemoryMarshal.AsBytes(statics)) != StaticsSize
-            || statics[2] != methodTable || (statics[0] & ~Flags) is not (not 0 and var start)
-            || FieldsOf(methodTable) is not (not 0 and var fields, > 0 and var count))
-        {
-            return [];
-        }
-
-        byte[] records = new byte[count * FieldSize];
-        List<ulong> slots = [];
-        for (ReadOnlySpan<byte> left = records.AsSpan(0, memory.Read(fields, records)); left.Length >= FieldSize; left = left[FieldSize..])
-        {
-            uint flags = BinaryPrimitives.ReadUInt32LittleEndian(left[8..]);
-            uint place = BinaryPrimitives.ReadUInt32LittleEndian(left[12..]);
-            if (BinaryPrimitives.ReadUInt64LittleEndian(left) == methodTable && (flags & Static) != 0 && (flags & ElsewhereThanStatics) == 0
-                && (ClrElementType)(place >> OffsetBits) is ClrElementType.Class or ClrElementType.Struct)
-            {
-                slots.Add(start + (place & ((1u << OffsetBits) - 1)));
-            }
-        }
-
-        return slots;
-    }
-
-    // Where the runtime keeps the records of the fields that the type itself declares, and how many there are.
-    private (ulong First, int Count)? FieldsOf(ulong methodTable)
-    {
-        lock (_lock)
-        {
-            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
-            {
-                return null;
-            }
-
-            try
-            {
-                var read = (delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)(*(nint**)sos)[GetMethodTableFieldData];
-                MethodTableData table;
-                MethodTableFieldData fields, inherited = default;
-                return ((delegate* unmanaged<nint, ulong, MethodTableData*, int>)(*(nint**)sos)[GetMethodTableData])(sos, methodTable, &table) == S_OK && table.IsFree == 0
-                    && read(sos, methodTable, &fields) == S_OK
-                    && (table.ParentMethodTable == 0 || read(sos, table.ParentMethodTable, &inherited) == S_OK)
-                        // The instance fields of the types it derives from count too, but their records are with those types.
-                        ? (fields.FirstField, fields.NumInstanceFields - inherited.NumInstanceFields + fields.NumStaticFields)
-                        : null;
             }
             finally
             {

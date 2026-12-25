@@ -66,7 +66,7 @@ internal sealed class AnalysisState : IDisposable
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken, new CrashSite(Session, HeapState)), LazyThreadSafetyMode.None);
-        _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
+        _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken, session: Session), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
         _runtimeAsync = new(() => new RuntimeAsyncCalls(runtime, Session), LazyThreadSafetyMode.None);
         _valueTaskWaits = new(

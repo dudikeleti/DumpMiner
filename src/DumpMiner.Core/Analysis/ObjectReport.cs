@@ -193,7 +193,7 @@ public sealed record ObjectReport
             return dominators().Object(address);
         }
 
-        using HeapDominators measured = HeapDominators.Compute(new HeapGraph(session.Runtime!, cancellationToken), cancellationToken);
+        using HeapDominators measured = HeapDominators.Compute(new HeapGraph(session.Runtime!, cancellationToken, session: session), cancellationToken);
         return measured.Object(address);
     }
 

@@ -227,7 +227,7 @@ public sealed class TypeCensus
             return new(dump, shortfall, [], null, null, RetainedAnalysis.Elapsed(start));
         }
 
-        var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
+        var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, session: session);
         LiveCount live = LiveCount.Of(dump, graph, start);
         counted?.Invoke(live);
         HeapTable? table = walkSegments ? HeapTable.Take(session.Runtime!.Heap, graph, cancellationToken) : null;

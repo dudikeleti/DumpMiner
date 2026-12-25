@@ -327,7 +327,7 @@ internal sealed record ThreadActivity(
             {
                 if (blockingCall[i].Type is { } type)
                 {
-                    return type != "System.Threading.Thread" && !type.StartsWith("System.Threading.WaitSubsystem", StringComparison.Ordinal);
+                    return type is not ("System.Threading.Thread" or Kernel32) && !type.StartsWith("System.Threading.WaitSubsystem", StringComparison.Ordinal);
                 }
             }
 
@@ -397,8 +397,10 @@ internal sealed record ThreadActivity(
                 return (InIo(blocking, ioEnd), waitsForTask && blocking != Blocking.None, i);
             }
 
-            // From .NET 11 on, all waits outside Windows end there, whatever the compiler inlined above it.
-            waitsInSubsystem |= frame is { Type: "System.Threading.WaitSubsystem", Method: "Wait" } or { Type: "Interop+Sys", Method: "LowLevelMonitor_Wait" or "LowLevelMonitor_TimedWait" };
+            // From .NET 11 on, all waits end there, whatever the compiler inlined above it: the first two outside Windows.
+            waitsInSubsystem |= frame is { Type: "System.Threading.WaitSubsystem", Method: "Wait" }
+                or { Type: "Interop+Sys", Method: "LowLevelMonitor_Wait" or "LowLevelMonitor_TimedWait" }
+                or { Type: Kernel32, Method: "WaitForMultipleObjectsEx" or "SignalObjectAndWait" };
             if (IsTaskWait(frame.Type, frame.Method))
             {
                 waitsForTask = true;
@@ -524,11 +526,14 @@ internal sealed record ThreadActivity(
             || method.StartsWith("TryEnter", StringComparison.Ordinal) || method.StartsWith("ReliableEnter", StringComparison.Ordinal) => Blocking.Lock,
         ("System.Threading.ObjectHeader", _) when method.StartsWith("AcquireThinLock", StringComparison.Ordinal)
             || method.StartsWith("TryAcquireThinLock", StringComparison.Ordinal) => Blocking.Lock,
-        ("System.Threading.Thread", "Sleep" or "SleepInternal") or ("System.Threading.WaitSubsystem+ThreadWaitInfo", "Sleep") => Blocking.Sleep,
+        ("System.Threading.Thread", "Sleep" or "SleepInternal") or ("System.Threading.WaitSubsystem+ThreadWaitInfo", "Sleep") or (Kernel32, "SleepEx") => Blocking.Sleep,
         ("System.Threading.Thread", "Join" or "JoinInternal") => Blocking.Join,
         _ when SignalWaits.TryGetValue(type, out var methods) && methods.Contains(method) => Blocking.Wait,
         _ => Blocking.None,
     };
+
+    // The class through which the core library calls Windows.
+    private const string Kernel32 = "Interop+Kernel32";
 
     // Reader-writer locks do not record their readers, so their waits are signal waits here, not lock waits.
     private static readonly FrozenDictionary<string, FrozenSet<string>> SignalWaits = new Dictionary<string, FrozenSet<string>>

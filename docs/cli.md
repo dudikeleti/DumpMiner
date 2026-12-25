@@ -2060,9 +2060,10 @@ as an `object-path` in the [analysis report](analysis-report.md#evidence) does,
 and the chain's `signature` is computed the same way, so a finding's path to the
 object and the chain from the same root have the same signature when they take
 the same types. A thread's stack and the finalization queue count as one root
-each. A word on a thread's stack that holds the object's address counts, even
-one left from earlier work, except on the stack of a thread that runs no
-managed code, which is not a root ([`stack`](#stack-dump---thread-id)).
+each. A word on a thread's stack that holds the object's address can be left from
+earlier work. [What is measured](retained-report.md#what-is-measured) says when such
+a word counts: on the stack of a thread that waits, only when nothing else keeps the
+object alive.
 
 A thread's stack names its `thread` and lists, in `stackSlots`, each stack slot
 or register of the thread's frames that holds the object or an object that leads

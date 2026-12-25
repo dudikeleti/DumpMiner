@@ -159,7 +159,7 @@ public sealed class HeapExceptions
         }
 
         ClrRuntime runtime = session.Runtime!;
-        var graph = new HeapGraph(runtime, cancellationToken);
+        var graph = new HeapGraph(runtime, cancellationToken, session: session);
         Dictionary<ulong, ClrThread> throwing = Throwing(runtime);
         List<(ulong Address, ExceptionEntry Exception)> exceptions = [];
         ClrHeap heap = runtime.Heap;

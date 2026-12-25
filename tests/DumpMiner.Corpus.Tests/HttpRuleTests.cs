@@ -242,7 +242,7 @@ public sealed class HttpRuleTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         ClrRuntime runtime = session.Runtime!;
         ClrHeap clrHeap = runtime.Heap;
-        var heap = new HeapGraph(runtime, cancellationToken);
+        var heap = new HeapGraph(runtime, cancellationToken, session: session);
         var instances = new HeapInstances(clrHeap, cancellationToken);
         HeapRoot[] stackRoots = [.. heap.RootReferences.Where(static r => r.Kind == RootKind.Stack)];
         HashSet<ulong> reached = Reach(heap.RootReferences.Where(static r => r.Kind != RootKind.Stack), static _ => true);

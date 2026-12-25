@@ -79,8 +79,15 @@ internal sealed class SubscriptionLeaksScenario : Scenario
     [
         .. facts["subscriptions"]!.AsArray().Select(leak => new ExpectedFinding(
             Problem,
-            [Subject.Type(leak!["type"]!.GetValue<string>()), .. leak["subscribedTo"] is { } field ? new[] { Subject.Field(field.GetValue<string>()) } : []])),
+            [Subject.Type(leak!["type"]!.GetValue<string>()), .. leak["subscribedTo"] is { } field ? new[] { Source(field.GetValue<string>()) } : []])),
     ];
+
+    // A heap dump that .NET 10 writes on Windows lacks a generic class that no object is of, so nothing in it names the
+    // static field of one: only the type of the event's delegate is known.
+    private static Subject Source(string field) =>
+        OperatingSystem.IsWindows() && Environment.Version.Major < 11 && field.IndexOf('<', StringComparison.Ordinal) is > 0 and var arguments
+            ? Subject.Type($"System.Action{field[arguments..field.LastIndexOf('.')]}")
+            : Subject.Field(field);
 
     public override JsonObject Arrange(ScenarioContext context)
     {

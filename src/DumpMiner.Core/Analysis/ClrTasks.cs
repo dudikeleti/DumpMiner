@@ -43,11 +43,13 @@ internal static partial class ClrTasks
     /// <summary>
     /// Whether a method, as a method subject names it, is the program's rather than .NET's own. A method that no module
     /// defines, such as the code of a compiled regular expression or a stub of the runtime, is not, whoever asked for it:
-    /// stacks name it DynamicClass.Name, and ClrMD (dynamicClass).Name.
+    /// stacks name it DynamicClass.Name, and ClrMD (dynamicClass).Name, or ILStubClass.Name in a dump that lacks the stub's
+    /// own record.
     /// </summary>
     public static bool IsProgramMethod(string method) =>
         !method.StartsWith("System.", StringComparison.Ordinal) && !method.StartsWith("Microsoft.", StringComparison.Ordinal) &&
-        !method.StartsWith("DynamicClass.", StringComparison.Ordinal) && !method.StartsWith("(dynamicClass).", StringComparison.Ordinal);
+        !method.StartsWith("DynamicClass.", StringComparison.Ordinal) && !method.StartsWith("(dynamicClass).", StringComparison.Ordinal) &&
+        !method.StartsWith("ILStubClass.", StringComparison.Ordinal) && !method.StartsWith("DomainBoundILStubClass.", StringComparison.Ordinal);
 
     /// <summary>
     /// Whether an object belongs to a call that runtime async runs, as .NET 11's own libraries are built: its task, or a

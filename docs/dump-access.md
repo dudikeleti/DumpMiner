@@ -82,9 +82,11 @@ dumpminer analyze crash.dmp --program ./publish
 `info` says what is missing: `programFiles` in the JSON of every report about a
 dump counts the program's assemblies (`modules`), those whose code can be read
 whole, from the dump or a file (`readable`), and names the others (`notFound`),
-each with whether the folder holds another build of it. With the program's files,
-the analysis on another computer is the one of the computer that wrote the dump;
-the tests hold it to that, field by field.
+each with how many of them have the name (`count`), whether the folder holds another
+build of it, and whether the program loaded it from memory (`loadedFromMemory`): no
+file has such an assembly, and on Windows only a full dump holds its code. With the
+program's files, the analysis on another computer is the one of the computer that
+wrote the dump; the tests hold it to that, field by field.
 
 `investigate` and `mcp` take the same option, for every dump they open; an agent
 can also name the folder for one dump, as `open_dump`'s `programFolder`; and the

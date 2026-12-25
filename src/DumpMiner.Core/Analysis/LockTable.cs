@@ -193,12 +193,14 @@ internal sealed class LockTable
     /// <summary>
     /// The lock that the stack refers to, from the blocking call to the end of the calling frame, when it refers to
     /// exactly one lock not held by the thread itself, and another thread holds that lock. This stands in for the calling
-    /// frame's stack roots, which ClrMD 4.2 can leave out on Windows with .NET 10; remove it once ClrMD reports them.
+    /// frame's stack roots, which the runtime cannot report where the dump lacks the GC information of its code, as heap
+    /// dumps that .NET 10 writes on Windows do. On x64 Windows the first words of a frame are the method's that it calls,
+    /// which may have left there what an earlier call did.
     /// </summary>
     private Candidate? FromStackMemory(ThreadActivity activity) =>
         activity.ReadCallStack(_heap.Runtime.DataTarget.DataReader, (stack, start) =>
         {
-            int callerStart = activity.Frames[activity.CallerIndex].StackPointer is var callerSp && callerSp >= start && callerSp - start < (ulong)stack.Length
+            int callerStart = activity.Frames[activity.CallerIndex].StackPointer + (ulong)FrameReferences.HomeOfArguments(_heap.Runtime.DataTarget.DataReader) is var callerSp && callerSp >= start && callerSp - start < (ulong)stack.Length
                 ? (int)(callerSp - start)
                 : 0;
             int pointerSize = _heap.Runtime.DataTarget.DataReader.PointerSize;

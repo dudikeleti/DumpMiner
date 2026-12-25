@@ -42,7 +42,10 @@ internal abstract record SubscriptionSource(string Name, SubscriptionKind Kind)
     /// <summary>What it calls.</summary>
     public abstract IEnumerable<ListedHandler> Handlers(HeapGraph heap, ReferenceGraph graph);
 
-    /// <summary>The fields to name with it: its own, and the static field above it on each object that has it.</summary>
+    /// <summary>
+    /// The fields to name with it: its own, or the type of the event's delegate where the dump does not tell the field, and
+    /// the static field above it on each object that has it.
+    /// </summary>
     public abstract IEnumerable<Subject> Fields(HeapGraph heap);
 
     /// <summary>The chain of references from a root through it to a subscriber; null when none is found within the search limit.</summary>

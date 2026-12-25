@@ -6,8 +6,9 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
-/// A corpus dump as Windows writes a heap dump: without the images of the assemblies that the process loaded from bytes,
-/// which lie in memory backed by the page file. On Windows it is the dump itself; from a copy of a Linux dump they are taken out.
+/// A corpus dump that lacks the images of the assemblies that the process loaded from bytes. The heap dumps that Windows
+/// writes do, since such an image lies in memory backed by the page file, and only its metadata is saved. From a copy of a
+/// Linux dump the images are taken out.
 /// </summary>
 internal sealed class DumpWithoutImages : IDisposable
 {

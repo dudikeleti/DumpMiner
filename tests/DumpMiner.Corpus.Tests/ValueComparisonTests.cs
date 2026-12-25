@@ -196,7 +196,7 @@ public sealed class ValueComparisonTests
     {
         Dictionary<ulong, (ClrType Type, List<ulong> Addresses)> types = [];
         ClrHeap heap = session.Runtime!.Heap;
-        foreach (ulong address in new HeapGraph(session.Runtime, Cancellation).Marks.Reached())
+        foreach (ulong address in new HeapGraph(session.Runtime, Cancellation, session: session).Marks.Reached())
         {
             if (heap.GetObjectType(address) is { IsArray: false, IsString: false } type)
             {

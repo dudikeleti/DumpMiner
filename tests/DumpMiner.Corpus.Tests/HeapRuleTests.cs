@@ -109,7 +109,7 @@ public sealed class HeapRuleTests
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
 
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
 
         // A Windows dump does not list a thread that started while it was written, so what the thread holds can be unknown.
         HashSet<uint> listed = [.. Assert.IsAssignableFrom<IThreadReader>(session.Target.DataReader).EnumerateOSThreadIds()];
@@ -138,7 +138,7 @@ public sealed class HeapRuleTests
         }
 
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
 
         string name = (facts["root"] ?? facts["retainedBy"])!.GetValue<string>();
         RootKind kind = facts["rootKind"] is { } wire ? Enum.GetValues<RootKind>().Single(k => AnalysisJsonContext.Wire(k) == wire.GetValue<string>()) : RootKind.StaticField;
@@ -188,7 +188,7 @@ public sealed class HeapRuleTests
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
         ClrRuntime runtime = session.Runtime!;
-        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken, session: session);
 
         // The types a module lists and those of every object on the heap, live or not, which includes the generic
         // instantiations a module does not list. A plain walk can stop early on a heap that is being changed.
@@ -233,7 +233,7 @@ public sealed class HeapRuleTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
         int threads = corpusCase.Facts["threadIds"]!.AsArray().Count;
 
         foreach (JsonNode? value in corpusCase.Facts["threadStaticValues"]!.AsArray())
@@ -293,7 +293,7 @@ public sealed class HeapRuleTests
         static (List<HeapRoot> Values, long LiveObjects) Read(string dump, Action<HeapGraph, ClrRuntime>? inspect = null)
         {
             using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
-            var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+            var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
             inspect?.Invoke(heap, session.Runtime!);
             return (ThreadStatics(heap), heap.LiveObjects);
         }
