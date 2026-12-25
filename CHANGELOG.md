@@ -340,7 +340,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   reference, had an empty stack too. In x64 dumps of Windows and Linux, DumpMiner now
   finds the method from the native frames, and every view and rule goes on from there. In
   other dumps the two rules say that they did not see what the thread runs
-  ([`stack`](docs/cli.md#stack-dump---thread-id)).
+  ([`stack`](docs/cli.md#stack-dump---thread-id)). The same goes for a thread that a dump
+  stopped in a stub of the runtime, such as the one that a call to an interface's method
+  goes through.
 - `stack` listed the managed code that a crash in the runtime's own code came from as a
   native frame without a name, in a heap dump that .NET 10 wrote on Windows. Such a dump
   lacks what names the method. It now says that managed code called the runtime there.

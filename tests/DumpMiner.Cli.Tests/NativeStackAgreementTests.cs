@@ -98,8 +98,8 @@ public sealed partial class NativeStackAgreementTests
                 thread.Frames[0] = (MemoryMarshal.Read<AMD64Context>(context).Rip, thread.Frames[0].StackPointer);
             }
 
-            // The runtime runs its write barrier in memory of no module, where a debugger takes the return address on top of
-            // the stack for the caller. It calls nothing, so only the frame a thread stopped in can be there.
+            // The runtime runs its write barrier and its stubs in memory of no module, where a debugger takes the word on top
+            // of the stack for the return address. They call nothing, so only the frame a thread stopped in can be there.
             bool IsNativeFrame((ulong InstructionPointer, ulong StackPointer) frame) =>
                 IsNative(frame.InstructionPointer) || frame == thread.Frames[0] && !IsManaged(frame.InstructionPointer);
 
@@ -135,9 +135,14 @@ public sealed partial class NativeStackAgreementTests
 
             // Where managed code called the native code without a frame of the runtime on the stack, DumpMiner walks from the
             // registers that native unwinding gives for the managed code. They are those of the debugger's next frame.
+            // In a stub that saved registers on the stack, the debugger takes the first of them for the return address, which
+            // is one word or two further on.
             if (frames is [{ Kind: FrameKind.Native }, ..] && frames.FirstOrDefault(static f => f.Kind != FrameKind.Native) is { Kind: FrameKind.Managed } caller)
             {
-                Assert.Equal(thread.Frames.SkipWhile(IsNativeFrame).First(), (Convert.ToUInt64(caller.InstructionPointer, 16), Convert.ToUInt64(caller.StackPointer, 16)));
+                (ulong InstructionPointer, ulong StackPointer) called = (Convert.ToUInt64(caller.InstructionPointer, 16), Convert.ToUInt64(caller.StackPointer, 16));
+                bool afterSavedRegisters = !IsNative(thread.Frames[0].InstructionPointer) && !IsManaged(thread.Frames[1].InstructionPointer)
+                    && called.StackPointer - thread.Frames[0].StackPointer is 16 or 24 && reader.ReadPointer(called.StackPointer - 8) == called.InstructionPointer;
+                Assert.True(afterSavedRegisters || thread.Frames.SkipWhile(IsNativeFrame).First() == called, $"{Rows([called])}, not the debugger's\n{Rows(thread.Frames)}");
             }
 
             // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native

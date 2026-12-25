@@ -524,8 +524,8 @@ lists, innermost first; on other platforms `nativeFramesNote` is
 `unsupported-platform` and the stack lists the frames .NET knows.
 
 - Native code is unwound from every point where its registers are known: the
-  registers the dump saved for the thread (`foundBy` `thread-context`), and those
-  the runtime recorded where managed code was left for native code, at its
+  registers the dump saved for the thread (`foundBy` `thread-context`), and
+  those the runtime recorded where managed code was left for native code, at its
   transition frames (`runtime-frame`), such as the native code that started a
   thread or that called a managed callback. From each, a frame's caller is found
   with the unwind information of the frame's module: on Linux the `.eh_frame`
@@ -538,10 +538,16 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   either, so its caller is found the same way. So is that of a thread stopped in
   the page that Windows 11 24H2, Windows Server 2025 and later map right after
   ntdll's image, in no module, with Control Flow Guard's check of every indirect
-  call, whose unwind information says the same. So is that of a thread stopped in
-  the runtime's write barrier, the code that stores a reference in an object,
+  call, whose unwind information says the same. So is that of a thread stopped
+  in the runtime's write barrier, the code that stores a reference in an object,
   which the runtime copies to memory in no module: it is recognized by the
-  addresses in it that the runtime's own data holds. And so is that of a thread
+  addresses in it that the runtime's own data holds. A thread can stop in
+  another stub of the runtime too, such as the one through which a call to an
+  interface's method finds the method that implements it, which saves up to two
+  registers on the stack at times. No list tells where all of them are: code in
+  no module that a thread runs in cooperative mode, and that is no compiled
+  method's, is taken for one when the return address to compiled code is where
+  such a stub leaves it. And the caller is found the same way for a thread
   stopped at an entry of an ELF module's procedure linkage table, the stub
   through which a call reaches a function of another module, which linkers write
   no call frame information for: the entry is recognized by its jump, read from

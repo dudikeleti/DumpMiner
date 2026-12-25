@@ -31,6 +31,9 @@ internal static class NativeStack
     /// <summary>Most native frames read in one run.</summary>
     public const int MaxNativeFrames = 1024;
 
+    // The most registers that a stub of the runtime saves on the stack while it looks for the code to jump to.
+    private const ulong MaxWordsSavedByStub = 2;
+
     private static readonly int ContextSize = Marshal.SizeOf<AMD64Context>();
 
     /// <summary>Whether native frames of a dump of <paramref name="reader"/>'s platform are unwound.</summary>
@@ -74,6 +77,28 @@ internal static class NativeStack
         // no unwind information and keeps nothing on the stack, so the code that called it is on top of it.
         bool InWriteBarrier(X64Registers registers) =>
             runtime is not null && stack.TryReadPointer(registers.StackPointer, out ulong caller) && IsManaged(caller) && ClrCode.InRuntimeCopy(runtime, memory, registers.Rip);
+
+        // The caller of a stub that the runtime generated: a few instructions that a call goes through, to find the method that
+        // implements an interface's or to count the calls of one, and then jump on. They have no unwind information, and no
+        // list of the runtime's heaps names all of them. But code that a thread in cooperative mode runs outside every module,
+        // and that no method was compiled to, is one. A stub saves two registers at most, above the return address: it can
+        // lead to managed code from any depth, and to native code from the top only, where a saved register is no address of code.
+        bool cooperative = runtime?.Threads.Any(t => t.OSThreadId == osThreadId && t.GCMode == GCMode.Cooperative) ?? false;
+        X64Registers? StubCaller(X64Registers registers)
+        {
+            for (ulong saved = 0; cooperative && registers.RipIsExact && saved <= MaxWordsSavedByStub; saved++)
+            {
+                ulong at = registers.StackPointer + (saved * sizeof(ulong));
+                if (stack.TryReadPointer(at, out ulong caller) && (IsManaged(caller) || saved == 0 && modules.Find(caller) is not null))
+                {
+                    X64Registers calling = registers.Clone();
+                    calling.Set(X64Registers.Rsp, at);
+                    return calling;
+                }
+            }
+
+            return null;
+        }
 
         List<(X64Registers Registers, NativeFrameSource Source, int After)> starts = [];
         if (ThreadRegisters.OfX64(memory, osThreadId) is { } stopped)
@@ -180,6 +205,10 @@ internal static class NativeStack
                     // A thread stopped in a precode, as when it called a method that was not compiled yet, in Control Flow
                     // Guard's check of an indirect call, or in the runtime's write barrier.
                     step = UnwindStep.ReturnAddress(registers.Clone(), stack, NativeFrameSource.LeafFunction);
+                }
+                else if (module is null && StubCaller(registers) is { } calling)
+                {
+                    step = UnwindStep.ReturnAddress(calling, stack, NativeFrameSource.LeafFunction);
                 }
                 else if (module is null)
                 {
