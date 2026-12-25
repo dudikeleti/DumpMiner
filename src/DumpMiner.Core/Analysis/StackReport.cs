@@ -983,9 +983,10 @@ internal sealed record StackWalk(
         // A recursion repeats one return address thousands of times.
         Dictionary<ulong, (GcInfoReading, uint)?> read = [];
         (ulong, ulong)? registers = ThreadRegisters.WalkStart(runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]);
-        for (int i = 0; i < frames.Length; i++)
+        // The frame that the thread runs need not be the first: a method that calls native code stands below the frame that it
+        // made for the runtime, also before the call and after it.
+        foreach (ClrStackFrame frame in frames)
         {
-            ClrStackFrame frame = frames[i];
             if (frame.Kind != ClrStackFrameKind.ManagedMethod)
             {
                 continue;
@@ -1005,7 +1006,7 @@ internal sealed record StackWalk(
             {
                 notes[(frame.StackPointer, frame.InstructionPointer)] = FrameRootsNote.GCInformationMissing;
             }
-            else if (i == 0 && registers == (frame.InstructionPointer, frame.StackPointer) && reading.Header is { } gc && !gc.ReportsRunningCodeAt(offset))
+            else if (registers == (frame.InstructionPointer, frame.StackPointer) && reading.Header is { } gc && !gc.ReportsRunningCodeAt(offset))
             {
                 notes[(frame.StackPointer, frame.InstructionPointer)] = FrameRootsNote.StoppedOutsideSafePoint;
             }

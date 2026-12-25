@@ -404,6 +404,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   one that a thread waits for with `Monitor.Wait` has. What only that object holds was
   missing from the live heap with it. ClrMD reads no sync blocks from such dumps, and
   DumpMiner took its word that the object is damaged.
+- `stack` did not say that what a frame holds may be inexact (`stopped-outside-safe-point`) when
+  the thread stopped in it between a call of native code and the end of that call's bookkeeping.
 - A command could hang after it had printed its result, once in thousands of runs:
   it waited twice at the same time for the engine process to end, and .NET can lose
   one of two such waits.
