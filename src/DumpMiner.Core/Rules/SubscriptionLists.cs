@@ -18,7 +18,7 @@ internal sealed class SubscriptionLists
     private const string CallbackNode = ClrHosts.CallbackType;
     private const string CancellationToken = "System.Threading.CancellationToken";
     private const string RegisteredWait = "System.Threading.RegisteredWaitHandle";
-    private const string RegisteredWaits = "the waits registered with the thread pool";
+    private const string RegisteredWaits = "the thread pool's list of registered waits";
 
     // The key of the maps that the MVVM Toolkit's messenger keeps its recipients in.
     private const string Recipient = ".Mvvm.Messaging.StrongReferenceMessenger+Recipient";

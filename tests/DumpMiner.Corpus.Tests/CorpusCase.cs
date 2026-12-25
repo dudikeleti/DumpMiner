@@ -418,12 +418,12 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     private static bool HasFieldOrProperty(ClrType type, string name) =>
         type.GetStaticFieldByName(name) is not null || type.ThreadStaticFields.Any(f => f.Name == name) ||
         // The compiler keeps the value of a property, and the parameter of a primary constructor, in a field of its own.
-        ((string[])[name, $"<{name}>k__BackingField", $"<{name}>P"]).Any(f => type.GetFieldByName(f) is not null) ||
+        ((string[])[name, $"<{name}>k__BackingField", $"<{name}>P"]).Any(f => type.GetFieldByName(f) is not null || type.GetStaticFieldByName(f) is not null) ||
         type.Methods.Any(m => m.Name == $"get_{name}");
 
     /// <summary>
     /// The instantiations of a generic type, named with its type parameters as in <c>List&lt;T&gt;</c>, that an object on
-    /// the heap is of, derives from or has a field of.
+    /// the heap is of, derives from or has a field of; of a static class, which has no objects, the definition.
     /// </summary>
     private IEnumerable<ClrType> Instantiations(string definition)
     {
@@ -435,6 +435,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         string name = TypeArguments().Replace(definition, string.Empty);
         return AllObjects().Select(static o => o.Type).OfType<ClrType>().DistinctBy(static t => t.MethodTable)
             .SelectMany(static t => t.Fields.Select(static f => f.Type).Append(t.ComponentType).Append(t.BaseType).Append(t))
+            .Concat(Runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(t => Runtime.GetTypeByMethodTable(t.MethodTable)))
             .OfType<ClrType>()
             .Where(t => t.DisplayName is { } displayed && TypeArguments().Replace(displayed, string.Empty) == name);
     }

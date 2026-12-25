@@ -671,6 +671,39 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "deadlock-through-signals" or "signals-in-progress":
+                {
+                    bool deadlocked = corpusCase.Scenario == "deadlock-through-signals";
+                    string machine = deadlocked ? "FoldingMachine" : "StitchingMachine";
+                    Dictionary<string, int> ids = facts["circles"]!.AsArray().SelectMany(c => c!["threads"]!.AsArray()).ToDictionary(t => t!["name"]!.GetValue<string>(), t => t!["managedThreadId"]!.GetValue<int>());
+                    void Calls(string thread, string method) => AssertRunsIn(dump.Thread(ids[thread]), $"DumpMiner.Corpus.Scenarios.PrintShop.{method}");
+
+                    // These wait in both programs: the static constructor for its thread, the machine for its event, which the
+                    // other thread sets after it had the lock, and the book for its task.
+                    Calls("FontUse", "Fonts..cctor");
+                    Calls("FoldClear", $"{machine}.Clear");
+                    Calls("FoldStop", $"{machine}.Stop");
+                    AssertWaitsFor(dump, dump.Thread(ids["FoldStop"]), ids["FoldClear"], "System.Collections.Generic.List<System.String>");
+                    Calls("BookClose", "JobBook.Close");
+
+                    if (deadlocked)
+                    {
+                        Calls("FontReader", "Fonts.Add");
+                        AssertWaitsFor(dump, dump.Thread(ids["BookIndex"]), ids["BookClose"], "System.Collections.Generic.Dictionary<System.String, System.Int32>");
+                    }
+                    else
+                    {
+                        Assert.All((string[])["FontReader", "BookIndex"], thread =>
+                            Assert.Contains(OpenDump.Frames(dump.Thread(ids[thread])), f => f.StartsWith("DumpMiner.Corpus.Scenarios.PrintShopScenario.DoWork", StringComparison.Ordinal)));
+
+                        // The timer that sets the event without the lock.
+                        ulong stitching = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.PrintShop.StitchingMachine")).Address;
+                        Assert.Single(dump.Objects("System.Threading.TimerQueueTimer"), t => t.ReadObjectField("_state").Address == stitching);
+                    }
+
+                    break;
+                }
+
             case "writer-lock-contention":
                 {
                     var owner = facts["owner"]!;
@@ -1039,17 +1072,18 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "token-callback-leak" or "subscription-leaks":
+            case "token-callback-leak" or "subscription-leaks" or "library-subscription-leaks":
                 {
                     int leaked = facts["leakedOfEach"]!.GetValue<int>();
                     int inUse = facts["inUseOfEach"]!.GetValue<int>();
                     JsonNode[] subscriptions = [.. facts["subscriptions"]!.AsArray().Select(static s => s!)];
                     ClrObject[] roots = [.. dump.Heap.EnumerateRoots().Where(static r => r.RootKind != ClrRootKind.Stack).Select(static r => r.Object)];
 
-                    // A callback of a token leads to the next one, and a linked source to its own callback.
-                    ulong[] callbacks = [.. dump.Objects("System.Threading.CancellationTokenSource+CallbackNode").Select(static o => o.Address)];
+                    // A callback of a token leads to the next one, and a linked source to its own callback. A wait that is
+                    // registered with the thread pool is in no field of the program.
+                    ulong[] callbacks = [.. ((string[])["System.Threading.CancellationTokenSource+CallbackNode", "System.Threading._ThreadPoolWaitOrTimerCallback"]).SelectMany(dump.Objects).Select(static o => o.Address)];
                     HashSet<ulong> alive = Reached(dump, roots, []);
-                    HashSet<ulong> withoutSubscriptions = Reached(dump, roots, [.. subscriptions.Select(s => Source(s["subscribedTo"]!.GetValue<string>()).Address), .. callbacks]);
+                    HashSet<ulong> withoutSubscriptions = Reached(dump, roots, [.. subscriptions.Select(static s => s["subscribedTo"]?.GetValue<string>()).OfType<string>().SelectMany(Sources).Select(static o => o.Address), .. callbacks]);
                     foreach (string type in subscriptions.Select(static s => s["type"]!.GetValue<string>()))
                     {
                         ClrObject[] objects = [.. dump.Objects(type)];
@@ -1058,10 +1092,19 @@ public sealed class CorpusLabelTests
                     }
 
                     Assert.Equal(inUse * subscriptions.Length, dump.StaticObject(facts["runningJobs"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.All(subscriptions.Where(static s => s["alsoHeldBy"] is not null), s => Assert.Contains(
+                        dump.StaticObject(s["subscribedTo"]!.GetValue<string>()).Address,
+                        Reached(dump, [dump.StaticObject(s["alsoHeldBy"]!.GetValue<string>())], [])));
                     break;
 
-                    // The messenger is in a static property, whose field has another name.
-                    ClrObject Source(string field) => OpenDump.SplitMember(field) is (var messenger, "Default") ? Assert.Single(dump.Objects(messenger)) : dump.StaticObject(field);
+                    // The messenger is in a static property, whose field has another name, and the event of a generic class in
+                    // a field that ClrMD does not list: its delegates are the only ones of their type.
+                    IEnumerable<ClrObject> Sources(string field) => OpenDump.SplitMember(field) switch
+                    {
+                        (var messenger, "Default") => [Assert.Single(dump.Objects(messenger))],
+                        (var type, "Saved") when type.IndexOf('<', StringComparison.Ordinal) is > 0 and var argument => dump.Objects($"System.Action{type[argument..]}"),
+                        _ => [dump.StaticObject(field)],
+                    };
                 }
 
             case "subscriptions-in-use":
@@ -1249,6 +1292,61 @@ public sealed class CorpusLabelTests
                     ClrObject sessions = dump.StaticObject(facts["retainedBy"]!.GetValue<string>());
                     Assert.Equal(entries, sessions.ReadField<int>("_count") - sessions.ReadField<int>("_freeCount"));
                     Assert.Equal(entries, dump.Objects(facts["entryType"]!.GetValue<string>()).Count());
+                    break;
+                }
+
+            case "lost-keys" or "matching-keys":
+                {
+                    string[] tables = [.. facts["tables"]!.AsArray().Select(static t => t!.GetValue<string>())];
+                    ClrObject[][] keys = [.. tables.Select(t => TableEntries(dump.StaticObject(t)).Select(static e => e.ReadObjectField("key")).ToArray())];
+                    Assert.Equal(facts["entries"]!.AsArray().Select(static e => e!.GetValue<int>()), keys.Select(static k => k.DistinctBy(static o => o.Address).Count()));
+
+                    // The visitors, who equal only themselves, and the routes or lines, by what they say.
+                    HashSet<ulong> present = [.. ListItems(dump.StaticObject("DumpMiner.Corpus.Scenarios.Fares.Visitor.Present")).Select(static v => v.Address)];
+                    Assert.Equal(facts["visitorsPresent"]!.GetValue<int>(), present.Count);
+                    Assert.Equal(present.Count, keys[0].Count(v => present.Contains(v.Address)));
+                    int routes = keys[1].Select(static r => (Property(r, "From").AsString(), Property(r, "To").AsString())).Distinct().Count();
+                    Assert.Equal(facts["routes"]!.GetValue<int>() is > 0 and var repeated ? repeated : keys[1].Length, routes);
+                    break;
+                }
+
+            case "journal-in-main":
+                {
+                    // No field, handle or other object leads to the queue, to which entries were only added.
+                    ClrObject journal = AssertOnlyStackHolds(dump, $"System.Collections.Generic.Queue<{facts["entryType"]}>");
+                    Assert.Equal(facts["entries"]!.GetValue<int>(), journal.ReadField<int>("_size"));
+                    Assert.Equal(0, journal.ReadField<int>("_head"));
+                    break;
+                }
+
+            case "queue-backlog" or "queues-with-limit":
+                {
+                    int waiting = facts["waitingInEach"]!.GetValue<int>();
+                    bool limited = corpusCase.Scenario == "queues-with-limit";
+                    ClrObject pass = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Kitchen.Pass"));
+                    string[] queues = ["_hot", "_cold", "_desserts"];
+                    Assert.Equal(facts["queues"]!.GetValue<int>(), queues.Length);
+                    HashSet<ulong> tickets = [.. dump.Objects(facts["ticketType"]!.GetValue<string>()).Select(static t => t.Address)];
+                    Assert.All(queues, q => Assert.Equal(waiting, Reached(dump, [pass.ReadObjectField(q)], []).Count(tickets.Contains)));
+
+                    Assert.StartsWith($"System.Threading.Channels.{(limited ? "Bounded" : "Unbounded")}Channel<", pass.ReadObjectField("_hot").Type!.DisplayName, StringComparison.Ordinal);
+                    Assert.Equal(limited ? waiting : -1, pass.ReadObjectField("_cold").ReadField<int>("_boundedCapacity"));
+                    Assert.NotEqual(limited, pass.ReadObjectField("_desserts").ReadObjectField("_boundingState").IsNull);
+                    break;
+                }
+
+            case "replaced-tables":
+                {
+                    ClrObject board = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Prices.OfferBoard"));
+                    ClrObject recent = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Prices.RecentOffers"));
+                    int[] counts = [.. ((string[])["offers", "newest", "young", "old"]).Select(c => facts[c]!.GetValue<int>())];
+                    ClrObject newest = board.ReadObjectField("_newest");
+                    ClrObject[] tables = [board.ReadObjectField("_offers"), recent.ReadObjectField("_young"), recent.ReadObjectField("_old")];
+                    Assert.Equal<int>(counts, new[] { tables[0].ReadField<int>("_count"), newest.ReadField<int>("_size"), tables[1].ReadField<int>("_count"), tables[2].ReadField<int>("_count") });
+
+                    // Each change of a table added an offer. What the earlier ones held is gone.
+                    Assert.All(tables, static t => Assert.Equal(t.ReadField<int>("_count"), t.ReadField<int>("_version")));
+                    Assert.Equal(counts.Sum(), dump.Objects(facts["offerType"]!.GetValue<string>()).Count());
                     break;
                 }
 
@@ -1697,6 +1795,22 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "dropped-time-outs" or "dropped-workers" or "work-in-progress":
+                {
+                    // A full garbage collection ran before the dump, so what is there is alive.
+                    int clips = facts["clips"]!.GetValue<int>();
+                    int running = clips - facts["completedClips"]!.GetValue<int>();
+                    Assert.Equal(clips, dump.Objects(facts["clipType"]!.GetValue<string>()).Count());
+                    int threads = facts["threads"]!.GetValue<int>();
+                    Assert.Equal(threads, dump.Objects(facts["sessionType"]!.GetValue<string>()).Count());
+                    Assert.Equal(threads, dump.Runtime.Threads.Count(static t => OpenDump.Frames(t).Contains("DumpMiner.Corpus.Scenarios.Studio.CameraSession.Listen")));
+
+                    // A program that uses neither class has not made its list.
+                    Assert.Equal(running, clips == 0 ? 0 : dump.StaticObject(facts["runningClips"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(threads - facts["replacedSessions"]!.GetValue<int>(), threads == 0 ? 0 : TableEntries(dump.StaticObject(facts["sessions"]!.GetValue<string>())).Count());
+                    break;
+                }
+
             case "repeating-work-in-use":
                 {
                     foreach ((string type, string count) in new[]
@@ -1864,6 +1978,53 @@ public sealed class CorpusLabelTests
                     // Each event stream is a request that its connection still serves, though nothing else keeps its printer.
                     HashSet<ulong> watched = [.. pools[facts["eventsOrigin"]!.GetValue<string>()].Select(static p => p.Pool.Address)];
                     Assert.All(dump.Objects("System.Net.Http.Http2Connection").Where(c => watched.Contains(c.ReadObjectField("_pool").Address)), static c => Assert.Equal(1u, c.ReadField<uint>("_streamsInUse")));
+                    break;
+                }
+
+            case "http-clients-lost-keys" or "http-clients-by-name":
+                {
+                    // Each entry of the table has a client with a pool of its own, and as many keys differ as there are partners.
+                    int clients = facts["clients"]!.GetValue<int>();
+                    ClrObject table = dump.StaticObject(facts["table"]!.GetValue<string>());
+                    ClrObject[] keys = [.. dump.Objects($"{table.Type!.DisplayName}+Node").Select(static n => n.ReadObjectField("_key"))];
+                    Assert.Equal(clients, keys.Length);
+                    Assert.Equal(facts["partners"]!.GetValue<int>(), keys.Select(static k => k.Type!.IsString ? k.AsString() : Property(k, "Name").AsString()).Distinct().Count());
+                    List<HttpPoolFacts> pools = HttpPools(dump)[facts["origin"]!.GetValue<string>()];
+                    Assert.Equal(clients, pools.DistinctBy(static p => p.Manager.Address).Count());
+                    Assert.All(pools, static p => Assert.False(p.Disposed));
+                    break;
+                }
+
+            case "http-connections-held" or "http-connections-busy":
+                {
+                    // All connections that the one pool may have are taken, and the other calls wait.
+                    int connections = facts["connections"]!.GetValue<int>();
+                    ClrObject pool = Assert.Single(HttpPools(dump)[facts["origin"]!.GetValue<string>()]).Pool;
+                    Assert.Equal(connections, pool.ReadField<int>("_maxHttp11Connections"));
+                    Assert.Equal(connections, pool.ReadField<int>("_associatedHttp11ConnectionCount"));
+
+                    bool held = corpusCase.Scenario == "http-connections-held";
+                    ClrObject[] calls = [.. ListItems(dump.StaticObject("DumpMiner.Corpus.Scenarios.OutsideWaitsScenario.Running"))];
+                    Assert.Equal(facts["waiting"]!.GetValue<int>() + (held ? 0 : connections), calls.Count(static c => (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0));
+                    Assert.Equal(held ? connections : 0, dump.Objects("DumpMiner.Corpus.Scenarios.DeedArchive.Deed").Count());
+                    break;
+                }
+
+            case "unread-process-output" or "process-output-read":
+                {
+                    ClrObject[] processes = [.. dump.Objects("System.Diagnostics.Process").Where(static p => !p.ReadObjectField("_standardOutput").IsNull)];
+                    Assert.Equal(facts["processes"]!.GetValue<int>(), processes.Length);
+                    bool read = corpusCase.Scenario == "process-output-read";
+                    Assert.All(processes, p =>
+                    {
+                        // StreamReadMode: 0 is Undefined, for a stream that nothing has asked for.
+                        Assert.False(p.ReadField<bool>("_exited"));
+                        Assert.Equal(read, p.ReadField<int>("_outputStreamReadMode") != 0);
+                    });
+
+                    string[] methods = [.. facts["waitingIn"]!.AsArray().Select(static m => m!.GetValue<string>())];
+                    Assert.Single(dump.AsyncCalls(methods[0]));
+                    Assert.All(methods[1..], m => Assert.Single(dump.Runtime.Threads, t => OpenDump.Frames(t).Contains(m)));
                     break;
                 }
 

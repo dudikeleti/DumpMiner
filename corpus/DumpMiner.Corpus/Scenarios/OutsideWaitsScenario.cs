@@ -78,7 +78,7 @@ internal sealed class OutsideWaitsScenario : Scenario
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => Problem == "none"
         ? []
-        : [.. facts["waitingMethods"]!.AsArray().Select(m => new ExpectedFinding(Problem, [Subject.Method(m!.GetValue<string>())]))];
+        : [.. facts["waitingIn"]!.AsArray().Select(m => new ExpectedFinding(Problem, [Subject.Method(m!.GetValue<string>())]))];
 
     public override JsonObject Arrange(ScenarioContext context) =>
         this == HeldConnections || this == BusyConnections ? ArrangeConnections(measure: this == BusyConnections) : ArrangeProcesses(read: this == ReadOutput);
@@ -98,7 +98,7 @@ internal sealed class OutsideWaitsScenario : Scenario
             ["origin"] = store.Origin,
             ["connections"] = Connections,
             ["waiting"] = LookUps - Connections,
-            ["waitingMethods"] = new JsonArray($"{typeof(DeedCatalog).FullName}.{(measure ? nameof(DeedCatalog.MeasureAsync) : nameof(DeedCatalog.LookUpAsync))}"),
+            ["waitingIn"] = new JsonArray($"{typeof(DeedCatalog).FullName}.{(measure ? nameof(DeedCatalog.MeasureAsync) : nameof(DeedCatalog.LookUpAsync))}"),
         };
     }
 
@@ -127,7 +127,7 @@ internal sealed class OutsideWaitsScenario : Scenario
         return new JsonObject
         {
             ["processes"] = methods.Count,
-            ["waitingMethods"] = new JsonArray([.. methods.Select(static m => JsonValue.Create(m))]),
+            ["waitingIn"] = new JsonArray([.. methods.Select(static m => JsonValue.Create(m))]),
         };
     }
 }

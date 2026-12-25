@@ -147,7 +147,7 @@ internal sealed class QueueBacklogRule : IRule
         string typeName = backlog.Queue.Type!.DisplayName!;
         string itemType = typeName[(typeName.IndexOf('<', StringComparison.Ordinal) + 1)..^1];
         ProgramPlace? place = ProgramPlace.On(heap, chain);
-        string name = place?.Name ?? $"{typeName} in {chain.Root.Name}";
+        string name = ProgramPlace.NameOf(typeName, place, chain.Root);
         string pathId = context.AddEvidence(heap.DescribePath(chain.Root, chain.Path, $"How {chain.Root.Name} reaches the {ShortName(typeName)}"));
         string countId = context.AddEvidence(new CounterEvidence { Title = $"Items that wait in {name}", Name = "waiting-items", Value = backlog.Items, Unit = CounterUnit.Count });
         string bytesId = context.AddEvidence(RetainedBytes(backlog.Bytes, name));
@@ -174,7 +174,7 @@ internal sealed class QueueBacklogRule : IRule
                 },
                 new MessageArgument { Text = Bytes(backlog.Bytes), ExactText = ExactBytes(backlog.Bytes), EvidenceId = bytesId },
             ],
-            subjects: [.. place is null ? [] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), Subject.Type(itemType), .. place is null ? new[] { Subject.Type(typeName) } : []],
+            subjects: [.. place is null ? [] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), Subject.Type(itemType), .. ProgramPlace.TypeIn(typeName, place)],
             evidenceIds: [countId, pathId, bytesId, .. StackGapEvidence(context, heap)],
             messageFormat: certain ? null : s_leftIn,
             doubt: DoubtGivenStackGaps(

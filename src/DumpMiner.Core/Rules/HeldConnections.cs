@@ -133,9 +133,14 @@ internal sealed class HeldConnections : BlockedResource
             Objects = FirstObjects(context.Runtime.Heap, held.Connections),
         });
 
+        // The pool also leads to a connection, by the request that got it, but it is the response that keeps the connection.
         (RootChain Chain, ProgramPlace? Place)[] kept =
         [
-            .. held.Connections.Take(MaxPaths).Select(c => holders.ChainTo(c)).OfType<RootChain>().Select(c => (c, ProgramPlace.On(context.Heap, c))),
+            .. held.Connections.Take(MaxPaths)
+                .Select(c => holders.ChainTo(c, around: ClrHttp.PoolType))
+                .OfType<RootChain>()
+                .Where(c => !c.Path.Contains(held.Pool.Pool.Address))
+                .Select(c => (c, ProgramPlace.On(context.Heap, c))),
         ];
         (RootChain Chain, ProgramPlace? Place)? first = kept.GroupBy(static k => k.Place).OrderByDescending(static g => g.Key is not null).ThenByDescending(static g => g.Count()).FirstOrDefault()?.First();
         string? pathId = first is var (chain, _) ? context.AddEvidence(context.Heap.DescribePath(chain.Root, chain.Path, "What keeps one of the connections, through its response")) : null;

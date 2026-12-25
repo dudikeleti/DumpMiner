@@ -27,7 +27,7 @@ public sealed class HeapRuleTests
     public void Heap_rules_report_only_labelled_problems(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104", "DM0107", "DM0108"];
+        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104", "DM0107", "DM0108", "DM0110"];
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
 
@@ -360,18 +360,34 @@ public sealed class HeapRuleTests
             foreach (JsonNode? subscription in subscriptions)
             {
                 string type = subscription!["type"]!.GetValue<string>();
-                string subscribedTo = subscription["subscribedTo"]!.GetValue<string>();
+                string? subscribedTo = subscription["subscribedTo"]?.GetValue<string>();
                 Finding finding = Single("DM0100", type);
 
                 // Stale addresses on a stack, as above.
                 long fewest = Fact("leakedOfEach") - 20;
                 Assert.InRange(Counter(finding, "subscribers-referenced-only-by-event"), fewest, Fact("leakedOfEach"));
                 Assert.True(Counter(finding, "retained-bytes") >= fewest * subscription["bytesOfEachAtLeast"]!.GetValue<long>());
-                Assert.Contains($"only by their subscriptions to {subscribedTo},", finding.Message.Text, StringComparison.Ordinal);
 
                 // The path goes from the root to one subscriber, and leaves out the callbacks before its own.
                 ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ObjectPathEvidence>());
-                Assert.Equal(subscribedTo, path.Root.Name);
+                if (subscribedTo is null)
+                {
+                    Assert.Contains("only by their subscriptions to the thread pool's list of registered waits,", finding.Message.Text, StringComparison.Ordinal);
+                }
+                else if (Has("runningJobs"))
+                {
+                    // The message names the field that has the callbacks, a library's own when a library has them, and
+                    // the subjects name the program's field that leads there too.
+                    Assert.Equal(subscribedTo, path.Root.Name);
+                    Assert.Contains(Subject.Field(subscribedTo), finding.Subjects);
+                    Assert.Contains(finding.Subjects, s => s.Kind == SubjectKind.Field && finding.Message.Text.Contains($" {s.Id},", StringComparison.Ordinal));
+                }
+                else
+                {
+                    Assert.Equal(subscribedTo, path.Root.Name);
+                    Assert.Contains($"only by their subscriptions to {subscribedTo},", finding.Message.Text, StringComparison.Ordinal);
+                }
+
                 Assert.Equal(type, path.Steps[^1].Type);
                 Assert.InRange(path.Steps.Count, 3, 20);
             }

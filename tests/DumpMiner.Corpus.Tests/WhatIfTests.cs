@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Diagnostics;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
@@ -80,10 +81,14 @@ public sealed class WhatIfTests
         RetainedReport retained = RetainedAnalysis.Measure(session, All, TestContext.Current.CancellationToken);
         HashSet<string> roots = [.. retained.Roots!.Items.Select(r => r.Name)];
         AnalysisReport? analysis = null;
-        bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy") && !corpusCase.Facts.ContainsKey("heldByHandles");
+        HashSet<string> shared =
+        [
+            .. (corpusCase.Facts["subscriptions"]?.AsArray() ?? []).Where(static s => s!["alsoHeldBy"] is not null).Select(static s => s!["type"]!.GetValue<string>()),
+        ];
 
         foreach ((LabelledFinding label, string[] holders, string type) in Held(corpusCase))
         {
+            bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy") && !corpusCase.Facts.ContainsKey("heldByHandles") && !shared.Contains(type);
             List<HeapCut> cuts = [.. holders.Select(holder => Cut(roots, holder))];
             if (cuts.Count > 1)
             {
@@ -149,7 +154,8 @@ public sealed class WhatIfTests
         long heldByStacks = stacks.Length == 0 ? 0 : Freed(stacks);
         long FreedOnceStacksLetGo(params string[] fields) => Freed([.. fields, .. stacks]) - heldByStacks;
 
-        foreach (Finding growth in analysis.Findings)
+        // A variable of a method that holds a collection is no field to cut.
+        foreach (Finding growth in analysis.Findings.Where(static g => Fields(g).Any()))
         {
             long claimed = (long)growth.EvidenceIds.Select(e => analysis.Evidence[e]).OfType<CounterEvidence>().Single(c => c.Name == "retained-bytes").Value;
             string[] fields = [.. Fields(growth)];
@@ -180,9 +186,9 @@ public sealed class WhatIfTests
     private static AnalysisReport Analyze(CorpusCase corpusCase, string ruleId) =>
         AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { ruleId } }, TestContext.Current.CancellationToken);
 
-    // A DM0101 finding about a collection whose items other collections hold too uses another template than the main one.
+    // A DM0101 finding about a collection whose items other collections hold too says so in its template.
     private static bool HoldsWithOthers(Finding growth) =>
-        growth.RuleId == "DM0101" && growth.Message.Template != new AppendOnlyCollectionRule().Descriptor.MessageFormat.Format;
+        growth.RuleId == "DM0101" && Regex.IsMatch(growth.Message.Template, "also holds? them");
 
     private static IEnumerable<string> Fields(Finding finding) => finding.Subjects.Where(s => s.Kind == SubjectKind.Field).Select(s => s.Id);
 

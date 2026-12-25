@@ -13,20 +13,34 @@ namespace DumpMiner.Rules;
 /// </summary>
 /// <param name="Name">The field, or the variable with the method or type whose code has it.</param>
 /// <param name="Subject">The field, method or type.</param>
-internal sealed partial record ProgramPlace(string Name, Subject Subject)
+/// <param name="IsAmongOthers">Whether an array is on the way from the place to the object: the place then has a collection of such objects.</param>
+internal sealed partial record ProgramPlace(string Name, Subject Subject, bool IsAmongOthers = false)
 {
+    /// <summary>
+    /// How a finding names an object: by the place, or by its type and the place when that has others too, or by its
+    /// type and root when only libraries lead to it.
+    /// </summary>
+    public static string NameOf(string type, ProgramPlace? place, HeapRoot root) =>
+        place is null ? $"{type} in {root.Name}" : place.IsAmongOthers ? $"{type} in {place.Name}" : place.Name;
+
+    /// <summary>The subject that <see cref="NameOf"/> adds when it names an object by its type.</summary>
+    public static IEnumerable<Subject> TypeIn(string type, ProgramPlace? place) => place is { IsAmongOthers: false } ? [] : [Subject.Type(type)];
+
     /// <summary>The place nearest to the end of a chain of references; null when only libraries lead there.</summary>
     public static ProgramPlace? On(HeapGraph heap, RootChain chain)
     {
+        bool isAmongOthers = false;
         for (int i = chain.Path.Count - 1; i > 0; i--)
         {
             if (Of(heap, chain.Path[i - 1], chain.Path[i]) is { } place)
             {
-                return place;
+                return place with { IsAmongOthers = isAmongOthers };
             }
+
+            isAmongOthers |= heap.GetObject(chain.Path[i - 1]).Type?.IsArray == true;
         }
 
-        return chain.Root is { IsField: true, Name: var name } && IsProgramField(name) ? OfField(name) : null;
+        return chain.Root is { IsField: true, Name: var name } && IsProgramField(name) ? OfField(name) with { IsAmongOthers = isAmongOthers } : null;
     }
 
     /// <summary>Whether a field ID names a field that the program's own code declares, not one that the compiler or a library made.</summary>

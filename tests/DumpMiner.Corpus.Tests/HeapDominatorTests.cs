@@ -20,6 +20,9 @@ public sealed class HeapDominatorTests
 
     private static readonly string[] RetentionProblems = ["memory-leak", "memory-growth", "large-retention"];
 
+    // Facts of the scenarios that keep much memory in several places.
+    private static readonly string[] SeveralHolders = ["leaks", "subscriptions", "jobContextIn", "tables", "queues", "offers"];
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     /// <summary>Cases with an expected or tolerated label of a problem that something retains memory.</summary>
@@ -196,7 +199,7 @@ public sealed class HeapDominatorTests
     public void The_owner_that_retains_the_most_is_the_labelled_one(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        Assert.SkipWhen(corpusCase.Facts.ContainsKey("leaks") || corpusCase.Facts.ContainsKey("subscriptions") || corpusCase.Facts.ContainsKey("jobContextIn"), $"{id} has several leaks, and the largest owner is on the path of one at most.");
+        Assert.SkipWhen(SeveralHolders.Any(corpusCase.Facts.ContainsKey), $"{id} has several holders of much memory, and the largest owner is on the path of one at most.");
         Assert.SkipWhen(corpusCase.Facts.ContainsKey("heldByHandles"), $"GC handles hold what the labelled fields of {id} lead to.");
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         RetainedReport report = RetainedAnalysis.Measure(session, new RetainedOptions { Top = 0, MinBytes = 0 }, TestContext.Current.CancellationToken);

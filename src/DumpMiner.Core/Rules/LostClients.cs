@@ -85,7 +85,7 @@ internal static class LostClients
         HeapGraph heap = context.Heap;
         ProgramPlace? place = ProgramPlace.On(heap, chain);
         string typeName = table.Type!.DisplayName!;
-        string name = place?.Name ?? $"{typeName} in {chain.Root.Name}";
+        string name = ProgramPlace.NameOf(typeName, place, chain.Root);
         string count = Count(stages.Count);
         string countId = context.AddEvidence(new CounterEvidence
         {
@@ -115,7 +115,7 @@ internal static class LostClients
                 new MessageArgument { Text = Count(keys.Keys), EvidenceId = contentsId },
                 new MessageArgument { Text = Count(contents), EvidenceId = contentsId },
             ],
-            subjects: [.. place is null ? [Subject.Type(typeName)] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), Subject.Type(keys.Type)],
+            subjects: [.. place is null ? [] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), .. ProgramPlace.TypeIn(typeName, place), Subject.Type(keys.Type)],
             evidenceIds: [countId, contentsId, pathId, .. StackGapEvidence(context, heap)],
             messageFormat: Message,
             doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));

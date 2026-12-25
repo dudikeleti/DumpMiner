@@ -60,7 +60,7 @@ public sealed class ThreadRuleTests
     public void Deadlock_evidence_shows_who_holds_and_who_waits(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "deadlock" || corpusCase.Scenario is "deadlock-mixed-waits" or "deadlock-lock-and-tasks")
+        if (corpusCase.Problem != "deadlock" || corpusCase.Scenario is "deadlock-mixed-waits" or "deadlock-through-signals" or "deadlock-lock-and-tasks")
         {
             return;
         }
@@ -184,7 +184,7 @@ public sealed class ThreadRuleTests
     public void A_deadlock_names_what_each_of_its_threads_waits_for(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Scenario != "deadlock-mixed-waits")
+        if (corpusCase.Scenario is not ("deadlock-mixed-waits" or "deadlock-through-signals"))
         {
             return;
         }
@@ -210,11 +210,13 @@ public sealed class ThreadRuleTests
             string outcome = ends ? "none of them can continue unless a wait times out or is canceled" : "none of them can continue";
             Finding finding = Assert.Single(findings, f => f.Message.Text == $"Threads {list} wait for each other in a cycle, so {outcome}: {string.Join("; ", waits)}.");
 
-            Assert.Equal(ends ? Confidence.Medium : Confidence.High, finding.Confidence);
-            Assert.Equal(ends, finding.Doubt is not null);
+            // The event that FoldClear waits for does not record who sets it: the code does.
+            bool sure = !ends && circle.All(static t => t.Name != "FoldClear");
+            Assert.Equal(sure ? Confidence.High : Confidence.Medium, finding.Confidence);
+            Assert.Equal(sure, finding.Doubt is null);
             List<Evidence> evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
             Assert.Equal(threads.Select(t => t.Id).Order(), evidence.OfType<ThreadGroupEvidence>().SelectMany(e => e.Threads).Select(t => t.ManagedThreadId).Order());
-            Assert.Equal(circle.Any(t => t.Name == "LedgerClose") ? 1 : 0, evidence.OfType<ObjectPathEvidence>().Count());
+            Assert.Equal(circle.Any(static t => t.Name is "LedgerClose" or "BookClose") ? 1 : 0, evidence.OfType<ObjectPathEvidence>().Count());
         });
         Assert.Equal(VerdictKind.Diagnosed, report.Verdict.Kind);
         Assert.Equal("Every thread that waits for a lock is in a deadlock, which is reported as a deadlock, not as contention.", report.Rules.Single(r => r.RuleId == "DM0004").Message);
@@ -231,7 +233,12 @@ public sealed class ThreadRuleTests
             "LedgerWrite" => $"the lock on System.Collections.Generic.List<System.Decimal> that thread {on} holds",
             "ListPrint" or "StockCount" => $"a task that thread {on} runs",
             "ListCover" => $"a ReaderWriterLockSlim that lets thread {on} write first",
-            "StockCounter" => $"the lock on System.Collections.Generic.Dictionary<System.String, System.Int32> that thread {on} holds",
+            "StockCounter" or "BookIndex" => $"the lock on System.Collections.Generic.Dictionary<System.String, System.Int32> that thread {on} holds",
+            "FontUse" => $"thread {on} to end",
+            "FontReader" => $"the static constructor of DumpMiner.Corpus.Scenarios.PrintShop.Fonts, which thread {on} runs",
+            "FoldClear" => $"the signal of DumpMiner.Corpus.Scenarios.PrintShop.FoldingMachine._stopped, which only DumpMiner.Corpus.Scenarios.PrintShop.FoldingMachine.Stop gives, on thread {on}",
+            "FoldStop" => $"the lock on System.Collections.Generic.List<System.String> that thread {on} holds",
+            "BookClose" => $"a task that is not done before a child task that thread {on} runs",
             _ => throw new ArgumentOutOfRangeException(nameof(waiter), waiter, null),
         };
     }

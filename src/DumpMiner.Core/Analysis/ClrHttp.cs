@@ -61,6 +61,9 @@ internal static class ClrHttp
     /// <summary>An HTTP/1.1 connection of a pool.</summary>
     public const string ConnectionType = "System.Net.Http.HttpConnection";
 
+    /// <summary>The connections of one handler to one origin, and the requests that wait for one.</summary>
+    public const string PoolType = "System.Net.Http.HttpConnectionPool";
+
     // What waits in a pool for a connection: an array of requests, each with the completion source of its wait.
     private const string RequestQueueItems = $"System.Net.Http.RequestQueue<{ConnectionType}>+QueueItem[]";
     private const string WaitForConnection = $"System.Threading.Tasks.Task<{ConnectionType}>";

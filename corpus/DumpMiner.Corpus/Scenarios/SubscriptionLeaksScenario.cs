@@ -43,7 +43,7 @@ internal sealed class SubscriptionLeaksScenario : Scenario
         "class Changes, and a ChargeJob listens for new settings with OptionsMonitor.OnChange, which keeps its method in an " +
         "object of its own.",
         (typeof(Depot.DoorJob).FullName!, static _ => new Depot.DoorJob(), null, Depot.Job.LabelSize),
-        (typeof(Depot.WeighJob).FullName!, static parcel => new Depot.WeighJob(parcel), Namespace + "Measures.Depot", Depot.Job.LabelSize),
+        (typeof(Depot.WeighJob).FullName!, static parcel => new Depot.WeighJob(parcel), DepotMeter, Depot.Job.LabelSize),
         (typeof(Depot.MapJob).FullName!, static _ => new Depot.MapJob(), Namespace + "Changes<" + Namespace + "Position>.Saved", Depot.Job.LabelSize),
         (typeof(Depot.ChargeJob).FullName!, static _ => new Depot.ChargeJob(), Namespace + "Rates.Current", Depot.Job.LabelSize));
 
@@ -52,6 +52,10 @@ internal sealed class SubscriptionLeaksScenario : Scenario
 
     private const string Namespace = "DumpMiner.Corpus.Scenarios.Depot.";
     private const string Stopping = Namespace + "App.Stopping";
+    private const string DepotMeter = Namespace + "Measures.Depot";
+
+    // .NET keeps every meter in a list until it is disposed.
+    private const string AllMeters = "System.Diagnostics.Metrics.Meter.s_allMeters";
 
     private readonly (string Type, Func<int, Depot.Job> Create, string? SubscribedTo, int Bytes)[] _leaks;
 
@@ -112,6 +116,7 @@ internal sealed class SubscriptionLeaksScenario : Scenario
                 {
                     ["type"] = leak.Type,
                     ["subscribedTo"] = leak.SubscribedTo,
+                    ["alsoHeldBy"] = leak.SubscribedTo == DepotMeter ? AllMeters : null,
                     ["bytesOfEachAtLeast"] = leak.Bytes,
                 }),
             ]),

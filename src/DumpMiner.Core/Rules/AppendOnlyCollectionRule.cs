@@ -182,7 +182,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
     {
         ProgramPlace? place = ProgramPlace.On(heap, chain);
         string typeName = table.Type!.DisplayName!;
-        string name = place?.Name ?? $"{typeName} in {chain.Root.Name}";
+        string name = ProgramPlace.NameOf(typeName, place, chain.Root);
         string pathId = context.AddEvidence(heap.DescribePath(chain.Root, chain.Path, $"How {chain.Root.Name} reaches the {ShortName(typeName)}"));
         string countId = context.AddEvidence(new CounterEvidence { Title = $"Entries of {name}", Name = "collection-items", Value = count, Unit = CounterUnit.Count });
         int? contents = keys.Contents * 2 <= keys.Keys ? keys.Contents : null;
@@ -203,7 +203,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
                 .. contents is null ? [] : new[] { new MessageArgument { Text = Count(contents.Value), EvidenceId = contentsId } },
                 new MessageArgument { Text = Bytes(bytes), ExactText = ExactBytes(bytes), EvidenceId = bytesId },
             ],
-            subjects: [.. place is null ? [] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), Subject.Type(keys.Type), .. place is null ? new[] { Subject.Type(typeName) } : []],
+            subjects: [.. place is null ? [] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), Subject.Type(keys.Type), .. ProgramPlace.TypeIn(typeName, place)],
             evidenceIds: [pathId, countId, contentsId, bytesId, .. StackGapEvidence(context, heap)],
             messageFormat: contents is null ? WithLostKeys : WithEqualKeys,
             doubt: DoubtGivenStackGaps("One dump cannot show whether the program looks its entries up by key, or only goes through all of them.", heap.UnscannedThreads.Count));
@@ -389,12 +389,15 @@ internal sealed class AppendOnlyCollectionRule : IRule
         string typeName = heap.GetObject(collection.Address).Type?.DisplayName ?? HeapGraph.UnknownType;
         string? field = HolderField(heap, collection.Root, collection.Address, collection.Referrer);
         return (field is null || !ProgramPlace.IsProgramField(field)) && heap.FindPath(collection.Root.Object, collection.Address) is { } path && ProgramPlace.On(heap, new RootChain(collection.Root, path)) is { } place
-            ? new Held(place.Name, place.Subject.Kind == SubjectKind.Field ? place.Subject.Id : null, typeName, place.Subject)
+            ? new Held(ProgramPlace.NameOf(typeName, place, collection.Root), place.Subject.Kind == SubjectKind.Field ? place.Subject.Id : null, typeName, place)
             : new Held(field ?? $"{typeName} in {collection.Root.Name}", field, typeName, Place: null);
     }
 
     private static IEnumerable<Subject> SubjectsOf(Held holder, HeapCollection collection) =>
-        holder.Place is { Kind: not SubjectKind.Field } place ? [place, .. FieldSubjects(null, collection.Root)] : FieldSubjects(holder.Field, collection.Root);
+        [
+            .. holder.Place is { Subject: { Kind: not SubjectKind.Field } subject } ? [subject, .. FieldSubjects(null, collection.Root)] : FieldSubjects(holder.Field, collection.Root),
+            .. holder.Place is { IsAmongOthers: true } place ? ProgramPlace.TypeIn(holder.TypeName, place) : [],
+        ];
 
     /// <param name="Collection">A collection nothing was ever removed from.</param>
     /// <param name="Bytes">What it keeps alive, alone or with <paramref name="CoHolders"/>.</param>
@@ -433,5 +436,5 @@ internal sealed class AppendOnlyCollectionRule : IRule
     /// <param name="Field">The field that holds it.</param>
     /// <param name="TypeName">Its type.</param>
     /// <param name="Place">The place in the program that leads to it, when no field of the program holds it.</param>
-    private readonly record struct Held(string Name, string? Field, string TypeName, Subject? Place);
+    private readonly record struct Held(string Name, string? Field, string TypeName, ProgramPlace? Place);
 }

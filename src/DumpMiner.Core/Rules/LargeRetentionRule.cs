@@ -256,7 +256,7 @@ internal sealed class LargeRetentionRule : IRule
                 new MessageArgument { Text = through, EvidenceId = pathId },
                 new MessageArgument { Text = dominant ?? HeapGraph.UnknownType, EvidenceId = bytesId },
             ],
-            subjects: [.. FieldSubjects(holder.Field, root), .. dominant is null ? [] : new[] { Subject.Type(dominant) }],
+            subjects: [.. FieldSubjects(holder.Field, root), .. new[] { holder.Field is null ? through : null, dominant }.OfType<string>().Where(static t => t != HeapGraph.UnknownType).Distinct().Select(Subject.Type)],
             evidenceIds: [pathId, bytesId, shareId, .. StackGapEvidence(context, heap)],
             doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
     }
