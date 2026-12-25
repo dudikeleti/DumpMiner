@@ -56,8 +56,7 @@ internal static class GenericStatics
                     ulong methodTable = words[i + 2];
                     if (InArray(slot) && methodTable != 0 && !types.ContainsKey(methodTable) &&
                         runtime.DataTarget.DataReader.ReadPointer(methodTable + AuxiliaryDataOffset, out ulong auxiliary) && auxiliary == heap.Start + (ulong)((i + 3) * size) &&
-                        runtime.GetTypeByMethodTable(methodTable) is { DisplayName: { } name } type && name.Contains('<') &&
-                        type.StaticFields.Any(f => f.IsObjectReference && runtime.AppDomains.Any(d => f.GetAddress(d) is var address && address >= slot && InArray(address))))
+                        runtime.GetTypeByMethodTable(methodTable) is { DisplayName: { } name } type && name.Contains('<') && HasFieldFrom(type, slot))
                     {
                         types.Add(methodTable, type);
                     }
@@ -70,6 +69,10 @@ internal static class GenericStatics
         }
 
         return [.. types.Values];
+
+        // A method of its own, so that not every word of the heaps allocates what the lambdas capture.
+        bool HasFieldFrom(ClrType type, ulong slot) =>
+            type.StaticFields.Any(f => f.IsObjectReference && runtime.AppDomains.Any(d => f.GetAddress(d) is var address && address >= slot && InArray(address)));
 
         bool InArray(ulong address)
         {
