@@ -14,7 +14,10 @@ internal enum CrashStop
     /// <summary>The processor refused the instruction, and the runtime made an exception of it.</summary>
     Fault,
 
-    /// <summary>A stub between the method and the one it calls was refused the object of the call.</summary>
+    /// <summary>
+    /// What the method called was refused memory: a stub between it and the method it calls, the object of the call; or a
+    /// helper of the runtime, such as the write barrier, the address that it was told to store a reference at.
+    /// </summary>
     FaultInCall,
 
     /// <summary>Code threw the exception.</summary>
@@ -61,11 +64,11 @@ internal sealed class CrashStack
         // The exception keeps the address of the instruction that was refused; of a call, an address inside the call.
         NativeCode? native = NativeCode.At(session, runtime, thrower.Type.Module, first.InstructionPointer + 1, returns: true);
         bool exact = native is { IsWhole: true } ? native.IndexOf(first.InstructionPointer) >= 0
-            : runtimeFrame is not null ? runtimeFrame == "FaultingExceptionFrame"
+            : runtimeFrame is not null ? runtimeFrame == ThreadWalk.FaultFrameName && live[at].InstructionPointer == first.InstructionPointer
             // Of a part of the code, only that a call ends there can be seen.
             : native is not null && !(native.IndexBefore(first.InstructionPointer + 1) is >= 0 and var before && native.IsCall(before));
         CrashStop stop = exact ? CrashStop.Fault
-            : runtimeFrame is null || runtimeFrame == "SoftwareExceptionFrame" || runtimeFrame.StartsWith("HelperMethodFrame", StringComparison.Ordinal) ? CrashStop.Throw
+            : runtimeFrame is null || runtimeFrame == ThrowRegisters.FrameName || runtimeFrame.StartsWith("HelperMethodFrame", StringComparison.Ordinal) ? CrashStop.Throw
             : CrashStop.FaultInCall;
 
         List<CrashFrame> frames = [];
@@ -76,7 +79,9 @@ internal sealed class CrashStack
                 bool faulted = frames.Count == 0 && exact;
                 if ((frames.Count == 0 ? thrower : runtime.GetMethodByInstructionPointer(faulted ? frame.InstructionPointer : frame.InstructionPointer - 1)) is { } method)
                 {
-                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, frame));
+                    // The frame of a fault has every register, also when a helper that the method called was refused.
+                    bool allRegisters = frames.Count == 0 && (exact || runtimeFrame == ThreadWalk.FaultFrameName);
+                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, frame, allRegisters));
                 }
             }
         }
@@ -87,7 +92,7 @@ internal sealed class CrashStack
                 bool faulted = frames.Count == 0 && exact;
                 if (frame.Method is { } method)
                 {
-                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? frame.InstructionPointer : frame.InstructionPointer + 1, faulted, null));
+                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? frame.InstructionPointer : frame.InstructionPointer + 1, faulted, null, faulted));
                 }
             }
         }

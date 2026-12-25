@@ -53,6 +53,8 @@ public class Node
 
     public string Plain() => Name;
 
+    public void Touch() => Count++;
+
     public Node Self() => this;
 
     public Node Find(int i)
@@ -183,6 +185,8 @@ public class Customer
     public string Name { get; set; }
 
     public Address Address { get; init; }
+
+    public Address Home { get; set; }
 
     public List<Order> Orders { get; } = [];
 
