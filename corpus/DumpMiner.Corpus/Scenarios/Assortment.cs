@@ -142,7 +142,8 @@ internal sealed class Handover(TimeSpan limit)
     private async Task GiveAsync()
     {
         await _started.Task.ConfigureAwait(false);
-        await _taken.WaitAsync(2 * limit).ConfigureAwait(false);
+        // Longer than the other side waits by more than a busy machine can be late.
+        await _taken.WaitAsync(limit + TimeSpan.FromMinutes(1)).ConfigureAwait(false);
     }
 
     private async Task TakeAsync()
