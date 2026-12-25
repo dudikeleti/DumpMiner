@@ -101,8 +101,9 @@ public sealed class StackScanTests
         int? found = HeapGraph.ScanCachedStackBounds(reader, threads);
         Assert.NotNull(found);
 
-        // From .NET 11 on, the search must find the offsets the runtime publishes.
-        if (RuntimeDataDescriptor.TryRead(reader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor)
+        // From .NET 11 on, the search must find the offsets the runtime publishes. .NET 10 publishes others, which only a full
+        // dump holds.
+        if (dump.RuntimeMajorVersion >= 11 && RuntimeDataDescriptor.TryRead(reader, dump.Runtime.ClrInfo.ContractDescriptorAddress) is { } descriptor)
         {
             Assert.True(descriptor.TryGetOffset("Thread", "CachedStackBase", out int baseOffset));
             Assert.True(descriptor.TryGetOffset("Thread", "CachedStackLimit", out int limitOffset));
