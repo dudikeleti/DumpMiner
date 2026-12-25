@@ -51,7 +51,7 @@ internal enum RegionProtection
 /// <param name="Backing">What backs it.</param>
 /// <param name="AllocationBase">The start of the allocation the region belongs to, or the region's own start when unknown.</param>
 /// <param name="File">The mapped file, when the dump names it.</param>
-/// <param name="Protection">What code may do with its memory, when the dump records it: a minidump's memory information, or an ELF core's segment flags.</param>
+/// <param name="Protection">What code may do with its memory, when the dump records it: a minidump's memory information, or an ELF core's segment flags. Null when it does not.</param>
 internal readonly record struct MapRegion(AddressRange Range, bool Committed, RegionBacking Backing, ulong AllocationBase, string? File, RegionProtection? Protection = null);
 
 /// <summary>The CPU time a thread used, as the dump file records it.</summary>
@@ -429,7 +429,8 @@ internal sealed class DumpMemoryMap
         int entryBytes = BinaryPrimitives.ReadUInt16LittleEndian(header[54..]);
         Require(entryBytes >= DumpFormat.ElfProgramHeaderSize);
         byte[] table = ReadBytes(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(header[32..])), count * entryBytes);
-        var loads = new List<(AddressRange Range, bool Accessible, RegionProtection Protection)>();
+        var loads = new List<(AddressRange Range, bool Accessible, RegionProtection? Protection)>();
+        bool whole = true;
         var files = new List<(AddressRange Range, string Name)>();
         Dictionary<uint, ulong>? threadPointers = BinaryPrimitives.ReadUInt16LittleEndian(header[18..]) == MachineX64 ? [] : null;
         ulong? pageSize = null;
@@ -449,14 +450,25 @@ internal sealed class DumpMemoryMap
                 // p_flags: PF_X 1, PF_W 2, PF_R 4.
                 uint flags = BinaryPrimitives.ReadUInt32LittleEndian(p[4..]);
                 RegionProtection protection = ((flags & 4) != 0 ? RegionProtection.Read : 0) | ((flags & 2) != 0 ? RegionProtection.Write : 0) | ((flags & 1) != 0 ? RegionProtection.Execute : 0);
+                ulong fileSize = BinaryPrimitives.ReadUInt64LittleEndian(p[32..]);
                 loads.Add((new(address, address + memorySize), flags != 0, protection));
-                held.Add((address, address + Math.Min(memorySize, BinaryPrimitives.ReadUInt64LittleEndian(p[32..]))));
+                held.Add((address, address + Math.Min(memorySize, fileSize)));
+                whole &= fileSize >= memorySize;
             }
             else if (type == DumpFormat.ElfNote)
             {
                 byte[] notes = ReadBytes(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[8..])), Offset(BinaryPrimitives.ReadUInt64LittleEndian(p[32..])));
                 Notes(notes, files, threadPointers, used, ref processId, ref pageSize, ref kernelImage);
             }
+        }
+
+        // createdump writes only pages it could read, so all of its segments are whole; a kernel-written core also lists
+        // memory it leaves out. createdump marks a range with the access of the page it starts in, and for the code a
+        // thread runs that is the page before. So its segment without access is memory in use, which follows a page that
+        // is only reserved, and what may be done with it is not known.
+        if (whole)
+        {
+            loads = loads.ConvertAll(static l => l.Accessible ? l : (l.Range, Accessible: true, Protection: null));
         }
 
         // A kernel-written core also lists the reserved (no access) mappings, such as the gaps a shared library leaves

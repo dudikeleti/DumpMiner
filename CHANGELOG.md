@@ -193,6 +193,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   it, and it was missing from the live heap. The runtime handles such a crash on another
   stack, and writes the dump from there. The thread's own stack is now read too, from where
   the crash interrupted it.
+- In a heap dump of Linux, a page of compiled code that a thread was running could count as
+  memory that is only reserved. It was then missing from `memory`'s total and from its code.
+  The runtime's dump writer gives such a page the access of the page before it, which can be
+  one that is not in use.
 - DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
   given a method a `catch` of a type it added to the module. They now show such a
   type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
