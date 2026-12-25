@@ -722,13 +722,14 @@ public sealed class CorpusLabelTests
             case "mutex-contention":
             case "event-workers":
                 {
-                    // Every thread that waits has the same handle, and the wait handle that it belongs to is of the type the label says.
+                    // Every thread that waits has the handle of the same wait handle, which is of the type the label says. A stack can
+                    // still hold the handle of a wait that is over.
                     int[] waiters = [.. facts["waiters"]!.AsArray().Select(static w => w!.GetValue<int>())];
                     Assert.All(waiters, id => Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(id))));
-                    ulong handle = Assert.Single(waiters.Select(id => Assert.Single(
-                        dump.Thread(id).EnumerateStackRoots().Where(static r => r.Object.Type?.Name == "Microsoft.Win32.SafeHandles.SafeWaitHandle").Select(static r => r.Object.Address).Distinct())).Distinct());
+                    HashSet<ulong>[] handles = [.. waiters.Select(id =>
+                        dump.Thread(id).EnumerateStackRoots().Where(static r => r.Object.Type?.Name == "Microsoft.Win32.SafeHandles.SafeWaitHandle").Select(static r => r.Object.Address).ToHashSet())];
                     string type = corpusCase.Scenario == "event-workers" ? "System.Threading.AutoResetEvent" : "System.Threading.Mutex";
-                    Assert.Single(dump.Objects(type), o => o.ReadObjectField("_waitHandle").Address == handle);
+                    Assert.Single(dump.Objects(type), o => handles.All(h => h.Contains(o.ReadObjectField("_waitHandle").Address)));
                     if (facts["owner"] is { } owner)
                     {
                         string method = owner["method"]?.GetValue<string>() ?? facts["waitingMethod"]!.GetValue<string>();
@@ -1637,7 +1638,7 @@ public sealed class CorpusLabelTests
                     foreach ((string field, JsonNode? keys) in facts["tables"]!.AsObject())
                     {
                         ClrObject table = tables.ReadObjectField(field);
-                        Assert.Equal(keys!.GetValue<int>(), field == "_weights" ? dump.Objects($"{table.Type!.DisplayName}+Node").Count() : TableEntries(table).Count());
+                        Assert.Equal(keys!.GetValue<int>(), field == "_weights" ? ConcurrentTableNodes(table).Count() : TableEntries(table).Count());
                     }
 
                     break;
@@ -2962,14 +2963,15 @@ public sealed class CorpusLabelTests
 
     /// <summary>
     /// Asserts that a thread runs managed code inside a regular expression match that <paramref name="method"/> called: every
-    /// frame above it is managed, and one is the regular expression engine's.
+    /// frame above it is managed, and one is the regular expression engine's. The runtime counts the calls of new code, and a
+    /// thread can be stopped where it does so.
     /// </summary>
     private static void AssertInRegexMatch(ClrThread thread, string method)
     {
         ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread)];
         int caller = Array.FindIndex(frames, f => f.Method is { } m && OpenDump.SourceName(m) == method);
         Assert.True(caller > 0, $"Thread {thread.ManagedThreadId} does not run {method}.");
-        Assert.All(frames[..caller], static f => Assert.Equal(ClrStackFrameKind.ManagedMethod, f.Kind));
+        Assert.All(frames[(frames[0].FrameName == "CallCountingHelperFrame" ? 1 : 0)..caller], static f => Assert.Equal(ClrStackFrameKind.ManagedMethod, f.Kind));
         Assert.Contains(frames[..caller], static f => f.Method?.Type.DisplayName?.StartsWith("System.Text.RegularExpressions.", StringComparison.Ordinal) == true);
     }
 
@@ -3126,6 +3128,19 @@ public sealed class CorpusLabelTests
         ClrArray entries = table.ReadObjectField("_entries").AsArray();
         string next = table.Type!.Name!.StartsWith("System.Collections.Generic.HashSet", StringComparison.Ordinal) ? "Next" : "next";
         return Enumerable.Range(0, table.ReadField<int>("_count")).Select(entries.GetStructValue).Where(e => e.ReadField<int>(next) >= -1);
+    }
+
+    /// <summary>The nodes that a <c>ConcurrentDictionary</c>'s buckets lead to. The heap can still have those of the tables it outgrew.</summary>
+    private static IEnumerable<ClrObject> ConcurrentTableNodes(ClrObject table)
+    {
+        ClrArray buckets = table.ReadObjectField("_tables").ReadObjectField("_buckets").AsArray();
+        for (int i = 0; i < buckets.Length; i++)
+        {
+            for (ClrObject node = buckets.GetStructValue(i).ReadObjectField("_node"); !node.IsNull; node = node.ReadObjectField("_next"))
+            {
+                yield return node;
+            }
+        }
     }
 
     private static void AssertRunsIn(ClrThread thread, string method)

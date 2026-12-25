@@ -397,6 +397,7 @@ public sealed partial class SosAgreementTests
             ilNotInDump.TryGetValue(methodDesc, out bool lacks) ? lacks
             : ilNotInDump[methodDesc] = MethodReport.Read(session, Address(methodDesc)).IL is { Source: not Modules.ModuleFileSource.Dump };
         int compared = 0;
+        int unread = 0;
         foreach (string block in blocks)
         {
             uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
@@ -426,6 +427,7 @@ public sealed partial class SosAgreementTests
                 {
                     // SOS stops at the variable the library fails to read; DumpMiner reports none of the frame's.
                     Assert.Equal((null, null), (frame.Arguments, frame.Locals));
+                    unread++;
                     continue;
                 }
 
@@ -436,6 +438,7 @@ public sealed partial class SosAgreementTests
                 // SOS stops at a variable of a basic type, such as int, in a dump that lacks the runtime's table of them, as the
                 // heap dumps that .NET 10 writes on Windows do.
                 bool stopped = windows && id.Contains(".net10.0", StringComparison.Ordinal) && locals.Length == 0 && parameters.Length < frame.Arguments!.Count;
+                unread += stopped ? 1 : 0;
                 Assert.True(stopped || parameters.Length == frame.Arguments!.Count, $"{where}: SOS printed {parameters.Length} parameters, DumpMiner read {frame.Arguments!.Count}:\n{string.Join('\n', parameters)}");
                 // SOS stops at a local it fails to read, as at some of a method the runtime itself runs as async
                 // (MethodImplOptions.Async), and prints those before it.
@@ -465,7 +468,8 @@ public sealed partial class SosAgreementTests
             }
         }
 
-        Assert.True(compared > 0, $"SOS printed no variables for {id}.");
+        // A program without threads of its own has so few frames that SOS can stop at the first variable of each.
+        Assert.True(compared > 0 || unread > 0, $"SOS printed no variables for {id}:\n{string.Join('\n', output.Split('\n').Take(80))}");
 
         // SOS prints a variable's home when it has one place, then its first 1, 2, 4 or 8 bytes as a number.
         static void AssertSame(string where, string line, Match sos, FrameVariable variable)
