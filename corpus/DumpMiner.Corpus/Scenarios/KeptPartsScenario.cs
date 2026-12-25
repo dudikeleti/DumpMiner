@@ -12,8 +12,10 @@ namespace DumpMiner.Corpus.Scenarios;
 /// </summary>
 internal sealed class KeptPartsScenario : Scenario
 {
-    // Enough elements that the document is most of the heap.
-    private const int Parts = 80_000;
+    // Enough elements that the document is most of the heap. An element references the one after it, and a check that walks
+    // such a chain of all of them for each takes minutes.
+    private const int Sections = 80;
+    private const int PartsInSection = 1_000;
     private const string Namespace = "DumpMiner.Corpus.Scenarios.PartsList.";
 
     public override string Name => "kept-parts";
@@ -21,7 +23,7 @@ internal sealed class KeptPartsScenario : Scenario
     public override string Title => "A document kept by one of its elements, and other holders that are hard to name (control)";
 
     public override string Description =>
-        "A thread reads a parts list of 80,000 parts and keeps a Leaflet, whose Address is one element of the document. An element references its document and all " +
+        "A thread reads a parts list of 80,000 parts in 80 sections and keeps a Leaflet, whose Address is one element of the document. An element references its document and all " +
         "of its elements, so the whole document stays, and the thread's stack references another element of it too. Four more objects are kept in a static ThreadLocal, in a ConcurrentBag, in a " +
         "DataTable and in an ArraySegment that is a variable of an async method. Each has a text that no other object has. There is no problem that a rule looks for; any finding on this dump is a false positive.";
 
@@ -32,7 +34,7 @@ internal sealed class KeptPartsScenario : Scenario
     public override JsonObject Arrange(ScenarioContext context)
     {
         using var read = new ManualResetEventSlim();
-        ScenarioContext.StartThread("Reader", () => Leaflet.ReadAndWait(Parts, "element", read));
+        ScenarioContext.StartThread("Reader", () => Leaflet.ReadAndWait(Sections, PartsInSection, "element", read));
         read.Wait();
 
         Workbench.Notes.Value = [Text("thread-local")];
@@ -43,7 +45,8 @@ internal sealed class KeptPartsScenario : Scenario
         GC.Collect();
         return new JsonObject
         {
-            ["parts"] = Parts,
+            ["sections"] = Sections,
+            ["parts"] = Sections * PartsInSection,
             ["documentIn"] = $"{Namespace}{nameof(Leaflet)}.{nameof(Leaflet.Address)}",
 
             // The text of the object that each holder keeps ends with the name here.

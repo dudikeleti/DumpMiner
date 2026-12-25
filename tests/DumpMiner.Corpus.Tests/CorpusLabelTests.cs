@@ -1836,7 +1836,7 @@ public sealed class CorpusLabelTests
                 {
                     // The document is most of the heap, and one element of it is all that the leaflet keeps.
                     ClrObject[] elements = [.. dump.Objects("System.Xml.Linq.XElement")];
-                    Assert.Equal((facts["parts"]!.GetValue<int>() * 3) + 3, elements.Length);
+                    Assert.Equal((facts["parts"]!.GetValue<int>() * 3) + facts["sections"]!.GetValue<int>() + 2, elements.Length);
                     var (leafletType, address) = OpenDump.SplitMember(facts["documentIn"]!.GetValue<string>());
                     Assert.Contains(Property(Assert.Single(dump.Objects(leafletType)), address).Address, elements.Select(static e => e.Address));
 

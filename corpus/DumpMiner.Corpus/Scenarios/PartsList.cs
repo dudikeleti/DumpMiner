@@ -14,18 +14,20 @@ internal sealed class Leaflet(XElement address)
     public XElement Address { get; } = address;
 
     /// <summary>Reads a parts list and keeps its leaflet, and one of its parts, for good.</summary>
-    /// <param name="parts">How many parts the list has.</param>
+    /// <param name="sections">How many sections the list has.</param>
+    /// <param name="parts">How many parts each section has.</param>
     /// <param name="note">What the text of its last part ends with.</param>
     /// <param name="read">Set once the list is read.</param>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void ReadAndWait(int parts, string note, ManualResetEventSlim read)
+    public static void ReadAndWait(int sections, int parts, string note, ManualResetEventSlim read)
     {
         XElement list = new(
             "partsList",
             new XElement("address", "Dock 4"),
-            new XElement("parts", Enumerable.Range(0, parts).Select(i => new XElement("part", new XElement("name", $"bolt {i}"), new XElement("note", i == parts - 1 ? $"kept by a part: {note}" : $"box {i}")))));
+            Enumerable.Range(0, sections).Select(section => new XElement("section", Enumerable.Range(section * parts, parts).Select(i =>
+                new XElement("part", new XElement("name", $"bolt {i}"), new XElement("note", i == (sections * parts) - 1 ? $"kept by a part: {note}" : $"box {i}"))))));
         var leaflet = new Leaflet(list.Element("address")!);
-        XElement shown = list.Element("parts")!.Elements().First();
+        XElement shown = list.Element("section")!.Elements().First();
         list = shown;
         read.Set();
         Thread.Sleep(Timeout.Infinite);
