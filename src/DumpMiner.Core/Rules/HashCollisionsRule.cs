@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -121,7 +125,7 @@ internal sealed class HashCollisionsRule : IRule
         (string? field, ObjectPathEvidence? path) = Holder(context, heap, table, cancellationToken);
         string kind = Kind(table.Object);
         string where = field ?? $"a {kind}";
-        string? hashedBy = HashedBy(table.Object);
+        string? hashedBy = HashedBy(context.Session, table.Object);
         string tablesId = context.AddEvidence(new CounterEvidence
         {
             Title = $"Live tables whose keys of type {keyType} share hash codes",
@@ -276,7 +280,7 @@ internal sealed class HashCollisionsRule : IRule
     /// The method that makes the hash codes, as a method subject names it: that of the table's comparer when it is the program's, or
     /// the one that the type of the keys has or inherits; null when the dump does not tell.
     /// </summary>
-    private static string? HashedBy(ClrObject table)
+    private static string? HashedBy(DumpSession? session, ClrObject table)
     {
         ClrObject owner = table.TryReadObjectField("_tables", out ClrObject tables) && tables.IsValid ? tables : table;
         if (owner.TryReadObjectField("_comparer", out ClrObject comparer) && comparer is { IsValid: true, Type.DisplayName: { } name } && ClrTasks.IsProgramMethod(name))
@@ -284,11 +288,57 @@ internal sealed class HashCollisionsRule : IRule
             return $"{name}.{HashMethod}";
         }
 
-        // The method's signature names the type that declares it.
         ClrType? key = table.Type!.Heap.Runtime.EnumerateModules().Select(m => m.GetTypeByName(KeyType(table))).FirstOrDefault(static t => t is not null);
-        return key?.Methods.FirstOrDefault(static m => m.Name == HashMethod)?.Signature is { } signature && signature.IndexOf('(', StringComparison.Ordinal) is > 0 and var end
-            ? signature.StartsWith(InheritedByStructs, StringComparison.Ordinal) ? InheritedByStructs : signature.Contains('[', StringComparison.Ordinal) ? null : signature[..end]
-            : null;
+        return key is null ? null : ListedHashMethod(key) ?? (session is null ? null : DeclaredHashMethod(session, key));
+    }
+
+    /// <summary>
+    /// The method that makes a type's hash codes, as the runtime's list of the type's methods has it; null when the list lacks
+    /// it. The runtime finds each method there by its code, which not every dump can name: a heap dump that .NET 10 writes on
+    /// Windows lacks the names of methods that ran often.
+    /// </summary>
+    internal static string? ListedHashMethod(ClrType type)
+    {
+        // The signature names the type that declares the method. A comparer has another method of this name, which takes the
+        // object to hash.
+        const string call = $".{HashMethod}()";
+        string? signature = type.Methods.Where(static m => m.Name == HashMethod).Select(static m => m.Signature).FirstOrDefault(static s => s?.EndsWith(call, StringComparison.Ordinal) == true);
+        return signature is null || signature.Contains('[', StringComparison.Ordinal) ? null : signature[..^2];
+    }
+
+    /// <summary>The same method, as the metadata of the type and of those it derives from declares it.</summary>
+    internal static string? DeclaredHashMethod(DumpSession session, ClrType type)
+    {
+        for (ClrType? current = type; current is { IsArray: false, DisplayName: { } name, Module.IsDynamic: false }; current = current.BaseType)
+        {
+            if (new ModuleSources(session, current.Module).Metadata() is not var (provider, _))
+            {
+                return null;
+            }
+
+            using (provider)
+            {
+                MetadataReader metadata = provider.GetMetadataReader();
+                TypeDefinition definition = metadata.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(current.MetadataToken & 0xFFFFFF));
+                if (definition.GetMethods().Select(metadata.GetMethodDefinition).Any(m => IsHashMethod(metadata, m)))
+                {
+                    return name.Contains('<', StringComparison.Ordinal) ? null : $"{name}.{HashMethod}";
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private static bool IsHashMethod(MetadataReader metadata, MethodDefinition method)
+    {
+        if (!method.Attributes.HasFlag(MethodAttributes.Virtual) || !metadata.StringComparer.Equals(method.Name, HashMethod))
+        {
+            return false;
+        }
+
+        BlobReader signature = metadata.GetBlobReader(method.Signature);
+        return !signature.ReadSignatureHeader().IsGeneric && signature.ReadCompressedInteger() == 0;
     }
 
     /// <summary>The first type argument of the table's type.</summary>

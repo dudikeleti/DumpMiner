@@ -214,7 +214,8 @@ internal sealed class HighCpuRule : IRule
     /// Whether a thread runs and waits for nothing. No frame makes a call that the classifier knows to block, as the spin
     /// before a wait does, and the innermost frame is managed code, a method or code the runtime made at run time such as a
     /// compiled regular expression. A frame of the runtime there marks a call into native code, which may wait, unless
-    /// <see cref="OnlyWorks"/> knows the call.
+    /// <see cref="OnlyWorks"/> knows the call. The stub that makes the call has no name in a minidump that .NET 10 writes on
+    /// Windows.
     /// </summary>
     internal static bool WaitsForNothing(ThreadActivity activity)
     {
@@ -225,7 +226,7 @@ internal sealed class HighCpuRule : IRule
 
         return innermost.Kind == ClrStackFrameKind.ManagedMethod
             || innermost.FrameName is { } frame && RuntimeWorkFrames.Contains(frame)
-            || OnlyWorks(frames.SkipWhile(static f => f.Kind != ClrStackFrameKind.ManagedMethod).Select(static f => f.Method).TakeWhile(static m => m is not null && !IsProgram(m))
+            || OnlyWorks(frames.SkipWhile(static f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is null).Select(static f => f.Method).TakeWhile(static m => m is not null && !IsProgram(m))
                 .Select(static m => (m!.Type.DisplayName ?? "?", m.Name ?? "?")));
     }
 

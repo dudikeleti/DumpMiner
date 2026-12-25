@@ -343,7 +343,11 @@ public sealed class StackScanTests
         var heap = new HeapGraph(session.Runtime!, cancellationToken, session: session);
 
         Assert.Equal((everyWord.LiveObjects, everyWord.LiveBytes), (heap.LiveObjects, heap.LiveBytes));
-        Assert.Subset(everyWord.RootReferences.ToHashSet(), heap.RootReferences.ToHashSet());
+
+        // Where the runtime reports nothing of Main's frame, only a session tells which of the words are its variables.
+        Assert.Subset(Words(everyWord), Words(heap));
+
+        static HashSet<(RootKind, string, ulong)> Words(HeapGraph heap) => [.. heap.RootReferences.Select(static r => (r.Kind, r.Name, r.Object))];
     }
 
     // The scan reads every word of a stack, so it finds at least what the runtime does.

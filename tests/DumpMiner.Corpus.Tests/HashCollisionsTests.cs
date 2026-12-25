@@ -4,6 +4,8 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -54,6 +56,37 @@ public sealed class HashCollisionsTests
 
         // The table that a thread works with comes first.
         Assert.Equal(report.Findings.Max(static f => f.Severity), report.Findings[0].Severity);
+    }
+
+    /// <summary>
+    /// The runtime's list lacks the methods whose code the dump cannot name; where it has a type's method, the metadata must name
+    /// the same one.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CollidingCases))]
+    [MemberData(nameof(SpreadCases))]
+    public void The_metadata_names_the_hash_method_that_the_runtime_lists(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
+
+        Dictionary<string, string> listed = [];
+        List<string> differences = [];
+        foreach (ClrType type in session.Runtime!.Heap.EnumerateObjects().Select(static o => o.Type!).Distinct())
+        {
+            if (type is { IsArray: false, DisplayName: { } name } && !name.Contains('<', StringComparison.Ordinal) && HashCollisionsRule.ListedHashMethod(type) is { } method)
+            {
+                listed[name] = method;
+                if (HashCollisionsRule.DeclaredHashMethod(session, type) is var declared && declared != method)
+                {
+                    differences.Add($"{name}: {method}, {declared}");
+                }
+            }
+        }
+
+        Assert.True(differences.Count == 0, string.Join(Environment.NewLine, differences));
+        Assert.Contains("System.Object.GetHashCode", listed.Values);
+        Assert.Contains(listed, static l => l.Value == $"{l.Key}.GetHashCode");
     }
 
     [Theory]
