@@ -372,7 +372,11 @@ public sealed partial class SosAgreementTests
     }
 
     private static IEnumerable<(ulong Table, long Count, long Bytes, string Name)> SosStatistics(string output) =>
-        StatisticsRow().Matches(output).Select(m => (Parse(m.Groups["mt"].Value), Number(m.Groups["count"].Value), Number(m.Groups["bytes"].Value), m.Groups["name"].Value.Trim()));
+        StatisticsRow().Matches(WithoutFragmentation(output)).Select(m => (Parse(m.Groups["mt"].Value), Number(m.Groups["count"].Value), Number(m.Groups["bytes"].Value), m.Groups["name"].Value.Trim()));
+
+    // dumpheap ends with a table of the large free blocks, when there are any: the address of each, its size and the object
+    // after it. A row of it reads as one of the statistics when that object's address has only decimal digits.
+    private static string WithoutFragmentation(string output) => output.Split("Fragmented blocks larger than")[0];
 
     private static (long Objects, long Bytes) SosTotal(string output) =>
         TotalLine().Match(output) is { Success: true } total ? (Number(total.Groups[1].Value), Number(total.Groups[2].Value)) : throw new InvalidOperationException(output);
@@ -385,7 +389,7 @@ public sealed partial class SosAgreementTests
 
     // dumpheap -strings: after "Statistics:", each value's count, total size and text.
     private static IEnumerable<(long Count, long Bytes, string Text)> SosStrings(string output) =>
-        StringRow().Matches(output[output.IndexOf("Statistics:", StringComparison.Ordinal)..]).Select(m => (Number(m.Groups["count"].Value), Number(m.Groups["bytes"].Value), m.Groups["text"].Value.TrimEnd('\r')));
+        StringRow().Matches(WithoutFragmentation(output)[output.IndexOf("Statistics:", StringComparison.Ordinal)..]).Select(m => (Number(m.Groups["count"].Value), Number(m.Groups["bytes"].Value), m.Groups["text"].Value.TrimEnd('\r')));
 
     private static (long Objects, int Errors) SosVerified(string output) =>
         VerifiedLine().Match(output) is { Success: true } line
