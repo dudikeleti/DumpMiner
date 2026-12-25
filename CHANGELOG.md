@@ -127,6 +127,13 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   the same time, such as a `Parallel.ForEach` without a limit over synchronous HTTP
   calls with the pool's minimum raised. It names the call and the method that holds
   the loop ([DM0008](docs/rules/DM0008.md)).
+- DM0011 also finds threads that work in native code: in .NET's compression and
+  cryptography, in the allocation of objects, and in the socket calls of async methods,
+  where a loop that ignores a closed connection spends its time. When the threads are in
+  a library, it also names the method that called it, and it names an async method as
+  the source does. When no rule reports a problem and one thread alone kept a processor
+  busy, "No known problem was found" now names the thread and its method
+  ([DM0011](docs/rules/DM0011.md)).
 - DM0106 finds a new `GrpcChannel` for each call. The HTTP/2 connection of a channel
   that nothing disposed keeps the channel live, so the rule took each for one in
   use. It now asks whether anything but its own idle connections keeps a handler,

@@ -1449,6 +1449,37 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "password-hashing":
+                {
+                    // The library's method runs on top of the one that called it; the other hash runs in native code that .NET calls.
+                    JsonArray groups = facts["groups"]!.AsArray();
+                    Assert.Equal([3, 2], groups.Select(static g => g!["threads"]!.AsArray().Count));
+                    Assert.All(groups[0]!["threads"]!.AsArray(), t => Assert.Equal(
+                        [groups[0]!["method"]!.GetValue<string>(), groups[0]!["caller"]!.GetValue<string>()],
+                        OpenDump.Frames(dump.Thread(t!.GetValue<int>())).Take(2)));
+                    Assert.All(groups[1]!["threads"]!.AsArray(), t =>
+                    {
+                        ClrThread thread = dump.Thread(t!.GetValue<int>());
+                        Assert.Equal(ClrStackFrameKind.Runtime, ThreadWalk.Frames(thread).First().Kind);
+                        Assert.Equal(
+                            ["System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2", groups[1]!["method"]!.GetValue<string>()],
+                            OpenDump.Frames(thread).SkipWhile(static f => f != "System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2").Distinct().Take(2));
+                    });
+                    break;
+                }
+
+            case "closed-connections":
+                {
+                    // Every loop has read far more often than the one time that something came.
+                    ClrObject receiver = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Weighbridges.WeightReceiver"));
+                    int[] reads = receiver.ReadObjectField("_reads").AsArray().ReadValues<int>(0, facts["loops"]!.GetValue<int>())!;
+                    Assert.Equal(4, reads.Length);
+                    Assert.All(reads, static r => Assert.InRange(r, 1_001, int.MaxValue));
+                    Assert.Equal(facts["bytes"]!.GetValue<long>(), receiver.ReadField<long>("_bytes"));
+                    Assert.Equal(16, facts["bytes"]!.GetValue<long>());
+                    break;
+                }
+
             case "native-waits":
                 {
                     // Each acceptor is in the operating system's accept: a runtime frame for the call into native code is innermost.

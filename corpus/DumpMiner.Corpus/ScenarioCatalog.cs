@@ -142,6 +142,8 @@ internal static class ScenarioCatalog
         RegexScenario.Backtracking,
         RegexScenario.BacktrackingCompiled,
         RegexScenario.Scan,
+        new PasswordHashingScenario(),
+        new ClosedConnectionScenario(),
         HashCollisionsScenario.StructKeys,
         HashCollisionsScenario.HashMethods,
         HashCollisionsScenario.LargeTables,

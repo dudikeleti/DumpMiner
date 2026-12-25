@@ -30,6 +30,42 @@ public sealed class HighCpuRuleTests
         Assert.False(HighCpuRule.WaitsForNothing(Activity(Blocking.None, waitsForTask: false)));
     }
 
+    [Fact]
+    public void A_thread_in_a_helper_of_the_runtime_works()
+    {
+        Assert.True(HighCpuRule.WaitsForNothing(Activity(Blocking.None, waitsForTask: false, Runtime("DynamicHelperFrame"), Managed())));
+        Assert.False(HighCpuRule.WaitsForNothing(Activity(Blocking.Wait, waitsForTask: false, Runtime("DynamicHelperFrame"), Managed())));
+    }
+
+    [Theory]
+    [InlineData("Interop+ZLib.Deflate", "System.IO.Compression.Deflater.Deflate")]
+    [InlineData("Interop+Crypto.<Pbkdf2>g____PInvoke|79_0", "Interop+Crypto.Pbkdf2", "System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2Core")]
+    [InlineData("Interop+AppleCrypto.Pbkdf2", "System.Security.Cryptography.Pbkdf2Implementation.Fill")]
+    [InlineData("System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2Core")]
+    [InlineData("System.Security.Cryptography.SHA256+Implementation.HashData")]
+    [InlineData("System.Globalization.CompareInfo.IcuCompareString")]
+    [InlineData("Interop+Ssl.SslWrite", "Interop+OpenSsl.Encrypt", "System.Net.Security.SslStreamPal.EncryptMessage")]
+    [InlineData("System.RuntimeTypeHandle.<InternalAllocNoChecks>g__InternalAllocNoChecksWorker|37_0", "System.RuntimeTypeHandle.InternalAllocNoChecks")]
+    [InlineData("Interop+Sys.Receive", "System.Net.Sockets.SocketPal.SysReceive", "System.Net.Sockets.Socket.ReceiveAsync")]
+    [InlineData("Interop+Sys.Receive", "System.Net.Sockets.SocketPal.SysReceive", "System.Net.Sockets.NetworkStream+<ReadAsync>d__47.MoveNext")]
+    public void A_native_call_that_only_computes_or_never_blocks_works(params string[] called)
+    {
+        Assert.True(HighCpuRule.OnlyWorks(Methods(called)));
+    }
+
+    [Theory]
+    [InlineData]
+    [InlineData("Interop+Sys.Receive", "System.Net.Sockets.SocketPal.SysReceive", "System.Net.Sockets.Socket.Receive", "System.Net.Sockets.NetworkStream.Read")]
+    [InlineData("Interop+Sys.Accept", "System.Net.Sockets.Socket.Accept")]
+    [InlineData("Interop+Sys.Read", "System.IO.RandomAccess.ReadAtOffset", "System.IO.Compression.DeflateStream.Read")]
+    [InlineData("Interop+Sys.FSync", "System.IO.RandomAccess.FlushToDisk")]
+    [InlineData("Interop+Crypt32.CertGetCertificateChain", "System.Security.Cryptography.X509Certificates.ChainPal.BuildChain")]
+    [InlineData("<PrivateImplementationDetails>.Call")]
+    public void Any_other_native_call_may_wait(params string[] called)
+    {
+        Assert.False(HighCpuRule.OnlyWorks(Methods(called)));
+    }
+
     [Theory]
     [InlineData(nameof(Blocking.Lock), false)]
     [InlineData(nameof(Blocking.Wait), false)]
@@ -62,6 +98,9 @@ public sealed class HighCpuRuleTests
         Assert.Null(HighCpuRule.CpuPercent(new ThreadCpuTime(TimeSpan.FromSeconds(60), Captured.AddMinutes(-1)), capturedAt: null));
         Assert.Equal(100, HighCpuRule.CpuPercent(new ThreadCpuTime(HighCpuRule.MinLifetime, Captured - HighCpuRule.MinLifetime), Captured));
     }
+
+    private static IEnumerable<(string Type, string Method)> Methods(string[] names) =>
+        names.Select(static n => n.LastIndexOf('.') is var dot ? (n[..dot], n[(dot + 1)..]) : default);
 
     // The thread and the frames' contexts are not read.
     private static ThreadActivity Activity(Blocking blocking, bool waitsForTask, params ClrStackFrame[] frames) =>

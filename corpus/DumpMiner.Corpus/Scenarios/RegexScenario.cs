@@ -44,6 +44,9 @@ internal sealed class RegexScenario : Scenario
     /// <summary>Trap: one thread scans a large feed with a linear regular expression.</summary>
     public static RegexScenario Scan { get; } = new(Variant.Scan);
 
+    // Holds the timer of the scan until the dump.
+    private static System.Threading.Timer? Ticker { get; set; }
+
     public override string Name => _variant switch
     {
         Variant.Interpreted => "regex-backtracking",
@@ -148,13 +151,18 @@ internal sealed class RegexScenario : Scenario
             FeedImport.CountSkus(feed);
         });
         ScenarioContext.WaitUntil(() => FeedImport.Scanning == 1, "the import scans");
-        Thread.Sleep(500);
+
+        // The pool measures the process's CPU use every half second while it has work, which the ticks are.
+        int ticks = 0;
+        Ticker = new System.Threading.Timer(_ => Interlocked.Increment(ref ticks), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
+        ScenarioContext.WaitUntil(() => Volatile.Read(ref ticks) >= 20, "the pool has measured the CPU use");
         return new JsonObject
         {
             ["scanMethod"] = "DumpMiner.Corpus.Scenarios.Listings.FeedImport.CountSkus",
             ["scanThread"] = id,
             ["pattern"] = FeedImport.SkuPattern,
             ["inputLength"] = feed.Length,
+            ["processors"] = Environment.ProcessorCount,
         };
     }
 }
