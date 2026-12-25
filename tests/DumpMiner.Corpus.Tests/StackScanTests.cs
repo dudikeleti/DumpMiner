@@ -290,6 +290,26 @@ public sealed class StackScanTests
         Assert.Equal((RootKind.StaticField, corpusCase.Facts["retainedBy"]!.GetValue<string>()), (path.Root.Kind, path.Root.Name));
     }
 
+    // The scan reads every word of a stack, so it finds at least what the runtime does.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_the_runtime_reports_that_a_stack_holds_is_a_root(string id)
+    {
+        using OpenDump dump = CorpusCase.Load(id).Open();
+        var heap = new HeapGraph(dump.Runtime, TestContext.Current.CancellationToken);
+        ILookup<string, ulong> counted = heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
+        int references = 0;
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t.IsAlive))
+        {
+            // The runtime of .NET Framework also reports values that are no object's address, such as 1.
+            HashSet<ulong> held = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior && r.Object.IsValid).Select(static r => r.Object.Address)];
+            Assert.Subset(counted[HeapGraph.StackRootName(thread.ManagedThreadId)].ToHashSet(), held);
+            references += held.Count;
+        }
+
+        Assert.SkipWhen(references == 0, "The runtime reports no object on any stack.");
+    }
+
     // A Windows dump lists the threads that its writer stopped, so one that started later, such as a worker that a starved
     // thread pool added, is in the dump's memory alone. Every thread is read here as though it had started then, and where
     // the runtime's library looks for its registers, a walk of another thread has left that one's.

@@ -996,6 +996,15 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
+    /// Whether the size or a reference of the object at <paramref name="address"/> is wrong. The lock or the sync block that its
+    /// header names does not count: the collector does not need it, and ClrMD, which reads no sync blocks from .NET 11 dumps
+    /// of Linux and macOS, takes every such header there for a wrong one. It checks the header last.
+    /// </summary>
+    private bool IsDamaged(ulong address) =>
+        _heap.IsObjectCorrupted(address, out ObjectCorruption? found) &&
+        found.Kind is not (ObjectCorruptionKind.SyncBlockMismatch or ObjectCorruptionKind.SyncBlockZero or ObjectCorruptionKind.InvalidThinlock);
+
+    /// <summary>
     /// Whether an object that is not free space starts at <paramref name="address"/>, which a stack word or a stale
     /// object supplied and can be anywhere: only where a walk of its segment finds one. Asking the runtime for the type
     /// at any other address takes whatever is there for a method table, which can crash the runtime's data access
@@ -1273,7 +1282,7 @@ internal sealed class HeapGraph
 
         foreach (ulong address in thread.EnumerateStackRoots().Where(r => r.StackFrame?.StackPointer == entryPoint.StackPointer).Select(static r => r.Object.Address).Distinct())
         {
-            if (_marks.InHeap(address) && !_marks.IsReached(address) && IsObject(address) && !_heap.IsObjectCorrupted(address, out _) && !IsThreadStorage(address))
+            if (_marks.InHeap(address) && !_marks.IsReached(address) && IsObject(address) && !IsDamaged(address) && !IsThreadStorage(address))
             {
                 Mark(new HeapRoot(RootKind.Stack, StackRootName(thread.ManagedThreadId), address) { OfMain = true }, pending);
                 _variablesOfMain.Add(address);
@@ -1489,7 +1498,7 @@ internal sealed class HeapGraph
         {
             _marks.AddReferrer(word);
         }
-        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !_heap.IsObjectCorrupted(word, out _) && !IsThreadStorage(word))
+        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !IsDamaged(word) && !IsThreadStorage(word))
         {
             Mark(new HeapRoot(RootKind.Stack, rootName, word) { OfMain = ofMain }, pending);
         }

@@ -399,6 +399,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   it, and it was missing from the live heap. The runtime handles such a crash on another
   stack, and writes the dump from there. The thread's own stack is now read too, from where
   the crash interrupted it.
+- In a .NET 11 dump of Linux or macOS, an object that only a thread's stack holds counted as
+  garbage when it has a sync block, as the object of a `lock` that threads compete for or
+  one that a thread waits for with `Monitor.Wait` has. What only that object holds was
+  missing from the live heap with it. ClrMD reads no sync blocks from such dumps, and
+  DumpMiner took its word that the object is damaged.
 - A command could hang after it had printed its result, once in thousands of runs:
   it waited twice at the same time for the engine process to end, and .NET can lose
   one of two such waits.
