@@ -30,6 +30,12 @@ internal sealed class HttpClientMisuseRule : IRule
     // The objects read, at most, to find the clients that the awaited calls of System.Net.Http hold.
     private const int MaxAwaitedObjects = 256;
 
+    // More handlers in use to one origin than a program has for a few users or settings.
+    private const int NotableInUse = 50;
+
+    // The handlers, at most, whose places in the program are looked up to name the one that holds the most.
+    private const int SampledHandlers = 20;
+
     private const int CancellationInterval = 4096;
 
     // The field of a state machine that holds the object an instance method runs for.
@@ -165,7 +171,10 @@ internal sealed class HttpClientMisuseRule : IRule
         ];
         if (reported.Count + lost.Count == 0)
         {
-            return new RuledOut(NotFound(ranked.Count == 0 ? null : (ranked[0].Origin, ranked[0].Value.Dropped.Count), handlers.Values, unreadable));
+            string notFound = NotFound(ranked.Count == 0 ? null : (ranked[0].Origin, ranked[0].Value.Dropped.Count), handlers.Values, unreadable);
+            return ManyInUse(context, groups.Select(static g => (g.Key.Origin, g.Value.InUse)), stages, cancellationToken) is var (many, place)
+                ? new RuledOut($"{notFound} {many}") { Notable = many, Subjects = place is null ? [] : [place.Subject] }
+                : new RuledOut(notFound);
         }
 
         Dictionary<ulong, List<int>> groupsOf = [];
@@ -197,6 +206,28 @@ internal sealed class HttpClientMisuseRule : IRule
             unreadable.Total > 0 ? $"{unreadable} could not be read, so a count may miss handlers, or include rotated ones." : null,
             heap.UnscannedThreads.Count);
         return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.OfChannels, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt)), .. lost]);
+    }
+
+    // A client for each of many users, or one that finished work still keeps: the dump does not tell which, but each has
+    // its own connections either way.
+    private static (string Fact, ProgramPlace? Place)? ManyInUse(
+        RuleContext context, IEnumerable<(string Origin, HashSet<ulong> Managers)> inUse, HttpStages stages, CancellationToken cancellationToken)
+    {
+        (string? origin, ulong[] managers) = inUse.GroupBy(static g => g.Origin, static g => g.Managers)
+            .Select(static g => (Origin: g.Key, Managers: g.SelectMany(static m => m).Distinct().ToArray()))
+            .OrderByDescending(static g => g.Managers.Length).ThenBy(static g => g.Origin, StringComparer.Ordinal).FirstOrDefault();
+        if (origin is null || managers.Length < NotableInUse)
+        {
+            return null;
+        }
+
+        using var holders = new HeapHolders(context.Heap, context.Dominators, cancellationToken);
+        ProgramPlace? place = managers.SelectMany(m => stages.ByManager.GetValueOrDefault(m) ?? [])
+            .Where(s => context.Heap.IsLive(s.Address))
+            .Select(s => holders.ChainTo(s.Address) is { } chain ? ProgramPlace.On(context.Heap, chain) : null)
+            .Take(SampledHandlers).OfType<ProgramPlace>()
+            .CountBy(static p => p).OrderByDescending(static p => p.Value).ThenBy(static p => p.Key.Name, StringComparer.Ordinal).FirstOrDefault().Key;
+        return ($"{Count(managers.Length)} HttpClient handlers in use each have their own connection pool to {origin}{(place is null ? "" : $", held through {place.Name}")}.", place);
     }
 
     /// <summary>

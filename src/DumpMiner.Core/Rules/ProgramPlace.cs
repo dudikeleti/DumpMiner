@@ -48,7 +48,8 @@ internal sealed partial record ProgramPlace(string Name, Subject Subject, bool I
 
     private static ProgramPlace OfField(string field) => new(field, Subject.Field(field));
 
-    private static ProgramPlace? Of(HeapGraph heap, ulong referrer, ulong target)
+    /// <summary>The place that a reference from one object to another is; null when it is in a library.</summary>
+    public static ProgramPlace? Of(HeapGraph heap, ulong referrer, ulong target)
     {
         ClrObject holder = heap.GetObject(referrer);
         if (holder.Type is not { DisplayName: { } type })
@@ -87,13 +88,9 @@ internal sealed partial record ProgramPlace(string Name, Subject Subject, bool I
                 continue;
             }
 
-            ClrReference innermost = reference;
-            while (innermost.InnerField is { } inner)
-            {
-                innermost = inner;
-            }
-
-            if (innermost.Field?.Name is { } name && VariableName().Match(name) is { Success: true } match)
+            // A box has its state machine in a field, and a variable of a struct type has the object in one of its own.
+            ClrReference variable = reference.Field?.Name == "StateMachine" && reference.InnerField is { } inner ? inner : reference;
+            if (variable.Field?.Name is { } name && VariableName().Match(name) is { Success: true } match)
             {
                 return match.Groups["name"].Value;
             }

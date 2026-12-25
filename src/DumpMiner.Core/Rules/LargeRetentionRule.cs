@@ -123,7 +123,7 @@ internal sealed class LargeRetentionRule : IRule
         if (holding.Field is null)
         {
             using var holders = new HeapHolders(heap, dominators, cancellationToken);
-            place = holders.ChainTo(holding.Example) is { } chain ? ProgramPlace.On(heap, chain) : null;
+            place = (holders.ChainTo(holding.Example) is { } chain ? ProgramPlace.On(heap, chain) : null) ?? holders.PlaceNear(holding.Example, cancellationToken);
         }
 
         string Held(Func<long, string> size) => MostOfTheHeap(holding, place, heap.LiveBytes, size);

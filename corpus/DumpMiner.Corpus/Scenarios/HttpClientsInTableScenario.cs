@@ -12,6 +12,7 @@ namespace DumpMiner.Corpus.Scenarios;
 internal sealed class HttpClientsInTableScenario : Scenario
 {
     private const int Requests = 30;
+    private const int NamedPartners = 60;
     private const int Partners = 3;
     private const string Field = "DumpMiner.Corpus.Scenarios.Partners.PartnerClients.";
 
@@ -25,9 +26,9 @@ internal sealed class HttpClientsInTableScenario : Scenario
 
     public static readonly HttpClientsInTableScenario Matching = new(
         "http-clients-by-name",
-        "A table with one HttpClient for each of 30 partners (trap)",
-        "The shop keeps an HttpClient for each partner's name in PartnerClients.ByName: 30 partners at one address sent " +
-        "two requests each, with 30 clients. An http-client-misuse finding is a false positive.",
+        "A table with one HttpClient for each of 60 partners (trap)",
+        "The shop keeps an HttpClient for each partner's name in PartnerClients.ByName: 60 partners at one address sent " +
+        "two requests each, with 60 clients. An http-client-misuse finding is a false positive.",
         trap: true);
 
     private readonly bool _trap;
@@ -56,21 +57,19 @@ internal sealed class HttpClientsInTableScenario : Scenario
     public override JsonObject Arrange(ScenarioContext context)
     {
         var server = LoopbackHttpServer.Start();
-        Task.WaitAll([.. Enumerable.Range(0, Requests).Select(i => _trap
-            ? PartnerClients.GetInvoicesAsync(Name(i), server.Address)
-            : PartnerClients.GetOrdersAsync(Name(i % Partners), server.Address))]);
-        if (_trap)
+        for (int round = 0; _trap && round < 2; round++)
         {
-            Task.WaitAll([.. Enumerable.Range(0, Requests).Select(i => PartnerClients.GetInvoicesAsync(Name(i), server.Address))]);
+            Task.WaitAll([.. Enumerable.Range(0, NamedPartners).Select(i => PartnerClients.GetInvoicesAsync(Name(i), server.Address))]);
         }
 
+        Task.WaitAll([.. Enumerable.Range(0, _trap ? 0 : Requests).Select(i => PartnerClients.GetOrdersAsync(Name(i % Partners), server.Address))]);
         GC.Collect();
         return new JsonObject
         {
             ["origin"] = server.Origin,
             ["table"] = Field + (_trap ? nameof(PartnerClients.ByName) : nameof(PartnerClients.ByPartner)),
             ["clients"] = _trap ? PartnerClients.ByName.Count : PartnerClients.ByPartner.Count,
-            ["partners"] = _trap ? Requests : Partners,
+            ["partners"] = _trap ? NamedPartners : Partners,
         };
 
         static string Name(int number) => string.Create(CultureInfo.InvariantCulture, $"partner {number}");

@@ -15,6 +15,8 @@ public sealed class LargestHoldingTests
 
     public static TheoryData<string> StackCases => Cases("in-flight-work-set");
 
+    public static TheoryData<string> TangledCases => Cases("kept-parts");
+
     public static TheoryData<string> SpreadCases => Cases("idle");
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
@@ -47,6 +49,38 @@ public sealed class LargestHoldingTests
         AssertNearlyAll(facts["pages"]!.GetValue<int>(), holding!.Objects);
         Assert.StartsWith(field, holding.Field, StringComparison.Ordinal);
         AssertStated(report, holding, $" System.Byte[] objects, held through {holding.Field}.");
+    }
+
+    [Theory]
+    [MemberData(nameof(TangledCases))]
+    public void A_document_whose_elements_reference_each_other_is_named_by_the_field_that_keeps_one(string id)
+    {
+        AnalysisReport report = Analyze(id, out JsonObject facts, out LargestHolding? holding);
+        string field = facts["documentIn"]!.GetValue<string>();
+
+        // The thread's stack references an element of the document too, so the leaflet alone does not hold it.
+        Assert.Equal((RootKind.Stack, "System.Xml.Linq.XElement", null), (holding?.Root, holding?.Type, holding?.Field));
+        AssertNearlyAll(facts["parts"]!.GetValue<int>() * 3, holding!.Objects);
+        AssertStated(report, holding, $" System.Xml.Linq.XElement objects and what they alone keep alive, held through {field}.");
+        Assert.Equal([Subject.Field(field), Subject.Type("System.Xml.Linq.XElement")], Assert.Single(report.Rules).Subjects);
+    }
+
+    [Theory]
+    [MemberData(nameof(TangledCases))]
+    public void The_nearest_place_of_the_program_is_found_through_what_libraries_keep(string id)
+    {
+        const string Marker = "kept by a part: ";
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
+        var heap = new HeapGraph(session.Runtime!, Cancellation);
+        using HeapDominators dominators = HeapDominators.Compute(heap, Cancellation);
+        using var holders = new HeapHolders(heap, dominators, Cancellation);
+        JsonObject places = corpusCase.Facts["places"]!.AsObject();
+        Dictionary<string, ulong> texts = session.Runtime!.Heap.EnumerateObjects()
+            .Where(static o => o.Type is { IsString: true }).Select(static o => (Text: o.AsString(100)!, o.Address))
+            .Where(static s => s.Text.StartsWith(Marker, StringComparison.Ordinal)).ToDictionary(static s => s.Text[Marker.Length..], static s => s.Address);
+
+        Assert.All(places, place => Assert.Equal(place.Value!.GetValue<string>(), holders.PlaceNear(texts[place.Key], Cancellation)?.Name));
     }
 
     [Theory]

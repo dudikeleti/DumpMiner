@@ -195,6 +195,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   are, how much they keep alive and through which field, such as 98.4 of 98.8 MiB
   in `System.Char[]` held through `ScaleSession._transcript`
   ([DM0102](docs/rules/DM0102.md#memory-that-no-single-root-holds)).
+- It also says when 50 or more `HttpClient` handlers in use each have their own
+  connections to one origin, and which field of the program keeps them
+  ([DM0106](docs/rules/DM0106.md#many-clients-in-use)).
 
 ### Changed
 

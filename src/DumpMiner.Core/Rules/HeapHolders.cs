@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections;
 using DumpMiner.Analysis;
 
 namespace DumpMiner.Rules;
@@ -127,6 +128,50 @@ internal sealed class HeapHolders : IDisposable
         return stack is { } found ? Chain(_graph.Root(found.Root)!, found.Object, next)
             : around is not null ? ChainTo(address)
             : null;
+    }
+
+    /// <summary>
+    /// The place of the program nearest to the object at <paramref name="address"/>, on any way that leads to it, for an
+    /// object that <see cref="ChainTo"/> has no use for: one of a tree or list whose objects all reference each other, or one
+    /// that a stale slot of a stack references too. Null when only libraries lead to it.
+    /// </summary>
+    public ProgramPlace? PlaceNear(ulong address, CancellationToken cancellationToken)
+    {
+        int start = _graph.NodeOf(address);
+        if (start < 0)
+        {
+            return null;
+        }
+
+        bool[] isProgramType = [.. _graph.Types.Select(static t => t.DisplayName is { } name && ClrTasks.IsProgramMethod(ClrTasks.AsyncMethod(name) ?? name))];
+        var seen = new BitArray(_graph.NodeCount) { [start] = true };
+        Queue<int> queue = new([start]);
+        while (queue.TryDequeue(out int node))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            foreach (int referrer in _referrers.Successors(node))
+            {
+                if (_graph.Root(referrer) is { Kind: RootKind.StaticField or RootKind.ThreadStatic } root && ProgramPlace.IsProgramField(root.Name))
+                {
+                    return new ProgramPlace(root.Name, Subject.Field(root.Name));
+                }
+
+                if (!_graph.IsObject(referrer) || seen[referrer])
+                {
+                    continue;
+                }
+
+                if (_graph.TypeNumber(referrer) is >= 0 and var type && isProgramType[type] && ProgramPlace.Of(_heap, _graph.Address(referrer), _graph.Address(node)) is { } place)
+                {
+                    return place;
+                }
+
+                seen[referrer] = true;
+                queue.Enqueue(referrer);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>What references the object at <paramref name="address"/>: roots, with address 0, and live objects.</summary>

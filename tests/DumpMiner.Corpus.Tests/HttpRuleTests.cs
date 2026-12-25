@@ -41,6 +41,27 @@ public sealed class HttpRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Many_clients_in_use_to_one_origin_are_no_finding_but_the_verdict_says_who_keeps_them(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "http-clients-by-name")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        RuleRun run = Assert.Single(report.Rules);
+        string table = corpusCase.Facts["table"]!.GetValue<string>();
+        string fact = $"{corpusCase.Facts["clients"]} HttpClient handlers in use each have their own connection pool to {corpusCase.Facts["origin"]!.GetValue<string>()}, held through {table}.";
+        Assert.Equal((RuleOutcome.RuledOut, fact), (run.Outcome, run.Notable));
+        Assert.EndsWith($" {fact}", run.Message, StringComparison.Ordinal);
+        Assert.Contains(fact, report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Equal([Subject.Field(table)], run.Subjects);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Each_origin_counts_its_dropped_handlers_and_the_ones_in_use(string id)
     {
         var corpusCase = CorpusCase.Load(id);

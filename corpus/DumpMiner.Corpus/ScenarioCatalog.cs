@@ -152,6 +152,7 @@ internal static class ScenarioCatalog
         new ThreadStaticCacheScenario(),
         new InFlightWorkSetScenario(),
         new LiveCallsScenario(),
+        new KeptPartsScenario(),
         WebRequestsScenario.SyncOverAsync,
         WebRequestsScenario.SlowDependency,
         new DeadWorkerScenario(),
