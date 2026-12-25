@@ -27,8 +27,8 @@ import sys
 import time
 
 SAMPLE_SECONDS = 0.25
-# The engine gives memory back a second after its last answer.
-IDLE_SECONDS = 5
+# The engine gives memory back a second after its last answer, and what the array pools of .NET keep 40 seconds later.
+IDLE_SECONDS = 45
 
 
 def processes_under(root: int) -> list[int]:

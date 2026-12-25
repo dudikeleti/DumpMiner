@@ -13,10 +13,15 @@ public sealed class IdleCollector : IDisposable
     /// <summary>How long no request has run when the memory is given back.</summary>
     public static readonly TimeSpan Delay = TimeSpan.FromSeconds(1);
 
+    // The array pools of .NET keep an array until two collections half a minute apart find it unused, unless memory is
+    // short. ClrMD takes one from them for the references of each object: 768 MB for a dictionary of 20 million items.
+    internal static readonly TimeSpan PoolDelay = TimeSpan.FromSeconds(40);
+
     private readonly Lock _lock = new();
     private readonly ITimer _timer;
     private readonly Action _collect;
     private int _running;
+    private bool _collected;
 
     /// <summary>Creates a collector for a process that has not had a request yet.</summary>
     public IdleCollector()
@@ -36,6 +41,7 @@ public sealed class IdleCollector : IDisposable
         lock (_lock)
         {
             _running++;
+            _collected = false;
             _timer.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
     }
@@ -72,6 +78,12 @@ public sealed class IdleCollector : IDisposable
             if (_running > 0)
             {
                 return;
+            }
+
+            if (!_collected)
+            {
+                _collected = true;
+                _timer.Change(PoolDelay, Timeout.InfiniteTimeSpan);
             }
         }
 

@@ -11,7 +11,7 @@ public sealed class IdleCollectorTests
     private int _collections;
 
     [Fact]
-    public void Memory_is_given_back_once_after_the_last_request_ends()
+    public void Memory_is_given_back_after_the_last_request_ends_and_once_more_when_the_pools_let_go()
     {
         using IdleCollector idle = Create();
         Assert.Null(_time.Due);
@@ -22,7 +22,28 @@ public sealed class IdleCollectorTests
 
         _time.Fire();
         Assert.Equal(1, _collections);
+        Assert.Equal(IdleCollector.PoolDelay, _time.Due);
+
+        _time.Fire();
+        Assert.Equal(2, _collections);
         Assert.Null(_time.Due);
+    }
+
+    [Fact]
+    public void A_request_starts_the_wait_anew()
+    {
+        using IdleCollector idle = Create();
+        idle.Enter();
+        idle.Exit();
+        _time.Fire();
+
+        idle.Enter();
+        Assert.Null(_time.Due);
+
+        idle.Exit();
+        Assert.Equal(IdleCollector.Delay, _time.Due);
+        _time.Fire();
+        Assert.Equal(IdleCollector.PoolDelay, _time.Due);
     }
 
     [Fact]
