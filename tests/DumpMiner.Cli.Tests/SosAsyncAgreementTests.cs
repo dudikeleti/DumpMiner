@@ -32,7 +32,7 @@ public sealed partial class SosAgreementTests
         AssertSameTimers(timers, outputs[1]);
         Assert.SkipWhen(endless, "A chain leads into a circle of calls that await each other, which dumpasync prints again and again without end.");
         using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
-        AssertSameChains(calls, outputs[2], session.Runtime!.DataTarget.DataReader.ReadPointer, () => WalkedWithoutCare(walkable.DumpPath));
+        AssertSameChains(calls, outputs[2], session.Runtime!, () => WalkedWithoutCare(walkable.DumpPath));
     }
 
     // Whether a chain comes back to a frame that it goes through, other than its first: dumpasync starts no stack at a task in
@@ -126,7 +126,7 @@ public sealed partial class SosAgreementTests
     // is not one), the type, and for a task that runs a delegate its method in braces. A chain that starts at a state
     // machine box first shows what it awaits: "<< Awaiting: address method-table type >>", which indents the frames one
     // level more.
-    private static void AssertSameChains(AsyncReport calls, string output, Func<ulong, ulong> pointerAt, Func<HashSet<ulong>> withinReach)
+    private static void AssertSameChains(AsyncReport calls, string output, ClrRuntime runtime, Func<HashSet<ulong>> withinReach)
     {
         List<(ulong Address, ulong MethodTable)?> awaiting = [];
         List<List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)>> stacks = [];
@@ -168,7 +168,7 @@ public sealed partial class SosAgreementTests
                 $"\n{output}");
             for (int i = 0; i < chains.Length; i++)
             {
-                AssertSameStack(chains[i], stacks[i], awaiting[i], pointerAt);
+                AssertSameStack(chains[i], stacks[i], awaiting[i], runtime);
             }
 
             return;
@@ -202,7 +202,7 @@ public sealed partial class SosAgreementTests
         {
             AsyncFrame first = chain.Frames[0];
             Assert.True(startsStack.TryGetValue(Address(first.Address), out int i), $"dumpasync prints no stack from {first.Address} {first.StateMachineType ?? first.Type}, the first object of chain {chain.Number}.");
-            AssertSameStack(chain, stacks[i], awaiting[i], pointerAt, collected);
+            AssertSameStack(chain, stacks[i], awaiting[i], runtime, collected);
             compared++;
         }
 
@@ -280,7 +280,7 @@ public sealed partial class SosAgreementTests
         }).OrderBy(static c => Address(c.Frames[0].Address))];
     }
 
-    private static void AssertSameStack(AsyncChain chain, List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)> stack, (ulong Address, ulong MethodTable)? awaiting, Func<ulong, ulong> pointerAt, HashSet<ulong>? collected = null)
+    private static void AssertSameStack(AsyncChain chain, List<(int Depth, ulong Address, ulong MethodTable, string State, string Type)> stack, (ulong Address, ulong MethodTable)? awaiting, ClrRuntime runtime, HashSet<ulong>? collected = null)
     {
         Assert.Equal(stack, chain.Frames.Select(f => Row(f, collected)));
         if (awaiting is { } awaited)
@@ -289,12 +289,20 @@ public sealed partial class SosAgreementTests
             // dumpasync, too, takes the first awaiter that is not all zeros, but reads as many bytes as the awaiter's type
             // has. Where that is the generic definition, which can be larger than the awaiter (.NET 10 on Windows), it can
             // print the awaiter of an await that is over: the compiler cleared what it held, its first field.
-            if (awaited.Address != Address(awaiter.Address) && chain.Frames[0].Awaits is not null && pointerAt(awaited.Address) == 0)
+            if (awaited.Address != Address(awaiter.Address) && chain.Frames[0].Awaits is not null && runtime.DataTarget.DataReader.ReadPointer(awaited.Address) == 0)
             {
                 return;
             }
 
-            Assert.Equal(awaited, (Address(awaiter.Address), Address(awaiter.MethodTable)));
+            Assert.Equal(awaited.Address, Address(awaiter.Address));
+            ulong methodTable = Address(awaiter.MethodTable);
+            if (awaited.MethodTable != methodTable)
+            {
+                // Such a dump lacks the runtime's table of basic types, so SOS has only the generic definition of an awaiter
+                // over one, such as bool. DumpMiner finds these types elsewhere in the dump.
+                ClrType type = runtime.GetTypeByMethodTable(methodTable)!;
+                Assert.Contains((awaited.MethodTable, type.MetadataToken), type.Module.EnumerateTypeDefToMethodTableMap());
+            }
         }
     }
 
