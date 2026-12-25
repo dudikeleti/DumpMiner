@@ -926,8 +926,8 @@ internal sealed unsafe class DacProcess : IDisposable
 
     /// <summary>
     /// The method descriptors of the methods of the module at <paramref name="module"/> that run a version a profiler
-    /// asked for with ReJIT; null, with <paramref name="failure"/> saying why, when the library could not say. A body a
-    /// profiler gave with <c>SetILFunctionBody</c> alone is not among them: the library lists ReJIT versions only.
+    /// asked for with ReJIT; null, with <paramref name="failure"/> saying why, when the library could not say. Before
+    /// .NET 11 the library also lists those a profiler gave a body with <c>SetILFunctionBody</c> alone.
     /// </summary>
     public IReadOnlyList<ulong>? RejitMethods(ulong module, out string? failure)
     {

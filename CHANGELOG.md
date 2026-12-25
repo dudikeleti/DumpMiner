@@ -193,6 +193,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   it, and it was missing from the live heap. The runtime handles such a crash on another
   stack, and writes the dump from there. The thread's own stack is now read too, from where
   the crash interrupted it.
+- DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
+  given a method a `catch` of a type it added to the module. They now show such a
+  type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
+  or a handler without `leave`, and no longer reports a method that works as broken
+  because its local variables' signature, or a method it calls, was added too.
 
 ## [2.2.0] - 2026-12-23
 
