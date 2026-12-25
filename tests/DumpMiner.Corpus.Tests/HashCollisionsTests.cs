@@ -78,7 +78,8 @@ public sealed class HashCollisionsTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation);
-        ClrType[] types = [.. session.Runtime!.Heap.EnumerateObjects().Select(static o => o.Type!).Distinct().Where(static t => !t.IsArray && t.DisplayName?.Contains('<', StringComparison.Ordinal) == false)];
+        // An object that a thread was making when the dump was written has no type yet.
+        ClrType[] types = [.. session.Runtime!.Heap.EnumerateObjects().Select(static o => o.Type).OfType<ClrType>().Distinct().Where(static t => !t.IsArray && t.DisplayName?.Contains('<', StringComparison.Ordinal) == false)];
 
         (string? Type, string Listed, string? Declared)[] methods =
             [.. from type in types let listed = HashCollisionsRule.ListedHashMethod(type) where listed is not null select (type.DisplayName, listed, HashCollisionsRule.DeclaredHashMethod(session, type))];
