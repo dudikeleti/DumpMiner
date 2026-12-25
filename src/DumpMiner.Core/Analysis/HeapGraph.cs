@@ -1181,15 +1181,16 @@ internal sealed class HeapGraph
                 string rootName = StackRootName(thread.ManagedThreadId);
                 _stackThreads.TryAdd(rootName, thread);
                 referenced.Clear();
+                var reported = new Lazy<HashSet<ulong>>(() => [.. thread.EnumerateStackRoots().Select(static r => r.Object.Address)]);
                 foreach (ulong register in registers)
                 {
-                    AddStackWord(register, rootName, ofMain, pending, referenced);
+                    AddStackWord(register, rootName, ofMain, reported, pending, referenced);
                 }
 
                 // A method that runs keeps its assembly from being unloaded, though no word of the stack need say so.
                 foreach (ClrType type in frames.Select(static f => f.Method?.Type).OfType<ClrType>().Where(static t => t.IsCollectible).Distinct())
                 {
-                    AddStackWord(LoaderAllocatorOf(type), rootName, ofMain, pending, referenced);
+                    AddStackWord(LoaderAllocatorOf(type), rootName, ofMain, reported, pending, referenced);
                 }
 
                 ulong address = stackPointer & ~(ulong)(_pointerSize - 1);
@@ -1199,14 +1200,14 @@ internal sealed class HeapGraph
                 {
                     // The registers of the code that was interrupted are among the words of the stack its handler runs on.
                     SignalStack? handler = SignalStack.Find(_reader, _reader.Architecture, address, ownBase, MaxStackBytes);
-                    Scan(address, handler?.End ?? stackEnd, rootName, ofMain);
+                    Scan(address, handler?.End ?? stackEnd, rootName, ofMain, reported);
                     ulong interruptedAt = handler?.InterruptedAt
                         ?? frames.Select(static f => f.StackPointer).Where(sp => sp >= ownLimit && sp < ownBase).DefaultIfEmpty(ownBase).Min();
-                    scanned = Scan(interruptedAt & ~(ulong)(_pointerSize - 1), ownBase, rootName, ofMain);
+                    scanned = Scan(interruptedAt & ~(ulong)(_pointerSize - 1), ownBase, rootName, ofMain, reported);
                 }
                 else
                 {
-                    scanned = Scan(address, stackEnd, rootName, ofMain);
+                    scanned = Scan(address, stackEnd, rootName, ofMain, reported);
                 }
 
                 if (!scanned && !_unscannedThreads.Contains(thread))
@@ -1222,7 +1223,7 @@ internal sealed class HeapGraph
 
         // Reads a stack from an address up to its end, or, where that is not known (0), up to the first page the dump lacks.
         // Whether the dump held any of it.
-        bool Scan(ulong address, ulong stackEnd, string rootName, bool ofMain)
+        bool Scan(ulong address, ulong stackEnd, string rootName, bool ofMain, Lazy<HashSet<ulong>> reported)
         {
             bool knownBase = stackEnd != 0;
             ulong end = knownBase ? stackEnd : address + Math.Min(MaxStackBytes, ulong.MaxValue - address);
@@ -1246,7 +1247,7 @@ internal sealed class HeapGraph
                 for (int offset = 0; offset < read; offset += _pointerSize)
                 {
                     ReadOnlySpan<byte> bytes = buffer.AsSpan(offset, _pointerSize);
-                    AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, ofMain, pending, referenced);
+                    AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, ofMain, reported, pending, referenced);
                 }
 
                 address += (ulong)read;
@@ -1282,7 +1283,7 @@ internal sealed class HeapGraph
 
         foreach (ulong address in thread.EnumerateStackRoots().Where(r => r.StackFrame?.StackPointer == entryPoint.StackPointer).Select(static r => r.Object.Address).Distinct())
         {
-            if (_marks.InHeap(address) && !_marks.IsReached(address) && IsObject(address) && !IsDamaged(address) && !IsThreadStorage(address))
+            if (_marks.InHeap(address) && !_marks.IsReached(address) && IsObject(address) && !IsThreadStorage(address))
             {
                 Mark(new HeapRoot(RootKind.Stack, StackRootName(thread.ManagedThreadId), address) { OfMain = true }, pending);
                 _variablesOfMain.Add(address);
@@ -1487,8 +1488,11 @@ internal sealed class HeapGraph
         return 0;
     }
 
+    // A word with the address of a damaged object is most often left from earlier work: what the object references has been
+    // freed or moved since. It counts when the runtime reports it too, as when a native copy damaged an object in use.
+    // reported: the objects that the runtime reports for the thread's stack.
     // referenced: the objects the thread's stack was already found to reference.
-    private void AddStackWord(ulong word, string rootName, bool ofMain, Stack<MarkFrame> pending, HashSet<ulong> referenced)
+    private void AddStackWord(ulong word, string rootName, bool ofMain, Lazy<HashSet<ulong>> reported, Stack<MarkFrame> pending, HashSet<ulong> referenced)
     {
         if (_variablesOfMain.Remove(word))
         {
@@ -1498,7 +1502,7 @@ internal sealed class HeapGraph
         {
             _marks.AddReferrer(word);
         }
-        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && !IsDamaged(word) && !IsThreadStorage(word))
+        else if (word % (ulong)_pointerSize == 0 && _marks.InHeap(word) && IsObject(word) && (!IsDamaged(word) || reported.Value.Contains(word)) && !IsThreadStorage(word))
         {
             Mark(new HeapRoot(RootKind.Stack, rootName, word) { OfMain = ofMain }, pending);
         }

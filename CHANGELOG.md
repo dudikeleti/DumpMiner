@@ -414,6 +414,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   one that a thread waits for with `Monitor.Wait` has. What only that object holds was
   missing from the live heap with it. ClrMD reads no sync blocks from such dumps, and
   DumpMiner took its word that the object is damaged.
+- An object that only a thread's stack holds also counted as garbage when one of its
+  references is wrong, as after native code wrote over it: `roots` said so of the very object
+  whose damage crashed the program. It is live now when the runtime reports it too.
 - `stack` did not say that what a frame holds may be inexact (`stopped-outside-safe-point`) when
   the thread stopped in it between a call of native code and the end of that call's bookkeeping.
 - A command could hang after it had printed its result, once in thousands of runs:
