@@ -1785,6 +1785,7 @@ public sealed class CorpusLabelTests
                     ClrObject[] calls = [.. dump.Objects(callType)];
                     Assert.Equal(facts["calls"]!.GetValue<int>(), calls.Length);
                     Assert.All(calls, c => Assert.Equal("System.Text.StringBuilder", c.ReadObjectField(field).Type?.DisplayName));
+                    Assert.Equal(calls.Length, switchboard.ReadObjectField(OpenDump.SplitMember(facts["heldIn"]!.GetValue<string>()).Member).AsArray().Length);
                     long text = 2L * calls.Length * facts["characters"]!.GetValue<int>();
                     long heapBytes = dump.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Sum(o => (long)o.Size);
                     Assert.True(text * 2 > heapBytes, $"the transcripts take {text:N0} of {heapBytes:N0} heap bytes");

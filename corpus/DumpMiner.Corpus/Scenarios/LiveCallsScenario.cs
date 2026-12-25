@@ -45,6 +45,7 @@ internal sealed class LiveCallsScenario : Scenario
             ["threads"] = new JsonArray(transcriber.ManagedThreadId, supervisor.ManagedThreadId),
             ["holderType"] = typeof(Switchboard).FullName,
             ["heldBy"] = $"{typeof(LiveCall).FullName}._transcript",
+            ["heldIn"] = $"{typeof(Switchboard).FullName}._calls",
             ["calls"] = Calls,
             ["characters"] = Characters,
         };

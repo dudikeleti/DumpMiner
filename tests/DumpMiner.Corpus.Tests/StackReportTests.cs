@@ -406,7 +406,13 @@ public sealed class StackReportTests
             // The compiler gives no line to the code that starts an async method's state machine, whose MoveNext it called.
             if (frame.SourceNote is SourceNote.NoSequencePoint)
             {
+                // Nor to the members that it writes for a record.
                 int dot = frame.Name.LastIndexOf('.');
+                if (frame.Name[dot..] is ".GetHashCode" or ".Equals")
+                {
+                    return;
+                }
+
                 Assert.Contains(program, f => f.Name.StartsWith($"{frame.Name[..dot]}+<{frame.Name[(dot + 1)..]}>d__", StringComparison.Ordinal) && f.Name.EndsWith(".MoveNext", StringComparison.Ordinal));
                 return;
             }

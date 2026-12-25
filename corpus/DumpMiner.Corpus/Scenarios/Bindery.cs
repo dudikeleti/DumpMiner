@@ -38,7 +38,7 @@ internal static class Fonts
 /// <summary>A machine that folds sheets, and lets nobody take them while it moves.</summary>
 internal sealed class FoldingMachine
 {
-    private readonly List<string> _sheets = ["cover"];
+    private readonly List<string> _sheets = [];
     private readonly ManualResetEventSlim _stopped = new();
 
     /// <summary>Holds the lock of the sheets and waits until the machine has stopped.</summary>
@@ -69,7 +69,7 @@ internal sealed class FoldingMachine
 /// <summary>A <see cref="FoldingMachine"/> with a switch that stops it at once.</summary>
 internal sealed class StitchingMachine
 {
-    private readonly List<string> _sheets = ["cover"];
+    private readonly List<string> _sheets = [];
     private readonly ManualResetEventSlim _stopped = new();
 
     [MethodImpl(MethodImplOptions.NoInlining)]

@@ -27,11 +27,12 @@ public sealed class LargestHoldingTests
     {
         AnalysisReport report = Analyze(id, out JsonObject facts, out LargestHolding? holding);
         string field = facts["heldBy"]!.GetValue<string>();
+        string container = facts["heldIn"]!.GetValue<string>();
 
-        Assert.Equal(("System.Char[]", field), (holding?.Type, holding?.Field));
+        Assert.Equal(("System.Char[]", field, container), (holding?.Type, holding?.Field, holding?.Container));
         AssertNearlyAll(2L * facts["calls"]!.GetValue<int>() * facts["characters"]!.GetValue<int>(), holding!.Bytes);
-        AssertStated(report, holding, $" System.Char[] objects, held through {field}.");
-        Assert.Contains(Subject.Field(field), Assert.Single(report.Rules).Subjects);
+        AssertStated(report, holding, $" System.Char[] objects, which {container} holds through {field}.");
+        Assert.Equal([Subject.Field(container), Subject.Field(field), Subject.Type("System.Char[]")], Assert.Single(report.Rules).Subjects);
     }
 
     [Theory]

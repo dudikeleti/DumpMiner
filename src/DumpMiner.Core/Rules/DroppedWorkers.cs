@@ -41,6 +41,7 @@ internal static class DroppedWorkers
             .GroupBy(static r => ClrMapping.MethodName(r.Method!), StringComparer.Ordinal)
             .Where(static g => g.Count() >= MinDropped + MinKept)
             .SelectMany(static g => g)
+            .DistinctBy(static r => r.Stack)
             .ToDictionary(static r => r.Stack, static r => r.Method!, StringComparer.Ordinal);
         if (runs.Count == 0)
         {
