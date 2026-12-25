@@ -32,6 +32,7 @@ that walk the heap, so a first verdict is available early.
 | [DM0107](DM0107.md) | Memory cache without a size limit | `memory-growth` | heap | objects |
 | [DM0108](DM0108.md) | Database context that tracks entities it is done with | `memory-growth` | heap | objects |
 | [DM0109](DM0109.md) | Keys that share hash codes | `hash-collisions` | heap | objects |
+| [DM0110](DM0110.md) | Backlog in a queue without a limit | `memory-growth` | heap | objects |
 | [DM0200](DM0200.md) | Native memory outside the runtime | `native-memory` | stacks | objects |
 | [DM0201](DM0201.md) | Same assembly loaded again and again | `repeated-assembly` | heap | objects |
 

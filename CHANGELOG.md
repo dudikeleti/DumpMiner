@@ -68,12 +68,19 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   or that continues such a task, for `Thread.Join`, or for a cancellation callback
   when its registration is disposed, and says what each thread of the cycle waits
   for. So `Task.WaitAll` under a lock that the tasks need is a deadlock in the
-  report, where it was lock contention before.
+  report, where it was lock contention before. It also follows a thread that waits for a
+  static constructor that another one runs, on .NET 9 and later, and a task that waits
+  for its child tasks. A deadlock through an event or a semaphore is found when the
+  program's code shows that only a thread of the cycle can give the signal, with medium
+  confidence ([DM0003](docs/rules/DM0003.md)).
 - DM0100 finds leaks through subscriptions that are not events: callbacks registered
   with a cancellation token and never disposed, linked cancellation token sources
   among them, observers of an Rx subject, recipients of the MVVM Toolkit's
   `StrongReferenceMessenger`, and collections of handlers, such as the one behind
-  `NetworkChange.NetworkAddressChanged` or that of an event aggregator. Finished
+  `NetworkChange.NetworkAddressChanged` or that of an event aggregator. It also finds
+  those that a library keeps an object of its own for: waits registered with the thread
+  pool, the observable instruments of a `Meter`, and the listeners of
+  `IOptionsMonitor<T>.OnChange`. Finished
   requests that are still registered with `ApplicationStopping` were "No known problem
   was found" before.
 - DM0004 also reports threads that wait for the writer of a `ReaderWriterLockSlim`,
@@ -88,6 +95,26 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   its timers, as DM0100 does for events, so an object that two timers call, or whose
   children point back at it, is found as well
   ([DM0105](docs/rules/DM0105.md)).
+- DM0105 also reports `CancellationTokenSource` objects with a time-out that nothing
+  disposed, when they keep much memory alive until it goes off, and objects that the
+  program dropped while the threads they started still work on them, when it keeps others
+  of their type ([DM0105](docs/rules/DM0105.md)).
+- DM0110, a new rule: many items that wait in a queue without a limit, such as an
+  unbounded channel, a dataflow block without a `BoundedCapacity` or a
+  `BlockingCollection` without a capacity, and keep much of the heap alive. DM0101 does
+  not see them, since something is removed all the time, only too slowly
+  ([DM0110](docs/rules/DM0110.md)).
+- DM0101 also finds large tables whose entries no look-up finds again, since their keys
+  are compared by reference: a class without `Equals`, or a record with an array in it,
+  that is made anew for each request. It reads the keys and says how many different
+  contents they have. It covers `ConcurrentDictionary`, and tables that entries are
+  removed from. `PriorityQueue` and the sorted collections are now looked at too
+  ([DM0101](docs/rules/DM0101.md#entries-that-no-look-up-finds-again)).
+- DM0106 finds a table that keeps `HttpClient`s to use them again but never does, for
+  the same reason ([DM0106](docs/rules/DM0106.md#clients-in-a-table-whose-keys-never-match)).
+- What a variable of `Main` holds counts as kept by the program, as what a static field
+  holds does: DM0100, DM0101, DM0106 and DM0110 took it for work in progress and left it
+  out.
 - DM0108 also reports Entity Framework Core contexts that a scope or a thread still
   uses, when what they track is thousands of entities with hardly a change to save: a
   job that keeps one context for all its batches, or a context per thread. The
@@ -111,6 +138,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `StartAsync` for `ApplicationStarted`, which the host signals only once every
   `StartAsync` has returned. It names the service and the call that waits. In `async`,
   such a chain waits for `application-start`. "No known problem was found" before
+  ([DM0010](docs/rules/DM0010.md)).
+- DM0010 finds calls that wait for an HTTP connection, when every connection that the
+  handler allows to a server is held by a response that nothing reads or disposes, and
+  names what keeps the responses. It also finds calls and threads that wait for a process
+  to end whose redirected output nothing reads, with low confidence
   ([DM0010](docs/rules/DM0010.md)).
 - DM0005 finds two waits of the finalizer thread that do not look like one: for a
   lock inside a native library, such as the one SQLite holds for a connection
@@ -171,6 +203,19 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 
 ### Fixed
 
+- DM0101 missed each `Queue<T>` that had grown: the queue counts a change when it moves to
+  a larger array, which the rule took for a removed item.
+- DM0101 reported a collection that a program replaces with a new one from time to time,
+  such as a snapshot that a timer builds again or one of a cache's two generations. It
+  reads the program's code now, and says that the collection starts again
+  ([DM0101](docs/rules/DM0101.md#collections-that-are-replaced)).
+- Memory that a static field of a generic class holds, such as `Cache<Order>.Items`, was
+  shown as held by a handle to an `Object[]`, on .NET 9 and later. The findings and the
+  graphs name the field.
+- DM0101 and the verdict name the place in the program that holds a collection, also when
+  objects of libraries are in between.
+- DM0004, DM0006 and DM0007 named a method of .NET's `Parallel` as the one that blocks
+  when the compiler had put the program's method into it.
 - DM0001 took an exception for one that nothing had caught when the catch block that
   caught it has a filter (`when`), or when the thread was still in a `finally` block or
   in the `Dispose` of a `using` statement on the way to the catch block. A thread that
@@ -190,7 +235,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - DM0008 asked for 50 threads with the same stack, outside the thread pool, and so
   reported programs that keep a thread for each of some tens of devices or consumers.
   It asks for 100 now; from 50 on, the verdict of a dump with no problem says that the
-  threads are there ([DM0008](docs/rules/DM0008.md)).
+  threads are there. It also counted threads by their stacks, and so missed a thread for
+  each client when the clients waited in different places, and it left out threads that
+  a library runs with none of the program's methods on them, such as those of Rx's
+  `TaskPoolScheduler`. It counts them by the method they run now
+  ([DM0008](docs/rules/DM0008.md)).
 - DM0100 found an event leak only when a single handler was all that referenced each
   leaked object. It said "ruled out" of objects that listened to two events, that
   subscribed twice, that kept their handler in a field, or whose own children point

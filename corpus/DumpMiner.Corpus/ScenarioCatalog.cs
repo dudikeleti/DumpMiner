@@ -141,6 +141,8 @@ internal static class ScenarioCatalog
         MappedFilesScenario.Managed,
         MappedFilesScenario.Native,
         new ParkedThreadsScenario(),
+        ManyThreadsScenario.OfALibrary,
+        ManyThreadsScenario.InTwoWaits,
         new DedicatedWorkersScenario(),
         new EventWorkersScenario(),
         ManyPoolThreadsScenario.Blocked,

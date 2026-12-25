@@ -8,7 +8,7 @@ using DumpMiner.Rules;
 
 namespace DumpMiner.Tests.Corpus;
 
-/// <summary>DM0008 on the corpus: many threads started outside the thread pool with one stack, and dedicated threads that are not too many.</summary>
+/// <summary>DM0008 on the corpus: many threads outside the thread pool that run one method, and dedicated threads that are not too many.</summary>
 public sealed class ExcessiveThreadsRuleTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -29,7 +29,7 @@ public sealed class ExcessiveThreadsRuleTests
         if (run.Outcome == RuleOutcome.RuledOut)
         {
             Assert.Matches(
-                $@"^(No thread outside the thread pool runs a method of the program\.|No two threads outside the thread pool that run methods of the program share a stack\.|At most (?:[2-9]|[1-9]\d+) threads outside the thread pool that run methods of the program share a stack, in .+; a finding needs {ExcessiveThreadsRule.MinThreads}\.)$",
+                $@"^(No thread outside the thread pool runs a method of the program or of a library\.|No two threads outside the thread pool run the same method of the program or of a library\.|At most (?:[2-9]|[1-9]\d+) threads outside the thread pool run the same method, [^;]+; a finding needs {ExcessiveThreadsRule.MinThreads}\.)$",
                 run.Message);
         }
     }
@@ -60,6 +60,37 @@ public sealed class ExcessiveThreadsRuleTests
         ThreadGroupEvidence stack = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>());
         Assert.Equal(threads, stack.Threads.Count);
         Assert.Contains(stack.Frames, f => f.Name == method);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_of_one_method_are_counted_together_whatever_they_wait_for(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["sameMethodThreads"] is not { } sameMethodThreads)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        int threads = sameMethodThreads.GetValue<int>();
+        string method = corpusCase.Facts["sameMethod"]!.GetValue<string>();
+        Finding finding = Assert.Single(report.Findings);
+        Assert.Equal([Subject.Method(method)], finding.Subjects);
+        CounterEvidence count = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>());
+        Assert.Equal(threads, count.Value);
+
+        // The stacks are cited in the order of their threads, and the finding says so when there is only one.
+        int[] stacks = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>().Select(static s => s.Threads.Count)];
+        Assert.InRange(stacks.Length, 1, 3);
+        Assert.Equal(stacks.OrderDescending(), stacks);
+        Assert.True(stacks.Sum() <= threads);
+        Assert.Equal($"{threads} threads outside the thread pool run {method}{(stacks[0] == threads ? " with the same stack" : "")}.", finding.Message.Text);
+        if (corpusCase.Facts["largestStack"] is { } largest)
+        {
+            Assert.Equal([largest.GetValue<int>(), threads - largest.GetValue<int>()], stacks);
+        }
     }
 
     [Theory]
@@ -122,7 +153,7 @@ public sealed class ExcessiveThreadsRuleTests
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
         string method = corpusCase.Facts["workerMethod"]!.GetValue<string>();
         Assert.Equal(
-            string.Create(CultureInfo.InvariantCulture, $"At most {workers.GetValue<int>()} threads outside the thread pool that run methods of the program share a stack, in {method}; a finding needs {ExcessiveThreadsRule.MinThreads}."),
+            string.Create(CultureInfo.InvariantCulture, $"At most {workers.GetValue<int>()} threads outside the thread pool run the same method, {method}; a finding needs {ExcessiveThreadsRule.MinThreads}."),
             run.Message);
 
         // Too few to be a problem, but enough for the verdict to say so.
@@ -183,7 +214,7 @@ public sealed class ExcessiveThreadsRuleTests
         Assert.Equal($"{inspections.GetValue<int>()} threads of the thread pool are blocked in {inspecting} at the same time.", report.Findings[0].Message.Text);
         Assert.Equal(dedicated.Select(Subject.Method), report.Findings.Skip(1).Select(static f => Assert.Single(f.Subjects)));
 
-        // A stack needs as many threads as the bar: the pollers of a kind of device make it, one more do not.
+        // A method needs as many threads as the bar: the pollers of a kind of device make it, one more do not.
         int pollers = corpusCase.Facts["pollersPerDevice"]!.GetValue<int>();
         Assert.Equal(dedicated.Length, Analyze(corpusCase, minThreads: pollers).Findings.Count);
         Assert.Equal([Subject.Method(dedicated[0])], Assert.Single(Analyze(corpusCase, minThreads: pollers + 1).Findings).Subjects);

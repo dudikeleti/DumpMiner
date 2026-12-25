@@ -10,8 +10,8 @@ using static DumpMiner.Rules.HeapFindings;
 
 namespace DumpMiner.Rules;
 
-/// <summary>DM0008: many threads that the program started outside the thread pool share one stack.</summary>
-/// <param name="minThreads">How many threads with one stack make a finding; a lower bar than the pool's holds for the pool too.</param>
+/// <summary>DM0008: many threads outside the thread pool run one method of the program or of a library.</summary>
+/// <param name="minThreads">How many threads of one method make a finding; a lower bar than the pool's holds for the pool too.</param>
 internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule.MinThreads) : IRule
 {
     // A fixed pool of one or two dedicated workers per core stays below this on a machine of up to 48 cores, and so does a
@@ -25,7 +25,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
     // From here a group of threads is a fact that the verdict repeats, though no finding.
     private const int NotableThreads = 50;
 
-    // Stacks cited for threads of the pool that one method blocks.
+    // Stacks cited for the threads of one method.
     private const int MaxStacks = 3;
 
     private readonly int _minThreads = minThreads >= 2 ? minThreads : throw new ArgumentOutOfRangeException(nameof(minThreads));
@@ -40,69 +40,80 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.None,
         Description =
-            $"Reports {minThreads} or more threads that the program started outside the thread pool and whose stacks are "
-            + "the same, as when a server dedicates a thread to each client, request or item of work. Each thread "
-            + "reserves a stack of its own and the operating system schedules it, so their number follows the load "
-            + "instead of the machine, and most of them wait. Thread-pool threads, and threads with no method of the "
-            + $"program on their stack, are not counted. One finding per stack, at most {MaxFindings} findings, most "
-            + $"threads first. Also reports {Math.Min(minThreads, MinPoolThreads)} or more threads of the thread pool that one method of the program "
+            $"Reports {minThreads} or more threads outside the thread pool that run one method, as when a server "
+            + "dedicates a thread to each client, request or item of work. Each thread reserves a stack of its own and "
+            + "the operating system schedules it, so their number follows the load instead of the machine, and most of "
+            + "them wait. The method is the outermost one of the program on the stack; where a library runs the threads "
+            + "with no method of the program on them, as Rx does for observers on the task pool, the outermost one of "
+            + $"the library. Thread-pool threads are not counted. One finding per method, at most {MaxFindings} findings, "
+            + $"most threads first. Also reports {Math.Min(minThreads, MinPoolThreads)} or more threads of the thread pool that one method of the program "
             + "blocks at the same time, asleep, waiting for a signal or in synchronous I/O, when no other finding is about "
             + "that method: a parallel loop without a limit over calls that block, with the pool's minimum raised, starts a "
             + "thread for each call.",
         MessageFormat = CompositeFormat.Parse("{0} outside the thread pool run {1} with the same stack."),
-        OtherMessageFormats = [PoolThreads],
+        OtherMessageFormats = [OneMethod, PoolThreads],
     };
+
+    private static readonly CompositeFormat OneMethod = CompositeFormat.Parse("{0} outside the thread pool run {1}.");
 
     private static readonly CompositeFormat PoolThreads = CompositeFormat.Parse("{0} of the thread pool are blocked in {1} at the same time.");
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
-        // The threads of each stack, the thread pool's and the runtime's own left out.
-        Dictionary<ThreadGroupEvidence, int> threads = new(ReferenceEqualityComparer.Instance);
+        // The threads of each method, by their stacks, the thread pool's and the runtime's own left out.
+        Dictionary<string, List<ThreadGroupEvidence>> stacks = new(StringComparer.Ordinal);
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (activity.IsThreadPoolThread || activity.Thread.IsFinalizer || activity.Thread.IsGc ||
-                context.Stacks.GroupOf(activity.Thread) is not { } group)
+                context.Stacks.GroupOf(activity.Thread) is not { } group || (StartedIn(group.Frames) ?? StartedInLibrary(group.Frames)) is not { } method)
             {
                 continue;
             }
 
-            threads[group] = threads.GetValueOrDefault(group) + 1;
+            if (!stacks.TryGetValue(method, out var threads))
+            {
+                stacks.Add(method, threads = []);
+            }
+
+            threads.Add(group);
         }
 
-        List<(ThreadGroupEvidence Group, int Threads, string Method)> started = [.. threads
-            .Select(static g => (Group: g.Key, Threads: g.Value, Method: StartedIn(g.Key.Frames)))
-            .Where(static g => g.Method is not null)
-            .Select(static g => (g.Group, g.Threads, Method: g.Method!))
-            .OrderByDescending(static g => g.Threads)
-            .ThenBy(static g => g.Method, StringComparer.Ordinal)];
-        var many = started.Where(g => g.Threads >= _minThreads).Take(MaxFindings).ToList();
+        List<Started> started = [.. stacks
+            .Select(static s => new Started(s.Key, s.Value.Count, [.. s.Value
+                .CountBy<ThreadGroupEvidence, ThreadGroupEvidence>(static g => g, ReferenceEqualityComparer.Instance)
+                .OrderByDescending(static g => g.Value)
+                .Select(static g => g.Key)]))
+            .OrderByDescending(static s => s.Threads)
+            .ThenBy(static s => s.Method, StringComparer.Ordinal)];
+        var many = started.Where(s => s.Threads >= _minThreads).Take(MaxFindings).ToList();
         List<Finding> pool = [.. BlockedPoolThreads(context).Take(MaxFindings - many.Count).Select(g => ReportPool(context, g.Key, [.. g]))];
         if (many.Count == 0 && pool.Count == 0)
         {
             if (started.Count == 0)
             {
-                return new RuledOut("No thread outside the thread pool runs a method of the program.");
+                return new RuledOut("No thread outside the thread pool runs a method of the program or of a library.");
             }
 
-            var largest = started[0];
+            Started largest = started[0];
             if (largest.Threads == 1)
             {
-                return new RuledOut("No two threads outside the thread pool that run methods of the program share a stack.");
+                return new RuledOut("No two threads outside the thread pool run the same method of the program or of a library.");
             }
 
             return new RuledOut(string.Create(
                 CultureInfo.InvariantCulture,
-                $"At most {Count(largest.Threads)} threads outside the thread pool that run methods of the program share a stack, in {largest.Method}; a finding needs {_minThreads}."))
+                $"At most {Count(largest.Threads)} threads outside the thread pool run the same method, {largest.Method}; a finding needs {_minThreads}."))
             {
-                EvidenceIds = [context.AddEvidence(largest.Group)],
+                EvidenceIds = [.. largest.Stacks.Take(MaxStacks).Select(context.AddEvidence)],
                 Subjects = [Subject.Method(largest.Method)],
-                Notable = largest.Threads >= NotableThreads ? $"{Count(largest.Threads)} threads outside the thread pool run {largest.Method} with the same stack." : null,
+                Notable = largest.Threads >= NotableThreads
+                    ? string.Format(CultureInfo.InvariantCulture, largest.Stacks.Count == 1 ? Descriptor.MessageFormat : OneMethod, $"{Count(largest.Threads)} threads", largest.Method)
+                    : null,
             };
         }
 
-        return new Detected([.. pool, .. many.Select(g => Report(context, g.Group, g.Threads, g.Method))]);
+        return new Detected([.. pool, .. many.Select(s => Report(context, s))]);
     }
 
     /// <summary>
@@ -174,13 +185,15 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
         thread.Frames.Select(static f => f.Method).OfType<ClrMethod>()
             .Where(static m => RuleSupport.IsProgramFrame(ClrMapping.MethodName(m), ClrMapping.FileName(m.Type.Module.Name)));
 
-    private static Finding Report(RuleContext context, ThreadGroupEvidence group, int threads, string method)
+    private static Finding Report(RuleContext context, Started started)
     {
-        string stackId = context.AddEvidence(group);
+        (string method, int threads, IReadOnlyList<ThreadGroupEvidence> stacks) = started;
+        bool oneStack = stacks.Count == 1;
+        List<string> stackIds = [.. stacks.Take(MaxStacks).Select(context.AddEvidence)];
         string countId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"Threads outside the thread pool that run {method} with the same stack",
-            Name = "threads-with-one-stack",
+            Title = $"Threads outside the thread pool that run {method}{(oneStack ? " with the same stack" : "")}",
+            Name = oneStack ? "threads-with-one-stack" : "threads-with-one-method",
             Value = threads,
             Unit = CounterUnit.Count,
         });
@@ -192,10 +205,11 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             arguments:
             [
                 new MessageArgument { Text = $"{Count(threads)} threads", EvidenceId = countId },
-                new MessageArgument { Text = method, EvidenceId = stackId },
+                new MessageArgument { Text = method, EvidenceId = stackIds[0] },
             ],
             subjects: [Subject.Method(method)],
-            evidenceIds: [countId, stackId],
+            evidenceIds: [countId, .. stackIds],
+            messageFormat: oneStack ? null : OneMethod,
             doubt: $"One dump shows one moment, and {MinThreads} threads is a rule of thumb: a fixed pool of workers sized for a large machine looks the same.");
     }
 
@@ -204,13 +218,24 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
     /// did not generate, so a lambda that starts a thread names the method it calls; else the outermost local function,
     /// as top-level statements make; else the outermost generated method. Null when no frame is the program's.
     /// </summary>
-    internal static string? StartedIn(IReadOnlyList<Frame> frames)
+    internal static string? StartedIn(IReadOnlyList<Frame> frames) => Outermost(frames, static f => RuleSupport.IsProgramFrame(f.Name!, f.Module));
+
+    /// <summary>
+    /// The method of a library that the threads were started in, chosen as <see cref="StartedIn"/> does, where no method of
+    /// the program is on the stack; every named method outside .NET's core library counts. Null when there is none.
+    /// </summary>
+    internal static string? StartedInLibrary(IReadOnlyList<Frame> frames) => Outermost(
+        frames,
+        static f => f.Module is { } module && !module.Equals("System.Private.CoreLib.dll", StringComparison.OrdinalIgnoreCase) && !module.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) &&
+            !f.Name!.StartsWith("?.", StringComparison.Ordinal) && !f.Name.EndsWith(".?", StringComparison.Ordinal));
+
+    private static string? Outermost(IReadOnlyList<Frame> frames, Func<Frame, bool> counts)
     {
         string? generated = null;
         bool localFunction = false;
         for (int i = frames.Count - 1; i >= 0; i--)
         {
-            if (frames[i] is not { Kind: FrameKind.Managed, Name: { } name } frame || !RuleSupport.IsProgramFrame(name, frame.Module))
+            if (frames[i] is not { Kind: FrameKind.Managed, Name: { } name } frame || !counts(frame))
             {
                 continue;
             }
@@ -256,4 +281,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
 
         return false;
     }
+
+    /// <summary>Threads that one method was started on, and their different stacks, the one with the most threads first.</summary>
+    private sealed record Started(string Method, int Threads, IReadOnlyList<ThreadGroupEvidence> Stacks);
 }

@@ -59,8 +59,10 @@ internal sealed class HttpClientMisuseRule : IRule
             + "handlers that connect the same way. A garbage collection frees the dropped handlers, so a dump taken right "
             + $"after one can miss the problem. At most {MaxFindings} findings, largest first; each also counts the handlers "
             + "to that origin still in use, and names the program's async methods whose running calls, or the "
-            + "System.Net.Http calls they await, hold two or more different ones of them. .NET Framework, whose HttpClient "
-            + "pools connections in another way, is not checked, so the problem is not ruled out there.",
+            + "System.Net.Http calls they await, hold two or more different ones of them. It also "
+            + $"reports a table that keeps {MinHandlers} or more handlers to one origin, but whose keys never match, so that no "
+            + "look-up finds the client made before: half of them or more have the same content as another one. .NET Framework, "
+            + "whose HttpClient pools connections in another way, is not checked, so the problem is not ruled out there.",
         MessageFormat = CompositeFormat.Parse("{0} HttpClient handlers, each with its own connection pool to {1}, were dropped: a handler made for each use, whose connections no other request reuses."),
         OtherMessageFormats = [Channels, LostClients.Message],
     };

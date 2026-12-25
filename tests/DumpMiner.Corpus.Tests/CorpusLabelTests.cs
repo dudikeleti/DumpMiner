@@ -1475,6 +1475,20 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "library-threads":
+            case "till-threads":
+                {
+                    // As many threads outside the pool have the method on their stacks, and all of them wait.
+                    string method = facts["sameMethod"]!.GetValue<string>();
+                    var threads = dump.Runtime.Threads.Where(t => t.IsAlive && OpenDump.Frames(t).Contains(method)).ToList();
+                    Assert.Equal(facts["sameMethodThreads"]!.GetValue<int>(), threads.Count);
+                    Assert.DoesNotContain(threads, static t => t.State.HasFlag(ClrThreadState.TS_TPWorkerThread));
+                    Assert.All(threads, t => Assert.Empty(dump.LockWaits(t)));
+                    string next = "DumpMiner.Corpus.Scenarios.Bakeries.Till.ReadArticle";
+                    Assert.Equal(facts["largestStack"]?.GetValue<int>() ?? 0, threads.Count(t => OpenDump.Frames(t).Contains(next)));
+                    break;
+                }
+
             case "parked-threads":
                 {
                     string method = facts["threadMethod"]!.GetValue<string>();

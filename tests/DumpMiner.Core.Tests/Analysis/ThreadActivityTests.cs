@@ -603,6 +603,22 @@ public sealed class ThreadActivityTests
         Assert.Equal(expected, ThreadActivity.WaitsUntilCompletion(frames, callerIndex: 5));
     }
 
+    [Fact]
+    public void A_task_run_synchronously_on_another_thread_is_waited_for_until_it_completes()
+    {
+        FrameDescription[] frames =
+        [
+            Transition,
+            Core("System.Threading.ManualResetEventSlim", "Wait"),
+            Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"),
+            Core("System.Threading.Tasks.Task", "InternalRunSynchronously"),
+            Core("System.Threading.Tasks.Task", "RunSynchronously"),
+            App("Orders.Screen", "RefreshTotal"),
+        ];
+
+        Assert.True(ThreadActivity.WaitsUntilCompletion(frames, callerIndex: 5));
+    }
+
     [Theory]
     [InlineData("System.Threading.Tasks.Task.Wait()", true)]
     [InlineData("System.Threading.Tasks.Task.WaitAll(System.Threading.Tasks.Task[])", true)]
