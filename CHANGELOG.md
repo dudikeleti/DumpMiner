@@ -140,6 +140,14 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   that makes the call, and what holds the contexts. Nearly all of what such copies
   take is outside the managed heap, so DM0200 at best said that native memory was
   large ([DM0201](docs/rules/DM0201.md)).
+- DM0109, a new rule: a dictionary or a set whose keys share a few hash codes, so that
+  each look-up compares hundreds of keys. The usual source is a struct without a
+  `GetHashCode` of its own, which .NET hashes by its first field alone. The rule reads
+  the hash codes that `Dictionary`, `HashSet` and `ConcurrentDictionary` keep, and names
+  the type of the keys, the `GetHashCode` of the program that makes the codes, the field
+  that holds the table, and the thread that is in the middle of a look-up. A process that
+  spent a whole processor so was "No known problem was found" before
+  ([DM0109](docs/rules/DM0109.md)).
 - "No known problem was found" now says where most of the memory is, when more than
   half of the live heap, and at least 16 MiB, is in one place that no rule reports,
   because several roots share it or only a thread's stack holds it: what the objects

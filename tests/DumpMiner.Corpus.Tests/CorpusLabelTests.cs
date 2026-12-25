@@ -34,6 +34,7 @@ public sealed class CorpusLabelTests
         "native-memory", "repeated-assembly", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
         "exception-storm",
         "high-cpu",
+        "hash-collisions",
         "fatal-error",
         "invalid-il",
         "missing-value",
@@ -1355,6 +1356,46 @@ public sealed class CorpusLabelTests
                     Assert.Equal(3, threads.Length);
                     Assert.All(threads, t => Assert.Equal(method, RunningMethod(t)));
                     AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Pricing.PriceSolver._running"));
+                    break;
+                }
+
+            case "colliding-struct-keys":
+                {
+                    // Every route is there, and only the few depots make hash codes.
+                    JsonNode table = Assert.Single(facts["tables"]!.AsArray())!;
+                    ClrObject[] keys = [.. dump.Objects("System.Collections.Generic.Dictionary<DumpMiner.Corpus.Scenarios.RoutePlanning.RouteKey, System.Int32>")];
+                    Assert.Equal(dump.StaticObject(table["field"]!.GetValue<string>()).Address, Assert.Single(keys).Address);
+                    ClrValueType[] routes = [.. TableEntries(keys[0]).Select(static e => e.ReadValueTypeField("key"))];
+                    Assert.Equal(table["keys"]!.GetValue<int>(), routes.Select(static r => (r.ReadStringField("Depot"), r.ReadField<int>("From"), r.ReadField<int>("To"))).Distinct().Count());
+                    Assert.Equal(table["hashCodes"]!.GetValue<int>(), routes.Select(static r => r.ReadStringField("Depot")).Distinct().Count());
+                    AssertRunsIn(dump.Thread(table["thread"]!.GetValue<int>()), table["lookUp"]!.GetValue<string>());
+                    break;
+                }
+
+            case "colliding-hash-methods":
+                {
+                    // The hash methods, applied to the keys that are there.
+                    ClrObject map = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.RoutePlanning.RouteMap"));
+                    JsonArray tables = facts["tables"]!.AsArray();
+                    (int X, int Y)[] cells = [.. TableEntries(map.ReadObjectField("_visited")).Select(static e => e.ReadValueTypeField("Value")).Select(static c => (c.ReadField<int>("<X>k__BackingField"), c.ReadField<int>("<Y>k__BackingField")))];
+                    Assert.Equal(tables[0]!["keys"]!.GetValue<int>(), cells.Distinct().Count());
+                    Assert.Equal(tables[0]!["hashCodes"]!.GetValue<int>(), cells.Select(static c => c.X ^ c.Y).Distinct().Count());
+                    string[] plates = [.. dump.Objects($"{map.ReadObjectField("_vans").Type!.DisplayName}+Node").Select(static n => n.ReadObjectField("_key").AsString()!)];
+                    Assert.Equal(tables[1]!["keys"]!.GetValue<int>(), plates.Distinct().Count());
+                    Assert.Equal(tables[1]!["hashCodes"]!.GetValue<int>(), plates.Select(static p => p.Replace("-", "", StringComparison.Ordinal).Length).Distinct().Count());
+                    AssertRunsIn(dump.Thread(tables[1]!["thread"]!.GetValue<int>()), tables[1]!["lookUp"]!.GetValue<string>());
+                    break;
+                }
+
+            case "large-hash-tables":
+                {
+                    ClrObject tables = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.RoutePlanning.DepotTables"));
+                    foreach ((string field, JsonNode? keys) in facts["tables"]!.AsObject())
+                    {
+                        ClrObject table = tables.ReadObjectField(field);
+                        Assert.Equal(keys!.GetValue<int>(), field == "_weights" ? dump.Objects($"{table.Type!.DisplayName}+Node").Count() : TableEntries(table).Count());
+                    }
+
                     break;
                 }
 
@@ -2710,6 +2751,16 @@ public sealed class CorpusLabelTests
             .ToLookup(static m => m.IsDynamic ? "generated" : Path.IsPathRooted(m.Name) ? "file" : "bytes");
 
     /// <summary>The elements of a <c>List&lt;T&gt;</c> of references, empty slots included.</summary>
+    /// <summary>The entries in use of a dictionary or a set of .NET.</summary>
+    private static IEnumerable<ClrValueType> TableEntries(ClrObject table)
+    {
+        ClrArray entries = table.ReadObjectField("_entries").AsArray();
+        string next = table.Type!.Name!.StartsWith("System.Collections.Generic.HashSet", StringComparison.Ordinal) ? "Next" : "next";
+        return Enumerable.Range(0, table.ReadField<int>("_count")).Select(entries.GetStructValue).Where(e => e.ReadField<int>(next) >= -1);
+    }
+
+    private static void AssertRunsIn(ClrThread thread, string method) => Assert.Contains(method, OpenDump.Frames(thread));
+
     private static IEnumerable<ClrObject> ListItems(ClrObject list)
     {
         ClrArray items = list.ReadObjectField("_items").AsArray();

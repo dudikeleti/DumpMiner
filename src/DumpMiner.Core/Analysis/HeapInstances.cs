@@ -57,6 +57,9 @@ internal enum InstanceKind
     /// <summary>A <c>System.Exception</c> of any type, thrown or not.</summary>
     Exception,
 
+    /// <summary>A <c>System.Collections.Concurrent.ConcurrentDictionary</c>.</summary>
+    ConcurrentDictionary,
+
     /// <summary>A <c>System.Threading.SemaphoreSlim</c>: a gate that async calls wait for with <c>WaitAsync</c>.</summary>
     SemaphoreSlim,
 
@@ -133,6 +136,7 @@ internal sealed class HeapInstances
         SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
         ClrHosts.LifetimeType => InstanceKind.HostLifetime,
         { } name when ClrChannels.IsBounded(name) => InstanceKind.BoundedChannel,
+        { } name when name.StartsWith($"{HashSpread.ConcurrentDictionary}<", StringComparison.Ordinal) && name.EndsWith('>') => InstanceKind.ConcurrentDictionary,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
         _ when type.IsException => InstanceKind.Exception,
         _ when ClrMapping.IsOrDerivesFrom(type, ClrMemoryCaches.MemoryCacheType) => InstanceKind.MemoryCache,

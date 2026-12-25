@@ -35,6 +35,7 @@ internal static class BuiltInRules
         new LohFragmentationRule(),
         new TimerLeakRule(),
         new HttpClientMisuseRule(),
+        new HashCollisionsRule(),
         new NativeMemoryRule(),
         new RepeatedAssemblyRule(),
     ];

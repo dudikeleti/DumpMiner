@@ -136,6 +136,9 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `regex-backtracking` | four requests on a thread pool limited to four threads check listing titles, long runs of letters that end with `!`, in `ListingValidator.HasValidTitle` with an interpreted `^(\w+\s?)*$` and no match timeout: the nested quantifiers make the engine try exponentially many ways to split the letters, and three more requests wait in the pool's queue | live |
 | `regex-backtracking-compiled` | the same with `RegexOptions.Compiled`, whose code the runtime makes at run time, so the innermost frames have no method the dump can name | live |
 | `regex-scan` | trap: one thread counts the SKUs of a 3 MB feed with `\bSKU-(?:\d+-)*\d+\b` in `FeedImport.CountSkus`, again for each of many feeds; the repeated group nests a quantifier, but each repetition ends with a hyphen that no digit matches, so a match takes one pass and the work ends | live |
+| `colliding-struct-keys` | `TravelTimes` keeps the minutes of 8,100 routes by `RouteKey`, a struct of a depot's name and two zones without a `GetHashCode` of its own, so .NET hashes it by the depot alone, of which there are four; the thread `Route planner` looks up routes all the time | live |
+| `colliding-hash-methods` | `RouteMap` keeps 40,000 visited cells in a set of `GridCell`, whose `GetHashCode` is `X ^ Y`, 256 values, and 1,500 vans in a `ConcurrentDictionary` with `PlateComparer`, whose `GetHashCode` is the length of the plate, the same for all; the thread `Van tracker` looks up vans all the time, and none uses the set | live |
+| `large-hash-tables` | trap: `DepotTables` keeps 20,000 keys in each of four tables, hashed by all of their parts or by a first field that differs from key to key, 18,000 stops in a fifth, hashed by a street that 18 of them share, and 300 keys with one hash code in a sixth; the thread `Parcel sorter` looks up parcels all the time | live |
 | `native-waits` | trap: three threads of `RelayServer.AcceptClients` block in `Socket.Accept` on a socket no client connects to; their innermost managed frames are the program's, and .NET does not mark the call as a wait, but they wait in the operating system | live |
 | `finalizer-touched-cache` | Linux only: the static list `ShipmentLog.Records` holds 120,000 shipment records, about 27 MB, that nothing ever trims, and the idle finalizer thread's stack holds the address of the list's array: a finalizer handed it to native code, which keeps it in the thread's native thread-local storage, at the top of its stack. The thread then waits in the runtime with no managed frame, so the garbage collector finds no references on its stack, and the word must not make the array look shared | live |
 | `delegate-kinds` | none (control case: any finding is a false positive); static fields of `RuleBook` hold one delegate of each kind, and the labels give the method each calls, whether it is static, and its target: an instance method of the generic class `PriceRule<String, Object>`; a multicast delegate that calls a lambda that captures nothing, an instance method and a static method; an instance method of another class; lambdas that capture a local variable, a field, and both; the extension method `Enumerable.Take` bound to the sequence it extends; an instance method and a virtual method with no object bound; two compiled expressions, methods emitted at run time, one of which ran once; and a delegate made for a function pointer | live |
@@ -170,8 +173,9 @@ create an `HttpClient` per use, `async-waits`, `async-busy-locks` and
 `loh-compacted` and `loh-mostly-live` are not a fragmented large object heap,
 `parked-threads` and `in-flight-work-set` are not native memory that nothing
 accounts for (nor a lock problem, a leak or memory growth), `dedicated-workers`
-and `idle-pool-threads` do not hold a thread for each item of work, `aspnetcore-slow-dependency` is
-not sync over async, `efcore-import-in-progress`, `efcore-units-of-work`,
+and `idle-pool-threads` do not hold a thread for each item of work,
+`large-hash-tables` has no table whose keys share a few hash codes,
+`aspnetcore-slow-dependency` is not sync over async, `efcore-import-in-progress`, `efcore-units-of-work`,
 `memory-cache-size-limit` and `runtime-caching-expiring` are not memory growth
 or a leak, `assemblies-in-use` loads no assembly that it does not need, and
 `report-in-progress`, `regex-scan` and `native-waits` do not keep processors
@@ -479,12 +483,14 @@ Problem categories:
 | `finalizer-backlog` | many objects wait in the finalization queue |
 | `loh-fragmentation` | most of the large object heap is free space between live objects, which the process keeps |
 | `native-memory` | much of the process's memory is native memory that no heap, stack, image or mapped file accounts for; its labels name no subject, because a dump does not record which code allocated it |
+| `repeated-assembly` | the same assembly was loaded or generated many times, and the copies stay although nothing uses them |
 | `unobserved-task-exception` | tasks faulted and no code observed their exceptions |
 | `timer-leak` | running timers keep alive objects that nothing in use references |
 | `http-client-misuse` | many `HttpClient` handlers each keep connections of their own to one origin, so requests do not share connections |
 | `async-hang` | async calls wait forever for tasks that nothing else can complete |
 | `exception-storm` | many exceptions of one type, thrown at one place, were caught and dropped since the last garbage collection |
 | `high-cpu` | threads run code of the program and wait for nothing, so each keeps a processor busy: a loop that never ends, a spin, a regular expression that backtracks without end |
+| `hash-collisions` | the keys of a large dictionary or set share a few hash codes, so each look-up compares many of them |
 | `missing-value` | an exception was thrown for a null or a zero in a field or an element, and other objects of the type, or other elements, can be compared with it |
 
 A series case folder holds the step dumps `step1.dmp`, `step2.dmp`, ..., an
