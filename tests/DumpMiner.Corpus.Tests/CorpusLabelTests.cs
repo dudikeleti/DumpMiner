@@ -722,14 +722,24 @@ public sealed class CorpusLabelTests
             case "mutex-contention":
             case "event-workers":
                 {
-                    // Every thread that waits has the handle of the same wait handle, which is of the type the label says. A stack can
-                    // still hold the handle of a wait that is over.
+                    // Every thread that waits has the same handle, and the wait handle that it belongs to is of the type the label
+                    // says. Where a Mutex with a name is a locked file, as on macOS, the threads of one process wait for a Mutex
+                    // without a name inside it, so they have the handles of both.
                     int[] waiters = [.. facts["waiters"]!.AsArray().Select(static w => w!.GetValue<int>())];
                     Assert.All(waiters, id => Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(id))));
                     HashSet<ulong>[] handles = [.. waiters.Select(id =>
                         dump.Thread(id).EnumerateStackRoots().Where(static r => r.Object.Type?.Name == "Microsoft.Win32.SafeHandles.SafeWaitHandle").Select(static r => r.Object.Address).ToHashSet())];
                     string type = corpusCase.Scenario == "event-workers" ? "System.Threading.AutoResetEvent" : "System.Threading.Mutex";
-                    Assert.Single(dump.Objects(type), o => handles.All(h => h.Contains(o.ReadObjectField("_waitHandle").Address)));
+                    ClrObject[] waited = [.. dump.Objects(type).Where(o => handles.All(h => h.Contains(o.ReadObjectField("_waitHandle").Address)))];
+                    if (corpusCase.Scenario == "named-mutex-contention")
+                    {
+                        Assert.Contains(dump.StaticObject("DumpMiner.Corpus.Scenarios.SharedFiles.Weighings").Address, waited.Select(static o => o.Address));
+                    }
+                    else
+                    {
+                        Assert.Single(waited);
+                    }
+
                     if (facts["owner"] is { } owner)
                     {
                         string method = owner["method"]?.GetValue<string>() ?? facts["waitingMethod"]!.GetValue<string>();

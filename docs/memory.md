@@ -139,8 +139,10 @@ Known limits:
   a 64 MiB writable region it wrote one page of. `writtenBytes` shows how much
   of `native-unclaimed` holds data.
 - On Linux and macOS, a core can merge a stack's mapping with writable memory
-  right above it. On x64 Linux the stack ends at the thread's control block;
-  elsewhere the merged memory counts as the stack's.
+  right above it. On x64 Linux the stack ends at the thread's control block, and
+  elsewhere where the runtime recorded the end of the stack. For a thread that
+  never ran .NET code the runtime has no record, so outside x64 Linux the merged
+  memory counts as that thread's stack.
 - The dyld shared cache holds every system library, loaded or not. The pages of
   it a macOS core holds count as native images, whichever library they belong
   to.

@@ -72,31 +72,44 @@ internal static class WaitHandles
     /// </summary>
     private static ClrObject? WaitedFor(ThreadActivity activity)
     {
-        if (activity is not { Blocking: Blocking.Wait, WaitsForTask: false, CallerIndex: > 0 } ||
-            activity.Frames.Take(activity.CallerIndex).LastOrDefault(static f => f.Method is not null)?.Method is not { } call || !IsWaitOne(call))
+        if (activity is not { Blocking: Blocking.Wait, WaitsForTask: false, CallerIndex: > 0 })
         {
             return null;
         }
 
-        ClrObject? waited = null;
-        foreach ((ClrObject obj, int index) in activity.Roots())
+        int call = activity.CallerIndex - 1;
+        while (call >= 0 && activity.Frames[call].Method is null)
         {
-            if (index <= activity.CallerIndex && obj.Type?.Name == SafeHandle && obj.Address != waited?.Address)
-            {
-                if (waited is not null)
-                {
-                    return null;
-                }
-
-                waited = obj;
-            }
+            call--;
         }
 
-        return waited;
+        if (call < 0 || !IsWaitOne(activity.Frames[call].Method!))
+        {
+            return null;
+        }
+
+        (ClrObject Object, int Index)[] handles = [.. activity.Roots().Where(r => r.Index <= activity.CallerIndex && r.Object.Type?.Name == SafeHandle)];
+        return HandleOf([.. handles.Select(static h => (h.Object.Address, h.Index))], call) is { } address ? handles.First(h => h.Object.Address == address).Object : null;
 
         static bool IsWaitOne(ClrMethod method) =>
             method.Type.Name is "System.Threading.WaitSubsystem" || (method.Type.Name is "System.Threading.WaitHandle" && ThreadActivity.CalledMethod(method.Name)?.StartsWith("WaitOne", StringComparison.Ordinal) == true);
     }
+
+    /// <summary>
+    /// The handle that a call waits for: the only one in the outermost of the call's frames that holds any, or else the only
+    /// one that any frame holds. One wait can be inside another: where .NET 11 locks a file for a <c>Mutex</c> with a name,
+    /// as on macOS and Linux Arm64, the threads of one process wait for a <c>Mutex</c> without a name first.
+    /// </summary>
+    /// <param name="handles">The handles that the thread's frames hold, each with the index of its frame.</param>
+    /// <param name="call">The index of the frame of <c>WaitOne</c> that the waiting method called.</param>
+    internal static ulong? HandleOf((ulong Handle, int Frame)[] handles, int call)
+    {
+        int outermost = handles.Select(static h => h.Frame).Where(f => f <= call).DefaultIfEmpty(-1).Max();
+        return Only(handles.Where(h => h.Frame == outermost)) ?? Only(handles);
+    }
+
+    private static ulong? Only(IEnumerable<(ulong Handle, int Frame)> handles) =>
+        handles.Select(static h => h.Handle).Distinct().Take(2).ToArray() is [var only] ? only : null;
 
     private static WaitHandleQueue Describe(ClrRuntime runtime, IReadOnlyList<ThreadActivity> activities, ClrObject handle, List<ThreadActivity> waiters)
     {

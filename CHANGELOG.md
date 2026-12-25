@@ -415,6 +415,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - The desktop app's Memory page said that an owner's size counts everything only the
   owner keeps alive. An owner of several objects can free more, since what only
   several of them together keep alive is not in its size. The page now says so.
+- On macOS and Arm64 Linux, `memory`, and the desktop app's Memory page, counted
+  whatever memory lay right above a thread's stack as part of the stack, such as a file
+  that the program maps. A stack ends now where the runtime recorded its end.
 - `memory`, and the desktop app's Memory page, left the code that the JIT compiler made
   out of a Linux dump of .NET 10, and counted it as native memory that nothing explains,
   which DM0200 reads. `runtime` had it right.
