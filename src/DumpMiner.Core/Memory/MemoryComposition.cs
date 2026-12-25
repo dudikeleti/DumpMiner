@@ -140,6 +140,8 @@ public static class MemoryComposition
 
         public MemoryMapKind Source { get; }
 
+        private bool IsCore => Source is MemoryMapKind.ElfCore or MemoryMapKind.MachOCore;
+
         public OutcomeReason? Reason { get; }
 
         public string? Note { get; }
@@ -169,7 +171,12 @@ public static class MemoryComposition
         public (IReadOnlyList<MemoryCategoryNode> Categories, IReadOnlyList<NativeBlock>? Unclaimed, long WalkMs) Compose(bool measureFreeSpace)
         {
             MemoryCategoryNode managed = ManagedHeap(measureFreeSpace, out long walkMs);
-            List<MemoryCategoryNode> categories = [managed, Runtime(), Stacks(), Images(), MappedFiles()];
+            MemoryCategoryNode runtime = Runtime();
+
+            // The handles of the views say where each starts and ends, while a stack's region can hold more than the stack: a
+            // core merges a region with one of the same protection right above it.
+            _unnamedFiles = Take(MappedViews());
+            List<MemoryCategoryNode> categories = [managed, runtime, Stacks(), Images(), MappedFiles()];
             if (!Complete)
             {
                 categories.Add(Leaf(MemoryCategory.NativeUnclaimed, null));
@@ -358,6 +365,7 @@ public static class MemoryComposition
             Dictionary<ulong, List<AddressRange>>? allocations = _map.Source == MemoryMapKind.MinidumpMemoryInfo
                 ? _map.Regions.Where(static r => r.Committed).GroupBy(static r => r.AllocationBase).ToDictionary(static g => g.Key, static g => g.Select(static r => r.Range).ToList())
                 : null;
+            Dictionary<uint, StackBounds> bounds = _runtime is null || allocations is not null ? [] : StackBounds.Read(_runtime);
             foreach (uint id in ids)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -368,21 +376,16 @@ public static class MemoryComposition
 
                 threads++;
 
-                // A Windows stack is one reservation whose committed part grows down. Elsewhere it is one mapping, with
-                // a guard page below it; a core can merge it with writable memory above it, and where the thread's
-                // control block marks the top of the stack, the claim ends there.
+                // A Windows stack is one reservation whose committed part grows down.
                 if (allocations is not null && allocations.TryGetValue(region.AllocationBase, out var parts))
                 {
                     stacks.AddRange(parts);
+                    continue;
                 }
-                else if (_map.ThreadPointers.TryGetValue(id, out ulong pointer) && pointer > stackPointer && pointer < region.Range.End)
-                {
-                    stacks.Add(region.Range with { End = Math.Min(region.Range.End, NextPage(pointer, _map.PageSize)) });
-                }
-                else
-                {
-                    stacks.Add(region.Range);
-                }
+
+                ulong? controlBlock = _map.ThreadPointers.TryGetValue(id, out ulong pointer) ? pointer : null;
+                ulong? stackBase = bounds.TryGetValue(id, out StackBounds own) ? own.Base : null;
+                stacks.Add(StackOf(region.Range, stackPointer, _map.Source == MemoryMapKind.MachOCore ? controlBlock ?? stackBase : controlBlock, stackBase, _map.PageSize));
             }
 
             return Leaf(MemoryCategory.Stacks, Claim(stacks)) with { Count = threads };
@@ -446,33 +449,27 @@ public static class MemoryComposition
                 return Leaf(MemoryCategory.MappedFiles, null);
             }
 
+            // A core names only the files of loaded modules, and does not tell any other mapped file or shared memory from
+            // private memory. Two things show them: the handles of the program's own views, and in an ELF core a segment
+            // that the process may only read, since a program writes to the memory it allocates.
             ulong named = Claim(Ranges(RegionBacking.Mapped));
-            _unnamedFiles = AddressRanges.From(UnnamedFiles()).Intersect(_unclaimed);
-            return Leaf(MemoryCategory.MappedFiles, named + Claim(_unnamedFiles.Ranges));
+            AddressRanges readOnly = IsCore ? Take(Committed(RegionBacking.Private).Where(static r => r.Protection == RegionProtection.Read).Select(static r => r.Range)) : AddressRanges.From([]);
+            _unnamedFiles = AddressRanges.From([.. _unnamedFiles.Ranges, .. readOnly.Ranges]);
+            return Leaf(MemoryCategory.MappedFiles, named + _unnamedFiles.Length);
         }
 
         /// <summary>
-        /// The mapped files and shared memory that a core does not tell from private memory: createdump names only the
-        /// files of loaded modules. Two things show them: the handles of the program's own views, and in an ELF core a
-        /// segment that the process may only read, since a program writes to the memory it allocates.
+        /// The views of the program's <c>MemoryMappedFile</c>s, where the dump does not tell them from private memory. A view
+        /// stays mapped until its handle is closed or finalized, and until then the handle is in the finalization queue.
         /// </summary>
-        private IEnumerable<AddressRange> UnnamedFiles()
+        private IEnumerable<AddressRange> MappedViews()
         {
-            if (_map!.Source is not (MemoryMapKind.ElfCore or MemoryMapKind.MachOCore))
+            if (!Described || !IsCore || _runtime is null || !_heap.Holds(HeapAccess.Objects))
             {
-                return [];
+                yield break;
             }
 
-            IEnumerable<AddressRange> readOnly = Committed(RegionBacking.Private).Where(static r => r.Protection == RegionProtection.Read).Select(static r => r.Range);
-            return _runtime is null || !_heap.Holds(HeapAccess.Objects) ? readOnly : [.. readOnly, .. MappedViews(_runtime.Heap)];
-        }
-
-        /// <summary>
-        /// The views of the program's <c>MemoryMappedFile</c>s. A view stays mapped until its handle is closed or
-        /// finalized, and until then the handle is in the finalization queue.
-        /// </summary>
-        private IEnumerable<AddressRange> MappedViews(ClrHeap heap)
-        {
+            ClrHeap heap = _runtime.Heap;
             foreach (ClrObject handle in heap.EnumerateFinalizableObjects().Concat(heap.EnumerateFinalizerRoots().Select(static r => r.Object)))
             {
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -481,7 +478,7 @@ public static class MemoryComposition
                     && handle.TryReadField("handle", out nuint start) && start != 0
                     && handle.TryReadField("_numBytes", out nuint length) && length > 0 && length < nuint.MaxValue - start)
                 {
-                    yield return new(start, NextPage(start + length - 1, _map!.PageSize));
+                    yield return new(start, NextPage(start + length - 1, _map.PageSize));
                 }
             }
         }
@@ -547,11 +544,13 @@ public static class MemoryComposition
         ];
 
         /// <summary>Takes the unclaimed committed part of <paramref name="ranges"/> and returns its size.</summary>
-        private ulong Claim(IEnumerable<AddressRange> ranges)
+        private ulong Claim(IEnumerable<AddressRange> ranges) => Take(ranges).Length;
+
+        private AddressRanges Take(IEnumerable<AddressRange> ranges)
         {
             AddressRanges taken = AddressRanges.From(ranges).Intersect(_unclaimed);
             _unclaimed = _unclaimed.Subtract(taken);
-            return taken.Length;
+            return taken;
         }
 
         /// <summary>
@@ -587,6 +586,24 @@ public static class MemoryComposition
         /// <summary>Largest first, unknown last, then in declaration order so equal sizes keep a stable order.</summary>
         private static IReadOnlyList<MemoryCategoryNode> Sorted(IEnumerable<MemoryCategoryNode> nodes) =>
             [.. nodes.OrderBy(static n => n.Bytes is null).ThenByDescending(static n => n.Bytes ?? 0).ThenBy(static n => n.Category)];
+    }
+
+    /// <summary>
+    /// The part of a core's <paramref name="region"/> that is a thread's stack. A stack is one mapping with a guard page below
+    /// it and the thread's control block at its top, and a core can merge it with writable memory above it.
+    /// </summary>
+    /// <param name="region">The region that holds the thread's stack pointer.</param>
+    /// <param name="stackPointer">The stack pointer.</param>
+    /// <param name="controlBlock">Where the control block is, if known: an x64 ELF core tells, and on macOS it starts where the stack ends.</param>
+    /// <param name="stackBase">Where the runtime recorded that the stack ends, which on Linux is the end of the mapping.</param>
+    /// <param name="pageSize">The size of a page.</param>
+    internal static AddressRange StackOf(AddressRange region, ulong stackPointer, ulong? controlBlock, ulong? stackBase, ulong pageSize)
+    {
+        return controlBlock is { } block && IsAbove(block) ? region with { End = Math.Min(region.End, NextPage(block, pageSize)) }
+            : stackBase is { } end && IsAbove(end) ? region with { End = end }
+            : region;
+
+        bool IsAbove(ulong address) => address > stackPointer && address < region.End;
     }
 
     /// <summary>

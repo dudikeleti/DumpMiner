@@ -101,9 +101,9 @@ public sealed class MemoryCompositionTests
         {
             // A core holds every private writable region, but of the executable memory the runtime maps twice only the
             // code the runtime reports, so the private total lies between the private writable regions alone and
-            // those with the aliased ones.
+            // those with the aliased ones. macOS counts a mapped file that no other process maps as private.
             (ulong low, ulong high) = Counter("privateWritableBytes");
-            AssertWithin(report.Totals.PrivateBytes, (low, high + Counter("aliasedWritableBytes").High), "privateWritableBytes, up to it plus aliasedWritableBytes,");
+            AssertWithin(report.Totals.PrivateBytes + Category(report, MemoryCategory.MappedFiles).Bytes, (low, high + Counter("aliasedWritableBytes").High), "privateWritableBytes, up to it plus aliasedWritableBytes,");
         }
     }
 
@@ -277,6 +277,32 @@ public sealed class MemoryCompositionTests
             long stackBytes = corpusCase.Facts["stackBytes"]!.GetValue<long>();
             Assert.True(stacks.Bytes >= (ulong)(threads * (stackBytes - 4096)), $"{stacks.Bytes:N0} bytes of stacks");
         }
+    }
+
+    // Where nothing else tells where a stack ends, the runtime's record does. On x64 Linux the thread's control block tells it too.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_runtimes_record_of_a_stacks_end_is_the_page_after_the_threads_control_block(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        DumpMemoryMap map = session.MemoryMap!;
+        Assert.SkipUnless(map.ThreadPointers.Count > 0, $"{id} does not tell where the control blocks are.");
+        byte[] context = new byte[ThreadRegisters.ContextSize];
+        int compared = 0;
+
+        foreach ((uint thread, StackBounds stack) in StackBounds.Read(session.Runtime!))
+        {
+            // The main thread's control block is not on its stack, and a thread that handles a signal is on another stack.
+            ulong stackPointer = ThreadRegisters.Read(session.Target.DataReader, thread, context)!.Value.StackPointer;
+            if (map.ThreadPointers[thread] is var controlBlock && controlBlock > stackPointer && controlBlock < map.RegionAt(stackPointer)?.Range.End)
+            {
+                Assert.Equal(stack.Base, (controlBlock | (map.PageSize - 1)) + 1);
+                compared++;
+            }
+        }
+
+        Assert.True(compared > 0, $"{id} has no thread to compare.");
     }
 
     /// <summary>
