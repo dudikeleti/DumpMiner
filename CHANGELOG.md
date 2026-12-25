@@ -105,6 +105,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `BlockingCollection` without a capacity, and keep much of the heap alive. DM0101 does
   not see them, since something is removed all the time, only too slowly
   ([DM0110](docs/rules/DM0110.md)).
+- DM0100 also finds channels that a table of the program still fills though nothing reads
+  them any more, such as those of browsers that listened to a stream of events and left
+  ([DM0100](docs/rules/DM0100.md#channels-whose-readers-have-left)).
 - DM0101 also finds large tables whose entries no look-up finds again, since their keys
   are compared by reference: a class without `Equals`, or a record with an array in it,
   that is made anew for each request. It reads the keys and says how many different

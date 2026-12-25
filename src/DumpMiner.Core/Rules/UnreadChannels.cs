@@ -36,9 +36,6 @@ internal sealed class UnreadChannel : BlockedResource
     // Of how many channels the search looks for what keeps them alive.
     private const int MaxPaths = 20;
 
-    // The fields of a channel with what a program can hold in its place.
-    private static readonly string[] Parts = ["<Reader>k__BackingField", "<Writer>k__BackingField"];
-
     private UnreadChannel(ClrObject channel, IReadOnlyList<(ClrObject Write, AsyncHangRule.WaitChain Chain)> waits)
     {
         Channel = channel;
@@ -105,7 +102,7 @@ internal sealed class UnreadChannel : BlockedResource
         UnreadChannel[] unread = [.. channels.Where(static c => !c.IsServed)];
         foreach ((int index, UnreadChannel channel) in unread.Index())
         {
-            channel.Field = Parts.Select(part => channel.Channel.TryReadObjectField(part, out ClrObject held) ? held.Address : 0).Prepend(channel.Channel.Address)
+            channel.Field = ClrChannels.Ends(channel.Channel).Select(static e => e.Address).Prepend(channel.Channel.Address)
                 .SelectMany(holders.Of).Select(static h => h.Field).FirstOrDefault(static f => ClrTasks.IsProgramMethod(f) && !f.Contains("+<", StringComparison.Ordinal));
             channel.Path = index < MaxPaths ? holders.ChainTo(channel.Channel.Address, around: Registration) : null;
         }

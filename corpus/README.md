@@ -89,6 +89,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `subscribed-widgets` | trap: 20,000 widgets hang off the static event of `event-handler-leak`, but are all open and on a dashboard | live |
 | `event-subscribers-in-use` | trap: 1,000 subscribers of each of five kinds, all in use: open views that listen to two events, open views that listen with lambdas, the hits of a search that runs on a thread and whose own event unsubscribes them, the colors of the lines in the open document, which only the lines' events and the theme's hold, and running exports held by a monitor that lives only through an event; 3,000 async calls also wait for the next event, and only the event leads to them | live |
 | `subscriptions-in-use` | trap: 1,000 jobs of each of six types run and are registered with a token, a subject and a messenger; 4,000 async calls wait until the token is canceled, and mostly only the token leads to them; a table of 1,000 commands and a queue of 1,000 labels to print hold them only through delegates | live |
+| `event-streams-left` | `BoardHub._listeners` and `Tablets.Outboxes` keep and fill the channels of 130 browsers and 130 tablets that left, since each is taken out only when the changes end; 6 of each still wait for the next change | live |
+| `event-streams-read` | trap: the same tables, but the other 130 browsers and tablets are still there, each getting a change over a slow connection while more wait in its channel, and `PassengerCounts.ByStation` has 150 channels that one loop empties once an hour | live |
 | `batch-in-progress` | trap: a thread waits for the printer while its locals hold 20 MB of statements in a list that only grew, an object whose event alone references 20,000 counters, and 500 previews subscribed to a static event; all of it ends with the run. It holds the printer's lock, which nothing waits for, in the sync block the runtime made when a static set took the printer's hash code | live |
 | `unobserved-task-exception` | 250 receipts sent without awaiting them fault with `InvalidOperationException` thrown in `ReceiptMailer.Deliver`, and no code observes the exceptions: 150 tasks are kept in a list, 100 are unreachable but not yet collected (the process runs in a no-GC region) | live |
 | `observed-task-failures` | trap: 200 receipts fault the same way, but each send is awaited and its exception logged; the faulted tasks and 200 canceled polls are kept in a list. Near misses: three pending `Task.WhenAll` batches hold four more refused receipts, which they observe when they complete: one directly, two in a list, and one in an array of `Task<int>` | live |
@@ -197,8 +199,8 @@ a deadlock, `bounded-cache`, `matching-keys`, `queues-with-limit` and
 `finalizer-native-sleep` are not a blocked finalizer, `handled-exception` and
 `exceptions-being-handled` are not a crash, `awaiting-requests` and
 `own-threads-on-work` are not sync over async, `pool-consumers` is not
-thread-pool starvation, `subscribed-widgets`, `event-subscribers-in-use` and
-`subscriptions-in-use` are not leaks, `batch-in-progress` and `live-calls` are
+thread-pool starvation, `subscribed-widgets`, `event-subscribers-in-use`,
+`subscriptions-in-use` and `event-streams-read` are not leaks, `batch-in-progress` and `live-calls` are
 neither a leak nor memory growth, `observed-task-failures` has no unobserved
 task exception, `exception-log` and `scattered-exceptions` have no exception
 storm, `timers-in-use`, `repeating-work-in-use` and `work-in-progress` have no timer

@@ -153,6 +153,8 @@ internal static class ScenarioCatalog
         new InFlightWorkSetScenario(),
         new LiveCallsScenario(),
         new KeptPartsScenario(),
+        DepartureBoardsScenario.Left,
+        DepartureBoardsScenario.Read,
         WebRequestsScenario.SyncOverAsync,
         WebRequestsScenario.SlowDependency,
         new DeadWorkerScenario(),

@@ -34,9 +34,11 @@ internal sealed class EventSubscriberLeakRule : IRule
             + "that an async call waits for does not, and an event that only a thread's stack holds is skipped. A lambda that "
             + "captured variables stands for the object it runs for. A collection whose name does not say that it has handlers "
             + "counts only when it keeps at least 16 MiB and 10% of the live heap alive this way. Medium confidence: a program can "
-            + "keep handler objects alive on purpose. At most 5 findings, largest first.",
+            + "keep handler objects alive on purpose. With low confidence, it also reports channels of one kind that have no "
+            + "reader and that only a table keeps, 100 or more of them with items, while others of the kind have a reader that waits: the "
+            + "code that read them is over, as when a browser that listened to events has left. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("{0} {1} objects are kept alive only by the event {2}, which holds at least {3} through them."),
-        OtherMessageFormats = [ByTwoEvents, ByMoreEvents, ByOneSubscription, ByTwoSubscriptions, ByMoreSubscriptions],
+        OtherMessageFormats = [ByTwoEvents, ByMoreEvents, ByOneSubscription, ByTwoSubscriptions, ByMoreSubscriptions, ChannelsLeftBehind.Message, ChannelsLeftBehind.MessageInTable],
     };
 
     private static readonly CompositeFormat ByTwoEvents = CompositeFormat.Parse(
@@ -68,8 +70,14 @@ internal sealed class EventSubscriberLeakRule : IRule
         HashSet<int> delegateLists = [.. heap.MulticastDelegates.Select(d => ClrDelegates.InvocationList(heap.GetObject(d.Address), d.Layout)).OfType<ulong>().Select(graph.NodeOf)];
         List<HandlerList> lists = SubscriptionLists.Find(heap, dominators, delegateLists, MinLeakedSubscribers, cancellationToken);
         List<SubscriptionSource> sources = [.. events, .. lists];
+        List<Finding> unread = [.. ChannelsLeftBehind.Find(context, MinLeakedSubscribers, cancellationToken).Take(MaxFindings)];
         if (sources.Count == 0)
         {
+            if (unread.Count > 0)
+            {
+                return new Detected(unread);
+            }
+
             return new RuledOut($"No event, cancellation token or list of handlers has {Count(MinLeakedSubscribers)} or more subscribers.");
         }
 
@@ -78,9 +86,9 @@ internal sealed class EventSubscriberLeakRule : IRule
         IReadOnlyList<EventLeak> held = EventRetention.Find(
             graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, new AsyncRoles(heap, graph).Of, subscriptions, MinLeakedSubscribers, MaxFindings + lists.Count, cancellationToken);
         EventLeak[] leaks = [.. held.Where(l => l.Bytes >= threshold || l.Events.Any(e => IsCertain(sources[e.Event], graph.Types[l.Type]))).Take(MaxFindings)];
-        if (leaks.Length > 0)
+        if (leaks.Length + unread.Count > 0)
         {
-            return new Detected([.. leaks.Select(l => Report(context, heap, graph, sources, l))]);
+            return new Detected([.. leaks.Select(l => Report(context, heap, graph, sources, l)).Concat(unread).Take(MaxFindings)]);
         }
 
         if (held is [var largest, ..])

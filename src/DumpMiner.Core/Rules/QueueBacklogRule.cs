@@ -118,8 +118,7 @@ internal sealed class QueueBacklogRule : IRule
     private static Unlimited? KindOf(string type) => type switch
     {
         _ when !type.EndsWith('>') || type.Contains(">+", StringComparison.Ordinal) => null,
-        _ when type.StartsWith($"{Channels}UnboundedChannel<", StringComparison.Ordinal) || type.StartsWith($"{Channels}SingleConsumerUnboundedChannel<", StringComparison.Ordinal) ||
-            type.StartsWith($"{Channels}UnboundedPrioritizedChannel<", StringComparison.Ordinal) => Unlimited.Channel,
+        _ when ClrChannels.IsChannel(type) && !ClrChannels.IsBounded(type) => Unlimited.Channel,
         _ when type.StartsWith($"{Dataflow}SourceCore<", StringComparison.Ordinal) || type.StartsWith($"{Dataflow}TargetCore<", StringComparison.Ordinal) => Unlimited.DataflowBlock,
         _ when type.StartsWith("System.Collections.Concurrent.BlockingCollection<", StringComparison.Ordinal) => Unlimited.BlockingCollection,
         _ when type.StartsWith(ConcurrentQueue, StringComparison.Ordinal) => Unlimited.ConcurrentQueue,

@@ -6,7 +6,7 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Analysis;
 
 /// <summary>
-/// Reads the channels that <c>Channel.CreateBounded</c> makes. Each keeps the reads and writes that wait for it: since .NET
+/// Reads the channels that <c>Channel</c> makes. Each keeps the reads and writes that wait for it: since .NET
 /// 10 as circular lists, from fields such as <c>_blockedWritersHead</c>, and before in a <c>Deque&lt;T&gt;</c> for those that
 /// wait to write an item and in a list for those of <c>WaitToWriteAsync</c>.
 /// </summary>
@@ -21,9 +21,40 @@ internal static class ClrChannels
     private static readonly string[] Writers = ["_blockedWritersHead", "_waitingWritersHead", "_blockedWriters", "_waitingWritersTail"];
     private static readonly string[] Readers = ["_blockedReadersHead", "_waitingReadersHead", "_blockedReaders", "_waitingReadersTail"];
 
+    // A channel for a single consumer has room for one read.
+    private static readonly string[] SingleReader = ["_blockedReader", "_waitingReader"];
+
+    // The fields of a channel with what a program can hold in its place.
+    private static readonly string[] Parts = ["<Reader>k__BackingField", "<Writer>k__BackingField"];
+
     /// <summary>Whether a type is a channel that <c>Channel.CreateBounded</c> makes, whose name ends with its item type.</summary>
     public static bool IsBounded(string type) =>
         type.StartsWith($"{Namespace}BoundedChannel<", StringComparison.Ordinal) || type.StartsWith($"{Namespace}RendezvousChannel<", StringComparison.Ordinal);
+
+    /// <summary>Whether a type is a channel, bounded or not.</summary>
+    public static bool IsChannel(string type) =>
+        IsBounded(type) ||
+        ((type.StartsWith($"{Namespace}UnboundedChannel<", StringComparison.Ordinal) || type.StartsWith($"{Namespace}SingleConsumerUnboundedChannel<", StringComparison.Ordinal) ||
+            type.StartsWith($"{Namespace}UnboundedPrioritizedChannel<", StringComparison.Ordinal)) && !type.Contains(">+", StringComparison.Ordinal));
+
+    /// <summary>The reader and the writer of a channel, which a program can hold instead of the channel.</summary>
+    public static IEnumerable<ClrObject> Ends(ClrObject channel)
+    {
+        foreach (string part in Parts)
+        {
+            if (channel.TryReadObjectField(part, out ClrObject end) && end.IsValid)
+            {
+                yield return end;
+            }
+        }
+    }
+
+    /// <summary>Whether the writer has said that no more items come.</summary>
+    public static bool IsCompleted(ClrObject channel) => channel.TryReadObjectField("_doneWriting", out ClrObject done) && !done.IsNull;
+
+    /// <summary>Whether a read waits for the channel's next item.</summary>
+    public static bool HasWaitingReader(ClrObject channel) =>
+        Operations(channel, Readers).Any() || Array.Exists(SingleReader, field => channel.TryReadObjectField(field, out ClrObject read) && read.IsValid);
 
     /// <summary>Whether a type is the writer of a channel, through which nothing reads.</summary>
     public static bool IsWriter(string type) => type.StartsWith(Namespace, StringComparison.Ordinal) && type.Contains("ChannelWriter<", StringComparison.Ordinal);
@@ -36,7 +67,7 @@ internal static class ClrChannels
     /// calls of <c>WaitToWriteAsync</c>. None when a read waits too, or the channel is completed: then they are about to end.
     /// </summary>
     public static IReadOnlyList<ulong> BlockedWrites(ClrObject channel) =>
-        (channel.TryReadObjectField("_doneWriting", out ClrObject done) && !done.IsNull) || Operations(channel, Readers).Any()
+        IsCompleted(channel) || Operations(channel, Readers).Any()
             ? []
             : [.. Operations(channel, Writers).Take(MaxOperations)];
 

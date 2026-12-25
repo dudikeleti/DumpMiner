@@ -1792,6 +1792,23 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "event-streams-left" or "event-streams-read":
+                {
+                    // Each table has a channel for those that still wait and for the others, and those have no read that waits.
+                    int watching = facts["watching"]!.GetValue<int>();
+                    int others = facts["others"]!.GetValue<int>();
+                    var (listenerType, updates) = OpenDump.SplitMember(facts["channelIn"]!.GetValue<string>());
+                    ClrObject[] boards = [.. dump.Objects(listenerType).Select(l => Property(l, updates))];
+                    ClrObject[] tablets = [.. dump.Objects($"{dump.StaticObject(facts["outboxesIn"]!.GetValue<string>()).Type!.DisplayName}+Node").Select(static n => n.ReadObjectField("_value").ReadObjectField("_parent"))];
+                    Assert.All((ClrObject[][])[boards, tablets], channels =>
+                    {
+                        Assert.Equal(watching + others, channels.Length);
+                        Assert.Equal(watching, channels.Count(ClrChannels.HasWaitingReader));
+                        Assert.All(channels, static c => Assert.False(ClrChannels.IsCompleted(c)));
+                    });
+                    break;
+                }
+
             case "kept-parts":
                 {
                     // The document is most of the heap, and one element of it is all that the leaflet keeps.

@@ -82,6 +82,28 @@ public sealed class HeapRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Channels_whose_readers_left_are_counted_with_those_that_still_have_one(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "event-streams-left")
+        {
+            return;
+        }
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0100" } }, TestContext.Current.CancellationToken);
+
+        JsonObject facts = corpusCase.Facts;
+        string end = $"while {facts["watching"]} others have one: the code that read them has ended.";
+        Assert.Equal(
+            [
+                $"{facts["others"]} channels in {facts["channelIn"]} have no reader, and only {facts["listenersIn"]} keeps them alive, {end}",
+                $"{facts["others"]} channels in {facts["outboxesIn"]} have no reader, {end}",
+            ],
+            report.Findings.Select(static f => f.Message.Text).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void The_heap_index_scans_every_thread_stack(string id)
     {
         var corpusCase = CorpusCase.Load(id);
