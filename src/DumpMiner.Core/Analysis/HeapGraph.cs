@@ -63,6 +63,10 @@ internal sealed class HeapGraph
     // More than native code of the runtime ever protects for a thread, or in one place: a longer chain is damaged.
     private const int MaxProtectingFrames = 1024;
 
+    // Enough for the fields and the collections of what a method works with, and little next to a walk of the heap, also when
+    // there are hundreds of threads.
+    private const int MaxLeads = 1000;
+
     private readonly ClrHeap _heap;
     private readonly IDataReader _reader;
     private readonly int _pointerSize;
@@ -1302,7 +1306,7 @@ internal sealed class HeapGraph
             return;
         }
 
-        foreach (ulong address in FrameReferences.Of(thread, session).Where(r => r.StackPointer == entryPoint.StackPointer).Select(static r => r.Address).Distinct())
+        foreach (ulong address in WithoutLeftovers(FrameReferences.Of(thread, session).Where(r => r.StackPointer == entryPoint.StackPointer)))
         {
             if (_marks.InHeap(address) && !_marks.IsReached(address) && IsObject(address) && !IsThreadStorage(address))
             {
@@ -1366,13 +1370,107 @@ internal sealed class HeapGraph
     /// code protects <paramref name="protectedObjects"/> for the thread, null when the dump lacks a part of their chain. Null
     /// for any other thread, and for a dump whose code <paramref name="session"/> cannot read, as one of .NET Framework.
     /// </summary>
-    private static HashSet<ulong>? KnownReferences(ClrThread thread, ClrStackFrame[] frames, DumpSession? session, IReadOnlyList<ulong>? protectedObjects) =>
+    private HashSet<ulong>? KnownReferences(ClrThread thread, ClrStackFrame[] frames, DumpSession? session, IReadOnlyList<ulong>? protectedObjects) =>
         session?.Dac is not null && thread.GCMode == GCMode.Preemptive && thread.CurrentException is null && protectedObjects is not null &&
         frames is [{ FrameName: NativeCallFrame }, ..] &&
         frames.All(static frame => frame.Kind != ClrStackFrameKind.Runtime || frame.FrameName is NativeCallFrame or ThreadStartFrame) &&
         (frames[^1].FrameName == ThreadStartFrame || EntryPointFrame(frames) is not null)
-            ? [.. FrameReferences.Of(thread, session).Select(static r => r.Address), .. protectedObjects]
+            ? WithoutLeftovers(FrameReferences.Of(thread, session).Concat(protectedObjects.Select(static address => (address, StackPointer: 0UL, Reported: true))))
             : null;
+
+    /// <summary>
+    /// The objects that <paramref name="references"/> refer to, less each that the runtime did not report and that another
+    /// word of the same frame leads to. A method keeps in its frame what it is done with, such as the array of a loop that
+    /// ended, and only GC information tells so. What the method still works with leads to that array: the thread holds it
+    /// all the same, but as a reference of its own the word would hide the field that holds it.
+    /// </summary>
+    private HashSet<ulong> WithoutLeftovers(IEnumerable<(ulong Address, ulong StackPointer, bool Reported)> references)
+    {
+        HashSet<ulong> held = [];
+        foreach (IGrouping<ulong?, (ulong Address, ulong StackPointer, bool Reported)> frame in references.GroupBy(static r => r.Reported ? (ulong?)null : r.StackPointer))
+        {
+            if (frame.Key is null)
+            {
+                held.UnionWith(frame.Select(static r => r.Address));
+                continue;
+            }
+
+            ulong[] words = [.. frame.Select(static r => r.Address).Where(IsObject).Distinct()];
+            HashSet<ulong> kept = [.. words];
+            if (words.Length > 1)
+            {
+                ILookup<ulong, ulong> leadersOf = LeadersOf(words);
+                foreach (ulong word in words.Where(word => AnyLeadsTo(word, leadersOf, kept)))
+                {
+                    kept.Remove(word);
+                }
+            }
+
+            held.UnionWith(kept);
+        }
+
+        return held;
+    }
+
+    // Of words that lead to each other, one is kept: what led to a word that is not kept leads to all that it does.
+    private static bool AnyLeadsTo(ulong word, ILookup<ulong, ulong> leadersOf, HashSet<ulong> kept)
+    {
+        HashSet<ulong> seen = [word];
+        Stack<ulong> pending = new([word]);
+        while (pending.TryPop(out ulong next))
+        {
+            foreach (ulong leader in leadersOf[next].Where(seen.Add))
+            {
+                if (kept.Contains(leader))
+                {
+                    return true;
+                }
+
+                pending.Push(leader);
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// By each of <paramref name="words"/>, which refer to objects, the others that lead to it, as far as a search from all
+    /// of them at once finds in <see cref="MaxLeads"/> references. An object that several lead to counts for the nearest.
+    /// </summary>
+    private ILookup<ulong, ulong> LeadersOf(ulong[] words)
+    {
+        HashSet<(ulong Leader, ulong Word)> found = [];
+        HashSet<ulong> ends = [.. words];
+        Dictionary<ulong, ulong> leaderOf = words.ToDictionary(static word => word);
+        Queue<ulong> pending = new(words);
+        int looked = 0;
+        while (looked < MaxLeads && pending.TryDequeue(out ulong address))
+        {
+            ThrowIfCancellationDue();
+            ulong leader = leaderOf[address];
+            var cursor = ReferenceCursor.Before(address);
+            do
+            {
+                ReadOnlySpan<ulong> children = NextReferences(ref cursor, withoutStaticFields: true);
+                looked += children.Length + 1;
+                foreach (ulong child in children)
+                {
+                    if (ends.Contains(child))
+                    {
+                        found.Add((leader, child));
+                    }
+                    else if (!leaderOf.ContainsKey(child) && (_marks.IsReached(child) || IsObject(child)))
+                    {
+                        leaderOf.Add(child, leader);
+                        pending.Enqueue(child);
+                    }
+                }
+            }
+            while (looked < MaxLeads && !cursor.IsDone);
+        }
+
+        return found.ToLookup(static f => f.Word, static f => f.Leader);
+    }
 
     /// <summary>
     /// The objects that the runtime's native code protects for a thread, such as the arguments of <c>Main</c> while it runs;

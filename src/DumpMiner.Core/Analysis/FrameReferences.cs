@@ -10,8 +10,10 @@ namespace DumpMiner.Analysis;
 /// <summary>
 /// Which frame of a thread holds which reference. The runtime reports that from the GC information of the frame's code,
 /// and reports nothing of a frame whose information the dump lacks: a heap dump that .NET 10 writes on Windows has only
-/// its first bytes for code that was compiled at run time, which is most of a program's own. What such a frame may hold is read from
-/// its part of the stack and from the registers it keeps values in, so it can include what the frame no longer uses.
+/// its first bytes for code that was compiled at run time, which is most of a program's own. Of the frame that a thread
+/// runs it may report too little, because the information is exact only where a collection can stop the code. What such a
+/// frame may hold besides is read from its part of the stack and from the registers it keeps values in, so it can include
+/// what the frame no longer uses.
 /// </summary>
 internal static class FrameReferences
 {
@@ -24,15 +26,15 @@ internal static class FrameReferences
     /// so ask <see cref="ObjectReader.At"/> before asking for its type.
     /// </summary>
     /// <param name="thread">The thread.</param>
-    /// <param name="session">Tells which frames' GC information the dump lacks; null to take only what the runtime reports.</param>
-    public static IEnumerable<(ulong Address, ulong StackPointer)> Of(ClrThread thread, DumpSession? session)
+    /// <param name="session">Tells of which frames the runtime reports too little; null to take only what it reports.</param>
+    public static IEnumerable<(ulong Address, ulong StackPointer, bool Reported)> Of(ClrThread thread, DumpSession? session)
     {
-        List<(ulong Address, ulong StackPointer)> references = [];
+        List<(ulong Address, ulong StackPointer, bool Reported)> references = [];
         foreach (ClrStackRoot root in thread.EnumerateStackRoots())
         {
             if (root.StackFrame is { } frame)
             {
-                references.Add((root.Object.Address, frame.StackPointer));
+                references.Add((root.Object.Address, frame.StackPointer, Reported: true));
             }
         }
 
@@ -43,31 +45,46 @@ internal static class FrameReferences
             [
                 .. ThreadWalk.Frames(thread, includeContext: true, maxFrames: ClrMapping.MaxStackDepth).Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod),
             ];
+            // The frame that the thread runs need not be the first: one of the runtime's own can stand above it.
+            (ulong, ulong)? running = ThreadRegisters.WalkStart(thread.Runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]);
             // A recursion repeats one return address thousands of times.
-            Dictionary<ulong, bool> lacks = [];
+            Dictionary<ulong, (bool Missing, bool Exact)> information = [];
             for (int i = 0; i < frames.Length; i++)
             {
-                if (!reported.Contains(frames[i].StackPointer) && LacksGCInformation(frames[i].InstructionPointer))
+                (ulong instruction, ulong stackPointer) = (frames[i].InstructionPointer, frames[i].StackPointer);
+                bool runs = running == (instruction, stackPointer);
+                if (!runs && reported.Contains(stackPointer))
                 {
-                    references.AddRange(Words(thread, frames[i], i + 1 < frames.Length ? frames[i + 1] : null).Select(word => (word, frames[i].StackPointer)));
-                }
-            }
-
-            // The runtime's library gives no header of code whose size it cannot read, which the GC information starts with.
-            bool LacksGCInformation(ulong instruction)
-            {
-                if (!lacks.TryGetValue(instruction, out bool missing))
-                {
-                    missing = session.Dac is { } dac
-                        && (dac.CodeHeaderAt(instruction) is not { GCInfo: not 0 } || GcInfoHeader.Of(session, thread.Runtime, instruction) is { Reading.Missing: true });
-                    lacks.Add(instruction, missing);
+                    continue;
                 }
 
-                return missing;
+                if (!information.TryGetValue(instruction, out (bool Missing, bool Exact) gc))
+                {
+                    information.Add(instruction, gc = InformationAt(session, thread.Runtime, instruction));
+                }
+
+                if (gc.Missing || (runs && !gc.Exact))
+                {
+                    references.AddRange(Words(thread, frames[i], i + 1 < frames.Length ? frames[i + 1] : null).Select(word => (word, stackPointer, Reported: false)));
+                }
             }
         }
 
         return references.OrderBy(static r => r.StackPointer);
+    }
+
+    // Whether the dump lacks the GC information of the code at an address, and whether it is exact for a thread that runs the
+    // code there. The runtime's library gives no header of code whose size it cannot read, which the information starts with.
+    private static (bool Missing, bool Exact) InformationAt(DumpSession session, ClrRuntime runtime, ulong instruction)
+    {
+        if (session.Dac is { } dac && dac.CodeHeaderAt(instruction) is not { GCInfo: not 0 })
+        {
+            return (true, false);
+        }
+
+        return GcInfoHeader.Of(session, runtime, instruction) is var (reading, offset)
+            ? (reading.Missing, reading.Header?.ReportsRunningCodeAt(offset) != false)
+            : (false, true);
     }
 
     /// <summary>

@@ -25,6 +25,15 @@ public sealed class HashCollisionsTests
 
     private static TheoryData<string> Cases(params string[] scenarios) => scenarios.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
 
+    // A thread that looks up all the time can also stop between two look-ups.
+    private static bool IsIn(ClrThread thread, string method)
+    {
+        string[] methods = [.. ThreadWalk.Frames(thread).Select(static f => f.Method).OfType<ClrMethod>().Select(ClrMapping.MethodName)];
+        string type = method[..(method.LastIndexOf('.') + 1)];
+        Assert.True(CorpusCase.StoppedWhereNoFrameShows(thread) || methods.Any(m => m.StartsWith(type, StringComparison.Ordinal)));
+        return methods.Contains(method);
+    }
+
     [Theory]
     [MemberData(nameof(CollidingCases))]
     public void A_table_is_reported_with_its_keys_their_hash_codes_and_the_look_up_under_way(string id)
@@ -45,7 +54,7 @@ public sealed class HashCollisionsTests
                 finding.Message.Arguments.Take(5).Select(static a => a.Text));
 
             int? worker = table["thread"]?.GetValue<int>();
-            string? thread = worker is { } running && !CorpusCase.StoppedWhereNoFrameShows(dump.Thread(running)) ? running.ToString(CultureInfo.InvariantCulture) : null;
+            string? thread = worker is { } running && IsIn(dump.Thread(running), table["lookUp"]!.GetValue<string>()) ? running.ToString(CultureInfo.InvariantCulture) : null;
             Assert.Equal(thread is null ? Severity.Medium : Severity.High, finding.Severity);
             Assert.Equal(thread is null ? [] : [thread], finding.Subjects.Where(static s => s.Kind == SubjectKind.Thread).Select(static s => s.Id));
             Assert.Equal(

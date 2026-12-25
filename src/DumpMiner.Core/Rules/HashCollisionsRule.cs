@@ -239,7 +239,7 @@ internal sealed class HashCollisionsRule : IRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             ClrStackFrame[] program = [.. activity.Frames.Where(static f => f.Method is { } method && RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), ClrMapping.FileName(method.Type.Module.Name)))];
-            foreach ((ulong address, ulong stackPointer) in program.Length == 0 ? [] : FrameReferences.Of(activity.Thread, context.Session))
+            foreach ((ulong address, ulong stackPointer, _) in program.Length == 0 ? [] : FrameReferences.Of(activity.Thread, context.Session))
             {
                 // A table calls no method of the program but those that compare and hash its keys. When another runs, its
                 // caller only holds the table.

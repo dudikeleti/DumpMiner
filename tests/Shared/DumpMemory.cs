@@ -44,6 +44,28 @@ internal static class DumpMemory
     }
 
     /// <summary>
+    /// Lets a thread of an x64 Linux core run other code: that at <paramref name="instruction"/>, with the stack pointer and the
+    /// registers that a method keeps for its caller (rbx, rbp and r12 to r15) as given, and nothing in the others.
+    /// </summary>
+    public static void MoveThread(string path, uint osThreadId, ulong instruction, ulong stackPointer, (ulong Rbx, ulong Rbp, ulong R12, ulong R13, ulong R14, ulong R15) kept)
+    {
+        using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
+        long id = CoreThreadIds(file).First(id => BinaryPrimitives.ReadUInt32LittleEndian(Read(file, id, sizeof(uint))) == osThreadId);
+
+        // In the order of the kernel's user_regs_struct, 80 bytes after the ID, up to the instruction pointer.
+        ulong[] registers = [kept.R15, kept.R14, kept.R13, kept.R12, kept.Rbp, kept.Rbx, 0, 0, 0, 0, 0, 0, 0, 0, 0, ulong.MaxValue, instruction];
+        file.Position = id + 80;
+        foreach (ulong register in registers)
+        {
+            file.Write(BitConverter.GetBytes(register));
+        }
+
+        // The code segment and the flags stand between.
+        file.Position += 2 * sizeof(ulong);
+        file.Write(BitConverter.GetBytes(stackPointer));
+    }
+
+    /// <summary>
     /// Takes memory out of a Linux core: each of its PT_LOAD segments becomes those parts of it that are left, in a new table
     /// of program headers at the end of the file.
     /// </summary>
