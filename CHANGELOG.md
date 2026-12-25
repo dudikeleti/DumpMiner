@@ -385,6 +385,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - A command could hang after it had printed its result, once in thousands of runs:
   it waited twice at the same time for the engine process to end, and .NET can lose
   one of two such waits.
+- In a heap dump of Linux, a page of compiled code that a thread was running could count as
+  memory that is only reserved. It was then missing from `memory`'s total and from its code.
+  The runtime's dump writer gives such a page the access of the page before it, which can be
+  one that is not in use.
 - DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
   given a method a `catch` of a type it added to the module. They now show such a
   type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
