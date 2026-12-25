@@ -476,7 +476,10 @@ internal static class ModuleImageReader
         // A page at a time: the table ends with a zero thunk, and a page past it may be one the dump lacks.
         for (int counted = 0; counted < MaxImportsPerModule;)
         {
-            if (view.ReadToPageEnd(rva + (counted * thunkSize), PageSize) is not { Length: > 0 } thunks)
+            // A thunk lies across the end of a page where the table is not aligned to its thunks.
+            int at = rva + (counted * thunkSize);
+            byte[]? thunks = view.ReadToPageEnd(at, PageSize);
+            if (thunks is null || (thunks.Length < thunkSize && (thunks = view.Read(at, thunkSize)) is null))
             {
                 return counted;
             }

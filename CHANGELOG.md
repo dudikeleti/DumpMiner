@@ -283,6 +283,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - DM0014 took most of the time of an analysis when a process had generated thousands of
   assemblies: 12 of 14 seconds with 2,800.
 - `modules --image` could not read the headers of an assembly's file smaller than 4 KiB.
+- `modules --image`, the MCP tool `list_modules` with `image`, and **About its file** in
+  the desktop app never ended for about one assembly of 500 that the C# compiler built for
+  any CPU: the one whose import entry lies across the end of a page. The
+  `System.Transactions.dll` of .NET 10.0.16 and 11.0.1 on Linux is such an assembly.
 - `programFiles` called an assembly that the program had loaded from a byte array a
   missing file, and the desktop app asked for the folder that holds it. No file has it. It
   is now said to be loaded from memory (`loadedFromMemory`), whose code only a full dump
