@@ -339,7 +339,8 @@ public sealed partial class AnalysisTests
 
             // An address that finished work left on the stack of a waiting pool thread can keep an object live in one run and
             // not in the other, and only the first then has others to compare with. So where the labels do not count the
-            // objects of a crash, the runs have to agree only on the fields that both compare.
+            // objects of a crash, the runs have to agree only on the fields that both compare, and not on what the objects
+            // without the value share: among few objects, one more or one less decides whether that is named.
             HashSet<int>? counted = of.Parsed.Facts?.Crashes is { } crashes
                 ? [.. crashes.Where(static c => c.Comparison is not null).Select(static c => c.Thread.ManagedThreadId)]
                 : null;
@@ -353,8 +354,11 @@ public sealed partial class AnalysisTests
                     return (all.Length > 0 && compared.Length == 0 ? RuleOutcome.RuledOut : r.Outcome, r.ReasonCode, string.Join("; ", compared.Select(Described).Order(StringComparer.Ordinal)));
                 }),
                 uncounted.GroupBy(static f => f.Subjects.First(static s => s.Kind == SubjectKind.Field).Id, StringComparer.Ordinal)
-                    .ToDictionary(static g => g.Key, static g => string.Join("; ", g.Select(Described).Order(StringComparer.Ordinal)), StringComparer.Ordinal));
+                    .ToDictionary(static g => g.Key, static g => string.Join("; ", g.Select(f => Described(WithoutShared(f, g.Key))).Order(StringComparer.Ordinal)), StringComparer.Ordinal));
         }
+
+        static Finding WithoutShared(Finding finding, string field) =>
+            finding with { Subjects = [.. finding.Subjects.Where(s => s.Kind != SubjectKind.Field || s.Id == field)] };
 
         static string Described(Finding finding) => $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Where(s => !IsEndedCall(finding, s)).Select(Named))}]";
 
