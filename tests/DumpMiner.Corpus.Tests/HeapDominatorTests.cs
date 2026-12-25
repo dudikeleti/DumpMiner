@@ -18,6 +18,9 @@ public sealed class HeapDominatorTests
     // the on-demand large heap).
     private const int MaxCheckedObjects = 1_000_000;
 
+    // How many objects the check of single objects may visit: a long chain of objects would take hours to check link by link.
+    private const long MaxVisitedObjects = 100_000_000;
+
     private static readonly string[] RetentionProblems = ["memory-leak", "memory-growth", "large-retention"];
 
     // Facts of the scenarios that keep much memory in several places.
@@ -113,7 +116,8 @@ public sealed class HeapDominatorTests
             }
         }
 
-        for (int node = references.FirstObject; node < graph.NodeCount; node++)
+        int step = 1 + (int)(subtree.Skip(references.FirstObject).Sum() / MaxVisitedObjects);
+        for (int node = references.FirstObject; node < graph.NodeCount; node += step)
         {
             ObjectRetained retained = dominators.Object(references.Address(node));
             Assert.True(retained.Live);

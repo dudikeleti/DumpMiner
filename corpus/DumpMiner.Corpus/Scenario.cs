@@ -86,6 +86,14 @@ internal abstract class Scenario
     protected static IReadOnlyDictionary<string, string> NoVariables { get; } = new Dictionary<string, string>();
 
     /// <summary>
+    /// Compiles each method once, for scenarios whose threads are counted by their stacks. Otherwise the JIT optimizes the
+    /// threads' methods while they start, and on a busy machine the later threads run other code: one method becomes a part of
+    /// its caller, and the stacks differ or do not name the method that the case is about.
+    /// </summary>
+    protected static IReadOnlyDictionary<string, string> OneVersionOfEachMethod { get; } =
+        new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" };
+
+    /// <summary>
     /// Builds the scenario's state in this process and returns facts that are only known at run time
     /// (thread IDs, object counts). For <see cref="DumpTrigger.Crash"/> scenarios, facts are reported
     /// before the crash and this method does not return.

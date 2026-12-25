@@ -30,6 +30,8 @@ internal sealed class ParkedThreadsScenario : Scenario
 
     public override string Problem => "excessive-threads";
 
+    public override IReadOnlyDictionary<string, string> ProcessEnvironment => OneVersionOfEachMethod;
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         var server = new ConnectionServer();

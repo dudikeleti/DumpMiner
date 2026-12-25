@@ -253,12 +253,13 @@ public sealed class WhatIfTests
         }
     }
 
-    // The field and type subjects of each expected retention label that names both.
+    // The field and type subjects of each expected retention label that names both. A field of the type itself is a part of
+    // what the others hold, not another holder of it.
     private static IEnumerable<(LabelledFinding Label, string[] Holders, string Type)> Held(CorpusCase corpusCase) =>
         from label in corpusCase.Expected
         where label.Problem is "memory-leak" or "memory-growth" or "large-retention"
-        let fields = label.Subjects.Where(s => s.Kind == SubjectKind.Field).Select(s => s.Id).ToArray()
-        where fields.Length > 0
         from type in label.Subjects.Where(s => s.Kind == SubjectKind.Type)
+        let fields = label.Subjects.Where(s => s.Kind == SubjectKind.Field && !s.Id.StartsWith($"{type.Id}.", StringComparison.Ordinal)).Select(s => s.Id).ToArray()
+        where fields.Length > 0
         select (label, fields, type.Id);
 }

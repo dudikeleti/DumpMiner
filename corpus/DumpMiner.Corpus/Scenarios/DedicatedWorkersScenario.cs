@@ -28,6 +28,8 @@ internal sealed class DedicatedWorkersScenario : Scenario
 
     public override IReadOnlyList<string> TrapFor => ["excessive-threads"];
 
+    public override IReadOnlyDictionary<string, string> ProcessEnvironment => OneVersionOfEachMethod;
+
     public override JsonObject Arrange(ScenarioContext context)
     {
         PrintQueue.Start(Workers);
