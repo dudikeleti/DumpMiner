@@ -19,11 +19,11 @@ namespace DumpMiner.Analysis;
 /// <param name="runtime">The dump's runtime.</param>
 /// <param name="dac">A second instance of the runtime's data access library, which finds the method of native code
 /// before ClrMD reads it; null to let ClrMD find it.</param>
-/// <param name="held">
-/// The addresses the dump holds, by its own index, when DumpMiner reads it. A method table or descriptor is looked up only
+/// <param name="map">
+/// The dump's own record of the process's memory, when DumpMiner reads it. A method table or descriptor is looked up only
 /// at an address the dump holds: ClrMD reads an ELF core's notes as memory at address 0.
 /// </param>
-internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, AddressRanges? held)
+internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, DumpMemoryMap? map)
 {
     private const int MaxFrames = 4096;
 
@@ -186,7 +186,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
         var images = new Dictionary<ulong, (ulong Size, ClrModule? Managed, string? File)>();
         foreach (ModuleInfo image in runtime.DataTarget.EnumerateModules())
         {
-            images.TryAdd(image.ImageBase, (ModuleImage.Size(image, runtime.DataTarget.DataReader), null, image.FileName));
+            images.TryAdd(image.ImageBase, (ModuleImage.Size(image, runtime.DataTarget.DataReader, map), null, image.FileName));
         }
 
         foreach (ClrModule module in runtime.EnumerateModules())
@@ -405,7 +405,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, Address
     // address the dump holds looked up.
     private bool MayHoldTypeData(ulong address)
     {
-        if (held is { Ranges.Count: > 0 } && !held.Contains(address))
+        if (map?.Held is { Ranges.Count: > 0 } held && !held.Contains(address))
         {
             return false;
         }

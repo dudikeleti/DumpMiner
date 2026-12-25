@@ -31,7 +31,7 @@ public sealed class StackReportTests
         int dynamicFrames = 0;
         Dictionary<ulong, MetadataReader?> metadata = [];
         // The images of the modules, measured as a macOS core's must be: ClrMD reads only their headers' size there.
-        (ulong Base, ulong Size)[] modules = [.. dump.Runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, memory)))];
+        (ulong Base, ulong Size)[] modules = [.. dump.Runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, memory, map: null)))];
         int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
         ThreadReport threads = ThreadReport.Read(session, TestContext.Current.CancellationToken);
 

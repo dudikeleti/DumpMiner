@@ -126,7 +126,7 @@ public sealed record MemoryReadReport
 
         SavedMemory? saved = options.Save is { } save ? Save(save, address, data, gaps) : null;
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
-        AddressLookup? lookup = session.Runtime is { } runtime ? new AddressLookup(runtime, session.Dac, session.MemoryMap?.Held) : null;
+        AddressLookup? lookup = session.Runtime is { } runtime ? new AddressLookup(runtime, session.Dac, session.MemoryMap) : null;
         if (lookup is null)
         {
             notes.Add("No .NET runtime of the dump could be opened, so neither the range nor its values are named.");
@@ -393,7 +393,7 @@ public sealed record MemoryReadReport
         DumpMemoryMap? map = session.MemoryMap;
         (ulong Base, ulong End, string File)[] images =
         [
-            .. session.Target.EnumerateModules().Select(m => (Module: m, Size: ModuleImage.Size(m, session.Target.DataReader))).Where(static m => m.Size > 0)
+            .. session.Target.EnumerateModules().Select(m => (Module: m, Size: ModuleImage.Size(m, session.Target.DataReader, map))).Where(static m => m.Size > 0)
                 .Select(static m => (m.Module.ImageBase, m.Module.ImageBase + m.Size, ModuleExtractor.FileNameOf(m.Module.FileName ?? Hex.Address(m.Module.ImageBase)))),
         ];
         List<MemoryGap> described = [];

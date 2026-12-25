@@ -42,7 +42,7 @@ public sealed class LackingBasicTypesTests
         DacProcess Open(DumpSession session, IDataReader reader)
         {
             string dacPath = session.Summary.Runtimes.Single(r => r.RuntimeModulePath == runtime.ClrInfo.ModuleInfo.FileName).Dac!.Path;
-            DacProcess? dac = DacProcess.TryCreate(reader, DumpModules.Images(dump, runtime), DumpModules.FlatImages(runtime), session.Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, corpusCase.OpenOptions.VerifyDacSignature, out string? failure);
+            DacProcess? dac = DacProcess.TryCreate(reader, DumpModules.Images(dump, runtime), DumpModules.FlatImages(dump, runtime, session.MemoryMap), session.Files, dacPath, runtime.ClrInfo.ModuleInfo.ImageBase, corpusCase.OpenOptions.VerifyDacSignature, out string? failure);
             Assert.True(dac is not null, failure);
             return dac;
         }

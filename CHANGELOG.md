@@ -343,6 +343,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   ([`stack`](docs/cli.md#stack-dump---thread-id)). The same goes for a thread that a dump
   stopped in a stub of the runtime, such as the one that a call to an interface's method
   goes through.
+- In a dump of Linux, `whatis` said of objects and of other memory that they were in the
+  image of an assembly that lies before them. The runtime maps an assembly as its file is,
+  and DumpMiner took it for as large as one that is laid out by its sections. In 182 of 234
+  test dumps, an assembly reached into the managed heap or the runtime's own memory like
+  this. Where a dump lacks memory of an assembly mapped like this, DumpMiner also read
+  other bytes of its file than those that belong there.
 - `stack` listed the managed code that a crash in the runtime's own code came from as a
   native frame without a name, in a heap dump that .NET 10 wrote on Windows. Such a dump
   lacks what names the method. It now says that managed code called the runtime there.
