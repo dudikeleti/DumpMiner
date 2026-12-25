@@ -187,7 +187,7 @@ public sealed class StackScanTests
         Assert.DoesNotContain(heap.RootReferences, r => r.Object == lookalike);
 
         // An object only the stack references is still found.
-        ulong item = Assert.Single(dump.Runtime.Heap.EnumerateObjects(), o => o.Type?.DisplayName == facts["stackOnlyType"]!.GetValue<string>()).Address;
+        ulong item = Assert.Single(dump.Runtime.Heap.EnumerateObjects(carefully: true), o => o.Type?.DisplayName == facts["stackOnlyType"]!.GetValue<string>()).Address;
         Assert.True(heap.IsLive(item));
         Assert.Contains(heap.Roots, r => r.Object == item && r.Kind == RootKind.Stack && r.Name == $"stack of thread {worker.ManagedThreadId}");
     }
@@ -206,7 +206,8 @@ public sealed class StackScanTests
         foreach (var bySegment in words.GroupBy(clrHeap.GetSegmentByAddress))
         {
             Assert.NotNull(bySegment.Key);
-            HashSet<ulong> starts = [.. bySegment.Key.EnumerateObjects().Select(static o => o.Address)];
+            // Carefully, since a thread can be stopped while it makes an object: a walk with no care ends there.
+            HashSet<ulong> starts = [.. bySegment.Key.EnumerateObjects(carefully: true).Select(static o => o.Address)];
             Assert.All(bySegment, word => Assert.True(starts.Contains(word), $"No object starts at {word:x}."));
         }
     }
@@ -409,7 +410,7 @@ public sealed class StackScanTests
         Assert.DoesNotContain(heap.UnscannedThreads, t => t.Address == thread.Address);
         ulong innermost = interrupted?.StackPointer ?? ThreadWalk.Frames(thread, maxFrames: 100).First(static f => f.Kind == ClrStackFrameKind.ManagedMethod).StackPointer;
         HashSet<ulong> counted = [.. heap.RootReferences.Where(r => r.Kind == RootKind.Stack && r.Name == HeapGraph.StackRootName(thread.ManagedThreadId)).Select(static r => r.Object)];
-        HashSet<ulong> held = [.. Words(reader, innermost, stackBase).Intersect(dump.Runtime.Heap.EnumerateObjects().Where(static o => o.IsValid && !o.IsFree).Select(static o => o.Address))
+        HashSet<ulong> held = [.. Words(reader, innermost, stackBase).Intersect(dump.Runtime.Heap.EnumerateObjects(carefully: true).Where(static o => o.IsValid && !o.IsFree).Select(static o => o.Address))
             .Where(o => !dump.Runtime.Heap.IsObjectCorrupted(o, out _))];
         Assert.NotEmpty(held);
         Assert.Subset(counted, held);

@@ -24,7 +24,7 @@ public sealed class RootPathReportTests
         using RootIndex index = RootIndex.Build(session, cancellationToken);
         ClrHeap heap = session.Runtime!.Heap;
         var live = new HeapGraph(session.Runtime, cancellationToken);
-        ClrObject[] objects = [.. heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree)];
+        ClrObject[] objects = [.. heap.EnumerateObjects(carefully: true).Where(o => o.IsValid && !o.IsFree)];
         int step = Math.Max(1, objects.Length / Samples);
 
         for (int i = 0; i < objects.Length; i += step)
@@ -65,7 +65,7 @@ public sealed class RootPathReportTests
         using RootIndex index = RootIndex.Build(session, cancellationToken);
         RootPath[] all = [];
         ClrObject deep = default;
-        foreach (ClrObject obj in session.Runtime!.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree))
+        foreach (ClrObject obj in session.Runtime!.Heap.EnumerateObjects(carefully: true).Where(o => o.IsValid && !o.IsFree))
         {
             all = [.. index.Find(obj.Address, new RootPathOptions { MaxPaths = 1, MaxSteps = 0 }, cancellationToken).Roots!.Items];
             if (all is [{ Length: >= 4 }])
@@ -98,7 +98,7 @@ public sealed class RootPathReportTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         using RootIndex index = RootIndex.Build(session, cancellationToken);
         var live = new HeapGraph(session.Runtime!, cancellationToken);
-        ClrObject dead = session.Runtime!.Heap.EnumerateObjects().FirstOrDefault(o => o.IsValid && !o.IsFree && !live.IsLive(o.Address));
+        ClrObject dead = session.Runtime!.Heap.EnumerateObjects(carefully: true).FirstOrDefault(o => o.IsValid && !o.IsFree && !live.IsLive(o.Address));
         Assert.SkipWhen(dead.Address == 0, $"Every object of {id} is live.");
 
         RootPathReport report = index.Find(dead.Address, new RootPathOptions(), cancellationToken);
@@ -113,7 +113,7 @@ public sealed class RootPathReportTests
         var corpusCase = CorpusCase.Load("dictionary-cache.net11.0");
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         using RootIndex index = RootIndex.Build(session, TestContext.Current.CancellationToken);
-        ClrObject obj = session.Runtime!.Heap.EnumerateObjects().First(o => o.IsValid && !o.IsFree && o.Size > 16);
+        ClrObject obj = session.Runtime!.Heap.EnumerateObjects(carefully: true).First(o => o.IsValid && !o.IsFree && o.Size > 16);
 
         Assert.Throws<OperationCanceledException>(() => index.Find(obj.Address, new RootPathOptions(), new CancellationToken(canceled: true)));
         Assert.Throws<UnknownObjectException>(() => index.Find(obj.Address + 8, new RootPathOptions(), TestContext.Current.CancellationToken));

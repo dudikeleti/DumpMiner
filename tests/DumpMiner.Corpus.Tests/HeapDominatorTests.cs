@@ -134,7 +134,7 @@ public sealed class HeapDominatorTests
         }
 
         // An object no root reaches retains nothing.
-        ulong dead = session.Runtime!.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Select(o => o.Address).FirstOrDefault(a => references.NodeOf(a) < 0);
+        ulong dead = session.Runtime!.Heap.EnumerateObjects(carefully: true).Where(o => o.IsValid && !o.IsFree).Select(o => o.Address).FirstOrDefault(a => references.NodeOf(a) < 0);
         if (dead != 0)
         {
             Assert.Equal(new ObjectRetained(Live: false, 0, 0, null, null), dominators.Object(dead));
