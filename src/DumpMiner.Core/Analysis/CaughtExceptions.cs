@@ -57,11 +57,11 @@ internal static class CaughtExceptions
 
         // The handler of an exception runs on top of the frames that raised it, so a frame below them, as the catch block
         // that called the method which now throws, handles another one.
-        bool innermost = true;
-        foreach (ClrStackFrame frame in ThreadWalk.Frames(thread).TakeWhile(FramesAbove(exception)))
+        ClrStackFrame? above = null;
+        foreach (ClrStackFrame frame in ThreadWalk.Frames(thread, includeContext: true).TakeWhile(FramesAbove(exception)))
         {
-            ulong ip = ThreadWalk.CodeAddress(frame, innermost);
-            innermost = false;
+            ulong ip = ThreadWalk.CodeAddress(frame, above);
+            above = frame;
             if (frame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method }
                 || !passedThrough.TryGetValue(method.MethodDesc, out int? thrownAt) || thrownAt is not { } through
                 || StackReport.IlOffset(method, ip, session).Offset is not { } offset

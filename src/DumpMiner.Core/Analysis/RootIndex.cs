@@ -342,7 +342,7 @@ public sealed class RootIndex : IDisposable
     private RootPath WithStackSlots(RootPath path, SearchState index, ClrThread thread, int target, ReadOnlySpan<int> toward, CancellationToken cancellationToken)
     {
         path = path with { Thread = ClrMapping.Thread(thread) };
-        StackWalk walk = StackWalk.Read(_session, _session.Runtime!, thread, withRegisters: true);
+        StackWalk walk = StackWalk.Read(_session, _session.Runtime!, thread, withNative: true);
         if (walk.Roots is null)
         {
             return path with { StackSlotsNote = walk.RootsNote };

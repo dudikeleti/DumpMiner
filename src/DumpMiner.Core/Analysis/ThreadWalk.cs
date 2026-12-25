@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
 using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
@@ -10,6 +12,12 @@ namespace DumpMiner.Analysis;
 /// <summary>The runtime's walk of a thread's stack, which every reader of a thread's frames goes through.</summary>
 internal static class ThreadWalk
 {
+    /// <summary>The runtime's frame that keeps the registers of an instruction which the processor refused.</summary>
+    public const string FaultFrameName = "FaultingExceptionFrame";
+
+    // CONTEXT_EXCEPTION_ACTIVE, the same for every architecture.
+    private const uint ExceptionActive = 0x0800_0000;
+
     /// <summary>
     /// The frames the runtime's walk lists for <paramref name="thread"/>, innermost first; none where it finds none, as on a
     /// thread that runs only native code. For such a thread ClrMD gives one, from a buffer that nothing was written to: what
@@ -29,15 +37,26 @@ internal static class ThreadWalk
     /// <summary>
     /// The address of the code that <paramref name="frame"/> runs, for its place in the method's IL and source: a caller's
     /// frame stands at the instruction after its call, which can belong to the next line. So does the innermost frame of a
-    /// thread that is walked from managed code whose call has not returned (see <see cref="ManagedCallers"/>).
+    /// thread that is walked from managed code whose call has not returned (see <see cref="ManagedCallers"/>). A frame whose
+    /// own instruction the processor refused stands at that instruction, and the one before it can belong to another line.
     /// </summary>
-    /// <param name="frame">The frame.</param>
-    /// <param name="innermost">Whether the walk lists no frame before it.</param>
-    public static ulong CodeAddress(ClrStackFrame frame, bool innermost)
+    /// <param name="frame">The frame, walked with its registers.</param>
+    /// <param name="above">The frame that the walk lists before it; null when it is the innermost.</param>
+    public static ulong CodeAddress(ClrStackFrame frame, ClrStackFrame? above)
     {
-        bool returnsHere = !innermost
-            || frame.Thread is { } thread && thread.Runtime.DataTarget.DataReader is WalkContextReader walk && walk.ManagedCaller(thread.OSThreadId) is { RipIsExact: false };
+        bool returnsHere = above is null
+            ? frame.Thread is { } thread && thread.Runtime.DataTarget.DataReader is WalkContextReader walk && walk.ManagedCaller(thread.OSThreadId) is { RipIsExact: false }
+            : !(above.FrameName == FaultFrameName && Faulted(frame));
         return returnsHere ? frame.InstructionPointer - 1 : frame.InstructionPointer;
+    }
+
+    // Below the frame of a fault. A helper that the method called, such as the write barrier, can be what was refused: the
+    // runtime then has the method stand after that call, and clears the flag that says that its own instruction failed.
+    private static bool Faulted(ClrStackFrame frame)
+    {
+        ReadOnlySpan<byte> context = frame.Context;
+        int flags = frame.Thread?.Runtime.DataTarget.DataReader.Architecture == Architecture.X64 ? (int)Marshal.OffsetOf<AMD64Context>(nameof(AMD64Context.ContextFlags)) : 0;
+        return context.Length >= flags + sizeof(uint) && (BinaryPrimitives.ReadUInt32LittleEndian(context[flags..]) & ExceptionActive) != 0;
     }
 
     // Where the registers cannot be read, as those of an architecture that DumpMiner does not know, the frame is taken as given.

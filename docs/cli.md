@@ -388,8 +388,11 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
   the current one, such as tier-0 code or code compiled to replace a long-running
   loop on the stack, has the offset of the code it runs. For every frame but the
   innermost, the instruction is the call the frame made, as debuggers show it, not
-  the instruction it returns to. An instruction in the method's prolog or epilog,
-  or one the runtime maps to no IL, has no offset and `ilOffsetNote` says which.
+  the instruction it returns to. Below a `FaultingExceptionFrame` it is the one that
+  the processor refused, such as the read through a null reference, where SOS takes
+  the one before it, which can be another statement's. An instruction in the
+  method's prolog or epilog, or one the runtime maps to no IL, has no offset and
+  `ilOffsetNote` says which.
   Where the library has no map for the instruction, as for the precompiled
   marshalling code of some platform calls, the map of the method's current native
   code is read, as ClrMD offers it; when that has none, `ilOffsetNote` is

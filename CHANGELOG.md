@@ -260,6 +260,13 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   The lambda now stands for the object it runs for, and a real leak through lambdas
   names that object's type. Lambdas that an async call waits for, such as one that
   completes a `TaskCompletionSource` at the next event, were reported too.
+- `stack` could show the line of the statement before the one that failed, or no line,
+  for a `NullReferenceException` in optimized code: in 25 of 153 such crashes in the test
+  programs. It took the method for one that waits for a call to return.
+- `async`, the desktop app's list of async calls and some rules could end with a
+  segmentation fault on a dump of .NET 10 or earlier in which a thread throws an
+  exception. The runtime's data access library reads the thread's registers there at
+  addresses of the dump, as if they were its own.
 - `async`, `list_async` and the desktop app left out calls that await each other in a
   circle, and every call that waits for them, since they listed each chain from a task
   that waits for no other. They are listed now, as calls that wait forever.

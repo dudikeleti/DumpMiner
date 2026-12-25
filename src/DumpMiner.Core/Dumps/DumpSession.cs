@@ -545,13 +545,14 @@ public sealed partial class DumpSession : IDisposable
 
     /// <summary>
     /// The dump opened once more, where the runtime's library would walk the stack of a thread of <paramref name="runtime"/>
-    /// from the wrong registers (see <see cref="WalkContextReader"/>); null when it walks each from the right ones.
+    /// with the wrong registers (see <see cref="WalkContextReader"/>); null when it walks each with the right ones.
     /// </summary>
     internal static DataTarget? WithWalkContexts(
         ClrRuntime runtime, DataTarget target, DataTargetOptions options, Func<NativeModuleSet> openModules, CancellationToken cancellationToken)
     {
         IReadOnlyDictionary<uint, X64Registers> managedCallers = ManagedCallers.Find(runtime, openModules, cancellationToken);
-        return managedCallers.Count > 0 || LacksRegisters(runtime) ? MachOThreadStates.WithWalkContexts(target, managedCallers, options) : null;
+        ThrowRegisters? throws = ThrowRegisters.Find(runtime, cancellationToken);
+        return managedCallers.Count > 0 || throws is not null || LacksRegisters(runtime) ? MachOThreadStates.WithWalkContexts(target, managedCallers, throws, options) : null;
     }
 
     /// <summary>

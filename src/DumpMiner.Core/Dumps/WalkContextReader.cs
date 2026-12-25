@@ -11,7 +11,7 @@ namespace DumpMiner.Dumps;
 
 /// <summary>
 /// Reads a dump as <paramref name="dump"/> does, and gives the runtime's data access library the registers from which it
-/// finds what is on each thread's stack, where those the dump saved lead it wrong:
+/// finds what is on each thread's stack, where what the dump saved leads it wrong:
 /// <list type="bullet">
 /// <item>
 /// A thread that the dump has no registers for gets zeros where ClrMD's readers leave the buffer as it was. The library does
@@ -24,10 +24,13 @@ namespace DumpMiner.Dumps;
 /// A thread in <paramref name="managedCallers"/> gets the registers of the managed code that called the native code it runs
 /// (see <see cref="ManagedCallers"/>).
 /// </item>
+/// <item>
+/// A thread that throws an exception gets the registers of the code that threw it from <paramref name="throws"/>.
+/// </item>
 /// </list>
 /// </summary>
 /// <remarks><paramref name="dump"/> is its owner's to dispose.</remarks>
-internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<uint, X64Registers> managedCallers) : IDataReader, IThreadReader, IDumpInfoProvider, IMemoryRegionReader
+internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<uint, X64Registers> managedCallers, ThrowRegisters? throws = null) : IDataReader, IThreadReader, IDumpInfoProvider, IMemoryRegionReader
 {
     /// <summary>Gets the dump's own reader, which gives each thread the registers the dump saved for it.</summary>
     public IDataReader Dump => dump;
@@ -86,7 +89,7 @@ internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<ui
 
     public void FlushCachedData() => dump.FlushCachedData();
 
-    public int Read(ulong address, Span<byte> buffer) => dump.Read(address, buffer);
+    public int Read(ulong address, Span<byte> buffer) => throws?.Read(dump, address, buffer) ?? dump.Read(address, buffer);
 
     public bool Read<T>(ulong address, out T value)
         where T : unmanaged => dump.Read(address, out value);
