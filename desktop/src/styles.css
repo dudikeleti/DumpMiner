@@ -540,6 +540,8 @@ p.elapsed {
 /* Two classes, to win over the plain list's margins and padding. */
 .plain.chain {
     display: grid;
+    /* Not as wide as its longest word, such as a name on a button, which would widen the page. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
     margin-bottom: 1.5rem;
 }
