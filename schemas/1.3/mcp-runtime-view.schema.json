@@ -596,7 +596,7 @@
                       ]
                     },
                     "initialized": {
-                      "description": "Whether the runtime ran the type's static constructor in the domain; null for a thread-static field, and when the field was not read, which a note of the report explains.",
+                      "description": "Whether the runtime ran the type's static constructor in the domain; null for a thread-static field, when the dump does not say, and when the field was not read, which a note of the report explains.",
                       "type": [
                         "boolean",
                         "null"
