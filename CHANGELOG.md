@@ -341,7 +341,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   or cut or the server was busy, is tried a second time. Until now the report
   went on without that file, and could miss what only the file tells.
 - `analyze` lists in `symbolNotes` also the files it looked for while its rules
-  ran, as every other report does, and so says which download failed.
+  ran, as every other report does, and so says which download failed. A file that is
+  looked for more than once, such as the program's own, is noted once.
 - `method` names the IL clause of the `finally` that a `foreach` compiles to in a
   release build, which it left empty in the table of native exception clauses.
 - `stack` showed one native frame of a thread that stopped where Control Flow Guard

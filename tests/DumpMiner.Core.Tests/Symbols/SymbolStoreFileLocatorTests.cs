@@ -90,6 +90,20 @@ public sealed class SymbolStoreFileLocatorTests : IDisposable
     }
 
     [Fact]
+    public void A_file_looked_for_again_is_noted_once_and_the_second_lookup_still_says_why()
+    {
+        SymbolStoreFileLocator locator = Locator();
+        Assert.Null(locator.FindPEImage("/srv/app/Shop.dll", _identity.TimeStamp, _identity.ImageSize, checkProperties: true));
+        string note = Assert.Single(locator.Notes);
+        int before = locator.NoteCount;
+
+        Assert.Null(locator.FindPEImage("/srv/app/Shop.dll", _identity.TimeStamp, _identity.ImageSize, checkProperties: true));
+
+        Assert.Equal([note], locator.Notes);
+        Assert.Equal([note], locator.NotesSince(before));
+    }
+
+    [Fact]
     public void An_application_module_in_the_cache_is_used()
     {
         var key = SymbolKey.ForPE("Shop.dll", _identity.TimeStamp, _identity.ImageSize);
