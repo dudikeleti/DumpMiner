@@ -221,6 +221,45 @@ public sealed class CorpusCase
         && thread.Runtime.ClrInfo.Version.Major <= 10 && reader.ManagedCaller(thread.OSThreadId) is not null;
 
     /// <summary>
+    /// Whether the dump lacks what names the compiled code that a thread returns to from the native code it stopped in: the
+    /// innermost address of compiled code on its stack is of no method. A heap dump of .NET 8 on Windows has a method's name
+    /// for its first code only, unless the runtime's own walk lists the thread's frames.
+    /// </summary>
+    public static bool LacksTheCallersName(ClrThread thread)
+    {
+        ClrRuntime runtime = thread.Runtime;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        if (memory.TargetPlatform != OSPlatform.Windows || runtime.ClrInfo.Version.Major > 10
+            || ThreadRegisters.Pointers(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not var (_, stackPointer))
+        {
+            return false;
+        }
+
+        MemoryRange[] compiled = [.. runtime.EnumerateClrNativeHeaps().Where(static h => h.Kind == NativeHeapKind.LoaderCodeHeap).Select(static h => h.MemoryRange)];
+        for (ulong address = stackPointer; address < thread.StackBase; address += (ulong)memory.PointerSize)
+        {
+            if (memory.ReadPointer(address, out ulong word) && Array.Exists(compiled, range => range.Contains(word)))
+            {
+                return runtime.GetMethodByInstructionPointer(word) is null;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="run"/> says that the dump lacks what names the code of the finalizer thread, and it does.</summary>
+    public bool LacksTheFinalizersName(RuleRun run)
+    {
+        if (run is not { RuleId: "DM0005", Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.ImageNotFound })
+        {
+            return false;
+        }
+
+        using OpenDump dump = Open();
+        return LacksTheCallersName(dump.Runtime.Threads.Single(static t => t.IsFinalizer));
+    }
+
+    /// <summary>
     /// Where the machine code at an address starts when a method was compiled again into it before .NET 9; null for any
     /// other code. A heap dump that .NET 8 writes on Windows has only for a method's first code which IL it is of.
     /// </summary>
