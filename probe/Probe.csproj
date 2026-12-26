@@ -1,0 +1,7 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net11.0</TargetFramework><OutputType>Exe</OutputType><ImplicitUsings>enable</ImplicitUsings><Nullable>disable</Nullable><AllowUnsafeBlocks>true</AllowUnsafeBlocks><AssemblyName>DumpMiner.Corpus.Tests</AssemblyName><ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally><TreatWarningsAsErrors>false</TreatWarningsAsErrors><EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild><RunAnalyzers>false</RunAnalyzers><RestorePackagesWithLockFile>false</RestorePackagesWithLockFile><RestoreLockedMode>false</RestoreLockedMode></PropertyGroup>
+  <ItemGroup>
+    <Reference Include="$(MSBuildThisFileDirectory)../tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/DumpMiner.Core.dll" /><Reference Include="$(MSBuildThisFileDirectory)../tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/Iced.dll" />
+    <Reference Include="$(MSBuildThisFileDirectory)../tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/Microsoft.Diagnostics.Runtime.dll" />
+  </ItemGroup>
+</Project>
