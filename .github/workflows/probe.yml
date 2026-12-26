@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [corpus, crashes]
+        what: [program]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -50,6 +50,16 @@ jobs:
           for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do echo "#### walk $i"; look "$D/look$i/finalizer-short-call.net8.0/dump.dmp" walk; done
           dotnet tool install dotnet-dump --version 10.0.750501 --tool-path "$D/t" > /dev/null
           echo "#### sos"; for a in $(look "$D/look0/efcore-import-in-progress.net8.0/dump.dmp" models | grep "Internal.Model gen" | cut -d' ' -f1); do "$D/t/dotnet-dump" analyze "$D/look0/efcore-import-in-progress.net8.0/dump.dmp" -c "dumpobj $a" -c exit 2>&1 | grep -i "finalizedConv\|dispatcher\|Name:"; done
+      - name: Look at one program
+        if: matrix.what == 'program'
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/values -c Release -o "$RUNNER_TEMP/v" -v q
+          for f in net8.0 net10.0; do
+            dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/p" --framework $f --scenario crash-programs-optimized
+            for d in "$RUNNER_TEMP/p/crash-programs-optimized.$f/"*.dmp; do echo "#### $f $(basename "$d")"; ONLY=InvoiceMailer dotnet "$RUNNER_TEMP/v/DumpMiner.Corpus.Tests.dll" "$d" 2>&1 | tr -d '\r' | cut -c1-900; done
+          done
       - name: Generate the corpus
         if: matrix.what == 'corpus'
         shell: bash

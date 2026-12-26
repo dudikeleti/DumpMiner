@@ -10,6 +10,7 @@ foreach (string path in args)
     foreach (var th in rt.Threads.Where(t => t.IsAlive))
     {
         if (th.CurrentException is not { } ex) continue;
+        if (Environment.GetEnvironmentVariable("ONLY") is { } only && !(ex.StackTrace.FirstOrDefault()?.Method?.Type.Name?.Contains(only) == true)) continue;
         var fr = ThreadWalk.Frames(th, true).ToArray();
         string shape = fr.FirstOrDefault(f => f.Method?.Type.Name is { } t && t.Contains(".Shapes.") && t.Contains("Shapes+") )?.Method?.Name is { } l
             ? fr.TakeWhile(f => !(f.Method?.Type.Name is { } t && t.Contains("CrashHold"))|| f == fr[0]).LastOrDefault(f => f.Method?.Type.Name?.Contains(".Shapes.") == true)?.Method?.Name ?? l : "?";
