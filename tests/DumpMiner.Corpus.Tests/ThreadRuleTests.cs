@@ -268,7 +268,7 @@ public sealed class ThreadRuleTests
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         ClrObject held = Assert.Single(dump.Heap.EnumerateObjects(), o => o.Type?.DisplayName == "System.Threading.Lock" && ThreadingLockState.Read(dump.Heap, o.Address) is { OwnerId: not 0, Waiters: > 0 });
         ClrInstanceField owner = held.Type!.GetFieldByName("_owningThreadId")!;
-        using var released = OpenDump.Load(new WithZeroAt(dump.Runtime.DataTarget.DataReader, owner.GetAddress(held.Address), owner.Size), corpusCase.VerifyDacSignature, corpusCase.RuntimeMajorVersion);
+        using var released = corpusCase.Open(new WithZeroAt(dump.Runtime.DataTarget.DataReader, owner.GetAddress(held.Address), owner.Size));
 
         var locks = new LockTable(released.Runtime, new ThreadStacks(released.Runtime, dac: null, cancellationToken).Activities, cancellationToken);
 
