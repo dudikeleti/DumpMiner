@@ -17,6 +17,8 @@ ActivityEvidence.spanId                  dump-name
 ActivityEvidence.startTime               dump-name
 ActivityEvidence.traceId                 dump-name
 AnalysisOverview.evidence{key}           generated
+AnalysisOverview.evidenceLeftOut         generated
+AnalysisOverview.findingsLeftOut         generated
 AnalysisOverview.handle                  generated
 AnalysisOverview.schemaVersion           generated
 AnalysisOverview.status                  generated
@@ -404,6 +406,7 @@ Finding.role                             generated
 Finding.ruleId                           generated
 Finding.severity                         generated
 FindingDetail.evidence{key}              generated
+FindingDetail.evidenceLeftOut            generated
 FindingDetail.handle                     generated
 FindingDetail.schemaVersion              generated
 FindingMessage.template                  generated-text

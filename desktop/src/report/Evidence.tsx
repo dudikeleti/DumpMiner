@@ -358,13 +358,28 @@ export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisRepo
                                 </Button>
                             </div>
                             <EvidenceBody evidence={evidence} />
-                            {finding !== undefined && <RestOfFinding report={report} finding={finding} current={open.evidenceId} />}
+                            {finding !== undefined && (
+                                <RestOfFinding key={`${finding.id} ${open.evidenceId}`} report={report} finding={finding} current={open.evidenceId} />
+                            )}
                         </>
                     )}
                 </Dialog>
             </Modal>
         </ModalOverlay>
     );
+}
+
+/** The most pieces of evidence of one kind listed at first, as hundreds of threads can throw the same exception. */
+const MOST_ALIKE = 10;
+
+/** The first pieces of each kind, in their order, so that the few of one kind do not come after hundreds of another. */
+function firstOfEachKind<T extends { evidence: Evidence }>(pieces: readonly T[]): T[] {
+    const seen = new Map<string, number>();
+    return pieces.filter(({ evidence }) => {
+        const nth = (seen.get(evidence.kind) ?? 0) + 1;
+        seen.set(evidence.kind, nth);
+        return nth <= MOST_ALIKE;
+    });
 }
 
 const ruleTitle = (report: AnalysisReport, finding: Finding): string => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
@@ -380,9 +395,13 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
         const evidence = id === current ? undefined : report.evidence[id];
         return evidence === undefined ? [] : [{ id, evidence }];
     });
+    const [all, setAll] = useState(false);
     if (others.length === 0) {
         return null;
     }
+
+    const folded = others.filter(({ evidence }) => !isLine(evidence));
+    const first = firstOfEachKind(folded);
 
     return (
         <section aria-labelledby="rest-of-finding" className="rest-of-finding">
@@ -392,14 +411,16 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
                     {others.map(({ id, evidence }) => evidence.kind === 'counter' && isLine(evidence) && <li key={id}>{counterFact(evidence, expert)}</li>)}
                 </ul>
             )}
-            {others.map(
-                ({ id, evidence }) =>
-                    !isLine(evidence) && (
-                        <details key={id} className="more-evidence">
-                            <summary>{evidenceTitle(evidence, names, expert)}</summary>
-                            <EvidenceBody evidence={evidence} />
-                        </details>
-                    ),
+            {(all ? folded : first).map(({ id, evidence }) => (
+                <details key={id} className="more-evidence">
+                    <summary>{evidenceTitle(evidence, names, expert)}</summary>
+                    <EvidenceBody evidence={evidence} />
+                </details>
+            ))}
+            {first.length < folded.length && (
+                <Button className="react-aria-Button link" onPress={() => setAll((a) => !a)}>
+                    {all ? 'Show fewer' : `Show ${count(folded.length - first.length)} more`}
+                </Button>
             )}
         </section>
     );

@@ -173,7 +173,7 @@ internal sealed class ExceptionStormRule : IRule
                 (0, _) => $"No {site.Type} thrown in {site.Method} is still referenced",
                 (_, 0) => stillReferenced,
                 (_, 1) => $"{stillReferenced}, 1 of them by thread {RuleSupport.Id(throwing[0].Thread)}, which is throwing it",
-                _ => $"{stillReferenced}, {Count(throwing.Count)} of them by threads {RuleSupport.List([.. throwing.Select(static t => RuleSupport.Id(t.Thread))])}, which are throwing them",
+                _ => $"{stillReferenced}, {Count(throwing.Count)} of them by threads {RuleSupport.Threads(throwing.Select(static t => t.Thread))}, which are throwing them",
             },
             Name = "live-exceptions",
             Value = referenced.Count,

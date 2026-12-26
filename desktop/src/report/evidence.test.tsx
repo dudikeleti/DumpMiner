@@ -866,6 +866,21 @@ describe("the rest of a finding's evidence", () => {
         ]);
     });
 
+    it('lists the first ten of a kind, and what is of another kind after them', () => {
+        const one = finding('F1');
+        const thrown = Object.values(report.evidence).find((e) => e.kind === 'exception');
+        const many = Array.from({ length: 1_400 }, (_, i) => [`X${String(i)}`, { ...thrown, title: `Exception ${String(i)}` } as Evidence] as const);
+        const large = { ...report, evidence: { ...report.evidence, ...Object.fromEntries(many) } } as AnalysisReport;
+        const markup = renderToStaticMarkup(
+            <RestOfFinding report={large} finding={{ ...one, evidenceIds: ['E1', ...many.map(([id]) => id), 'E2'] }} current="E1" />,
+        );
+        expect([...markup.matchAll(/<summary>(.*?)<\/summary>/g)].map((m) => textOf(m[1] ?? ''))).toEqual([
+            ...Array.from({ length: 10 }, (_, i) => `Exception ${String(i)}`),
+            report.evidence.E2?.title,
+        ]);
+        expect(textOf(markup)).toContain('Show 1,390 more');
+    });
+
     it('says what the rule counted as a line, with its value where the title lacks it', () => {
         const text = textOf(renderToStaticMarkup(<RestOfFinding report={report} finding={finding('F2')} current="E3" />));
         expect(text).toContain('64 MB in Shop.Cache: 64.0\u00a0MiB.');

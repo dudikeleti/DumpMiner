@@ -15,6 +15,12 @@ internal static class RuleSupport
 {
     public const string NoThreadPoolThreads = "The process has no thread-pool threads.";
 
+    /// <summary>The most threads that a sentence names all of.</summary>
+    private const int MostThreadsNamed = 10;
+
+    /// <summary>The threads that a sentence names when there are more than <see cref="MostThreadsNamed"/>.</summary>
+    private const int FirstThreadsNamed = 5;
+
     /// <summary>The thread-pool worker and I/O completion threads.</summary>
     public static List<ThreadActivity> ThreadPoolThreads(this RuleContext context) =>
         [.. context.Stacks.Activities.Where(a => a.IsThreadPoolThread)];
@@ -179,6 +185,20 @@ internal static class RuleSupport
 
     /// <summary>The managed thread ID as message text.</summary>
     public static string Id(ClrThread thread) => thread.ManagedThreadId.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The managed thread IDs of <paramref name="threads"/> as a sentence names them: all when they are few, as in
+    /// "4, 5 and 6", and otherwise the first ones and how many more there are, as in "4, 5, 6, 7, 8 and 395 others".
+    /// </summary>
+    public static string Threads(IEnumerable<ClrThread> threads) => Threads([.. threads.Select(static t => t.ManagedThreadId)]);
+
+    /// <inheritdoc cref="Threads(IEnumerable{ClrThread})"/>
+    public static string Threads(IReadOnlyCollection<int> ids)
+    {
+        IEnumerable<int> named = ids.Count > MostThreadsNamed ? ids.Take(FirstThreadsNamed) : ids;
+        string[] items = [.. named.Select(static id => id.ToString(CultureInfo.InvariantCulture))];
+        return List(ids.Count > MostThreadsNamed ? [.. items, string.Create(CultureInfo.InvariantCulture, $"{ids.Count - FirstThreadsNamed} others")] : items);
+    }
 
     /// <summary>Joins items as a sentence does: "4", "4 and 5", "4, 5 and 6".</summary>
     public static string List(IReadOnlyList<string> items) => items switch

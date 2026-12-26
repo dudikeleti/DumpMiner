@@ -38,7 +38,7 @@ internal sealed class DeadlockRule : IRule
     private static readonly CompositeFormat CircleUnlessEnded =
         CompositeFormat.Parse("Threads {0} wait for each other in a cycle, so none of them can continue unless a wait times out or is canceled: {1}.");
 
-    /// <summary>The most waits of a cycle that its message spells out.</summary>
+    /// <summary>The most waits that a message spells out.</summary>
     private const int MaxWaitsInMessage = 6;
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -58,7 +58,7 @@ internal sealed class DeadlockRule : IRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             List<string> types = [.. deadlock.Locks.Select(l => l.LockObject.Type).Distinct(StringComparer.Ordinal)];
-            string threads = RuleSupport.List([.. deadlock.Threads.Select(RuleSupport.Id)]);
+            string threads = RuleSupport.Threads(deadlock.Threads);
             string tableId = context.AddEvidence(new LockTableEvidence
             {
                 Title = $"Locks in the cycle of threads {threads}",
@@ -98,7 +98,7 @@ internal sealed class DeadlockRule : IRule
     private static Finding Report(RuleContext context, IReadOnlyList<ThreadWait> circle, string[] signalIds)
     {
         ClrThread[] waiters = [.. circle.Select(static w => w.Waiter)];
-        string threads = RuleSupport.List([.. waiters.Select(RuleSupport.Id)]);
+        string threads = RuleSupport.Threads(waiters);
         ContendedLock[] locks = [.. circle.Select(static w => w.Lock).OfType<ContendedLock>()];
         string? tableId = locks.Length == 0 ? null : context.AddEvidence(new LockTableEvidence
         {
@@ -186,7 +186,7 @@ internal sealed class DeadlockRule : IRule
         }
 
         bool one = signals.Count == 1;
-        string threads = $"{(one ? "Thread" : "Threads")} {RuleSupport.List([.. signals.Select(static s => RuleSupport.Id(s.Thread))])} {(one ? "waits for a signal" : "wait for signals")}";
+        string threads = $"{(one ? "Thread" : "Threads")} {RuleSupport.Threads(signals.Select(static s => s.Thread))} {(one ? "waits for a signal" : "wait for signals")}";
         string why = $"neither the dump nor this machine has the code of {RuleSupport.List([.. signals.Select(static s => s.File).Distinct()])}, "
             + $"which would show whether only a thread that waits for {(one ? "it" : "one of them")} can give {(one ? "the signal" : "its signal")}";
         sentence = $" {threads}, but {why}.";
@@ -270,14 +270,19 @@ internal sealed class DeadlockRule : IRule
         if (endsThatWait.Count > 0)
         {
             // The owner of a lock can wait for a task that needs the lock: no lock shows that circle.
-            string held = RuleSupport.List([.. endsThatWait.Select(e => string.Create(CultureInfo.InvariantCulture, $"thread {e.Key}, which itself waits for {e.Value}"))]);
+            int more = endsThatWait.Count - MaxWaitsInMessage;
+            string held = RuleSupport.List(
+            [
+                .. endsThatWait.Take(MaxWaitsInMessage).Select(static e => string.Create(CultureInfo.InvariantCulture, $"thread {e.Key}, which itself waits for {e.Value}")),
+                .. more > 0 ? [RuleSupport.Count(more, "more thread that waits", "more threads that wait")] : Array.Empty<string>(),
+            ]);
             notable = $"{waiting} for a lock, and the waits lead to {held}: if what ends that wait needs one of the locks, the threads are deadlocked.";
             return $"{waiting} for a lock, and no circle of locks holds them, but the waits lead to {held}. The dump does not show that what ends that wait needs one of the locks; if it does, the threads are deadlocked.";
         }
 
         string holders = ends.Count == 1
             ? string.Create(CultureInfo.InvariantCulture, $"thread {ends.Min}, which does not wait for a lock")
-            : $"threads {RuleSupport.List([.. ends.Select(id => id.ToString(CultureInfo.InvariantCulture))])}, which do not wait for a lock";
+            : $"threads {RuleSupport.Threads(ends)}, which do not wait for a lock";
         string resume = waiters == 1 ? "it continues" : "they continue";
         return (chained, locks.Locks.Count) switch
         {

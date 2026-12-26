@@ -530,10 +530,17 @@ public sealed class AsyncHangRuleTests
 
         RuleRun run = Assert.Single(report.Rules);
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+        string? many = corpusCase.Facts["manyCallsWait"] is { } calls ? $"{calls["calls"]} async calls of {calls["method"]} wait, each for {calls["for"]}." : null;
         Assert.Equal(
-            $"{checkedTasks.GetValue<int>().ToString("N0", CultureInfo.InvariantCulture)} tasks that async calls of the program await can still be completed: something that does not wait for them can reach them.",
+            (many is null ? "" : $"{many} ")
+                + $"{checkedTasks.GetValue<int>().ToString("N0", CultureInfo.InvariantCulture)} tasks that async calls of the program await can still be completed: something that does not wait for them can reach them.",
             run.Message);
         Assert.Empty(run.EvidenceIds);
+
+        // No problem that the rule can show, but a service whose calls all wait looks hung.
+        Assert.Equal(many, run.Notable);
+        Assert.Equal(many is null ? [] : [Subject.Method(corpusCase.Facts["manyCallsWait"]!["method"]!.GetValue<string>())], run.Subjects);
+        Assert.StartsWith($"No known problem was found. {(many is null ? "" : $"{many} ")}Ruled out 1 of 1 check", report.Verdict.Text, StringComparison.Ordinal);
     }
 
     [Theory]

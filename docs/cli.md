@@ -69,6 +69,10 @@ problems it ruled out.
 | `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | Where to download the DAC from and keep it; see [Opening dumps](dump-access.md). |
 | `--program <folder>` | Folder with the program's files, such as its publish folder, for the code the dump leaves to them. A computer that did not write the dump needs it; see [A dump from another computer](dump-access.md#a-dump-from-another-computer). |
 
+The Markdown report shows up to ten pieces of evidence of a kind for a finding, such
+as the exceptions of ten threads, and says how many more there are. The JSON report
+has them all.
+
 The JSON report is described in [The analysis report](analysis-report.md). The
 SARIF report follows SARIF 2.1.0: findings are `fail` results; ruled-out,
 not-applicable and inconclusive rules are `pass`, `notApplicable` and `open`

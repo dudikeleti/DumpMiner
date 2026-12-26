@@ -20,7 +20,7 @@ internal sealed class ExceptionInFlightRule : IRule
         HeapAccess = HeapAccess.None,
         Description =
             "Reports managed exceptions that a thread was throwing when the dump was taken, one finding for each "
-            + "exception type and method that threw it, which names every thread throwing it there. In a crash dump "
+            + "exception type and method that threw it, for all the threads throwing it there. In a crash dump "
             + "this is usually the exception that ended the process. In a dump taken while the process was running, "
             + "the exception may still have been caught, so the finding has medium confidence. A thread that runs the catch "
             + "block that caught its exception, or a finally block before that catch block, is a fact worth knowing instead.",
@@ -129,7 +129,7 @@ internal sealed class ExceptionInFlightRule : IRule
     }
 
     /// <summary>
-    /// One finding for threads that throw the same type in the same method: its sentence names every thread, and it
+    /// One finding for threads that throw the same type in the same method: its sentence names the threads, and it
     /// cites each thread's exception and stack.
     /// </summary>
     private static Finding ReportThreads(RuleContext context, Subject thrower, List<(ClrThread Thread, ExceptionEvidence Exception)> throwing)
@@ -163,7 +163,7 @@ internal sealed class ExceptionInFlightRule : IRule
             handledIn is [] ? Confidence.Medium : Confidence.High,
             arguments:
             [
-                new MessageArgument { Text = RuleSupport.List([.. throwing.Select(t => RuleSupport.Id(t.Thread))]), EvidenceId = threadsId },
+                new MessageArgument { Text = RuleSupport.Threads(throwing.Select(static t => t.Thread)), EvidenceId = threadsId },
                 new MessageArgument { Text = detail.Type, EvidenceId = exceptionIds[0] },
                 new MessageArgument { Text = thrower.Id, EvidenceId = exceptionIds[0] },
                 .. handledIn.Select(m => new MessageArgument { Text = m.Id, EvidenceId = exceptionIds[0] }),
@@ -182,5 +182,5 @@ internal sealed class ExceptionInFlightRule : IRule
 
     private static string RuntimesOwn(List<ClrThread> threads) => threads is [var only]
         ? $"the exception that thread {RuleSupport.Id(only)} holds is"
-        : $"the exceptions that threads {RuleSupport.List([.. threads.Select(RuleSupport.Id)])} hold are";
+        : $"the exceptions that threads {RuleSupport.Threads(threads)} hold are";
 }

@@ -19,7 +19,7 @@ internal sealed class AsyncLockScenario : Scenario
     private const int Refreshes = 15;
     private const int Conversions = 12;
     private const int Loads = 10;
-    private const int CachedQuotes = 30;
+    private const int CachedQuotes = 60;
     private const int Exports = 20;
     private const int Appends = 15;
     private const int Consumers = 12;
@@ -55,7 +55,7 @@ internal sealed class AsyncLockScenario : Scenario
     public static AsyncLockScenario Busy { get; } = new(
         "async-busy-locks",
         "Trap: async calls wait for gates that something holds, or that are not locks",
-        "30 calls wait for the gate of QuoteCache.Instance, which a refresh holds while it waits an hour; 20 exports wait " +
+        "60 calls wait for the gate of QuoteCache.Instance, which a refresh holds while it waits an hour; 20 exports wait " +
         "for a SemaphoreSlim(4) whose 4 slots exports hold for an hour; 15 appends wait for the gate of " +
         "JournalWriter.Instance, which a thread holds while it flushes for an hour; 12 consumers wait for the signal of an " +
         "empty WorkQueue, which only a new item releases; one round of the Replicator waits while an operator's pause holds " +
@@ -255,6 +255,14 @@ internal sealed class AsyncLockScenario : Scenario
             ["tillWaits"] = Postings,
             ["tillCloser"] = closer.ManagedThreadId,
             ["ledgerWaits"] = Entries,
+
+            // The calls that the verdict tells of, as enough calls of one method wait.
+            ["manyCallsWait"] = new JsonObject
+            {
+                ["method"] = $"{typeof(QuoteCache).FullName}.{nameof(QuoteCache.GetAsync)}",
+                ["calls"] = CachedQuotes,
+                ["for"] = "a SemaphoreSlim",
+            },
 
             // The tasks the rule checks: the wait of each call for its gate.
             ["checkedTasks"] = CachedQuotes + Exports + Appends + Consumers + 1 + Reads + Postings + Entries,

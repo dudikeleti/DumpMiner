@@ -11,6 +11,9 @@ namespace DumpMiner.Reporting;
 /// <summary>Writes a report as Markdown, for people: the verdict, each finding with its evidence, and every rule's outcome.</summary>
 public static class MarkdownReportWriter
 {
+    /// <summary>The most pieces of evidence of one kind shown under a finding.</summary>
+    private const int MostAlike = 10;
+
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
     /// <summary>Writes <paramref name="report"/> to <paramref name="writer"/>.</summary>
@@ -85,7 +88,8 @@ public static class MarkdownReportWriter
                 writer.WriteLine($"It {(link.Relation == CausalRelation.Causes ? "causes" : "contributes to")} {link.To}.");
             }
 
-            foreach (string id in finding.EvidenceIds)
+            string[] shown = ReportExcerpt.FirstEvidence(report, finding.EvidenceIds, MostAlike);
+            foreach (string id in shown)
             {
                 writer.WriteLine();
                 if (shownUnder.TryGetValue(id, out string? first))
@@ -96,6 +100,13 @@ public static class MarkdownReportWriter
 
                 shownUnder.Add(id, finding.Id);
                 WriteEvidence(id, report.Evidence[id], report.Dump.Path, writer);
+            }
+
+            if (finding.EvidenceIds.Count > shown.Length)
+            {
+                int more = finding.EvidenceIds.Count - shown.Length;
+                writer.WriteLine();
+                writer.WriteLine(string.Create(Invariant, $"{more:N0} more {(more == 1 ? "piece" : "pieces")} of evidence like {(more == 1 ? "this" : "these")}: the JSON report (`--format json`) has {(more == 1 ? "it" : "them")}."));
             }
         }
     }

@@ -321,8 +321,12 @@ public sealed partial class SosAgreementTests
                         continue;
                     }
 
-                    // ClrMD names the class of the runtime's IL stubs "(dynamicClass)", SOS "ILStubClass".
-                    string name = frame.Name.StartsWith(DynamicClass, StringComparison.Ordinal) ? $"ILStubClass.{frame.Name[DynamicClass.Length..]}" : frame.Name;
+                    // SOS names the class of the runtime's IL stubs "ILStubClass"; ClrMD names it "(dynamicClass)", and that of
+                    // a stub that reads or writes an element of an array with several dimensions by the array's type.
+                    int stub = frame.Name.LastIndexOf(".IL_STUB_Array_", StringComparison.Ordinal);
+                    string name = frame.Name.StartsWith(DynamicClass, StringComparison.Ordinal) ? $"ILStubClass.{frame.Name[DynamicClass.Length..]}"
+                        : stub > 0 ? $"ILStubClass{frame.Name[stub..]}"
+                        : frame.Name;
                     // SOS names an explicit interface implementation as its metadata defines it, Type.Interface.Method;
                     // ClrMD names it Type.Method.
                     string expected = WithoutGenericArguments(name);

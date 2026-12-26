@@ -298,7 +298,8 @@ finding's message argument's `text` and `exactText`.
 
 `notable` is a fact that a rule saw while it ruled its problem out, and that a
 reader should know before taking the dump for a healthy one: DM0102 gives [what
-holds most of the live heap](rules/DM0102.md#memory-that-no-single-root-holds).
+holds most of the live heap](rules/DM0102.md#memory-that-no-single-root-holds), and DM0010
+the [async calls that all wait](rules/DM0010.md#many-calls-whose-wait-can-end).
 It is part of `message` too, and the verdict repeats it when there are no
 findings; it is `null` for every other rule run.
 

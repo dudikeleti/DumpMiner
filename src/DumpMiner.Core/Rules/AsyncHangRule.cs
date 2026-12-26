@@ -90,6 +90,12 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// </summary>
     internal const int MinCallsOnUnheldLock = 2;
 
+    /// <summary>
+    /// How many calls of one method must wait for a kind of task before the rule tells of them although something can
+    /// still complete it: that many callers behind one limit are why a service looks hung.
+    /// </summary>
+    private const int NotableCalls = 50;
+
     // How many waits of one SemaphoreSlim the rule reads, and how many steps it follows through the state machines,
     // delegates and closures of a call or a frame to the objects that its code uses.
     private const int MaxLockWaits = 1_000_000;
@@ -231,11 +237,18 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                 return new Inconclusive(OutcomeReason.ImageNotFound, $"{startsNotChecked}{locksNotChecked}{notChecked}{notFollowed}{sourcesNotChecked}{channelsNotReported}".TrimStart()) { EvidenceIds = evidenceIds };
             }
 
-            return new RuledOut((waits.Count == 1
+            string canEnd = waits.Count == 1
                 ? "1 task that an async call of the program awaits can still be completed: something that does not wait for it can reach it."
-                : $"{Count(waits.Count)} tasks that async calls of the program await can still be completed: something that does not wait for them can reach them.") + notes)
+                : $"{Count(waits.Count)} tasks that async calls of the program await can still be completed: something that does not wait for them can reach them.";
+
+            // A server's idle connections wait for the source of a ValueTask, that of their socket's next read.
+            WaitGroup? many = Groups(waits.Where(static w => w.Kind != WaitKind.ValueTaskSource)) is [{ Calls.Count: >= NotableCalls } largest, ..] ? largest : null;
+            string? notable = many is null ? null : $"{Count(many.Calls.Count)} async calls of {many.Method} wait, each for {Awaited(many.Kind)}.";
+            return new RuledOut($"{(notable is null ? "" : $"{notable} ")}{canEnd}{notes}")
             {
+                Notable = notable,
                 EvidenceIds = evidenceIds,
+                Subjects = many is null ? [] : [Subject.Method(many.Method)],
             };
         }
 
@@ -469,6 +482,14 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             Field = field,
         };
     }
+
+    private static string Awaited(WaitKind kind) => kind switch
+    {
+        WaitKind.CompletionSource => "the task of a TaskCompletionSource",
+        WaitKind.Semaphore => "a SemaphoreSlim",
+        WaitKind.NeverStarted => "a task that was not started",
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+    };
 
     /// <summary>The calls of each method that wait, by the kind of task they wait for, the method with the most calls first.</summary>
     private static List<WaitGroup> Groups(IEnumerable<PendingWait> waits) =>
@@ -1595,7 +1616,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             ? null
             : context.AddEvidence(new CounterEvidence
             {
-                Title = $"{(threads.Length == 1 ? "Thread" : "Threads")} {RuleSupport.List([.. threads.Select(static t => t.ToString(CultureInfo.InvariantCulture))])} "
+                Title = $"{(threads.Length == 1 ? "Thread" : "Threads")} {RuleSupport.Threads(threads)} "
                     + $"{(threads.Length == 1 ? "waits" : "wait")} for {group.Field} in SemaphoreSlim.Wait, so {(threads.Length == 1 ? "it does" : "they do")} not hold it",
                 Name = "threads-waiting-for-the-lock",
                 Value = threads.Length,

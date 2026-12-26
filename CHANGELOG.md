@@ -525,6 +525,15 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `get_finding` and `get_evidence` return the others by ID, and `explain --finding` explains
   them ([what is sent](docs/ai.md#what-is-sent), [tools](docs/mcp.md)). Reports of a usual
   length are given whole, as before.
+- The Markdown report of such a process had thousands of lines, and its first heading was
+  a list of 400 thread numbers. A sentence now names at most ten threads, and of more the
+  first five and how many others there are; the report shows ten pieces of evidence of a
+  kind for a finding and says how many more the JSON report has. The desktop app lists ten
+  at first too, with a button for the rest.
+- When thousands of async calls wait for a `SemaphoreSlim` or a `TaskCompletionSource` that
+  can still let them go on, the verdict said only that no known problem was found. It now
+  adds which method's calls wait, how many there are, and for what
+  ([DM0010](docs/rules/DM0010.md#many-calls-whose-wait-can-end)).
 - `method` showed `0x00000000` for the exception that the precompiled wrapper of an async
   method catches on .NET 11, where the runtime keeps no token for it. It is
   `System.Exception`.

@@ -165,6 +165,25 @@ public sealed class MarkdownReportWriterTests
         Assert.Contains("**E1.** 2 threads blocked in Monitor.Enter: shown under F1.", markdown, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(10, null)]
+    [InlineData(11, "1 more piece of evidence like this: the JSON report (`--format json`) has it.")]
+    [InlineData(1_400, "1,390 more pieces of evidence like these: the JSON report (`--format json`) has them.")]
+    public void Evidence_that_looks_alike_is_shown_ten_times_at_most(int threads, string? rest)
+    {
+        string markdown = Write(SampleReport.WithManyThrown(findings: 1, threads));
+
+        Assert.Equal(10, markdown.Split('\n').Count(static l => l.StartsWith("**E", StringComparison.Ordinal)));
+        if (rest is null)
+        {
+            Assert.DoesNotContain("of evidence like", markdown, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains($"\n{rest}\n", markdown, StringComparison.Ordinal);
+        }
+    }
+
     [Fact]
     public void Dump_text_cannot_inject_markdown()
     {

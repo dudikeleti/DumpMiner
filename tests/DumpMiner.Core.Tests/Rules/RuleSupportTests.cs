@@ -18,6 +18,15 @@ public sealed class RuleSupportTests
     public void Lists_read_as_a_sentence(string[] items, string expected) => Assert.Equal(expected, RuleSupport.List(items));
 
     [Theory]
+    [InlineData(1, "4")]
+    [InlineData(3, "4, 5 and 6")]
+    [InlineData(10, "4, 5, 6, 7, 8, 9, 10, 11, 12 and 13")]
+    [InlineData(11, "4, 5, 6, 7, 8 and 6 others")]
+    [InlineData(400, "4, 5, 6, 7, 8 and 395 others")]
+    public void A_sentence_names_every_thread_only_when_they_are_few(int threads, string expected) =>
+        Assert.Equal(expected, RuleSupport.Threads([.. Enumerable.Range(4, threads)]));
+
+    [Theory]
     [InlineData(0, "0 threads")]
     [InlineData(1, "1 thread")]
     [InlineData(3_000_000_000, "3000000000 threads")]
