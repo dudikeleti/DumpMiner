@@ -153,8 +153,8 @@ public sealed class FaultingValueTests
         return [.. away, .. Maps(session, all: dump != corpusCase.DumpPath)];
     }
 
-    // The maps from machine code to IL that are not in a dump of Windows: all of them in a minidump, and those that .NET 8 leaves
-    // out of a heap dump, where it writes that of a method's first code only.
+    // The maps from machine code to IL that .NET 8 leaves out of a heap dump of Windows, where it writes that of a method's first
+    // code only. A minidump does not tell which code of a method was the first, so all maps are taken out of one.
     private static IEnumerable<(ulong Start, ulong End)> Maps(DumpSession session, bool all)
     {
         IDataReader memory = session.Target.DataReader;
