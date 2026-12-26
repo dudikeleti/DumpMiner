@@ -5,7 +5,7 @@ import { Answered } from './Answered';
 import { useAnswer, useExplorer } from './context';
 import { ask } from './explore-session';
 import { PlaceLink } from './links';
-import { metadataPlace, moduleOf, tokenValuePlace } from './places';
+import { metadataPlace, moduleOf, tokenValuePlace, usagesPlace } from './places';
 
 type Meaning = WhatIsReport['meanings'][number];
 type Link = NonNullable<Meaning['links']>[number];
@@ -106,6 +106,7 @@ function TokenMeaning({ meaning, several }: { meaning: Meaning; several: boolean
                 {several && <span className="mono small"> in {meaning.module}</span>}
             </h3>
             <p>{meaning.description}</p>
+            {meaning.member === 'field' && <PlaceLink to={usagesPlace(value)}>Find the code that sets and uses it</PlaceLink>}
             {meaning.member === 'method' && <PlaceLink to={tokenValuePlace(value)}>Open the method&apos;s code</PlaceLink>}
             {meaning.member === 'type' && <PlaceLink to={tokenValuePlace(value)}>Open the type&apos;s members</PlaceLink>}
             {meaning.signature !== null && meaning.locals === null && (

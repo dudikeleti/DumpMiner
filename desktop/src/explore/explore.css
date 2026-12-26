@@ -497,6 +497,11 @@ table.explore-table caption {
     padding-block-end: 0.25rem;
 }
 
+/* The tables of a member's places, one below the other, start their second column at the same width. */
+table.usage th[scope='col']:first-child {
+    inline-size: 55%;
+}
+
 .inner-exceptions li + li {
     margin-block-start: 0.25rem;
 }

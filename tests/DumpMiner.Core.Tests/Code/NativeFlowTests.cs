@@ -14,6 +14,8 @@ public sealed class NativeFlowTests
 {
     private const ulong Start = 0x7f00_0000_1000;
     private const ulong Callee = 0x7f00_0000_8000;
+    private const ulong WriteBarrier = 0x7f00_0000_9000;
+    private const ulong CopyBarrier = 0x7f00_0000_a000;
     private const ulong Stack = 0x7ffc_0000_0000;
     private const ulong Order = 0x7f10_0000_0100;
 
@@ -103,6 +105,69 @@ public sealed class NativeFlowTests
         (NativeValue pointer, long? displacement) = flow.NearNull()!.Value;
 
         Assert.Equal((NativeValueKind.Passed, register, 0L), (pointer.Kind, pointer.Register, displacement));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_helper_that_was_refused_the_place_of_a_field_was_given_a_null_object(bool windows)
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.mov(windows ? rcx : rdi, __[rbx + 0x10]);
+                a.add(windows ? rcx : rdi, 0x18);
+                a.call(WriteBarrier);
+            },
+            new() { [windows ? "rcx" : "rdi"] = 0x18 },
+            windows: windows);
+
+        (NativeValue pointer, long? displacement) = flow.NearNull()!.Value;
+
+        Assert.Equal((NativeValueKind.Loaded, 0x10L, 0x18L), (pointer.Kind, pointer.Displacement, displacement));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void How_far_from_null_a_helper_was_to_store_the_register_says_without_the_code(bool windows)
+    {
+        NativeFlow flow = Stopped(static a => a.call(WriteBarrier), new() { [windows ? "rcx" : "rdi"] = 0x18 }, windows: windows, partial: true);
+
+        Assert.Equal((NativeValueKind.Unknown, 0x18L), (flow.NearNull()!.Value.Pointer.Kind, flow.NearNull()!.Value.Displacement));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_helper_that_copies_was_refused_where_it_reads_or_where_it_stores(bool reads)
+    {
+        // On Windows it gets nothing in the register of a first argument, which holds what was there before.
+        NativeFlow flow = Stopped(
+            static a => a.call(CopyBarrier), new() { ["rcx"] = 2, ["rsi"] = reads ? 0x20 : Order, ["rdi"] = reads ? Order : 0x20 }, windows: true);
+
+        (NativeValue pointer, long? displacement) = flow.NearNull()!.Value;
+
+        Assert.Equal((reads ? Rsi : Rdi, 0x20L), (pointer.Register, displacement));
+    }
+
+    [Fact]
+    public void Each_way_that_led_to_an_address_leads_to_its_object()
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.mov(rax, __[rbx + 0x10]);
+                a.lea(rdi, __[rax + 0x18]);
+                a.call(WriteBarrier);
+            },
+            new() { ["rdi"] = 0x18 },
+            partial: true);
+
+        (NativeValue pointer, long? displacement) = flow.NearNull()!.Value;
+
+        Assert.Equal(0x18L, displacement);
+        Assert.Equal([(NativeValueKind.Unknown, 0L), (NativeValueKind.Loaded, 0x10L)], pointer.Choices.Select(static c => (c.Kind, c.Displacement)).Order());
     }
 
     [Fact]
@@ -362,16 +427,24 @@ public sealed class NativeFlowTests
         }
 
         registers.Set(X64Registers.Rsp, Stack);
-        var code = new NativeCode(instructions, windows, static i => i.NearBranchTarget == Callee ? Target("Shop.Order.Find") : null, isWhole: !partial, hasStart);
+        var code = new NativeCode(instructions, windows, Target, isWhole: !partial, hasStart);
         return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1, ownRegisters: !partial || ownRegisters);
     }
 
-    private static CallTarget Target(string method) => new()
+    private static CallTarget? Target(Instruction instruction) => instruction.NearBranchTarget switch
+    {
+        Callee => Target("Shop.Order.Find", null),
+        WriteBarrier => Target(null, "JIT_WriteBarrier"),
+        CopyBarrier => Target(null, "JIT_ByRefWriteBarrier"),
+        _ => null,
+    };
+
+    private static CallTarget Target(string? method, string? helper) => new()
     {
         Address = null,
         Cell = null,
-        Method = new MethodRef { Name = method },
-        Helper = null,
+        Method = method is null ? null : new MethodRef { Name = method },
+        Helper = helper,
         ThroughStub = false,
     };
 

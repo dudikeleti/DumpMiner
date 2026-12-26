@@ -27,8 +27,9 @@ public enum NativeFrameSource
 
     /// <summary>
     /// Unwound from a frame that keeps nothing on the stack, so its return address is on top of the stack: a function
-    /// whose module records no unwind information for it, which on x64 Windows marks a function that calls nothing, or
-    /// a precode of the runtime, the stub in no module that a call to a method goes through.
+    /// whose module records no unwind information for it, which on x64 Windows marks a function that calls nothing,
+    /// a precode of the runtime, the stub in no module that a call to a method goes through, or an address that holds no
+    /// code, where a call through a bad function pointer went.
     /// </summary>
     LeafFunction,
 
@@ -92,6 +93,13 @@ public enum UnwindNote
     /// past it are not shown.
     /// </summary>
     NoCallerRegisters,
+
+    /// <summary>
+    /// The runtime's walk ended at a managed frame because the dump lacks memory that it needs to find the caller, so no
+    /// frame past it is shown. A heap dump that .NET 10 writes on Windows lacks what the runtime keeps about some of the
+    /// code compiled while the process ran, such as that of generic methods.
+    /// </summary>
+    CallerMemoryMissing,
 
     /// <summary>The thread has more native frames than DumpMiner reads, as in runaway recursion.</summary>
     TooManyFrames,

@@ -18,7 +18,7 @@ public sealed class AnalyzeProgressTests
     [Fact]
     public async Task Progress_counts_every_rule_and_brings_the_verdict_of_each_stage()
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == Case) ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump(Case);
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--offline"]);
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
         int rules = (await server.CallOkAsync("list_rules")).GetProperty("rules").GetArrayLength();

@@ -25,11 +25,12 @@ public sealed record ExceptionListReport
 
     /// <summary>
     /// Complete when the heap was walked and every runtime in the dump was opened; partial when the heap was walked but
-    /// another runtime could not be opened; failed when it was not walked, with <see cref="ReasonCode"/> saying why.
+    /// another runtime could not be opened, or a damaged dump lost part of the heap, so exceptions can be missing; failed when
+    /// it was not walked. <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not walked; null when it was.</summary>
+    /// <summary>Why the heap was not walked, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The exception objects by type, filters left out, most first; empty when the heap was not walked.</summary>
@@ -100,6 +101,12 @@ public sealed record ExceptionEntry
     /// <summary>Number of frames of the stack it was thrown through; 0 when it was never thrown.</summary>
     public required int FrameCount { get; init; }
 
+    /// <summary>
+    /// The method that threw it first, by the part of its stack that it has as text: .NET 11 keeps the stack of a static
+    /// constructor's exception so. Null when there is no such text; <c>dumpminer object</c> shows it whole.
+    /// </summary>
+    public string? KeptThrowSite { get; init; }
+
     /// <summary>The address of its inner exception; null when it has none.</summary>
     public required string? InnerException { get; init; }
 }
@@ -159,11 +166,12 @@ public sealed class HeapExceptions
         }
 
         ClrRuntime runtime = session.Runtime!;
-        var graph = new HeapGraph(runtime, cancellationToken);
+        var graph = new HeapGraph(runtime, cancellationToken, session: session);
         Dictionary<ulong, ClrThread> throwing = Throwing(runtime);
         List<(ulong Address, ExceptionEntry Exception)> exceptions = [];
         ClrHeap heap = runtime.Heap;
-        foreach (ClrObject obj in new HeapInstances(heap, cancellationToken, InstanceKind.Exception).Of(InstanceKind.Exception))
+        var instances = new HeapInstances(heap, pastFailures: true, cancellationToken, InstanceKind.Exception);
+        foreach (ClrObject obj in instances.Of(InstanceKind.Exception))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (obj.AsException() is { } exception && heap.GetSegmentByAddress(obj.Address) is { } segment)
@@ -176,7 +184,7 @@ public sealed class HeapExceptions
             (a.Exception.Thread is null).CompareTo(b.Exception.Thread is null) is not 0 and var thrown ? thrown
             : b.Exception.Live.CompareTo(a.Exception.Live) is not 0 and var live ? live
             : a.Address.CompareTo(b.Address));
-        return new HeapExceptions(dump, null, [.. exceptions.Select(static e => e.Exception)], RetainedAnalysis.Elapsed(start));
+        return new HeapExceptions(dump, HeapDamage.Shortfall(heap, instances, graph), [.. exceptions.Select(static e => e.Exception)], RetainedAnalysis.Elapsed(start));
     }
 
     /// <summary>The threads that are throwing an exception, by the address of the exception.</summary>
@@ -185,7 +193,7 @@ public sealed class HeapExceptions
         Dictionary<ulong, ClrThread> throwing = [];
         foreach (ClrThread thread in runtime.Threads)
         {
-            if (thread.IsAlive && thread.CurrentException is { } current)
+            if (thread.IsAlive && thread.LastThrown is { } current)
             {
                 throwing.TryAdd(current.Address, thread);
             }
@@ -210,7 +218,7 @@ public sealed class HeapExceptions
     public ExceptionListReport Report(ExceptionListOptions options)
     {
         ExceptionListOptions.Validate(options);
-        bool walked = _reason is null;
+        bool walked = RetainedAnalysis.IsMeasured(_reason);
         List<ExceptionEntry> kept = [.. _exceptions.Where(e => (!options.LiveOnly || e.Live) && (options.Type is null || string.Equals(e.Type, options.Type, StringComparison.Ordinal)))];
         ListPage page = ListPage.Of(kept.Count, options.Skip, options.Top);
         return new ExceptionListReport
@@ -218,7 +226,7 @@ public sealed class HeapExceptions
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = _dump,
-            Status = RetainedAnalysis.StatusOf(_dump, measured: walked),
+            Status = RetainedAnalysis.StatusOf(_dump, _reason),
             ReasonCode = _reason,
             Types =
             [
@@ -260,6 +268,7 @@ public sealed class HeapExceptions
             Thread = thread,
             ThrowSite = throwSite,
             FrameCount = frames,
+            KeptThrowSite = KeptStacks.Read(exception)?.ThrownIn,
             InnerException = exception.Inner is { } inner ? Hex.Address(inner.Address) : null,
         };
     }

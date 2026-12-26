@@ -23,6 +23,7 @@ public sealed class SimilarTypesTests
     [InlineData("Shop.Ordr", "Shop.Sales.Order", "Shop.Archive.Order")]
     [InlineData("Shop.Odrer", "Shop.Sales.Order", "Shop.Archive.Order")]
     [InlineData("Shop.Orderr", "Shop.Sales.Order", "Shop.Archive.Order")]
+    [InlineData("Shop.Archive.Ordr", "Shop.Archive.Order", "Shop.Sales.Order")]
     [InlineData("OrderLane", "Shop.Sales.OrderLine")]
     [InlineData("orders", "Shop.Sales.Order", "Shop.Archive.Order")]
     public void Names_that_resemble_the_one_asked_for_come_closest_first(string name, params string[] similar) =>

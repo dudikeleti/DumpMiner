@@ -19,14 +19,18 @@ import {
     expectModules,
     expectThreads,
 } from './explorer';
+import { frameWords } from '../src/explore/async-words';
 import { sandboxWords, verdictWords } from '../src/explore/reproduce-words';
 import { methodTitle } from '../src/explore/threads';
 import type {
     AnalysisReport,
+    AsyncReport,
     FinalizerQueueReport,
     HeapQueryReport,
     HeapQueryResult,
     HeapQueryValue,
+    MemberUsage,
+    MemberUsageReport,
     ModuleReport,
     ObjectListReport,
     ObjectReport,
@@ -258,15 +262,6 @@ interface CliTimers {
     timers: { total: number; items: { address: string }[] } | null;
 }
 
-interface CliAsync {
-    counts: { stateMachines: number; chains: number; runtimeAsyncMethods: number | null };
-    methods: unknown[];
-    chains: {
-        total: number;
-        items: { number: number; frames: { address: string; kind: string; method: string | null; waitingThread: { managedThreadId: number } | null }[] }[];
-    } | null;
-}
-
 interface CliExceptions {
     types: unknown[];
     exceptions: { total: number } | null;
@@ -334,6 +329,52 @@ interface CliOutOfMemory {
 
 /** How many items of a list the page shows on its first page. */
 const firstPage = (total: number): number => Math.min(total, 100);
+
+/**
+ * The page's words count each call, each Task.WhenAll and every other object that awaits once, however many of the
+ * chains they group lead to it, and name each thread that blocks once: as the command-line tool lists the objects of
+ * the same chains.
+ */
+async function expectAwaitsCountedOnce(panel: Locator, report: AsyncReport): Promise<void> {
+    const groups = await panel.locator('.async-chain').evaluateAll((items) =>
+        items.map((item) => ({
+            numbers: (item.getAttribute('data-chains') ?? '').split(' ').map(Number),
+            lines: [...item.querySelectorAll('.async-frames li')].map((line) =>
+                [...line.childNodes]
+                    .filter((n) => n.nodeName !== 'UL')
+                    .map((n) => n.textContent)
+                    .join(''),
+            ),
+        })),
+    );
+    for (const { numbers, lines } of groups) {
+        // How a call that runs without a state machine awaits is an object of its own, which the words leave out.
+        const frames = (report.chains?.items ?? [])
+            .filter((c) => numbers.includes(c.number))
+            .flatMap((c) => c.frames)
+            .filter((f) => f.kind !== 'runtime-async-continuation');
+        const shown = new Map<string, number>();
+        for (const line of lines) {
+            const [, words, many = '1'] = /^awaited by (.+?)(?: \(([\d,]+) (?:calls|of them)\))?$/.exec(line) ?? [];
+            if (words !== undefined && !words.endsWith(' (listed above)')) {
+                shown.set(words, (shown.get(words) ?? 0) + Number(many.replaceAll(',', '')));
+            }
+        }
+
+        const where = `chains ${numbers.join(', ')}`;
+        for (const [words, many] of shown) {
+            const objects = new Set(frames.filter((f) => f.depth > 0 && frameWords(f) === words).map((f) => f.address));
+            expect(many, `awaited by ${words}, in ${where}`).toBe(objects.size);
+        }
+
+        const threads = new Set(frames.flatMap((f) => f.waitingThread?.managedThreadId ?? []));
+        const named = lines.flatMap((l) => /^waited for by threads? ([\d, ]+), which/.exec(l)?.[1]?.split(', ').map(Number) ?? []);
+        expect(
+            named.sort((a, b) => a - b),
+            `the threads that block in ${where}`,
+        ).toEqual([...threads].sort((a, b) => a - b));
+    }
+}
 
 interface CliWhatIf {
     status: string;
@@ -1490,6 +1531,110 @@ test.describe('the explorer', () => {
         await expectQueryAnswer(heap, sized);
     });
 
+    test('imported-order-crash.net11.0: a crash on a missing value says how many other objects are without it and what they share, and lists them', async ({
+        page,
+    }) => {
+        const dump = corpusDump('imported-order-crash.net11.0');
+        const [report] = await Promise.all([cliJson<AnalysisReport>('analyze', dump), analyze(page, dump)]);
+        const finding = report.findings.find((f) => f.evidenceIds.some((id) => report.evidence[id]?.kind === 'value-comparison'));
+        const compared = Object.values(report.evidence).find((e) => e.kind === 'value-comparison');
+        const [trait, ...others] = compared?.traits ?? [];
+        if (finding === undefined || compared === undefined || trait === undefined) {
+            throw new Error('The command-line tool compares no objects.');
+        }
+
+        expect(others).toEqual([]);
+        await page
+            .getByRole('region', { name: 'Other findings' })
+            .getByRole('listitem')
+            .filter({ hasText: finding.message.text })
+            .getByRole('button')
+            .first()
+            .click();
+        const drawer = page.getByRole('dialog');
+        await expect(drawer.getByRole('columnheader')).toHaveText([
+            'What they share',
+            `Of the ${count(compared.countMissing)} with null`,
+            `Of the ${count(compared.count - compared.countMissing)} others`,
+            'The one that the code used',
+        ]);
+        await expect(drawer.getByRole('rowheader')).toHaveText(`${trait.field} is ${trait.value?.member ?? ''} (${trait.value?.text ?? ''})`);
+        await expect(drawer.locator('tbody td')).toHaveText([count(trait.count), count(trait.countOfOthers), 'yes']);
+        await expectAccessible(page);
+
+        await drawer.getByRole('link', { name: `List the ${count(compared.countMissing)} without it` }).click();
+        const heap = await answered(page, 'Heap', 'query');
+        await expect(heap.locator('table.query-objects tbody tr')).toHaveCount(compared.countMissing);
+        await expect(heap.locator('table.query-objects tbody')).toContainText(compared.used[0]?.address ?? '');
+        await expectAccessible(page);
+
+        // A field of an object leads to the code that sets and uses it.
+        await heap.locator('table.query-objects tbody').getByRole('link').first().click();
+        await answered(page, 'Heap', 'object');
+        await heap.getByRole('table').getByRole('link', { name: 'Customer', exact: true }).click();
+        const usages = await answered(page, 'Code', 'usages');
+        await expect(usages.getByRole('heading', { level: 3 })).toHaveText('Order.Customer');
+        await expect(usages.getByRole('table', { name: 'Code that sets it' })).toBeVisible();
+    });
+
+    test('imported-order-crash.net11.0: the code that sets and uses the missing value, each place marked in its C#, as the command-line tool finds it', async ({
+        page,
+    }) => {
+        const dump = corpusDump('imported-order-crash.net11.0');
+        const contact = 'DumpMiner.CrashPrograms.dll!DumpMiner.CrashPrograms.OrderContacts.Order.Contact';
+        const [report, { members }] = await Promise.all([
+            cliJson<AnalysisReport>('analyze', dump),
+            cliJson<MemberUsageReport>('usages', dump, contact),
+            analyze(page, dump),
+        ]);
+        const evidence = Object.values(report.evidence).find((e) => e.kind === 'member-usage');
+        const finding = report.findings.find((f) => f.evidenceIds.some((id) => report.evidence[id]?.kind === 'member-usage'));
+        const [searched] = members ?? [];
+        if (finding === undefined || evidence === undefined || searched === undefined) {
+            throw new Error('The command-line tool finds no code that uses the value.');
+        }
+
+        const methods = (usage: MemberUsage) =>
+            [usage.sets, usage.creations, usage.uses].flatMap((list) => list?.items.map((place) => csharpMember(place.method)) ?? []);
+
+        // The finding: who leaves it null, and the way to the line that does.
+        await page
+            .getByRole('region', { name: 'Other findings' })
+            .getByRole('listitem')
+            .filter({ hasText: finding.message.text })
+            .getByRole('button')
+            .first()
+            .click();
+        const drawer = page.getByRole('dialog');
+        await expect(drawer.locator('table.usage').getByRole('rowheader').getByRole('link')).toHaveText(methods(evidence.usage));
+        await expectAccessible(page);
+        const creates = drawer.getByRole('table', { name: 'Code that creates an object and leaves it null' });
+        await creates.getByRole('link').first().click();
+        const code = await answered(page, 'Code', 'code');
+        await expect(code.getByText('The marked line is the place you opened.')).toBeVisible();
+        await expect(code.locator('pre.code mark.code-here')).toHaveText(/new Order/);
+        await expectAccessible(page);
+
+        // Any other field, by its name.
+        await code.getByRole('link', { name: 'Other code' }).click();
+        const asked = code.getByLabel('A field, a property or a method, as Namespace.Type.Member');
+        await asked.fill(`${contact}s`);
+        await asked.press('Enter');
+        const usages = await answered(page, 'Code', 'usages');
+        await expect(usages.getByText('has no field, property or method named Contacts')).toBeVisible();
+        const corrected = usages.getByLabel('Correct the name, or give another');
+        await corrected.fill(contact);
+        await corrected.press('Enter');
+        await expect(usages.locator('table.usage').getByRole('rowheader').getByRole('link')).toHaveText(methods(searched));
+        await expect(usages.getByText(`${count(searched.countReaders)} methods read it.`)).toBeVisible();
+        await expectReadsWell(page, 'the code that uses a value');
+        await usages.getByRole('table', { name: 'Code that uses it without a check for null' }).getByRole('link').first().click();
+        await answered(page, 'Code', 'code');
+        await expect(code.locator('pre.code mark.code-here')).toHaveText(/Contact/);
+        await page.keyboard.press(backKey);
+        await expect(usages.locator('table.usage')).toHaveCount(3);
+    });
+
     test('requests-in-flight.net11.0: the web requests that were not answered, and how many of them have each value of a field', async ({ page }) => {
         const dump = corpusDump('requests-in-flight.net11.0');
         const path = '_features.Collection.Path';
@@ -1581,7 +1726,7 @@ test.describe('the explorer', () => {
         const [pool, timers, chains] = await Promise.all([
             cliJson<CliThreadPool>('threadpool', dump, '--top', '100'),
             cliJson<CliTimers>('timers', dump, '--top', '100'),
-            cliJson<CliAsync>('async', dump, '--top', '100'),
+            cliJson<AsyncReport>('async', dump, '--top', '100'),
             analyze(page, dump),
         ]);
         const palette = page.getByRole('searchbox', { name: 'Go to a view, evidence, a thread, a type or an address' });
@@ -1636,6 +1781,7 @@ test.describe('the explorer', () => {
 
         await page.getByRole('button', { name: 'Expert view' }).click();
         await expect(panel.locator('p.verdict-line')).toContainText(`in ${plural(chains.counts.chains, 'chain')} of awaits`);
+        await expectAwaitsCountedOnce(panel, chains);
         const waiting = chains.chains?.items.flatMap((c) => c.frames).find((f) => f.waitingThread !== null)?.waitingThread?.managedThreadId;
         if (waiting !== undefined) {
             await panel
@@ -1657,8 +1803,8 @@ test.describe('the explorer', () => {
         const [pool, timers, chains, next] = await Promise.all([
             cliJson<CliThreadPool>('threadpool', dump),
             cliJson<CliTimers>('timers', dump, '--top', '100'),
-            cliJson<CliAsync>('async', dump, '--top', '100'),
-            cliJson<CliAsync>('async', dump, '--top', '100', '--skip', '100'),
+            cliJson<AsyncReport>('async', dump, '--top', '100'),
+            cliJson<AsyncReport>('async', dump, '--top', '100', '--skip', '100'),
             analyze(page, dump),
         ]);
         await page.getByRole('tab', { name: 'Threads' }).click();
@@ -1688,11 +1834,13 @@ test.describe('the explorer', () => {
                 .split(' ')
                 .map(Number);
         expect((await shown()).sort((a, b) => a - b)).toEqual((chains.chains?.items ?? []).map((c) => c.number).sort((a, b) => a - b));
+        await expectAwaitsCountedOnce(panel, chains);
         await expectReadsWell(page, 'the async calls');
         if ((chains.chains?.total ?? 0) > 100) {
             await panel.getByRole('button', { name: /^Next/ }).click();
             await expect(panel.locator('.pager [role="status"]')).toContainText('Chains 101 to');
             await expect.poll(async () => (await shown()).sort((a, b) => a - b)).toEqual((next.chains?.items ?? []).map((c) => c.number).sort((a, b) => a - b));
+            await expectAwaitsCountedOnce(panel, next);
         }
 
         // Chains of tasks alone come in too, from the first page again.
@@ -1709,7 +1857,7 @@ test.describe('the explorer', () => {
         page,
     }) => {
         const dump = corpusDump('async-dropped-feeds.net11.0-runtime-async');
-        const [chains] = await Promise.all([cliJson<CliAsync>('async', dump, '--top', '100'), analyze(page, dump)]);
+        const [chains] = await Promise.all([cliJson<AsyncReport>('async', dump, '--top', '100'), analyze(page, dump)]);
         const suspended = chains.counts.runtimeAsyncMethods ?? 0;
         expect(suspended).toBeGreaterThan(0);
         await page.getByRole('tab', { name: 'Threads' }).click();
@@ -1719,6 +1867,7 @@ test.describe('the explorer', () => {
         await expect(panel.locator('table.async-methods tbody tr')).toHaveCount(chains.methods.length);
         const tree = panel.locator('.async-chains');
         await expect(tree).toContainText('awaited by SessionFeed.WaitForUpdateAsync, suspended at an await');
+        await expectAwaitsCountedOnce(panel, chains);
         await expect(tree).toContainText('that nothing but calls that wait references, so no code can complete it: they wait forever.');
         await expectReadsWell(page, 'the calls that runtime async runs');
 
@@ -1994,7 +2143,7 @@ test.describe('the explorer', () => {
             for (const [k, variable] of variables.entries()) {
                 await expect(rows.nth(k).locator('th')).toHaveText(variable.name ?? variable.slot);
                 const value = !variable.available
-                    ? 'not kept here'
+                    ? 'no location recorded'
                     : variable.kind === 'reference'
                       ? (variable.address ?? 'null')
                       : variable.kind === 'value'

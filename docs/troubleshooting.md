@@ -21,6 +21,7 @@ The app and `dumpminer info <dump>` say why, with an error code that
 | `cross-architecture` | The dumped process had another architecture than DumpMiner: the installers are x64 builds, and arm64 on macOS. | Open it with a DumpMiner built for that architecture. |
 | `dac-fetch-failed`, `dac-unavailable-offline` | The DAC for the dump's runtime is not on this machine, and it could not be downloaded. | See the next section. |
 | `dump-unreadable`, `engine-crashed` | The file is not a dump, or it is damaged or truncated, as a dump copied before it was fully written is. | Take or copy the dump again. |
+| `dump-damaged` | The dump opened, but part of the program's heap, of the threads' stacks or of the runtime's own records is lost, as when a copy stopped and the rest of the file reads as zeros. What is listed is there; the counts are too low. | Copy the dump again from where it was written. |
 | Every rule skipped with "No .NET runtime in the dump could be opened" | The process had no .NET runtime loaded, or its runtime could not be opened. | DumpMiner analyses .NET processes; for other processes use a native debugger. |
 
 ## Behind a proxy, or without network

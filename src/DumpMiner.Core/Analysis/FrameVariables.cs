@@ -157,7 +157,8 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             ObjectType = null,
             Fields = null,
         };
-        if (variable.Bytes is not { } bytes)
+        // Of optimized code, the library can name a place for a struct where the process has no memory.
+        if (variable.Bytes is not { } bytes || (kind == ObjectValueKind.Struct && variable.Home is { } place && !runtime.DataTarget.DataReader.Read(place, out byte _)))
         {
             return empty with { Home = null, InRegister = false };
         }
@@ -295,6 +296,9 @@ internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule 
     /// <summary>Whether it is an instantiation over reference types and type parameters alone.</summary>
     public bool OverParameters { get; init; }
 
+    /// <summary>Whether it is a type parameter, or is made from one, so that its name says less than the type of a value does.</summary>
+    public bool NamesParameter { get; init; }
+
     /// <summary>Whether a value of the type is a reference to an object.</summary>
     public bool IsReference => Kind is ClrElementType.Class or ClrElementType.Object or ClrElementType.String or ClrElementType.SZArray or ClrElementType.Array;
 }
@@ -354,13 +358,13 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
     public DeclaredType GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) =>
         reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
 
-    public DeclaredType GetSZArrayType(DeclaredType elementType) => new($"{elementType.Name}[]", ClrElementType.SZArray, module, 0);
+    public DeclaredType GetSZArrayType(DeclaredType elementType) => new($"{elementType.Name}[]", ClrElementType.SZArray, module, 0) { NamesParameter = elementType.NamesParameter };
 
-    public DeclaredType GetArrayType(DeclaredType elementType, ArrayShape shape) => new($"{elementType.Name}[{new string(',', shape.Rank - 1)}]", ClrElementType.Array, module, 0);
+    public DeclaredType GetArrayType(DeclaredType elementType, ArrayShape shape) => new($"{elementType.Name}[{new string(',', shape.Rank - 1)}]", ClrElementType.Array, module, 0) { NamesParameter = elementType.NamesParameter };
 
-    public DeclaredType GetByReferenceType(DeclaredType elementType) => new($"{elementType.Name}&", ClrElementType.ByRef, module, 0);
+    public DeclaredType GetByReferenceType(DeclaredType elementType) => new($"{elementType.Name}&", ClrElementType.ByRef, module, 0) { NamesParameter = elementType.NamesParameter };
 
-    public DeclaredType GetPointerType(DeclaredType elementType) => new($"{elementType.Name}*", ClrElementType.Pointer, module, 0);
+    public DeclaredType GetPointerType(DeclaredType elementType) => new($"{elementType.Name}*", ClrElementType.Pointer, module, 0) { NamesParameter = elementType.NamesParameter };
 
     public DeclaredType GetPinnedType(DeclaredType elementType) => elementType;
 
@@ -390,6 +394,7 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
         {
             OverReferences = typeArguments.All(static a => a.IsReference),
             OverParameters = typeArguments.All(static a => a.IsReference || a.Kind is ClrElementType.Var or ClrElementType.MVar),
+            NamesParameter = typeArguments.Any(static a => a.NamesParameter),
         };
     }
 
@@ -400,7 +405,7 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
         Parameter(ofMethod, index, ClrElementType.MVar);
 
     private DeclaredType Parameter(GenericParameterHandleCollection parameters, int index, ClrElementType kind) =>
-        new(index < parameters.Count ? metadata.GetString(metadata.GetGenericParameter(parameters[index]).Name) : $"!{index}", kind, module, 0);
+        new(index < parameters.Count ? metadata.GetString(metadata.GetGenericParameter(parameters[index]).Name) : $"!{index}", kind, module, 0) { NamesParameter = true };
 
     private DeclaredType Primitive(string name, ClrElementType kind) => new(name, kind, module, 0);
 

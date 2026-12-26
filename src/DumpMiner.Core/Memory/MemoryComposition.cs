@@ -37,6 +37,8 @@ public static class MemoryComposition
     private const int ScanBytes = 1024 * 1024;
     private const uint MaxLoadCommandBytes = 1024 * 1024;
     private const uint DylibInSharedCache = 0x8000_0000; // MH_DYLIB_IN_CACHE
+    private const string ViewHandleType = "Microsoft.Win32.SafeHandles.SafeMemoryMappedViewHandle";
+    private const int HandleClosed = 1; // SafeHandle.StateBits.Closed
 
     /// <summary>Twice the largest shared region macOS maps (8 GiB on x64): a wider span comes from a damaged header.</summary>
     private const ulong MaxSharedCacheBytes = 16UL << 30;
@@ -46,7 +48,7 @@ public static class MemoryComposition
     public static MemoryReport Measure(DumpSession session, MemoryOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, options ?? new MemoryOptions(), cancellationToken).Report;
+        return Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, session.Dac, options ?? new MemoryOptions(), cancellationToken).Report;
     }
 
     /// <summary>
@@ -54,10 +56,10 @@ public static class MemoryComposition
     /// claims, or null when the dump cannot tell them apart.
     /// </summary>
     internal static (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Measure(
-        DumpSummary summary, DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, MemoryOptions options, CancellationToken cancellationToken)
+        DumpSummary summary, DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, DacProcess? dac, MemoryOptions options, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
-        var composer = new Composer(map, target, runtime, HeapState.Of(summary), cancellationToken);
+        var composer = new Composer(map, target, runtime, dac, HeapState.Of(summary), cancellationToken);
         (IReadOnlyList<MemoryCategoryNode> categories, IReadOnlyList<NativeBlock>? unclaimed, long walkMs) = composer.Compose(options.MeasureFreeSpace);
         MemoryTotals totals = composer.Totals;
         var report = new MemoryReport
@@ -105,19 +107,22 @@ public static class MemoryComposition
         private readonly DumpMemoryMap? _map;
         private readonly DataTarget _target;
         private readonly ClrRuntime? _runtime;
+        private readonly DacProcess? _dac;
         private readonly HeapState _heap;
         private readonly CancellationToken _cancellationToken;
         private readonly List<MachOImage> _machOImages;
         private readonly AddressRange? _sharedCache;
         private readonly AddressRanges _committed;
         private AddressRanges _unclaimed;
+        private AddressRanges _unnamedFiles = AddressRanges.From([]);
         private List<ClrNativeHeapInfo>? _nativeHeaps;
 
-        public Composer(DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, HeapState heap, CancellationToken cancellationToken)
+        public Composer(DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, DacProcess? dac, HeapState heap, CancellationToken cancellationToken)
         {
             _map = map;
             _target = target;
             _runtime = runtime;
+            _dac = dac;
             _heap = heap;
             _cancellationToken = cancellationToken;
             Source = map?.Source ?? MemoryMapKind.None;
@@ -134,6 +139,8 @@ public static class MemoryComposition
         }
 
         public MemoryMapKind Source { get; }
+
+        private bool IsCore => Source is MemoryMapKind.ElfCore or MemoryMapKind.MachOCore;
 
         public OutcomeReason? Reason { get; }
 
@@ -152,10 +159,11 @@ public static class MemoryComposition
         [MemberNotNullWhen(true, nameof(_map))]
         private bool Described => _map is not null && (Reason is null || (_map.Source == MemoryMapKind.MinidumpMemoryInfo && (_runtime is null || _runtime.Heap.Segments.IsEmpty)));
 
+        /// <summary>The totals, once <see cref="Compose"/> has found the mapped files.</summary>
         public MemoryTotals Totals => new()
         {
             CommittedBytes = Described ? _committed.Length : null,
-            PrivateBytes = Described ? _committed.Subtract(AddressRanges.From([.. Ranges(RegionBacking.Image), .. Ranges(RegionBacking.Mapped), .. MachOImageRanges()])).Length : null,
+            PrivateBytes = Described ? _committed.Subtract(AddressRanges.From([.. Ranges(RegionBacking.Image), .. Ranges(RegionBacking.Mapped), .. MachOImageRanges(), .. _unnamedFiles.Ranges])).Length : null,
             ReservedBytes = _map is { KnowsReserved: true } ? _map.Regions.Where(static r => !r.Committed).Aggregate(0UL, static (sum, r) => sum + r.Range.Length) : null,
             ResidentBytes = _map?.Counters?.WorkingSetBytes,
         };
@@ -163,7 +171,12 @@ public static class MemoryComposition
         public (IReadOnlyList<MemoryCategoryNode> Categories, IReadOnlyList<NativeBlock>? Unclaimed, long WalkMs) Compose(bool measureFreeSpace)
         {
             MemoryCategoryNode managed = ManagedHeap(measureFreeSpace, out long walkMs);
-            List<MemoryCategoryNode> categories = [managed, Runtime(), Stacks(), Images(), Leaf(MemoryCategory.MappedFiles, Described ? Claim(Ranges(RegionBacking.Mapped)) : null)];
+            MemoryCategoryNode runtime = Runtime();
+
+            // The handles of the views say where each starts and ends, while a stack's region can hold more than the stack: a
+            // core merges a region with one of the same protection right above it.
+            _unnamedFiles = Take(MappedViews());
+            List<MemoryCategoryNode> categories = [managed, runtime, Stacks(), Images(), MappedFiles()];
             if (!Complete)
             {
                 categories.Add(Leaf(MemoryCategory.NativeUnclaimed, null));
@@ -352,6 +365,7 @@ public static class MemoryComposition
             Dictionary<ulong, List<AddressRange>>? allocations = _map.Source == MemoryMapKind.MinidumpMemoryInfo
                 ? _map.Regions.Where(static r => r.Committed).GroupBy(static r => r.AllocationBase).ToDictionary(static g => g.Key, static g => g.Select(static r => r.Range).ToList())
                 : null;
+            Dictionary<uint, StackBounds> bounds = _runtime is null || allocations is not null ? [] : StackBounds.Read(_runtime);
             foreach (uint id in ids)
             {
                 _cancellationToken.ThrowIfCancellationRequested();
@@ -362,21 +376,16 @@ public static class MemoryComposition
 
                 threads++;
 
-                // A Windows stack is one reservation whose committed part grows down. Elsewhere it is one mapping, with
-                // a guard page below it; a core can merge it with writable memory above it, and where the thread's
-                // control block marks the top of the stack, the claim ends there.
+                // A Windows stack is one reservation whose committed part grows down.
                 if (allocations is not null && allocations.TryGetValue(region.AllocationBase, out var parts))
                 {
                     stacks.AddRange(parts);
+                    continue;
                 }
-                else if (_map.ThreadPointers.TryGetValue(id, out ulong pointer) && pointer > stackPointer && pointer < region.Range.End)
-                {
-                    stacks.Add(region.Range with { End = Math.Min(region.Range.End, NextPage(pointer, _map.PageSize)) });
-                }
-                else
-                {
-                    stacks.Add(region.Range);
-                }
+
+                ulong? controlBlock = _map.ThreadPointers.TryGetValue(id, out ulong pointer) ? pointer : null;
+                ulong? stackBase = bounds.TryGetValue(id, out StackBounds own) ? own.Base : null;
+                stacks.Add(StackOf(region.Range, stackPointer, _map.Source == MemoryMapKind.MachOCore ? controlBlock ?? stackBase : controlBlock, stackBase, _map.PageSize));
             }
 
             return Leaf(MemoryCategory.Stacks, Claim(stacks)) with { Count = threads };
@@ -433,6 +442,47 @@ public static class MemoryComposition
             ]);
         }
 
+        private MemoryCategoryNode MappedFiles()
+        {
+            if (!Described)
+            {
+                return Leaf(MemoryCategory.MappedFiles, null);
+            }
+
+            // A core names only the files of loaded modules, and does not tell any other mapped file or shared memory from
+            // private memory. Two things show them: the handles of the program's own views, and in an ELF core a segment
+            // that the process may only read, since a program writes to the memory it allocates.
+            ulong named = Claim(Ranges(RegionBacking.Mapped));
+            AddressRanges readOnly = IsCore ? Take(Committed(RegionBacking.Private).Where(static r => r.Protection == RegionProtection.Read).Select(static r => r.Range)) : AddressRanges.From([]);
+            _unnamedFiles = AddressRanges.From([.. _unnamedFiles.Ranges, .. readOnly.Ranges]);
+            return Leaf(MemoryCategory.MappedFiles, named + _unnamedFiles.Length);
+        }
+
+        /// <summary>
+        /// The views of the program's <c>MemoryMappedFile</c>s, where the dump does not tell them from private memory. A view
+        /// stays mapped until its handle is closed or finalized, and until then the handle is in the finalization queue.
+        /// </summary>
+        private IEnumerable<AddressRange> MappedViews()
+        {
+            if (!Described || !IsCore || _runtime is null || !_heap.Holds(HeapAccess.Objects))
+            {
+                yield break;
+            }
+
+            ClrHeap heap = _runtime.Heap;
+            foreach (ClrObject handle in heap.EnumerateFinalizableObjects().Concat(heap.EnumerateFinalizerRoots().Select(static r => r.Object)))
+            {
+                _cancellationToken.ThrowIfCancellationRequested();
+                if (handle.Type?.DisplayName == ViewHandleType
+                    && handle.TryReadField("_state", out int state) && (state & HandleClosed) == 0
+                    && handle.TryReadField("handle", out nuint start) && start != 0
+                    && handle.TryReadField("_numBytes", out nuint length) && length > 0 && length < nuint.MaxValue - start)
+                {
+                    yield return new(start, NextPage(start + length - 1, _map.PageSize));
+                }
+            }
+        }
+
         /// <summary>
         /// The loaded images of a Mach-O core. A core holds only some pages of the images, and an image in the dyld
         /// shared cache has its segments far apart, so a native image's memory comes from the segments its load
@@ -487,14 +537,20 @@ public static class MemoryComposition
         private IEnumerable<AddressRange> NativeHeaps(Func<ClrNativeHeapInfo, bool> predicate) =>
             AllNativeHeaps().Where(predicate).Select(static h => Range(h.MemoryRange));
 
-        private List<ClrNativeHeapInfo> AllNativeHeaps() => _nativeHeaps ??= _runtime is null ? [] : [.. _runtime.EnumerateClrNativeHeaps()];
+        private List<ClrNativeHeapInfo> AllNativeHeaps() => _nativeHeaps ??= _runtime is null ? [] :
+        [
+            .. _runtime.EnumerateClrNativeHeaps().Where(static h => h.Kind is not (NativeHeapKind.LoaderCodeHeap or NativeHeapKind.HostCodeHeap)),
+            .. _runtime.EnumerateJitManagers().SelectMany(m => ClrCode.Heaps(m, _dac)),
+        ];
 
         /// <summary>Takes the unclaimed committed part of <paramref name="ranges"/> and returns its size.</summary>
-        private ulong Claim(IEnumerable<AddressRange> ranges)
+        private ulong Claim(IEnumerable<AddressRange> ranges) => Take(ranges).Length;
+
+        private AddressRanges Take(IEnumerable<AddressRange> ranges)
         {
             AddressRanges taken = AddressRanges.From(ranges).Intersect(_unclaimed);
             _unclaimed = _unclaimed.Subtract(taken);
-            return taken.Length;
+            return taken;
         }
 
         /// <summary>
@@ -530,6 +586,24 @@ public static class MemoryComposition
         /// <summary>Largest first, unknown last, then in declaration order so equal sizes keep a stable order.</summary>
         private static IReadOnlyList<MemoryCategoryNode> Sorted(IEnumerable<MemoryCategoryNode> nodes) =>
             [.. nodes.OrderBy(static n => n.Bytes is null).ThenByDescending(static n => n.Bytes ?? 0).ThenBy(static n => n.Category)];
+    }
+
+    /// <summary>
+    /// The part of a core's <paramref name="region"/> that is a thread's stack. A stack is one mapping with a guard page below
+    /// it and the thread's control block at its top, and a core can merge it with writable memory above it.
+    /// </summary>
+    /// <param name="region">The region that holds the thread's stack pointer.</param>
+    /// <param name="stackPointer">The stack pointer.</param>
+    /// <param name="controlBlock">Where the control block is, if known: an x64 ELF core tells, and on macOS it starts where the stack ends.</param>
+    /// <param name="stackBase">Where the runtime recorded that the stack ends, which on Linux is the end of the mapping.</param>
+    /// <param name="pageSize">The size of a page.</param>
+    internal static AddressRange StackOf(AddressRange region, ulong stackPointer, ulong? controlBlock, ulong? stackBase, ulong pageSize)
+    {
+        return controlBlock is { } block && IsAbove(block) ? region with { End = Math.Min(region.End, NextPage(block, pageSize)) }
+            : stackBase is { } end && IsAbove(end) ? region with { End = end }
+            : region;
+
+        bool IsAbove(ulong address) => address > stackPointer && address < region.End;
     }
 
     /// <summary>

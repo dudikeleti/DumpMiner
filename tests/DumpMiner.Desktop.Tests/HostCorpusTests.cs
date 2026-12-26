@@ -13,30 +13,14 @@ namespace DumpMiner.Tests.Desktop;
 /// <summary>The host on the generated dump corpus: the same analysis as the command-line tool, its progress, and engines that fail.</summary>
 public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFixture>
 {
-    private const string CorpusVariable = "DUMPMINER_CORPUS";
-
     // The cases of one runtime: the command-line tool's own tests cover every case, and this compares the host with it.
-    public static TheoryData<string> Cases()
-    {
-        var data = new TheoryData<string>();
-        foreach (string id in CorpusDumps().Select(d => Path.GetFileName(Path.GetDirectoryName(d))!).Where(id => id.EndsWith(".net11.0", StringComparison.Ordinal)))
-        {
-            data.Add(id);
-        }
-
-        if (data.Count == 0)
-        {
-            data.Add("(no corpus)");
-        }
-
-        return data;
-    }
+    public static TheoryData<string> Cases() => CorpusFolder.Rows(CorpusFolder.Cases().Where(static id => id.EndsWith(".net11.0", StringComparison.Ordinal)));
 
     [Theory]
     [MemberData(nameof(Cases))]
     public async Task The_analysis_is_the_command_line_tools_and_its_progress_comes_first_in_rule_order(string id)
     {
-        string dump = CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw SkipNoCorpus();
+        string dump = CorpusFolder.Dump(id);
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
 
@@ -67,7 +51,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task Engine_methods_return_the_engines_documents()
     {
-        string dump = Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
 
@@ -94,7 +78,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task The_explorers_engine_methods_read_methods_code_heap_lists_and_compare_objects()
     {
-        string dump = Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
         JsonElement frame = (await host.ResultAsync("threads", new { handle })).GetProperty("groups").EnumerateArray()
@@ -113,6 +97,11 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         Assert.Equal(cli.GetProperty("status").GetString(), code.GetProperty("status").GetString());
         Assert.True(JsonElement.DeepEquals(cli.GetProperty("code"), code.GetProperty("code")));
         Assert.Equal("unknown-method", unknown.GetProperty("data").GetProperty("code").GetString());
+
+        JsonElement usages = await host.ResultAsync("usages", new { handle, target = "DumpMiner.Corpus.Scenarios.Banking.Account.Name", skip = 0, top = 1 });
+        JsonElement cliUsages = await RunCliAsync(["usages", dump, "DumpMiner.Corpus.Scenarios.Banking.Account.Name", "--top", "1", "--json", "--offline"]);
+        Assert.True(JsonElement.DeepEquals(cliUsages.GetProperty("members"), usages.GetProperty("members")));
+        Assert.Equal(1, usages.GetProperty("members")[0].GetProperty("sets").GetProperty("total").GetInt32());
 
         int thread = (await host.ResultAsync("locks", new { handle })).GetProperty("locks").GetProperty("items")[0].GetProperty("owner").GetProperty("managedThreadId").GetInt32();
         JsonElement stack = await host.ResultAsync("stack", new { handle, thread });
@@ -138,7 +127,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task A_ready_made_query_answers_as_the_command_line_tools_and_a_group_leads_to_its_objects()
     {
-        string dump = Dump("stored-orders.net11.0");
+        string dump = CorpusFolder.Dump("stored-orders.net11.0");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
         using JsonDocument labels = JsonDocument.Parse(await File.ReadAllTextAsync(Path.Combine(Path.GetDirectoryName(dump)!, "labels.json"), TestContext.Current.CancellationToken));
@@ -169,7 +158,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task What_a_ready_made_query_cannot_be_asked_is_refused_with_the_choices()
     {
-        string dump = Dump("stored-orders.net11.0");
+        string dump = CorpusFolder.Dump("stored-orders.net11.0");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
         string[] byStatus = ["type=DumpMiner.Corpus.Scenarios.Marketplace.Order", "field=Status"];
@@ -198,7 +187,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task Saving_writes_new_files_in_new_folders_inside_the_one_the_user_chose()
     {
-        string dump = Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
         string chosen = Directory.CreateTempSubdirectory("dumpminer-host-save-").FullName;
@@ -236,7 +225,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task Memory_is_read_as_the_cli_reads_it_and_saved_beside_the_dumps_objects()
     {
-        string dump = Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
         string chosen = Directory.CreateTempSubdirectory("dumpminer-host-memory-").FullName;
@@ -275,8 +264,8 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task An_open_dump_says_why_a_comparison_would_leave_it_out_as_diff_does()
     {
-        string full = Dump("deadlock.net11.0");
-        string mini = Dump("deadlock.net11.0", "dump.mini.dmp");
+        string full = CorpusFolder.Dump("deadlock.net11.0");
+        string mini = CorpusFolder.File("deadlock.net11.0", "dump.mini.dmp");
         Assert.SkipUnless(File.Exists(mini), "The corpus has no minidump of deadlock.net11.0.");
         HostProcess host = fixture.Host;
         JsonElement opened = await host.ResultAsync("open", new { path = full });
@@ -307,7 +296,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task The_dumps_beside_an_open_dump_are_the_other_dumps_in_its_folder()
     {
-        string step1 = SeriesDump("event-subscriber-growth.net11.0", "step1.dmp");
+        string step1 = CorpusFolder.File("event-subscriber-growth.net11.0", "step1.dmp");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = step1 })).GetProperty("handle").GetString()!;
 
@@ -327,7 +316,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task A_reproduce_runs_the_crash_frames_again_where_a_sandbox_can_be_made_and_says_why_not_elsewhere()
     {
-        string dump = Dump("unhandled-exception.net11.0");
+        string dump = CorpusFolder.Dump("unhandled-exception.net11.0");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
 
@@ -362,7 +351,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task A_diff_of_open_dumps_is_the_command_line_tools()
     {
-        string[] dumps = [.. Enumerable.Range(1, 3).Select(step => SeriesDump("event-subscriber-growth.net11.0", $"step{step}.dmp"))];
+        string[] dumps = [.. Enumerable.Range(1, 3).Select(step => CorpusFolder.File("event-subscriber-growth.net11.0", $"step{step}.dmp"))];
         HostProcess host = fixture.Host;
         string[] handles = [.. await Task.WhenAll(dumps.Select(async dump => (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!))];
 
@@ -391,7 +380,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     public async Task An_unknown_rule_is_refused()
     {
         HostProcess host = fixture.Host;
-        string handle = (await host.ResultAsync("open", new { path = Dump("deadlock.net11.0") })).GetProperty("handle").GetString()!;
+        string handle = (await host.ResultAsync("open", new { path = CorpusFolder.Dump("deadlock.net11.0") })).GetProperty("handle").GetString()!;
 
         JsonElement error = await host.ErrorAsync("analyze", new { handle, rules = (string[])["DM9999"] });
 
@@ -402,7 +391,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task Past_the_open_dump_limit_the_dump_used_least_recently_is_closed()
     {
-        string[] dumps = [Dump("deadlock.net11.0", "dump.mini.dmp"), Dump("busy-lock.net11.0", "dump.mini.dmp")];
+        string[] dumps = [CorpusFolder.File("deadlock.net11.0", "dump.mini.dmp"), CorpusFolder.Dump("deadlock.net11.0")];
         await using HostProcess host = HostProcess.Start(options: ["--max-open-dumps", "1"]);
 
         string first = (await host.ResultAsync("open", new { path = dumps[0] })).GetProperty("handle").GetString()!;
@@ -417,7 +406,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task An_engine_that_crashes_leaves_a_partial_report_and_the_dump_open()
     {
-        string dump = Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         string firstRule = AnalysisRunner.CreateDefault().Rules.First().Id;
         await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.CrashOnVariable] = firstRule });
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
@@ -437,7 +426,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task Dumps_analyse_at_the_same_time_in_engines_of_their_own_and_each_analysis_can_be_cancelled()
     {
-        string[] dumps = [Dump("deadlock.net11.0"), Dump("unhandled-exception.net11.0")];
+        string[] dumps = [CorpusFolder.Dump("deadlock.net11.0"), CorpusFolder.File("deadlock.net11.0", "dump.mini.dmp")];
         string firstRule = AnalysisRunner.CreateDefault().Rules.First().Id;
         await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.HangOnVariable] = firstRule });
         string[] handles = await Task.WhenAll(dumps.Select(async d => (await host.ResultAsync("open", new { path = d })).GetProperty("handle").GetString()!));
@@ -471,7 +460,7 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
     [Fact]
     public async Task Quick_requests_go_to_a_second_engine_while_the_first_runs_a_long_one()
     {
-        string dump = Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         await using HostProcess host = HostProcess.Start(new Dictionary<string, string?> { [EngineProtocol.HangOnVariable] = EngineProtocol.Analyze });
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
 
@@ -503,22 +492,6 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         Assert.Equal("unknown-handle", (await host.AnswerAsync(analysis)).GetProperty("error").GetProperty("data").GetProperty("code").GetString());
         Assert.Equal("unknown-handle", (await types).GetProperty("error").GetProperty("data").GetProperty("code").GetString());
     }
-
-    internal static IEnumerable<string> CorpusDumps() =>
-        Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root
-            ? Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
-            : [];
-
-    internal static string Dump(string id, string file = "dump.dmp") =>
-        CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) is { } dump
-            ? Path.Combine(Path.GetDirectoryName(dump)!, file)
-            : throw SkipNoCorpus();
-
-    // A full path, as the host reports a dump's path: the corpus variable can mix separators, as on Windows runners.
-    private static string SeriesDump(string id, string file) =>
-        Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root && Path.GetFullPath(Path.Combine(root, id, file)) is var dump && File.Exists(dump)
-            ? dump
-            : throw SkipNoCorpus();
 
     // Each changed type or owner with whether it grew and its bytes in every dump.
     private static IEnumerable<string> Changes(JsonElement report, string list, string name) =>
@@ -585,7 +558,6 @@ public sealed class HostCorpusTests(HostFixture fixture) : IClassFixture<HostFix
         }
     }
 
-    private static Xunit.Sdk.SkipException SkipNoCorpus() => Xunit.Sdk.SkipException.ForSkip($"Set {CorpusVariable} to a generated corpus to run this test.");
 }
 
 /// <summary>One host for the corpus tests, as one app session would use it.</summary>

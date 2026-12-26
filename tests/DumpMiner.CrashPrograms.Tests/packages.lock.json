@@ -127,14 +127,24 @@
       "dumpminer.crashprograms": {
         "type": "Project",
         "dependencies": {
-          "DumpMiner.CrashContract": "[2.2.0-dev, )"
+          "DumpMiner.CrashContract": "[2.3.0-dev, )"
         }
       },
       "dumpminer.crashprograms.debug": {
         "type": "Project",
         "dependencies": {
-          "DumpMiner.CrashContract": "[2.2.0-dev, )"
+          "DumpMiner.CrashContract": "[2.3.0-dev, )"
         }
+      },
+      "dumpminer.practicedump": {
+        "type": "Project",
+        "dependencies": {
+          "DumpMiner.CrashContract": "[2.3.0-dev, )",
+          "TeaShop": "[2.3.0-dev, )"
+        }
+      },
+      "teashop": {
+        "type": "Project"
       }
     }
   }

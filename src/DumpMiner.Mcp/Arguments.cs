@@ -567,7 +567,7 @@ internal sealed record ListAsyncArguments
     [Description("Only chains that no root reaches, which nothing can resume.")]
     public bool GarbageOnly { get; init; }
 
-    [Description("Only chains with a call whose wait has this verdict: hung, unheld-lock, only-static-fields, not-checked or can-end; omit for any.")]
+    [Description("Only chains with a call whose wait has this verdict, as counted per method; omit for any.")]
     public AsyncWaitVerdict? Wait { get; init; }
 
     [Range(1, Limits.MaxItems)]
@@ -752,6 +752,23 @@ internal sealed record GetMetadataArguments
 
     [Range(1, Limits.MaxItems)]
     [Description("Most items to return: a module's types, or a type's members.")]
+    public int MaxItems { get; init; } = Limits.DefaultItems;
+
+    [Description("nextCursor of the previous page, to get the next one.")]
+    public string? Cursor { get; init; }
+}
+
+/// <summary>Arguments of <c>find_usages</c>.</summary>
+internal sealed record FindUsagesArguments
+{
+    [Description("Handle returned by open_dump.")]
+    public required string Handle { get; init; }
+
+    [Description("A field, a property or a method, as Namespace.Type.Member such as Shop.Order.Customer, with Namespace.Outer+Inner for a nested type and List`1 or List<T> for a generic one, optionally after its module's file name and !, such as App.dll!Shop.Order.Customer; a field or a method by its metadata token, such as App.dll!0x04000012; or a method by its descriptor (methodDesc of a method reference) or an address in its native code, as 0x and hexadecimal digits.")]
+    public required string Target { get; init; }
+
+    [Range(1, Limits.MaxItems)]
+    [Description("Most places of each kind to return: those that set the field, those that leave it without a value, and those that use it without a check.")]
     public int MaxItems { get; init; } = Limits.DefaultItems;
 
     [Description("nextCursor of the previous page, to get the next one.")]

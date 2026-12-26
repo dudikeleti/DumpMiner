@@ -19,7 +19,7 @@ internal sealed class AsyncLockScenario : Scenario
     private const int Refreshes = 15;
     private const int Conversions = 12;
     private const int Loads = 10;
-    private const int CachedQuotes = 30;
+    private const int CachedQuotes = 60;
     private const int Exports = 20;
     private const int Appends = 15;
     private const int Consumers = 12;
@@ -55,7 +55,7 @@ internal sealed class AsyncLockScenario : Scenario
     public static AsyncLockScenario Busy { get; } = new(
         "async-busy-locks",
         "Trap: async calls wait for gates that something holds, or that are not locks",
-        "30 calls wait for the gate of QuoteCache.Instance, which a refresh holds while it waits an hour; 20 exports wait " +
+        "60 calls wait for the gate of QuoteCache.Instance, which a refresh holds while it waits an hour; 20 exports wait " +
         "for a SemaphoreSlim(4) whose 4 slots exports hold for an hour; 15 appends wait for the gate of " +
         "JournalWriter.Instance, which a thread holds while it flushes for an hour; 12 consumers wait for the signal of an " +
         "empty WorkQueue, which only a new item releases; one round of the Replicator waits while an operator's pause holds " +
@@ -256,10 +256,21 @@ internal sealed class AsyncLockScenario : Scenario
             ["tillCloser"] = closer.ManagedThreadId,
             ["ledgerWaits"] = Entries,
 
+            // The calls that the verdict tells of, since nothing is found: those of the three methods with the most, and how
+            // many other methods have some.
+            ["waitingCalls"] = new JsonArray(
+                WaitingCalls($"{typeof(QuoteCache).FullName}.{nameof(QuoteCache.GetAsync)}", CachedQuotes, "a SemaphoreSlim"),
+                WaitingCalls($"{typeof(ExportThrottle).FullName}.{nameof(ExportThrottle.ExportAsync)}", Exports, "a SemaphoreSlim"),
+                WaitingCalls($"{typeof(JournalWriter).FullName}.{nameof(JournalWriter.AppendAsync)}", Appends, "a SemaphoreSlim")),
+            ["otherWaitingMethods"] = 5,
+
             // The tasks the rule checks: the wait of each call for its gate.
             ["checkedTasks"] = CachedQuotes + Exports + Appends + Consumers + 1 + Reads + Postings + Entries,
         };
     }
+
+    /// <summary>The calls of a method that wait, and what each waits for, as the verdict names it.</summary>
+    internal static JsonObject WaitingCalls(string method, int calls, string awaited) => new() { ["method"] = method, ["calls"] = calls, ["for"] = awaited };
 
     /// <summary>Lets a call run on without keeping its <c>ValueTask</c>.</summary>
     private static void Forget(ValueTask call) => _ = call;

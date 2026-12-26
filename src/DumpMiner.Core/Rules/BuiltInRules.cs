@@ -24,8 +24,11 @@ internal static class BuiltInRules
         new UnobservedTaskExceptionRule(),
         new AsyncHangRule(),
         new ExceptionStormRule(),
+        new MissingValueRule(),
+        new MemberUsageRule(),
         new EventSubscriberLeakRule(),
         new AppendOnlyCollectionRule(),
+        new QueueBacklogRule(),
         new MemoryCacheWithoutLimitRule(),
         new LongLivedDbContextRule(),
         new LargeRetentionRule(),
@@ -33,6 +36,8 @@ internal static class BuiltInRules
         new LohFragmentationRule(),
         new TimerLeakRule(),
         new HttpClientMisuseRule(),
+        new HashCollisionsRule(),
         new NativeMemoryRule(),
+        new RepeatedAssemblyRule(),
     ];
 }

@@ -9,6 +9,10 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
+using DumpMiner.Memory;
+using DumpMiner.Native;
+using DumpMiner.Rules;
+using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -16,8 +20,8 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>One generated corpus case: a dump and its labels.</summary>
 public sealed class CorpusCase
 {
-    public const string EnvironmentVariable = "DUMPMINER_CORPUS";
-    public const string NoCorpus = "(no corpus)";
+    public const string EnvironmentVariable = CorpusFolder.Variable;
+    public const string NoCorpus = CorpusFolder.NoCase;
     public const string NoVariants = "(no dump variants)";
     public const string NoCrashes = "(no crash programs)";
 
@@ -53,6 +57,15 @@ public sealed class CorpusCase
 
     public string TargetFramework => Labels["runtime"]!["targetFramework"]!.GetValue<string>();
 
+    /// <summary>The assembly of the program that was dumped: the corpus's own, which runs the scenario, or that of the scenario.</summary>
+    public string Program => Labels["dump"]!["program"]!.GetValue<string>();
+
+    /// <summary>The file of <see cref="Program"/>: an executable on .NET Framework.</summary>
+    public string ProgramFile => Program + (IsNetFramework ? ".exe" : ".dll");
+
+    /// <summary>Whether the corpus's own program ran the scenario, and waited or crashed in it.</summary>
+    public bool IsCorpusProgram => Program == "DumpMiner.Corpus";
+
     /// <summary>The processor architecture of the program, such as <c>x64</c>.</summary>
     public string Architecture => Labels["dump"]!["architecture"]!.GetValue<string>();
 
@@ -84,54 +97,42 @@ public sealed class CorpusCase
             v["type"]!.GetValue<string>())),
     ];
 
-    public static string? CorpusDirectory => Environment.GetEnvironmentVariable(EnvironmentVariable) is { Length: > 0 } path ? path : null;
+    public static string? CorpusDirectory => CorpusFolder.Root;
 
     /// <summary>Case IDs for xUnit theories; a single placeholder when no corpus is configured, so the theory is skipped rather than empty.</summary>
-    public static TheoryData<string> Ids()
-    {
-        var data = new TheoryData<string>();
-        if (CorpusDirectory is not { } root)
-        {
-            data.Add(NoCorpus);
-            return data;
-        }
+    public static TheoryData<string> Ids() => CorpusFolder.Rows(CaseIds());
 
-        foreach (string id in CaseIds(root))
-        {
-            data.Add(id);
-        }
+    /// <summary>The same for the cases that <paramref name="apply"/> chooses.</summary>
+    public static TheoryData<string> Ids(Func<CorpusCase, bool> apply) => CorpusFolder.Rows(CaseIds().Where(id => apply(Load(id))));
 
-        return data;
-    }
-
-    /// <summary>The IDs of one scenario's cases, one for each framework it ran on; none without a corpus.</summary>
-    public static IEnumerable<string> IdsOf(string scenario) =>
-        CorpusDirectory is { } root ? CaseIds(root).Where(id => id.StartsWith(scenario + ".", StringComparison.Ordinal)) : [];
+    /// <summary>The IDs of one scenario's cases, one for each framework it ran on; its name alone when there are none, whose test is then skipped.</summary>
+    public static IReadOnlyList<string> IdsOf(string scenario) => CorpusFolder.CasesOf(scenario, LabelledCorpus.LabelsFileName);
 
     /// <summary>The IDs of the cases whose program .NET 11's runtime async ran; a single placeholder when no corpus is configured.</summary>
     public static TheoryData<string> RuntimeAsyncIds() =>
-        CorpusDirectory is { } root ? [.. CaseIds(root).Where(static id => id.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal))] : [NoCorpus];
+        CorpusFolder.Rows(CaseIds().Where(static id => id.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal)));
 
     /// <summary>The IDs of the cases of crash programs, which are generated on demand; a single placeholder when there are none.</summary>
-    public static TheoryData<string> CrashIds() =>
-        CorpusDirectory is { } root ? OrNoCrashes(CaseIds(root).Select(Load).Where(static c => c.HasCrashes).Select(static c => c.Id)) : [NoCorpus];
+    /// <param name="scenarios">How the names of their scenarios start.</param>
+    public static TheoryData<string> CrashIds(string scenarios = "") =>
+        CorpusDirectory is not null ? OrNoCrashes(CaseIds().Where(id => id.StartsWith(scenarios, StringComparison.Ordinal)).Select(Load).Where(static c => c.HasCrashes).Select(static c => c.Id)) : [NoCorpus];
 
     /// <summary>IDs of the form <c>case/file</c> for every dump variant of these cases; a single placeholder when there are none.</summary>
-    public static TheoryData<string> CrashVariantIds() => CorpusDirectory is { } root
-        ? OrNoCrashes(CaseIds(root).Select(Load).Where(static c => c.HasCrashes).SelectMany(static c => c.Variants, static (c, v) => $"{c.Id}/{Path.GetFileName(v.Path)}"))
+    public static TheoryData<string> CrashVariantIds() => CorpusDirectory is not null
+        ? OrNoCrashes(CaseIds().Select(Load).Where(static c => c.HasCrashes).SelectMany(static c => c.Variants, static (c, v) => $"{c.Id}/{Path.GetFileName(v.Path)}"))
         : [NoCorpus];
 
     /// <summary>IDs of the form <c>case/file</c> for every dump variant; a single placeholder when there are none.</summary>
     public static TheoryData<string> VariantIds()
     {
         var data = new TheoryData<string>();
-        if (CorpusDirectory is not { } root)
+        if (CorpusDirectory is null)
         {
             data.Add(NoCorpus);
             return data;
         }
 
-        foreach (string id in CaseIds(root))
+        foreach (string id in CaseIds())
         {
             foreach (var variant in Load(id).Variants)
             {
@@ -166,15 +167,8 @@ public sealed class CorpusCase
             Assert.Skip("No case in the corpus is of crash programs: generate the scenarios crash-programs-*.");
         }
 
-        if (id == NoCorpus || CorpusDirectory is not { } root)
-        {
-            Assert.Skip($"No corpus: set {EnvironmentVariable} to a folder created by 'DumpMiner.Corpus generate'.");
-            throw new InvalidOperationException("unreachable");
-        }
-
-        string directory = Path.Combine(root, id);
-        string path = Path.Combine(directory, LabelledCorpus.LabelsFileName);
-        return new CorpusCase(directory, JsonNode.Parse(File.ReadAllText(path))!.AsObject(), LabelledCorpus.ReadLabels(path));
+        string path = CorpusFolder.File(id, LabelledCorpus.LabelsFileName);
+        return new CorpusCase(Path.GetDirectoryName(path)!, JsonNode.Parse(File.ReadAllText(path))!.AsObject(), LabelledCorpus.ReadLabels(path));
     }
 
     /// <summary>Opens the dump's single runtime with a DAC verified by build identity.</summary>
@@ -183,16 +177,48 @@ public sealed class CorpusCase
     /// <summary>Opens another dump of this case, such as a variant, the same way.</summary>
     public OpenDump Open(string path) => OpenDump.Load(path, IsNetFramework, VerifyDacSignature, RuntimeMajorVersion);
 
+    /// <summary>Opens this case through another reader of its dump, such as one that hides a part of it.</summary>
+    public OpenDump Open(IDataReader reader) =>
+        OpenDump.Load(new DataTarget(reader, new DataTargetOptions { VerifyDacOnWindows = VerifyDacSignature }), IsNetFramework, RuntimeMajorVersion);
+
     public override string ToString() => Id;
 
     private bool HasCrashes => Parsed.Facts?.Crashes is [_, ..];
 
     private static TheoryData<string> OrNoCrashes(IEnumerable<string> ids) => ids.ToList() is [_, ..] some ? [.. some] : [NoCrashes];
 
-    private static IEnumerable<string> CaseIds(string root) =>
-        System.IO.Directory.EnumerateFiles(root, LabelledCorpus.LabelsFileName, SearchOption.AllDirectories)
-            .Order(StringComparer.Ordinal)
-            .Select(labels => Path.GetFileName(Path.GetDirectoryName(labels)!));
+    private static IEnumerable<string> CaseIds() => CorpusFolder.Cases(LabelledCorpus.LabelsFileName);
+
+    /// <summary>
+    /// Whether a rule could not decide because it needs native frames, which DumpMiner does not read on macOS: DM0005 when the
+    /// finalizer thread is in native code, and both rules when a thread stopped in a short native call, as for the clock.
+    /// </summary>
+    public static bool NeedsNativeFrames(RuleRun run) =>
+        OperatingSystem.IsMacOS() && run is { RuleId: "DM0005" or "DM0011", Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.PlatformNotSupported };
+
+    /// <summary>
+    /// Whether no frame shows which method of the program a thread runs. It stopped in native code that managed code called
+    /// without a mark on the stack. Only native frames lead from there to the method, and DumpMiner does not read those on
+    /// macOS; on Windows the dump can lack the code they lead to (see <see cref="LacksItsCode"/>), or that of a caller
+    /// further out, where the walk then ends: at managed code, which starts no thread but the main one.
+    /// </summary>
+    public static bool StoppedWhereNoFrameShows(ClrThread thread)
+    {
+        ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread)];
+        return (OperatingSystem.IsMacOS() || LacksItsCode(thread))
+            && (!frames.Any(static f => f.Method is { } method && RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), Path.GetFileName(method.Type.Module.Name)))
+                || LacksItsCode(thread) && frames[^1].Kind == ClrStackFrameKind.ManagedMethod);
+    }
+
+    /// <summary>
+    /// Whether the dump can lack what the runtime keeps about the code that a thread runs. Up to .NET 10 a heap dump of
+    /// Windows holds that for the methods that the runtime's own walk of the stacks lists, and for some others, but not for
+    /// generic methods compiled while the process ran. The walk lists none of a thread that stopped in native code which
+    /// managed code called without a mark on the stack.
+    /// </summary>
+    public static bool LacksItsCode(ClrThread thread) =>
+        thread.Runtime.DataTarget.DataReader is WalkContextReader reader && reader.TargetPlatform == OSPlatform.Windows
+        && thread.Runtime.ClrInfo.Version.Major <= 10 && reader.ManagedCaller(thread.OSThreadId) is not null;
 }
 
 /// <summary>Another dump of a case's process, written right after the main one.</summary>
@@ -211,30 +237,62 @@ public enum LockMechanism
 /// <summary>A thread waits for a lock that another thread owns.</summary>
 public readonly record struct LockWait(int OwnerManagedThreadId, ulong LockAddress, LockMechanism Mechanism);
 
-public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int runtimeMajorVersion) : IDisposable
+public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int runtimeMajorVersion, DataTarget? walked = null) : IDisposable
 {
     private Dictionary<ulong, int>? _monitorOwners;
     private Dictionary<ulong, string>? _suspendedMethods;
 
-    /// <summary>Opens a corpus dump's single runtime with a DAC that matches its build identity.</summary>
+    /// <summary>
+    /// Opens a corpus dump's single runtime with a DAC that matches its build identity, and with the registers that DumpMiner
+    /// walks its stacks from.
+    /// </summary>
     public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion)
     {
-        var target = MachOThreadStates.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature });
+        var options = new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature };
+        DataTarget target = MachOThreadStates.LoadDump(path, options);
+        OpenDump dump = Load(target, isNetFramework, runtimeMajorVersion);
         try
         {
-            ClrInfo clr = Assert.Single(target.ClrVersions);
-            var identity = new ModuleIdentity(Convert.ToHexString(clr.BuildId.AsSpan()), clr.IndexTimeStamp, clr.IndexFileSize);
-            var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
-            var kind = isNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
-            var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
-            ClrRuntime runtime = lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
-            return new OpenDump(target, runtime, runtimeMajorVersion);
+            using var symbols = new SymbolStore(new SymbolStoreOptions { Offline = true });
+            var files = new SymbolStoreFileLocator(symbols, TestContext.Current.CancellationToken);
+            files.SetDump([], target.EnumerateModules(), target.DataReader.Read);
+            if (DumpSession.WithWalkContexts(dump.Runtime, target, options, () => new NativeModuleSet(target, DumpMemoryMap.Read(path), files), TestContext.Current.CancellationToken) is not { } walked)
+            {
+                return dump;
+            }
+
+            dump.Runtime.Dispose();
+            return new OpenDump(target, CreateRuntime(walked, isNetFramework), runtimeMajorVersion, walked);
+        }
+        catch
+        {
+            dump.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Opens the single runtime of <paramref name="target"/>, which the open dump disposes.</summary>
+    public static OpenDump Load(DataTarget target, bool isNetFramework, int runtimeMajorVersion)
+    {
+        try
+        {
+            return new OpenDump(target, CreateRuntime(target, isNetFramework), runtimeMajorVersion);
         }
         catch
         {
             target.Dispose();
             throw;
         }
+    }
+
+    private static ClrRuntime CreateRuntime(DataTarget target, bool isNetFramework)
+    {
+        ClrInfo clr = Assert.Single(target.ClrVersions);
+        var identity = new ModuleIdentity(Convert.ToHexString(clr.BuildId.AsSpan()), clr.IndexTimeStamp, clr.IndexFileSize);
+        var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
+        var kind = isNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
+        var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
+        return lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
     }
 
     public ClrRuntime Runtime { get; } = runtime;
@@ -251,6 +309,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     public void Dispose()
     {
         Runtime.Dispose();
+        walked?.Dispose();
         target.Dispose();
     }
 
@@ -258,7 +317,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     public ClrThread Thread(int managedThreadId) => Assert.Single(Runtime.Threads, t => t.ManagedThreadId == managedThreadId);
 
     /// <summary>Returns the source names (<see cref="SourceName"/>) of the methods on a thread's stack, innermost first.</summary>
-    public static IReadOnlyList<string> Frames(ClrThread thread) => Frames(thread.EnumerateStackTrace());
+    public static IReadOnlyList<string> Frames(ClrThread thread) => Frames(ThreadWalk.Frames(thread));
 
     /// <summary>Returns the source names (<see cref="SourceName"/>) of the methods in a stack trace, innermost first.</summary>
     public static IReadOnlyList<string> Frames(IEnumerable<ClrStackFrame> frames) =>
@@ -393,11 +452,38 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         // The runtime's method list can miss a method that is on a stack (seen for a finalizer in a Windows .NET 10 dump).
         SubjectKind.Method => SplitMember(subject.Id) is var (type, method) && Type(type)?.Methods.Any(m => m.Name == method) == true ||
                               Runtime.Threads.Any(t => Frames(t).Contains(subject.Id)) || AsyncCalls(subject.Id).Any(),
-        SubjectKind.Field => SplitMember(subject.Id) is var (type, field) && Type(type) is { } t &&
-                             (t.GetStaticFieldByName(field) is not null || t.GetFieldByName(field) is not null ||
-                              t.ThreadStaticFields.Any(f => f.Name == field)),
+        SubjectKind.Field => SplitMember(subject.Id) is var (type, field) &&
+                             (Type(type) is { } t ? HasFieldOrProperty(t, field) : Instantiations(type).Any(i => HasFieldOrProperty(i, field))),
         _ => false,
     };
+
+    private static bool HasFieldOrProperty(ClrType type, string name) =>
+        type.GetStaticFieldByName(name) is not null || type.ThreadStaticFields.Any(f => f.Name == name) ||
+        // The compiler keeps the value of a property, and the parameter of a primary constructor, in a field of its own.
+        ((string[])[name, $"<{name}>k__BackingField", $"<{name}>P"]).Any(f => type.GetFieldByName(f) is not null || type.GetStaticFieldByName(f) is not null) ||
+        type.Methods.Any(m => m.Name == $"get_{name}");
+
+    /// <summary>
+    /// The instantiations of a generic type, named with its type parameters as in <c>List&lt;T&gt;</c>, that an object on
+    /// the heap is of, derives from or has a field of; of a static class, which has no objects, the definition.
+    /// </summary>
+    private IEnumerable<ClrType> Instantiations(string definition)
+    {
+        if (!definition.Contains('<', StringComparison.Ordinal))
+        {
+            return [];
+        }
+
+        string name = TypeArguments().Replace(definition, string.Empty);
+        return AllObjects().Select(static o => o.Type).OfType<ClrType>().DistinctBy(static t => t.MethodTable)
+            .SelectMany(static t => t.Fields.Select(static f => f.Type).Append(t.ComponentType).Append(t.BaseType).Append(t))
+            .Concat(Runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(t => Runtime.GetTypeByMethodTable(t.MethodTable)))
+            .OfType<ClrType>()
+            .Where(t => t.DisplayName is { } displayed && TypeArguments().Replace(displayed, string.Empty) == name);
+    }
+
+    [GeneratedRegex(@"<(?>[^<>]+|(?<open><)|(?<-open>>))*(?(open)(?!))>")]
+    private static partial Regex TypeArguments();
 
     /// <summary>
     /// The locks <paramref name="thread"/> waits for, taken as the locks referenced from its stack that another thread owns.
@@ -457,7 +543,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     {
         var (type, member) = SplitMember(fieldId);
         ClrType clrType = Type(type) ?? throw new InvalidOperationException($"Type {type} is not in the dump.");
-        return clrType.GetStaticFieldByName(member) ?? throw new InvalidOperationException($"{type} has no static field {member}.");
+        return clrType.GetStaticFieldByName(member) ?? clrType.GetStaticFieldByName($"<{member}>k__BackingField") ?? throw new InvalidOperationException($"{type} has no static field {member}.");
     }
 
     /// <summary>

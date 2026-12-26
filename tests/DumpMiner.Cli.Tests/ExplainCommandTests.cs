@@ -168,9 +168,7 @@ public sealed class ExplainCommandTests : IDisposable
     [Fact]
     public void Corpus_dump_is_analysed_and_no_path_is_sent()
     {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        string dump = Path.Combine(root, "unhandled-exception.net11.0", "dump.dmp");
+        string dump = CorpusFolder.Dump("unhandled-exception.net11.0");
 
         var (exitCode, output, _) = Run("explain", dump, "--dry-run", "--json", "--offline", "--symbol-cache", _directory);
 

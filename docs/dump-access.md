@@ -59,6 +59,14 @@ are not there, and symbol servers have only the files of .NET itself, so the rul
 that read code check less, and `method`, `decompile` and `modules --extract` have
 nothing to read for the program's own assemblies.
 
+A Windows heap dump leaves out the names in those files too. The runtime's own records
+in the dump still tell the types, their fields and what they refer to, so sizes,
+references and values are the same as with the files, and the names are what is missing:
+a type is shown as `Shop.dll!0x02000005`, a method as `Shop.dll!0x06000012` and a field
+as `0x04000007`, by its token in the file's metadata. Where a rule needs a name to
+decide, its outcome is `inconclusive` with the reason `image-not-found`, or the finding
+says so, and both name the file.
+
 Give the folder that holds them, such as the program's publish folder or its build
 output, with `--program`:
 
@@ -82,9 +90,11 @@ dumpminer analyze crash.dmp --program ./publish
 `info` says what is missing: `programFiles` in the JSON of every report about a
 dump counts the program's assemblies (`modules`), those whose code can be read
 whole, from the dump or a file (`readable`), and names the others (`notFound`),
-each with whether the folder holds another build of it. With the program's files,
-the analysis on another computer is the one of the computer that wrote the dump;
-the tests hold it to that, field by field.
+each with how many of them have the name (`count`), whether the folder holds another
+build of it, and whether the program loaded it from memory (`loadedFromMemory`): no
+file has such an assembly, and on Windows only a full dump holds its code. With the
+program's files, the analysis on another computer is the one of the computer that
+wrote the dump; the tests hold it to that, field by field.
 
 `investigate` and `mcp` take the same option, for every dump they open; an agent
 can also name the folder for one dump, as `open_dump`'s `programFolder`; and the
@@ -102,6 +112,11 @@ Every command that opens a dump takes the same options for it.
 | `--dac <file>` | Use this DAC. |
 | `--program <folder>` | Folder with the program's files, for the code the dump leaves to them; see [A dump from another computer](#a-dump-from-another-computer). |
 | `--no-verify-dac-signature` | On Windows, skip the DAC signature check (for DACs from a trusted source). |
+
+A download is tried a second time when the connection was refused or cut, or the
+server answered that it is busy, and `dacNotes` or `symbolNotes` in the JSON says
+so. When the second try fails too, that server's other files are tried once, until
+it answers again.
 
 The default cache is `DumpMiner/symbols` under the user's local application data
 folder. Several DumpMiner processes can share a cache: one downloads a file while

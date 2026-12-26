@@ -21,8 +21,8 @@ namespace DumpMiner.Dumps;
 /// dump records it, in the folder given, or in the symbol cache.
 /// </param>
 /// <param name="NotFound">
-/// The others: first those of which the folder given holds another build, then by name; at most 20 of them, so the
-/// numbers tell how many more there are.
+/// The others: first those of which the folder given holds another build, last those the process loaded from memory, each
+/// by name; at most 20 names, so the numbers tell how many more there are.
 /// </param>
 public sealed record ProgramFiles(string? Folder, int Modules, int Readable, IReadOnlyList<ProgramFileNotFound> NotFound)
 {
@@ -67,14 +67,15 @@ public sealed record ProgramFiles(string? Folder, int Modules, int Readable, IRe
             }
 
             modules++;
-            if (new ModuleSources(session, module).IsReadable())
+            var sources = new ModuleSources(session, module);
+            if (sources.IsReadable())
             {
                 readable++;
             }
             else
             {
                 string name = ModuleExtractor.FileNameOf(path);
-                notFound.Add(new ProgramFileNotFound(name, OtherBuildInFolder: folder?.Named(name).Count > 0));
+                notFound.Add(new ProgramFileNotFound(name, OtherBuildInFolder: folder?.Named(name).Count > 0) { LoadedFromMemory = sources.IsLoadedFromMemory });
             }
         }
 
@@ -84,7 +85,10 @@ public sealed record ProgramFiles(string? Folder, int Modules, int Readable, IRe
         }
 
         return new ProgramFiles(folder?.Path, modules, readable, [.. notFound
+            .CountBy(static f => f)
+            .Select(static f => f.Key with { Count = f.Value })
             .OrderByDescending(static f => f.OtherBuildInFolder)
+            .ThenBy(static f => f.LoadedFromMemory)
             .ThenBy(static f => f.Name, StringComparer.OrdinalIgnoreCase)
             .Take(MaxNotFound)]);
     }
@@ -93,4 +97,14 @@ public sealed record ProgramFiles(string? Folder, int Modules, int Readable, IRe
 /// <summary>An assembly of the program that can be read neither from the dump nor from a file.</summary>
 /// <param name="Name">Its file name.</param>
 /// <param name="OtherBuildInFolder">Whether the folder with the program's files holds a file of that name, but of another build than the dump records.</param>
-public sealed record ProgramFileNotFound(string Name, bool OtherBuildInFolder);
+public sealed record ProgramFileNotFound(string Name, bool OtherBuildInFolder)
+{
+    /// <summary>
+    /// Whether the process loaded it from memory, such as bytes it had read or generated, not from a file: then no folder has
+    /// it, and a full dump does. Null in a document of a version before 1.3.
+    /// </summary>
+    public bool? LoadedFromMemory { get; init; }
+
+    /// <summary>How many assemblies of that name the process had loaded, which are listed once; null in a document of a version before 1.3.</summary>
+    public int? Count { get; init; }
+}

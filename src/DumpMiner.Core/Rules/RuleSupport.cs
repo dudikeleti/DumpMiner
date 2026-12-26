@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
@@ -14,13 +15,19 @@ internal static class RuleSupport
 {
     public const string NoThreadPoolThreads = "The process has no thread-pool threads.";
 
+    /// <summary>The most threads that a sentence names all of.</summary>
+    private const int MostThreadsNamed = 10;
+
+    /// <summary>The threads that a sentence names when there are more than <see cref="MostThreadsNamed"/>.</summary>
+    private const int FirstThreadsNamed = 5;
+
     /// <summary>The thread-pool worker and I/O completion threads.</summary>
     public static List<ThreadActivity> ThreadPoolThreads(this RuleContext context) =>
         [.. context.Stacks.Activities.Where(a => a.IsThreadPoolThread)];
 
     /// <summary>The methods that made the blocking calls of <paramref name="threads"/>, each once.</summary>
     public static IEnumerable<Subject> CallerSubjects(this RuleContext context, IEnumerable<ClrThread> threads) =>
-        threads.Select(t => context.Stacks.ActivityOf(t)?.Caller).OfType<ClrMethod>().Select(m => Subject.Method(ClrMapping.MethodName(m))).Distinct();
+        threads.Select(t => context.Stacks.ActivityOf(t)?.CallerName()).OfType<string>().Select(Subject.Method).Distinct();
 
     /// <summary>Links each of <paramref name="causes"/> to the finding it causes.</summary>
     public static IEnumerable<CausalLink> LinkTo(this IEnumerable<Finding> causes, Finding effect) =>
@@ -35,22 +42,42 @@ internal static class RuleSupport
         [.. threads.Select(context.AddStackOf).OfType<string>().Distinct(StringComparer.Ordinal)];
 
     /// <summary>
-    /// The message template, going on to say what was null or zero when <paramref name="value"/> is known. It then takes one
-    /// argument more, last, which <see cref="MissingArgument"/> gives.
+    /// The template <paramref name="format"/> with what the exception comes down to at its end: the exception that caused
+    /// it, when it holds one, and what was null or zero, when that is known. It has an argument more for each, last, which
+    /// <see cref="ReasonArguments"/> gives.
     /// </summary>
-    public static CompositeFormat WithMissing(CompositeFormat format, FaultingValue? value) => value is null ? format : WithMissing(format, value.Missing);
+    public static CompositeFormat WithReason(CompositeFormat format, Reason reason) => WithReason(format, reason.Cause is not null, reason.Value?.Missing);
 
-    /// <summary>Every template that <see cref="WithMissing(CompositeFormat, FaultingValue?)"/> can make of these.</summary>
-    public static IEnumerable<CompositeFormat> EachWithMissing(params IEnumerable<CompositeFormat> formats) =>
-        formats.SelectMany(static f => new[] { WithMissing(f, MissingValue.Null), WithMissing(f, MissingValue.Zero) });
+    /// <summary>Every template that <see cref="WithReason(CompositeFormat, Reason)"/> can make of these, but the templates themselves.</summary>
+    public static IEnumerable<CompositeFormat> EachWithReason(params IEnumerable<CompositeFormat> formats) =>
+        formats.SelectMany(static f => (CompositeFormat[])
+        [
+            WithReason(f, caused: false, MissingValue.Null),
+            WithReason(f, caused: false, MissingValue.Zero),
+            WithReason(f, caused: true, missing: null),
+            WithReason(f, caused: true, MissingValue.Null),
+            WithReason(f, caused: true, MissingValue.Zero),
+        ]);
 
-    /// <summary>The expression that was null or zero, for the last argument of its template; empty when it is not known.</summary>
-    public static MessageArgument[] MissingArgument(FaultingValue? value, string evidenceId) =>
-        value is null ? [] : [new MessageArgument { Text = value.Expression, EvidenceId = evidenceId }];
+    /// <summary>The last arguments of a template that <see cref="WithReason(CompositeFormat, Reason)"/> made.</summary>
+    public static MessageArgument[] ReasonArguments(Reason reason, string evidenceId) =>
+    [
+        .. reason.Cause is { } cause ? [new MessageArgument { Text = cause, EvidenceId = evidenceId }] : Array.Empty<MessageArgument>(),
+        .. reason.Value is { } value ? [new MessageArgument { Text = value.Expression, EvidenceId = evidenceId }] : Array.Empty<MessageArgument>(),
+    ];
 
-    private static CompositeFormat WithMissing(CompositeFormat format, MissingValue missing) => CompositeFormat.Parse(string.Create(
-        CultureInfo.InvariantCulture,
-        $"{format.Format.TrimEnd('.')}: {{{format.MinimumArgumentCount}}} was {(missing == MissingValue.Zero ? "zero" : "null")}."));
+    private static CompositeFormat WithReason(CompositeFormat format, bool caused, MissingValue? missing)
+    {
+        if (!caused && missing is null)
+        {
+            return format;
+        }
+
+        int next = format.MinimumArgumentCount;
+        string cause = caused ? string.Create(CultureInfo.InvariantCulture, $", caused by {{{next++}}}") : "";
+        string value = missing is { } what ? string.Create(CultureInfo.InvariantCulture, $": {{{next}}} was {(what == MissingValue.Zero ? "zero" : "null")}") : "";
+        return CompositeFormat.Parse($"{format.Format.TrimEnd('.')}{cause}{value}.");
+    }
 
     /// <summary>
     /// The frame that threw: the first managed frame outside the core library, so that a throw helper such as
@@ -105,6 +132,51 @@ internal static class RuleSupport
         return first;
     }
 
+    /// <summary>The exceptions that threads are throwing because a value was null or zero, with the value.</summary>
+    public static IEnumerable<(ExceptionEvidence Exception, FaultingValue Value)> MissingValues(RuleContext context) =>
+        context.Runtime.Threads
+            .Where(t => t.IsAlive && !context.EndedByFatalError(t))
+            .Select(context.ExceptionOf)
+            .OfType<ExceptionEvidence>()
+            .Select(static e => (Exception: e, Reason.Of(e.Exception).Value))
+            .Where(static e => e.Value is not null)
+            .Select(static e => (e.Exception, e.Value!));
+
+    /// <summary>
+    /// Evidence that what was null or zero for an exception was not looked for, as neither the dump nor this machine has the
+    /// code that would show it; none when it was.
+    /// </summary>
+    public static string[] ValueNotSearched(RuleContext context, ExceptionDetail exception) => context.MissingFileOf(exception.Chain().Last()) is not { } file ? [] :
+    [
+        context.AddEvidence(new CounterEvidence
+        {
+            Title = $"What was {(exception.Chain().Last().Type == "System.DivideByZeroException" ? "zero" : "null")} was not looked for: neither the dump nor this machine has the code of {file}, which would show it",
+            Name = "values-not-looked-for",
+            Value = 1,
+            Unit = CounterUnit.Count,
+        }),
+    ];
+
+    /// <summary>
+    /// What to say when threads throw exceptions for a null or a zero and nothing was found out about it, as neither the
+    /// dump nor this machine has the code that would show which value it was; null when there is no such exception.
+    /// </summary>
+    public static Inconclusive? ValuesNotSearched(RuleContext context)
+    {
+        (ClrThread Thread, string File)[] throwing =
+        [
+            .. context.Runtime.Threads
+                .Where(t => t.IsAlive && !context.EndedByFatalError(t))
+                .Select(t => (Thread: t, File: context.ExceptionOf(t) is { } exception ? context.MissingFileOf(exception.Exception.Chain().Last()) : null))
+                .Where(static t => t.File is not null)
+                .Select(static t => (t.Thread, t.File!)),
+        ];
+        return throwing.Length == 0 ? null : new Inconclusive(
+            OutcomeReason.ImageNotFound,
+            (throwing is [var only] ? $"Thread {Id(only.Thread)} throws an exception for a null or a zero" : $"{Count(throwing.Length, "thread", "threads")} throw exceptions for a null or a zero")
+            + $", but neither the dump nor this machine has the code of {List([.. throwing.Select(static t => t.File).Distinct()])}, which would show which value it was.");
+    }
+
     /// <summary>
     /// Whether a frame's method, named as <see cref="ClrMapping.MethodName"/> names it, is the program's: outside .NET's
     /// namespaces and modules, which also hold methods outside those namespaces, such as System.Net.Sockets' Interop+Sys.
@@ -115,12 +187,39 @@ internal static class RuleSupport
         ClrTasks.IsProgramMethod(method) && !method.StartsWith("?.", StringComparison.Ordinal) && !method.EndsWith(".?", StringComparison.Ordinal) &&
         (module is null || !IsDotNetModule(module));
 
-    private static bool IsDotNetModule(string module) =>
+    /// <summary>Whether a file, by its name, is a part of .NET or one of Microsoft's libraries for it.</summary>
+    public static bool IsDotNetModule(string module) =>
         module.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || module.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
         module.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) || module.Equals("netstandard.dll", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>
+    /// What other code must do before the thread goes on, as a sentence says it after "waits for"; null when the thread
+    /// waits for no other code that the dump shows.
+    /// </summary>
+    public static string? WaitsForOther(ThreadActivity? activity) => activity?.WaitsFor switch
+    {
+        WaitTarget.Task => "a task",
+        WaitTarget.Signal => "a signal",
+        WaitTarget.Thread => "another thread to end",
+        _ => null,
+    };
+
     /// <summary>The managed thread ID as message text.</summary>
     public static string Id(ClrThread thread) => thread.ManagedThreadId.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// The managed thread IDs of <paramref name="threads"/> as a sentence names them: all when they are few, as in
+    /// "4, 5 and 6", and otherwise the first ones and how many more there are, as in "4, 5, 6, 7, 8 and 395 others".
+    /// </summary>
+    public static string Threads(IEnumerable<ClrThread> threads) => Threads([.. threads.Select(static t => t.ManagedThreadId)]);
+
+    /// <inheritdoc cref="Threads(IEnumerable{ClrThread})"/>
+    public static string Threads(IReadOnlyCollection<int> ids)
+    {
+        IEnumerable<int> named = ids.Count > MostThreadsNamed ? ids.Take(FirstThreadsNamed) : ids;
+        string[] items = [.. named.Select(static id => id.ToString(CultureInfo.InvariantCulture))];
+        return List(ids.Count > MostThreadsNamed ? [.. items, string.Create(CultureInfo.InvariantCulture, $"{ids.Count - FirstThreadsNamed} others")] : items);
+    }
 
     /// <summary>Joins items as a sentence does: "4", "4 and 5", "4, 5 and 6".</summary>
     public static string List(IReadOnlyList<string> items) => items switch
@@ -137,6 +236,16 @@ internal static class RuleSupport
     public static string UnidentifiedLockWaits(LockTable locks, bool more) => locks.UnknownWaiters.Count == 0
         ? ""
         : $" The lock that {Count(locks.UnknownWaiters.Count, more ? "more thread waits" : "thread waits", more ? "more threads wait" : "threads wait")} for could not be identified.";
+
+    /// <summary>
+    /// The outcome of a rule that did not see what a thread runs (see <see cref="ThreadActivity.RunsUnseenCode"/>):
+    /// <paramref name="which"/> says which thread, with its verb, and <paramref name="unchecked"/> what the rule did not
+    /// check for that.
+    /// </summary>
+    public static Inconclusive UnseenCode(RuleContext context, string which, string @unchecked) => new(
+        !NativeStack.Supports(context.Runtime.DataTarget.DataReader) ? OutcomeReason.PlatformNotSupported : context.HeapState.Shortfall(HeapAccess.Objects) ?? OutcomeReason.ImageNotFound,
+        $"{which} managed code, or native code that managed code called, that the runtime's walk of the stack does not show, so {@unchecked} was not checked. "
+        + "DumpMiner finds such code from native frames, in x64 dumps of Windows and Linux that hold the heap.");
 
     /// <summary>A count with its noun: "1 thread", "3 threads".</summary>
     public static string Count(long count, string singular, string plural) =>

@@ -45,7 +45,8 @@
         "assemblyAddress": "0x55d0c1ec3540",
         "layout": "Mapped",
         "sizeBytes": 18175488
-      }
+      },
+      "timesLoaded": 1
     },
     {
       "name": "Shop.dll",
@@ -59,7 +60,8 @@
         "assemblyAddress": "0x55d0c1e981c0",
         "layout": "Flat",
         "sizeBytes": 316240
-      }
+      },
+      "timesLoaded": 1
     }
   ],
   "modulesWithoutImage": [],

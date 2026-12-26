@@ -166,8 +166,8 @@ public sealed class EvalCommandTests : IDisposable
     [Fact]
     public void Every_case_of_the_generated_corpus_is_analysed_and_scored()
     {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
+        string? root = CorpusFolder.Root;
+        Assert.SkipWhen(root is null, $"Set {CorpusFolder.Variable} to a folder created by 'DumpMiner.Corpus generate'.");
 
         // ClrMD rejects the genuine DAC of some .NET Framework 4.8 builds (see the corpus tests); this test is about scoring.
         var (exitCode, output, _) = Run("eval", root, "--json", "--no-verify-dac-signature");

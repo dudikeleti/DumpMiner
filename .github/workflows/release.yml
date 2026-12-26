@@ -2,6 +2,7 @@ name: Release
 
 # Builds the desktop app's installers on each system, checks their size, installs each one and opens a dump with it;
 # and the command-line tool without the app, as an archive and as a .NET tool package, each run as a person would.
+# Makes the dump that people practise on, and answers its questions with the archives.
 # A tag vX.Y.Z[-pre] then publishes them as a draft release, with checksums, build provenance and the version's notes
 # from CHANGELOG.md, for a maintainer to review and publish. Publishing it pushes the .NET tool to nuget.org
 # (publish-tool.yml).
@@ -27,6 +28,7 @@ on:
       - .github/scripts/mcp_handshake.py
       - .github/scripts/mcp_server_entry.py
       - .github/scripts/gatekeeper.sh
+      - .github/scripts/practice_dump.py
       - .github/scripts/release_downloads.py
       - .github/workflows/release.yml
   workflow_dispatch:
@@ -328,9 +330,89 @@ jobs:
           cargo install tauri-driver --version 2.2.0 --locked
           node scripts/smoke-update.mjs
 
+  # A dump holds what its process had, so the program gets an environment of its own and a folder that says nothing of
+  # the runner, and the script packs no dump that holds anything else of it.
+  practice-dump:
+    name: Practice dump
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          # The program runs on .NET 10.
+          dotnet-version: 10.0.x
+
+      - name: Run the program until it crashes and pack its dump
+        run: |
+          dotnet build --configuration Release corpus/DumpMiner.Corpus
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- \
+            generate --out /tmp/practice --scenario tea-shop --framework net10.0
+          python3 .github/scripts/practice_dump.py pack /tmp/practice/tea-shop.net10.0 "$RUNNER_TEMP/DumpMiner-practice-dump.zip"
+
+      - name: Upload the practice dump
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: installers-practice-dump
+          path: ${{ runner.temp }}/DumpMiner-practice-dump.zip
+          if-no-files-found: error
+
+  # As a person who downloaded both would: the release's own archive must find what the page says, on each system that
+  # opens the dump. It does not wait for a macOS package that got no machine.
+  practice-check:
+    name: Practice on the dump (${{ matrix.os }})
+    needs: [package, practice-dump]
+    if: ${{ !cancelled() && needs.practice-dump.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the command-line tool
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installers-${{ runner.os }}
+          path: release
+
+      - name: Download the practice dump
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: installers-practice-dump
+          path: release
+
+      - name: Allow the reproduce sandbox
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Follow the page
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            7z x release/dumpminer-*-win-x64.zip > /dev/null
+            exe=dumpminer.exe
+          else
+            tar -xzf release/dumpminer-*-linux-x64.tar.gz
+            exe=dumpminer
+          fi
+          python .github/scripts/practice_dump.py check --page docs/practice.md release/DumpMiner-practice-dump.zip dumpminer-*/"$exe"
+
   assemble:
     name: Assemble the release
-    needs: package
+    needs: [package, practice-dump, practice-check]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -384,7 +466,8 @@ jobs:
           done
           # The command-line tool: an archive and a .NET tool package for each system, and the package that lists them.
           for file in "dumpminer-$VERSION-win-x64.zip" "dumpminer-$VERSION-linux-x64.tar.gz" "dumpminer-$VERSION-osx-arm64.tar.gz" \
-            "dumpminer.$VERSION.nupkg" "dumpminer.win-x64.$VERSION.nupkg" "dumpminer.linux-x64.$VERSION.nupkg" "dumpminer.osx-arm64.$VERSION.nupkg"; do
+            "dumpminer.$VERSION.nupkg" "dumpminer.win-x64.$VERSION.nupkg" "dumpminer.linux-x64.$VERSION.nupkg" "dumpminer.osx-arm64.$VERSION.nupkg" \
+            DumpMiner-practice-dump.zip; do
             if [[ ! -f "$file" ]]; then
               echo "::error::The release has no $file."
               exit 1

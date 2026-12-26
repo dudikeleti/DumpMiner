@@ -56,11 +56,11 @@ ruled out.
 
 | Kind | Problems ([rules](docs/rules/README.md)) |
 |---|---|
-| Crashes | Unhandled exception ([DM0002](docs/rules/DM0002.md)) and exception in flight ([DM0001](docs/rules/DM0001.md)), with the expression that was null or zero, such as `order.Customer`, and where its value came from, stack overflow and `Environment.FailFast` ([DM0013](docs/rules/DM0013.md)), broken IL from a CLR profiler or an IL rewriter ([DM0014](docs/rules/DM0014.md)), unobserved task exception ([DM0009](docs/rules/DM0009.md)) |
+| Crashes | Unhandled exception ([DM0002](docs/rules/DM0002.md)) and exception in flight ([DM0001](docs/rules/DM0001.md)), with the expression that was null or zero, such as `order.Customer`, and where its value came from, how many other objects are without it and what sets those apart ([DM0015](docs/rules/DM0015.md)), which code sets it and which other code will fail the same way ([DM0016](docs/rules/DM0016.md)), stack overflow and `Environment.FailFast` ([DM0013](docs/rules/DM0013.md)), broken IL from a CLR profiler or an IL rewriter ([DM0014](docs/rules/DM0014.md)), unobserved task exception ([DM0009](docs/rules/DM0009.md)) |
 | Native crashes | An access violation or another fault in native code, with the module and function where it faulted, the instruction, the address it touched and what is there (null, a garbage pointer, unmapped or reserved memory, the stack guard page), and the managed argument or local that likely passed the pointer; on Windows also an unhandled C++ exception with its type and message, a fail-fast with its reason, such as a stack buffer overrun, and a damaged native heap with what the heap found ([DM0013](docs/rules/DM0013.md)) |
 | Hangs | Deadlock ([DM0003](docs/rules/DM0003.md)), lock contention ([DM0004](docs/rules/DM0004.md)), sync over async, UI threads included ([DM0006](docs/rules/DM0006.md)), thread-pool starvation ([DM0007](docs/rules/DM0007.md)), async calls that wait forever ([DM0010](docs/rules/DM0010.md)), blocked finalizer ([DM0005](docs/rules/DM0005.md)), excessive threads ([DM0008](docs/rules/DM0008.md)) |
-| High CPU | Threads that run without waiting, as an endless loop or a backtracking regular expression does ([DM0011](docs/rules/DM0011.md)), exceptions thrown and caught by the thousand ([DM0012](docs/rules/DM0012.md)) |
-| Memory | Event subscribers kept alive only by the event ([DM0100](docs/rules/DM0100.md)), collection that only grows ([DM0101](docs/rules/DM0101.md)), memory held by one root ([DM0102](docs/rules/DM0102.md)), finalization queue backlog ([DM0103](docs/rules/DM0103.md)), fragmented large object heap ([DM0104](docs/rules/DM0104.md)), timer leak ([DM0105](docs/rules/DM0105.md)), `HttpClient` created per use ([DM0106](docs/rules/DM0106.md)), `IMemoryCache` without a size limit ([DM0107](docs/rules/DM0107.md)), Entity Framework Core `DbContext` that lives as long as the app ([DM0108](docs/rules/DM0108.md)), native memory outside the runtime ([DM0200](docs/rules/DM0200.md)) |
+| High CPU | Threads that run without waiting, as an endless loop or a backtracking regular expression does ([DM0011](docs/rules/DM0011.md)), exceptions thrown and caught by the thousand ([DM0012](docs/rules/DM0012.md)), a dictionary whose keys share a few hash codes ([DM0109](docs/rules/DM0109.md)) |
+| Memory | Subscribers kept alive only by their subscriptions ([DM0100](docs/rules/DM0100.md)), collection that only grows, or whose keys never match ([DM0101](docs/rules/DM0101.md)), backlog in a queue without a limit ([DM0110](docs/rules/DM0110.md)), memory held by one root ([DM0102](docs/rules/DM0102.md)), finalization queue backlog ([DM0103](docs/rules/DM0103.md)), fragmented large object heap ([DM0104](docs/rules/DM0104.md)), timer leak ([DM0105](docs/rules/DM0105.md)), `HttpClient` created per use ([DM0106](docs/rules/DM0106.md)), memory cache without a limit ([DM0107](docs/rules/DM0107.md)), Entity Framework Core `DbContext` that tracks entities it is done with ([DM0108](docs/rules/DM0108.md)), native memory outside the runtime ([DM0200](docs/rules/DM0200.md)), the same assembly loaded or generated again and again ([DM0201](docs/rules/DM0201.md)) |
 
 The rules find only the problems they know. For anything else, the explorer
 below shows what the dump holds, without a verdict.
@@ -107,6 +107,11 @@ objects each tenant has, which key was loaded a thousand times, which collection
 are the biggest or nearly empty, what was disposed and is still alive, which web
 requests have not finished: ten ready-made queries whose numbers you can change,
 and your own by any field ([details](docs/heap-queries.md)).
+
+**Find the code behind a value.** For any field, property or method of the dump,
+.NET's own included: the code that sets it, the code that leaves it null, and the
+code that uses it without a check for null
+([details](docs/cli.md#usages-dump-member)).
 
 **Find where memory goes.** The process's committed memory, each byte counted
 once: managed heap, runtime, thread stacks, modules, mapped files, and native
@@ -211,6 +216,9 @@ Claude Desktop, VS Code and Grok Build.
 
 ## Quick start
 
+**No dump at hand?** [Practise on one](docs/practice.md): each release has the dump of
+a small program that crashed, with the program, the questions to ask and the answers.
+
 **In the app**: open a dump with the file dialog, by dropping it on the window,
 or with "Open with" from your file manager. The checks that read thread stacks
 run first, so a first verdict comes before the heap checks end. Underlined words
@@ -239,7 +247,7 @@ code and output format.
 | Dump of a process on | Format | Take it with | Open it on |
 |---|---|---|---|
 | Windows | Minidump (`.dmp`) | `dotnet-dump collect`, `procdump -ma` | Windows |
-| Linux | ELF core | `dotnet-dump collect`, `createdump` | Linux |
+| Linux | ELF core | `dotnet-dump collect`, `createdump` | Linux, Windows |
 | macOS | Mach-O core | `dotnet-dump collect`, `createdump` | macOS |
 
 To have .NET write a dump when the process crashes, set
@@ -278,7 +286,9 @@ Limits worth knowing before you start:
   code is explained from the registers of the code that faulted, in x64 dumps of
   Windows and Linux processes; machine code is disassembled for x64 and x86.
   Dumps of Apple silicon Macs show none of these yet, and as a macOS core
-  records no crash, a crash in native code there is not found.
+  records no crash, a crash in native code there is not found. What was null at a
+  crash is named far less often in them
+  ([what was null or zero](docs/analysis-report.md#what-was-null-or-zero)).
 - **Not yet.** `.gcdump` files, and WinDbg and LLDB extensions, are on the
   [roadmap](docs/roadmap.md).
 
@@ -351,6 +361,11 @@ report what the command-line tool reports on every dump.
 `dumpminer eval-investigate` scores a model's investigations the same way,
 including with the rules of each case's problem held out
 ([details](docs/investigate.md#measuring-investigations)).
+
+The corpus shows that the rules find the forms of a problem they were written
+for, not how many others there are. That was measured for 2.3.0 on programs that
+no rule was developed on, and the rules missed 26 of 68 problems: see
+[what the rules miss](docs/rules/README.md#what-the-rules-miss).
 
 ## Documentation
 

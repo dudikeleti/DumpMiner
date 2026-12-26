@@ -36,11 +36,15 @@
       "notFound": [
         {
           "name": "Shop.Ledger.dll",
-          "otherBuildInFolder": true
+          "otherBuildInFolder": true,
+          "loadedFromMemory": false,
+          "count": 1
         },
         {
           "name": "Shop.Mail.dll",
-          "otherBuildInFolder": false
+          "otherBuildInFolder": false,
+          "loadedFromMemory": false,
+          "count": 1
         }
       ]
     }

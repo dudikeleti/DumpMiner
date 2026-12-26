@@ -75,6 +75,64 @@ internal static class ILDecoder
         return instructions;
     }
 
+    /// <summary>
+    /// Finds the next operation that names a field or a method, reading as <see cref="Read"/> does but keeping nothing:
+    /// for a search through the code of whole modules.
+    /// </summary>
+    /// <param name="il">The IL.</param>
+    /// <param name="offset">Where to go on; afterwards, where the operation after the one found starts.</param>
+    /// <param name="start">Where the operation found starts.</param>
+    /// <param name="opCode">Its operation code.</param>
+    /// <param name="token">The token of the field or the method.</param>
+    public static bool NextMember(ReadOnlySpan<byte> il, ref int offset, out int start, out OpCode opCode, out int token)
+    {
+        while (NextToken(il, ref offset, out start, out opCode, out token))
+        {
+            if (opCode.OperandType is not OperandType.InlineTok)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>As <see cref="NextMember"/>, but finds <c>ldtoken</c> too, which names a type, a field or a method, as <c>typeof</c> does.</summary>
+    /// <param name="il">The IL.</param>
+    /// <param name="offset">Where to go on; afterwards, where the operation after the one found starts.</param>
+    /// <param name="start">Where the operation found starts.</param>
+    /// <param name="opCode">Its operation code.</param>
+    /// <param name="token">What it names.</param>
+    public static bool NextToken(ReadOnlySpan<byte> il, ref int offset, out int start, out OpCode opCode, out int token)
+    {
+        while (offset < il.Length)
+        {
+            start = offset;
+            ushort value = il[offset++];
+            if (value == TwoBytePrefix && offset < il.Length)
+            {
+                value = (ushort)(TwoBytePrefix << 8 | il[offset++]);
+            }
+
+            if (!OpCodesByValue.TryGetValue(value, out opCode) || OperandSize(opCode, il, offset) is not { } size || offset + size > il.Length)
+            {
+                offset = start + 1;
+                continue;
+            }
+
+            int operand = offset;
+            offset += size;
+            if (opCode.OperandType is OperandType.InlineField or OperandType.InlineMethod or OperandType.InlineTok)
+            {
+                token = BinaryPrimitives.ReadInt32LittleEndian(il[operand..]);
+                return true;
+            }
+        }
+
+        (start, opCode, token) = (il.Length, default, 0);
+        return false;
+    }
+
     /// <summary>Label of an IL offset, as IL assembly writes branch targets.</summary>
     public static string Label(int offset) => $"IL_{offset:x4}";
 

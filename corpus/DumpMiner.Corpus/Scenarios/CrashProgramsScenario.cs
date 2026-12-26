@@ -19,9 +19,24 @@ internal sealed class CrashProgramsScenario : Scenario
 
     private static readonly List<CrashProgram> Started = [];
 
-    private readonly CrashBuild _build;
+    private static IEnumerable<CrashBuild> Builds => [CrashBuild.Debug, CrashBuild.Release, CrashBuild.Optimized, CrashBuild.Hot];
 
-    private CrashProgramsScenario(CrashBuild build) => _build = build;
+    private readonly CrashBuild _build;
+    private readonly Func<IReadOnlyList<CrashProgram>> _programs;
+    private readonly string _title;
+
+    private CrashProgramsScenario(CrashBuild build)
+        : this(build, "crash-programs-", "Crash programs", build.Catalog.CreatePrograms)
+    {
+    }
+
+    private CrashProgramsScenario(CrashBuild build, string prefix, string title, Func<IReadOnlyList<CrashProgram>> programs)
+    {
+        _build = build;
+        _programs = programs;
+        _title = title;
+        Name = prefix + build.Name;
+    }
 
     public static CrashProgramsScenario Debug { get; } = new(CrashBuild.Debug);
 
@@ -31,9 +46,17 @@ internal sealed class CrashProgramsScenario : Scenario
 
     public static CrashProgramsScenario Hot { get; } = new(CrashBuild.Hot);
 
-    public override string Name => "crash-programs-" + _build.Name;
+    /// <summary>The programs whose crashing object is one of many, in the same four builds.</summary>
+    public static IReadOnlyList<CrashProgramsScenario> Compared { get; } =
+        [.. Builds.Select(static b => new CrashProgramsScenario(b, "crash-comparisons-", "Crash programs whose object is one of many", b.Catalog.CreateCompared))];
 
-    public override string Title => $"Crash programs, each held where it crashed: {_build.Title} (on demand)";
+    /// <summary>The programs with more code that uses the missing value, in the same four builds.</summary>
+    public static IReadOnlyList<CrashProgramsScenario> Usages { get; } =
+        [.. Builds.Select(static b => new CrashProgramsScenario(b, "crash-usages-", "Crash programs with more code that uses the value", b.Catalog.CreateUsages))];
+
+    public override string Name { get; }
+
+    public override string Title => $"{_title}, each held where it crashed: {_build.Title} (on demand)";
 
     public override string Description =>
         "Each program of DumpMiner.CrashPrograms runs on a thread of its own and throws because one value was null or zero, " +
@@ -57,12 +80,19 @@ internal sealed class CrashProgramsScenario : Scenario
         }
 
         JsonArray crashes = [];
-        foreach (CrashProgram program in _build.Programs())
+        foreach (CrashProgram program in _programs())
         {
+            JsonObject? usages = program is UsageProgram usage ? UsageFacts.Of(usage) : null;
             program.Arrange();
             Started.Add(program);
             (int threadId, Exception exception) = CrashHold.Run(program.Name, program.Run, program.HeldAtThrow ? program.Label.Exception : null, program.AfterThrow);
-            crashes.Add((JsonNode)CrashFacts.Of(program, threadId, exception.GetType().FullName!));
+            JsonObject crash = CrashFacts.Of(program, threadId, exception.GetType().FullName!);
+            if (usages is not null)
+            {
+                crash[UsageFacts.Name] = usages;
+            }
+
+            crashes.Add((JsonNode)crash);
         }
 
         return new JsonObject { ["crashes"] = crashes };
@@ -70,10 +100,12 @@ internal sealed class CrashProgramsScenario : Scenario
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => CrashFacts.Findings(facts, Problem);
 
+    public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) => CrashFacts.MissingValues(facts);
+
     /// <summary>Runs repaired programs until the runtime has compiled what they run at the highest tier.</summary>
     private void WarmUp()
     {
-        IReadOnlyList<CrashProgram> programs = _build.Programs();
+        IReadOnlyList<CrashProgram> programs = _programs();
         foreach (CrashProgram program in programs)
         {
             program.Arrange();

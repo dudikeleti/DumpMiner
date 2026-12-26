@@ -23,7 +23,10 @@ internal static class SimilarTypes
                 .Select(static t => (t.Type, t.Distance!.Value)),
         ];
         return Array.Exists(similar, static s => s.Distance == 0) ? []
-            : [.. similar.OrderBy(static s => s.Distance).ThenBy(static s => s.Type.Length).ThenBy(static s => s.Type, StringComparer.Ordinal).Take(MaxListed).Select(static s => s.Type)];
+            : [.. similar.OrderBy(static s => s.Distance).ThenByDescending(s => SharedStart(s.Type)).ThenBy(static s => s.Type.Length).ThenBy(static s => s.Type, StringComparer.Ordinal).Take(MaxListed).Select(static s => s.Type)];
+
+        // How much of the namespace and of the types it is nested in is the same.
+        int SharedStart(string type) => type.AsSpan(0, type.AsSpan().CommonPrefixLength(name)).LastIndexOfAny('.', '+') + 1;
 
         int? DistanceOf(string type)
         {

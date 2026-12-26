@@ -14,6 +14,9 @@ namespace DumpMiner.Code;
 internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, SourceLines sources)
 {
     private readonly CodeReader _code = new(session, runtime);
+    private readonly Dictionary<FaultingValue, MissingPlace> _places = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<FaultingValue, MissingOrigin> _origins = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, string> _missingFiles = new(StringComparer.Ordinal);
 
     /// <summary>The value that was missing where an exception was thrown; null when the exception tells of none, or the dump does not show which.</summary>
     /// <param name="exception">The exception.</param>
@@ -22,11 +25,59 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
     {
         try
         {
-            return FaultingValueFinder.Search(session, runtime, _code, exception, thread)?.Describe(sources);
+            FaultingValueFinder? finder = FaultingValueFinder.Search(session, runtime, _code, exception, thread);
+            if (finder?.Describe(sources) is not (var value, var place, var origin))
+            {
+                if (finder?.MissingFile is { } file)
+                {
+                    _missingFiles.TryAdd(Hex.Address(exception.Address), file);
+                }
+
+                return null;
+            }
+
+            if (place is not null)
+            {
+                _places.Add(value, place);
+            }
+
+            if (origin is not null)
+            {
+                _origins.Add(value, origin);
+            }
+
+            return value;
         }
-        catch (Exception ex) when (ex is BadImageFormatException or SearchTooLongException)
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException or IOException or SearchTooLongException)
         {
-            // Damaged metadata or code, or code with too many ways through it: the exception itself is still worth showing.
+            // Damaged metadata or code, a value that ClrMD refuses because the dump lacks its type, or code with too many ways
+            // through it: the exception itself is still worth showing.
+            return null;
+        }
+    }
+
+    /// <summary>Where on the heap a value that <see cref="Of"/> gave came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
+    public MissingPlace? PlaceOf(FaultingValue value) => _places.GetValueOrDefault(value);
+
+    /// <summary>The field that a value that <see cref="Of"/> gave came from, or the method that returned it; null for any other place.</summary>
+    public MissingOrigin? OriginOf(FaultingValue value) => _origins.GetValueOrDefault(value);
+
+    /// <summary>The file with the code that would show the value of an exception, by its address, for which <see cref="Of"/> gave none; null when no code was missing.</summary>
+    public string? MissingFileOf(string exception) => _missingFiles.GetValueOrDefault(exception);
+
+    /// <summary>What the code of the dump does with a member; null when that cannot be read.</summary>
+    /// <param name="member">The member, as <see cref="OriginOf"/> gave it.</param>
+    /// <param name="top">The most places listed of each kind.</param>
+    /// <param name="except">The code that failed already, whose uses are not told again.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    public MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return new UsageDescriber(MemberUsages.Find(session, runtime, _code, MemberTarget.Of(_code, member), cancellationToken), sources).Describe(skip: 0, top, except);
+        }
+        catch (Exception ex) when (ex is BadImageFormatException or InvalidOperationException or IOException)
+        {
             return null;
         }
     }

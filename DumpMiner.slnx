@@ -10,7 +10,9 @@
     <Project Path="corpus/DumpMiner.CrashContract/DumpMiner.CrashContract.csproj" />
     <Project Path="corpus/DumpMiner.CrashPrograms.Debug/DumpMiner.CrashPrograms.Debug.csproj" />
     <Project Path="corpus/DumpMiner.CrashPrograms/DumpMiner.CrashPrograms.csproj" />
+    <Project Path="corpus/DumpMiner.PracticeDump/DumpMiner.PracticeDump.csproj" />
     <Project Path="corpus/DumpMiner.UnoptimizedCorpus/DumpMiner.UnoptimizedCorpus.csproj" />
+    <Project Path="corpus/TeaShop/TeaShop.csproj" />
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/DumpMiner.AI/DumpMiner.AI.csproj" />

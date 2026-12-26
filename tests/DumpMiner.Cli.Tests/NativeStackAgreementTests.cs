@@ -28,8 +28,12 @@ public sealed partial class NativeStackAgreementTests
     // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
     private const uint ControlAndInteger = 0x100003;
 
-    // gdb's Python prints each thread's physical frames, inlined ones left out, whether each is in a file gdb knows
-    // or in the kernel's shared object, and why the last one has no caller.
+    // Where Windows starts a thread again to handle an exception, on the stack of the code that the exception stopped.
+    private const string ExceptionDispatcher = "ntdll!KiUserExceptionDispatch";
+
+    // gdb's Python prints each thread's physical frames, inlined ones left out, whether each is in a file gdb knows, in
+    // the kernel's shared object, or where a signal interrupted the thread, which can be any address after a call through a
+    // bad pointer, and why the last one has no caller.
     private const string GdbScript = """
         import gdb
         for thread in gdb.selected_inferior().threads():
@@ -39,7 +43,8 @@ public sealed partial class NativeStackAgreementTests
             last = None
             while frame is not None:
                 if frame.type() != gdb.INLINE_FRAME:
-                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x} {'known' if gdb.current_progspace().objfile_for_address(frame.pc()) else 'other'}")
+                    interrupted = last is not None and last.type() == gdb.SIGTRAMP_FRAME
+                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x} {'known' if interrupted or gdb.current_progspace().objfile_for_address(frame.pc()) else 'other'}")
                 last = frame
                 try:
                     frame = frame.older()
@@ -72,13 +77,22 @@ public sealed partial class NativeStackAgreementTests
         // The debugger unwinds code in modules, managed code aside: precompiled managed code is in a module too. ClrMD
         // does not list a Linux process's dynamic loader and the kernel's shared object, which gdb knows. A precode, the
         // runtime's stub that a call to a method goes through, is in no module, and the runtime names the method at its
-        // address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it.
-        MemoryRange[] precodes = [.. session.Runtime?.EnumerateClrNativeHeaps()
-            .Where(h => h.Kind is NativeHeapKind.FixupPrecodeHeap or NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange) ?? []];
+        // address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it. Neither is the
+        // page Windows maps right after ntdll's image, with Control Flow Guard's check of an indirect call.
+        MemoryRange[] Heaps(params NativeHeapKind[] kinds) => [.. session.Runtime?.EnumerateClrNativeHeaps().Where(h => kinds.Contains(h.Kind)).Select(h => h.MemoryRange) ?? []];
+        MemoryRange[] precodes = Heaps(NativeHeapKind.FixupPrecodeHeap, NativeHeapKind.NewStubPrecodeHeap);
+        MemoryRange[] dynamicCode = Heaps(NativeHeapKind.HostCodeHeap);
+        MemoryRange[] compiledCode = Heaps(NativeHeapKind.LoaderCodeHeap);
+        ulong afterNtdll = modules.FirstOrDefault(m => windows && m.FileName.EndsWith("ntdll.dll", StringComparison.OrdinalIgnoreCase)) is { } ntdll ? ntdll.ImageBase + (ulong)ntdll.ImageSize : ulong.MaxValue;
+        bool IsManaged(ulong address) => dynamicCode.Any(h => h.Contains(address)) || session.Runtime?.GetMethodByInstructionPointer(address) is not null;
+        // The heap dumps that .NET 10 writes on Windows lack what names a method that the runtime's walk does not list, so where
+        // the JIT compiler keeps code tells too.
+        bool IsCompiled(ulong address) => IsManaged(address) || compiledCode.Any(h => h.Contains(address));
         bool IsNative(ulong address) =>
             precodes.Any(p => p.Contains(address))
+            || address >= afterNtdll && address - afterNtdll < 0x1000
             || (modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) || threads.Any(t => t.KnownCode.Contains(address)))
-                && session.Runtime?.GetMethodByInstructionPointer(address) is null;
+                && !IsManaged(address);
 
         int compared = 0;
         byte[] context = new byte[Marshal.SizeOf<AMD64Context>()];
@@ -92,25 +106,33 @@ public sealed partial class NativeStackAgreementTests
                 thread.Frames[0] = (MemoryMarshal.Read<AMD64Context>(context).Rip, thread.Frames[0].StackPointer);
             }
 
-            // Where the runtime's walk lists no managed frame, as for a thread whose stack overflowed on Windows or that
-            // stopped in a precode, native unwinding ends at the first managed code: DumpMiner does not unwind code the
-            // runtime compiled, and the runtime gives no registers past it.
+            // The runtime runs its write barrier and its stubs in memory of no module, where a debugger takes the word on top
+            // of the stack for the return address. They call nothing, so only the frame a thread stopped in can be there.
+            bool IsNativeFrame((ulong InstructionPointer, ulong StackPointer) frame) =>
+                IsNative(frame.InstructionPointer) || frame == thread.Frames[0] && !IsManaged(frame.InstructionPointer);
+
+            // Where the runtime's walk lists no managed frame, as for a thread whose stack overflowed on Windows, native
+            // unwinding ends at the first managed code: DumpMiner does
+            // not unwind code the runtime compiled, and the runtime gives no registers past it.
             bool listsManagedCode = frames.Any(f => f.Kind == FrameKind.Managed);
             bool endsAtManagedCode = !listsManagedCode && frames.Any(f => f.UnwindNote == UnwindNote.ManagedCodeNotListed);
             (ulong, ulong)[] expected;
             (ulong, ulong)[] actual;
             string scope;
-            if (thread.UnwindsManagedCode && !endsAtManagedCode)
+            // cdb can take managed code that called native code directly for a function that calls nothing, and end there. No thread
+            // starts in managed code.
+            bool debuggerEndsAtManagedCode = thread.Frames is [.., var outermost] && IsCompiled(outermost.InstructionPointer);
+            if (thread.UnwindsManagedCode && !endsAtManagedCode && !debuggerEndsAtManagedCode)
             {
                 // Every native frame up to the managed frame, if any, past which DumpMiner says it finds no caller.
-                ulong end = frames.FirstOrDefault(f => f.UnwindNote == UnwindNote.NoCallerRegisters) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
-                expected = [.. thread.Frames.Where(f => f.StackPointer < end && IsNative(f.InstructionPointer))];
+                ulong end = frames.FirstOrDefault(f => f.UnwindNote is UnwindNote.NoCallerRegisters or UnwindNote.CallerMemoryMissing) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
+                expected = [.. thread.Frames.Where(f => f.StackPointer < end && IsNativeFrame(f))];
                 actual = [.. frames.Where(f => f.Kind == FrameKind.Native).Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
                 scope = end == ulong.MaxValue ? "every frame" : $"up to managed frame at 0x{end:x}";
             }
             else
             {
-                expected = [.. thread.Frames.TakeWhile(f => IsNative(f.InstructionPointer))];
+                expected = [.. thread.Frames.TakeWhile(IsNativeFrame)];
                 bool whole = thread.Outermost && expected.Length == thread.Frames.Count;
                 actual = [.. frames.TakeWhile(f => whole || f.Kind != FrameKind.Managed).Where(f => f.Kind == FrameKind.Native)
                     .Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
@@ -122,15 +144,30 @@ public sealed partial class NativeStackAgreementTests
                 $"OS thread {thread.Id} ({scope}): the debugger found\n{Rows(expected)}\nDumpMiner unwound\n{Rows(actual)}\nDumpMiner's whole stack:\n{string.Join('\n', frames.Select(f => $"{f.Kind} {f.Name} {f.InstructionPointer} {f.StackPointer} {f.UnwindNote}"))}\nThe debugger wrote:\n{string.Join('\n', thread.Output.Take(80))}");
             compared += expected.Length;
 
+            // Where managed code called the native code without a frame of the runtime on the stack, DumpMiner walks from the
+            // registers that native unwinding gives for the managed code. They are those of the debugger's next frame.
+            // In a stub that saved registers on the stack, the debugger takes the first of them for the return address, which
+            // is one word or two further on.
+            if (frames is [{ Kind: FrameKind.Native }, ..] && frames.FirstOrDefault(static f => f.Kind != FrameKind.Native) is { Kind: FrameKind.Managed } caller)
+            {
+                (ulong InstructionPointer, ulong StackPointer) called = (Convert.ToUInt64(caller.InstructionPointer, 16), Convert.ToUInt64(caller.StackPointer, 16));
+                bool afterSavedRegisters = !IsNative(thread.Frames[0].InstructionPointer) && !IsManaged(thread.Frames[1].InstructionPointer)
+                    && called.StackPointer - thread.Frames[0].StackPointer is 16 or 24 && reader.ReadPointer(called.StackPointer - 8) == called.InstructionPointer;
+                Assert.True(afterSavedRegisters || thread.Frames.SkipWhile(IsNativeFrame).First() == called, $"{Rows([called])}, not the debugger's\n{Rows(thread.Frames)}");
+            }
+
             // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native
             // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame
             // can unwinding reach managed code the runtime does not list: the code that overflowed, the exception
-            // dispatcher's caller, or the code that called a precode. The debugger's next frame is that code too.
+            // dispatcher's caller, or the code that called a precode or the write barrier. The debugger's next frame is that
+            // code too. Only the heap dumps of Windows up to .NET 10 lack what the runtime's own walk needs.
             bool CallsManagedCode(ThreadFrame frame) =>
                 thread.Frames.IndexOf((Convert.ToUInt64(frame.InstructionPointer, 16), Convert.ToUInt64(frame.StackPointer, 16))) is var at and >= 0
-                && at + 1 < thread.Frames.Count && session.Runtime?.GetMethodByInstructionPointer(thread.Frames[at + 1].InstructionPointer) is not null;
+                && at + 1 < thread.Frames.Count && IsCompiled(thread.Frames[at + 1].InstructionPointer);
             Assert.All(frames, f => Assert.True(
-                f.UnwindNote is null or UnwindNote.NoCallerRegisters || f.UnwindNote == UnwindNote.ManagedCodeNotListed && !listsManagedCode && CallsManagedCode(f),
+                f.UnwindNote is null or UnwindNote.NoCallerRegisters
+                    || f.UnwindNote == UnwindNote.CallerMemoryMissing && windows && session.Runtime!.ClrInfo.Version.Major <= 10
+                    || f.UnwindNote == UnwindNote.ManagedCodeNotListed && !listsManagedCode && CallsManagedCode(f),
                 $"OS thread {thread.Id}, frame {f.Index} ({f.Name}): {f.UnwindNote}"));
         }
 
@@ -186,15 +223,17 @@ public sealed partial class NativeStackAgreementTests
     }
 
     // cdb reads the dump's own images: corpus dumps of Windows hold all memory. An empty symbol path keeps it offline.
+    // It takes a return to address 0 for the end of a stack, which is also where a call through a null pointer stopped. From
+    // the registers that Windows saved for the exception it goes on: they are where the exception dispatcher's frame starts.
     private static List<DebuggerThread> Cdb(string cdb, string dump)
     {
         DirectoryInfo symbols = Directory.CreateTempSubdirectory("dumpminer-cdb-");
         try
         {
-            string output = Run(cdb, ["-z", dump, "-y", symbols.FullName, "-c", "~*k 2000; q"]);
+            string Commands(string commands) => Run(cdb, ["-z", dump, "-y", symbols.FullName, "-c", $"{commands}; q"]).ReplaceLineEndings("\n");
             var threads = new List<DebuggerThread>();
             ulong? returnAddress = null;
-            foreach (string line in output.ReplaceLineEndings("\n").Split('\n'))
+            foreach (string line in Commands("~*k 2000").Split('\n'))
             {
                 if (CdbThread().Match(line) is { Success: true } thread)
                 {
@@ -207,11 +246,26 @@ public sealed partial class NativeStackAgreementTests
                     threads[^1].Frames.Add((returnAddress ?? 0, CdbNumber(frame.Groups["sp"].Value)));
                     returnAddress = CdbNumber(frame.Groups["ret"].Value);
                     threads[^1] = threads[^1] with { Outermost = returnAddress == 0 };
+                    if (frame.Groups["site"].Value.StartsWith(ExceptionDispatcher, StringComparison.Ordinal))
+                    {
+                        // The thread can have been at any address when the exception stopped it.
+                        threads[^1].KnownCode.Add(returnAddress.Value);
+                    }
                 }
 
                 if (threads.Count > 0)
                 {
                     threads[^1].Output.Add(line);
+                }
+            }
+
+            foreach (DebuggerThread thread in threads.Where(static t => t.Outermost && t.KnownCode.Contains(0)))
+            {
+                ulong at = 0;
+                foreach (Match frame in CdbFrame().Matches(Commands($"~~[{thread.Id:x}]s; .cxr {thread.Frames[^1].StackPointer:x}; k 2000")))
+                {
+                    thread.Frames.Add((at, CdbNumber(frame.Groups["sp"].Value)));
+                    at = CdbNumber(frame.Groups["ret"].Value);
                 }
             }
 
@@ -247,13 +301,13 @@ public sealed partial class NativeStackAgreementTests
 
     // 00 000000c4`1f4ff4c8 00007ffc`1b2a3cfe     ntdll!NtWaitForSingleObject+0x14, the frame number shown or not.
     // An inlined function's row has no stack pointer of its own and is not matched.
-    [GeneratedRegex(@"^\s*(?:[0-9a-f]+\s+)?(?<sp>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<ret>[0-9a-f]{8}`[0-9a-f]{8})\s+\S")]
+    [GeneratedRegex(@"^\s*(?:[0-9a-f]+\s+)?(?<sp>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<ret>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<site>\S.*)$", RegexOptions.Multiline)]
     private static partial Regex CdbFrame();
 
     /// <summary>One thread as the debugger unwound it.</summary>
     /// <param name="Id">The thread's operating system ID.</param>
     /// <param name="Frames">Its physical frames, innermost first.</param>
-    /// <param name="KnownCode">The instructions of its frames that gdb finds in a file or in the kernel's shared object; empty for cdb.</param>
+    /// <param name="KnownCode">The instructions of its frames that gdb finds in a file, in the kernel's shared object or where a signal interrupted the thread; for cdb, where an exception did.</param>
     /// <param name="Output">What the debugger wrote about the thread.</param>
     /// <param name="Outermost">Whether the debugger's last frame is where the thread started.</param>
     /// <param name="FirstInstructionUnknown">Whether the debugger does not print the innermost frame's instruction.</param>

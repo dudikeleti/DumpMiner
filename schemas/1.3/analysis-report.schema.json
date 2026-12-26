@@ -171,7 +171,7 @@
                 }
               },
               "threads": {
-                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "description": "Number of live .NET threads, or null when the runtime could not be opened. Threads that have ended or not started yet, which the runtime still lists, are not counted.",
                 "type": [
                   "integer",
                   "null"
@@ -324,7 +324,7 @@
               "type": "integer"
             },
             "notFound": {
-              "description": "The others: first those of which the folder given holds another build, then by name; at most 20 of them, so the numbers tell how many more there are.",
+              "description": "The others: first those of which the folder given holds another build, last those the process loaded from memory, each by name; at most 20 names, so the numbers tell how many more there are.",
               "type": "array",
               "items": {
                 "description": "An assembly of the program that can be read neither from the dump nor from a file.",
@@ -337,11 +337,27 @@
                   "otherBuildInFolder": {
                     "description": "Whether the folder with the program's files holds a file of that name, but of another build than the dump records.",
                     "type": "boolean"
+                  },
+                  "loadedFromMemory": {
+                    "description": "Whether the process loaded it from memory, such as bytes it had read or generated, not from a file: then no folder has it, and a full dump does. Null in a document of a version before 1.3.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "count": {
+                    "description": "How many assemblies of that name the process had loaded, which are listed once; null in a document of a version before 1.3.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
                   "name",
-                  "otherBuildInFolder"
+                  "otherBuildInFolder",
+                  "loadedFromMemory",
+                  "count"
                 ]
               }
             }
@@ -1116,6 +1132,43 @@
                       "setSince"
                     ]
                   },
+                  "keptStack": {
+                    "description": "The part of its stack that it has as text, which comes before Frames; null when there is none. .NET 11 keeps all of the stack of a static constructor's exception there, since it throws that one again each time the type is used.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "lines": {
+                        "description": "Its lines, as Exception.StackTrace has them, innermost frame first; at most the innermost 256.",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "lineCount": {
+                        "description": "The number of lines of the whole text.",
+                        "type": "integer"
+                      },
+                      "lineCountIsLowerBound": {
+                        "description": "True when the text was too long to be read whole: it has more lines than LineCount.",
+                        "type": "boolean"
+                      },
+                      "thrownIn": {
+                        "description": "The method that threw, as the text names it: the innermost one outside the .NET core library, or the innermost one when all are in it. Null when no line names a method.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "lines",
+                      "lineCount",
+                      "lineCountIsLowerBound",
+                      "thrownIn"
+                    ]
+                  },
                   "innerException": {
                     "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
                     "type": [
@@ -1158,9 +1211,20 @@
                         "description": "The value that was null or zero where the exception was thrown, and where it came from; null when the exception is not about one, or the dump does not show which it was.",
                         "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/faultingValue"
                       },
+                      "keptStack": {
+                        "description": "The part of its stack that it has as text, which comes before Frames; null when there is none. .NET 11 keeps all of the stack of a static constructor's exception there, since it throws that one again each time the type is used.",
+                        "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/keptStack"
+                      },
                       "innerException": {
                         "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
                         "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/innerException"
+                      },
+                      "innerExceptionCount": {
+                        "description": "How many exceptions an AggregateException holds when it is more than one; InnerException is the first of them. Null otherwise.",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -1172,7 +1236,16 @@
                       "frameCount",
                       "frameCountIsLowerBound",
                       "faultingValue",
-                      "innerException"
+                      "keptStack",
+                      "innerException",
+                      "innerExceptionCount"
+                    ]
+                  },
+                  "innerExceptionCount": {
+                    "description": "How many exceptions an AggregateException holds when it is more than one; InnerException is the first of them. Null otherwise.",
+                    "type": [
+                      "integer",
+                      "null"
                     ]
                   }
                 },
@@ -1185,7 +1258,9 @@
                   "frameCount",
                   "frameCountIsLowerBound",
                   "faultingValue",
-                  "innerException"
+                  "keptStack",
+                  "innerException",
+                  "innerExceptionCount"
                 ]
               },
               "caughtBy": {
@@ -1204,8 +1279,15 @@
                     "type": "string"
                   },
                   "catchType": {
-                    "description": "The full name of the type the clause catches: the exception's type or a base type of it.",
+                    "description": "The full name of the type the clause catches: the exception's type or a base type of it. For a clause with a filter, the type that the filter checks first, and System.Object when it checks none.",
                     "type": "string"
+                  },
+                  "filterOffset": {
+                    "description": "Where the clause's filter starts, which C# writes as when and which accepted the exception; null for a clause without one.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   },
                   "passedAt": {
                     "description": "Where the exception passed through the method, inside the try block: the offset that the method's IL-to-native map gives the call it came out of. The map marks where each statement starts, so this can be an instruction before the call.",
@@ -1291,6 +1373,120 @@
                   "method",
                   "methodDesc",
                   "catchType",
+                  "filterOffset",
+                  "passedAt",
+                  "tryOffset",
+                  "tryLength",
+                  "handlerOffset",
+                  "handlerLength",
+                  "runsAt",
+                  "source",
+                  "sourceNote"
+                ]
+              },
+              "runsFinally": {
+                "description": "The finally block that the thread runs for the exception, before the catch block that takes it; null when the dump does not show the thread in one.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "method": {
+                    "description": "The method that holds the finally block.",
+                    "type": "string"
+                  },
+                  "methodDesc": {
+                    "description": "The runtime's descriptor of Method, in hex, which SOS's dumpil and ehinfo take.",
+                    "type": "string"
+                  },
+                  "catchMethod": {
+                    "description": "The method whose catch block takes the exception, where the exception's stack trace ends.",
+                    "type": "string"
+                  },
+                  "passedAt": {
+                    "description": "Where the exception passed through the method, inside the try block, as PassedAt says.",
+                    "type": "integer"
+                  },
+                  "tryOffset": {
+                    "description": "Where the try block starts.",
+                    "type": "integer"
+                  },
+                  "tryLength": {
+                    "description": "The try block's length in bytes.",
+                    "type": "integer"
+                  },
+                  "handlerOffset": {
+                    "description": "Where the finally block starts.",
+                    "type": "integer"
+                  },
+                  "handlerLength": {
+                    "description": "The finally block's length in bytes.",
+                    "type": "integer"
+                  },
+                  "runsAt": {
+                    "description": "The offset the thread runs, inside the finally block, as RunsAt says.",
+                    "type": "integer"
+                  },
+                  "source": {
+                    "description": "The source line the thread runs in the finally block; null when it is not known, and SourceNote says why.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "file": {
+                        "description": "The source file's path, as the compiler recorded it in the PDB.",
+                        "type": "string"
+                      },
+                      "line": {
+                        "description": "The line, from 1.",
+                        "type": "integer"
+                      },
+                      "column": {
+                        "description": "The column, from 1.",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "line",
+                      "column"
+                    ]
+                  },
+                  "sourceNote": {
+                    "description": "Why Source is null; null when it is not.",
+                    "oneOf": [
+                      {
+                        "const": "no-pdb",
+                        "description": "The module records no PDB and embeds none, as a module built without debug information or emitted at run time."
+                      },
+                      {
+                        "const": "pdb-not-found",
+                        "description": "The module's PDB is neither where it was written, next to the module, in the symbol cache, nor on a symbol server asked; the dump's symbol notes say where to put it."
+                      },
+                      {
+                        "const": "windows-pdb",
+                        "description": "The module's PDB is a Windows PDB, which DumpMiner does not read; build with portable PDBs."
+                      },
+                      {
+                        "const": "no-sequence-point",
+                        "description": "The PDB has no source line for the instruction, as for code the compiler generated."
+                      },
+                      {
+                        "const": "no-il-offset",
+                        "description": "The frame's IL offset is not known."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  }
+                },
+                "required": [
+                  "method",
+                  "methodDesc",
+                  "catchMethod",
                   "passedAt",
                   "tryOffset",
                   "tryLength",
@@ -1307,7 +1503,8 @@
               "title",
               "thread",
               "exception",
-              "caughtBy"
+              "caughtBy",
+              "runsFinally"
             ]
           },
           {
@@ -3177,7 +3374,7 @@
                         }
                       },
                       "protection": {
-                        "description": "What the dump's memory map says the committed memory there allows, as debuggers write it: r, w and x, with - for what it does not, such as r-x; null when no committed memory is there or the dump does not record it.",
+                        "description": "What the dump's memory map says the committed memory there allows, as debuggers write it: r, w and x, with - for what it does not, such as r-x; null when no committed memory is there, or the dump does not record it, as one that the .NET runtime writes on Linux does not for the pages around the code that a thread runs.",
                         "type": [
                           "string",
                           "null"
@@ -3223,7 +3420,7 @@
                     }
                   },
                   "pointerOrigin": {
-                    "description": "The managed argument or local variable whose value the faulting operand's pointer is: the innermost one, of a pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read: limits then says why.",
+                    "description": "The managed argument or local variable whose value the faulting operand's pointer is, or for a call to an address that holds no code, the function pointer or the pointer to the memory it was read from: the innermost variable, of a pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read: limits then says why.",
                     "type": [
                       "object",
                       "null"
@@ -3321,22 +3518,36 @@
                     ]
                   },
                   "call": {
-                    "description": "For a fault where the thread ran code at an address that holds none, the call that went there: the instruction before the return address on top of the stack, when it is a call. Null otherwise, and when the return address does not follow a call.",
+                    "description": "For a fault where the thread ran code at an address that holds none, the call that went there: the instruction before the return address on top of the stack, or a jump at the end of the function that this instruction calls. Null otherwise, and when neither goes to the address, as after a return to an address that was overwritten.",
                     "type": [
                       "object",
                       "null"
                     ],
                     "properties": {
                       "address": {
-                        "description": "The call instruction's address, in hex.",
+                        "description": "The instruction's address, in hex.",
                         "type": "string"
                       },
                       "location": {
                         "description": "Where it is, as a debugger names it: module!function+0x1c, or the address.",
                         "type": "string"
                       },
+                      "module": {
+                        "description": "The module that holds it; null for code in none, such as a method that the JIT compiler compiled.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "function": {
+                        "description": "The function of the module that holds it; null when no symbol of the module names it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "text": {
-                        "description": "The call as WinDbg writes it, such as call qword ptr [rbx+0x8].",
+                        "description": "The instruction as WinDbg writes it, such as call qword ptr [rbx+0x8], or jmp rax for a jump.",
                         "type": "string"
                       },
                       "slot": {
@@ -3358,6 +3569,8 @@
                     "required": [
                       "address",
                       "location",
+                      "module",
+                      "function",
                       "text",
                       "slot",
                       "registers"
@@ -3797,6 +4010,998 @@
               "unverifiable",
               "limits"
             ]
+          },
+          {
+            "description": "How the object whose field was null or zero at an exception compares with the other live objects of its type: how many of them miss the value too, and what those have in common that the others do not. For an element of an array or a list, how many of its elements are missing. The numbers are counted over all of them. They say what goes together, not what caused it.",
+            "properties": {
+              "kind": {
+                "const": "value-comparison"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "missing": {
+                "description": "What the field or the element is without: null, or 0.",
+                "oneOf": [
+                  {
+                    "const": "null",
+                    "description": "A null reference, or a T? without a value."
+                  },
+                  {
+                    "const": "zero",
+                    "description": "The number 0, as a divisor."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "field": {
+                "description": "The field, Namespace.Type.Field, with the property's name for the field behind an automatic one; for elements, the name of the array or list.",
+                "type": "string"
+              },
+              "property": {
+                "description": "The property the code read the field through, when its name is another; null otherwise.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "type": {
+                "description": "The type whose objects were compared; for elements, the type of the array or list.",
+                "type": "string"
+              },
+              "compared": {
+                "description": "What Count counts: the objects of the type, those of the types that derive from it too, when the dump does not show which object had the field, or the elements of one array or list.",
+                "oneOf": [
+                  {
+                    "const": "type",
+                    "description": "The live objects of exactly one type."
+                  },
+                  {
+                    "const": "derived-types",
+                    "description": "The live objects of a type and of the types that derive from it."
+                  },
+                  {
+                    "const": "elements",
+                    "description": "The elements of one array or list."
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "count": {
+                "description": "Number of objects or elements compared, the one the code used among them.",
+                "type": "integer"
+              },
+              "countMissing": {
+                "description": "How many of them are without the value in the dump.",
+                "type": "integer"
+              },
+              "countNotRead": {
+                "description": "How many of them the dump does not show the field of; they are counted in Count alone.",
+                "type": "integer"
+              },
+              "used": {
+                "description": "The objects that the code used when it met the null or the zero; for elements, the array or list. Empty when the dump does not show them.",
+                "type": "array",
+                "items": {
+                  "description": "A reference to a heap object.",
+                  "$ref": "#/properties/evidence/additionalProperties/anyOf/4/properties/objects/items"
+                }
+              },
+              "traits": {
+                "description": "What nearly all of the objects that miss the value have in common and hardly any of the others do, the most telling first, at most three; empty when there is nothing, or NoTraits says why none was looked for.",
+                "type": "array",
+                "items": {
+                  "description": "Something that nearly all of the objects without a value have in common, and hardly any of the others.",
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "description": "What they share.",
+                      "oneOf": [
+                        {
+                          "const": "value",
+                          "description": "One value: equal numbers or texts, or a reference to one object."
+                        },
+                        {
+                          "const": "null",
+                          "description": "The field is null."
+                        },
+                        {
+                          "const": "type",
+                          "description": "The field holds an object of one type."
+                        },
+                        {
+                          "const": "empty",
+                          "description": "The field holds an array or a collection without items."
+                        },
+                        {
+                          "const": "negative",
+                          "description": "The number is below zero."
+                        }
+                      ],
+                      "x-dumpminer-open": true
+                    },
+                    "field": {
+                      "description": "The field it is about, as heap queries name it: Source, or Address.Country for one of a struct inside the object.",
+                      "type": "string"
+                    },
+                    "value": {
+                      "description": "The value they share, or the type; null for the other kinds, which say it all.",
+                      "type": [
+                        "object",
+                        "null"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "description": "What the value is.",
+                          "oneOf": [
+                            {
+                              "const": "null",
+                              "description": "No value: a null reference, an empty nullable, or a path that met a null on its way."
+                            },
+                            {
+                              "const": "absent",
+                              "description": "The object's type has no such value."
+                            },
+                            {
+                              "const": "unreadable",
+                              "description": "The dump lacks the memory of the value, or does not describe its type."
+                            },
+                            {
+                              "const": "boolean",
+                              "description": "true or false."
+                            },
+                            {
+                              "const": "integer",
+                              "description": "A whole number, or an enum's value."
+                            },
+                            {
+                              "const": "number",
+                              "description": "A floating-point or decimal number."
+                            },
+                            {
+                              "const": "character",
+                              "description": "One character; a control character as U+000A."
+                            },
+                            {
+                              "const": "text",
+                              "description": "Text, perhaps not all of it."
+                            },
+                            {
+                              "const": "guid",
+                              "description": "A GUID."
+                            },
+                            {
+                              "const": "time",
+                              "description": "A date, a time of day or both, in ISO 8601, with an offset or Z when the value has one."
+                            },
+                            {
+                              "const": "duration",
+                              "description": "A duration, as 1.02:03:04.5: days, hours, minutes and seconds."
+                            },
+                            {
+                              "const": "type",
+                              "description": "The full name of a type."
+                            },
+                            {
+                              "const": "object",
+                              "description": "An object, by its address."
+                            },
+                            {
+                              "const": "struct",
+                              "description": "A struct whose fields have names of their own."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "text": {
+                          "description": "The value; null for one that is null, absent, unreadable, a struct, or a text that is withheld. Numbers and times are written the same for every culture.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "member": {
+                          "description": "The name of an enum's value; null when it has none.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "type": {
+                          "description": "The type of an object or struct, or of the box a value was in.",
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "length": {
+                          "description": "Number of characters of a text that Text gives only the start of, or none; null when it gives all of it.",
+                          "type": [
+                            "integer",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "text",
+                        "member",
+                        "type",
+                        "length"
+                      ]
+                    },
+                    "count": {
+                      "description": "How many of the objects without the value have it.",
+                      "type": "integer"
+                    },
+                    "countOfOthers": {
+                      "description": "How many of the other objects have it too.",
+                      "type": "integer"
+                    },
+                    "used": {
+                      "description": "Whether the objects that the code used have it; null when the dump does not show them.",
+                      "type": [
+                        "boolean",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "kind",
+                    "field",
+                    "value",
+                    "count",
+                    "countOfOthers",
+                    "used"
+                  ]
+                }
+              },
+              "noTraits": {
+                "description": "Why nothing they have in common was looked for; null when it was.",
+                "oneOf": [
+                  {
+                    "const": "all-missing",
+                    "description": "Every object misses the value, so none is there to tell them apart from."
+                  },
+                  {
+                    "const": "too-few-objects",
+                    "description": "There are too few objects to tell what sets some apart from chance."
+                  },
+                  {
+                    "const": "set-since",
+                    "description": "The object that the code used has a value in the dump: the program wrote it after the exception was thrown."
+                  },
+                  {
+                    "const": "elements",
+                    "description": "The elements of an array or a list are values and not objects with fields."
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "x-dumpminer-open": true
+              },
+              "query": {
+                "description": "The heap query that lists the live objects without the value; null for elements.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "name": {
+                    "description": "A short name for the query, such as open-orders-by-tenant; the answer repeats it.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "description": {
+                    "description": "What the query asks, for people.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "from": {
+                    "description": "Which objects to look at; null for the live objects of every type.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "type": {
+                        "description": "The full name of a type, as the type report names it; null for the objects of every type.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "derived": {
+                        "description": "Whether to look at the objects of the types that derive from Type or implement it too.",
+                        "type": "boolean"
+                      },
+                      "liveness": {
+                        "description": "Which objects by whether a root reaches them: the live ones by default.",
+                        "oneOf": [
+                          {
+                            "const": "live",
+                            "description": "The live objects: a static or thread-static field, a GC handle, a thread's stack or the finalization queue reaches them."
+                          },
+                          {
+                            "const": "dead",
+                            "description": "The dead objects: no root reaches them, so the next collection of their generation frees them, unless they are in a frozen segment, which is never collected."
+                          },
+                          {
+                            "const": "all",
+                            "description": "Every object on the heap, live and dead."
+                          }
+                        ]
+                      },
+                      "generation": {
+                        "description": "The part of the heap to look at; null for the whole heap.",
+                        "oneOf": [
+                          {
+                            "const": "gen0",
+                            "description": "Generation 0, where small objects are allocated."
+                          },
+                          {
+                            "const": "gen1",
+                            "description": "Generation 1."
+                          },
+                          {
+                            "const": "gen2",
+                            "description": "Generation 2, where long-lived small objects end up."
+                          },
+                          {
+                            "const": "large",
+                            "description": "The large object heap: objects of 85,000 bytes and more."
+                          },
+                          {
+                            "const": "pinned",
+                            "description": "The pinned object heap, of objects allocated pinned (.NET 5 and later)."
+                          },
+                          {
+                            "const": "frozen",
+                            "description": "A frozen segment, such as one of string literals, which the garbage collector never frees or moves."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "x-dumpminer-open": true
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "derived",
+                      "liveness",
+                      "generation"
+                    ]
+                  },
+                  "where": {
+                    "description": "What an object must match, all of it, at most 16 conditions; null or empty for every object of From.",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "description": "One thing an object must match: a value of it, compared with a constant.",
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "description": "The value to compare: a field, a field of a struct it holds or of an object it references as Customer.Name, or a computed value such as count(). An object whose type has no such field does not match.",
+                          "type": "string"
+                        },
+                        "op": {
+                          "description": "How to compare it.",
+                          "oneOf": [
+                            {
+                              "const": "eq",
+                              "description": "Equal: text by its characters, a boxed value by the value in it, a time by its ticks."
+                            },
+                            {
+                              "const": "ne",
+                              "description": "Not equal. A null is not equal to anything but null."
+                            },
+                            {
+                              "const": "lt",
+                              "description": "Less than; false for a null, as every comparison but Eq and Ne."
+                            },
+                            {
+                              "const": "le",
+                              "description": "At most."
+                            },
+                            {
+                              "const": "gt",
+                              "description": "Greater than."
+                            },
+                            {
+                              "const": "ge",
+                              "description": "At least."
+                            },
+                            {
+                              "const": "contains",
+                              "description": "Text that has the other text in it."
+                            },
+                            {
+                              "const": "starts-with",
+                              "description": "Text that starts with the other text."
+                            },
+                            {
+                              "const": "ends-with",
+                              "description": "Text that ends with the other text."
+                            },
+                            {
+                              "const": "same-as",
+                              "description": "The same value as another object of the dump has there, given by that object's address."
+                            }
+                          ],
+                          "x-dumpminer-open": true
+                        },
+                        "value": {
+                          "description": "What to compare it with: a number, text, true, false or null. An enum's value is the name of a member or a number; a time, a duration or a GUID is text, as 2026-03-01T10:00:00Z or 00:30:00. For SameAs, the address of another object.",
+                          "type": [
+                            "string",
+                            "number",
+                            "boolean",
+                            "null"
+                          ]
+                        },
+                        "ignoreCase": {
+                          "description": "Whether text is compared without regard to upper and lower case.",
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "op",
+                        "value",
+                        "ignoreCase"
+                      ]
+                    }
+                  },
+                  "groupBy": {
+                    "description": "Values to group the matching objects by, at most four: the answer then counts the objects of each combination of values instead of listing objects. Null or empty lists objects.",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "minCount": {
+                    "description": "Fewest objects of a group for it to be listed; null for 1. Only with GroupBy.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "sum": {
+                    "description": "A number to add up over the matching objects, and over each group; null for none.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "orderBy": {
+                    "description": "What to order by. Objects: a value of the object, size() when null. Groups: count (when null), bytes, or sum with Sum.",
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "descending": {
+                    "description": "Whether the largest come first, as they do when null.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "show": {
+                    "description": "Values to give with each object listed, at most 32; not with GroupBy.",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "holders": {
+                    "description": "Whether to say what holds the matching objects: the fields and roots that reference them, directly or through collections. Only live objects have holders.",
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "name",
+                  "description",
+                  "from",
+                  "where",
+                  "groupBy",
+                  "minCount",
+                  "sum",
+                  "orderBy",
+                  "descending",
+                  "show",
+                  "holders"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "missing",
+              "field",
+              "property",
+              "type",
+              "compared",
+              "count",
+              "countMissing",
+              "countNotRead",
+              "used",
+              "traits",
+              "noTraits",
+              "query"
+            ]
+          },
+          {
+            "description": "The code that sets, leaves out and uses the field, or uses the result of the method, that an exception was thrown for because it was null or zero. The statement that failed is not among the uses.",
+            "properties": {
+              "kind": {
+                "const": "member-usage"
+              },
+              "title": {
+                "description": "One line that describes the evidence, such as \"2 threads blocked in Monitor.Enter\".",
+                "type": "string"
+              },
+              "usage": {
+                "description": "The code, the first places of each kind.",
+                "type": "object",
+                "properties": {
+                  "member": {
+                    "description": "The field or the method, Namespace.Type.Name, with the property's name for the field behind an automatic one.",
+                    "type": "string"
+                  },
+                  "kind": {
+                    "description": "Whether it is a field or a method whose result counts.",
+                    "oneOf": [
+                      {
+                        "const": "field",
+                        "description": "A field of an object or of a struct."
+                      },
+                      {
+                        "const": "static",
+                        "description": "A static field."
+                      },
+                      {
+                        "const": "method",
+                        "description": "A method, by what it returns."
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "parameters": {
+                    "description": "The types of the method's parameters, written as Type is, which tell it from others of its name; null for a field.",
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "module": {
+                    "description": "File name of the module that defines it.",
+                    "type": "string"
+                  },
+                  "metadataToken": {
+                    "description": "Its token in that module: 0x04xxxxxx of a field, 0x06xxxxxx of a method.",
+                    "type": "string"
+                  },
+                  "type": {
+                    "description": "The type of the field, or what the method returns, as C# writes its definition.",
+                    "type": "string"
+                  },
+                  "missing": {
+                    "description": "What it is when it has no value: null, or 0 for a number, which only a division refuses. Null for a value that code never needs to check, such as a bool.",
+                    "oneOf": [
+                      {
+                        "const": "null",
+                        "description": "A null reference, or a T? without a value."
+                      },
+                      {
+                        "const": "zero",
+                        "description": "The number 0, as a divisor."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  },
+                  "sets": {
+                    "description": "The places that store to the field, by property setters and object initializers too, or let another method store through its address. Null for a method.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "total": {
+                        "description": "Number of places.",
+                        "type": "integer"
+                      },
+                      "countClearing": {
+                        "description": "Number of places that always store null, or 0 to a number.",
+                        "type": "integer"
+                      },
+                      "skip": {
+                        "description": "Number of places before Items, in this order.",
+                        "type": "integer"
+                      },
+                      "truncated": {
+                        "description": "Whether places follow Items.",
+                        "type": "boolean"
+                      },
+                      "items": {
+                        "description": "The places.",
+                        "type": "array",
+                        "items": {
+                          "description": "A place that gives a field its value.",
+                          "type": "object",
+                          "properties": {
+                            "expression": {
+                              "description": "What it stores, much as the source writes it; null when it lets another method store through the field's address.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "clears": {
+                              "description": "Whether it always stores null, or 0 to a number.",
+                              "type": "boolean"
+                            },
+                            "inConstructor": {
+                              "description": "Whether it is in a constructor of the object, or for a static field in the type's static constructor.",
+                              "type": "boolean"
+                            },
+                            "parameter": {
+                              "description": "The method's parameter whose value it stores as it came; null when it stores anything else.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "method": {
+                              "description": "The method that the source has the code in, Namespace.Type.Method; for a lambda or a local function, the one that it is written in.",
+                              "type": "string"
+                            },
+                            "module": {
+                              "description": "File name of the module that has the code.",
+                              "type": "string"
+                            },
+                            "metadataToken": {
+                              "description": "The token of the compiled method in its module (0x06xxxxxx): of a lambda, an iterator or an async method, the one that the compiler made for the code.",
+                              "type": "string"
+                            },
+                            "ilOffset": {
+                              "description": "Where in the method's IL.",
+                              "type": "integer"
+                            },
+                            "source": {
+                              "description": "Where the source has it; null when there is no debug information.",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "file": {
+                                  "description": "The source file's path, as the compiler recorded it in the PDB.",
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "description": "The line, from 1.",
+                                  "type": "integer"
+                                },
+                                "column": {
+                                  "description": "The column, from 1.",
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "file",
+                                "line",
+                                "column"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "expression",
+                            "clears",
+                            "inConstructor",
+                            "parameter",
+                            "method",
+                            "module",
+                            "metadataToken",
+                            "ilOffset",
+                            "source"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "total",
+                      "countClearing",
+                      "skip",
+                      "truncated",
+                      "items"
+                    ]
+                  },
+                  "creations": {
+                    "description": "The places that make an object and leave the field without a value, on some way through the method at least: neither the constructor nor the method that calls it stores one. Null for a method, a static field and a field of a struct.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "total": {
+                        "description": "Number of places.",
+                        "type": "integer"
+                      },
+                      "skip": {
+                        "description": "Number of places before Items, in this order.",
+                        "type": "integer"
+                      },
+                      "truncated": {
+                        "description": "Whether places follow Items.",
+                        "type": "boolean"
+                      },
+                      "items": {
+                        "description": "The places.",
+                        "type": "array",
+                        "items": {
+                          "description": "A place that makes an object and leaves its field without a value.",
+                          "type": "object",
+                          "properties": {
+                            "type": {
+                              "description": "The type of the object, as C# writes its definition.",
+                              "type": "string"
+                            },
+                            "sometimes": {
+                              "description": "Whether some ways through the method leave the field without a value and others do not, or may not.",
+                              "type": "boolean"
+                            },
+                            "method": {
+                              "description": "The method that the source has the code in, Namespace.Type.Method; for a lambda or a local function, the one that it is written in.",
+                              "type": "string"
+                            },
+                            "module": {
+                              "description": "File name of the module that has the code.",
+                              "type": "string"
+                            },
+                            "metadataToken": {
+                              "description": "The token of the compiled method in its module (0x06xxxxxx): of a lambda, an iterator or an async method, the one that the compiler made for the code.",
+                              "type": "string"
+                            },
+                            "ilOffset": {
+                              "description": "Where in the method's IL.",
+                              "type": "integer"
+                            },
+                            "source": {
+                              "description": "Where the source has it; null when there is no debug information.",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "file": {
+                                  "description": "The source file's path, as the compiler recorded it in the PDB.",
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "description": "The line, from 1.",
+                                  "type": "integer"
+                                },
+                                "column": {
+                                  "description": "The column, from 1.",
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "file",
+                                "line",
+                                "column"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "type",
+                            "sometimes",
+                            "method",
+                            "module",
+                            "metadataToken",
+                            "ilOffset",
+                            "source"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "total",
+                      "skip",
+                      "truncated",
+                      "items"
+                    ]
+                  },
+                  "uses": {
+                    "description": "The places that need the value, on a way through the method on which nothing found out whether there is one. When the code leaves that open, such as with a delegate that may check, the place is not listed. Null when Missing is.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "total": {
+                        "description": "Number of places.",
+                        "type": "integer"
+                      },
+                      "skip": {
+                        "description": "Number of places before Items, in this order.",
+                        "type": "integer"
+                      },
+                      "truncated": {
+                        "description": "Whether places follow Items.",
+                        "type": "boolean"
+                      },
+                      "items": {
+                        "description": "The places.",
+                        "type": "array",
+                        "items": {
+                          "description": "A place that needs a value and does not check for one.",
+                          "type": "object",
+                          "properties": {
+                            "expression": {
+                              "description": "The expression that holds the value there, much as the source writes it: order.Customer, or the variable it was copied to.",
+                              "type": "string"
+                            },
+                            "kind": {
+                              "description": "What needs the value.",
+                              "oneOf": [
+                                {
+                                  "const": "dereferenced",
+                                  "description": "It reads or calls something of the object, or locks it."
+                                },
+                                {
+                                  "const": "divided",
+                                  "description": "It divides by the number."
+                                },
+                                {
+                                  "const": "unwrapped",
+                                  "description": "It asks a T? for its value."
+                                },
+                                {
+                                  "const": "passed",
+                                  "description": "It passes the value to a method that uses it without a check, or that throws for it."
+                                }
+                              ],
+                              "x-dumpminer-open": true
+                            },
+                            "target": {
+                              "description": "The field or the method of the value that the code asks for, or the method that it passes the value to, Namespace.Type.Name; null for any other use.",
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "method": {
+                              "description": "The method that the source has the code in, Namespace.Type.Method; for a lambda or a local function, the one that it is written in.",
+                              "type": "string"
+                            },
+                            "module": {
+                              "description": "File name of the module that has the code.",
+                              "type": "string"
+                            },
+                            "metadataToken": {
+                              "description": "The token of the compiled method in its module (0x06xxxxxx): of a lambda, an iterator or an async method, the one that the compiler made for the code.",
+                              "type": "string"
+                            },
+                            "ilOffset": {
+                              "description": "Where in the method's IL.",
+                              "type": "integer"
+                            },
+                            "source": {
+                              "description": "Where the source has it; null when there is no debug information.",
+                              "type": [
+                                "object",
+                                "null"
+                              ],
+                              "properties": {
+                                "file": {
+                                  "description": "The source file's path, as the compiler recorded it in the PDB.",
+                                  "type": "string"
+                                },
+                                "line": {
+                                  "description": "The line, from 1.",
+                                  "type": "integer"
+                                },
+                                "column": {
+                                  "description": "The column, from 1.",
+                                  "type": "integer"
+                                }
+                              },
+                              "required": [
+                                "file",
+                                "line",
+                                "column"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "expression",
+                            "kind",
+                            "target",
+                            "method",
+                            "module",
+                            "metadataToken",
+                            "ilOffset",
+                            "source"
+                          ]
+                        }
+                      }
+                    },
+                    "required": [
+                      "total",
+                      "skip",
+                      "truncated",
+                      "items"
+                    ]
+                  },
+                  "countReaders": {
+                    "description": "Number of methods that read the field or call the method, with a check or without.",
+                    "type": "integer"
+                  },
+                  "notFollowed": {
+                    "description": "Those of them whose code is not there to read or has too many ways through it to follow; their uses are not listed.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "countModules": {
+                    "description": "Number of modules whose code was searched.",
+                    "type": "integer"
+                  },
+                  "modulesNotRead": {
+                    "description": "The modules that could name the member and whose code neither the dump nor this machine has: there can be more places than those listed.",
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "member",
+                  "kind",
+                  "parameters",
+                  "module",
+                  "metadataToken",
+                  "type",
+                  "missing",
+                  "sets",
+                  "creations",
+                  "uses",
+                  "countReaders",
+                  "notFollowed",
+                  "countModules",
+                  "modulesNotRead"
+                ]
+              }
+            },
+            "required": [
+              "kind",
+              "title",
+              "usage"
+            ]
           }
         ]
       }
@@ -3885,6 +5090,13 @@
               "null"
             ]
           },
+          "notable": {
+            "description": "A fact, as a sentence, that the rule saw while it ruled its problem out and that a reader must know before taking the dump for a healthy one, such as what holds most of the heap; null when there is none. Message holds it too, and the verdict states it when no rule reported a finding.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reasonCode": {
             "description": "Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit, an engine crash, or running out of memory. A cancellation the caller asked for has none.",
             "oneOf": [
@@ -3903,6 +5115,10 @@
               {
                 "const": "heap-contents-partial",
                 "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+              },
+              {
+                "const": "dump-damaged",
+                "description": "The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or their stacks. An intact copy can decide."
               },
               {
                 "const": "memory-map-not-in-dump",
@@ -3939,6 +5155,10 @@
               {
                 "const": "resource-limit",
                 "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
+              },
+              {
+                "const": "platform-not-supported",
+                "description": "The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it did not look for its problem. Another dump of the same program on the same platform cannot decide either."
               },
               {
                 "type": "null"
@@ -3978,6 +5198,7 @@
           "outcome",
           "message",
           "exactMessage",
+          "notable",
           "reasonCode",
           "findingIds",
           "evidenceIds",

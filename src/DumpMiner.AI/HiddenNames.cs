@@ -35,6 +35,9 @@ internal sealed partial class HiddenNames
     // The property that a call that failed shows its error in.
     private const string ErrorProperty = "error";
 
+    // The property that a finding shows its sentence in, with what the sentence quotes.
+    private const string MessageProperty = "message";
+
     // Spaces inside a name, other than those after the commas of a list of generic arguments, that make it a sentence.
     // A thread name such as ".NET Long Running Task" has three.
     private const int SentenceSpaces = 5;
@@ -57,7 +60,7 @@ internal sealed partial class HiddenNames
     private static readonly FrozenSet<string> NameProperties = FrozenSet.Create(
         StringComparer.Ordinal,
         "id", "type", "name", "field", "method", "module", "frames", "objectType", "elementType", "declaringType", "enumMember", "entryAssembly", "operationName",
-        "baseType", "interfaces", "function", "symbol", "property", "member", "members", "heldBy", "types", "similarTypes");
+        "baseType", "interfaces", "function", "symbol", "property", "member", "members", "heldBy", "types", "similarTypes", "target", "parameter", "parameters", "notFollowed", "modulesNotRead");
 
     // Properties that hold code, which names what it calls, loads or catches: an IL instruction's operand, a method's
     // signature, an exception clause's catch type.
@@ -321,13 +324,15 @@ internal sealed partial class HiddenNames
 
     private string Show(string text) => Placeholder().Replace(text, m => _words.GetValueOrDefault(m.Value, m.Value));
 
-    // The values of name properties. A finding's message quotes the names of its subjects, whose IDs are among them; its
-    // arguments are not, because DumpMiner writes some as phrases around a name, such as "a lock on Shop.Ledger held by
-    // thread 4", which would read as a sentence.
+    // The values of name properties. A finding's message quotes the names of its subjects, whose IDs are among them, and the
+    // expression that was null or zero, which has no spaces in its names. DumpMiner writes some of its arguments as phrases
+    // around a name, such as "a lock on Shop.Ledger held by thread 4", so words apart are no name there.
     // An error's message can list the names a type has, in place of one it has not: those are single words.
     private static IEnumerable<string> Names(JsonNode? node, string? property) => node switch
     {
         JsonObject error when property == ErrorProperty && error["message"] is JsonValue message && Text(message) is { } text => SentencesRunTogether(text),
+        JsonObject message when property == MessageProperty && message["arguments"] is JsonArray arguments =>
+            arguments.SelectMany(static a => a?["text"] is JsonValue argument && Text(argument) is { } quoted ? SentencesRunTogether(quoted) : []),
         JsonObject obj => obj.SelectMany(p => Names(p.Value, p.Key)),
         JsonArray array => array.SelectMany(item => Names(item, property)),
         JsonValue value when property is not null && NameProperties.Contains(property) && Text(value) is { } text => [text],

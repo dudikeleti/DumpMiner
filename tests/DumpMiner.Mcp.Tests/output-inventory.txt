@@ -17,6 +17,8 @@ ActivityEvidence.spanId                  dump-name
 ActivityEvidence.startTime               dump-name
 ActivityEvidence.traceId                 dump-name
 AnalysisOverview.evidence{key}           generated
+AnalysisOverview.evidenceLeftOut         generated
+AnalysisOverview.findingsLeftOut         generated
 AnalysisOverview.handle                  generated
 AnalysisOverview.schemaVersion           generated
 AnalysisOverview.status                  generated
@@ -96,6 +98,7 @@ AsyncWaitCounts.hung                     generated
 AsyncWaitCounts.notChecked               generated
 AsyncWaitCounts.onlyStaticFields         generated
 AsyncWaitCounts.unheldLock               generated
+AsyncWaitCounts.unreadChannel            generated
 AttributeUse.arguments                   dump-name        # C# of the arguments; string arguments are withheld like dump-contents
 AttributeUse.type                        dump-name
 AwaitPoint.ilOffset                      dump-name        # the IL offset in MoveNext where it stores that state
@@ -106,6 +109,7 @@ CallTarget.cell                          dump-name
 CallTarget.helper                        dump-name        # the runtime's name of a JIT helper
 CallTarget.throughStub                   generated
 CaughtBy.catchType                       dump-name        # the type the catch clause names in the method's metadata
+CaughtBy.filterOffset                    dump-name        # read from the method's IL
 CaughtBy.handlerLength                   dump-name        # read from the method's IL
 CaughtBy.handlerOffset                   dump-name        # read from the method's IL
 CaughtBy.method                          dump-name
@@ -130,6 +134,10 @@ CodeItem.kind                      generated
 CodeItem.metadataToken             dump-name
 CodeItem.module                    dump-name
 CodeItem.name                      dump-name
+CodeLocation.ilOffset                    generated
+CodeLocation.metadataToken               dump-name
+CodeLocation.method                      dump-name
+CodeLocation.module                      dump-name
 CodeManager.address                      dump-name
 CodeRange.end                            dump-name
 CodeRange.start                          dump-name
@@ -233,6 +241,7 @@ DumpModule.inRuntimeList                 generated
 DumpModule.name                          dump-name
 DumpModule.path                          path
 DumpModule.sizeBytes                     dump-name
+DumpModule.timesLoaded                   generated
 DumpSummary.architecture                 generated
 DumpSummary.capturedAt                   dump-name        # the time a minidump's header records
 DumpSummary.entryAssembly                dump-name        # an assembly's file name without .dll or .exe, never a path
@@ -275,6 +284,7 @@ ExceptionDetail.address                  dump-name
 ExceptionDetail.frameCount               generated
 ExceptionDetail.frameCountIsLowerBound   generated
 ExceptionDetail.hResult                  dump-name
+ExceptionDetail.innerExceptionCount      generated
 ExceptionDetail.message                  dump-text
 ExceptionDetail.type                     dump-name
 ExceptionEntry.address                   dump-name
@@ -282,6 +292,7 @@ ExceptionEntry.frameCount                dump-name
 ExceptionEntry.generation                generated
 ExceptionEntry.hResult                   dump-name
 ExceptionEntry.innerException            dump-name
+ExceptionEntry.keptThrowSite             dump-name
 ExceptionEntry.live                      generated
 ExceptionEntry.message                   dump-text        # withheld unless --include-exception-messages
 ExceptionEntry.type                      dump-name
@@ -313,7 +324,9 @@ FaultAddress.from                        generated
 FaultAddress.kind                        generated
 FaultAddress.protection                  dump-name        # r, w and x as the dump's memory map records them
 FaultCall.address                        dump-name
+FaultCall.function                       dump-name
 FaultCall.location                       dump-name        # module!function+0x10: a module's file name, never its path
+FaultCall.module                         dump-name        # a file name, never a path
 FaultCall.slot                           dump-name
 FaultCall.text                           dump-name        # the call instruction, disassembled from the dump's code
 FaultInstruction.address                 dump-name
@@ -376,6 +389,16 @@ FinalizerQueueView.reasonCode            generated
 FinalizerQueueView.registered            generated
 FinalizerQueueView.schemaVersion         generated
 FinalizerQueueView.status                generated
+FinallyRun.catchMethod                   dump-name
+FinallyRun.handlerLength                 dump-name        # read from the method's IL
+FinallyRun.handlerOffset                 dump-name        # read from the method's IL
+FinallyRun.method                        dump-name
+FinallyRun.methodDesc                    dump-name
+FinallyRun.passedAt                      dump-name        # the IL offset of the exception's stack trace frame
+FinallyRun.runsAt                        dump-name        # the IL offset of the thread's frame
+FinallyRun.sourceNote                    generated
+FinallyRun.tryLength                     dump-name        # read from the method's IL
+FinallyRun.tryOffset                     dump-name        # read from the method's IL
 Finding.confidence                       generated
 Finding.doubt                            generated-text
 Finding.evidenceIds                      generated
@@ -385,6 +408,7 @@ Finding.role                             generated
 Finding.ruleId                           generated
 Finding.severity                         generated
 FindingDetail.evidence{key}              generated
+FindingDetail.evidenceLeftOut            generated
 FindingDetail.handle                     generated
 FindingDetail.schemaVersion              generated
 FindingMessage.template                  generated-text
@@ -575,6 +599,10 @@ ImageSignature.held                      generated
 ImageSignature.tableSize                 dump-name
 ImportedModule.functions                 generated
 ImportedModule.name                      dump-name
+KeptStackText.lineCount                  generated
+KeptStackText.lineCountIsLowerBound      generated
+KeptStackText.lines                      dump-text        # a line that is a frame is sent, with the name of its source file; any other text is withheld
+KeptStackText.thrownIn                   dump-name
 LayoutPart.count                         dump-name
 LayoutPart.field                         dump-name
 LayoutPart.kind                          generated
@@ -624,6 +652,36 @@ LockState.storage                        generated
 LockState.syncBlock                      dump-name
 LockState.syncBlockIndex                 dump-name
 LockState.waiting                        dump-name
+MemberCreation.sometimes                 generated
+MemberCreation.type                      dump-name
+MemberCreations.skip                     generated
+MemberCreations.total                    generated
+MemberCreations.truncated                generated
+MemberSet.clears                         generated
+MemberSet.expression                     dump-name        # names of the program's code; the text of string literals in it is <withheld> unless --include-object-contents
+MemberSet.inConstructor                  generated
+MemberSet.parameter                      dump-name
+MemberSets.countClearing                 generated
+MemberSets.skip                          generated
+MemberSets.total                         generated
+MemberSets.truncated                     generated
+MemberUsage.countModules                 generated
+MemberUsage.countReaders                 generated
+MemberUsage.kind                         generated
+MemberUsage.member                       dump-name
+MemberUsage.metadataToken                dump-name
+MemberUsage.missing                      generated
+MemberUsage.module                       dump-name
+MemberUsage.modulesNotRead               dump-name
+MemberUsage.notFollowed                  dump-name
+MemberUsage.parameters                   dump-name
+MemberUsage.type                         dump-name
+MemberUse.expression                     dump-name        # names of the program's code; the text of string literals in it is <withheld> unless --include-object-contents
+MemberUse.kind                           generated
+MemberUse.target                         dump-name
+MemberUses.skip                          generated
+MemberUses.total                         generated
+MemberUses.truncated                     generated
 MemoryCategoryNode.bytes                 generated
 MemoryCategoryNode.category              generated
 MemoryCategoryNode.count                 generated
@@ -971,6 +1029,8 @@ ProcessMemoryCounters.workingSetBytes    dump-name
 ProgramAssembly.name                     dump-name
 ProgramAssembly.path                     path
 ProgramAssembly.source                   generated
+ProgramFileNotFound.count                generated
+ProgramFileNotFound.loadedFromMemory     generated
 ProgramFileNotFound.name                 dump-name        # an assembly's file name, never a path
 ProgramFileNotFound.otherBuildInFolder   generated
 ProgramFiles.folder                      path             # the folder the user gave; its name unless --include-paths
@@ -1111,6 +1171,7 @@ RuleRun.exactMessage                     generated-text
 RuleRun.findingIds                       generated
 RuleRun.helpUri                          generated
 RuleRun.message                          generated-text   # a failed rule's exception message is withheld like dump-text
+RuleRun.notable                          generated-text
 RuleRun.outcome                          generated
 RuleRun.problem                          generated
 RuleRun.reasonCode                       generated
@@ -1203,6 +1264,11 @@ SegmentListView.regions                  generated
 SegmentListView.schemaVersion            generated
 SegmentListView.server                   generated
 SegmentListView.status                   generated
+SharedTrait.count                        generated
+SharedTrait.countOfOthers                generated
+SharedTrait.field                        dump-name
+SharedTrait.kind                         generated
+SharedTrait.used                         generated
 SourceLocation.column                    dump-name        # read from the module's PDB
 SourceLocation.file                      path             # the path the compiler recorded in the PDB
 SourceLocation.line                      dump-name        # read from the module's PDB
@@ -1410,6 +1476,20 @@ TypeList.schemaVersion                   generated
 TypeList.status                          generated
 TypeModule.address                       dump-name
 TypeModule.file                          dump-name
+UsageView.handle                         generated
+UsageView.reasonCode                     generated
+UsageView.schemaVersion                  generated
+UsageView.status                         generated
+UsageView.target                         generated        # the target the caller gave
+ValueComparisonEvidence.compared         generated
+ValueComparisonEvidence.count            generated
+ValueComparisonEvidence.countMissing     generated
+ValueComparisonEvidence.countNotRead     generated
+ValueComparisonEvidence.field            dump-name
+ValueComparisonEvidence.missing          generated
+ValueComparisonEvidence.noTraits         generated
+ValueComparisonEvidence.property         dump-name
+ValueComparisonEvidence.type             dump-name
 ValueSource.kind                         generated
 ValueSource.method                       dump-name
 ValueSource.name                         dump-name        # string literals withheld as in expression

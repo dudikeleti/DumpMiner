@@ -35,7 +35,7 @@ public sealed partial class InvestigationToolHostTests
         await using InvestigationToolHost host = await Open("deadlock.net11.0");
 
         Assert.Equal(["get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if", "list_modules"], host.Tools.Select(t => t.Name));
-        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks", "list_fields", "query_heap"],
+        Assert.Equal([.. host.Tools.Select(t => t.Name), "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks", "list_fields", "query_heap", "find_usages"],
             host.QuestionTools.Select(t => t.Name));
         Assert.All(host.QuestionTools, t => Assert.False(JsonNode.Parse(t.Arguments.GetRawText())!["properties"]!.AsObject().ContainsKey("handle")));
         Assert.All(host.QuestionTools, t => Assert.DoesNotContain("handle", JsonNode.Parse(t.Arguments.GetRawText())!["required"]!.ToJsonString(), StringComparison.Ordinal));
@@ -98,18 +98,16 @@ public sealed partial class InvestigationToolHostTests
             StringComparison.Ordinal);
     }
 
-    [Fact]
-    public async Task Once_the_analysis_shows_no_findings_their_tools_are_not_offered()
+    [Theory]
+    [InlineData("idle.net11.0", false)]
+    [InlineData("deadlock.net11.0", true)]
+    public async Task Once_the_analysis_shows_no_findings_their_tools_are_not_offered(string id, bool hasFindings)
     {
-        await using InvestigationToolHost idle = await Open("idle.net11.0", []);
-        await using InvestigationToolHost deadlock = await Open("deadlock.net11.0");
+        await using InvestigationToolHost host = await Open(id, []);
 
-        await idle.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
-        await deadlock.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
+        await host.CallAsync("analyze_dump", [], TestContext.Current.CancellationToken);
 
-        Assert.DoesNotContain(idle.Tools, t => t.Name is "get_finding" or "get_evidence");
-        Assert.Contains(deadlock.Tools, t => t.Name == "get_finding");
-        Assert.Contains(deadlock.Tools, t => t.Name == "get_evidence");
+        Assert.Equal(hasFindings ? 2 : 0, host.Tools.Count(static t => t.Name is "get_finding" or "get_evidence"));
     }
 
     [Fact]
@@ -292,8 +290,7 @@ public sealed partial class InvestigationToolHostTests
 
     private static Task<InvestigationToolHost> Open(string id, IEnumerable<string>? hiddenRules = null, TraceSources? traceSources = null)
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id)
-            ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump(id);
         return InvestigationToolHost.OpenAsync(dump, Settings(), hiddenRules, traceSources, TestContext.Current.CancellationToken);
     }
 

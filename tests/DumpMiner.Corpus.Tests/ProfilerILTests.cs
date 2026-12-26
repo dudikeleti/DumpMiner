@@ -92,7 +92,7 @@ public sealed class ProfilerILTests
             }
 
             // Where the runtime's metadata is not read, what a token the profiler added names is not checked.
-            if (met.Length == 0 && il.MetadataChange is null or MetadataChange.Unread)
+            if (met.Length == 0 && il.MetadataChange is null or MetadataChange.Unread && fact["brokenByToken"]!.GetValue<bool>())
             {
                 Assert.NotNull(il.MetadataNote);
                 Assert.Contains("the runtime's copy of the module's metadata was not read", check.Limits, StringComparison.Ordinal);
@@ -150,6 +150,32 @@ public sealed class ProfilerILTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void A_catch_of_a_type_a_profiler_added_shows_its_name_or_its_token(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario.StartsWith("profiler-rewritten-il", StringComparison.Ordinal), "Only the profiler scenarios add references.");
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrType type = TypeOf(session, corpusCase.Facts);
+        JsonObject added = Assert.Single(corpusCase.Facts["references"]!.AsArray().Select(static r => r!.AsObject()), static r => r["name"]?.GetValue<string>() == "System.Exception");
+        string token = ILNames.Token(added["token"]!.GetValue<int>());
+        foreach (string name in (string[])[".NewCatchType", ".BranchOutOfTry"])
+        {
+            JsonObject fact = Assert.Single(Methods(corpusCase.Facts), m => m["name"]!.GetValue<string>().EndsWith(name, StringComparison.Ordinal));
+            MethodReport report = MethodReport.Read(session, MethodDescOf(session, type, fact));
+            MethodIL il = Assert.IsType<MethodIL>(report.IL, exactMatch: true);
+            ExceptionClause clause = Assert.Single(il.ExceptionClauses);
+
+            Assert.Equal(token, clause.ClassToken);
+            Assert.Equal(il.MetadataChange == MetadataChange.Read ? "[System.Private.CoreLib]System.Exception" : token, clause.CatchType);
+            if (il.MetadataChange != MetadataChange.Read)
+            {
+                Assert.Contains(token, report.ILCheck?.Limits, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void IL_the_program_emitted_while_it_ran_is_its_modules_own_and_the_check_finds_nothing_in_it(string id)
     {
         // The runtime keeps the IL of a module emitted with Reflection.Emit where it keeps a profiler's bodies.
@@ -157,7 +183,7 @@ public sealed class ProfilerILTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         ClrMethod[] emitted = [.. runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Select(static f => f.Method)
             .OfType<ClrMethod>()
             .Where(static m => m.MethodDesc != 0 && (m.MetadataToken & 0xFFFFFF) != 0 && m.Type.Module.IsDynamic)

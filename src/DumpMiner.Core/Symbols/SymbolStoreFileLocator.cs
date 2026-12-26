@@ -35,14 +35,14 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     private volatile ReadMemory _read = static (_, _) => 0;
     private volatile bool _musl;
 
-    /// <summary>Gets what each lookup so far fetched or refused.</summary>
+    /// <summary>Gets what the lookups so far fetched or refused; what several of them say, such as for one file, once.</summary>
     public IReadOnlyList<string> Notes
     {
         get
         {
             lock (_notesLock)
             {
-                return [.. _notes];
+                return [.. _notes.Distinct()];
             }
         }
     }
@@ -50,7 +50,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
     /// <summary>Gets the folder the user gave with the program's files; null when none was given.</summary>
     public ProgramFolder? Program => program;
 
-    /// <summary>Gets how many notes there are, for <see cref="NotesSince"/>.</summary>
+    /// <summary>Gets how many notes the lookups made, for <see cref="NotesSince"/>.</summary>
     public int NoteCount
     {
         get
@@ -62,7 +62,7 @@ internal sealed class SymbolStoreFileLocator(SymbolStore store, CancellationToke
         }
     }
 
-    /// <summary>Gets the notes added after the first <paramref name="count"/>.</summary>
+    /// <summary>Gets the notes added after the first <paramref name="count"/>, also those that an earlier lookup made too.</summary>
     public IReadOnlyList<string> NotesSince(int count)
     {
         lock (_notesLock)

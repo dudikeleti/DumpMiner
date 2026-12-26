@@ -98,9 +98,5 @@ public sealed class DumpRegistryTests
         (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 
     // Minidumps: these tests are about handles, not analysis, and small dumps open fast.
-    private static string[] Dumps(int count)
-    {
-        string[] dumps = [.. CorpusToolTests.CorpusDumps().Select(d => Path.Combine(Path.GetDirectoryName(d)!, "dump.mini.dmp")).Where(File.Exists).Take(count)];
-        return dumps.Length == count ? dumps : throw CorpusToolTests.SkipNoCorpus();
-    }
+    private static string[] Dumps(int count) => CorpusFolder.Some(count, "dump.mini.dmp");
 }

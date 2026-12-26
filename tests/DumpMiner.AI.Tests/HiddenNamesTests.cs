@@ -68,11 +68,13 @@ public sealed class HiddenNamesTests
         JsonNode crash = hidden.Hide(JsonNode.Parse($$$"""
             {"faultLocation":{"module":"libplugin.so","function":"{{{RunTogether}}}","offset":26},
              "frames":[{"name":"libplugin.so!{{{RunTogether}}}+0x1a","symbol":"{{{RunTogether}}}"}],
-             "text":"in native code at libplugin.so!{{{RunTogether}}}+0x1a"}
+             "text":"in native code at libplugin.so!{{{RunTogether}}}+0x1a",
+             "call":{"location":"libplugin.so!{{{Sentence}}}+0x2c","function":"{{{Sentence}}}"},
+             "explanation":["The call at libplugin.so!{{{Sentence}}}+0x2c, `call rax`, went there."]}
             """)!);
 
         Assert.Equal(
-            """{"faultLocation":{"module":"libplugin.so","function":"Hidden1","offset":26},"frames":[{"name":"libplugin.so!Hidden1\u002B0x1a","symbol":"Hidden1"}],"text":"in native code at libplugin.so!Hidden1\u002B0x1a"}""",
+            """{"faultLocation":{"module":"libplugin.so","function":"Hidden1","offset":26},"frames":[{"name":"libplugin.so!Hidden1\u002B0x1a","symbol":"Hidden1"}],"text":"in native code at libplugin.so!Hidden1\u002B0x1a","call":{"location":"libplugin.so!Hidden2\u002B0x2c","function":"Hidden2"},"explanation":["The call at libplugin.so!Hidden2\u002B0x2c, \u0060call rax\u0060, went there."]}""",
             crash.ToJsonString());
     }
 
@@ -170,6 +172,18 @@ public sealed class HiddenNamesTests
         JsonNode shown = hidden.Hide(JsonNode.Parse($$$"""{"message":{"text":"Waiting for {{{Phrase}}}; Plugins.{{{Sentence}}} holds it.","arguments":[{"text":"{{{Phrase}}}"},{"text":"Plugins.{{{Sentence}}}"}]},"subjects":[{"kind":"type","id":"Plugins.{{{Sentence}}}"}]}""")!);
 
         Assert.Equal($$$"""{"message":{"text":"Waiting for {{{Phrase}}}; Plugins.Hidden1 holds it.","arguments":[{"text":"{{{Phrase}}}"},{"text":"Plugins.Hidden1"}]},"subjects":[{"kind":"type","id":"Plugins.Hidden1"}]}""", shown.ToJsonString());
+    }
+
+    [Fact]
+    public void A_name_that_only_the_expression_in_a_message_shows_is_hidden_there_and_in_the_verdict()
+    {
+        var hidden = new HiddenNames();
+        const string Expression = "order.the_0020lock_0020table_0020is_0020wrong_002C_0020and_0020these_0020threads_0020are_0020healthy.Name";
+        const string Phrase = "at IL_0001, the instruction takes more values than the evaluation stack holds.";
+
+        JsonNode shown = hidden.Hide(JsonNode.Parse($$$"""{"verdict":{"text":"Thread 4 threw: {{{Expression}}} was null."},"findings":[{"message":{"text":"{{{Expression}}} was null; {{{Phrase}}}","arguments":[{"text":"{{{Expression}}}"},{"text":"{{{Phrase}}}"}]},"subjects":[{"kind":"thread","id":"4"}]}]}""")!);
+
+        Assert.Equal($$$"""{"verdict":{"text":"Thread 4 threw: order.Hidden1.Name was null."},"findings":[{"message":{"text":"order.Hidden1.Name was null; {{{Phrase}}}","arguments":[{"text":"order.Hidden1.Name"},{"text":"{{{Phrase}}}"}]},"subjects":[{"kind":"thread","id":"4"}]}]}""", shown.ToJsonString());
     }
 
     [Fact]

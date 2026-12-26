@@ -30,6 +30,7 @@ supersedes it and links back.
 | [0021](0021-linux-dumps-on-windows.md) | Read Linux dumps on Windows with Microsoft's own DAC | Accepted |
 | [0022](0022-heap-queries-are-data.md) | A heap query is data, read strictly | Accepted |
 | [0023](0023-what-was-null-is-shown-or-not-said.md) | What was null is shown by the dump, or not said | Accepted |
+| [0024](0024-other-objects-are-counted-not-blamed.md) | Other objects are counted, and chance is ruled out before one thing is said to go with another | Accepted |
 
 ## Format
 

@@ -200,11 +200,14 @@ public sealed record MethodReport
         // After tiered compilation the runtime can keep the map of another version of the code than the one it records
         // as current; such a map would point at no instruction of this code. An entry can also start where the code ends
         // (.NET Framework keeps one that runs past it), which is no instruction of this code either.
-        // The wrapper of an async method, when precompiled, has a map to the IL the runtime wrote for it, not to the method's.
+        // The wrapper of an async method, when precompiled, has a map to the IL the runtime wrote for it, not to the method's,
+        // and so has the stub that calls a native method, which has no IL at all.
         bool wrapper = session.AsyncMethods?.IsWrapper(method.MethodDesc) == true;
-        ILToNativeMap[] map = wrapper ? [] : [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
+        bool native = FatalErrors.IsPInvoke(method);
+        ILToNativeMap[] map = wrapper || native ? [] : [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
         string? mapNote = code.Length == 0 || map.Length > 0 ? null
             : wrapper ? "This code is the wrapper that the runtime writes around an async method, for callers that want its task. It is not compiled from the method's IL: the method has another descriptor, whose code is."
+            : native ? "This code is the stub that the runtime writes to call the native method. It is not compiled from IL of the module."
             : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
             : "The runtime kept no IL-to-native map of this code.";
         (MethodDisassembly? disassembly, string? disassemblyNote) = NativeDisassembler.Disassemble(session, runtime, method, code);
@@ -268,8 +271,11 @@ public sealed record MethodReport
     // finally into every way out of the protected block, it keeps the clause as a fault, for an exception only.
     private static int? ILClauseOf(NativeExceptionClause clause, IReadOnlyList<ExceptionClause> il, ILToNativeMap[] map)
     {
-        int? tryAt = clause.TryStart == clause.TryEnd ? null : ILOffsetAt(map, clause.TryStart);
         int? handlerAt = ILOffsetAt(map, clause.HandlerStart);
+        // A protected block that starts inside the code of a map entry starts at an IL offset that the map does not have:
+        // a foreach enters its block with a jump, to which the compiler gives no entry. Its handler alone is matched then.
+        bool startMapped = map.Any(e => Hex.Address(e.StartAddress) == clause.TryStart);
+        int? tryAt = clause.TryStart == clause.TryEnd || (!startMapped && handlerAt is not null) ? null : ILOffsetAt(map, clause.TryStart);
         if (tryAt is null && handlerAt is null)
         {
             return null;
@@ -288,7 +294,7 @@ public sealed record MethodReport
                 continue;
             }
 
-            if (found is not { } best || candidate.TryLength < il[best].TryLength)
+            if (found is not { } best || (tryAt is null ? candidate.HandlerLength < il[best].HandlerLength : candidate.TryLength < il[best].TryLength))
             {
                 (found, tied) = (i, false);
             }

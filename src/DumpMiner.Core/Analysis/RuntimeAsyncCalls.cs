@@ -94,24 +94,21 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
     /// The name of the method whose call faulted with <paramref name="exception"/>, as the call's task no longer says: the
     /// outermost method on the exception's stack, past the runtime's own that resumed it. Null when that method has no name.
     /// </summary>
-    public string? Faulted(ClrException exception) =>
-        Faulted(exception.EnumerateExceptionStackTrace().Select(static f => (f.Method, f.InstructionPointer)));
+    public string? Faulted(ClrException exception) => Faulted(FramesOf(exception));
+
+    /// <summary>The names of the methods on an exception's stack, as <see cref="NameOf"/> names them, the outermost first; null for one without a name.</summary>
+    public IEnumerable<string?> MethodsOf(ClrException exception) => Names(FramesOf(exception));
 
     // Taking a frame whose method ClrMD lacks for the call's would leave the call without a name: it can be the runtime's own.
-    internal string? Faulted(IEnumerable<(ClrMethod? Method, ulong InstructionPointer)> frames)
-    {
-        foreach ((ClrMethod? method, ulong ip) in frames.Reverse())
-        {
-            // The instruction after a call, where its caller goes on, can belong to the next method.
-            string? name = method is null ? NameAt(ip - 1) ?? NameAt(ip) : NameOf(method);
-            if (name?.StartsWith(Helpers, StringComparison.Ordinal) != true)
-            {
-                return name;
-            }
-        }
+    internal string? Faulted(IEnumerable<(ClrMethod? Method, ulong InstructionPointer)> frames) =>
+        Names(frames).FirstOrDefault(static name => name?.StartsWith(Helpers, StringComparison.Ordinal) != true);
 
-        return null;
-    }
+    private static IEnumerable<(ClrMethod? Method, ulong InstructionPointer)> FramesOf(ClrException exception) =>
+        exception.EnumerateExceptionStackTrace().Select(static f => (f.Method, f.InstructionPointer));
+
+    // The instruction after a call, where its caller goes on, can belong to the next method.
+    private IEnumerable<string?> Names(IEnumerable<(ClrMethod? Method, ulong InstructionPointer)> frames) =>
+        frames.Reverse().Select(f => f.Method is null ? NameAt(f.InstructionPointer - 1) ?? NameAt(f.InstructionPointer) : NameOf(f.Method));
 
     /// <summary>
     /// The method whose code holds the instruction at <paramref name="ip"/>, as <see cref="NameOf"/> names it, by the
@@ -132,7 +129,7 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
     /// A method that runtime async runs, named as <see cref="ClrTasks.AsyncMethod"/> names the async method of a state
     /// machine: without the type arguments of a generic type or method.
     /// </summary>
-    internal static string NameOf(ClrMethod method) => $"{ClrTasks.WithoutTypeArguments(method.Type.DisplayName ?? "?")}.{WithoutInstantiation(method.Name ?? "?")}";
+    internal static string NameOf(ClrMethod method) => !ClrMapping.IsNamed(method) ? ClrMapping.MethodName(method) : $"{ClrTasks.WithoutTypeArguments(method.Type.DisplayName ?? "?")}.{WithoutInstantiation(method.Name ?? "?")}";
 
     /// <summary>A generic method's name without the instantiation ClrMD adds: <c>Find[[System.__Canon, System.Private.CoreLib]]</c> is <c>Find</c>.</summary>
     internal static string WithoutInstantiation(string method) => method.IndexOf("[[", StringComparison.Ordinal) is > 0 and var at ? method[..at] : method;

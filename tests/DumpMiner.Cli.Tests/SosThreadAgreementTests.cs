@@ -59,7 +59,7 @@ public sealed partial class SosAgreementTests
     [MemberData(nameof(Cases))]
     public void The_thread_table_is_what_clrthreads_prints(string id)
     {
-        (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        (string sos, string dump, RuntimeSummary summary, string runtimeDirectory) = SosCase(id);
         ThreadReport report = Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump, "--offline");
         ThreadDetails[] runtime = [.. report.ThreadList.Where(t => t.ManagedThreadId is not null)];
         string[] states = [.. runtime.Select(t => t.State!).Distinct(StringComparer.Ordinal)];
@@ -69,6 +69,8 @@ public sealed partial class SosAgreementTests
         Assert.Equal(runtime.Length, SosCount(outputs[0], "ThreadCount"));
         Assert.Equal(runtime.Count(t => t.IsBackground == true), SosCount(outputs[0], "BackgroundThread"));
         Assert.Equal(runtime.Count(t => !t.IsAlive), SosCount(outputs[0], "DeadThread"));
+        // ThreadCount has the threads that ended and those not started yet, which the dump's summary leaves out.
+        Assert.Equal(SosCount(outputs[0], "ThreadCount") - SosCount(outputs[0], "DeadThread") - SosCount(outputs[0], "UnstartedThread"), summary.Threads);
 
         // One row per thread of the runtime, in its order.
         Match[] rows = [.. ClrThreadsRow().Matches(outputs[0]).Cast<Match>()];
@@ -127,8 +129,7 @@ public sealed partial class SosAgreementTests
     {
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
         using var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true } }, TestContext.Current.CancellationToken);
-        StackReport[] stacks = [.. session.Runtime!.Threads.Where(t => t.IsAlive && t.OSThreadId != 0)
-            .Select(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken))];
+        StackReport[] stacks = Stacks(session);
         // gcroot crashes on a dump whose runtime cannot report a thread's references, as the stack report says.
         Assert.SkipWhen(stacks.Any(s => s.RootsNote == StackRootsNote.ExceptionDispatch), $"gcroot crashes SOS on {id}: a thread throws an exception on .NET 10.");
         // A stack that overflowed holds some 260,000 references in 350,000 frames, and gcroot lists each one that leads
@@ -148,7 +149,7 @@ public sealed partial class SosAgreementTests
         string[] outputs = Sos(sos, dump, runtimeDirectory, [.. objects.Select(o => $"gcroot {o}")]);
 
         using RootIndex index = RootIndex.Build(session, TestContext.Current.CancellationToken);
-        ClrHeap heap = session.Runtime.Heap;
+        ClrHeap heap = session.Runtime!.Heap;
         IDataReader memory = session.Runtime.DataTarget.DataReader;
         ulong[] staticSlots = StaticFieldSlots(session.Runtime);
         HashSet<(uint, ulong, string)> interior = [.. stacks.SelectMany(s => s.Frames!.Items.SelectMany(f => (f.Roots ?? [])
@@ -158,13 +159,15 @@ public sealed partial class SosAgreementTests
         // a starved pool added. The runtime's library walks none of its frames, so its stack report and its root paths
         // say the dump has no registers for it, while gcroot lists the references the runtime reports for its stack.
         HashSet<uint> unwalked = [.. stacks.Where(s => s.RootsNote == StackRootsNote.NoThreadContext).Select(s => s.Thread!.OSThreadId)];
+        // gcroot reports nothing for the frames that SOS does not find.
+        HashSet<(uint, ulong)> unmarked = [.. stacks.SelectMany(s => CalledWithoutAMark(s.Frames!).Select(f => (s.Thread!.OSThreadId, Address(f.StackPointer))))];
         foreach ((string address, string output) in objects.Zip(outputs))
         {
             RootPathReport roots = index.Find(Address(address), new RootPathOptions { MaxPaths = 0 }, TestContext.Current.CancellationToken);
             Dictionary<(uint Thread, ulong StackPointer, string Where), int> mine = roots.Roots!.Items
                 .Where(p => p.StackSlots is not null)
                 .SelectMany(p => p.StackSlots!.Select(s => (Key: (p.Thread!.OSThreadId, Address(s.StackPointer), SosLocation(s.Root)), s.Length)))
-                .Where(s => !interior.Contains(s.Key))
+                .Where(s => !interior.Contains(s.Key) && !unmarked.Contains((s.Key.OSThreadId, s.Key.Item2)))
                 .GroupBy(s => s.Key, s => s.Length)
                 .ToDictionary(g => g.Key, g => g.Min());
 
@@ -179,7 +182,7 @@ public sealed partial class SosAgreementTests
                 .Where(s => !unwalked.Contains(s.Thread))
                 .Where(s => !s.Chain[..^1].Any(o => IsStaticStorage(heap, staticSlots, o)))
                 .Where(s => s.Slot is not { } slot || !memory.ReadPointer(slot, out ulong value) || heap.GetSegmentByAddress(value) is not null)
-                .Where(s => !interior.Contains((s.Thread, s.StackPointer, s.Where)))
+                .Where(s => !interior.Contains((s.Thread, s.StackPointer, s.Where)) && !unmarked.Contains((s.Thread, s.StackPointer)))
                 .ToArray();
             string message = $"{id}, gcroot {address}: SOS listed\n{string.Join('\n', listed.Select(s => (s.Thread, s.StackPointer, s.Where, s.Chain.Count)).Order())}\nDumpMiner listed\n{string.Join('\n', mine.Select(m => (m.Key.Thread, m.Key.StackPointer, m.Key.Where, m.Value)).Order())}\n{output}";
 

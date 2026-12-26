@@ -11,8 +11,8 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>Builds what <c>explain</c> would send to a model for every corpus dump, without sending it.</summary>
 public sealed class ExplanationTests
 {
-    // Far above what the current rules produce (under 4,000 characters); a jump past it means the context stopped being a summary.
-    private const int MaxSentCharacters = 32_768;
+    // What most dumps give is 10,000 to 30,000. A report that is longer is sent in part, with the instructions besides.
+    private const int MaxSentCharacters = 40_960;
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
@@ -37,7 +37,7 @@ public sealed class ExplanationTests
         var messages = Messages(report).ToList();
         Assert.Equal(messages.Count, explanation.Sent.WithheldExceptionMessages);
         Assert.All(messages.Where(m => m.Length > 0), message => NotIn(sent, message));
-        Assert.All(report.Findings, finding => Assert.Contains($"\"{finding.Id}\"", sent, StringComparison.Ordinal));
+        Assert.Equal(report.Findings.Count - explanation.Sent.OmittedFindings, report.Findings.Count(f => sent.Contains($"\"{f.Id}\"", StringComparison.Ordinal)));
         Assert.Equal(sent, string.Concat(explainer.Prepare(report, request).Sent.Messages.Select(m => m.Text)));
     }
 

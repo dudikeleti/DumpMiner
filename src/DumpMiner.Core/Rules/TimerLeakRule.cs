@@ -9,26 +9,28 @@ using static DumpMiner.Rules.HeapFindings;
 
 namespace DumpMiner.Rules;
 
-/// <summary>DM0105: periodic timers keep alive objects that the program dropped without disposing the timers.</summary>
+/// <summary>DM0105: objects that only their own periodic timers keep alive: the shape of a missing Dispose.</summary>
 internal sealed class TimerLeakRule : IRule
 {
-    // A few objects that live as long as their own timers can be by design; this many with one callback are not.
+    // A few objects that live as long as their own timers can be by design; this many of one type are not.
     private const int MinObjects = 100;
 
-    // How many references, closest first, to read from an object and what only it keeps alive when looking for the
-    // timer it holds; a timer is usually one of its fields.
-    private const int MaxOwnedReferences = 4096;
+    // At most this many other methods, or types of other objects, get a line of evidence each.
+    private const int MaxListed = 5;
 
-    // Delegates and closures nest this deep at most in practice; a deeper chain is damage.
-    private const int MaxDepth = 8;
-
-    // The compiler-generated class of a lambda that captures variables; its fields hold what it captured.
-    private const string Closure = "+<>c__DisplayClass";
-
-    // A closure that captures the object whose method it calls keeps the object in this field.
-    private const string CapturedThis = "<>4__this";
+    // What a timer of a library often works on, so that it does not keep the object that the reference leads to.
+    private const string WeakReference = "System.WeakReference";
 
     private const string Incomplete = "Some lists of timers could not be read to their end, so there can be more.";
+
+    private static readonly CompositeFormat ByLoop = CompositeFormat.Parse(
+        "{0} objects that nothing in use references stay alive only because {1} awaits a periodic timer in a loop on each of them.");
+
+    private static readonly CompositeFormat ByDelayLoop = CompositeFormat.Parse(
+        "{0} objects that nothing in use references stay alive only because {1} awaits a delay in a loop on each of them.");
+
+    private static readonly CompositeFormat ByStartingAgain = CompositeFormat.Parse(
+        "{0} objects that nothing in use references stay alive only because timers that call {1}, which starts them again, hold them.");
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -37,18 +39,24 @@ internal sealed class TimerLeakRule : IRule
         Problem = "timer-leak",
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["System.Reactive.dll"],
         Description =
-            "Reports objects that only their own timers keep alive: objects that started a periodic "
-            + "System.Threading.Timer or System.Timers.Timer, hold it, and were dropped without disposing it. The "
-            + "runtime's timer queue references every timer that has not been disposed, the timer its callback and "
-            + "state, and the callback the object, so the object and everything only it references stay in memory, and "
-            + "the callback keeps running, until the process ends. An object counts when nothing but the timer "
-            + "references it, through its callback or its state, and nothing outside the object can still stop the "
-            + "timer: the object, or what only it references, holds the timer, and nothing else holds a "
-            + "System.Threading.Timer; or nothing at all holds a started System.Timers.Timer. A lambda stands for the "
-            + "object it runs for, or for a captured variable that holds the timer. One finding per callback method "
-            + "with at least 100 such objects, at most 5 findings.",
-        MessageFormat = CompositeFormat.Parse("{0} objects that nothing else references stay alive only because periodic timers that call {1} hold them."),
+            "Reports at least 100 objects of one type that would be garbage if timers did not call them again and again: objects "
+            + "that started a timer and were dropped without stopping it. The runtime's timer queue references every timer "
+            + "that runs, the timer its callback and state, and the callback the object, so the object and everything it "
+            + "references stay in memory, and the callback keeps running, until the process ends. It looks at "
+            + "System.Threading.Timer, System.Timers.Timer, the timers of TimeProvider and of Rx, those that fire once but whose "
+            + "method starts them again, loops of async methods that await a PeriodicTimer or a delay and that nothing awaits, "
+            + "and the timers of a WPF, Avalonia or Windows Forms user interface. It also reports at least 100 "
+            + "CancellationTokenSource objects that were dropped without Dispose before their time-out went off, when they keep "
+            + "at least 16 MiB and 10% of the live heap alive until then, and at least 20 objects of one type that only their own "
+            + "threads still work on while the program keeps others of that type, 100 that only timers which fire once and are set for a "
+            + "minute or longer still keep while the program keeps a few others, and at least 50 web requests without a client that a loop with a "
+            + "delay still serves. An object that anything in "
+            + "use references does not count, nor does one whose timer something in use can still stop, or that an async call "
+            + "waits for. A lambda stands for the object it runs for. At most 5 findings, largest first.",
+        MessageFormat = CompositeFormat.Parse("{0} objects that nothing in use references stay alive only because periodic timers that call {1} hold them."),
+        OtherMessageFormats = [ByStartingAgain, ByLoop, ByDelayLoop, DroppedTimeOuts.Message, DroppedTimeOuts.MessageWithCallback, OutlivedTimers.Message, AbandonedRequests.Message, DroppedWorkers.Message],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -62,164 +70,191 @@ internal sealed class TimerLeakRule : IRule
         TimerQueues queues = ClrTimers.Read(context.Runtime, cancellationToken)
             ?? throw new InvalidOperationException("The runtime's timer queue has fields this version does not read.");
         HeapGraph heap = context.Heap;
-        Dictionary<ulong, ulong> held = ClrTimers.HeldTimers(context.Instances, heap);
-        Dictionary<string, Dictionary<ulong, ClrObject>> dropped = new(StringComparer.Ordinal);
-        int checkedTimers = 0;
-        foreach (ActiveTimer timer in queues.Periodic)
+        HeapDominators dominators = context.Dominators;
+        ReferenceGraph graph = dominators.Graph;
+        var roles = new AsyncRoles(heap, graph);
+        TimedCallsFound found = TimedCalls.Find(context, queues, roles, cancellationToken);
+        LeaksByMethod leaks = Leaks(found.Repeated);
+        string[] gapIds = [.. NotChecked(context, Leaks(found.Undecided).Found.Sum(static l => l.Subscribers.Count), found, out string? notChecked), .. StackGapEvidence(context, heap)];
+        Finding[] timeOuts = [.. DroppedTimeOuts.Find(context, queues, roles, MinObjects, gapIds, cancellationToken)];
+        Finding[] others =
+        [
+            .. new[]
+            {
+                DroppedWorkers.Find(context, roles, gapIds, cancellationToken),
+
+                // A time-out that is reported for the memory it keeps would be found again by what it works on.
+                timeOuts.Length == 0 ? OutlivedTimers.Find(context, queues, roles, MinObjects, gapIds, cancellationToken) : null,
+            }.OfType<Finding>().Concat(AbandonedRequests.Find(context, found.Abandoned, gapIds)).Concat(timeOuts).Take(MaxFindings - leaks.Found.Count),
+        ];
+        if (leaks.Found.Count + others.Length == 0)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            ClrObject? timersTimer = ClrTimers.TimersTimerOf(timer);
-
-            // What code holds to stop the timer. A System.Threading.Timer that nothing holds stops when it is finalized.
-            ulong handle = timersTimer?.Address ?? held.GetValueOrDefault(timer.Timer.Address);
-            if (handle == 0)
+            if (notChecked is not null)
             {
-                continue;
+                return new Inconclusive(OutcomeReason.ImageNotFound, queues.Complete ? notChecked : $"{notChecked} {Incomplete}") { EvidenceIds = gapIds };
             }
 
-            checkedTimers++;
-
-            // The runtime does not reference a System.Threading.Timer, so a second reference is a second holder, which can
-            // still dispose it. A System.Timers.Timer is also referenced by its own callback: when that is all, nothing
-            // holds it, and nothing can ever stop it.
-            bool singleReferrer = heap.HasSingleReferrer(handle);
-            if (timersTimer is null && !singleReferrer)
+            string message = (queues.Count, found.Timers) switch
             {
-                continue;
-            }
-
-            bool unheld = timersTimer is not null && singleReferrer;
-            IEnumerable<ClrObject> callbacks = timersTimer is { } elapsedOwner ? ClrTimers.ElapsedHandlers(elapsedOwner) : [timer.Callback];
-            foreach (ClrObject callback in callbacks)
-            {
-                // A System.Timers.Timer passes its own cookie as the state, which is no object of the program.
-                ClrObject state = timersTimer is null ? timer.State : default;
-                if (Starter(heap, callback, state, handle, unheld, method: null, depth: 0) is var (owner, method))
-                {
-                    (CollectionsMarshal.GetValueRefOrAddDefault(dropped, method, out _) ??= []).TryAdd(owner.Address, owner);
-                }
-            }
-        }
-
-        var reported = dropped.Where(static g => g.Value.Count >= MinObjects)
-            .OrderByDescending(static g => g.Value.Count)
-            .ThenBy(static g => g.Key, StringComparer.Ordinal)
-            .Take(MaxFindings)
-            .ToList();
-        if (reported.Count == 0)
-        {
-            int largest = dropped.Count == 0 ? 0 : dropped.Values.Max(static owners => owners.Count);
-            string message = (queues.Count, checkedTimers, largest) switch
-            {
-                (0, _, _) => "No timer is running.",
-                (var running, 0, _) => $"{Count(running)} {(running == 1 ? "timer is" : "timers are")} running, and none is a periodic timer that the program holds.",
-                (_, _, 0) => $"No periodic timer keeps alive an object that nothing else references and whose timer nothing else can stop; {Count(checkedTimers)} periodic {(checkedTimers == 1 ? "timer" : "timers")} checked.",
-                _ => $"Periodic timers that call one method keep at most {Count(largest)} {(largest == 1 ? "object" : "objects")} alive that nothing else references and whose timers nothing else can stop, fewer than the {MinObjects} this check reports.",
+                (0, 0) => "No timer is running.",
+                (var running, 0) => $"{Count(running)} {(running == 1 ? "timer is" : "timers are")} running, and none is a periodic timer that the program holds.",
+                _ => $"No periodic timers alone keep {Count(MinObjects)} objects of one type alive that nothing in use references and whose timers nothing in use can stop; {Count(found.Timers)} periodic {(found.Timers == 1 ? "timer" : "timers")} checked.",
             };
-            return new RuledOut(queues.Complete ? message : $"{message} {Incomplete}");
+            return new RuledOut(queues.Complete ? message : $"{message} {Incomplete}") { EvidenceIds = gapIds };
         }
 
-        string[] gapIds = StackGapEvidence(context, heap);
-        Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count);
-        return new Detected([.. reported.Select(g => Report(context, heap, g.Key, g.Value.Values, queues.Complete, gapIds, confidence))]);
+        ILookup<(int, int), ulong> queueOf = found.Repeated.Calls.ToLookup(static c => (c.Handler.List, c.Handler.Item), static c => c.Queue);
+        using var holders = new HeapHolders(heap, dominators, cancellationToken);
+        return new Detected([.. leaks.Found.Select(l => Report(context, heap, graph, holders, l, leaks.Methods, leaks.Kinds, queueOf, queues.Complete, gapIds)), .. others]);
+
+        // The methods called take the place of the events: an object that several timers call is one leak.
+        LeaksByMethod Leaks(TimedCallList timed)
+        {
+            List<string> methods = [];
+            List<TimedCallKind> kinds = [];
+            Dictionary<string, int> numbers = new(StringComparer.Ordinal);
+            List<Subscription> subscriptions = [];
+            foreach ((Subscription subscription, _) in EventSubscribers.Read(heap, dominators, timed.Calls.Select(static (c, i) => (i, c.Handler)), MinObjects, cancellationToken))
+            {
+                TimedCall call = timed.Calls[subscription.Event];
+                if (graph.Type(subscription.Subscriber) is not { DisplayName: { } name } type || name.StartsWith(WeakReference, StringComparison.Ordinal) || ClrClosures.IsClosure(type) ||
+                    call.MethodOn(graph.Address(subscription.Subscriber)) is not { } method)
+                {
+                    continue;
+                }
+
+                if (!numbers.TryGetValue(method, out int number))
+                {
+                    numbers.Add(method, number = methods.Count);
+                    methods.Add(method);
+                    kinds.Add(call.Kind);
+                }
+
+                subscriptions.Add(subscription with { Event = number });
+            }
+
+            return new LeaksByMethod(
+                subscriptions.Count < MinObjects ? [] : EventRetention.Find(graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, Role, subscriptions, MinObjects, MaxFindings, cancellationToken),
+                methods,
+                kinds);
+
+            // An object leads to its own loop, which is not a call that it has to resume.
+            AsyncRole Role(int node) => timed.Loops.Contains(node) ? AsyncRole.None : roles.Of(node);
+        }
     }
 
     /// <summary>
-    /// The object that started a timer and that only the timer keeps alive, with the method the timer calls on it. From
-    /// a callback delegate, the object is the delegate's target, or for a static method, and for a lambda that captures
-    /// nothing (which runs on a cached instance of its compiler-generated class), the state passed to the timer. A closure
-    /// stands for what it captured: the object it runs for, or a captured variable that holds the timer; a captured
-    /// delegate stands for its own target and method. Null when anything else references an object on the way, or when
-    /// the object does not hold the timer and something else can then dispose it. <paramref name="unheld"/> says nothing
-    /// holds the timer, so the object need not either.
+    /// The objects that only timers which fire once keep alive, and the requests without a client that wait for one, when
+    /// neither the dump nor this machine has the code that would show whether they do it again: as a sentence for a
+    /// message, null when there are none, and as evidence.
     /// </summary>
-    private static (ClrObject Owner, string Method)? Starter(HeapGraph heap, ClrObject obj, ClrObject state, ulong handle, bool unheld, string? method, int depth)
+    private static string[] NotChecked(RuleContext context, int objects, TimedCallsFound found, out string? sentence)
     {
-        if (depth == MaxDepth || obj.Type is not { DisplayName: { } typeName } type)
-        {
-            return null;
-        }
-
-        if (obj.IsDelegate)
-        {
-            ClrObject? target = ClrDelegates.Target(obj);
-            bool forState = target is not { Type.DisplayName: { } targetType } || targetType.EndsWith("+<>c", StringComparison.Ordinal);
-
-            // The compiler caches the delegate of a static method or of a lambda that captures nothing in a static field,
-            // so such a delegate is shared; only a delegate that leads to its target must have one referrer.
-            if (!forState && !heap.HasSingleReferrer(obj.Address))
+        int requests = found.AbandonedNotChecked >= AbandonedRequests.MinRequests ? found.AbandonedNotChecked : 0;
+        string why = $"neither the dump nor this machine has the code of {RuleSupport.List([.. found.Missing])}, which would show whether that goes on and on";
+        (string Name, int Value, string Held)[] waiting =
+        [
+            ("timers-not-checked", objects, $"{Count(objects)} objects that nothing in use references stay alive only because timers that fire once will call them or resume their methods"),
+            ("requests-not-checked", requests, $"{Count(requests)} web requests whose clients have gone wait for a timer that fires once"),
+        ];
+        waiting = [.. waiting.Where(static w => w.Value > 0)];
+        sentence = waiting.Length == 0 ? null : string.Join(" ", waiting.Select(w => $"{w.Held}, but {why}."));
+        return
+        [
+            .. waiting.Select(w => context.AddEvidence(new CounterEvidence
             {
-                return null;
-            }
-
-            ClrObject next = forState ? state : target!.Value;
-            return Method(obj) is { } called && next.IsValid ? Starter(heap, next, state: default, handle, unheld, called, depth + 1) : null;
-        }
-
-        if (method is null || !heap.HasSingleReferrer(obj.Address))
-        {
-            return null;
-        }
-
-        if (!typeName.Contains(Closure, StringComparison.Ordinal))
-        {
-            return unheld || heap.OwnsReferenceTo(obj.Address, handle, MaxOwnedReferences) ? (obj, method) : null;
-        }
-
-        foreach (ClrInstanceField field in type.Fields)
-        {
-            if (!field.IsObjectReference || field.ReadObject(obj.Address, interior: false) is not { IsValid: true } captured)
-            {
-                continue;
-            }
-
-            // A captured variable is the object a lambda runs for only when it holds the timer.
-            bool runsFor = field.Name == CapturedThis || captured.IsDelegate || captured.Type?.DisplayName?.Contains(Closure, StringComparison.Ordinal) == true;
-            if (Starter(heap, captured, state: default, handle, unheld && runsFor, method, depth + 1) is { } starter)
-            {
-                return starter;
-            }
-        }
-
-        return null;
+                Title = $"{w.Held}, and are not reported: {why}",
+                Name = w.Name,
+                Value = w.Value,
+                Unit = CounterUnit.Count,
+            })),
+        ];
     }
 
-    private static string? Method(ClrObject @delegate) =>
-        ClrDelegates.Method(@delegate) is { } method ? Subject.Method(ClrMapping.MethodName(method)).Id : null;
+    /// <param name="Found">The leaks, whose events are numbers of methods.</param>
+    /// <param name="Methods">The methods that the timers call.</param>
+    /// <param name="Kinds">What makes the calls of each method come again.</param>
+    private sealed record LeaksByMethod(IReadOnlyList<EventLeak> Found, List<string> Methods, List<TimedCallKind> Kinds);
 
-    private static Finding Report(RuleContext context, HeapGraph heap, string method, Dictionary<ulong, ClrObject>.ValueCollection owners, bool complete, string[] gapIds, Confidence confidence)
+    private static Finding Report(
+        RuleContext context, HeapGraph heap, ReferenceGraph graph, HeapHolders holders, EventLeak leak, List<string> methods, List<TimedCallKind> kinds,
+        ILookup<(int, int), ulong> queueOf, bool complete, string[] gapIds)
     {
-        string ownerType = owners.CountBy(static o => o.Type?.DisplayName ?? HeapGraph.UnknownType).MaxBy(static c => c.Value).Key;
-        long bytes = owners.Sum(o => heap.RetainedBytes(o.Address));
-        string count = Count(owners.Count);
+        string method = methods[leak.Events[0].Event];
+        (Confidence confidence, CompositeFormat? format, string? doubt) = kinds[leak.Events[0].Event] switch
+        {
+            TimedCallKind.StartedAgain => (Confidence.Medium, ByStartingAgain, "The code of the method starts the timer again, but one dump cannot show whether it does each time."),
+            TimedCallKind.Loop => (Confidence.Medium, ByLoop, "One dump cannot show whether the loops are meant to run as long as the program does, or end when something tells them to."),
+            TimedCallKind.DelayLoop => (Confidence.Low, ByDelayLoop, "One dump cannot show whether the loops go on for good, or end by themselves, as those that try something again a few times do."),
+            _ => (Confidence.High, (CompositeFormat?)null, (string?)null),
+        };
+        string typeName = TypeName(leak.Type);
+        string count = Count(leak.Subscribers.Count);
+        var first = new FirstAddresses();
+        foreach (int owner in leak.Subscribers)
+        {
+            first.Add(graph.Address(owner));
+        }
+
         string countId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{count} objects, most of them {ownerType}, that only periodic timers calling {method} keep alive{(complete ? "" : $"; {Incomplete}")}",
+            Title = $"{count} {ShortName(typeName)} objects that only timers keep alive{(complete ? "" : $"; {Incomplete}")}",
             Name = "objects-kept-alive-by-timers",
-            Value = owners.Count,
+            Value = leak.Subscribers.Count,
             Unit = CounterUnit.Count,
-            Objects = FirstObjects(context.Runtime.Heap, owners.Select(static o => o.Address)),
+            Objects = first.Objects(context.Runtime.Heap),
         });
         string bytesId = context.AddEvidence(new CounterEvidence
         {
-            Title = $"{Bytes(bytes)} kept alive by those objects and what only they reference",
-            ExactTitle = $"{ExactBytes(bytes)} kept alive by those objects and what only they reference",
+            Title = $"{Bytes(leak.Bytes)} kept alive by those objects and what only they reference",
+            ExactTitle = $"{ExactBytes(leak.Bytes)} kept alive by those objects and what only they reference",
             Name = "bytes-kept-alive-by-timers",
-            Value = bytes,
+            Value = leak.Bytes,
             Unit = CounterUnit.Bytes,
         });
+        string[] methodIds = leak.Events.Count == 1 ? [] :
+        [
+            .. leak.Events.Take(MaxListed).Select(e => context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{Count(e.Handlers)} timers that call {methods[e.Event]} on {(e.Subscribers == leak.Subscribers.Count ? "these objects" : $"{Count(e.Subscribers)} of these objects")}",
+                Name = "timers-of-method",
+                Value = e.Handlers,
+                Unit = CounterUnit.Count,
+            })),
+        ];
+        string[] otherIds =
+        [
+            .. leak.Others.Take(MaxListed).Select(o => context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{Count(o.Count)} {ShortName(TypeName(o.Type))} {(o.Count == 1 ? "object" : "objects")} that timers call through {string.Join(", ", o.Events.Take(MaxListed).Select(e => methods[e.Event]))} also {(o.Count == 1 ? "keeps" : "keep")} some of that memory alive",
+                Name = "other-timed-objects",
+                Value = o.Count,
+                Unit = CounterUnit.Count,
+            })),
+        ];
+        string[] pathIds = PathTo(heap, graph, holders, leak.Events[0].Example, queueOf, ShortName(typeName)) is { } path ? [context.AddEvidence(path)] : [];
 
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Medium,
-            confidence,
+            GivenStackGaps(confidence, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
                 new MessageArgument { Text = method, EvidenceId = countId },
             ],
-            subjects: [Subject.Method(method), Subject.Type(ownerType)],
-            evidenceIds: [countId, bytesId, .. gapIds],
-            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
+            subjects: [Subject.Method(method), Subject.Type(typeName)],
+            evidenceIds: [countId, bytesId, .. methodIds, .. otherIds, .. pathIds, .. gapIds],
+            messageFormat: format,
+            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedStacks));
+
+        string TypeName(int type) => graph.Types[type].DisplayName ?? HeapGraph.UnknownType;
     }
+
+    // The timers between the first of a queue and the example say nothing, and can be thousands.
+    private static ObjectPathEvidence? PathTo(HeapGraph heap, ReferenceGraph graph, HeapHolders holders, Subscription example, ILookup<(int, int), ulong> queueOf, string typeName) =>
+        queueOf[(example.List, example.Handler)].FirstOrDefault() is > 0 and var queue && holders.ChainTo(queue) is { } chain &&
+        heap.FindPath(graph.Address(example.Handler), graph.Address(example.Subscriber)) is { } toOwner
+            ? heap.DescribePath(chain.Root, [.. chain.Path.Append(graph.Address(example.List)).Where(static a => a != 0).Concat(toOwner).Distinct()], $"How the timers reach a {typeName}")
+            : null;
 }

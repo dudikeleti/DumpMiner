@@ -13,7 +13,9 @@ import { codePlace, threadsListPlace, typeCodePlace } from '../explore/places';
 import { useAnswer, useExplorer } from '../explore/context';
 import { ask } from '../explore/explore-session';
 import { symbolFromWords } from '../explore/native-names';
+import { Comparison } from './Comparison';
 import { CountedObjects, counterSos, leadOf } from './counted';
+import { MemberUsageEvidence } from './MemberUsage';
 import { MissingValue } from './MissingValue';
 import { NativeFaultFacts, nativeLocation } from './NativeFault';
 
@@ -356,13 +358,28 @@ export function EvidenceDrawer({ report, open, onClose }: { report: AnalysisRepo
                                 </Button>
                             </div>
                             <EvidenceBody evidence={evidence} />
-                            {finding !== undefined && <RestOfFinding report={report} finding={finding} current={open.evidenceId} />}
+                            {finding !== undefined && (
+                                <RestOfFinding key={`${finding.id} ${open.evidenceId}`} report={report} finding={finding} current={open.evidenceId} />
+                            )}
                         </>
                     )}
                 </Dialog>
             </Modal>
         </ModalOverlay>
     );
+}
+
+/** The most pieces of evidence of one kind listed at first, as hundreds of threads can throw the same exception. */
+const MOST_ALIKE = 10;
+
+/** The first pieces of each kind, in their order, so that the few of one kind do not come after hundreds of another. */
+function firstOfEachKind<T extends { evidence: Evidence }>(pieces: readonly T[]): T[] {
+    const seen = new Map<string, number>();
+    return pieces.filter(({ evidence }) => {
+        const nth = (seen.get(evidence.kind) ?? 0) + 1;
+        seen.set(evidence.kind, nth);
+        return nth <= MOST_ALIKE;
+    });
 }
 
 const ruleTitle = (report: AnalysisReport, finding: Finding): string => report.rules.find((r) => r.ruleId === finding.ruleId)?.title ?? finding.ruleId;
@@ -378,9 +395,13 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
         const evidence = id === current ? undefined : report.evidence[id];
         return evidence === undefined ? [] : [{ id, evidence }];
     });
+    const [all, setAll] = useState(false);
     if (others.length === 0) {
         return null;
     }
+
+    const folded = others.filter(({ evidence }) => !isLine(evidence));
+    const first = firstOfEachKind(folded);
 
     return (
         <section aria-labelledby="rest-of-finding" className="rest-of-finding">
@@ -390,14 +411,16 @@ export function RestOfFinding({ report, finding, current }: { report: AnalysisRe
                     {others.map(({ id, evidence }) => evidence.kind === 'counter' && isLine(evidence) && <li key={id}>{counterFact(evidence, expert)}</li>)}
                 </ul>
             )}
-            {others.map(
-                ({ id, evidence }) =>
-                    !isLine(evidence) && (
-                        <details key={id} className="more-evidence">
-                            <summary>{evidenceTitle(evidence, names, expert)}</summary>
-                            <EvidenceBody evidence={evidence} />
-                        </details>
-                    ),
+            {(all ? folded : first).map(({ id, evidence }) => (
+                <details key={id} className="more-evidence">
+                    <summary>{evidenceTitle(evidence, names, expert)}</summary>
+                    <EvidenceBody evidence={evidence} />
+                </details>
+            ))}
+            {first.length < folded.length && (
+                <Button className="react-aria-Button link" onPress={() => setAll((a) => !a)}>
+                    {all ? 'Show fewer' : `Show ${count(folded.length - first.length)} more`}
+                </Button>
             )}
         </section>
     );
@@ -615,6 +638,7 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                         </p>
                     )}
                     {evidence.caughtBy != null && <Caught by={evidence.caughtBy} />}
+                    {evidence.runsFinally != null && <RunsFinally run={evidence.runsFinally} />}
                     <ExceptionChain exception={evidence.exception} />
                     {expert && (
                         <Sos commands={[`pe ${evidence.exception.address}`]} {...(hasFrames(evidence.exception) ? { note: EXCEPTION_FRAME_ADDRESSES } : {})} />
@@ -876,6 +900,10 @@ export function EvidenceBody({ evidence }: { evidence: Evidence }) {
                     )}
                 </>
             );
+        case 'value-comparison':
+            return <Comparison evidence={evidence} />;
+        case 'member-usage':
+            return <MemberUsageEvidence usage={evidence.usage} />;
         case 'activity':
             return (
                 <dl className="facts">
@@ -1125,31 +1153,61 @@ export function Caught({ by }: { by: NonNullable<Of<'exception'>['caughtBy']> })
         <div className="box caught">
             <h3>Where it was caught</h3>
             <p>
-                By the <code>catch</code> for <TypeName type={by.catchType} /> in <MethodName name={by.method} />: the exception came out of a call inside its{' '}
-                <code>try</code> block, and the thread runs the <code>catch</code> block,{' '}
-                {by.source === null ? (
-                    <>with no source line: {noLine({ module: null, sourceNote: by.sourceNote })}.</>
-                ) : (
+                By the <code>catch</code> for <TypeName type={by.catchType} /> in <MethodName name={by.method} />
+                {by.filterOffset != null && (
                     <>
-                        at line {String(by.source.line)} of{' '}
-                        <span className="mono">
-                            <Breakable text={sourceFile(by.source.file, expert)} />
-                        </span>
-                        .
+                        , whose <code>when</code> accepted it
                     </>
                 )}
+                : the exception came out of a call inside its <code>try</code> block, and the thread runs the <code>catch</code> block, <RunsLine at={by} />.
             </p>
-            {expert && (
-                <p className="small mute">
-                    The exception passed through <span className="mono">{ilLabel(by.passedAt)}</span>, in the try block from{' '}
-                    <span className="mono">{ilLabel(by.tryOffset)}</span> up to <span className="mono">{ilLabel(by.tryOffset + by.tryLength)}</span>; the thread
-                    runs <span className="mono">{ilLabel(by.runsAt)}</span>, in the handler from <span className="mono">{ilLabel(by.handlerOffset)}</span> up to{' '}
-                    <span className="mono">{ilLabel(by.handlerOffset + by.handlerLength)}</span>. Both offsets are where the method&apos;s IL-to-native map
-                    starts a statement, so the call the exception came out of, and the instruction the thread runs, can come a few bytes after them.
-                </p>
-            )}
+            {expert && <ClauseRanges of={by} />}
             {expert && <Sos commands={[`dumpil ${by.methodDesc}`, `ehinfo ${by.methodDesc}`]} where="for the method that caught it" />}
         </div>
+    );
+}
+
+/** The finally block that a thread runs for an exception, which the runtime does once it has found the catch block that takes it. */
+export function RunsFinally({ run }: { run: NonNullable<Of<'exception'>['runsFinally']> }) {
+    const expert = useExpert();
+    return (
+        <div className="box caught">
+            <h3>Where it is handled</h3>
+            <p>
+                A <code>catch</code> block in <MethodName name={run.catchMethod} /> takes the exception. Before that, the thread runs the <code>finally</code>{' '}
+                block, or the end of a <code>using</code> statement, in <MethodName name={run.method} />, <RunsLine at={run} />.
+            </p>
+            {expert && <ClauseRanges of={run} />}
+            {expert && <Sos commands={[`dumpil ${run.methodDesc}`, `ehinfo ${run.methodDesc}`]} where="for the method with the finally block" />}
+        </div>
+    );
+}
+
+type Clause = NonNullable<Of<'exception'>['caughtBy']> | NonNullable<Of<'exception'>['runsFinally']>;
+
+function RunsLine({ at }: { at: Clause }) {
+    const expert = useExpert();
+    return at.source === null ? (
+        <>with no source line: {noLine({ module: null, sourceNote: at.sourceNote })}</>
+    ) : (
+        <>
+            at line {String(at.source.line)} of{' '}
+            <span className="mono">
+                <Breakable text={sourceFile(at.source.file, expert)} />
+            </span>
+        </>
+    );
+}
+
+function ClauseRanges({ of }: { of: Clause }) {
+    return (
+        <p className="small mute">
+            The exception passed through <span className="mono">{ilLabel(of.passedAt)}</span>, in the try block from{' '}
+            <span className="mono">{ilLabel(of.tryOffset)}</span> up to <span className="mono">{ilLabel(of.tryOffset + of.tryLength)}</span>; the thread runs{' '}
+            <span className="mono">{ilLabel(of.runsAt)}</span>, in the handler from <span className="mono">{ilLabel(of.handlerOffset)}</span> up to{' '}
+            <span className="mono">{ilLabel(of.handlerOffset + of.handlerLength)}</span>. Both offsets are where the method&apos;s IL-to-native map starts a
+            statement, so the call the exception came out of, and the instruction the thread runs, can come a few bytes after them.
+        </p>
     );
 }
 
@@ -1168,7 +1226,7 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
     return chain.map((ex, i) => (
         <div key={`${ex.address}-${String(i)}`} className="box">
             <h3>
-                {i > 0 && 'Inner exception: '}
+                {i > 0 && innerLabel(chain[i - 1]?.innerExceptionCount)}
                 <ObjectLink address={ex.address}>
                     <TypeName type={ex.type} />
                 </ObjectLink>
@@ -1183,9 +1241,38 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
                     </>
                 )}
             </p>
-            <Frames frames={ex.frames} total={ex.frameCount} lowerBound={ex.frameCountIsLowerBound} />
+            <ExceptionStack exception={ex} />
         </div>
     ));
+}
+
+const innerLabel = (of: number | null | undefined): string => (of == null ? 'Inner exception: ' : `Inner exception, the first of ${count(of)}: `);
+
+/** The stack an exception was thrown through: the part that .NET kept as text, then the frames of the last throw. */
+export function ExceptionStack({ exception }: { exception: Omit<ExceptionInfo, 'innerException'> }) {
+    const kept = exception.keptStack;
+    const frames = <Frames frames={exception.frames} total={exception.frameCount} lowerBound={exception.frameCountIsLowerBound} />;
+    if (kept == null) {
+        return frames;
+    }
+
+    const more = kept.lineCount - kept.lines.length;
+    return (
+        <>
+            <p className="small mute">
+                {exception.frameCount === 0 ? 'Its stack' : 'Where it was thrown first'}, as text, which .NET keeps when it throws an exception again:
+            </p>
+            <pre className="text" tabIndex={0}>
+                {[...kept.lines, ...(more > 0 || kept.lineCountIsLowerBound ? [`… ${more > 0 ? `${count(more)} ` : ''}more lines`] : [])].join('\n')}
+            </pre>
+            {exception.frameCount > 0 && (
+                <>
+                    <p className="small mute">Then it was thrown again here:</p>
+                    {frames}
+                </>
+            )}
+        </>
+    );
 }
 
 /** A stack, top first, with the program's own frames marked and the runs of other frames, .NET's or native, folded. */

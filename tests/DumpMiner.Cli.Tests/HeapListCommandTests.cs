@@ -167,6 +167,15 @@ public sealed class HeapListCommandTests
     }
 
     [Fact]
+    public void An_exception_that_came_with_a_stack_as_text_names_the_method_it_was_first_thrown_in()
+    {
+        var (exitCode, markdown, _) = Run("exceptions", CorpusDump("logged-exceptions.net11.0"), "--type", "System.IO.IOException");
+
+        Assert.Equal(CliApp.Success, exitCode);
+        Assert.Contains("  - First thrown in com.acme.billing.Ledger.post, by the stack that .NET kept as text\n  - Thrown in DumpMiner.Corpus.Scenarios.Failures.Relay.Receive, 4 frames", markdown.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_live_filter_leaves_out_garbage_and_a_type_filter_other_types()
     {
         string dump = CorpusDump(Handled);

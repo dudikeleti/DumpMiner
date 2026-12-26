@@ -26,14 +26,14 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
     [
         "get_finding", "get_evidence", "list_threads", "list_locks", "list_types", "list_objects", "get_object", "find_roots", "get_retained", "what_if",
         "list_modules", "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool",
-        "list_timers", "list_sync_blocks", "list_fields", "query_heap", "get_method", "decompile",
+        "list_timers", "list_sync_blocks", "list_fields", "query_heap", "find_usages", "get_method", "decompile",
     ];
 
     // Tools offered only to a model that answers a question, until an evaluation of investigations measures what they
     // change there: every tool's description in a small model's prompt changes which tools it picks.
     private static readonly FrozenSet<string> QuestionOnly = FrozenSet.Create(
         StringComparer.Ordinal, "list_exceptions", "list_handles", "get_finalizer_queue", "list_segments", "get_metadata", "list_async", "get_threadpool", "list_timers", "list_sync_blocks",
-        "list_fields", "query_heap");
+        "list_fields", "query_heap", "find_usages");
 
     // Tools that only DumpMiner calls, to show the place a question is about. A model reads frames without their
     // instruction pointers, so it has no address to give get_method; decompile waits for a check on code that calls a
@@ -65,6 +65,7 @@ public sealed partial class InvestigationToolHost : IInvestigationTools, IAsyncD
         ["list_sync_blocks"] = [("maxItems", 10)],
         ["list_fields"] = [("maxItems", 50)],
         ["query_heap"] = [("maxItems", 10)],
+        ["find_usages"] = [("maxItems", 10)],
         ["get_method"] = [("maxItems", 100)],
         ["decompile"] = [("maxLines", 120)],
     }.ToFrozenDictionary(StringComparer.Ordinal);

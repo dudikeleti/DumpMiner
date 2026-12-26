@@ -15,6 +15,8 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal sealed class ValueReader
 {
+    private const int MaxStructDepth = 3;
+
     private readonly ClrHeap _heap;
     private readonly IDataReader _memory;
     private readonly ulong _pointerSize;
@@ -181,7 +183,7 @@ internal sealed class ValueReader
         if (!_flags.TryGetValue(type.MethodTable, out ClrInstanceField[]? flags))
         {
             flags = type.IsArray || type.IsString ? [] : [.. type.Fields.Where(static f =>
-                f.ElementType is ClrElementType.Boolean or ClrElementType.Int32 && f.Type is not { IsEnum: true } && DisposedFlags.Contains(HeapGraph.FieldName(f.Name), StringComparer.Ordinal))];
+                f.ElementType is ClrElementType.Boolean or ClrElementType.Int32 && f.Type is not { IsEnum: true } && DisposedFlags.Contains(HeapGraph.FieldName(f), StringComparer.Ordinal))];
             _flags.Add(type.MethodTable, flags);
         }
 
@@ -331,6 +333,47 @@ internal sealed class ValueReader
         }
     }
 
+    /// <summary>
+    /// What a query can read of an object of <paramref name="type"/> itself, in the order of its fields. Of a struct held
+    /// inline that has fields with names of their own, those are given in its place; a nullable one comes before them, as
+    /// what can be null.
+    /// </summary>
+    /// <param name="type">The type.</param>
+    /// <param name="seenAs">As for <see cref="Resolve"/>.</param>
+    public IEnumerable<FieldPath> Paths(ClrType type, string? seenAs) =>
+        type is { IsArray: false, IsString: false } ? Paths(type, type, seenAs, within: string.Empty, nullable: null, depth: 0) : [];
+
+    private IEnumerable<FieldPath> Paths(ClrType type, ClrType holder, string? seenAs, string within, FieldPath? nullable, int depth)
+    {
+        foreach (string name in holder.Fields.Select(static f => HeapGraph.FieldName(f)).Distinct(StringComparer.Ordinal))
+        {
+            FieldAccess access = Resolve(type, within + name, seenAs);
+            if (access.Problem == ValueForm.Absent)
+            {
+                continue;
+            }
+
+            var field = new FieldPath(within + name, access, nullable);
+            ClrType? inner = access is { Form: ValueForm.Struct, Type.Fields.Length: > 0 } && depth < MaxStructDepth ? access.Type : null;
+            bool canBeNull = access.HasValue.Length > (nullable?.Access.HasValue.Length ?? 0);
+            if (inner is null || canBeNull)
+            {
+                yield return field;
+            }
+
+            foreach (FieldPath held in inner is null ? [] : Paths(type, inner, seenAs, field.Path + ".", canBeNull ? field : nullable, depth + 1))
+            {
+                yield return held;
+            }
+        }
+    }
+
+    /// <summary>A field of an object, or of a struct inside it.</summary>
+    /// <param name="Path">Its name in a query.</param>
+    /// <param name="Access">Where it is.</param>
+    /// <param name="Nullable">The nullable struct that it is there with; null when it always is.</param>
+    public sealed record FieldPath(string Path, FieldAccess Access, FieldPath? Nullable);
+
     // An interface is abstract too.
     private static bool HoldsAnyType(ClrType? declared) => declared is not null && (declared.TypeAttributes.HasFlag(TypeAttributes.Abstract) || declared.DisplayName == "System.Object");
 
@@ -343,7 +386,7 @@ internal sealed class ValueReader
         { IsString: true } => "A string has value(), its text, and length().",
         { IsArray: true } => "An array has length() and, when it holds objects or structs, count().",
         { Fields.Length: 0 } => "It has no fields.",
-        _ => $"{type.DisplayName} has {NameChoices.Of(asked, [.. type.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)])}.",
+        _ => $"{type.DisplayName} has {NameChoices.Of(asked, [.. type.Fields.Select(static f => HeapGraph.FieldName(f)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)])}.",
     };
 
     private static bool IsNullable(ClrType type) => type.DisplayName?.StartsWith("System.Nullable<", StringComparison.Ordinal) == true;
@@ -426,7 +469,7 @@ internal sealed class ValueReader
 
     private static ClrInstanceField? Named(ClrType type, string name, string? seenAs)
     {
-        ClrInstanceField[] named = [.. type.Fields.Where(f => HeapGraph.FieldName(f.Name) == name || f.Name == name)];
+        ClrInstanceField[] named = [.. type.Fields.Where(f => HeapGraph.FieldName(f) == name || f.Name == name)];
         if (named.Length < 2)
         {
             return named is [var only] ? only : null;

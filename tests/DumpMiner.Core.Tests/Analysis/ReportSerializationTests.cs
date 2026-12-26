@@ -16,9 +16,12 @@ public sealed class ReportSerializationTests
     [Fact]
     public void Report_survives_a_round_trip()
     {
-        string json = Serialize(SampleReport.Create());
+        foreach (AnalysisReport report in (AnalysisReport[])[SampleReport.Create(), SampleReport.WithFailFast(), SampleReport.WithComparison(), SampleReport.WithUsage()])
+        {
+            string json = Serialize(report);
 
-        Assert.Equal(json, Serialize(Deserialize(json)));
+            Assert.Equal(json, Serialize(Deserialize(json)));
+        }
     }
 
     [Fact]

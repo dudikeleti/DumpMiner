@@ -97,6 +97,16 @@ public static class MarkdownReport
             WriteFaultingValues(output, values, report.Cases);
         }
 
+        if (report.Comparisons is { } comparisons)
+        {
+            WriteComparisons(output, comparisons, report.Cases);
+        }
+
+        if (report.Usages is { } usages)
+        {
+            WriteUsages(output, usages, report.Cases);
+        }
+
         if (corpus.Failed > 0)
         {
             output.WriteLine("## Failed cases");
@@ -163,6 +173,102 @@ public static class MarkdownReport
     [
         programs, scenario, os, framework, Percent(accuracy.RightValue), Percent(accuracy.WrongValue), Percent(accuracy.Origin),
         Number(accuracy.Incomplete), Number(accuracy.Silent), Number(accuracy.Traps),
+    ];
+
+    private static void WriteComparisons(TextWriter output, ComparisonEvaluation comparisons, IReadOnlyList<CaseResult> cases)
+    {
+        output.WriteLine("## Compared with the other objects");
+        output.WriteLine();
+        output.WriteLine(
+            "Each crash labels how many objects have the type of the one whose value was missing, how many of them are without " +
+            "it too, and what sets those apart, as the living process counted them. Right: every number is right, and what the " +
+            "objects share is what the label says. Wrong: a number is wrong, something is said to be shared that is not " +
+            "labelled, or a trap, which has nothing to compare, was compared. Incomplete: every number is right, but something " +
+            "shared was not found, or the numbers are of every type with the field. Shared: of what is labelled as shared, how " +
+            "much was found, where the analysis followed the value back to its field.");
+        output.WriteLine();
+        Table(
+            output,
+            ["Programs", "Scenario", "OS", "Runtime", "Right", "Wrong", "Shared", "Incomplete", "Silent", "Traps"],
+            [
+                .. Rows("development", comparisons.Development, static s => s.Development),
+                .. Rows("held out", comparisons.HeldOut, static s => s.HeldOut),
+            ]);
+
+        output.WriteLine("### Not compared right");
+        output.WriteLine();
+        TableOrNone(
+            output,
+            ["Case", "Program", "Verdict", "Shared", "Found", "Mistakes"],
+            [
+                .. cases.SelectMany(static c => c.Crashes
+                    .Where(static r => r.Comparison is { } compared && compared.Verdict != (compared.Trap ? ComparisonVerdict.Silent : ComparisonVerdict.Right))
+                    .Select(r => (string[])
+                    [
+                        c.Case, r.Program, r.Comparison!.Verdict.ToString().ToLowerInvariant() + (r.Comparison.Trap ? " (trap)" : ""),
+                        string.Join(", ", r.Comparison.Traits), string.Join(", ", r.Comparison.Found), string.Join(" ", r.Comparison.Mistakes),
+                    ])),
+            ]);
+
+        IEnumerable<string[]> Rows(string programs, ComparisonAccuracy all, Func<ComparisonSlice, ComparisonAccuracy> of) => all.Crashes + all.Traps == 0 ? [] :
+        [
+            Comparison(programs, "all", "", "", all),
+            .. comparisons.Slices.Where(s => of(s).Crashes + of(s).Traps > 0).Select(s => Comparison(programs, s.Scenario, s.Os, s.TargetFramework, of(s))),
+        ];
+    }
+
+    private static string[] Comparison(string programs, string scenario, string os, string framework, ComparisonAccuracy accuracy) =>
+    [
+        programs, scenario, os, framework, Percent(accuracy.RightComparison), Percent(accuracy.WrongComparison), Percent(accuracy.Trait),
+        Number(accuracy.Incomplete), Number(accuracy.Silent), Number(accuracy.Traps),
+    ];
+
+    private static void WriteUsages(TextWriter output, UsageEvaluation usages, IReadOnlyList<CaseResult> cases)
+    {
+        output.WriteLine("## Code that sets and uses the value");
+        output.WriteLine();
+        output.WriteLine(
+            "Each crash labels the methods that use the member whose value was missing, set it, or make an object that has it, " +
+            "and what each did when the living process ran it without the value. Uses: of the methods that fail as the one that " +
+            "crashed did, how many the analysis found. Wrong: of the methods that it said use the value without a check, how " +
+            "many do not fail. Setters: of the methods that set the field, how many it found. Writers: of the methods that " +
+            "leave the field without a value, how many it found. Wrong writers: of the methods that make an object with a " +
+            "value there, how many it said leave it without one.");
+        output.WriteLine();
+        Table(
+            output,
+            ["Programs", "Scenario", "OS", "Runtime", "Uses", "Wrong", "Setters", "Writers", "Wrong writers", "Silent"],
+            [
+                .. Rows("development", usages.Development, static s => s.Development),
+                .. Rows("held out", usages.HeldOut, static s => s.HeldOut),
+            ]);
+
+        output.WriteLine("### Code not found, or found wrong");
+        output.WriteLine();
+        TableOrNone(
+            output,
+            ["Case", "Program", "Uses not found", "Wrong", "Setters not found", "Writers not found", "Wrong writers"],
+            [
+                .. cases.SelectMany(static c => c.Crashes
+                    .Where(static r => r.Usage is { } usage && (usage.Unchecked.Except(usage.Reported).Any() || usage.Wrong.Count + usage.SettersMissed.Count + usage.WritersMissed.Count + usage.MakersWrong.Count > 0))
+                    .Select(r => (string[])
+                    [
+                        c.Case, r.Program, string.Join(", ", r.Usage!.Unchecked.Except(r.Usage.Reported)), string.Join(", ", r.Usage.Wrong),
+                        string.Join(", ", r.Usage.SettersMissed), string.Join(", ", r.Usage.WritersMissed), string.Join(", ", r.Usage.MakersWrong),
+                    ])),
+            ]);
+
+        IEnumerable<string[]> Rows(string programs, UsageAccuracy all, Func<UsageSlice, UsageAccuracy> of) => all.Crashes == 0 ? [] :
+        [
+            Usage(programs, "all", "", "", all),
+            .. usages.Slices.Where(s => of(s).Crashes > 0).Select(s => Usage(programs, s.Scenario, s.Os, s.TargetFramework, of(s))),
+        ];
+    }
+
+    private static string[] Usage(string programs, string scenario, string os, string framework, UsageAccuracy accuracy) =>
+    [
+        programs, scenario, os, framework, Percent(accuracy.Use), Percent(accuracy.WrongUse), Percent(accuracy.Setter), Percent(accuracy.Writer),
+        Percent(accuracy.WrongWriter), Number(accuracy.Silent),
     ];
 
     private static void WriteSeries(TextWriter output, SeriesEvaluation series)

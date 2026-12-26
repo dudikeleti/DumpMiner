@@ -4,6 +4,7 @@
 #if NETFRAMEWORK
 using System.Diagnostics;
 #endif
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -19,6 +20,11 @@ internal static class ScenarioHost
     /// <summary>Line prefix sent once the state is ready to be dumped.</summary>
     public const string ReadyMarker = "DUMPMINER-CORPUS-READY ";
 
+    /// <summary>
+    /// Runs one scenario. The variables of this method are checked in every dump, so the JIT may not leave them out of the
+    /// frame where a scenario turns tiered compilation off.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoOptimization)]
     public static int Run(string name)
     {
         var scenario = ScenarioCatalog.Find(name);
@@ -30,6 +36,12 @@ internal static class ScenarioHost
 
         var context = new ScenarioContext(facts => Send(FactsMarker, Envelope(facts)));
         JsonObject facts = scenario.Arrange(context);
+        if (scenario.OwnProgram is not null)
+        {
+            context.ReportFacts(facts);
+            return 0;
+        }
+
         Send(ReadyMarker, Envelope(facts));
 
         // Keep the state alive until the generator has taken the dump and kills this process.

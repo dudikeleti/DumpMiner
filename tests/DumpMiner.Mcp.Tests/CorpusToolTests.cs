@@ -18,39 +18,18 @@ namespace DumpMiner.Tests.Mcp;
 /// </summary>
 public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<McpServerFixture>
 {
-    public const string CorpusVariable = "DUMPMINER_CORPUS";
     public const string SampleVariable = "DUMPMINER_SAMPLE_OUTPUT";
 
     // Small enough that most corpus dumps list owners over several pages.
     private const long RetainedMinBytes = 64 << 10;
 
-    public static TheoryData<string> Cases()
-    {
-        var data = new TheoryData<string>();
-        foreach (string dump in CorpusPart.Of(CorpusDumps()))
-        {
-            data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
-        }
-
-        if (data.Count == 0)
-        {
-            data.Add("(no corpus)");
-        }
-
-        return data;
-    }
-
-    /// <summary>The main dump of every case of the corpus in <see cref="CorpusVariable"/>.</summary>
-    public static IEnumerable<string> CorpusDumps() =>
-        Environment.GetEnvironmentVariable(CorpusVariable) is { Length: > 0 } root
-            ? Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)
-            : [];
+    public static TheoryData<string> Cases() => CorpusFolder.Rows(CorpusFolder.Cases());
 
     [Theory]
     [MemberData(nameof(Cases))]
     public async Task Every_tool_works_and_matches_the_cli(string id)
     {
-        string dump = CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw SkipNoCorpus();
+        string dump = CorpusFolder.Dump(id);
         McpServerProcess server = fixture.Server;
         var results = new List<(string Schema, string Text)>();
 
@@ -121,6 +100,16 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         {
             JsonElement detail = await Call("get_finding", McpSchemas.FindingDetail.Name, new { handle, findingId = finding.GetProperty("id").GetString() });
             Assert.True(JsonElement.DeepEquals(finding, detail.GetProperty("finding")));
+
+            // The query that a comparison of objects suggests lists the ones it counted.
+            JsonElement[] queries = [.. detail.GetProperty("next").EnumerateArray().Where(static h => h.GetProperty("tool").GetString() == "query_heap")];
+            JsonElement[] compared = [.. detail.GetProperty("evidence").EnumerateObject().Select(static e => e.Value).Where(static e => e.GetProperty("kind").GetString() == "value-comparison" && e.GetProperty("query").ValueKind != JsonValueKind.Null)];
+            Assert.Equal(compared.Count(static e => e.GetProperty("countMissing").GetInt64() > 0), queries.Length);
+            foreach ((JsonElement query, JsonElement comparison) in queries.Zip(compared))
+            {
+                JsonElement listed = await Call("query_heap", McpSchemas.HeapQueryView.Name, query.GetProperty("arguments"));
+                Assert.Equal(comparison.GetProperty("countMissing").GetInt64(), listed.GetProperty("matched").GetProperty("count").GetInt64());
+            }
         }
 
         string[] evidenceIds = [.. overview.GetProperty("evidence").EnumerateObject().Select(p => p.Name)];
@@ -862,7 +851,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
     [InlineData("async-waits.net11.0", null)]
     public async Task List_async_offers_the_calls_that_may_wait_forever(string id, string? gravest)
     {
-        string dump = CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw SkipNoCorpus();
+        string dump = CorpusFolder.Dump(id);
         McpServerProcess server = fixture.Server;
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 
@@ -890,7 +879,7 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
     [Fact]
     public async Task A_minidump_has_no_heap_to_measure()
     {
-        string mini = CorpusDumps().Select(d => Path.Combine(Path.GetDirectoryName(d)!, "dump.mini.dmp")).FirstOrDefault(File.Exists) ?? throw SkipNoCorpus();
+        string mini = CorpusFolder.Any("dump.mini.dmp");
         McpServerProcess server = fixture.Server;
         string handle = (await server.CallOkAsync("open_dump", new { path = mini })).GetProperty("handle").GetString()!;
 
@@ -924,7 +913,6 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(("root:Shop.Cache.Entries", JsonValueKind.Null), (cut.GetProperty("cut").GetString(), cut.GetProperty("matchedReferences").ValueKind));
     }
 
-    internal static Exception SkipNoCorpus() => Xunit.Sdk.SkipException.ForSkip($"Set {CorpusVariable} to a generated corpus to run this test.");
 }
 
 /// <summary>One server for every corpus case, as one agent session would use it.</summary>

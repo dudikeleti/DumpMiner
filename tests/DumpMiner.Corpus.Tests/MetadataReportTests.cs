@@ -29,7 +29,7 @@ public sealed class MetadataReportTests
         var corpusCase = CorpusCase.Load(id);
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
-        ClrModule module = ProgramModule(runtime);
+        ClrModule module = ProgramModule(runtime, corpusCase);
         using PEReader pe = OpenFile(module);
         MetadataReader metadata = pe.GetMetadataReader();
 
@@ -61,7 +61,7 @@ public sealed class MetadataReportTests
         Assert.SkipUnless(corpusCase.Scenario == "deadlock", "Only the deadlock scenario runs Ledger.Transfer.");
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
-        ClrModule module = ProgramModule(runtime);
+        ClrModule module = ProgramModule(runtime, corpusCase);
         using PEReader pe = OpenFile(module);
         MetadataReader metadata = pe.GetMetadataReader();
         MetadataTypeList all = MetadataReport.Read(session, FileName(module), new MetadataOptions { Top = 0 }, TestContext.Current.CancellationToken).Types!;
@@ -104,7 +104,7 @@ public sealed class MetadataReportTests
 
         // The stack's method is compiled, and its descriptor is the one frames name.
         MetadataType ledger = MetadataReport.Read(session, $"{FileName(module)}!{Ledger}", cancellationToken: TestContext.Current.CancellationToken).Type!;
-        ClrMethod transfer = runtime.Threads.SelectMany(static t => t.EnumerateStackTrace()).Select(static f => f.Method)
+        ClrMethod transfer = runtime.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Select(static f => f.Method)
             .First(static m => m?.Name == "Transfer" && m.Type.DisplayName == Ledger)!;
         MetadataMethod reported = Assert.Single(ledger.Members.Methods, static m => m.Name == "Transfer");
         Assert.Equal(Hex.Address(transfer.MethodDesc), reported.MethodDesc);
@@ -119,7 +119,7 @@ public sealed class MetadataReportTests
         Assert.SkipUnless(corpusCase.Scenario == "deadlock", "One scenario is enough.");
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
-        ClrType ledger = ProgramModule(runtime).EnumerateTypeDefToMethodTableMap()
+        ClrType ledger = ProgramModule(runtime, corpusCase).EnumerateTypeDefToMethodTableMap()
             .Select(entry => runtime.GetTypeByMethodTable(entry.MethodTable)).First(static t => t?.DisplayName == Ledger)!;
 
         // ClrMD lists Object's virtual methods among the ledger's, under the ledger, with the tokens of the runtime's
@@ -147,7 +147,7 @@ public sealed class MetadataReportTests
         var corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Scenario == "deadlock", "One scenario is enough.");
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        string module = FileName(ProgramModule(Assert.IsType<ClrRuntime>(session.Runtime)));
+        string module = FileName(ProgramModule(Assert.IsType<ClrRuntime>(session.Runtime), corpusCase));
         MetadataType ledger = MetadataReport.Read(session, $"{module}!{Ledger}", cancellationToken: TestContext.Current.CancellationToken).Type!;
 
         DecompileReport byName = DecompileReport.Read(session, $"{module}!{Ledger}", cancellationToken: TestContext.Current.CancellationToken);
@@ -161,9 +161,8 @@ public sealed class MetadataReportTests
             DecompileReport.Read(session, $"{module}!{transfer.Token}", cancellationToken: TestContext.Current.CancellationToken).Code);
     }
 
-    // The corpus program is DumpMiner.Corpus.dll on .NET and DumpMiner.Corpus.exe on .NET Framework.
-    private static ClrModule ProgramModule(ClrRuntime runtime) =>
-        runtime.EnumerateModules().First(static m => Path.GetFileNameWithoutExtension(FileName(m)) == "DumpMiner.Corpus");
+    private static ClrModule ProgramModule(ClrRuntime runtime, CorpusCase corpusCase) =>
+        runtime.EnumerateModules().First(m => FileName(m) == corpusCase.ProgramFile);
 
     private static string FileName(ClrModule module) => ModuleExtractor.FileNameOf(module.Name ?? string.Empty);
 

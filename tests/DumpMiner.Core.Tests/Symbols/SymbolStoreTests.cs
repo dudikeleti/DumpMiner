@@ -161,6 +161,86 @@ public sealed class SymbolStoreTests : IDisposable
         Assert.Contains(result.Notes, n => n.Contains("connection refused", StringComparison.Ordinal));
     }
 
+    public static TheoryData<string, Func<HttpResponseMessage>> FailuresThatMayPass => new()
+    {
+        { "connection refused", static () => throw new HttpRequestException("connection refused") },
+        { "response ended", static () => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new CutStream(Good[..2])) } },
+        { "answered 408", static () => new HttpResponseMessage(HttpStatusCode.RequestTimeout) },
+        { "answered 429", static () => new HttpResponseMessage(HttpStatusCode.TooManyRequests) },
+        { "answered 503", static () => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) },
+    };
+
+    [Theory]
+    [MemberData(nameof(FailuresThatMayPass), DisableDiscoveryEnumeration = true)]
+    public void A_failure_that_may_pass_is_tried_a_second_time_and_the_notes_say_so(string reason, Func<HttpResponseMessage> fail)
+    {
+        _server.Respond(Url(Primary), () => _server.Requests.Count == 1 ? fail() : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Good) });
+        using var store = Store(Primary);
+
+        var result = store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Equal(SymbolFetchStatus.Downloaded, result.Status);
+        Assert.Equal([Url(Primary), Url(Primary)], _server.Requests);
+        Assert.Equal(2, result.Notes.Count);
+        Assert.StartsWith($"Tried to download {Key} from {Primary.Host} again after a failure: ", result.Notes[0], StringComparison.Ordinal);
+        Assert.Contains(reason, result.Notes[0], StringComparison.Ordinal);
+        Assert.StartsWith("Downloaded ", result.Notes[1], StringComparison.Ordinal);
+        Assert.Equal(result.Path, Assert.Single(CacheFiles()));
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    [InlineData(HttpStatusCode.OK)]
+    public void An_answer_that_a_second_request_would_get_again_is_asked_for_once(HttpStatusCode answer)
+    {
+        _server.Respond(Url(Primary), () => new HttpResponseMessage(answer) { Content = new ByteArrayContent("wrong build"u8.ToArray()) });
+        using var store = Store(Primary);
+
+        store.Fetch(Key, AcceptGood, TestContext.Current.CancellationToken);
+
+        Assert.Single(_server.Requests);
+    }
+
+    [Fact]
+    public void After_a_second_try_failed_too_files_are_tried_once_until_a_download_succeeds()
+    {
+        bool down = true;
+        SymbolKey[] keys = [.. Enumerable.Range(0, 4).Select(static i => SymbolKey.ForElf("libcoreclr.so", [(byte)i], ofRuntime: false))];
+        Array.ForEach(keys, key => _server.Respond(new Uri(Primary, key.RelativePath), () =>
+            down ? throw new HttpRequestException("Network is unreachable") : new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(Good) }));
+        using var store = Store(Primary);
+
+        Assert.Equal(2, RequestsFor(keys[0]));
+        Assert.Equal(1, RequestsFor(keys[1]));
+        down = false;
+        Assert.Equal(1, RequestsFor(keys[2]));
+        down = true;
+        Assert.Equal(2, RequestsFor(keys[3]));
+
+        int RequestsFor(SymbolKey key)
+        {
+            int before = _server.Requests.Count;
+            store.Fetch(key, AcceptGood, TestContext.Current.CancellationToken);
+            return _server.Requests.Count - before;
+        }
+    }
+
+    [Fact]
+    public void Cancelling_the_pause_before_the_second_try_cancels_the_fetch()
+    {
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        _server.Respond(Url(Primary), () =>
+        {
+            cancel.CancelAfter(TimeSpan.FromMilliseconds(50));
+            throw new HttpRequestException("connection refused");
+        });
+        using var store = new SymbolStore(new SymbolStoreOptions { CacheDirectory = _cache, Servers = [Primary], PauseBeforeSecondTry = Timeout.InfiniteTimeSpan }, _server);
+
+        Assert.ThrowsAny<OperationCanceledException>(() => store.Fetch(Key, AcceptGood, cancel.Token));
+        Assert.Single(_server.Requests);
+    }
+
     [Fact]
     public void A_failed_download_says_where_to_put_the_file_as_an_offline_miss_does()
     {
@@ -401,7 +481,7 @@ public sealed class SymbolStoreTests : IDisposable
     private SymbolStore Store(params Uri[] servers) => Store(offline: false, servers);
 
     private SymbolStore Store(bool offline, params Uri[] servers) =>
-        new(new SymbolStoreOptions { CacheDirectory = _cache, Servers = servers, Offline = offline }, _server);
+        new(new SymbolStoreOptions { CacheDirectory = _cache, Servers = servers, Offline = offline, PauseBeforeSecondTry = TimeSpan.Zero }, _server);
 
     // The files kept, without the locks of those that write them.
     private string[] CacheFiles() => [.. Directory.GetFiles(_cache, "*", SearchOption.AllDirectories).Where(f => !f.StartsWith(Path.Combine(_cache, ".locks"), StringComparison.Ordinal))];

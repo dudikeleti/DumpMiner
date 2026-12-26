@@ -36,6 +36,7 @@ public sealed class HostServer : IAsyncDisposable
     private readonly AnalysisRunner _runner;
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _running = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<Task, byte> _requests = new();
+    private readonly IdleCollector _idle = new();
 
     // The report each dump's last analysis returned to the page, stopped ones too, until the page closes the dump: explain
     // explains what the page shows. Kept by the host, not the registry, so a dump that the registry closed to open
@@ -105,6 +106,7 @@ public sealed class HostServer : IAsyncDisposable
             }
             finally
             {
+                _idle.Dispose();
                 _rpc.Dispose();
             }
         }
@@ -202,6 +204,7 @@ public sealed class HostServer : IAsyncDisposable
 
     private async Task ServeRequestAsync(JsonElement id, string key, string method, JsonElement parameters, CancellationTokenSource cancellation)
     {
+        _idle.Enter();
         try
         {
             Func<Task> answer = await DispatchAsync(id, method, parameters, cancellation.Token).ConfigureAwait(false);
@@ -219,6 +222,7 @@ public sealed class HostServer : IAsyncDisposable
             // Only this request's own entry: a later request may already use the ID.
             _running.TryRemove(KeyValuePair.Create(key, cancellation));
             cancellation.Dispose();
+            _idle.Exit();
         }
     }
 

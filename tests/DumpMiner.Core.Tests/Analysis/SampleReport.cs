@@ -15,6 +15,20 @@ internal static class SampleReport
     private static readonly ThreadRef Worker = new() { ManagedThreadId = 4, OSThreadId = 1234 };
     private static readonly ThreadRef Other = new() { ManagedThreadId = 5, OSThreadId = 1235 };
 
+    /// <summary>The stack of a static constructor's exception, as .NET keeps it.</summary>
+    public static KeptStackText KeptStack { get; } = new()
+    {
+        Lines =
+        [
+            "at System.GC.AllocateUninitializedArray[T](Int32 length, Boolean pinned)",
+            @"at Shop.Quotas.Read(String path) in C:\src\Shop\Quotas.cs:line 12",
+            "at Shop.Quotas..cctor()",
+        ],
+        LineCount = 3,
+        LineCountIsLowerBound = false,
+        ThrownIn = "Shop.Quotas.Read",
+    };
+
     private static readonly Frame[] Stack =
     [
         new() { Kind = FrameKind.Runtime, Name = "HelperMethodFrame", InstructionPointer = "0x0" },
@@ -33,7 +47,11 @@ internal static class SampleReport
             [new RuntimeSummary(RuntimeKind.Core, "11.0.0", "11.0.26.53018", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", new DacCandidate("/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so", DacSource.RuntimeDirectory, DacVerification.BuildIdentity), [], 12, 1_048_576, 1, true, false, null, null)])
         {
             EntryAssembly = "Shop",
-            ProgramFiles = new ProgramFiles("/srv/shop", Modules: 3, Readable: 1, [new("Shop.Ledger.dll", OtherBuildInFolder: true), new("Shop.Mail.dll", OtherBuildInFolder: false)]),
+            ProgramFiles = new ProgramFiles("/srv/shop", Modules: 3, Readable: 1,
+            [
+                new("Shop.Ledger.dll", OtherBuildInFolder: true) { LoadedFromMemory = false, Count = 1 },
+                new("Shop.Mail.dll", OtherBuildInFolder: false) { LoadedFromMemory = false, Count = 1 },
+            ]),
         },
         Status = AnalysisStatus.Partial,
         Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = "Threads 4 and 5 are deadlocked on two Shop.Account locks.", FindingIds = ["F1"] },
@@ -128,7 +146,8 @@ internal static class SampleReport
                         Basis = [FaultingValueBasis.Read, FaultingValueBasis.Instruction],
                         SetSince = false,
                     },
-                    InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false },
+                    InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false, KeptStack = KeptStack },
+                    InnerExceptionCount = 3,
                 },
             },
             ["E7"] = new ActivityEvidence
@@ -252,6 +271,144 @@ internal static class SampleReport
         return sample with { Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = text, FindingIds = ["F3"] }, Findings = [.. sample.Findings, finding] };
     }
 
+    /// <summary>
+    /// The report with a finding that says how the object without a value in the exception of <c>E6</c> compares with the
+    /// others of its type: F3 of rule DM9011, which cites evidence E9. The objects share <see cref="SharedText"/>.
+    /// </summary>
+    public static AnalysisReport WithComparison()
+    {
+        AnalysisReport sample = Create();
+        const string text = "Of the 420 live Shop.Account objects, 3 have null in Owner, and Source is the same in all 3 of them, and in 5 of the others.";
+        var finding = new Finding
+        {
+            Id = "F3",
+            RuleId = "DM9011",
+            Problem = "missing-value",
+            Role = FindingRole.Info,
+            Severity = Severity.Info,
+            Confidence = Confidence.High,
+            Message = new FindingMessage
+            {
+                Text = text,
+                Template = "Of the {0} live {1} objects, {2} have null in {3}, and {5} is the same in {4} of them, and in {6} of the others.",
+                Arguments = [.. ((string[])["420", "Shop.Account", "3", "Owner", "all 3", "Source", "5"]).Select(static a => new MessageArgument { Text = a, EvidenceId = "E9" })],
+            },
+            Subjects = [Subject.Field("Shop.Account.Owner"), Subject.Type("Shop.Account")],
+            EvidenceIds = ["E9", "E6"],
+            NotChecked = [],
+        };
+        return sample with
+        {
+            Findings = [.. sample.Findings, finding],
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E9"] = Comparison },
+            Rules = [.. sample.Rules, Run("DM9011", "missing-value", RuleCost.Heap, RuleOutcome.Found, findingIds: ["F3"])],
+        };
+    }
+
+    /// <summary>
+    /// The report with a finding that lists the code that sets and uses the field that had no value in the exception of
+    /// <c>E6</c>: F3 of rule DM9012, which cites evidence E9. An expression of the code quotes <see cref="QuotedText"/>.
+    /// </summary>
+    public static AnalysisReport WithUsage()
+    {
+        AnalysisReport sample = Create();
+        var finding = new Finding
+        {
+            Id = "F3",
+            RuleId = "DM9012",
+            Problem = "missing-value",
+            Role = FindingRole.Info,
+            Severity = Severity.Info,
+            Confidence = Confidence.High,
+            Message = new FindingMessage
+            {
+                Text = "Shop.Account.Owner is set to null in Shop.Ledger.Release. It is also used in 14 other places without a check for null there.",
+                Template = "{0} is set to null in {1}. It is also used in {2} without a check for null there.",
+                Arguments = [.. ((string[])["Shop.Account.Owner", "Shop.Ledger.Release", "14 other places"]).Select(static a => new MessageArgument { Text = a, EvidenceId = "E9" })],
+            },
+            Subjects = [Subject.Field("Shop.Account.Owner")],
+            EvidenceIds = ["E9", "E6"],
+            NotChecked = [],
+        };
+        return sample with
+        {
+            Findings = [.. sample.Findings, finding],
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E9"] = new MemberUsageEvidence { Title = "Code that sets and uses Shop.Account.Owner", Usage = Usage } },
+            Rules = [.. sample.Rules, Run("DM9012", "missing-value", RuleCost.Stacks, RuleOutcome.Found, findingIds: ["F3"])],
+        };
+    }
+
+    /// <summary>A text in the code of <see cref="Usage"/>.</summary>
+    public const string QuotedText = "acting owner";
+
+    /// <summary>A place of each kind in the code, of which the last expression quotes a text.</summary>
+    public static MemberUsage Usage { get; } = new()
+    {
+        Member = "Shop.Account.Owner",
+        Kind = MemberKind.Field,
+        Parameters = null,
+        Module = "Shop.dll",
+        MetadataToken = "0x04000012",
+        Type = "Shop.Customer",
+        Missing = MissingValue.Null,
+        Sets = new MemberSets(
+            Total: 2,
+            CountClearing: 1,
+            Skip: 0,
+            Truncated: false,
+            [
+                new MemberSet { Method = "Shop.Ledger.Release", Module = "Shop.dll", MetadataToken = "0x06000021", ILOffset = 9, Source = new SourceLocation("/src/Shop/Ledger.cs", 88, 13), Expression = "null", Clears = true, InConstructor = false, Parameter = null },
+                new MemberSet { Method = "Shop.Account.Account", Module = "Shop.dll", MetadataToken = "0x06000007", ILOffset = 8, Source = new SourceLocation("/src/Shop/Account.cs", 14, 9), Expression = "owner", Clears = false, InConstructor = true, Parameter = "owner" },
+            ]),
+        Creations = new MemberCreations(
+            Total: 1,
+            Skip: 0,
+            Truncated: false,
+            [new MemberCreation { Method = "Shop.Import.Read", Module = "Shop.Import.dll", MetadataToken = "0x06000003", ILOffset = 26, Source = null, Type = "Shop.Account", Sometimes = true }]),
+        Uses = new MemberUses(
+            Total: 14,
+            Skip: 0,
+            Truncated: true,
+            [
+                new MemberUse { Method = "Shop.Mail.Greet", Module = "Shop.dll", MetadataToken = "0x06000031", ILOffset = 6, Source = new SourceLocation("/src/Shop/Mail.cs", 23, 27), Expression = "account.Owner", Kind = MemberUseKind.Dereferenced, Target = "Shop.Customer.Name" },
+                new MemberUse { Method = "Shop.Mail.Remind", Module = "Shop.dll", MetadataToken = "0x06000032", ILOffset = 17, Source = new SourceLocation("/src/Shop/Mail.cs", 31, 9), Expression = $"accounts[\"{QuotedText}\"].Owner", Kind = MemberUseKind.Passed, Target = "Shop.Mail.Send" },
+            ]),
+        CountReaders = 17,
+        NotFollowed = ["Shop.Rules.Evaluate"],
+        CountModules = 6,
+        ModulesNotRead = ["Shop.Plugins.dll"],
+    };
+
+    /// <summary>The text that the objects of <see cref="Comparison"/> share.</summary>
+    public const string SharedText = "import of 14 March";
+
+    /// <summary>A comparison with a trait of each kind of value that is withheld, or is not.</summary>
+    public static ValueComparisonEvidence Comparison { get; } = new()
+    {
+        Title = "3 of 420 live Shop.Account objects have null in Owner",
+        Missing = MissingValue.Null,
+        Field = "Shop.Account.Owner",
+        Type = "Shop.Account",
+        Compared = ComparedGroup.Type,
+        Count = 420,
+        CountMissing = 3,
+        CountNotRead = 0,
+        Used = [new ObjectRef { Address = "0x7f1000", Type = "Shop.Account" }],
+        Traits =
+        [
+            new SharedTrait { Kind = TraitKind.Value, Field = "Source", Value = new HeapQueryValue { Kind = QueryValueKind.Text, Text = SharedText }, Count = 3, CountOfOthers = 5, Used = true },
+            new SharedTrait { Kind = TraitKind.Value, Field = "State", Value = new HeapQueryValue { Kind = QueryValueKind.Integer, Text = "4", Member = "Frozen" }, Count = 3, CountOfOthers = 12, Used = true },
+            new SharedTrait { Kind = TraitKind.Empty, Field = "Entries", Value = null, Count = 3, CountOfOthers = 31, Used = false },
+        ],
+        NoTraits = null,
+        Query = new HeapQuery
+        {
+            From = new HeapQuerySource { Type = "Shop.Account" },
+            Where = [new HeapQueryCondition { Field = "Owner", Op = QueryOperator.Eq, Value = QueryLiteral.Null }],
+            Show = ["Source", "State", "Entries"],
+        },
+    };
+
     private static RuleRun Run(
         string id,
         string problem,
@@ -275,4 +432,31 @@ internal static class SampleReport
             EvidenceIds = evidenceIds ?? [],
             Subjects = subjects ?? [],
         };
+
+    /// <summary>
+    /// A report of <paramref name="findings"/> findings, each of <paramref name="threadsEach"/> threads that threw an exception,
+    /// with an exception as the evidence for each thread.
+    /// </summary>
+    public static AnalysisReport WithManyThrown(int findings, int threadsEach)
+    {
+        AnalysisReport sample = Create();
+        Evidence thrown = sample.Evidence["E6"];
+        Finding[] all =
+        [
+            .. Enumerable.Range(0, findings).Select(i => sample.Findings[0] with
+            {
+                Id = $"F{i + 1}",
+                Message = new FindingMessage { Text = $"Threads were throwing in place {i}.", Template = $"Threads were throwing in place {i}.", Arguments = [] },
+                Subjects = [.. Enumerable.Range(0, threadsEach).Select(t => Subject.Thread((i * threadsEach) + t + 1))],
+                EvidenceIds = [.. Enumerable.Range(0, threadsEach).Select(t => $"E{(i * threadsEach) + t + 1}")],
+            }),
+        ];
+        return sample with
+        {
+            Findings = all,
+            Links = [],
+            Evidence = all.SelectMany(static f => f.EvidenceIds).ToDictionary(static id => id, _ => thrown),
+            Rules = [sample.Rules[0] with { FindingIds = [.. all.Select(static f => f.Id)], EvidenceIds = [] }],
+        };
+    }
 }

@@ -60,6 +60,12 @@ internal sealed class FaultingValueFinder
     /// <summary>The value the failing instruction used, traced back through the native code; null when it was not read.</summary>
     public NativeValue? Native { get; private set; }
 
+    /// <summary>
+    /// The file with the code of the first method of the program that failed, or passed the value on, when neither the dump
+    /// nor this machine has that code, so it was not searched; null when it was, or when the exception tells of no value.
+    /// </summary>
+    public string? MissingFile { get; private set; }
+
     public CrashStack Stack => _stack;
 
     public ExpressionReader Reader => _expressions;
@@ -84,26 +90,42 @@ internal sealed class FaultingValueFinder
                 finder.Divided();
                 break;
             case "System.ArgumentNullException":
-                finder.Guarded(exception.AsObject().ReadStringField("_paramName"));
+                // Read as an object: ClrMD can describe the field without its type, and ReadStringField then throws. A name
+                // that the dump lacks is not the same as no name.
+                if (!exception.AsObject().TryReadObjectField("_paramName", out ClrObject parameter) || parameter is { IsNull: false, Type: not { IsString: true } })
+                {
+                    return null;
+                }
+
+                finder.Guarded(parameter.IsNull ? null : parameter.AsString());
                 break;
             default:
                 finder.Unwrapped();
                 break;
         }
 
+        if (finder.Found is null && (finder._refused || type is "System.NullReferenceException" or "System.DivideByZeroException")
+            && stack.Frames.FirstOrDefault(static f => CodeReader.IsOfProgram(f.Method.Type.Module)) is { Method: var failed } && code.Lacks(failed))
+        {
+            finder.MissingFile = CodeTarget.FileName(failed.Type.Module);
+        }
+
         return finder;
     }
 
-    /// <summary>What was found, for a reader: the expression, the places that held the value, and what shows it. Null when nothing was found.</summary>
+    /// <summary>
+    /// What was found, for a reader: the expression, the places that held the value, and what shows it, with where on the
+    /// heap and from which member it came when that is known. Null when nothing was found.
+    /// </summary>
     /// <param name="sources">The debug information of the dump's modules, for the names of variables.</param>
-    public FaultingValue? Describe(SourceLines sources)
+    public (FaultingValue Value, MissingPlace? Place, MissingOrigin? Origin)? Describe(SourceLines sources)
     {
         if (Found is not { } found)
         {
             return null;
         }
 
-        var tracer = new ValueTracer(_stack, _calls, _expressions, _origins, sources, _session.Target.DataReader, _zero);
+        var tracer = new ValueTracer(_stack, _calls, _expressions, _origins, new ExpressionText(sources), sources, _session.Target.DataReader, _zero);
         ValueTrace trace = tracer.Trace(found.Place, found.Frame, Native);
         List<FaultingValueBasis> basis = [];
         if (found.Missing == true)
@@ -121,7 +143,7 @@ internal sealed class FaultingValueFinder
             basis.Add(FaultingValueBasis.Exception);
         }
 
-        return new FaultingValue
+        var value = new FaultingValue
         {
             Missing = _zero ? MissingValue.Zero : MissingValue.Null,
             Expression = trace.Expression,
@@ -132,6 +154,32 @@ internal sealed class FaultingValueFinder
             Basis = basis.Count == 0 ? [FaultingValueBasis.OnlyCandidate] : basis,
             SetSince = found.Missing == false,
         };
+        return (value, trace.Place, trace.Origin is { } origin ? new MissingOrigin(origin, Failed(found.Place, trace.Last)) : null);
+    }
+
+    // The statements that the frames stopped in on the value's way from where it was read to where it was used, with those of
+    // the methods that the compiler put into them.
+    private List<CodePart> Failed(CodePlace used, (CodePlace Place, int Frame) read)
+    {
+        List<CodePart> parts = [];
+        foreach (CrashFrame frame in _stack.Frames.Take(read.Frame + 1))
+        {
+            if (frame.Flow is { Method: var method })
+            {
+                (int start, int end) = frame.Statement ?? (0, method.Operations.Count);
+                parts.Add(new CodePart(method, start, end));
+            }
+        }
+
+        foreach (CodePlace place in (CodePlace[])[used, read.Place])
+        {
+            for (CodeScope? scope = place.Scope; scope?.Caller is not null; scope = scope.Caller)
+            {
+                parts.Add(new CodePart(scope.Flow.Method, 0, scope.Flow.Method.Operations.Count));
+            }
+        }
+
+        return parts;
     }
 
     // An instruction read or wrote memory through a pointer that was null.
@@ -230,8 +278,7 @@ internal sealed class FaultingValueFinder
             {
                 if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer)
                 {
-                    // A stub is refused only the object of the call.
-                    Agreement shape = throughCall ? operation.Code == OpCodes.Callvirt ? Agreement.Agrees : Agreement.Contradicts
+                    Agreement shape = throughCall ? ThroughCall(operation, native?.Displacement)
                         : only is not null ? Agreement.Agrees
                         : native?.Displacement is { } displacement ? Shape(operation, displacement) : Agreement.Unknown;
                     candidates.Add(Weigh(operation, pointer, at, shape, Native));
@@ -571,6 +618,9 @@ internal sealed class FaultingValueFinder
         return type?.Kind is ClrElementType.Var or ClrElementType.MVar;
     }
 
+    // Whether the field's value can have fields of its own.
+    private static bool CanBeStruct(CodeMember field) => field.ValueType.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.GenericInstantiation;
+
     private static CodeMember? FieldOf(ScopedOperation operation) => operation.Scope.Flow.FieldAt(operation.Index);
 
     // Whether the operation asks for memory as far from its pointer as the instruction did.
@@ -587,7 +637,7 @@ internal sealed class FaultingValueFinder
 
             long start = offset + sizeof(ulong);
             return displacement == start ? Agreement.Agrees
-                : displacement == 0 || (displacement > start && field.ValueType.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.GenericInstantiation) ? Agreement.Unknown
+                : displacement == 0 || (displacement > start && CanBeStruct(field)) ? Agreement.Unknown
                 : Agreement.Contradicts;
         }
 
@@ -609,6 +659,18 @@ internal sealed class FaultingValueFinder
 
         // An array: its length is read before an element is.
         return displacement == sizeof(ulong) ? Agreement.Agrees : displacement == 0 || (displacement > sizeof(ulong) && code != OpCodes.Ldlen) ? Agreement.Unknown : Agreement.Contradicts;
+    }
+
+    // The same of what the method called. A stub is refused only the object of the call; a helper, the place of a field in an
+    // object, which it stores a reference in or copies a struct from: anything else the method reads itself.
+    private Agreement ThroughCall(ScopedOperation operation, long? displacement)
+    {
+        OpCode code = operation.Code;
+        bool passes = code == OpCodes.Callvirt || code == OpCodes.Stfld || code == OpCodes.Ldflda || (code == OpCodes.Ldfld && CanBeStruct(FieldOf(operation)!));
+        return !passes ? Agreement.Contradicts
+            : displacement is null ? Agreement.Unknown
+            : displacement == 0 ? code == OpCodes.Callvirt ? Agreement.Agrees : Agreement.Contradicts
+            : Shape(operation, displacement.Value);
     }
 
     // The position of the innermost frame of the program's own code; -1 when there is none.

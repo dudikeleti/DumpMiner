@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Corpus.Scenarios.Listings;
@@ -43,6 +44,9 @@ internal sealed class RegexScenario : Scenario
 
     /// <summary>Trap: one thread scans a large feed with a linear regular expression.</summary>
     public static RegexScenario Scan { get; } = new(Variant.Scan);
+
+    // Holds the timer of the scan until the dump.
+    private static System.Threading.Timer? Ticker { get; set; }
 
     public override string Name => _variant switch
     {
@@ -148,13 +152,24 @@ internal sealed class RegexScenario : Scenario
             FeedImport.CountSkus(feed);
         });
         ScenarioContext.WaitUntil(() => FeedImport.Scanning == 1, "the import scans");
-        Thread.Sleep(500);
+
+        // The pool measures the process's CPU use every half second while it has work, which the ticks are. The dump holds the
+        // last measurement only, and on a machine with other work to do that can miss the scan, so another is waited for.
+        int ticks = 0;
+        Ticker = new System.Threading.Timer(_ => Interlocked.Increment(ref ticks), null, TimeSpan.Zero, TimeSpan.FromMilliseconds(100));
+        Type pool = typeof(ThreadPool).Assembly.GetType("System.Threading.PortableThreadPool", throwOnError: true)!;
+        object instance = pool.GetField("ThreadPoolInstance", BindingFlags.Static | BindingFlags.Public)!.GetValue(null)!;
+        FieldInfo measured = pool.GetField("_cpuUtilization", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        ScenarioContext.WaitUntil(
+            () => Volatile.Read(ref ticks) is >= 20 and var passed && (passed >= 100 || (int)measured.GetValue(instance)! * Environment.ProcessorCount >= 85),
+            "the pool has measured the CPU use");
         return new JsonObject
         {
             ["scanMethod"] = "DumpMiner.Corpus.Scenarios.Listings.FeedImport.CountSkus",
             ["scanThread"] = id,
             ["pattern"] = FeedImport.SkuPattern,
             ["inputLength"] = feed.Length,
+            ["processors"] = Environment.ProcessorCount,
         };
     }
 }

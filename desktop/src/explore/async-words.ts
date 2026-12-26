@@ -59,7 +59,10 @@ export const TIMER_KIND: Readonly<Record<TimerKind, string>> = {
 
 const decimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
-/** A time in milliseconds, in the largest unit that keeps it a whole number or one decimal: 1.5 min, 2 h. */
+/**
+ * A time in milliseconds, exactly, in the largest unit that needs at most one decimal for it: 2 h, 1.5 min, but 100 s, as
+ * HttpClient's timeout is set in code, since 1.7 min would be another time.
+ */
 export function duration(ms: number): string {
     const units: readonly [number, string][] = [
         [3_600_000, 'h'],
@@ -67,7 +70,7 @@ export function duration(ms: number): string {
         [1_000, 's'],
     ];
     for (const [size, unit] of units) {
-        if (ms >= size) {
+        if (ms >= size && (ms * 10) % size === 0) {
             return `${decimal.format(ms / size)}${NBSP}${unit}`;
         }
     }
@@ -137,6 +140,7 @@ export function asyncSummary(report: AsyncReport): string {
 const VERDICTS: readonly (readonly [keyof WaitCounts, string, string])[] = [
     ['hung', 'waits forever', 'wait forever'],
     ['unheldLock', 'waits for a lock nothing holds', 'wait for a lock nothing holds'],
+    ['unreadChannel', 'waits to write to a full channel nothing reads', 'wait to write to a full channel nothing reads'],
     ['onlyStaticFields', 'can end only through a static field', 'can end only through a static field'],
     ['notChecked', 'not checked', 'not checked'],
     ['canEnd', 'can still end', 'can still end'],
@@ -158,8 +162,9 @@ function stuckWords(methods: AsyncReport['methods']): string {
 
     const total = (key: keyof WaitCounts): number => checked.reduce((sum, m) => sum + (m.waits?.[key] ?? 0), 0);
     const parts = [
-        [total('hung'), 'wait forever: nothing but calls that wait reaches what they wait for'],
+        [total('hung'), 'wait forever: no code can complete what they wait for'],
         [total('unheldLock'), 'wait for a lock that nothing that can still run holds'],
+        [total('unreadChannel'), 'wait to write to a full channel that nothing that can still run reads'],
         [total('onlyStaticFields'), 'share a wait that only static fields can end'],
     ] as const;
     const stuck = parts.filter(([n]) => n > 0).map(([n, words]) => `${plural(n, 'call')} ${words}`);
@@ -172,6 +177,8 @@ const WAIT_KIND: Readonly<Record<ChainWait['kind'], string>> = {
     semaphore: 'a SemaphoreSlim',
     'never-started': 'a task that was never started',
     'value-task-source': 'the source of a ValueTask',
+    circle: 'a call that waits for them',
+    'application-start': 'the application to have started',
 };
 
 /** What the task a chain starts at is, whether code can still complete it, and what reaches it, in words. */
@@ -181,9 +188,19 @@ export function chainWaitWords(wait: ChainWait): string {
     const field = wait.field === null ? 'a field' : csharpMember(wait.field);
     switch (wait.verdict) {
         case 'hung':
+            if (wait.kind === 'circle') {
+                return 'The calls await each other in a circle, so none can complete: they wait forever.';
+            }
+
+            if (wait.kind === 'application-start') {
+                return 'The calls wait for the application to have started, and its host signals that only once they have returned: it never starts.';
+            }
+
             return `The calls wait for ${what} that nothing but calls that wait references, so no code can complete it: they wait forever.`;
         case 'unheld-lock':
             return `The calls wait for ${what} that ${field} keeps as a lock, and no call or thread that can still run holds it: unless code releases it through that field, they wait forever.`;
+        case 'unread-channel':
+            return `The calls wait to write to ${wait.field === null ? 'a channel' : `the channel ${csharpMember(wait.field)}`} that is full, and no async call, thread or timer that can still run reads it: they wait forever unless code that did not run yet does.`;
         case 'only-static-fields':
             return `The calls wait for ${what} that only ${from ?? 'static fields of the program'} references besides the calls that wait: they wait forever unless code reads it and completes it.`;
         case 'not-checked':
@@ -307,6 +324,12 @@ export function alike(nodes: readonly AwaitNode[]): AwaitNode[][] {
 
     return [...groups.values()];
 }
+
+/**
+ * The frames, once for each object. Chains that lead to the same call each list it, and so does a chain that reaches it
+ * in two ways, so frames that wait alike can be fewer objects.
+ */
+export const objectsOf = (nodes: readonly AwaitNode[]): AwaitNode[] => [...new Map(nodes.map((n) => [n.frame.address, n])).values()];
 
 /** What a chain's frames do, which tells chains that wait the same way apart from others. */
 export const chainSignature = (chain: AsyncChain): string =>

@@ -31,20 +31,27 @@ public sealed class ThreadTableTests
             return;
         }
 
-        // Read here from the runtime's own stack walk, whole: the corpus program's Main runs the scenario and waits, in the
-        // foreground, called from native code; from .NET 11 on, the runtime calls it from Environment.CallEntryPoint.
+        // Read here from the runtime's own stack walk, whole: the program's Main runs or waits, in the foreground, called from native code; from .NET 11 on, the runtime calls it from Environment.CallEntryPoint.
         int[] startedInMain =
         [
             .. dump.Runtime.Threads
                 .Where(t => t.IsAlive && (t.State & ClrThreadState.TS_Background) == 0)
-                .Where(t => OpenDump.Frames(t) is [.., var outermost] && (outermost is "Program.<Main>$" or "System.Environment.CallEntryPoint"))
+                .Where(t => OpenDump.Frames(t) is [.., var outermost] && (outermost is "Program.<Main>$" or "TeaShop.Program.Main" or "System.Environment.CallEntryPoint"))
                 .Select(t => t.ManagedThreadId),
         ];
+        IDataReader reader = dump.Runtime.DataTarget.DataReader;
+        if (corpusCase.Scenario == "damaged-reference" && (reader.TargetPlatform, reader.Architecture) != (OSPlatform.Linux, Architecture.X64) && startedInMain is [])
+        {
+            // Main crashed in the runtime's own code, which its walk gets past only from the registers that native unwinding
+            // finds: without them, only Linux tells the thread.
+            Assert.Equal(reader.TargetPlatform == OSPlatform.Linux ? [(uint)reader.ProcessId] : [], main.Select(static t => t.OSThreadId));
+            return;
+        }
+
         ThreadDetails thread = Assert.Single(main);
         Assert.Equal([thread.ManagedThreadId!.Value], startedInMain);
 
         // Linux names the main thread by the process's ID; Windows lists the process's first thread first.
-        IDataReader reader = dump.Runtime.DataTarget.DataReader;
         if (reader.TargetPlatform == OSPlatform.Linux)
         {
             Assert.Equal((uint)reader.ProcessId, thread.OSThreadId);
@@ -53,6 +60,19 @@ public sealed class ThreadTableTests
         {
             Assert.Equal(0, thread.DebuggerIndex);
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_dump_s_summary_counts_the_threads_the_thread_report_groups(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(
+            corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+        ThreadReport report = ThreadReport.Read(session, TestContext.Current.CancellationToken);
+
+        Assert.Equal(report.Threads, Assert.Single(session.Summary.Runtimes).Threads);
+        Assert.Equal(report.Threads, report.Groups.Sum(g => g.Threads.Count));
     }
 
     [Theory]

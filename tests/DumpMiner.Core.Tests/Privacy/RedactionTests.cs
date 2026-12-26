@@ -122,6 +122,42 @@ public sealed class RedactionTests
         Assert.Equal(0, none);
     }
 
+    [Fact]
+    public void String_literals_are_withheld_from_a_sentence_about_an_inner_exception()
+    {
+        AnalysisReport report = SampleReport.WithMissingValue();
+        var thrown = (ExceptionEvidence)report.Evidence["E6"];
+        var evidence = new Dictionary<string, Evidence>(report.Evidence)
+        {
+            ["E6"] = thrown with { Exception = thrown.Exception with { FaultingValue = null, InnerException = thrown.Exception.InnerException! with { FaultingValue = thrown.Exception.FaultingValue } } },
+        };
+
+        Finding finding = Redaction.WithoutStringLiterals(report.Findings[^1], evidence, out int withheld);
+
+        Assert.Equal((1, false), (withheld, finding.Message.Text.Contains("images", StringComparison.Ordinal)));
+    }
+
+    // The program can put any text there, as it can in a message.
+    [Fact]
+    public void A_line_of_a_kept_stack_that_is_no_frame_is_withheld()
+    {
+        KeptStackText stack = SampleReport.KeptStack with
+        {
+            Lines = [.. SampleReport.KeptStack.Lines, "--- End of stack trace from previous location ---", "Card 4111 1111 1111 1111 was refused", "bei Kasse.Beleg.Drucken()"],
+        };
+
+        Assert.Equal([.. SampleReport.KeptStack.Lines, "--- End of stack trace from previous location ---", Redaction.MessagePlaceholder, "bei Kasse.Beleg.Drucken()"], Redaction.FramesOnly(stack).Lines);
+        Assert.Same(SampleReport.KeptStack, Redaction.FramesOnly(SampleReport.KeptStack));
+    }
+
+    [Theory]
+    [InlineData(@"at Shop.Quotas.Read(String path) in C:\Users\Jane Doe\Shop\Quotas.cs:line 12", "at Shop.Quotas.Read(String path) in Quotas.cs:line 12")]
+    [InlineData("at Shop.Quotas.Read() in /home/jane/shop (old)/Quotas.cs:line 12", "at Shop.Quotas.Read() in Quotas.cs:line 12")]
+    [InlineData(@"bei Shop.Quotas.Read() in C:\Shop\Quotas.cs:Zeile 12.", "bei Shop.Quotas.Read() in Quotas.cs:Zeile 12.")]
+    [InlineData("at Shop.Quotas..cctor()", "at Shop.Quotas..cctor()")]
+    public void A_line_of_a_kept_stack_names_the_file_without_its_folder(string line, string expected) =>
+        Assert.Equal([expected], Redaction.WithFileNames(SampleReport.KeptStack with { Lines = [line] }).Lines);
+
     [Theory]
     [InlineData("""rates["EUR"].Value""", """rates["<withheld>"].Value""")]
     [InlineData("""Find("a \"quoted\" key", 3)["b\\"].Next""", """Find("<withheld>", 3)["<withheld>"].Next""")]

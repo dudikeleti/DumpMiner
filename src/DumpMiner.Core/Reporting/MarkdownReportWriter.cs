@@ -11,6 +11,9 @@ namespace DumpMiner.Reporting;
 /// <summary>Writes a report as Markdown, for people: the verdict, each finding with its evidence, and every rule's outcome.</summary>
 public static class MarkdownReportWriter
 {
+    /// <summary>The most pieces of evidence of one kind shown under a finding.</summary>
+    private const int MostAlike = 10;
+
     private static readonly CultureInfo Invariant = CultureInfo.InvariantCulture;
 
     /// <summary>Writes <paramref name="report"/> to <paramref name="writer"/>.</summary>
@@ -85,7 +88,8 @@ public static class MarkdownReportWriter
                 writer.WriteLine($"It {(link.Relation == CausalRelation.Causes ? "causes" : "contributes to")} {link.To}.");
             }
 
-            foreach (string id in finding.EvidenceIds)
+            string[] shown = ReportExcerpt.FirstEvidence(report, finding.EvidenceIds, MostAlike);
+            foreach (string id in shown)
             {
                 writer.WriteLine();
                 if (shownUnder.TryGetValue(id, out string? first))
@@ -95,12 +99,19 @@ public static class MarkdownReportWriter
                 }
 
                 shownUnder.Add(id, finding.Id);
-                WriteEvidence(id, report.Evidence[id], writer);
+                WriteEvidence(id, report.Evidence[id], report.Dump.Path, writer);
+            }
+
+            if (finding.EvidenceIds.Count > shown.Length)
+            {
+                int more = finding.EvidenceIds.Count - shown.Length;
+                writer.WriteLine();
+                writer.WriteLine(string.Create(Invariant, $"{more:N0} more {(more == 1 ? "piece" : "pieces")} of evidence like {(more == 1 ? "this" : "these")}: the JSON report (`--format json`) has {(more == 1 ? "it" : "them")}."));
             }
         }
     }
 
-    private static void WriteEvidence(string id, Evidence evidence, TextWriter writer)
+    private static void WriteEvidence(string id, Evidence evidence, string dumpPath, TextWriter writer)
     {
         writer.WriteLine($"**{id}.** {Escape(evidence.Title)}");
         switch (evidence)
@@ -120,13 +131,21 @@ public static class MarkdownReportWriter
                 if (exception.CaughtBy is { } caught)
                 {
                     writer.WriteLine();
-                    writer.WriteLine(string.Create(Invariant, $"Caught by `catch ({Escape(caught.CatchType)})` in {Escape(caught.Method)}: the exception passed through IL_{caught.PassedAt:x4}, inside the try block from IL_{caught.TryOffset:x4} up to IL_{caught.TryOffset + caught.TryLength:x4}, and the thread runs IL_{caught.RunsAt:x4}, inside the handler from IL_{caught.HandlerOffset:x4} up to IL_{caught.HandlerOffset + caught.HandlerLength:x4}{(caught.Source is { } source ? $", {Escape(source.File)}:{source.Line}" : "")}."));
+                    writer.WriteLine(string.Create(Invariant, $"Caught by `catch ({Escape(caught.CatchType)}){(caught.FilterOffset is null ? "" : " when (...)")}` in {Escape(caught.Method)}: the exception passed through IL_{caught.PassedAt:x4}, inside the try block from IL_{caught.TryOffset:x4} up to IL_{caught.TryOffset + caught.TryLength:x4}, and the thread runs IL_{caught.RunsAt:x4}, inside the handler from IL_{caught.HandlerOffset:x4} up to IL_{caught.HandlerOffset + caught.HandlerLength:x4}{(caught.Source is { } source ? $", {Escape(source.File)}:{source.Line}" : "")}."));
                 }
 
+                if (exception.RunsFinally is { } run)
+                {
+                    writer.WriteLine();
+                    writer.WriteLine(string.Create(Invariant, $"The thread runs the finally block in {Escape(run.Method)}, before the catch block in {Escape(run.CatchMethod)}: the exception passed through IL_{run.PassedAt:x4}, inside the try block from IL_{run.TryOffset:x4} up to IL_{run.TryOffset + run.TryLength:x4}, and the thread runs IL_{run.RunsAt:x4}, inside the finally block from IL_{run.HandlerOffset:x4} up to IL_{run.HandlerOffset + run.HandlerLength:x4}{(run.Source is { } at ? $", {Escape(at.File)}:{at.Line}" : "")}."));
+                }
+
+                string inner = "";
                 for (ExceptionDetail? detail = exception.Exception; detail is not null; detail = detail.InnerException)
                 {
                     string header = string.Create(Invariant, $"{detail.Type}: {detail.Message ?? "(no message)"} (HRESULT 0x{detail.HResult:x8})");
-                    WriteStack(detail.Frames, detail.FrameCount, detail.FrameCountIsLowerBound, detail == exception.Exception ? header : $"Inner: {header}", writer);
+                    WriteException(detail, detail == exception.Exception ? header : $"{inner}{header}", writer);
+                    inner = Inner(detail);
                     if (detail.FaultingValue is { } missing)
                     {
                         FaultingValueText.Write(missing, writer);
@@ -244,6 +263,12 @@ public static class MarkdownReportWriter
                 }
 
                 break;
+            case ValueComparisonEvidence comparison:
+                ValueComparisonText.Write(comparison, dumpPath, writer);
+                break;
+            case MemberUsageEvidence { Usage: var usage }:
+                MemberUsageText.Write(usage, writer);
+                break;
             case CrashEvidence { RecordedIn: CrashRecordSource.ThreadStack } crash:
                 writer.WriteLine();
                 writer.WriteLine(crash.ExceptionCode == "0xe06d7363"
@@ -280,13 +305,49 @@ public static class MarkdownReportWriter
     internal static void WriteStack(IReadOnlyList<Frame> frames, int frameCount, bool lowerBound, string? header, TextWriter writer)
     {
         List<string> lines = header is null ? [] : [header];
-        lines.AddRange(frames.Select(f => f.Kind == FrameKind.Managed ? $"   at {f.Name} ({f.Module ?? "?"})" : $"   [{f.Name}]"));
-        if (frameCount > frames.Count || lowerBound)
+        lines.AddRange(StackLines(frames, frameCount, lowerBound));
+        WriteCode(lines, writer);
+    }
+
+    private static IEnumerable<string> StackLines(IReadOnlyList<Frame> frames, int frameCount, bool lowerBound)
+    {
+        foreach (Frame frame in frames)
         {
-            lines.Add(string.Create(Invariant, $"   ... {(lowerBound ? "at least " : "")}{frameCount - frames.Count} more frames"));
+            yield return frame.Kind == FrameKind.Managed ? $"   at {frame.Name} ({frame.Module ?? "?"})" : $"   [{frame.Name}]";
         }
 
+        if (frameCount > frames.Count || lowerBound)
+        {
+            yield return string.Create(Invariant, $"   ... {(lowerBound ? "at least " : "")}{frameCount - frames.Count} more frames");
+        }
+    }
+
+    /// <summary>What stands before the exception inside <paramref name="exception"/>.</summary>
+    internal static string Inner(ExceptionDetail exception) =>
+        exception.InnerExceptionCount is { } count ? string.Create(Invariant, $"Inner, the first of {count:N0}: ") : "Inner: ";
+
+    /// <summary>Writes an exception's stack under <paramref name="header"/>: the part that .NET kept as text, then the frames.</summary>
+    internal static void WriteException(ExceptionDetail exception, string header, TextWriter writer)
+    {
+        if (exception.KeptStack is not { } kept)
+        {
+            WriteStack(exception.Frames, exception.FrameCount, exception.FrameCountIsLowerBound, header, writer);
+            return;
+        }
+
+        List<string> lines = [header, .. kept.Lines.Select(static line => $"   {line}")];
+        if (kept.LineCount > kept.Lines.Count || kept.LineCountIsLowerBound)
+        {
+            lines.Add(kept.LineCount == kept.Lines.Count ? "   ... more lines"
+                : string.Create(Invariant, $"   ... {(kept.LineCountIsLowerBound ? "at least " : "")}{kept.LineCount - kept.Lines.Count:N0} more lines"));
+        }
+
+        lines.AddRange(StackLines(exception.Frames, exception.FrameCount, exception.FrameCountIsLowerBound));
         WriteCode(lines, writer);
+        writer.WriteLine();
+        writer.WriteLine(exception.FrameCount == 0
+            ? "The dump has this stack as text, which .NET keeps when it throws an exception again."
+            : string.Create(Invariant, $"The first {kept.LineCount:N0} {(kept.LineCount == 1 ? "line is" : "lines are")} text, which .NET keeps when it throws an exception again."));
     }
 
     // Why the instruction faulted, then the instruction and the registers as a debugger shows them.
@@ -361,7 +422,7 @@ public static class MarkdownReportWriter
         }
     }
 
-    private static void WriteCode(IReadOnlyList<string> lines, TextWriter writer)
+    internal static void WriteCode(IReadOnlyList<string> lines, TextWriter writer)
     {
         // A fence must be longer than any run of backticks inside the block, which dump text could contain.
         string fence = new('`', Math.Max(3, LongestBacktickRun(lines) + 1));

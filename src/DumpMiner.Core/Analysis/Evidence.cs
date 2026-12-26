@@ -23,6 +23,8 @@ namespace DumpMiner.Analysis;
 [JsonDerivedType(typeof(AsyncCallsEvidence), "async-calls")]
 [JsonDerivedType(typeof(FatalErrorEvidence), "fatal-error")]
 [JsonDerivedType(typeof(ILCheckEvidence), "il-check")]
+[JsonDerivedType(typeof(ValueComparisonEvidence), "value-comparison")]
+[JsonDerivedType(typeof(MemberUsageEvidence), "member-usage")]
 public abstract record Evidence
 {
     /// <summary>One line that describes the evidence, such as "2 threads blocked in Monitor.Enter".</summary>
@@ -79,6 +81,59 @@ public sealed record ExceptionEvidence : Evidence
     /// not show the thread in such a handler.
     /// </summary>
     public CaughtBy? CaughtBy { get; init; }
+
+    /// <summary>
+    /// The finally block that the thread runs for the exception, before the catch block that takes it; null when the dump
+    /// does not show the thread in one.
+    /// </summary>
+    public FinallyRun? RunsFinally { get; init; }
+
+    /// <summary>
+    /// The file with the code that would show whether the thread runs a catch block or a finally block for the exception,
+    /// when neither the dump nor this machine has it; null when it was read, or when no frame stands where it would matter.
+    /// </summary>
+    internal string? HandlerFile { get; init; }
+}
+
+/// <summary>
+/// The finally block, or the end of a <c>using</c> statement, that a thread runs for an exception: the exception passed
+/// through the block's try block, and the runtime has already found the catch block that takes it, which runs next. Offsets
+/// are IL offsets in <see cref="Method"/>.
+/// </summary>
+public sealed record FinallyRun
+{
+    /// <summary>The method that holds the finally block.</summary>
+    public required string Method { get; init; }
+
+    /// <summary>The runtime's descriptor of <see cref="Method"/>, in hex, which SOS's dumpil and ehinfo take.</summary>
+    public required string MethodDesc { get; init; }
+
+    /// <summary>The method whose catch block takes the exception, where the exception's stack trace ends.</summary>
+    public required string CatchMethod { get; init; }
+
+    /// <summary>Where the exception passed through the method, inside the try block, as <see cref="CaughtBy.PassedAt"/> says.</summary>
+    public required int PassedAt { get; init; }
+
+    /// <summary>Where the try block starts.</summary>
+    public required int TryOffset { get; init; }
+
+    /// <summary>The try block's length in bytes.</summary>
+    public required int TryLength { get; init; }
+
+    /// <summary>Where the finally block starts.</summary>
+    public required int HandlerOffset { get; init; }
+
+    /// <summary>The finally block's length in bytes.</summary>
+    public required int HandlerLength { get; init; }
+
+    /// <summary>The offset the thread runs, inside the finally block, as <see cref="CaughtBy.RunsAt"/> says.</summary>
+    public required int RunsAt { get; init; }
+
+    /// <summary>The source line the thread runs in the finally block; null when it is not known, and <see cref="SourceNote"/> says why.</summary>
+    public required SourceLocation? Source { get; init; }
+
+    /// <summary>Why <see cref="Source"/> is null; null when it is not.</summary>
+    public required SourceNote? SourceNote { get; init; }
 }
 
 /// <summary>
@@ -93,8 +148,17 @@ public sealed record CaughtBy
     /// <summary>The runtime's descriptor of <see cref="Method"/>, in hex, which SOS's dumpil and ehinfo take.</summary>
     public required string MethodDesc { get; init; }
 
-    /// <summary>The full name of the type the clause catches: the exception's type or a base type of it.</summary>
+    /// <summary>
+    /// The full name of the type the clause catches: the exception's type or a base type of it. For a clause with a filter,
+    /// the type that the filter checks first, and <c>System.Object</c> when it checks none.
+    /// </summary>
     public required string CatchType { get; init; }
+
+    /// <summary>
+    /// Where the clause's filter starts, which C# writes as <c>when</c> and which accepted the exception; null for a clause
+    /// without one.
+    /// </summary>
+    public required int? FilterOffset { get; init; }
 
     /// <summary>
     /// Where the exception passed through the method, inside the try block: the offset that the method's IL-to-native map
@@ -158,8 +222,49 @@ public sealed record ExceptionDetail
     /// </summary>
     public FaultingValue? FaultingValue { get; init; }
 
+    /// <summary>
+    /// The part of its stack that it has as text, which comes before <see cref="Frames"/>; null when there is none. .NET 11
+    /// keeps all of the stack of a static constructor's exception there, since it throws that one again each time the type
+    /// is used.
+    /// </summary>
+    public KeptStackText? KeptStack { get; init; }
+
     /// <summary>The inner exception; null when there is none. A chain is cut after 8 inner exceptions.</summary>
     public ExceptionDetail? InnerException { get; init; }
+
+    /// <summary>
+    /// How many exceptions an <c>AggregateException</c> holds when it is more than one; <see cref="InnerException"/> is the
+    /// first of them. Null otherwise.
+    /// </summary>
+    public int? InnerExceptionCount { get; init; }
+
+    /// <summary>This exception and those inside it, the innermost last.</summary>
+    internal IEnumerable<ExceptionDetail> Chain()
+    {
+        for (ExceptionDetail? exception = this; exception is not null; exception = exception.InnerException)
+        {
+            yield return exception;
+        }
+    }
+}
+
+/// <summary>A stack that .NET kept as text in the exception object, when the exception was thrown again or came from another process.</summary>
+public sealed record KeptStackText
+{
+    /// <summary>Its lines, as <c>Exception.StackTrace</c> has them, innermost frame first; at most the innermost 256.</summary>
+    public required IReadOnlyList<string> Lines { get; init; }
+
+    /// <summary>The number of lines of the whole text.</summary>
+    public required int LineCount { get; init; }
+
+    /// <summary>True when the text was too long to be read whole: it has more lines than <see cref="LineCount"/>.</summary>
+    public required bool LineCountIsLowerBound { get; init; }
+
+    /// <summary>
+    /// The method that threw, as the text names it: the innermost one outside the .NET core library, or the innermost one
+    /// when all are in it. Null when no line names a method.
+    /// </summary>
+    public required string? ThrownIn { get; init; }
 }
 
 /// <summary>Locks, who owns them and who waits for them.</summary>
@@ -729,6 +834,9 @@ public sealed record Frame
 
     /// <summary>Address of the next instruction to run in the frame.</summary>
     public required string InstructionPointer { get; init; }
+
+    /// <summary>Whether the compiler made the class of a method that the dump gives no name; the name of any other method tells.</summary>
+    internal bool IsMadeByCompiler { get; init; }
 }
 
 /// <summary>A reference to a managed method, enough to find it again in the same dump or in another dump of the same build.</summary>

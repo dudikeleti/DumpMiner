@@ -10,6 +10,7 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>
 /// Lists the referrers of objects of corpus dumps with <see cref="RootIndex"/> and checks them against a reverse map
 /// built here from ClrMD's references of every live object, and each named field or element against the dump's memory.
+/// The same references check which objects are live.
 /// </summary>
 public sealed class ReferrerReportTests
 {
@@ -26,12 +27,13 @@ public sealed class ReferrerReportTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         using RootIndex index = RootIndex.Build(session, cancellationToken);
         ClrHeap heap = session.Runtime!.Heap;
-        var live = new HeapGraph(session.Runtime, cancellationToken);
-        ClrObject[] objects = [.. heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree)];
+        var live = new HeapGraph(session.Runtime, cancellationToken, session: session);
+        ClrObject[] objects = [.. heap.EnumerateObjects(carefully: true).Where(o => o.IsValid && !o.IsFree)];
 
         // Who references each live object, from ClrMD's references. The runtime's arrays of static fields are the
         // exception: the slots of the static fields that the roots name are not references, which only the marking knows.
         Dictionary<ulong, HashSet<ulong>> referrersOf = [];
+        List<string> dead = [];
         foreach (ClrObject obj in objects.Where(o => live.IsLive(o.Address)))
         {
             var children = new Children();
@@ -50,8 +52,16 @@ public sealed class ReferrerReportTests
                 {
                     (referrersOf.TryGetValue(reference, out HashSet<ulong>? set) ? set : referrersOf[reference] = []).Add(obj.Address);
                 }
+                else if (reference != obj.Address && heap.GetObject(reference) is { IsValid: true, IsFree: false } target)
+                {
+                    dead.Add($"{target} of {obj}");
+                }
             }
         }
+
+        // What a live object references is live, also through a dependent handle, such as a ConditionalWeakTable's, whose
+        // key it is. Live or dead decides what every report of the heap counts, so it is checked for every object.
+        Assert.True(dead.Count == 0, $"{dead.Count} objects count as garbage though a live object references them, such as {string.Join(", ", dead.Take(5))}");
 
         // Many referrers first, so that types with several referrers and long pages are checked too.
         ClrObject[] targets = [.. objects.Where(o => live.IsLive(o.Address)).OrderByDescending(o => referrersOf.GetValueOrDefault(o.Address)?.Count ?? 0).Take(Samples / 2),
@@ -95,7 +105,7 @@ public sealed class ReferrerReportTests
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         using RootIndex index = RootIndex.Build(session, cancellationToken);
-        ClrObject target = session.Runtime!.Heap.EnumerateObjects()
+        ClrObject target = session.Runtime!.Heap.EnumerateObjects(carefully: true)
             .Where(o => o.IsValid && !o.IsFree)
             .Select(o => (Object: o, Report: index.Referrers(o.Address, new ReferrerOptions { Top = 0 }, cancellationToken)))
             .First(r => r.Report.Referrers is { Total: >= 5, ByType.Count: >= 1 }).Object;
@@ -134,8 +144,8 @@ public sealed class ReferrerReportTests
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         using RootIndex index = RootIndex.Build(session, cancellationToken);
-        var live = new HeapGraph(session.Runtime!, cancellationToken);
-        ClrObject dead = session.Runtime!.Heap.EnumerateObjects().FirstOrDefault(o => o.IsValid && !o.IsFree && !live.IsLive(o.Address));
+        var live = new HeapGraph(session.Runtime!, cancellationToken, session: session);
+        ClrObject dead = session.Runtime!.Heap.EnumerateObjects(carefully: true).FirstOrDefault(o => o.IsValid && !o.IsFree && !live.IsLive(o.Address));
         Assert.SkipWhen(dead.Address == 0, $"Every object of {id} is live.");
 
         ReferrerReport report = index.Referrers(dead.Address, new ReferrerOptions(), cancellationToken);
@@ -149,7 +159,7 @@ public sealed class ReferrerReportTests
         var corpusCase = CorpusCase.Load("dictionary-cache.net11.0");
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         using RootIndex index = RootIndex.Build(session, TestContext.Current.CancellationToken);
-        ClrObject obj = session.Runtime!.Heap.EnumerateObjects().First(o => o.IsValid && !o.IsFree && o.Size > 16);
+        ClrObject obj = session.Runtime!.Heap.EnumerateObjects(carefully: true).First(o => o.IsValid && !o.IsFree && o.Size > 16);
 
         Assert.Throws<OperationCanceledException>(() => index.Referrers(obj.Address, new ReferrerOptions(), new CancellationToken(canceled: true)));
         Assert.Throws<UnknownObjectException>(() => index.Referrers(obj.Address + 8, new ReferrerOptions(), TestContext.Current.CancellationToken));
@@ -211,7 +221,7 @@ public sealed class ReferrerReportTests
     // name can be at more than one offset. A name can hold dots itself, as that of an explicitly implemented property,
     // such as Http1Connection's IHostContextContainer<TContext>.HostContext, does.
     private static IEnumerable<int> FieldOffsets(ClrType type, string path) =>
-        type.Fields.SelectMany(f => HeapGraph.FieldName(f.Name) is var name && name == path ? [f.Offset]
+        type.Fields.SelectMany(f => HeapGraph.FieldName(f) is var name && name == path ? [f.Offset]
             : path.StartsWith($"{name}.", StringComparison.Ordinal) && f.Type is { } inner ? FieldOffsets(inner, path[(name.Length + 1)..]).Select(o => f.Offset + o)
             : []);
 

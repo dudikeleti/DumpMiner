@@ -14,6 +14,7 @@ import type { HeapQueryReport } from '../generated/heap-query-report';
 import type { HeapVerificationReport } from '../generated/heap-verification-report';
 import type { Investigation } from '../generated/investigation';
 import type { LockReport } from '../generated/lock-report';
+import type { MemberUsageReport } from '../generated/member-usage-report';
 import type { MemoryReadReport } from '../generated/memory-read-report';
 import type { MemoryReport } from '../generated/memory-report';
 import type { MetadataReport } from '../generated/metadata-report';
@@ -42,7 +43,7 @@ import type { TimerReport } from '../generated/timer-report';
 import type { AsyncReport } from '../generated/async-report';
 
 /** The host protocol version this page was built for; the page refuses a host of another version. */
-export const PROTOCOL_VERSION = '23';
+export const PROTOCOL_VERSION = '24';
 
 export type { AnalysisReport, DiffReport, DumpInfo, Explanation, Investigation, MemoryReport, RetainedReport };
 export type InvestigationStep = Investigation['steps'][number];
@@ -59,7 +60,8 @@ export type {
     SegmentReport,
     StackReport,
 };
-export type { MemoryReadReport, MetadataReport, ReproduceReport, WhatIsReport };
+export type { MemberUsageReport, MemoryReadReport, MetadataReport, ReproduceReport, WhatIsReport };
+export type MemberUsage = NonNullable<MemberUsageReport['members']>[number];
 export type MemoryUnit = MemoryReadReport['unit'];
 export type { AsyncReport, ThreadPoolReport, TimerReport };
 export type QueuedWorkItem = NonNullable<ThreadPoolReport['workItems']>['items'][number];
@@ -344,6 +346,20 @@ export interface MetadataParams {
     /** Matching types of a module to leave out before the first one listed. */
     skip?: number;
     /** Most types of a module listed; 0 for all. */
+    top?: number;
+}
+
+/** Parameters of the engine's `usages` method on an open dump. */
+export interface UsagesParams {
+    handle: string;
+    /**
+     * A field, a property or a method: `Namespace.Type.Member` or its token (`0x04…`, `0x06…`), optionally after
+     * `Module.dll!`, or a method by its descriptor or an address in its native code.
+     */
+    target: string;
+    /** Places of each kind to leave out before the first one listed. */
+    skip?: number;
+    /** Most places of each kind listed; 0 for all. */
     top?: number;
 }
 
@@ -720,6 +736,7 @@ export const Methods = {
     method: 'method',
     decompile: 'decompile',
     metadata: 'metadata',
+    usages: 'usages',
     runtime: 'runtime',
     whatis: 'whatis',
     readMemory: 'read-memory',

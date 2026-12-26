@@ -68,6 +68,8 @@ class SectionTests(unittest.TestCase):
                 self.assertIn(f"[{file}]({URL}{file})", text)
         self.assertIn("`dotnet tool install --global dumpminer --version 2.0.0`", text)
         self.assertIn("(https://github.com/dudikeleti/DumpMiner/blob/v2.0.0/docs/install.md)", text)
+        self.assertIn(f"[`DumpMiner-practice-dump.zip`]({URL}DumpMiner-practice-dump.zip)", text)
+        self.assertIn("(https://github.com/dudikeleti/DumpMiner/blob/v2.0.0/docs/practice.md)", text)
         self.assertIn("`DumpMiner-windows-x64-setup.exe`, `DumpMiner-macos-arm64.dmg`, `DumpMiner-linux-x64.deb` and `DumpMiner-linux-x64.rpm`", text)
 
     def test_a_prerelease_links_its_own_files_under_its_tag(self):

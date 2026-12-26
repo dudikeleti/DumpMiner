@@ -11,24 +11,28 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 internal sealed class MovedDump : IDisposable
 {
-    // Of the same length, so that nothing in the dump moves.
-    private const string ProjectFolder = "DumpMiner.Corpus";
-    private const string AbsentFolder = "DumpMiner.Absent";
+    // The folders of the programs, that of a scenario with a program of its own last, and names of the same length, so that
+    // nothing in the dump moves.
+    private static readonly (string Project, string Absent)[] s_folders = [("DumpMiner.Corpus", "DumpMiner.Absent"), ("program", "missing")];
     private readonly string _folder = Directory.CreateTempSubdirectory("dumpminer-moved-").FullName;
 
     public MovedDump(string dump)
     {
         Path = System.IO.Path.Combine(_folder, "dump.dmp");
-        char separator = System.IO.Path.DirectorySeparatorChar;
         (byte[] Old, byte[] New)[] names = [.. new[] { Encoding.Unicode, Encoding.UTF8 }
-            .Select(e => (e.GetBytes($"{separator}{ProjectFolder}{separator}"), e.GetBytes($"{separator}{AbsentFolder}{separator}")))];
+            .SelectMany(static e => s_folders.Select(f => (e.GetBytes(InPath(f.Project)), e.GetBytes(InPath(f.Absent)))))];
         Copy(dump, Path, names);
     }
+
+    /// <summary>Whether the file at <paramref name="path"/> is in a folder that the copy names otherwise.</summary>
+    public static bool IsMoved(string? path) => path is not null && s_folders.Any(f => path.Contains(InPath(f.Project), StringComparison.Ordinal));
 
     /// <summary>Gets the path of the copy.</summary>
     public string Path { get; }
 
     public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    private static string InPath(string folder) => $"{System.IO.Path.DirectorySeparatorChar}{folder}{System.IO.Path.DirectorySeparatorChar}";
 
     private static void Copy(string source, string target, (byte[] Old, byte[] New)[] names)
     {
@@ -51,14 +55,35 @@ internal sealed class MovedDump : IDisposable
             // A name can lie across two reads: the end of this one is looked through again with the next.
             bool isLast = data.Length < buffer.Length;
             int done = isLast ? data.Length : data.Length - overlap;
-            output.Write(data[..done]);
+            Write(output, data[..done]);
             if (isLast)
             {
+                output.SetLength(output.Position);
                 return;
             }
 
             data[done..].CopyTo(buffer);
             held = data.Length - done;
+        }
+    }
+
+    // Most of a dump is zeros, and those take no room on Linux and macOS where nothing is written.
+    private static void Write(FileStream output, ReadOnlySpan<byte> data)
+    {
+        const int Block = 64 * 1024;
+        while (data.Length > 0)
+        {
+            ReadOnlySpan<byte> block = data[..Math.Min(data.Length, Block - (int)(output.Position % Block))];
+            if (block.ContainsAnyExcept((byte)0))
+            {
+                output.Write(block);
+            }
+            else
+            {
+                output.Position += block.Length;
+            }
+
+            data = data[block.Length..];
         }
     }
 }

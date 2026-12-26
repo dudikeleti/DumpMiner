@@ -5,6 +5,7 @@ using System.Globalization;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -18,11 +19,13 @@ internal sealed class AnalysisState : IDisposable
     // A failure to build an index is cached too, so every rule that needs it fails the same way, once.
     private readonly Lazy<ThreadStacks> _stacks;
     private readonly Lazy<LockTable> _locks;
+    private readonly Lazy<ThreadWaits> _waits;
     private readonly Lazy<CrashRecord> _crash;
     private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
     private readonly Lazy<IReadOnlyList<FatalError>> _fatalErrors;
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<HeapInstances> _instances;
+    private readonly Lazy<HeapState> _walkedHeapState;
     private readonly Lazy<RuntimeAsyncCalls> _runtimeAsync;
     private readonly Lazy<ValueTaskWaits> _valueTaskWaits;
     private readonly Lazy<HeapDominators> _dominators;
@@ -65,8 +68,11 @@ internal sealed class AnalysisState : IDisposable
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken, new CrashSite(Session, HeapState)), LazyThreadSafetyMode.None);
-        _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken), LazyThreadSafetyMode.None);
-        _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
+        _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken, session: Session), LazyThreadSafetyMode.None);
+        _instances = new(() => new HeapInstances(runtime.Heap, pastFailures: true, cancellationToken), LazyThreadSafetyMode.None);
+        _walkedHeapState = new(
+            () => Session is not null && HeapState.Walkable == true ? HeapState with { Damage = HeapDamage.Of(runtime.Heap, Instances, HeapDamage.StacksLost(runtime, Session.Dac), () => Heap) } : HeapState,
+            LazyThreadSafetyMode.None);
         _runtimeAsync = new(() => new RuntimeAsyncCalls(runtime, Session), LazyThreadSafetyMode.None);
         _valueTaskWaits = new(
             () => new ValueTaskWaits(Instances.Of(InstanceKind.Task).Where(task => Heap.IsLive(task.Address)), RuntimeAsync, cancellationToken),
@@ -76,12 +82,15 @@ internal sealed class AnalysisState : IDisposable
         _synchronizationContexts = new(
             synchronizationContexts ?? (() => new SynchronizationContexts(runtime, _threadObjects.Value, SynchronizationContexts.Waiters, cancellationToken)),
             LazyThreadSafetyMode.None);
+        _waits = new(
+            () => new ThreadWaits(runtime, Session, _stacks.Value.Activities, _locks.Value, () => _synchronizationContexts.Value, () => _threadObjects.Value, cancellationToken),
+            LazyThreadSafetyMode.None);
         _traces = new(traces ?? (() => ThreadTraces.Read(runtime, () => _threadObjects.Value, cancellationToken)), LazyThreadSafetyMode.None);
 
         _memoryMap = new(() => DumpMemoryMap.Read(dump.Path), LazyThreadSafetyMode.None);
 
         // Rules read sizes only, so free space between objects, which takes a heap walk, is left unmeasured.
-        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap, runtime.DataTarget, runtime, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
+        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap, runtime.DataTarget, runtime, Session?.Dac, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
     }
 
     public DumpSummary Dump { get; }
@@ -97,11 +106,51 @@ internal sealed class AnalysisState : IDisposable
 
     public HeapState HeapState { get; }
 
+    /// <summary>
+    /// The heap state as <paramref name="rule"/> has to take it: for a rule that walks the heap, with what a walk finds lost, and
+    /// for a cheaper one without it, since that takes a walk.
+    /// </summary>
+    public HeapState HeapStateFor(RuleDescriptor rule) => rule.Cost == RuleCost.Heap ? _walkedHeapState.Value : HeapState;
+
+    /// <summary>Why <paramref name="rule"/>, which found nothing, cannot rule its problem out, with a clause that fits after "because"; null when it can.</summary>
+    public (OutcomeReason Code, string Why)? Shortfall(RuleDescriptor rule)
+    {
+        HeapState heap = HeapStateFor(rule);
+        return heap.Shortfall(rule.HeapAccess) is { } code ? (code, heap.Explain(code))
+            : heap.Damage is { } damage ? (OutcomeReason.DumpDamaged, damage.ToString())
+            : Session is not null && LostOfThreads() is { } lost ? (OutcomeReason.DumpDamaged, $"the dump is damaged: {lost}")
+            : FilesOfNames(rule) is { Length: > 0 } files
+                ? (OutcomeReason.ImageNotFound, $"neither the dump nor this machine has the code of {RuleSupport.List(files)}, so a check that looks for a type or a method by its name can miss {(files.Length == 1 ? "those of that file" : "those of these files")}")
+            : null;
+    }
+
+    // The missing files that would name types and methods that a rule looks for, among those of the objects and on the
+    // stacks. Without the fields of its types, no rule can go without any other file either.
+    private string[] FilesOfNames(RuleDescriptor rule) => Session is null ? [] :
+    [
+        .. (rule.Cost == RuleCost.Heap && HeapState.Walkable == true ? Stacks.FilesOfNames.Union(Instances.FilesOfNames, StringComparer.OrdinalIgnoreCase) : Stacks.FilesOfNames)
+            .Where(f => Session.LacksFields || KnownLibraries.Has(rule, f)).Order(StringComparer.OrdinalIgnoreCase),
+    ];
+
+    // What every rule reads: the threads, the methods on their stacks, and the fields of the runtime library's objects.
+    private string? LostOfThreads() => BasicTypeTable.LacksLibrary(Runtime)
+        ? "it lacks the runtime's record of its own library, so the fields of that library's objects, such as locks, cannot be read"
+        : Stacks switch
+        {
+            { LostExceptions: > 0 and var threads } => string.Create(CultureInfo.InvariantCulture, $"the last exception of {threads:N0} {(threads == 1 ? "thread" : "threads")} cannot be read"),
+            { LostThreads: 1 } => "it lacks 1 of the managed threads that the runtime counts",
+            { LostThreads: > 1 and var threads } => string.Create(CultureInfo.InvariantCulture, $"it lacks {threads:N0} of the managed threads that the runtime counts"),
+            { LostStacks: > 0 and var stacks } => string.Create(CultureInfo.InvariantCulture, $"the methods that {stacks:N0} {(stacks == 1 ? "thread runs" : "threads run")} cannot be found"),
+            _ => null,
+        };
+
     public ClrRuntime Runtime { get; }
 
     public ThreadStacks Stacks => _stacks.Value;
 
     public LockTable Locks => _locks.Value;
+
+    public ThreadWaits Waits => _waits.Value;
 
     /// <summary>What the dump records of a crash: as the dump's file says, or, in a test, as the test says.</summary>
     public CrashRecord Crash { get => _crash.Value; internal init => _crash = new(value); }
@@ -114,7 +163,7 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>
     /// The exception a live thread is throwing, as one evidence instance however many rules cite it: the one the runtime
     /// marked unhandled, else the thread's last thrown exception, which a handler that ran after the mark may have replaced.
-    /// It says where the thread caught the exception, when the dump shows that.
+    /// It says where the thread caught the exception, or which finally block it runs before that, when the dump shows it.
     /// </summary>
     public ExceptionEvidence? ExceptionOf(ClrThread thread)
     {
@@ -127,19 +176,22 @@ internal sealed class AnalysisState : IDisposable
             Runtime.Heap.GetObject(address) is { IsValid: true, IsException: true } thrown
             ? thrown.AsException()
             : null;
-        if ((marked ?? thread.CurrentException) is not { } exception)
+        if ((marked ?? thread.LastThrown) is not { } exception)
         {
             return null;
         }
 
         ExceptionDetail detail = Describe(exception, thread);
         ThreadRef threadRef = ClrMapping.Thread(thread);
+        (CaughtBy? caughtBy, FinallyRun? runsFinally, string? handlerFile) = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : default;
         evidence = new ExceptionEvidence
         {
             Title = string.Create(CultureInfo.InvariantCulture, $"{detail.Type} on thread {threadRef.ManagedThreadId}"),
             Thread = threadRef,
             Exception = detail,
-            CaughtBy = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : null,
+            CaughtBy = caughtBy,
+            RunsFinally = runsFinally,
+            HandlerFile = handlerFile,
         };
         _exceptions.Add(thread.Address, evidence);
         return evidence;
@@ -150,6 +202,22 @@ internal sealed class AnalysisState : IDisposable
     /// <param name="thread">The thread that is throwing it; null when none is.</param>
     public ExceptionDetail Describe(ClrException exception, ClrThread? thread) =>
         ClrMapping.Exception(exception, Session?.Dac, Session is { } session ? e => (_faultingValues ??= new FaultingValues(session, Runtime, Sources(session))).Of(e, thread) : null);
+
+    /// <summary>Where on the heap the null or the zero of an exception came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
+    public MissingPlace? PlaceOf(FaultingValue value) => _faultingValues?.PlaceOf(value);
+
+    /// <summary>The file with the code that would show what was null or zero for an exception, when neither the dump nor this machine has it; null otherwise.</summary>
+    public string? MissingFileOf(ExceptionDetail exception) => exception is { FaultingValue: null, Address: { } address } ? _faultingValues?.MissingFileOf(address) : null;
+
+    /// <summary>The field that the null or the zero of an exception came from, or the method that returned it; null for any other place.</summary>
+    public MissingOrigin? OriginOf(FaultingValue value) => _faultingValues?.OriginOf(value);
+
+    /// <summary>What the code of the dump does with a member that <see cref="OriginOf"/> gave; null when that cannot be read.</summary>
+    /// <param name="member">The member.</param>
+    /// <param name="top">The most places listed of each kind.</param>
+    /// <param name="except">The code that failed already, whose uses are not told again.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    public MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except, CancellationToken cancellationToken) => _faultingValues?.UsagesOf(member, top, except, cancellationToken);
 
     private SourceLines Sources(DumpSession session) => _sources ??= new SourceLines(session);
 

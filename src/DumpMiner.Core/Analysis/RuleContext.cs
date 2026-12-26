@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
@@ -47,11 +48,14 @@ public sealed class RuleContext
     /// <summary>Stacks of all live threads, grouped by identical stack; read on first use and shared by all rules.</summary>
     public ThreadStacks Stacks => _state.Stacks;
 
-    /// <summary>How much of the managed heap the dump holds.</summary>
-    public HeapState HeapState => _state.HeapState;
+    /// <summary>How much of the managed heap the dump holds. For a rule that walks the heap, also what a walk finds lost of it.</summary>
+    public HeapState HeapState => _state.HeapStateFor(Rule);
 
     /// <summary>Which lock each blocked thread waits for and who holds it; built on first use and shared by all rules.</summary>
     internal LockTable Locks => _state.Locks;
+
+    /// <summary>Which threads wait for each other, through locks, tasks, reader-writer locks and more; built on first use and shared by all rules.</summary>
+    internal ThreadWaits Waits => _state.Waits;
 
     /// <summary>What the dump file records about the crash it was written for; read on first use.</summary>
     internal CrashRecord Crash => _state.Crash;
@@ -70,6 +74,22 @@ public sealed class RuleContext
 
     /// <summary>An exception that no thread is throwing, such as one that a task keeps, as evidence shows it.</summary>
     internal ExceptionDetail Describe(ClrException exception) => _state.Describe(exception, thread: null);
+
+    /// <summary>Where on the heap the null or the zero of an exception came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
+    internal MissingPlace? PlaceOf(FaultingValue value) => _state.PlaceOf(value);
+
+    /// <summary>The field that the null or the zero of an exception came from, or the method that returned it; null for any other place.</summary>
+    internal MissingOrigin? OriginOf(FaultingValue value) => _state.OriginOf(value);
+
+    /// <summary>The file with the code that would show what was null or zero for an exception, when neither the dump nor this machine has it; null otherwise.</summary>
+    internal string? MissingFileOf(ExceptionDetail exception) => _state.MissingFileOf(exception);
+
+    /// <summary>What the code of the dump does with a member that <see cref="OriginOf"/> gave; null when that cannot be read.</summary>
+    /// <param name="member">The member.</param>
+    /// <param name="top">The most places listed of each kind.</param>
+    /// <param name="except">The code that failed already, whose uses are not told again.</param>
+    /// <param name="cancellationToken">Cancels the search.</param>
+    internal MemberUsage? UsagesOf(CodeMember member, int top, IReadOnlyList<CodePart> except, CancellationToken cancellationToken) => _state.UsagesOf(member, top, except, cancellationToken);
 
     /// <summary>
     /// The threads on which the runtime ended the process without an exception that code threw: a stack overflow, a call

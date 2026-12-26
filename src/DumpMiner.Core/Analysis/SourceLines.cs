@@ -67,16 +67,22 @@ internal sealed class SourceLines(DumpSession session) : IDisposable
     /// names not or hides from debuggers, has no name. Null when the module's PDB is not read, and <see cref="Find(ClrMethod, int)"/>'s
     /// note says why.
     /// </summary>
-    public IReadOnlyDictionary<int, string>? LocalNames(ClrMethod method, int? ilOffset)
+    public IReadOnlyDictionary<int, string>? LocalNames(ClrMethod method, int? ilOffset) => LocalNames(method.Type.Module, method.MetadataToken, ilOffset);
+
+    /// <inheritdoc cref="LocalNames(ClrMethod, int?)"/>
+    /// <param name="module">The module that defines the method.</param>
+    /// <param name="methodToken">The method's token.</param>
+    /// <param name="ilOffset">Where in the method; null when it is not known.</param>
+    public IReadOnlyDictionary<int, string>? LocalNames(ClrModule module, int methodToken, int? ilOffset)
     {
-        if (PdbOf(method.Type.Module).Reader is not { } reader)
+        if (PdbOf(module).Reader is not { } reader)
         {
             return null;
         }
 
         Dictionary<int, string> names = [];
-        int row = method.MetadataToken & 0x00FFFFFF;
-        if (method.MetadataToken >> 24 != 0x06 || row == 0 || row > reader.MethodDebugInformation.Count)
+        int row = methodToken & 0x00FFFFFF;
+        if (methodToken >> 24 != 0x06 || row == 0 || row > reader.MethodDebugInformation.Count)
         {
             return names;
         }

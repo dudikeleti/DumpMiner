@@ -83,12 +83,7 @@ public sealed class ModulesCommandTests : IDisposable
         Assert.Equal(report.Dump.Runtimes[0].FileVersion, runtime.Version);
     }
 
-    private static string CorpusDump()
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, "deadlock.net11.0", "dump.dmp");
-    }
+    private static string CorpusDump() => CorpusFolder.Dump("deadlock.net11.0");
 
     private static (int ExitCode, string Output, string Error) Run(params string[] args)
     {

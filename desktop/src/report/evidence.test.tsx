@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AnalysisReport, Finding } from '../host/protocol';
 import golden from '../../../tests/golden/1.3/analysis-report.json';
+import goldenUsages from '../../../tests/golden/1.3/member-usage-report.json';
 import { setExpert } from '../app/expert';
 import { BrokenIL, EvidenceBody, hasBody, lockSos, RestOfFinding, statesValue, whereItStopped } from './Evidence';
 import { textOf } from '../testing/text';
@@ -73,6 +74,7 @@ describe('a caught exception', () => {
             method: 'Shop.Ledger.TryTransfer',
             methodDesc: '0x7f5a0c3b1f28',
             catchType: 'System.InvalidOperationException',
+            filterOffset: null,
             passedAt: 0x0,
             tryOffset: 0x0,
             tryLength: 0x9,
@@ -107,8 +109,78 @@ describe('a caught exception', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).toContain('runs the catch block, with no source line: the PDB of its module');
     });
 
+    it('says that a filter accepted the exception', () => {
+        const filtered = { ...caught, caughtBy: { ...caught.caughtBy, filterOffset: 0x9 } };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={filtered} />))).toContain(
+            'By the catch for InvalidOperationException in Ledger.TryTransfer, whose when accepted it: the exception came out of a call',
+        );
+    });
+
+    it('says which finally block runs before the catch block that takes the exception', () => {
+        const cleaning = {
+            ...exception,
+            runsFinally: {
+                method: 'Shop.Ledger.Post',
+                methodDesc: '0x7f5a0c3b1f40',
+                catchMethod: 'Shop.Ledger.TryTransfer',
+                passedAt: 0x6,
+                tryOffset: 0x6,
+                tryLength: 0xa,
+                handlerOffset: 0x10,
+                handlerLength: 0x7,
+                runsAt: 0x12,
+                source: { file: '/src/Shop/Ledger.cs', line: 81, column: 9 },
+                sourceNote: null,
+            },
+        } satisfies Evidence;
+        const plain = textOf(renderToStaticMarkup(<EvidenceBody evidence={cleaning} />));
+        expect(plain).toContain(
+            'Where it is handledA catch block in Ledger.TryTransfer takes the exception. Before that, the thread runs the finally block, or the end of a using statement, in Ledger.Post, at line 81 of Ledger.cs.',
+        );
+        expect(plain).not.toContain('IL_');
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={cleaning} />));
+        expect(text).toContain('the thread runs IL_0012, in the handler from IL_0010 up to IL_0017.');
+        expect(text).toContain('for the method with the finally block:dumpil 0x7f5a0c3b1f40ehinfo 0x7f5a0c3b1f40');
+    });
+
     it('says nothing of a catch when the dump does not show the exception caught', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={exception} />))).not.toContain('caught');
+    });
+});
+
+describe('an exception that holds others', () => {
+    const { exception, thread } = evidence('E6') as Extract<Evidence, { kind: 'exception' }>;
+    const inner = exception.innerException;
+    const kept = inner?.keptStack;
+    if (inner == null || kept == null) {
+        throw new Error('The golden report changed: the exception has no inner one with a kept stack.');
+    }
+
+    const shown = (of: Partial<typeof exception>): string =>
+        textOf(renderToStaticMarkup(<EvidenceBody evidence={{ kind: 'exception', title: '', thread, exception: { ...exception, ...of } } as Evidence} />));
+
+    it('says how many there are when it holds more than the one it shows', () => {
+        expect(shown({ innerExceptionCount: 3 })).toContain('Inner exception, the first of 3: ');
+        expect(shown({ innerExceptionCount: null })).toContain('Inner exception: ');
+    });
+
+    it('shows a stack that .NET kept as text, and the frames when it was thrown again', () => {
+        const once = shown({ innerException: { ...inner, frames: [], frameCount: 0 } });
+        expect(once).toContain('Its stack, as text, which .NET keeps when it throws an exception again:');
+        expect(once).toContain(kept.lines.join('\n'));
+        expect(once).not.toContain('Then it was thrown again here');
+
+        const again = shown({ innerException: { ...inner, frames: exception.frames, frameCount: exception.frameCount } });
+        expect(again).toContain('Where it was thrown first, as text');
+        expect(again.indexOf('Then it was thrown again here:')).toBeGreaterThan(again.indexOf(kept.lines[0] ?? '?'));
+    });
+
+    it('says that lines are left out of a kept stack, and how many when that is known', () => {
+        const cut = (of: Partial<typeof kept>): string => shown({ innerException: { ...inner, keptStack: { ...kept, ...of } } });
+        expect(cut({ lineCount: kept.lines.length + 1200 })).toContain('… 1,200 more lines');
+        expect(cut({ lineCount: kept.lines.length, lineCountIsLowerBound: true })).toContain('… more lines');
+        expect(cut({ lineCount: kept.lines.length, lineCountIsLowerBound: false })).not.toContain('more lines');
     });
 });
 
@@ -154,6 +226,138 @@ describe('what was null or zero', () => {
     it('says nothing when the dump does not show what it was', () => {
         const unknown = { ...exception, exception: { ...exception.exception, faultingValue: null } };
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).not.toContain('How this is known');
+    });
+});
+
+describe('how an object compares with the others of its type', () => {
+    type Compared = Extract<Evidence, { kind: 'value-comparison' }>;
+    const text = (value: string) => ({ kind: 'text' as const, text: value, member: null, type: null, length: null });
+    const comparison: Compared = {
+        kind: 'value-comparison',
+        title: '3 of 1,420 live Shop.Account objects have null in Owner',
+        missing: 'null',
+        field: 'Shop.Account.Owner',
+        property: null,
+        type: 'Shop.Account',
+        compared: 'type',
+        count: 1420,
+        countMissing: 3,
+        countNotRead: 0,
+        used: [{ address: '0x7f1000', type: 'Shop.Account' }],
+        traits: [
+            { kind: 'value', field: 'Source', value: text('import of 14 March'), count: 3, countOfOthers: 1005, used: true },
+            { kind: 'value', field: 'State', value: { ...text('4'), kind: 'integer', member: 'Frozen' }, count: 3, countOfOthers: 12, used: true },
+            { kind: 'type', field: 'Bank', value: { ...text('Shop.OldBank'), kind: 'type' }, count: 3, countOfOthers: 0, used: true },
+            { kind: 'empty', field: 'Entries', value: null, count: 3, countOfOthers: 31, used: false },
+        ],
+        noTraits: null,
+        query: {
+            name: null,
+            description: null,
+            from: { type: 'Shop.Account', derived: false, liveness: 'live', generation: null },
+            where: [{ field: 'Owner', op: 'eq', value: null, ignoreCase: false }],
+            groupBy: null,
+            minCount: null,
+            sum: null,
+            orderBy: null,
+            descending: null,
+            show: ['Source'],
+            holders: false,
+        },
+    };
+    const textWith = (change: Partial<Compared>): string => textOf(renderToStaticMarkup(<EvidenceBody evidence={{ ...comparison, ...change }} />));
+
+    it('puts what the objects without the value share beside the others, and leads to all of them', () => {
+        expect(textWith({})).toBe(
+            'The code used Account 0x7f1000.' +
+                'What they shareOf the 3 with nullOf the 1,417 othersThe one that the code used' +
+                'Source is “import of 14 March”31,005yes' +
+                'State is Frozen (4)312yes' +
+                'Bank is an object of OldBank30yes' +
+                'Entries is empty331no' +
+                'Chance alone rarely gives this, but it does not say that one caused the other.' +
+                'List the 3 without it',
+        );
+    });
+
+    it('says when it compares every object that has the field, and does not say what the unknown one has', () => {
+        const others = comparison.traits.slice(0, 1).map((trait) => ({ ...trait, used: null }));
+        const all = textWith({ compared: 'derived-types', missing: 'zero', used: [], traits: others, countNotRead: 2 });
+        expect(all).toContain(
+            'The dump does not show which object the code used, so these are all the live objects that have the field, those of the types that derive from Account too.' +
+                'The dump lacks the field of 2 objects.' +
+                'What they shareOf the 3 with 0Of the 1,415 othersSource is',
+        );
+        expect(all).not.toContain('The code used');
+    });
+
+    it('says why nothing is shared, and lists only what is there', () => {
+        expect(textWith({ traits: [] })).toBe(
+            'The code used Account 0x7f1000.Nothing in their other fields sets them apart from the others.List the 3 without it',
+        );
+        expect(textWith({ traits: [], noTraits: 'too-few-objects' })).toContain('There are too few objects to tell');
+        expect(textWith({ traits: [], noTraits: 'all-missing', countMissing: 1420 })).toBe('The code used Account 0x7f1000.List the 1,420 without it');
+        expect(textWith({ traits: [], noTraits: 'set-since', countMissing: 0 })).toBe(
+            'The code used Account 0x7f1000.The one that the code used has a value in the dump, so the program set one after the exception was thrown.',
+        );
+        expect(textWith({ traits: [], noTraits: 'elements', compared: 'elements', query: null })).toBe('The elements are those of Account 0x7f1000.');
+    });
+});
+
+describe('the code that sets and uses the value that was missing', () => {
+    type Usage = Extract<Evidence, { kind: 'member-usage' }>['usage'];
+    afterEach(() => setExpert(false));
+
+    const [golden] = goldenUsages.members as [Usage];
+    const markupWith = (change: Partial<Usage> = {}): string =>
+        renderToStaticMarkup(
+            <EvidenceBody evidence={{ kind: 'member-usage', title: 'Code that sets and uses Shop.Account.Owner', usage: { ...golden, ...change } }} />,
+        );
+    const textWith = (change: Partial<Usage> = {}): string => textOf(markupWith(change));
+
+    it('lists what each method stores, what it creates without a value, and what it needs the value for, then what was not searched', () => {
+        expect(textWith()).toBe(
+            'Neither the dump nor this machine has the code of Shop.Plugins.dll, so it was not searched, and there can be more places than these.' +
+                'Code that sets it: 2 placesMethodStores' +
+                'Ledger.Release Ledger.cs:88null' +
+                'Account.Account Account.cs:14owner, its parameter' +
+                'Code that creates an object and leaves it null: 1 placeMethodCreates' +
+                'Import.Read Shop.Import.dllAccount, on some ways through the method' +
+                'Code that uses it without a check for null in the same method: 2 of 14 placesMethodUses' +
+                'Mail.Greet Mail.cs:23account.Owner, for Customer.Name' +
+                'Mail.Remind Mail.cs:31accounts["acting owner"].Owner, which it passes to Mail.Send' +
+                'Not searched for a use without a check, as it has no code to read or too many ways through it: Rules.Evaluate.' +
+                'This is the code of the 6 modules that the dump or this machine has. ' +
+                'Reflection, serializers and native code can set the field too, and a caller may have checked it.' +
+                'List every place',
+        );
+    });
+
+    it('leads to every place only when it lists a part, and says nothing of what there is none of', () => {
+        const none = { total: 0, skip: 0, truncated: false, items: [] };
+        const text = textWith({ sets: { ...none, countClearing: 0 }, creations: none, uses: none, notFollowed: [], modulesNotRead: [], countModules: 1 });
+        expect(text).toBe(
+            'No code was found that sets it.' +
+                'No code was found that uses it without a check for null in the same method.' +
+                'This is the code of the module that the dump or this machine has. ' +
+                'Reflection, serializers and native code can set the field too, and a caller may have checked it.',
+        );
+    });
+
+    it('says what a method stores that names no expression, and that a struct needs no check', () => {
+        const sets = (expression: string | null) =>
+            golden.sets && { ...golden.sets, total: 1, items: golden.sets.items.slice(0, 1).map((set) => ({ ...set, clears: false, expression })) };
+        expect(textWith({ sets: sets('…') })).toContain('Ledger.Release Ledger.cs:88a computed value');
+        expect(textWith({ sets: sets(null) })).toContain('Ledger.cs:88whatever a method stores that it passes the field’s address to');
+        expect(textWith({ missing: 'zero' })).toContain('Ledger.Release Ledger.cs:880Account.Account');
+        expect(textWith({ uses: null, type: 'System.DateTime' })).toContain('A DateTime is never null, so no code has to check it.');
+        expect(textWith({ kind: 'method', sets: null, creations: null })).toContain('native code can set the value too');
+    });
+
+    it('adds the IL offset of each place in the expert view', () => {
+        setExpert(true);
+        expect(textWith()).toContain('Shop.Ledger.Release /src/Shop/Ledger.cs:88 · IL_0009');
+        expect(textWith()).toContain('Shop.Import.Read Shop.Import.dll · IL_001a');
     });
 });
 
@@ -368,6 +572,28 @@ describe('a fatal error', () => {
             expect(text).toContain('rsp0xae5237e4e8On the stack of thread 2');
             expect(text).toContain('.cxr 0xae5237ddc0');
             expect(text).toContain('.exr 0xae5237ddc0+0x4f0');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it.each([
+        ['call rax', 'Call'],
+        ['jmp rax', 'Jump in place of a call'],
+    ])('names the instruction that went to an address without code in the expert view: %s', (instruction, title) => {
+        const call = {
+            address: '0x7f5eedc51166',
+            location: 'libshelves.so!sort_shelves+0x26',
+            module: 'libshelves.so',
+            function: 'sort_shelves',
+            text: instruction,
+            slot: null,
+            registers: [],
+        };
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault: { ...fault, call } })} />));
+            expect(text).toContain(`${title}libshelves.so!sort_shelves+0x26 ${instruction}`);
         } finally {
             setExpert(false);
         }
@@ -673,6 +899,21 @@ describe("the rest of a finding's evidence", () => {
             report.evidence.E7?.title,
             report.evidence.E8?.title,
         ]);
+    });
+
+    it('lists the first ten of a kind, and what is of another kind after them', () => {
+        const one = finding('F1');
+        const thrown = Object.values(report.evidence).find((e) => e.kind === 'exception');
+        const many = Array.from({ length: 1_400 }, (_, i) => [`X${String(i)}`, { ...thrown, title: `Exception ${String(i)}` } as Evidence] as const);
+        const large = { ...report, evidence: { ...report.evidence, ...Object.fromEntries(many) } } as AnalysisReport;
+        const markup = renderToStaticMarkup(
+            <RestOfFinding report={large} finding={{ ...one, evidenceIds: ['E1', ...many.map(([id]) => id), 'E2'] }} current="E1" />,
+        );
+        expect([...markup.matchAll(/<summary>(.*?)<\/summary>/g)].map((m) => textOf(m[1] ?? ''))).toEqual([
+            ...Array.from({ length: 10 }, (_, i) => `Exception ${String(i)}`),
+            report.evidence.E2?.title,
+        ]);
+        expect(textOf(markup)).toContain('Show 1,390 more');
     });
 
     it('says what the rule counted as a line, with its value where the title lacks it', () => {

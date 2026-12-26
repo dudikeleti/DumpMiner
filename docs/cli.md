@@ -40,6 +40,7 @@ dumpminer referrers app.dmp 0x7f3a2c01d2e8  # what references one object: roots,
 dumpminer method app.dmp 0x7f3a80586868     # one method by a frame's address: its IL, exception clauses, locals and native instructions
 dumpminer decompile app.dmp 0x7f3a80586868  # the C# of that method; a type by its name; a module with --project <folder>
 dumpminer metadata app.dmp App.dll          # a module's references and types; a type's members with App.dll!Namespace.Type
+dumpminer usages app.dmp Shop.Order.Customer  # the code that sets a field, and that uses it without a check for null
 dumpminer rules --json                      # the rules this version runs
 dumpminer schema                            # the JSON Schema of the report
 dumpminer eval artifacts/corpus             # precision and recall of the rules on a labelled corpus
@@ -68,6 +69,10 @@ problems it ruled out.
 | `--symbol-server <url>`, `--symbol-cache <dir>`, `--offline` | Where to download the DAC from and keep it; see [Opening dumps](dump-access.md). |
 | `--program <folder>` | Folder with the program's files, such as its publish folder, for the code the dump leaves to them. A computer that did not write the dump needs it; see [A dump from another computer](dump-access.md#a-dump-from-another-computer). |
 
+The Markdown report shows up to ten pieces of evidence of a kind for a finding, such
+as the exceptions of ten threads, and says how many more there are. The JSON report
+has them all.
+
 The JSON report is described in [The analysis report](analysis-report.md). The
 SARIF report follows SARIF 2.1.0: findings are `fail` results; ruled-out,
 not-applicable and inconclusive rules are `pass`, `notApplicable` and `open`
@@ -93,7 +98,7 @@ loop forever on a damaged dump, and neither can be caught or cancelled inside
 the process that calls it. So `analyze`, `explain` and `eval` run each analysis
 in a separate engine process (`dumpminer engine`, see
 [The engine protocol](engine.md)), and an analysis never crashes or hangs the
-command. `info`, `modules`, `threads`, `stack`, `locks`, `types`, `objects`, `object`, `compare-objects`, `method`, `decompile`, `metadata`, `roots`, `referrers`, `diff`, `retained`, `whatif`, `memory` and the series
+command. `info`, `modules`, `threads`, `stack`, `locks`, `types`, `objects`, `object`, `compare-objects`, `method`, `decompile`, `metadata`, `usages`, `roots`, `referrers`, `diff`, `retained`, `whatif`, `memory` and the series
 cases of `eval`, which compare dumps, still read dumps in their own process and
 have no time limit.
 
@@ -196,6 +201,11 @@ modified time instead, because a copied dump has the time of the copy.
 from the dump or a file of the same build, and names those it cannot; `--program`
 gives the folder that holds them
 ([A dump from another computer](dump-access.md#a-dump-from-another-computer)).
+
+`threads` is the number of live .NET threads, the ones that
+[`threads`](#threads-dump) groups by stack. The runtime also lists threads that have
+ended and those not started yet, which are not counted; SOS's `clrthreads` counts
+them in its `ThreadCount`.
 
 `managedHeapCoverage` is the share of the managed heap's objects that the dump
 holds, from 0 to 1. A dump written without the heap (for example a crash dump of
@@ -382,8 +392,11 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
   the current one, such as tier-0 code or code compiled to replace a long-running
   loop on the stack, has the offset of the code it runs. For every frame but the
   innermost, the instruction is the call the frame made, as debuggers show it, not
-  the instruction it returns to. An instruction in the method's prolog or epilog,
-  or one the runtime maps to no IL, has no offset and `ilOffsetNote` says which.
+  the instruction it returns to. Below a `FaultingExceptionFrame` it is the one that
+  the processor refused, such as the read through a null reference, where SOS takes
+  the one before it, which can be another statement's. An instruction in the
+  method's prolog or epilog, in a stub that .NET makes, or one the runtime maps to
+  no IL, has no offset and `ilOffsetNote` says which.
   Where the library has no map for the instruction, as for the precompiled
   marshalling code of some platform calls, the map of the method's current native
   code is read, as ClrMD offers it; when that has none, `ilOffsetNote` is
@@ -426,9 +439,11 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
   runtime's data access library, from where the JIT recorded that each one lives
   at the frame's instruction, as SOS's `clrstack -a` reads them: a stack address
   (`home`), a register, which a caller's frame reads from where the methods it
-  called saved it, or nowhere. Unoptimized code keeps every variable on the stack;
-  optimized code keeps one only while it still needs it, and a variable it does
-  not keep is `available: false`, with no value. Each variable has its declared
+  called saved it, or nowhere. Unoptimized code keeps every variable on the stack.
+  In optimized code, the JIT often records no location: the code no longer needs
+  the variable, or keeps it where the record has no form for it, as a `decimal`
+  whose parts are in several registers. Such a variable is `available: false`, with
+  no value, whether or not the code still has it. Each variable has its declared
   type from the method's signature: a value's value reads as an object field's
   does, a reference has the address and the type of the object it references, and
   a struct on the stack has its fields. A local is named as the module's PDB names
@@ -447,9 +462,23 @@ from managed code; SOS's `gcroot` crashes on such a dump too. For such a thread
 the report lists no roots, each frame's `roots` is null, and `rootsNote` is
 `exception-dispatch`. .NET 11 reads them.
 
-A stack is walked from the registers the dump saved for the thread. For a thread
-the dump holds no registers for, the report lists no frames and `rootsNote` is
-`no-thread-context`. When the runtime's walk finds no .NET frame, `rootsNote` is
+A stack is walked from the registers the dump saved for the thread, with one
+exception. .NET calls some short native functions, such as the one that reads the
+clock, without a mark on the stack (`[SuppressGCTransition]`), and code that
+belongs to no method, such as the write barrier, never leaves one. A thread that
+the dump stopped there runs managed code, and the runtime's own walk, SOS's `clrstack`
+with it, lists none. In x64 dumps of Windows and Linux, DumpMiner unwinds the
+native frames down to the managed code and starts the walk there: the stack shows
+the methods, their references and the values of their variables, but for a variable
+in a register that the native code may have changed, which reads as not available.
+A dump that lacks what this takes, such as a minidump of Linux, shows no .NET frame,
+and [DM0005](rules/DM0005.md) and [DM0011](rules/DM0011.md) then say that they did
+not see what the thread runs.
+
+For a thread the dump holds no registers for, the report lists no frames and `rootsNote` is
+`no-thread-context`. For a thread whose stack a damaged dump lost, because its memory is
+missing or reads as zeros, it is `stack-not-in-dump`, and only the native frame at which the
+thread stopped is listed. When the runtime's walk finds no .NET frame, `rootsNote` is
 `no-frames`: the thread runs no managed code, or it stopped in native code that
 the walk cannot get past, as a thread that overflowed its stack can on Windows.
 For a stack overflow, `analyze` then reads the methods that recursed from return
@@ -501,8 +530,8 @@ lists, innermost first; on other platforms `nativeFramesNote` is
 `unsupported-platform` and the stack lists the frames .NET knows.
 
 - Native code is unwound from every point where its registers are known: the
-  registers the dump saved for the thread (`foundBy` `thread-context`), and those
-  the runtime recorded where managed code was left for native code, at its
+  registers the dump saved for the thread (`foundBy` `thread-context`), and
+  those the runtime recorded where managed code was left for native code, at its
   transition frames (`runtime-frame`), such as the native code that started a
   thread or that called a managed callback. From each, a frame's caller is found
   with the unwind information of the frame's module: on Linux the `.eh_frame`
@@ -512,16 +541,34 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   address on top of the stack (`leaf-function`). A thread can also stop in a
   precode, the stub in no module that a call to a method goes through to the
   method's code or to the runtime to compile it; it keeps nothing on the stack
-  either, so its caller is found the same way. So is that of a thread stopped at
-  an entry of an ELF module's procedure linkage table, the stub through which a
-  call reaches a function of another module, which linkers write no call frame
-  information for: the entry is recognized by its jump, read from the dump, else
-  from a file of the same build. The frame a signal handler or
-  the exception dispatcher interrupted stands at the instruction that was
-  running, such as the one that faulted (`interrupted-context`). A signal
-  handler that runs on a stack of its own, as the runtime's does when native code
-  crashes or the stack overflows, has its frames listed innermost, before the
-  code it interrupted.
+  either, so its caller is found the same way. So is that of a thread stopped in
+  the page that Windows 11 24H2, Windows Server 2025 and later map right after
+  ntdll's image, in no module, with Control Flow Guard's check of every indirect
+  call, whose unwind information says the same. So is that of a thread stopped
+  in the runtime's write barrier, the code that stores a reference in an object,
+  which the runtime copies to memory in no module: it is recognized by the
+  addresses in it that the runtime's own data holds. A thread can stop in
+  another stub of the runtime too, such as the one through which a call to an
+  interface's method finds the method that implements it, which saves up to two
+  registers on the stack at times. No list tells where all of them are: code in
+  no module that a thread runs in cooperative mode, and that is no compiled
+  method's, is taken for one when the return address to compiled code is where
+  such a stub leaves it. And the caller is found the same way for a thread
+  stopped at an entry of an ELF module's procedure linkage table, the stub
+  through which a call reaches a function of another module, which linkers write
+  no call frame information for: the entry is recognized by its jump, read from
+  the dump, else from a file of the same build. A call through a bad function
+  pointer stops the thread at an address where it can run nothing, such as 0 for
+  a null pointer. The caller is found the same way there, but only when the code
+  proves it: the return address must follow a call that goes to this address, or
+  a call to a function that ends with a jump to it. A return address that was
+  overwritten leads to such an address too, and no call does: the stack shown
+  ends there, where a debugger can go on with a caller that is none. The frame
+  a signal handler or the exception dispatcher interrupted stands at the
+  instruction that was running, such as the one that faulted
+  (`interrupted-context`). A signal handler that runs on a stack of its own,
+  as the runtime's does when native code crashes or the stack overflows, has
+  its frames listed innermost, before the code it interrupted.
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.
@@ -572,6 +619,12 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   runtime's walk of a thread whose stack overflowed lists no managed frame: its
   native frames end at the exception dispatcher, whose caller, the managed code
   that overflowed, gives it `managed-code-not-listed`.
+- The runtime's own walk can end early too, where the dump lacks what the runtime
+  keeps about the code of the next caller. The last managed frame then has
+  `caller-memory-missing`: the thread did not start there. A heap dump that .NET
+  10 writes on Windows lacks this for some code compiled while the process ran,
+  such as generic methods, below a thread that stopped in native code which .NET
+  calls without a mark on the stack.
 
 The corpus tests compare every native frame of every thread of every corpus dump
 with the platform's native debugger, by instruction and stack pointer: of Linux
@@ -1238,7 +1291,9 @@ counted by type, then one page of them, those threads are throwing first, then
 live ones, then garbage ones, each by address. Each comes with its type,
 message, HRESULT, the thread throwing it, its throw site (the innermost frame of
 the stack it was thrown through), the number of frames of that stack, and the
-address of its inner exception; `object` shows one whole. The runtime allocates
+address of its inner exception; `object` shows one whole. `keptThrowSite` names
+the method that threw it first when .NET keeps that part of the stack as text, as
+.NET 11 does for the exception of a static constructor. The runtime allocates
 an `OutOfMemoryException`, a `StackOverflowException` and an
 `ExecutionEngineException` when it starts, so that it can throw them when it
 cannot allocate: every dump lists them, live and never thrown. The first call
@@ -1354,7 +1409,12 @@ that blocks on its task in `Task.Wait`, `.Result` or `GetAwaiter().GetResult()`
 frames continue, such as the task of `Task.WhenAll`, is listed under each, as
 SOS lists it, with `repeated` after its first listing. Chains are numbered as
 `dumpasync --tasks` numbers them, by the address of the object they start at, and
-listed with the most frames first. Every async method with calls in progress is
+listed with the most frames first. Calls that await each other in a circle have
+none that the chain starts at, and SOS lists neither them nor what awaits them:
+`async` starts their chain at one of them, lists that one again where the circle
+closes (`repeated`), and numbers such chains after the others. Where a chain
+leads into a circle, as when two calls await each other with a time limit,
+`dumpasync` goes round it without end, and `async` once. Every async method with calls in progress is
 counted by state. The first call walks the heap and marks what roots reach.
 
 .NET 11 can run an async method without a state machine (runtime async), as its
@@ -1383,14 +1443,16 @@ looks like one that waits for a reply: both are live and suspended at an await.
 not only those the rule reports. Each method counts its live calls by verdict
 (`waits`), each live call has one (`wait`), and a chain that waits for something
 only one party can complete (a `TaskCompletionSource`'s task, a `SemaphoreSlim`
-wait, a task never started, or the source of a `ValueTask`) says what it is, its
+wait, a task never started, or the source of a `ValueTask`), or for itself
+(`circle`), says what it is, its
 verdict and the root that first reaches it, through which it can still be
 completed (`wait.reachedFrom`):
 
 | Verdict | Meaning |
 |---|---|
-| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it: they wait forever. |
+| `hung` | Nothing but calls that wait reaches what they wait for, so no code can complete it, or the calls await each other in a circle, or they keep an application from starting while they wait for it to have started: they wait forever. |
 | `unheld-lock` | A `SemaphoreSlim` that a field keeps as a lock (`wait.field`), which no call or thread that can still run holds. |
+| `unread-channel` | A full channel (`wait.field`), to which they wait to write and which no async call, thread or timer that can still run reads. |
 | `only-static-fields` | A source that at least 10 calls share, as a gate, which only the program's static fields reach: it ends only if code that reads them completes it. |
 | `not-checked` | The checks do not follow what it waits for (a timer, `Task.WhenAny`, `WaitAsync`), cannot tell whether the source of a `ValueTask` that nothing else reaches has completed, or could not read the code that releases a lock; or only methods of .NET wait, none of the program. |
 | `can-end` | Code that does not wait reaches what it waits for. |
@@ -1405,7 +1467,7 @@ notes say: its async calls resume through objects the checks do not follow.
 | `--address <address>` | List only the chain with the task, box or suspended runtime-async method at this address. |
 | `--tasks` | Also list chains with no async method call, as `dumpasync --tasks` does. |
 | `--garbage` | List only chains that no root reaches, which nothing can resume. |
-| `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `only-static-fields`, `not-checked` or `can-end`. |
+| `--wait <verdict>` | List only chains with a call of this verdict: `hung`, `unheld-lock`, `unread-channel`, `only-static-fields`, `not-checked` or `can-end`. |
 | `--format markdown\|json` | Report format. Default: `markdown`. |
 | `--json` | Same as `--format json` ([`async-report.schema.json`](../schemas/1.3/async-report.schema.json)). |
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
@@ -1417,7 +1479,7 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`. The CLI tests compare `threadpool`, `timers` and `async --tasks` with
 SOS's `threadpool -wi`, `timerinfo` and `dumpasync --tasks`, as `dotnet-dump
 analyze` prints them, on every corpus dump of .NET: the same counters and work
-items, the same timers, and the same chains, frame by frame; a chain that goes on
+items, the same timers, and the same chains, frame by frame, those of circles left out; a chain that goes on
 through runtime-async calls is compared in the pieces SOS prints.
 
 ### `reproduce <dump>`
@@ -1430,25 +1492,25 @@ code maps its instructions to IL offsets only roughly). Frames run innermost fir
 again; with `--fixed`, every frame runs, and each one that reproduces runs again
 with the fixed build, so that a fix in a caller shows too.
 
-The exception is the one of the thread the crash record names, else of the
-first thread that has one (`--thread` picks another). Unoptimized code (tier 0,
-or a module built for debugging) keeps each argument in its home on the stack,
-so the dump holds every argument. Optimized code keeps an argument only while
-the method still needs it, and inlines callees, which then have no frame of
-their own. For an argument of a class that the dump does not hold, the objects
-of that class that the stack refers to between the innermost frame and the
-frame's caller are candidates, nearest first; where none is there and the heap
-has at most 20 objects of the class, those are. The frame then runs with choices
-of candidates, nearest first, at most 32 of them, until one throws the dump's
-exception again; the report marks each argument it guessed, with the object's
-address. A guess can be wrong: another object may throw the same exception. An
-argument of a struct or primitive type that the dump does not hold has no
-candidates, so its frame does not run; nor does a frame of an inlined method,
+The exception is the one of the thread the crash record names, else of the first
+thread that has one (`--thread` picks another). Unoptimized code (tier 0, or a
+module built for debugging) keeps each argument in its home on the stack, so
+every argument can be read. In optimized code, one can be read only where the
+JIT compiler recorded its location, and callees are inlined, which then have no
+frame of their own. For an argument of a class that could not be read, the
+objects of that class that the stack refers to between the innermost frame and
+the frame's caller are candidates, nearest first; where none is there and the
+heap has at most 20 objects of the class, those are. The frame then runs with
+choices of candidates, nearest first, at most 32 of them, until one throws the
+dump's exception again; the report marks each argument it guessed, with the
+object's address. A guess can be wrong: another object may throw the same
+exception. An argument of a struct or primitive type that could not be read has
+no candidates, so its frame does not run; nor does a frame of an inlined method,
 whose caller runs in its place. The report gives each frame's code tier and
-which of its arguments the dump holds, and says why a frame did not run: its
-arguments are not held, it is no longer on the stack (as for an `async void`
-method whose exception is rethrown on another stack), or the dump's build of
-its assembly was not found.
+which of its arguments were read, and says why a frame did not run: its
+arguments could not be read, it is no longer on the stack (as for an `async
+void` method whose exception is rethrown on another stack), or the dump's build
+of its assembly was not found.
 
 Code from a dump runs only in a sandbox: on Linux, an unprivileged user
 namespace with no network, its own process IDs, IPC and host name, and a new
@@ -1511,11 +1573,12 @@ metadata token (`0x02...`; none for an array), its header, and
   base types included, each with its offset from the start of the object, its
   metadata token (`0x04...`), its declared `type` and that type's method table
   (`typeMethodTable`, as `dumpobj` prints it in `MT`; both null for a reference
-  of a generic type), and, for a property's backing field, which is named after
-  the property, the name as metadata stores it (`storedName`, such as
-  `<Balance>k__BackingField`, as `dumpobj` prints it): a number, Boolean,
-  character, enum or pointer as its value (an enum also by its member's name),
-  a reference as the address and type of the object it references, and a
+  of a generic type), and, for a property's backing field and for a parameter
+  of a primary constructor, which are named after the property and the parameter,
+  the name as metadata stores it (`storedName`, such as
+  `<Balance>k__BackingField` or `<name>P`, as `dumpobj` prints it): a number,
+  Boolean, character, enum or pointer as its value (an enum also by its member's
+  name), a reference as the address and type of the object it references, and a
   struct held inline as its own fields, `field.inner`, through three structs
   held in one another. `structs` lists each field that holds such a struct,
   outermost first: its name, `storedName`, offset and token as for a field, the
@@ -1536,7 +1599,9 @@ metadata token (`0x02...`; none for an array), its header, and
   `not-located` when the runtime does not say where the elements start;
 - for a string, its text;
 - for an exception, also its type, message, HRESULT, the stack it was thrown
-  through and its inner exceptions. An exception that was never thrown, such as
+  through, with the part of it that .NET keeps as text, and its inner exceptions,
+  of an `AggregateException` the first and how many there are. An exception that was
+  never thrown, such as
   the three the runtime preallocates, has no stack;
 - for a delegate, also the methods it calls, in the order it calls them (a
   multicast delegate, such as an event with several subscribers, calls one per
@@ -1803,10 +1868,11 @@ method with no IL, such as an abstract method or one the runtime implements, has
 can write: the body's header and the local variables' signature, as the
 runtime reads them before it compiles the method; every token against the end
 of its table; how the exception clauses lie and nest (ECMA-335 I.12.4.2.7 and
-II.19); and, with ILVerify, the evaluation stack and the types on it at every
-instruction and what every token names, against the assemblies the process
-loaded. Each problem in `ilCheck.problems` has its IL offset, ILVerify's or
-DumpMiner's code for it, a message, the types found and expected where they
+II.19), and that no branch other than `leave` crosses their edges; and, with
+ILVerify, the evaluation stack and the types on it at every instruction and what
+every token names, against the assemblies the process loaded. Each problem in
+`ilCheck.problems` has its IL offset, ILVerify's or DumpMiner's code for it, a
+message, the types found and expected where they
 apply, the token, and its `effect`: what the runtime does with it and, in
 `exception`, what it throws:
 
@@ -1961,6 +2027,51 @@ and a report whose status says why when no runtime could be opened, another
 runtime could not be, or the module's image was not found; and with 2 for
 `unknown-type`, a method or an address, or a type name two modules define.
 
+### `usages <dump> <member>`
+
+Searches the code of the dump's modules for a field, a property or a method, and
+lists
+
+- the code that sets the field, with the expression it stores, those that store null
+  or 0 first; a property setter, an object initializer and a constructor count as much
+  as an assignment;
+- the code that makes an object and leaves the field without a value;
+- the code that uses the value, or what the method returns, without a check for null
+  or 0 in the same method: it reads or calls something of it, locks it, divides by it,
+  asks a `T?` for its value, or passes it to a method that needs it.
+
+[DM0016](rules/DM0016.md) does this for a value that an exception was thrown for, and
+says what counts as a check and when the answer can be wrong. It needs no heap. It
+says what the code does, and not what the program did.
+
+`<member>` is `Namespace.Type.Member`, with `Outer+Inner` for a nested type and
+``List`1`` or `List<T>` for a generic one, optionally after its module's file name and
+`!`, such as `App.dll!Shop.Order.Customer`. For a property that only gives back a field,
+an automatic one too, it searches for that field, and for any other property for what
+its getter returns. A field's token (`App.dll!0x04000012`) names it too. A method's
+name stands for every method of that name; for one of them, give its token
+(`App.dll!0x06000123`), its method descriptor or an address in its native code. A
+member that a type inherits is searched for in the type that defines it.
+
+| Option | Meaning |
+|---|---|
+| `--top <n>` | List at most this many places of each kind; 0 lists all. Default: 100. |
+| `--skip <n>` | Leave out this many places of each kind first. Default: 0. |
+| `--format markdown\|json` | Report format. Default: `markdown`. |
+| `--json` | Same as `--format json` ([`member-usage-report.schema.json`](../schemas/1.3/member-usage-report.schema.json), [explained](analysis-report.md#code-that-sets-and-uses-a-value)). |
+| `--output`, `-o <file>` | Write the report to a file instead of standard output. |
+
+Every module of the dump that can name the member is searched, .NET's own included. A
+module whose code neither the dump nor this machine has is named in the report, as is a
+method with too many ways through it to follow. A field that thousands of methods read
+takes some seconds.
+
+It takes the same DAC and symbol options as `analyze`. It exits with 0; with 1
+and a report whose status says why when no runtime could be opened or another
+runtime could not be; and with 2 for `unknown-type`, `unknown-method`, a member that
+the type does not have, and a type that several modules define; the message lists the
+choices.
+
 ### `roots <dump> <address>`
 
 Shows why one object of the heap is alive: each root that reaches it, such as a
@@ -1971,9 +2082,10 @@ as an `object-path` in the [analysis report](analysis-report.md#evidence) does,
 and the chain's `signature` is computed the same way, so a finding's path to the
 object and the chain from the same root have the same signature when they take
 the same types. A thread's stack and the finalization queue count as one root
-each. A word on a thread's stack that holds the object's address counts, even
-one left from earlier work, except on the stack of a thread that runs no
-managed code, which is not a root ([`stack`](#stack-dump---thread-id)).
+each. A word on a thread's stack that holds the object's address can be left from
+earlier work. [What is measured](retained-report.md#what-is-measured) says when such
+a word counts: on the stack of a thread that waits, only when nothing else keeps the
+object alive.
 
 A thread's stack names its `thread` and lists, in `stackSlots`, each stack slot
 or register of the thread's frames that holds the object or an object that leads
@@ -2006,12 +2118,16 @@ static fields, which here is the static field's root, and a ref into an object
 or onto the stack, which the heap walk does not take for a reference.
 
 The address is where the object starts, as for [`object`](#object-dump-address).
+A chain follows an object's references and, from the key of a dependent handle, such
+as the key of a `ConditionalWeakTable` entry, the handle to the object it keeps alive.
 An object that no root reaches is not live (`live` false): it is garbage, which
 a collection of its generation frees, after running its finalizer if it has
 one. Objects in frozen segments, such as string literals, are the exception: the
 garbage collector never frees them. An object held only by the locals of a
 thread whose stack could not be read also reads as not live;
-`unscannedThreadStacks` counts such threads. `roots` is a
+`unscannedThreadStacks` counts such threads. In a damaged dump
+(`dump-damaged`), `live` is null where no root reaches the object: the lost part
+can hold what kept it alive. `roots` is a
 [page](#pages-of-a-list) of every root that reaches the object, nearest first.
 
 | Option | Meaning |
@@ -2043,7 +2159,8 @@ handle whose key it is keeps the object alive, as an entry of a
 `ConditionalWeakTable` does. `slots` counts its references to the object.
 
 Only references between live objects are indexed, so the referrers of an object
-that no root reaches are not listed (`live` false, `roots` and `referrers` null).
+that no root reaches are not listed (`live` false, or null in a damaged dump;
+`roots` and `referrers` null).
 
 | Option | Meaning |
 |---|---|
@@ -2144,13 +2261,33 @@ exception, and gives for each scenario, OS and runtime the share of crashes wher
 - what it named is true, but not the place that a reader needs (`incomplete`), or
   it named nothing (`silent`).
 
+When the labels also say of the other objects of the type how many are without the
+value, and what those have in common, `eval` compares that with what
+[DM0015](rules/DM0015.md) says. A comparison is `right` when every number is and it
+finds all of what the labels name; `incomplete` when the numbers are right but it
+finds only a part, or compares every object that has the field; `wrong` when a
+number is, when it names something that the labels do not, or when it compares
+where there is nothing to compare with; and `silent` when it compares nothing.
+`trait` is the share found of what the objects have in common.
+
+When the labels say what the program's other code does with the member that had no
+value, `eval` compares that with what [DM0016](rules/DM0016.md) finds, by method:
+
+- of the methods that fail without the value too, how many it lists as using it without
+  a check (`unchecked`, `uncheckedFound`);
+- of the methods that it lists, how many do not fail (`reported`, `wrong`);
+- of the methods that set the field and of those that leave it without a value, how many
+  it lists (`setters`, `writers`);
+- of the methods that make an object which has a value there when they are done with it,
+  how many it says leave the object without one (`makers`, `makersWrong`).
+
 The programs that DumpMiner was built with and the ones held out for the
-measurement are counted apart.
+measurement are counted apart, in all three.
 
 The JSON report's `schemaVersion` follows the rules of the
 [analysis report](analysis-report.md#versioning). Version 0.2 counts the tolerated
 labels of a rule's problem in that rule's recall and adds `series`. Version 0.3
-adds `faultingValues` and each case's `crashes`.
+adds `faultingValues`, `comparisons`, `usages` and each case's `crashes`.
 
 CI runs `eval` on the corpus it generates on each OS, adds the Markdown report to
 the job summary, and uploads both reports as the `rule-accuracy-<os>` artifact.
@@ -2197,7 +2334,7 @@ is installed. The name is one of:
   `type-report`, `object-list-report`, `heap-query-report`,
   `field-list-report`, `object-report`, `object-comparison`,
   `stack-report`, `method-report`, `decompile-report`, `metadata-report`,
-  `root-path-report`, `referrer-report`, `handle-report`,
+  `member-usage-report`, `root-path-report`, `referrer-report`, `handle-report`,
   `finalizer-queue-report`, `segment-report`, `runtime-report`, `whatis-report`,
   `exception-list-report`, `string-report`, `sync-block-report`,
   `heap-verification-report`, `out-of-memory-report`, `memory-read-report`,
@@ -2217,7 +2354,7 @@ is installed. The name is one of:
   `mcp-heap-verification`, `mcp-out-of-memory`,
   `mcp-object-view`, `mcp-saved-object`, `mcp-memory-read-view`,
   `mcp-saved-memory`, `mcp-object-comparison`, `mcp-stack`, `mcp-method-view`,
-  `mcp-decompile-view`, `mcp-metadata-view`, `mcp-root-path-view`,
+  `mcp-decompile-view`, `mcp-metadata-view`, `mcp-usage-view`, `mcp-root-path-view`,
   `mcp-referrer-view`, `mcp-memory-view`, `mcp-retained-view`,
   `mcp-whatif-view`, `mcp-diff-view`, `mcp-reproduction`.
 
@@ -2243,7 +2380,7 @@ chain in `roots`, which `--max-steps` shortens in the middle, say where with
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `query`, `fields`, `object`, `roots` or `referrers` reads, a rule could not decide because the dump lacks part of the heap or because it does not read the dump's runtime (as on .NET Framework), the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely; a case whose rules only could not decide, as on .NET Framework, still counts as analysed. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `query`, `fields`, `object`, `roots` or `referrers` reads or a damaged dump lost part of it (`dump-damaged`), a rule could not decide because the dump lacks part of the heap or because it does not read the dump's runtime (as on .NET Framework), the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely; a case whose rules only could not decide, as on .NET Framework, still counts as analysed. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, a dump beyond what this version can measure, or DumpMiner ran out of memory. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 
@@ -2280,8 +2417,8 @@ program that expects JSON always gets it:
 | `output-not-writable` | An output file cannot be written, or it would overwrite an input, such as the dump, the DAC, or a file in a corpus case folder; or the folder given with `--extract` or `--project` is not empty or cannot be written. |
 | `report-unreadable` | The input of `explain` is JSON but not an analysis report of this version. |
 | `unknown-object` | No object of the heap starts at the address given to `object`, `roots` or `referrers`: it is inside an object, in free space, or outside the heap. |
-| `unknown-method` | The address given to `method` or `decompile` is neither a method descriptor nor in a method's native code. |
-| `unknown-type` | No module of the dump defines a type of the name or token given to `decompile` or `metadata`, or the dump's runtime has no module of the name given; or no type has its method table at the address given to `runtime`, or no loaded type has the name. |
+| `unknown-method` | The address given to `method`, `decompile` or `usages` is neither a method descriptor nor in a method's native code. |
+| `unknown-type` | No module of the dump defines a type of the name or token given to `decompile`, `metadata` or `usages`, or the dump's runtime has no module of the name given; or no type has its method table at the address given to `runtime`, or no loaded type has the name. |
 | `unknown-thread` | The runtime has no thread with the managed ID given to `stack`. |
 | `ai-not-configured` | `explain` has no model to use, or its API key is missing. |
 | `ai-unavailable`, `ai-model-not-found`, `ai-request-failed`, `ai-answer-unusable` | The model could not explain the report. These are written in the explanation's `error`, with exit code 1; see [Explanations by a language model](ai.md#exit-codes-and-errors). |

@@ -95,7 +95,7 @@ public sealed class MemoryToolTests : IDisposable
     }
 
     private static string Dump() =>
-        CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == Case) ?? throw CorpusToolTests.SkipNoCorpus();
+        CorpusFolder.Dump(Case);
 
     private static IReadOnlyList<MemoryRow> Rows(JsonElement view) => JsonSerializer.Deserialize(view.GetProperty("rows").GetRawText(), McpJsonContext.Default.IReadOnlyListMemoryRow)!;
 

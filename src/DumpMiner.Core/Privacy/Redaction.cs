@@ -3,6 +3,7 @@
 
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using DumpMiner.Analysis;
 
 namespace DumpMiner.Privacy;
 
@@ -70,6 +71,26 @@ public static partial class Redaction
     }
 
     /// <summary>
+    /// The stack that .NET kept as text, with each line that is no frame withheld: a program can put any text there, as it
+    /// can in an exception's message.
+    /// </summary>
+    public static KeptStackText FramesOnly(KeptStackText stack)
+    {
+        ArgumentNullException.ThrowIfNull(stack);
+        return stack.Lines.All(IsFrame) ? stack : stack with { Lines = [.. stack.Lines.Select(static line => IsFrame(line) ? line : MessagePlaceholder)] };
+
+        // What .NET writes between two throws starts with dashes, in every language.
+        static bool IsFrame(string line) => KeptStacks.MethodOf(line) is not null || line is ['-', '-', '-', ' ', .., ' ', '-', '-', '-'];
+    }
+
+    /// <summary>The stack that .NET kept as text, with the name of each source file in place of its path.</summary>
+    public static KeptStackText WithFileNames(KeptStackText stack)
+    {
+        ArgumentNullException.ThrowIfNull(stack);
+        return stack with { Lines = [.. stack.Lines.Select(static line => FrameInFile().Replace(line, "${frame}${file}"))] };
+    }
+
+    /// <summary>
     /// Applies <see cref="WithoutPaths(string)"/> to every string value in <paramref name="node"/>, in place, but those in
     /// <paramref name="known"/>, which the reader knows or may see whole. Property names are kept.
     /// </summary>
@@ -116,6 +137,10 @@ public static partial class Redaction
     // and URLs stay as they are; a Unix path goes on past a space when the next word continues it ("/home/Jane Doe/x").
     [GeneratedRegex(@"(?:(?:\\\\[?.]\\|\\\?\?\\)(?:UNC\\|[A-Za-z]:[\\/])|(?i:\bfile:)/+[A-Za-z]:[\\/]|(?<![A-Za-z])[A-Za-z]:[\\/]|\\\\|(?<![\w\\])\\Device\\|(?<![\w:/])//(?=[^\s/]+/))(?:(?!\s+(?:[A-Za-z]:[\\/]|\\\\))(?!(?<![A-Za-z])[A-Za-z]:[\\/])(?!'(?:[\s,.;)\]]|$))[^:*?""<>|\r\n])*|(?i:\bfile:)/+[^\s""'<>|]*|(?<![\w.~/\\])(?:~[\w.-]*)?/(?:[^\s/""'<>|]+/)+[^\s""'<>|]*(?: +[^\s/""'<>|]+/[^\s""'<>|]*)*|(?<![\w.~/\\:<])\\(?:[^\s\\""'<>|]+\\)+[^\s""'<>|]*")]
     private static partial Regex AbsolutePath();
+
+    // "at Shop.Rates.Parse(String text) in C:\shop\Rates.cs:line 12", with the words between in any language.
+    [GeneratedRegex(@"^(?<frame>[^)]*\) \S+ ).*[\\/](?<file>[^\\/]+)$")]
+    private static partial Regex FrameInFile();
 
     [GeneratedRegex("(?:<path>){2,}")]
     private static partial Regex RepeatedPlaceholder();

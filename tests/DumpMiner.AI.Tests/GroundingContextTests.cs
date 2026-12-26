@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Reflection;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using DumpMiner.AI;
@@ -13,6 +15,7 @@ namespace DumpMiner.Tests.AI;
 
 public sealed class GroundingContextTests
 {
+    private static readonly JsonSerializerOptions Readable = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private static readonly ExplanationRequest All = new() { FindingIds = [], IncludeExceptionMessages = false, IncludePaths = false };
 
     [Fact]
@@ -52,6 +55,35 @@ public sealed class GroundingContextTests
         Assert.Equal(2, withheld.WithheldExceptionMessages);
         Assert.Contains("Cache is full.", included.Json, StringComparison.Ordinal);
         Assert.Equal(0, included.WithheldExceptionMessages);
+    }
+
+    [Fact]
+    public void An_inner_exceptions_kept_stack_is_sent_without_folders_and_without_what_is_no_frame()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        var thrown = (ExceptionEvidence)sample.Evidence["E6"];
+        ExceptionDetail inner = thrown.Exception.InnerException!;
+        AnalysisReport report = sample with
+        {
+            Evidence = new Dictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E6"] = thrown with { Exception = thrown.Exception with { InnerException = inner with { KeptStack = inner.KeptStack! with { Lines = [.. inner.KeptStack.Lines, "Quota of jane@example.com"], LineCount = 4 } } } },
+            },
+        };
+
+        GroundingContext withheld = GroundingContext.Build(report, All);
+        GroundingContext included = GroundingContext.Build(report, All with { IncludeExceptionMessages = true, IncludePaths = true });
+
+        JsonNode exception = JsonNode.Parse(withheld.Json)!["evidence"]!["E6"]!["exception"]!;
+        Assert.Equal(3, (int?)exception["innerExceptionCount"]);
+        JsonNode sent = exception["innerException"]!["keptStack"]!;
+        Assert.Equal((4, false), ((int?)sent["lineCount"], (bool?)sent["lineCountIsLowerBound"]));
+        Assert.Equal(
+            ["at System.GC.AllocateUninitializedArray[T](Int32 length, Boolean pinned)", "at Shop.Quotas.Read(String path) in Quotas.cs:line 12", "at Shop.Quotas..cctor()", "(message withheld)"],
+            sent["lines"]!.AsArray().Select(static l => (string?)l));
+        Assert.Equal(3, withheld.WithheldExceptionMessages);
+        Assert.Contains("Quota of jane@example.com", included.Json, StringComparison.Ordinal);
+        Assert.DoesNotContain("src\\\\Shop", included.Json, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -142,6 +174,7 @@ public sealed class GroundingContextTests
         Method = "Shop.Ledger.TryTransfer",
         MethodDesc = "0x7f5a0c3b1f28",
         CatchType = "System.InvalidOperationException",
+        FilterOffset = null,
         PassedAt = 0x12,
         TryOffset = 0x10,
         TryLength = 0x08,
@@ -151,6 +184,39 @@ public sealed class GroundingContextTests
         Source = new SourceLocation("/src/Shop/Ledger.cs", 57, 13),
         SourceNote = null,
     };
+
+    private static readonly FinallyRun Finally = new()
+    {
+        Method = "Shop.Ledger.Post",
+        MethodDesc = "0x7f5a0c3b1f40",
+        CatchMethod = "Shop.Ledger.TryTransfer",
+        PassedAt = 0x08,
+        TryOffset = 0x06,
+        TryLength = 0x0a,
+        HandlerOffset = 0x10,
+        HandlerLength = 0x07,
+        RunsAt = 0x12,
+        Source = new SourceLocation("/src/Shop/Ledger.cs", 81, 9),
+        SourceNote = null,
+    };
+
+    [Fact]
+    public void An_exception_on_its_way_to_a_catch_is_sent_with_the_finally_block_that_runs()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E6"] = (ExceptionEvidence)sample.Evidence["E6"] with { RunsFinally = Finally } },
+        };
+
+        JsonNode evidence = JsonNode.Parse(GroundingContext.Build(report, All).Json)!["evidence"]!;
+
+        Assert.Equal(
+            """{"method":"Shop.Ledger.Post","catchMethod":"Shop.Ledger.TryTransfer","file":"Ledger.cs","line":81}""",
+            evidence["E6"]!["runsFinally"]!.ToJsonString());
+        Assert.Null(evidence["E6"]!["caughtBy"]);
+        Assert.Null(JsonNode.Parse(GroundingContext.Build(sample, All).Json)!["evidence"]!["E6"]!["runsFinally"]);
+    }
 
     [Fact]
     public void A_caught_exception_is_sent_with_its_catch_by_method_type_file_name_and_line_never_with_the_path_the_PDB_records()
@@ -198,6 +264,58 @@ public sealed class GroundingContextTests
         Assert.All(ids, id => Assert.Equal((12, sent), (evidence[id]!["count"]!.GetValue<int>(), evidence[id]!["calls"]!.AsArray().Count)));
     }
 
+    // A process in which hundreds of threads fail at once, each at another place, gives a finding for each: more than a model reads.
+    [Fact]
+    public void Of_a_report_too_long_for_a_model_the_most_important_findings_are_sent()
+    {
+        AnalysisReport report = SampleReport.WithManyThrown(findings: 300, threadsEach: 1);
+        Finding last = report.Findings[^1];
+        report = report with { Findings = [.. report.Findings.SkipLast(1).Select(static f => f with { Severity = Severity.Medium }), last] };
+
+        GroundingContext context = GroundingContext.Build(report, All);
+
+        JsonNode sent = JsonNode.Parse(context.Json)!;
+        string[] findings = [.. sent["findings"]!.AsArray().Select(static f => f!["id"]!.GetValue<string>())];
+        Assert.InRange(context.Json.Length, GroundingContext.MaxCharacters * 9 / 10, GroundingContext.MaxCharacters);
+        Assert.Equal([last.Id, .. report.Findings.Take(findings.Length - 1).Select(static f => f.Id)], findings);
+        Assert.All(report.Findings, f => Assert.Equal(findings.Contains(f.Id), context.Contains(f.Id)));
+        Assert.All(report.Findings, f => Assert.Equal(findings.Contains(f.Id), context.Contains(f.EvidenceIds[0])));
+        Assert.Equal((300 - findings.Length, 300 - findings.Length), (context.OmittedFindings, context.OmittedEvidence));
+        JsonNode rule = Assert.Single(sent["rules"]!.AsArray())!;
+        Assert.Equal((findings.Length, 300 - findings.Length), (rule["findingIds"]!.AsArray().Count, rule["findingsLeftOut"]!.GetValue<int>()));
+
+        // The messages of the exceptions that were left out were not sent either.
+        Assert.Equal(300, context.WithheldExceptionMessages);
+    }
+
+    [Fact]
+    public void Of_a_finding_with_hundreds_of_threads_the_first_few_are_sent()
+    {
+        AnalysisReport report = SampleReport.WithManyThrown(findings: 1, threadsEach: 400);
+
+        GroundingContext context = GroundingContext.Build(report, All);
+
+        JsonNode finding = Assert.Single(JsonNode.Parse(context.Json)!["findings"]!.AsArray())!;
+        const int Sent = ReportExcerpt.Alike;
+        Assert.InRange(context.Json.Length, 1, GroundingContext.MaxCharacters);
+        Assert.Equal(report.Findings[0].EvidenceIds.Take(Sent), finding["evidenceIds"]!.AsArray().Select(static id => id!.GetValue<string>()));
+        Assert.Equal((400 - Sent, 400 - Sent), (finding["evidenceLeftOut"]!.GetValue<int>(), finding["subjectsLeftOut"]!.GetValue<int>()));
+        Assert.Equal((0, 400 - Sent), (context.OmittedFindings, context.OmittedEvidence));
+        Assert.False(context.Contains(report.Findings[0].EvidenceIds[Sent]));
+    }
+
+    [Fact]
+    public void Another_finding_of_a_long_report_can_be_asked_for()
+    {
+        AnalysisReport report = SampleReport.WithManyThrown(findings: 300, threadsEach: 1);
+
+        GroundingContext context = GroundingContext.Build(report, All with { FindingIds = ["F299"] });
+
+        Assert.True(context.Contains("F299"));
+        Assert.Equal((0, 0), (context.OmittedFindings, context.OmittedEvidence));
+        Assert.DoesNotContain("LeftOut", context.Json, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_hung_call_is_sent_with_the_name_of_the_file_it_waits_in_and_the_line_never_with_the_path_the_PDB_records()
     {
@@ -219,16 +337,20 @@ public sealed class GroundingContextTests
     {
         string[] reviewed =
         [
-            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "basis", "call", "caller", "calls", "catchType", "caughtBy", "code", "confidence",
-            "count", "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
+            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "basis", "call", "caller", "calls", "catchMethod", "catchType", "caughtBy",
+            "clears", "code",
+            "compared", "confidence", "count", "countClearing", "countMissing", "countModules", "countNotRead", "countOfOthers", "countReaders", "creations",
+            "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
             "expression", "failFast", "fault", "faultAccess", "faultAddress", "faultingValue", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings",
             "frameCount", "frameCountIsLowerBound", "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "heapCount", "heapFailure", "holder",
-            "hResult", "id", "innerException", "inRuntime", "instruction", "instructionAddress", "isArgument", "isServerGC", "kind", "limits", "line", "links", "location",
-            "lockObject", "locks", "managedHeapBytes", "managedThreadId", "message", "messageWithheld", "method", "missing", "module", "name", "nativeMethod", "notChecked",
-            "offset", "operationName", "origin", "os", "osThreadId", "outcome", "owner", "parentSpanId", "pointerOrigin", "problem", "problems", "property", "protection",
-            "reasonCode", "recordedIn", "recursion", "recursionSource", "register", "registers", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes",
-            "setSince", "severity", "signal", "signalCode", "sizeBytes", "source", "sources", "spanId", "startTime", "status", "steps", "subjects", "symbolFrom", "text",
-            "thread", "threads", "title", "to", "traceId", "type", "unhandled", "unit", "unverifiable", "value", "verdict", "version", "waiters", "waitsAt",
+            "hResult", "id", "inConstructor", "innerException", "innerExceptionCount", "inRuntime", "instruction", "instructionAddress", "isArgument", "isServerGC", "items", "keptStack", "kind", "length",
+            "limits", "line", "lineCount", "lineCountIsLowerBound", "lines", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "member", "message", "messageWithheld",
+            "method", "missing", "module", "modulesNotRead", "name", "nativeMethod", "notChecked", "notFollowed", "noTraits", "offset", "operationName", "origin", "os",
+            "osThreadId", "outcome", "owner", "parameter", "parameters", "parentSpanId", "pointerOrigin", "problem", "problems", "property", "protection", "reasonCode",
+            "recordedIn", "recursion", "recursionSource", "register", "registers", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runsFinally", "runtimes", "sets",
+            "setSince", "severity", "signal", "signalCode", "sizeBytes", "sometimes", "source", "sources", "spanId", "startTime", "status", "steps", "subjects",
+            "symbolFrom", "target", "text", "thread", "threads", "title", "to", "total", "traceId", "traits", "truncated", "type", "unhandled", "unit", "unverifiable",
+            "usage", "used", "uses", "value", "verdict", "version", "waiters", "waitsAt",
         ];
         AnalysisReport sample = SampleReport.WithFailFast();
         var fatal = (FatalErrorEvidence)sample.Evidence["E9"];
@@ -236,7 +358,7 @@ public sealed class GroundingContextTests
         {
             Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
             {
-                ["E6"] = (ExceptionEvidence)sample.Evidence["E6"] with { CaughtBy = Caught },
+                ["E6"] = (ExceptionEvidence)sample.Evidence["E6"] with { CaughtBy = Caught, RunsFinally = Finally },
                 ["E9"] = fatal with
                 {
                     NativeMethod = new MethodRef { Name = "Shop.Native.Memset" },
@@ -272,8 +394,10 @@ public sealed class GroundingContextTests
                     Unverifiable = 1,
                     Limits = "ILVerify stopped at a stack deeper than the body's maxstack at IL_0009, so it did not check the code it had not reached.",
                 },
+                ["E12"] = SampleReport.Comparison,
+                ["E13"] = SampleReport.WithUsage().Evidence["E9"],
             },
-            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10", "E11"] }],
+            Rules = [.. sample.Rules, sample.Rules[0] with { RuleId = "DM9010", FindingIds = [], EvidenceIds = ["E10", "E11", "E12", "E13"] }],
         };
         Assert.Equal(
             typeof(Evidence).GetCustomAttributes<JsonDerivedTypeAttribute>().Select(a => a.DerivedType).OrderBy(t => t.Name),
@@ -314,6 +438,45 @@ public sealed class GroundingContextTests
                     break;
             }
         }
+    }
+
+    [Fact]
+    public void How_an_object_compares_with_the_others_is_sent_without_the_texts_they_share()
+    {
+        string json = GroundingContext.Build(SampleReport.WithComparison(), All with { IncludeExceptionMessages = true, IncludePaths = true }).Json;
+        JsonNode sent = JsonNode.Parse(json)!["evidence"]!["E9"]!;
+
+        Assert.DoesNotContain(SampleReport.SharedText, json, StringComparison.Ordinal);
+        Assert.Equal((420, 3), (sent["count"]!.GetValue<int>(), sent["countMissing"]!.GetValue<int>()));
+        Assert.Equal(["Source", "State", "Entries"], sent["traits"]!.AsArray().Select(static t => t!["field"]!.GetValue<string>()));
+        Assert.Equal(SampleReport.SharedText.Length, sent["traits"]![0]!["value"]!["length"]!.GetValue<int>());
+        Assert.Equal("Frozen", sent["traits"]![1]!["value"]!["member"]!.GetValue<string>());
+        Assert.Null(sent["query"]);
+    }
+
+    [Fact]
+    public void Code_that_uses_a_field_is_sent_without_the_texts_it_quotes_and_with_the_first_places_only()
+    {
+        AnalysisReport sample = SampleReport.WithUsage();
+        MemberUsage usage = SampleReport.Usage;
+        MemberUse[] places = [.. Enumerable.Range(1, 9).Select(line => usage.Uses!.Items[0] with { Source = new SourceLocation("/src/Shop/Mail.cs", line, 1) })];
+        AnalysisReport many = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E9"] = new MemberUsageEvidence { Title = "Code", Usage = usage with { Uses = new MemberUses(9, 0, false, places) } },
+            },
+        };
+
+        string json = GroundingContext.Build(sample, All with { IncludeExceptionMessages = true, IncludePaths = true }).Json;
+        JsonNode sent = JsonNode.Parse(json)!["evidence"]!["E9"]!["usage"]!;
+        JsonNode first = JsonNode.Parse(GroundingContext.Build(many, All).Json)!["evidence"]!["E9"]!["usage"]!["uses"]!;
+
+        Assert.DoesNotContain(SampleReport.QuotedText, json, StringComparison.Ordinal);
+        Assert.Equal("""{"expression":"account.Owner","kind":"dereferenced","target":"Shop.Customer.Name","method":"Shop.Mail.Greet","source":{"file":"Mail.cs","line":23}}""", sent["uses"]!["items"]![0]!.ToJsonString(Readable));
+        Assert.Equal((14, true), (sent["uses"]!["total"]!.GetValue<int>(), sent["uses"]!["truncated"]!.GetValue<bool>()));
+        Assert.Equal(Enumerable.Range(1, 8), first["items"]!.AsArray().Select(static p => p!["source"]!["line"]!.GetValue<int>()));
+        Assert.Equal((9, true), (first["total"]!.GetValue<int>(), first["truncated"]!.GetValue<bool>()));
     }
 
     [Fact]

@@ -73,7 +73,7 @@ internal sealed class HeapOwners
     {
         ReferenceGraph graph = _dominators.Graph;
         return owner.Parent >= 0 && heap.FieldTo(graph.Address(owner.Dominator), graph.Address(owner.FirstObject)) is { } field
-            ? HeapGraph.FieldName(field.Name)
+            ? HeapGraph.FieldName(field)
             : null;
     }
 

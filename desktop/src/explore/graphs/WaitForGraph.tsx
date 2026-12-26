@@ -27,11 +27,8 @@ function useLockName(address: string): { readonly field: string; readonly text: 
     // Without such a field, the same query again, which the session answers once.
     const string = useAnswer(session, ask.object(field?.address ?? address));
     const text = field === undefined || string.status !== 'done' ? null : (string.result.text?.value ?? null);
-    return field === undefined || text === null ? null : { field: propertyName(field.name), text };
+    return field === undefined || text === null ? null : { field: field.name, text };
 }
-
-/** A field by the name the code gives it: the compiler names the field behind an auto-property `<Name>k__BackingField`. */
-const propertyName = (field: string): string => /^<(.+)>k__BackingField$/.exec(field)?.[1] ?? field;
 
 const quote = (text: string, max: number): string => `“${text.length > max ? `${text.slice(0, max)}…` : text}”`;
 

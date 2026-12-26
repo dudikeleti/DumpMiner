@@ -76,8 +76,7 @@ public sealed class EngineTests
     [Fact]
     public async Task Closing_its_dump_lets_an_engine_open_another()
     {
-        string[] dumps = [.. CorpusToolTests.CorpusDumps().Take(2)];
-        Assert.SkipWhen(dumps.Length < 2, $"Set {CorpusToolTests.CorpusVariable} to a folder created by 'DumpMiner.Corpus generate'.");
+        string[] dumps = CorpusFolder.Some(2);
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dumps[0]);
         ThreadReport firstThreads = await Threads(engine);
@@ -123,7 +122,7 @@ public sealed class EngineTests
     [Fact]
     public async Task Types_list_one_census_with_each_request_s_options()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Types(engine, new TypeOptions()));
         await Open(engine, dump);
@@ -147,7 +146,7 @@ public sealed class EngineTests
     [Fact]
     public async Task Objects_of_a_type_are_listed_from_one_walk_per_type_as_the_library_lists_them()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Objects(engine, new ObjectListOptions { Type = "System.String" }));
         await Open(engine, dump);
@@ -191,7 +190,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_query_is_answered_as_the_library_answers_it_and_its_pages_need_one_walk()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         var lengths = new HeapQuery { From = new HeapQuerySource { Type = "System.String" }, GroupBy = ["length()"] };
         var texts = new HeapQuery { From = new HeapQuerySource { Type = "System.String" }, Show = ["value()"], OrderBy = "length()" };
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
@@ -236,7 +235,7 @@ public sealed class EngineTests
     [Fact]
     public async Task An_object_request_reads_what_the_library_reads_and_rejects_what_is_not_an_object()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => ReadObject(engine, new ObjectRequest { Address = "0x1000" }));
         await Open(engine, dump);
@@ -265,7 +264,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_decompile_request_writes_what_the_library_writes_and_refuses_a_module()
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         const string Type = "DumpMiner.Corpus.Scenarios.DeadlockScenario";
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Decompile(engine, new DecompileRequest { Target = Type }));
@@ -294,7 +293,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_metadata_request_reads_what_the_library_reads_and_refuses_a_method()
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         const string Module = "DumpMiner.Corpus.dll";
         const string Account = "DumpMiner.Corpus.Scenarios.Banking.Account";
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
@@ -335,9 +334,44 @@ public sealed class EngineTests
     }
 
     [Fact]
+    public async Task Usages_match_the_library_and_a_page_leaves_places_out()
+    {
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
+        const string account = "DumpMiner.Corpus.dll!DumpMiner.Corpus.Scenarios.Banking.Account.";
+        await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
+        var beforeOpen = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = account + "Guard" }));
+        await Open(engine, dump);
+        MemberUsageReport expected;
+        using (var session = DumpSession.Open(dump, cancellationToken: Cancellation))
+        {
+            expected = MemberUsageReport.Read(session, account + "Balance", new MemberUsageOptions(), Cancellation);
+        }
+
+        MemberUsageReport actual = await Usages(engine, new UsagesRequest { Target = account + "Balance" });
+        MemberUsageReport rest = await Usages(engine, new UsagesRequest { Target = account + "Balance", Skip = 1, Top = 1 });
+        var noType = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = "DumpMiner.Corpus.Scenarios.NoSuchType.Balance" }));
+        var noMember = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = account + "Color" }));
+        var noMethod = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = "0x10" }));
+        var negative = await Assert.ThrowsAsync<EngineException>(() => Usages(engine, new UsagesRequest { Target = account + "Balance", Skip = -1 }));
+
+        Assert.Equal(
+            JsonSerializer.Serialize(expected with { Tool = actual.Tool, Dump = actual.Dump }, AnalysisJsonContext.Default.MemberUsageReport),
+            JsonSerializer.Serialize(actual, AnalysisJsonContext.Default.MemberUsageReport));
+        MemberSets sets = actual.Members![0].Sets!;
+        Assert.True(sets.Total > 1, $"{sets.Total} places set it.");
+        MemberSets page = rest.Members![0].Sets!;
+        Assert.Equal((sets.Total, 1), (page.Total, page.Skip));
+        Assert.Equal([sets.Items[1]], page.Items);
+        Assert.Equal(
+            [ErrorCode.InvalidArguments, ErrorCode.UnknownType, ErrorCode.InvalidArguments, ErrorCode.UnknownMethod, ErrorCode.InvalidArguments],
+            ((EngineException[])[beforeOpen, noType, noMember, noMethod, negative]).Select(static e => e.Error.Code));
+        Assert.Equal(MemberUsageReport.TargetHint, noType.Error.Hint);
+    }
+
+    [Fact]
     public async Task Locks_and_segments_are_read_once_and_listed_a_page_at_a_time_as_the_library_lists_them()
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "deadlock-three-way.net11.0") ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump("deadlock-three-way.net11.0");
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dump);
         LockReport expectedLocks;
@@ -370,7 +404,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_roots_request_finds_what_the_library_finds()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dump);
         ulong[] addresses;
@@ -418,7 +452,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_referrers_request_after_a_roots_request_finds_what_the_library_finds()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dump);
         ulong[] addresses;
@@ -458,7 +492,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_retained_measurement_with_no_minimum_serves_the_types_and_the_census_as_the_library_counts_them()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dump);
         RetainedReport all = await Retained(engine, new RetainedOptions { Top = 0, MinBytes = 0 });
@@ -487,7 +521,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_census_counts_what_the_library_counts_and_serves_every_later_request()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         var before = await Assert.ThrowsAsync<EngineException>(() => Census(engine, owners: true));
         await Open(engine, dump);
@@ -515,7 +549,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_memory_request_measures_what_the_library_measures()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         var before = await Assert.ThrowsAsync<EngineException>(() => Memory(engine, new MemoryOptions()));
         await Open(engine, dump);
@@ -545,7 +579,7 @@ public sealed class EngineTests
     [Fact]
     public async Task Retained_and_what_if_requests_measure_what_the_library_measures()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dump);
         var small = new RetainedOptions { Top = 0, MinBytes = 1 << 10 };
@@ -593,7 +627,7 @@ public sealed class EngineTests
     [Fact]
     public async Task An_extract_request_writes_what_the_library_writes_and_only_into_a_missing_or_empty_folder()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         string[] names = ["DumpMiner.Corpus", "System.Private.CoreLib.dll"];
         DirectoryInfo root = Directory.CreateTempSubdirectory("dumpminer-engine-extract-");
         try
@@ -634,7 +668,7 @@ public sealed class EngineTests
     [Fact]
     public async Task An_extract_request_by_image_base_writes_exactly_those_modules_even_where_a_name_is_part_of_another()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         DirectoryInfo root = Directory.CreateTempSubdirectory("dumpminer-engine-extract-at-");
         try
         {
@@ -672,7 +706,7 @@ public sealed class EngineTests
     [Fact]
     public async Task An_object_is_saved_only_to_a_new_file_named_by_its_full_path()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         DirectoryInfo folder = Directory.CreateTempSubdirectory("dumpminer-engine-save-");
         try
         {
@@ -704,7 +738,7 @@ public sealed class EngineTests
     [Fact]
     public async Task Two_objects_compare_as_the_library_compares_them()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dump);
         ulong[] arrays;
@@ -733,7 +767,7 @@ public sealed class EngineTests
     [Fact]
     public async Task A_stack_reads_as_the_library_reads_it()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using EngineClient engine = await EngineClient.StartAsync(DumpMinerProcess.Engine(), _ => { }, Cancellation);
         await Open(engine, dump);
         int thread;
@@ -891,6 +925,9 @@ public sealed class EngineTests
 
     private static Task<MetadataReport> Metadata(EngineClient engine, MetadataRequest request) =>
         engine.RequestAsync(EngineProtocol.Metadata, request, EngineJsonContext.Default.MetadataRequest, AnalysisJsonContext.Default.MetadataReport, null, Cancellation);
+
+    private static Task<MemberUsageReport> Usages(EngineClient engine, UsagesRequest request) =>
+        engine.RequestAsync(EngineProtocol.Usages, request, EngineJsonContext.Default.UsagesRequest, AnalysisJsonContext.Default.MemberUsageReport, null, Cancellation);
 
     private static Task<ObjectReport> ReadObject(EngineClient engine, ObjectRequest request) =>
         engine.RequestAsync(EngineProtocol.ReadObject, request, EngineJsonContext.Default.ObjectRequest, AnalysisJsonContext.Default.ObjectReport, null, Cancellation);

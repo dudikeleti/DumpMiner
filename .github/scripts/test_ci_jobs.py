@@ -41,6 +41,7 @@ class AreaTests(unittest.TestCase):
         for path in [
             "docs/rules/DM0001.md",
             "docs/rules/README.md",
+            "docs/practice.md",
             "src/DumpMiner.Core/Analysis/AnalysisReport.cs",
             "src/DumpMiner.AI/Prompt.cs",
             "tests/golden/1.0/analysis-report.json",

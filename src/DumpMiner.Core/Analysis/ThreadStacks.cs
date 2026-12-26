@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -32,7 +33,7 @@ public sealed class ThreadStacks
             }
 
             List<ClrStackFrame> innermost = [];
-            ClrMapping.Stack stack = ClrMapping.ReadStack(KeepInnermost(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), innermost), hash, dac);
+            ClrMapping.Stack stack = ClrMapping.ReadStack(KeepInnermost(ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1), innermost), hash, dac);
             ThreadActivity activity = ThreadActivity.Create(thread, innermost);
             activities.Add(activity);
             _activityByThread.Add(thread.Address, activity);
@@ -66,9 +67,31 @@ public sealed class ThreadStacks
             }
         }
 
+        LostThreads = dac?.LostThreads(runtime) ?? 0;
+        LostExceptions = activities.Count(static a => a.Thread.LostItsException);
+        bool isWindows = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows;
+        LostStacks = activities.Count(a => ThreadWalk.IsLost(a.Thread) || (!isWindows
+            && a.Frames.Any(static f => f.FrameName == HeapGraph.NativeCallFrame) && !a.Frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod)));
+        FilesOfNames = activities.SelectMany(static a => a.Frames).Select(static f => f.Method).OfType<ClrMethod>().Select(MetadataNames.MissingFileOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         Groups = ordered;
         Activities = activities;
     }
+
+    /// <summary>How many managed threads the dump does not list (see <see cref="DacProcess.LostThreads"/>).</summary>
+    internal int LostThreads { get; }
+
+    /// <summary>The threads whose last exception a damaged dump lost.</summary>
+    internal int LostExceptions { get; }
+
+    /// <summary>
+    /// The threads whose stack a damaged dump lost, and those that called native code from managed code, as the runtime marked
+    /// on their stacks, and on which no managed method is found: the dump then lacks what the runtime keeps to find the method
+    /// of a code address. The latter is not told on Windows, where a whole heap dump can lack that of some methods.
+    /// </summary>
+    internal int LostStacks { get; }
+
+    /// <summary>The files that would name methods on the stacks, which neither the dump nor this machine has.</summary>
+    internal IReadOnlySet<string> FilesOfNames { get; }
 
     /// <summary>Groups of threads with identical stacks, largest first.</summary>
     public IReadOnlyList<ThreadGroupEvidence> Groups { get; }
@@ -90,7 +113,7 @@ public sealed class ThreadStacks
     internal static string SignatureOf(ClrThread thread, DacProcess? dac)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        ClrMapping.ReadStack(thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1), hash, dac);
+        ClrMapping.ReadStack(ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1), hash, dac);
         return Signature(hash, stackalloc byte[SHA256.HashSizeInBytes]);
     }
 

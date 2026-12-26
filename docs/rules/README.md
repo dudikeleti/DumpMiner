@@ -20,7 +20,9 @@ that walk the heap, so a first verdict is available early.
 | [DM0012](DM0012.md) | Exception storm | `exception-storm` | heap | objects |
 | [DM0013](DM0013.md) | Fatal error | `fatal-error` | stacks | none |
 | [DM0014](DM0014.md) | Invalid IL | `invalid-il` | heap | objects |
-| [DM0100](DM0100.md) | Event subscribers kept alive only by the event | `memory-leak` | heap | objects |
+| [DM0015](DM0015.md) | Other objects without the value | `missing-value` | heap | objects |
+| [DM0016](DM0016.md) | Code that sets and uses the value | `missing-value` | stacks | objects |
+| [DM0100](DM0100.md) | Subscribers kept alive only by their subscriptions | `memory-leak` | heap | objects |
 | [DM0101](DM0101.md) | Collection that only grows | `memory-growth` | heap | objects |
 | [DM0102](DM0102.md) | Memory held by one root | `large-retention` | heap | objects |
 | [DM0103](DM0103.md) | Finalization queue backlog | `finalizer-backlog` | stacks | objects |
@@ -28,8 +30,11 @@ that walk the heap, so a first verdict is available early.
 | [DM0105](DM0105.md) | Timer leak | `timer-leak` | heap | objects |
 | [DM0106](DM0106.md) | HttpClient created per use | `http-client-misuse` | heap | objects |
 | [DM0107](DM0107.md) | Memory cache without a size limit | `memory-growth` | heap | objects |
-| [DM0108](DM0108.md) | Database context that lives as long as the app | `memory-growth` | heap | objects |
+| [DM0108](DM0108.md) | Database context that tracks entities it is done with | `memory-growth` | heap | objects |
+| [DM0109](DM0109.md) | Keys that share hash codes | `hash-collisions` | heap | objects |
+| [DM0110](DM0110.md) | Backlog in a queue without a limit | `memory-growth` | heap | objects |
 | [DM0200](DM0200.md) | Native memory outside the runtime | `native-memory` | stacks | objects |
+| [DM0201](DM0201.md) | Same assembly loaded again and again | `repeated-assembly` | heap | objects |
 
 IDs are grouped by what a rule reads: DM00xx threads, locks and exceptions,
 DM01xx the managed heap, DM02xx the process's memory as a whole.
@@ -41,6 +46,31 @@ problem, such as an exception a thread caught, says what such a fact is, what
 to do about it and when it can be wrong in the sections "When it is a fact worth
 knowing", "What to do about the fact" and "When the fact can be wrong", which
 the catalog gives as `fact`.
+
+## What the rules miss
+
+"No known problem was found" says what was checked, not that the process is
+healthy. Each rule knows certain forms of its problem, and programs have others.
+
+How many was measured for 2.3.0 with 96 small programs, written for this and not
+used to develop any rule: 68 with one problem each and 28 with none. On their
+.NET 10 dumps the rules
+
+- named the problem and its place in 24 programs;
+- reported it as another problem, or with other names, in 18;
+- missed it in 26, most of all async calls that never complete (8 of 8) and
+  memory that grows (7 of 10);
+- reported a cause in 3 of the 28 programs without a problem. A mistake of the
+  deadlock rule gave a fourth, and is corrected.
+
+A miss is not always silence. In 20 of the 26 the verdict names a type or a method
+that has to do with the problem, though it calls it no problem: it says [what holds most
+of the heap](DM0102.md#memory-that-no-single-root-holds) and [which async calls
+wait](DM0010.md#async-calls-that-wait-when-nothing-is-found), as it does for many healthy
+programs too. When a program hangs or grows and the verdict names no cause, go on from
+there: [`async`](../cli.md#async-dump) lists what every async call waits for,
+[`retained`](../retained-report.md) what holds the memory, and [`diff`](../diff.md) what
+grew between two dumps.
 
 ## Writing a rule
 

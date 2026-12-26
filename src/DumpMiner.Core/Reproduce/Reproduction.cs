@@ -55,7 +55,7 @@ internal static class Reproduction
 
         IReadOnlyList<ClrThread> candidates = FrameStateReader.ThreadsWithException(session, runtime);
         ClrThread? thread = options.ThreadId is { } id ? candidates.FirstOrDefault(t => t.ManagedThreadId == id) : candidates.Count > 0 ? candidates[0] : null;
-        if (thread?.CurrentException is not { } exception)
+        if (thread?.LastThrown is not { } exception)
         {
             return Failed(OutcomeReason.NoException);
         }
@@ -108,11 +108,9 @@ internal static class Reproduction
 
                 if (frame.Arguments.FirstOrDefault(a => !a.Available && a.Candidates is not > 0) is { } missing)
                 {
-                    string why = frame.Optimized == true
-                        ? "the frame runs optimized code, which keeps an argument only while the method still needs it"
-                        : "the runtime did not record where it lives at the frame's instruction";
+                    string optimized = frame.Optimized == true ? ", as is common in optimized code" : string.Empty;
                     string search = missing.Candidates is 0 ? ", and no object of its class was found near the frame or among few on the heap" : string.Empty;
-                    frames.Add(described with { Outcome = RerunOutcome.ArgumentsUnavailable, Reason = $"The dump does not hold argument {(missing.Name.Length == 0 ? "(unnamed)" : missing.Name)}: {why}{search}." });
+                    frames.Add(described with { Outcome = RerunOutcome.ArgumentsUnavailable, Reason = $"Argument {(missing.Name.Length == 0 ? "(unnamed)" : missing.Name)} could not be read: the JIT compiler did not record where it is at the frame's instruction{optimized}{search}." });
                     continue;
                 }
 

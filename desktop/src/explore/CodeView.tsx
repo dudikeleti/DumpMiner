@@ -1,5 +1,5 @@
 import { Fragment, useLayoutEffect, useMemo, useRef, useState, type Ref } from 'react';
-import { Button, Form, Input, Label, Tab, TabList, TabPanel, Tabs, TextField } from 'react-aria-components';
+import { Button, Tab, TabList, TabPanel, Tabs } from 'react-aria-components';
 import { useExpert } from '../app/expert';
 import type { DecompileReport, ILInstruction, ILToNative, MethodReport, NativeInstruction } from '../host/protocol';
 import { Sos } from '../report/Evidence';
@@ -9,6 +9,7 @@ import { Answered, Incomplete, NOT_FOUND } from './Answered';
 import { ilLabel, SHOWN, sourceOf } from './il';
 import { IL, type ILMark } from './ILView';
 import { JitView } from './JitView';
+import { CodeOpen, OtherCode, UsagesOpen } from './CodeOpen';
 import { useAnswer, useExplorer, useKept } from './context';
 import { lexCSharp, type CSharpKind } from './csharp';
 import { ask, type Answer } from './explore-session';
@@ -16,15 +17,16 @@ import { MethodLink, PlaceLink } from './links';
 import { codePlace, isAddress } from './places';
 import { Breakable } from '../report/Breakable';
 
-/** A method's C#, IL and native code, or a type's C#, read from the dump. */
-export function CodeView({ target }: { target: string | null }) {
+/** A method's C#, IL and native code, or a type's C#, read from the dump. `at` marks the C# made from that offset in a method's IL. */
+export function CodeView({ target, at = null }: { target: string | null; at?: number | null }) {
     return (
         <div className="explore code-view">
             <section aria-labelledby="code">
+                {target !== null && <OtherCode />}
                 <h2 id="code" tabIndex={-1}>
                     Code
                 </h2>
-                {target === null ? <CodeStart /> : isAddress(target) ? <MethodCode address={target} /> : <TypeCode type={target} />}
+                {target === null ? <CodeStart /> : isAddress(target) ? <MethodCode address={target} /> : <TypeCode type={target} at={at} />}
             </section>
         </div>
     );
@@ -55,32 +57,14 @@ function CodeStart() {
                 </>
             )}
             <Running />
-            <CodeOpen label="Or paste a method's address, or a type's full name for the type's C#" initial="" />
+            <CodeOpen label="Or paste a method's address, or a type's full name for the type's C#" />
+            <h3>The code that sets and uses a value</h3>
+            <p>
+                When a field is null and should not be: which code sets it, which leaves it without a value, and which uses it without a check. For a method,
+                which code uses its result without one. The fields of an object and of a type lead there too.
+            </p>
+            <UsagesOpen label="A field, a property or a method, as Namespace.Type.Member" />
         </>
-    );
-}
-
-/** The field that opens a method or a type by what the user types. */
-function CodeOpen({ label, initial }: { label: string; initial: string }) {
-    const explorer = useExplorer();
-    const [text, setText] = useState(initial);
-    return (
-        <Form
-            className="code-open"
-            onSubmit={(event) => {
-                event.preventDefault();
-                const target = text.trim();
-                if (target !== '') {
-                    explorer?.go(codePlace(target));
-                }
-            }}
-        >
-            <TextField value={text} onChange={setText}>
-                <Label>{label}</Label>
-                <Input className="react-aria-Input mono" />
-            </TextField>
-            <Button type="submit">Open</Button>
-        </Form>
     );
 }
 
@@ -509,11 +493,13 @@ function partName(mapping: ILToNative): string {
     }
 }
 
-/** The frame a method's code is read for. */
+/** The frame a method's code is read for, or a place in the code that a list leads to. */
 export interface FrameAt {
+    /** Whether it is a place of a list and no frame. */
+    place?: true;
     /** The method's metadata token. */
     method: string | null;
-    /** The frame's IL offset: the call it waits in, or the instruction it is at; null when its native code maps to none. */
+    /** The IL offset of the place, or of the frame: the call it waits in, or the instruction it is at; null when its native code maps to none. */
     il: number | null;
     /** Whether the frame waits in a call. */
     inCall: boolean;
@@ -573,10 +559,15 @@ export function linesSpan(code: string, line: number, endLine: number): { start:
 /** What the marked lines of a frame's method are, and in the expert view the IL they were made from. */
 export function markedWords(point: SequencePoint, frame: FrameAt, expert: boolean): string {
     const many = point.endLine > point.line;
-    const what = frame.inCall ? `make${many ? '' : 's'} the call the frame waits in` : `${many ? 'are' : 'is'} where the frame is`;
+    const what =
+        frame.place === true
+            ? `${many ? 'are' : 'is'} the place you opened`
+            : frame.inCall
+              ? `make${many ? '' : 's'} the call the frame waits in`
+              : `${many ? 'are' : 'is'} where the frame is`;
     const from =
         expert && frame.il !== null
-            ? `: the decompiler made ${many ? 'them' : 'it'} from ${ilLabel(point.ilOffset)} to the instruction before ${ilLabel(point.endIlOffset)}, and the ${frame.inCall ? 'call' : 'frame'} is at ${ilLabel(frame.il)}`
+            ? `: the decompiler made ${many ? 'them' : 'it'} from ${ilLabel(point.ilOffset)} to the instruction before ${ilLabel(point.endIlOffset)}, and the ${frame.place === true ? 'place' : frame.inCall ? 'call' : 'frame'} is at ${ilLabel(frame.il)}`
             : '';
     return `The marked line${many ? 's' : ''} ${what}${from}.`;
 }
@@ -623,7 +614,11 @@ function Decompiled({ report, method, frame }: { report: DecompileReport; method
                     {frame !== null &&
                         (span === null || point === undefined ? (
                             <p className="small mute">
-                                No line is marked: {frame.il === null ? frame.noIL : 'the decompiler placed none of the IL before the frame’s'}.
+                                No line is marked:{' '}
+                                {frame.il === null
+                                    ? frame.noIL
+                                    : `the decompiler placed none of the IL before the ${frame.place === true ? 'place' : 'frame'}’s`}
+                                .
                             </p>
                         ) : (
                             <p className="small">{markedWords(point, frame, expert)}</p>
@@ -969,11 +964,11 @@ function FileAdvice({ module }: { module: string }) {
 }
 
 /** A type's C#, by its full name, after the file or assembly name of the module that defines it and a ! when the target gives one. */
-function TypeCode({ type }: { type: string }) {
+function TypeCode({ type, at }: { type: string; at: number | null }) {
     const bang = type.indexOf('!');
     const name = type.slice(bang + 1);
     if (bang > 0 && isAddress(name)) {
-        return <TokenCode target={type} module={type.slice(0, bang)} token={name} />;
+        return <TokenCode target={type} module={type.slice(0, bang)} token={name} at={at} />;
     }
 
     return (
@@ -988,7 +983,7 @@ function TypeCode({ type }: { type: string }) {
 }
 
 /** A method's C#, by its metadata token in a module, named once the decompiler has found it. */
-function TokenCode({ target, module, token }: { target: string; module: string; token: string }) {
+function TokenCode({ target, module, token, at }: { target: string; module: string; token: string; at: number | null }) {
     const answer = useAnswer(useExplorer()?.session ?? null, ask.decompile(target));
     const item = answer.status === 'done' ? answer.result.item : null;
     const methodDesc = item?.method?.methodDesc ?? null;
@@ -1008,7 +1003,7 @@ function TokenCode({ target, module, token }: { target: string; module: string; 
                     item?.kind === 'method' && ' The runtime in the dump lists no method for it, so there is its C# only, without IL or native code.'
                 )}
             </p>
-            <CSharp target={target} />
+            <CSharp target={target} frame={at === null ? null : { place: true, method: token.toLowerCase(), il: at, inCall: false, noIL: '' }} />
         </>
     );
 }

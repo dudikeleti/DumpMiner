@@ -138,6 +138,19 @@ jobs:
           # The runner fails the step on a non-zero LASTEXITCODE, which is expected here.
           $global:LASTEXITCODE = 0
 
+      # A program that a signal ends leaves only its exit code in the log. macOS writes a report on it, a few seconds later;
+      # a fault that comes from the machine shows in the kernel's own log.
+      - &show-crashes
+        name: Show why a program crashed
+        if: failure() && runner.os == 'macOS'
+        shell: bash
+        run: |
+          sleep 15
+          df -h "$RUNNER_TEMP"
+          sysctl vm.swapusage
+          python3 .github/scripts/crash_reports.py ~/Library/Logs/DiagnosticReports
+          sudo log show --last 3m --style compact --predicate 'process == "kernel" AND eventMessage CONTAINS[c] "error"' | tail -n 40
+
   desktop-page:
     name: Desktop app's page
     needs: changes
@@ -354,29 +367,37 @@ jobs:
 
   # Each corpus job builds and generates the corpus itself, which takes about as long as fetching one would. The two jobs
   # that must read the very same dumps on different computers pass them through the cache.
+  # A job that runs in parts generates only its part: every n-th scenario. Its tests are those of the dumps it has. A test
+  # that reads a dump of its own runs in the part that has that dump, and is skipped in the others.
   # The corpus tests are split in two jobs, the dumps' own tests and the tests of the tools and the desktop host, so that
   # neither waits for the other.
   corpus-tests:
-    name: Corpus tests (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: Corpus tests (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # macOS runners take about 12 minutes to build and generate the corpus and took over 48 for the tests in one part, so
-    # macOS runs them in two: the first the test classes that walk whole heaps, which take about half of the time, and the
-    # second every other class.
-    timeout-minutes: 60
+    # In one part, the corpus takes about 15 minutes to build and generate, and the tests over an hour, twice that on macOS.
+    timeout-minutes: 110
+    env:
+      CORPUS_PART: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
-          - os: windows-latest
-          - os: macos-latest
             part: 1/2
-            filter: --filter-class
-          - os: macos-latest
+          - os: ubuntu-latest
             part: 2/2
-            filter: --filter-not-class
+          - os: windows-latest
+            part: 1/2
+          - os: windows-latest
+            part: 2/2
+          - os: macos-latest
+            part: 1/3
+          - os: macos-latest
+            part: 2/3
+          - os: macos-latest
+            part: 3/3
 
     steps:
       - *checkout
@@ -389,19 +410,32 @@ jobs:
 
       - &generate-corpus
         name: Generate dump corpus
-        run: >-
-          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
-          generate --out "${{ runner.temp }}/corpus"
+        shell: bash
+        run: |
+          # The disks of macOS runners begin to fail once a job has written too much: after over 200 GB of dumps with their
+          # zeros, and with the 80 GB that the whole corpus has without them. So each dump goes to memory first there, only
+          # what is left of it to the disk, and no job generates more than half of the corpus.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            diskutil erasevolume HFS+ scratch $(hdiutil attach -nomount ram://4194304)
+            scratch=(--scratch /Volumes/scratch)
+          fi
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" ${CORPUS_PART:+--part "$CORPUS_PART"} "${scratch[@]}"
+          df -h "$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            iostat -Id
+            hdiutil detach -force /Volumes/scratch
+          fi
 
       - name: Check corpus labels against the dumps
-        run: >-
-          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
-          ${{ matrix.filter && format('{0} "*.WhatIfTests" "*.HeapDominatorTests" "*.ObjectReportTests" "*.ReferrerReportTests"', matrix.filter) || '' }}
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
-  # What was null or zero where a program crashed, against the labels of the crash programs and the crash shapes. Their
-  # dumps show the other jobs nothing that the rest of the corpus does not, so only this job makes them.
+      - *show-crashes
+
+  # What was null or zero where a program crashed, how many other objects are without the value, and which code sets and
+  # uses it, against the labels of the crash programs and the crash shapes. Their dumps show the other jobs nothing that the rest of the corpus does not,
+  # so only this job makes them.
   crash-tests:
     name: Crash programs (${{ matrix.os }})
     needs: changes
@@ -429,37 +463,39 @@ jobs:
           dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
           generate --out "${{ runner.temp }}/crashes" --scenario
           crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
+          crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot
+          crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot
           crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
           crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard
 
-      - name: Check what was null or zero against the labels
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class "*.FaultingValueTests" --filter-class "*.AnalysisTests"
+      - name: Check what was null or zero, in how many objects, and which code sets and uses it, against the labels
+        run: >-
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+          --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests"
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
 
       - name: Measure
         if: success() || failure()
         shell: bash
-        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" >> "$GITHUB_STEP_SUMMARY"
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - *show-crashes
 
   corpus-tool-tests:
-    name: Tool tests on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: Tool tests on the corpus (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Windows runners take about 9 minutes to build and generate the corpus and took up to 30 for the tests in one part,
-    # so Windows runs them in two: each part checks half of the dumps against SOS, and the first also runs the rest.
-    timeout-minutes: 60
+    # In one part, the tests would take over an hour, after about 15 minutes to build and generate the corpus.
+    timeout-minutes: 110
+    env:
+      CORPUS_PART: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-          - os: windows-latest
-            part: 1/2
-          - os: windows-latest
-            part: 2/2
-          - os: macos-latest
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        part: [1/2, 2/2]
 
     steps:
       - *checkout
@@ -497,44 +533,36 @@ jobs:
           "DUMPMINER_NATIVE_DEBUGGER=$debugger" >> $env:GITHUB_ENV
 
       - name: Test the command-line tool on the corpus
-        run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release ${{ matrix.part == '2/2' && '--filter-class "*AgreementTests"' || '' }}
+        run: dotnet test --project tests/DumpMiner.Cli.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-          DUMPMINER_CORPUS_PART: ${{ matrix.part }}
           DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_DOTNET_DUMP: ${{ runner.os != 'macOS' && format('{0}/tools/dotnet-dump{1}', runner.temp, runner.os == 'Windows' && '.exe' || '') || '' }}
 
       - name: Test the desktop host on the corpus
-        if: matrix.part != '2/2'
         run: dotnet test --project tests/DumpMiner.Desktop.Tests --no-build --configuration Release
         env:
           DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
 
+      - *show-crashes
+
   # The MCP server on the corpus runs apart from the command-line tool's tests: on Windows the two took over an hour
   # together.
   corpus-mcp-tests:
-    name: MCP server on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: MCP server on the corpus (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # In one part, the tests took up to 28 minutes on Windows, after about 9 to build and generate the corpus, and up to
-    # 35 on macOS, after about 13, which a slow runner took past the limit. So both run them in two: each part runs the
-    # tests of every dump on half of the dumps, and the first also runs the other tests.
-    timeout-minutes: 60
+    # In one part, the tests would take over an hour, after about 15 minutes to build and generate the corpus.
+    timeout-minutes: 110
+    env:
+      CORPUS_PART: ${{ matrix.part }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-          - os: windows-latest
-            part: 1/2
-          - os: windows-latest
-            part: 2/2
-          - os: macos-latest
-            part: 1/2
-          - os: macos-latest
-            part: 2/2
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        part: [1/2, 2/2]
 
     steps:
       - *checkout
@@ -550,10 +578,9 @@ jobs:
       - *allow-sandbox
 
       - name: Serve the corpus to an agent over MCP
-        run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release ${{ matrix.part == '2/2' && '--filter-class "*.CorpusToolTests" --filter-class "*.ExtractToolTests" --filter-class "*.SaveObjectToolTests" --filter-class "*.CompareObjectsToolTests" --filter-class "*.HeapQueryToolTests"' || '' }}
+        run: dotnet test --project tests/DumpMiner.Mcp.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-          DUMPMINER_CORPUS_PART: ${{ matrix.part }}
           DUMPMINER_REQUIRE_SANDBOX: ${{ runner.os != 'macOS' && '1' || '' }}
           # Every tool's results on every corpus dump, validated against the published schemas below.
           DUMPMINER_SAMPLE_OUTPUT: ${{ runner.temp }}/output
@@ -562,30 +589,22 @@ jobs:
         shell: pwsh
         run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected mcp
 
+      - *show-crashes
+
   # The page on every corpus dump must show what the command-line tool reports. One browser covers the page; the app's
   # web views are covered by the launch test. macOS is left out because its runners are few: the host tests above cover
-  # it on its own corpus. The tests took up to 34 minutes in one part on Linux, and Windows takes longer, so Linux runs
-  # them in two parts and Windows in three.
+  # it on its own corpus. In one part the tests would take over two hours, so they run in three.
   desktop-page-corpus:
-    name: Desktop page on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: Desktop page on the corpus (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.desktop == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-            part: 1/2
-          - os: ubuntu-latest
-            part: 2/2
-          - os: windows-latest
-            part: 1/3
-          - os: windows-latest
-            part: 2/3
-          - os: windows-latest
-            part: 3/3
+        os: [ubuntu-latest, windows-latest]
+        part: [1/3, 2/3, 3/3]
 
     steps:
       - *checkout
@@ -613,7 +632,7 @@ jobs:
           npx playwright install --with-deps chromium
           npm run build
           # With --fully-parallel a part can take some of a file's tests; one worker still runs them one at a time.
-          npm run e2e -- ${PART:+--shard="$PART" --fully-parallel}
+          npm run e2e -- --shard="$PART" --fully-parallel
         env:
           PART: ${{ matrix.part }}
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
@@ -621,27 +640,23 @@ jobs:
           DUMPMINER_HOST: ${{ github.workspace }}/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer${{ runner.os == 'Windows' && '.exe' || '' }}
 
   corpus-runs:
-    name: Command-line tool on the corpus (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: Command-line tool on the corpus (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Windows runners took up to 44 minutes for every command on every corpus dump, so Windows runs them in two parts:
-    # each part runs the commands of every dump on half of the dumps, and the first also runs the rest.
-    timeout-minutes: 60
+    # Every command on every corpus dump takes over an hour, so it is done in two parts.
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: ubuntu-latest
-          - os: windows-latest
-            part: 1/2
-          - os: windows-latest
-            part: 2/2
-          - os: macos-latest
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        part: [1/2, 2/2]
     env:
-      PART: ${{ matrix.part }}
-      # The kinds of output the job writes, validated below. A second part writes only those of the commands per dump.
-      KINDS: ${{ matrix.part == '2/2' && 'analysis,info,modules,memory,retained,whatif,threads,types,object,roots,explanation,stack' || 'analysis,info,modules,memory,retained,whatif,threads,types,object,roots,explanation,stack,error,diff,rules,handles,finalizer,segments,exceptions,objects,compare' }}
+      CORPUS_PART: ${{ matrix.part }}
+      # The accuracy of the rules is that on the whole corpus, except on macOS, where no job has all of it.
+      MEASURE: ${{ matrix.part == '1/2' || matrix.os == 'macos-latest' }}
+      # The kinds of output the job writes, validated below.
+      KINDS: analysis,info,modules,memory,retained,whatif,threads,types,object,roots,explanation,stack,error,diff,rules,handles,finalizer,segments,exceptions,objects,compare
 
     steps:
       - *checkout
@@ -658,9 +673,6 @@ jobs:
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output
-          # PART is k/n when the job runs in parts: this part takes every n-th dump from the k-th, and only the first part
-          # runs the commands that are not one per dump.
-          [int] $part, [int] $parts = $env:PART ? ($env:PART -split '/') : (1, 1)
           New-Item -ItemType Directory -Force ($env:KINDS -split ',' | ForEach-Object { Join-Path $out $_ }) | Out-Null
           $extracted = Join-Path $env:RUNNER_TEMP extracted
           function Invoke-DumpMiner([int] $expected, [string] $file, [string[]] $arguments) {
@@ -670,24 +682,32 @@ jobs:
             $global:LASTEXITCODE = 0
             if ($file) { $text | Set-Content -Path $file }
           }
-          $every = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp | Sort-Object FullName)
-          $dumps = @(for ($i = $part - 1; $i -lt $every.Count; $i += $parts) { $every[$i] })
+          $dumps = @(Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.dmp | Sort-Object FullName)
           foreach ($dump in $dumps) {
             $name = $dump.Directory.Name
-            # Some checks do not read .NET Framework's data, so its analyses are partial, and so are their explanations.
-            $analyzed = if ($name -like '*.net48') { 1 } else { 0 }
-            foreach ($format in 'json', 'sarif') {
-              Invoke-DumpMiner $analyzed '' @('analyze', $dump.FullName, '--format', $format, '--output', (Join-Path $out analysis "$name.$format"))
-            }
+            # Some checks do not read .NET Framework's data, so its analyses are partial, and so are their explanations. On
+            # macOS that is so of a dump with a thread in native code that a check needs the frames of; the report tells.
+            $analysis = Join-Path $out analysis "$name.json"
+            dotnet $env:DUMPMINER_CLI analyze $dump.FullName --format json --output $analysis
+            $exitCode = $LASTEXITCODE
+            $needsNativeFrames = $IsMacOS -and @((Get-Content $analysis -Raw | ConvertFrom-Json).rules | Where-Object reasonCode -eq 'platform-not-supported').Count -gt 0
+            $analyzed = if ($name -like '*.net48' -or $needsNativeFrames) { 1 } else { 0 }
+            if ($exitCode -ne $analyzed) { throw "dumpminer analyze exited with $exitCode on $name, expected $analyzed" }
+            Invoke-DumpMiner $analyzed '' @('analyze', $dump.FullName, '--format', 'sarif', '--output', (Join-Path $out analysis "$name.sarif"))
             Invoke-DumpMiner 0 (Join-Path $out info "$name.json") @('info', $dump.FullName, '--json')
-            foreach ($runtime in (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump.runtimes) {
+            $opened = (Get-Content (Join-Path $out info "$name.json") -Raw | ConvertFrom-Json).dump
+            foreach ($runtime in $opened.runtimes) {
               if ($null -ne $runtime.managedHeapCoverage -and $runtime.managedHeapCoverage -lt 1) {
                 Write-Host "$name holds $($runtime.managedHeapCoverage) of the managed heap, walkable: $($runtime.managedHeapWalkable)"
               }
             }
+            # A heap dump that Windows writes lacks what the process loaded from memory; there is no file to extract instead.
             $modules = Join-Path $out modules "$name.json"
-            Invoke-DumpMiner 0 $modules @('modules', $dump.FullName, '--extract', $extracted, '--offline', '--json')
+            $lacking = @($opened.programFiles.notFound | Where-Object loadedFromMemory)
+            Invoke-DumpMiner $(if ($lacking) { 1 } else { 0 }) $modules @('modules', $dump.FullName, '--extract', $extracted, '--offline', '--json')
             $extractions = (Get-Content $modules -Raw | ConvertFrom-Json).extractions
+            $others = @($extractions | Where-Object { -not $_.isComplete -and ($_.module.path -or -not $IsWindows) })
+            if ($others) { throw "dumpminer modules --extract did not write every module that has a file: $($others[0] | ConvertTo-Json -Depth 5)" }
             $sources = $extractions | Group-Object source | ForEach-Object { "$($_.Name)=$($_.Count)" }
             $written = @($extractions | Where-Object dataWrittenByProcess).Count
             Write-Host "modules ${name}: $($sources -join ' ') dataWrittenByProcess=$written"
@@ -731,10 +751,9 @@ jobs:
             # which saves analysing the dump a third time; the command-line tests explain a corpus dump.
             Invoke-DumpMiner $analyzed '' @('explain', (Join-Path $out analysis "$name.json"), '--dry-run', '--json', '--output', (Join-Path $out explanation "$name.json"))
           }
-          if ($part -ne 1) { exit 0 }
           # The heap lists on a few dumps, to keep the job short: the command-line tests list them on every dump and
-          # check them against SOS.
-          foreach ($dump in $every | Where-Object { $_.Directory.Name -match '^(blocked-finalizer|handled-exception|large-object-cache)\.' }) {
+          # check them against SOS. Any two, and those of the scenarios that have the most to list.
+          foreach ($dump in $dumps | Where-Object { $_ -in $dumps[0..1] -or $_.Directory.Name -match '^(blocked-finalizer|handled-exception|large-object-cache)\.' }) {
             $name = $dump.Directory.Name
             foreach ($command in 'handles', 'finalizer', 'segments', 'exceptions') {
               Invoke-DumpMiner 0 '' @($command, $dump.FullName, '--offline', '--json', '--output', (Join-Path $out $command "$name.json"))
@@ -758,7 +777,7 @@ jobs:
               Invoke-DumpMiner 0 '' @('diff', $steps[-1], $afterFix, '--json', '--output', (Join-Path $out diff "$($series.case).after-fix.json"))
             }
           }
-          Invoke-DumpMiner 2 (Join-Path $out error one-dump.json) @('diff', $every[0].FullName, '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error one-dump.json) @('diff', $dumps[0].FullName, '--json')
           Invoke-DumpMiner 0 (Join-Path $out rules catalog.json) @('rules', '--json')
           # A minidump lacks the heap: a failed report, still valid against the schema.
           $mini = Get-ChildItem (Join-Path $env:RUNNER_TEMP corpus) -Recurse -Filter dump.mini.dmp | Select-Object -First 1
@@ -770,13 +789,17 @@ jobs:
           }
           Invoke-DumpMiner 1 (Join-Path $out object "$($mini.Directory.Name).mini.json") @('object', $mini.FullName, '0x1000', '--json')
           Invoke-DumpMiner 1 (Join-Path $out roots "$($mini.Directory.Name).mini.json") @('roots', $mini.FullName, '0x1000', '--json')
-          Invoke-DumpMiner 2 (Join-Path $out error unknown-object.json) @('object', $every[0].FullName, '0x1000', '--offline', '--json')
-          Invoke-DumpMiner 2 (Join-Path $out error unknown-thread.json) @('stack', $every[0].FullName, '--thread', '999999', '--offline', '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error unknown-object.json) @('object', $dumps[0].FullName, '0x1000', '--offline', '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error unknown-thread.json) @('stack', $dumps[0].FullName, '--thread', '999999', '--offline', '--json')
           Invoke-DumpMiner 2 (Join-Path $out error missing-dump.json) @('analyze', 'missing.dmp', '--json')
-          Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $every[0].FullName, '--provider', 'openai', '--json')
+          Invoke-DumpMiner 2 (Join-Path $out error no-model.json) @('explain', $dumps[0].FullName, '--provider', 'openai', '--json')
+
+      - name: Generate the rest of the corpus
+        if: env.MEASURE == 'true' && runner.os != 'macOS'
+        run: dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "${{ runner.temp }}/corpus" --part 2/2
 
       - name: Measure rule accuracy on the corpus
-        if: matrix.part != '2/2'
+        if: env.MEASURE == 'true'
         shell: pwsh
         run: |
           $out = Join-Path $env:RUNNER_TEMP output evaluation
@@ -791,24 +814,26 @@ jobs:
 
       - name: Validate the output against its schemas
         shell: pwsh
-        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected (@($env:KINDS -split ',') + @(if ($env:PART -ne '2/2') { 'evaluation' }))
+        run: ./.github/scripts/validate-output.ps1 -Output (Join-Path $env:RUNNER_TEMP output) -Expected (@($env:KINDS -split ',') + @(if ($env:MEASURE -eq 'true') { 'evaluation' }))
 
       - name: Upload the rule accuracy report
-        if: ${{ !cancelled() && matrix.part != '2/2' }}
+        if: ${{ !cancelled() && env.MEASURE == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rule-accuracy-${{ matrix.os }}
+          name: rule-accuracy-${{ matrix.os }}${{ runner.os == 'macOS' && (matrix.part == '1/2' && '-part-1' || '-part-2') || '' }}
           path: ${{ runner.temp }}/output/evaluation
           if-no-files-found: ignore
 
       - name: Open a dump on a machine without its runtime
-        if: matrix.part != '2/2'
+        if: matrix.part == '1/2'
         shell: pwsh
         env:
-          CORPUS: ${{ runner.temp }}/corpus
+          CORPUS: ${{ runner.temp }}/without-runtime
           CACHE: ${{ runner.temp }}/symbols
         run: |
-          # The .NET 10 corpus dumps were taken on this machine; hide every .NET 10 runtime so the DAC must come from the symbol server.
+          # The dump is taken on this machine; hide every .NET 10 runtime so the DAC must come from the symbol server.
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out $env:CORPUS --scenario deadlock --framework net10.0
+          if ($LASTEXITCODE -ne 0) { throw 'The dump was not generated.' }
           $runtimes = dotnet --list-runtimes | Select-String '^Microsoft\.NETCore\.App (10\.\S+) \[(.+)\]$'
           if (-not $runtimes) { throw 'No .NET 10 runtime found.' }
           # Move them out of shared/Microsoft.NETCore.App, which DumpMiner scans whatever the folder names.
@@ -836,6 +861,8 @@ jobs:
           if ($missing.errorCode -ne 'dac-unavailable-offline') { throw 'An offline miss was not reported.' }
           exit 0
 
+      - *show-crashes
+
   # A dump is mostly read on a computer that did not write it. One job writes the corpus and reports on it where the
   # program that was dumped still is; another gets the dumps and a copy of the program's files, and its reports must hold
   # the same values. The cache carries the dumps between them because a dump can hold what is private to the runner, and
@@ -845,7 +872,7 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     outputs:
       # Named by the attempt that wrote it: a rerun of the reader alone still finds the cache of the attempt before.
       key: ${{ steps.key.outputs.key }}
@@ -875,8 +902,21 @@ jobs:
           mkdir other-computer
           find "$RUNNER_TEMP/corpus" -name dump.mini.dmp -delete
           mv "$RUNNER_TEMP/corpus" other-computer/corpus
+          # A program of its own ran from the folder of its case, where its dump says it still is.
+          ln -s "$PWD/other-computer/corpus" "$RUNNER_TEMP/corpus"
           cp -r corpus/DumpMiner.Corpus/bin/Release other-computer/program
           python3 .github/scripts/other_computer.py read "$DUMPMINER_CLI" other-computer/corpus other-computer/writer
+
+      # The dump that a release has to practise on, made as the release workflow makes it, in a folder that says nothing
+      # of the runner. It must hold nothing else that does, and DumpMiner must find what docs/practice.md says, here and
+      # on the other computers.
+      - name: Pack the practice dump and follow its page
+        run: |
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- \
+            generate --out /tmp/practice --scenario tea-shop --framework net10.0
+          python3 .github/scripts/practice_dump.py pack /tmp/practice/tea-shop.net10.0 other-computer/practice.zip
+          rm -r /tmp/practice
+          python3 .github/scripts/practice_dump.py check --page docs/practice.md other-computer/practice.zip dotnet "$DUMPMINER_CLI"
 
       # The system's own libraries that the processes loaded, as their user copies them from the image one ran in: no
       # symbol server has them, and the names of their functions are in the files alone.
@@ -893,6 +933,9 @@ jobs:
 
       - name: Keep the dumps, the program and the reports for the other computer
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        env:
+          # The dumps' zeros take no room on this disk (SparseFile.cs), and on the other computers' there may be none.
+          TAR_OPTIONS: --sparse
         with:
           path: other-computer
           key: ${{ steps.key.outputs.key }}
@@ -903,7 +946,7 @@ jobs:
     needs: [changes, corpus-writer]
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -925,6 +968,10 @@ jobs:
           key: ${{ needs.corpus-writer.outputs.key }}
           enableCrossOsArchive: true
           fail-on-cache-miss: true
+
+      - name: Follow the page of the practice dump
+        shell: bash
+        run: python .github/scripts/practice_dump.py check --page docs/practice.md other-computer/practice.zip dotnet "$DUMPMINER_CLI"
 
       - name: Read the dumps with the program's files at hand
         shell: bash

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- What there is to find in a dump of TeaShop. The labels are here, so that the program itself holds none. -->
+  <PropertyGroup>
+    <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
+    <TargetFramework />
+    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <RootNamespace>DumpMiner.PracticeDump</RootNamespace>
+    <Description>What a correct analysis says of a dump of TeaShop, the practice dump's program.</Description>
+    <IsPackable>false</IsPackable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+
+  <Import Project="../RuntimeAsync.props" />
+
+  <ItemGroup>
+    <ProjectReference Include="../DumpMiner.CrashContract/DumpMiner.CrashContract.csproj" />
+    <ProjectReference Include="../TeaShop/TeaShop.csproj" />
+  </ItemGroup>
+
+</Project>

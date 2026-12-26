@@ -209,6 +209,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)found.Offset : found.GetAddress(holder.Bits), found.ElementType, StructOf(found));
     }
 
+    /// <summary>The type that declares a member; null when the runtime does not list it.</summary>
+    public ClrType? DeclaringType(CodeMember member) => code.DeclaringType(member);
+
     /// <summary>The field of a type, or of one it derives from, that a member names; null when the runtime does not list it.</summary>
     public static ClrInstanceField? Field(ClrType? type, CodeMember field)
     {
@@ -269,6 +272,14 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             ILAddress { Of: var of } => IsOverReferences(place.With(of), depth + 1),
             _ => false,
         }));
+
+    /// <summary>The class that the code declares an object as, by the name the runtime has for it; null when it does not say, or names a type parameter.</summary>
+    public static string? DeclaredClass(CodePlace place) => DeclaredTypeOf(place) switch
+    {
+        { Kind: ClrElementType.Class, NamesParameter: false, Name: var name } => name,
+        null when place is { Expression: ILArgument { Index: 0 }, Scope: { Caller: null, Flow.Method.Member: { IsStatic: false, Type: var type } } } && !type.Contains('<') => type,
+        _ => null,
+    };
 
     // What the code declares the type of an expression as; null for one whose type it does not say.
     private static DeclaredType? DeclaredTypeOf(CodePlace place) => place.Expression switch
@@ -482,7 +493,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     // A variable as the library reads it where the frame stopped; one it does not read, by the expression that wrote it.
     private DumpValue Variable(CodePlace place, int depth)
     {
-        if (place.Scope.Caller is null && place.Scope.Frame.Variable(place.Expression) is { Kind: not DumpValueKind.Unknown } read)
+        if (place.Scope is { Caller: null, HasFrame: true } && place.Scope.Frame.Variable(place.Expression) is { Kind: not DumpValueKind.Unknown } read)
         {
             return read;
         }
@@ -490,6 +501,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         return Sources(place) switch
         {
             [{ } only] => Read(only, depth + 1),
+            [null] when !place.Scope.HasFrame && place is { Scope: { Caller: null } start, Expression: ILArgument first } => start.Given(first.Index) is { } given ? DumpValue.Reference(given) : DumpValue.Unknown,
             // The library names no place for an argument the code no longer uses, though a register may still hold it.
             [null] when place is { Scope: { Caller: null } scope, Expression: ILArgument kept } && OriginMatcher.Register(scope, kept.Index) is { } register
                 && scope.Frame.Passed(register, kept) is { Kind: not DumpValueKind.Unknown } value => value,

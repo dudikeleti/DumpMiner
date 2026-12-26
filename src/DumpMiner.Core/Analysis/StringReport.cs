@@ -28,12 +28,12 @@ public sealed record StringReport
 
     /// <summary>
     /// Complete when the heap was measured and every runtime in the dump was opened; partial when the heap was measured
-    /// but another runtime could not be opened; failed when the heap was not measured, with <see cref="ReasonCode"/>
-    /// saying why.
+    /// but another runtime could not be opened, or a damaged dump lost part of the heap, so the numbers are too low; failed
+    /// when the heap was not measured. <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured; null when it was.</summary>
+    /// <summary>Why the heap was not measured, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Which strings are counted and which values listed.</summary>
@@ -221,7 +221,7 @@ public sealed class StringCensus
         }
 
         ClrRuntime runtime = session.Runtime!;
-        var graph = new HeapGraph(runtime, cancellationToken, takeCensus: true);
+        var graph = new HeapGraph(runtime, cancellationToken, takeCensus: true, session: session);
         LiveCount live = LiveCount.Of(dump, graph, start);
         counted?.Invoke(live);
 
@@ -259,7 +259,7 @@ public sealed class StringCensus
             .ThenBy(static g => g.High)
             .ThenBy(static g => g.Low)
             .ThenBy(static g => g.Length)];
-        return new(dump, null, liveness, runtime.Heap, ordered, live.Totals, RetainedAnalysis.Elapsed(start));
+        return new(dump, live.Shortfall, liveness, runtime.Heap, ordered, live.Totals, RetainedAnalysis.Elapsed(start));
     }
 
     /// <summary>The report of this census with <paramref name="options"/>.</summary>
@@ -281,7 +281,7 @@ public sealed class StringCensus
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = Dump,
-            Status = RetainedAnalysis.StatusOf(Dump, measured: _heap is not null),
+            Status = RetainedAnalysis.StatusOf(Dump, Reason),
             ReasonCode = Reason,
             Thresholds = new StringThresholds(Liveness, options.MinCount, options.MaxLength),
             Heap = Totals,

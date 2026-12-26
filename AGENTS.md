@@ -8,7 +8,7 @@ on this repository. People should start with the [README](README.md) and
 
 Prefer the MCP server: `dumpminer mcp` ([setup and tools](docs/mcp.md)). Without
 MCP, the [command-line tool](docs/cli.md) never prompts, and its commands that
-report (`analyze`, `info`, `modules`, `threads`, `stack`, `locks`, `types`, `objects`, `handles`, `finalizer`, `segments`, `strings`, `sync-blocks`, `verify-heap`, `out-of-memory`, `query`, `fields`, `queries`, `runtime`, `whatis`, `read`, `exceptions`, `threadpool`, `timers`, `async`, `reproduce`, `object`, `compare-objects`, `method`, `decompile`, `metadata`, `roots`, `referrers`, `retained`, `whatif`, `diff`, `memory`, `rules`, `explain`, `investigate`, `eval`, `eval-investigate`) write JSON with
+report (`analyze`, `info`, `modules`, `threads`, `stack`, `locks`, `types`, `objects`, `handles`, `finalizer`, `segments`, `strings`, `sync-blocks`, `verify-heap`, `out-of-memory`, `query`, `fields`, `queries`, `runtime`, `whatis`, `read`, `exceptions`, `threadpool`, `timers`, `async`, `reproduce`, `object`, `compare-objects`, `method`, `decompile`, `metadata`, `usages`, `roots`, `referrers`, `retained`, `whatif`, `diff`, `memory`, `rules`, `explain`, `investigate`, `eval`, `eval-investigate`) write JSON with
 `--json`; unlike the MCP server, that output keeps full paths, exception messages and object contents. The [`skills/dumpminer`](skills/dumpminer/SKILL.md) skill describes the
 workflow for an agent; in short:
 
@@ -49,6 +49,10 @@ commits or remote services, and do not attach dumps anywhere.
   calls to the app's page.
 - Never commit a dump, a core file or anything generated from one, and never add
   a `Signed-off-by` line for a person ([CONTRIBUTING.md](CONTRIBUTING.md#ai-assisted-contributions)).
-  The one exception to the first rule: the README's screenshots in `docs/images/`,
-  which show the desktop app on synthetic dumps that the [corpus](corpus/README.md)
-  generates, never a dump of a real process.
+  The exceptions to the first rule: the README's screenshots in `docs/images/` and
+  the quotes in [docs/practice.md](docs/practice.md), which show synthetic dumps that
+  the [corpus](corpus/README.md) generates, never a dump of a real process. The dump
+  that people practise on is not in the repository either: the release workflow makes
+  it and attaches it to the release, once
+  [`practice_dump.py`](.github/scripts/practice_dump.py) has found nothing in it of
+  the computer that made it.

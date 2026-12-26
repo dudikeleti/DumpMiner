@@ -78,13 +78,16 @@ export function ExceptionsList({ skip }: { skip: number }) {
 
 type ListedException = NonNullable<ExceptionListReport['exceptions']>['items'][number];
 
+/** Whether the dump says where an exception was thrown: in its recorded frames, or in the text of an earlier throw. */
+const wasThrown = (item: ListedException): boolean => item.throwSite !== null || item.keptThrowSite != null;
+
 /** An exception the runtime made at start and never threw: one of its preallocated ones, with no stack. */
-const madeAtStart = (item: ListedException): boolean => item.throwSite === null && item.frameCount === 0 && MADE_AT_START.has(item.type);
+const madeAtStart = (item: ListedException): boolean => item.thread === null && !wasThrown(item) && item.frameCount === 0 && MADE_AT_START.has(item.type);
 
 /** What the listed exceptions add up to: which are being thrown, which were thrown before, which never were. */
 export function exceptionsSummary(items: readonly ListedException[], all: boolean, names: Names = csharpNames): string {
     const throwing = items.filter((i) => i.thread !== null);
-    const before = items.filter((i) => i.thread === null && i.throwSite !== null);
+    const before = items.filter((i) => i.thread === null && wasThrown(i));
     const atStart = items.filter(madeAtStart);
     const unknown = items.length - throwing.length - before.length - atStart.length;
     const is = (n: number, one: string, many: string) => `${count(n)} ${n === 1 ? one : many}`;
@@ -168,12 +171,22 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
                                     </th>
                                     <td>{item.message ?? <span className="mute">none</span>}</td>
                                     <td>
+                                        {item.keptThrowSite != null && (
+                                            <>
+                                                <span className="mono">
+                                                    <MemberName name={item.keptThrowSite} />
+                                                </span>
+                                                {item.throwSite !== null && <span className="mute">, then again in </span>}
+                                            </>
+                                        )}
                                         {item.throwSite === null ? (
-                                            <span className="mute">
-                                                {madeAtStart(item)
-                                                    ? 'never thrown: no stack trace recorded; the runtime makes one at start, to have it ready'
-                                                    : 'never thrown, or its stack is not in the dump'}
-                                            </span>
+                                            item.keptThrowSite == null && (
+                                                <span className="mute">
+                                                    {madeAtStart(item)
+                                                        ? 'never thrown: no stack trace recorded; the runtime makes one at start, to have it ready'
+                                                        : 'never thrown, or its stack is not in the dump'}
+                                                </span>
+                                            )
                                         ) : item.throwSite.kind === 'managed' ? (
                                             <PlaceLink to={codePlace(item.throwSite.instructionPointer)} mono>
                                                 <MemberName name={item.throwSite.name} />

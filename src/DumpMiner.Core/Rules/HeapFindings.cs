@@ -38,18 +38,32 @@ internal static class HeapFindings
     public static string Count(long value) => value.ToString("N0", CultureInfo.InvariantCulture);
 
     /// <summary>A size to the byte, as SOS prints sizes: the exact form of a text that gives sizes as <see cref="Bytes"/> rounds them.</summary>
-    public static string ExactBytes(long value) => string.Create(CultureInfo.InvariantCulture, $"{Count(value)} bytes");
+    public static string ExactBytes(long value) => $"{Count(value)} {(value == 1 ? "byte" : "bytes")}";
 
-    public static string Bytes(long value) => value switch
+    /// <summary>A size in the largest unit it fills, with one decimal. A size that rounds up to a unit is given in it: 1.0 MiB, not 1024.0 KiB.</summary>
+    public static string Bytes(long value)
     {
-        < 1024 => string.Create(CultureInfo.InvariantCulture, $"{value} bytes"),
-        < 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{value / 1024.0:0.0} KiB"),
-        < 1024L * 1024 * 1024 => string.Create(CultureInfo.InvariantCulture, $"{value / (1024.0 * 1024):0.0} MiB"),
-        _ => string.Create(CultureInfo.InvariantCulture, $"{value / (1024.0 * 1024 * 1024):0.0} GiB"),
-    };
+        const double LastBelowUnit = 1023.95;
+        return value switch
+        {
+            < 1024 => ExactBytes(value),
+            <= (long)(LastBelowUnit * 1024) => string.Create(CultureInfo.InvariantCulture, $"{value / 1024.0:0.0} KiB"),
+            <= (long)(LastBelowUnit * 1024 * 1024) => string.Create(CultureInfo.InvariantCulture, $"{value / (1024.0 * 1024):0.0} MiB"),
+            _ => string.Create(CultureInfo.InvariantCulture, $"{value / (1024.0 * 1024 * 1024):0.0} GiB"),
+        };
+    }
 
     /// <summary>A whole percentage, rounded down, so a part smaller than the whole never reads as 100%.</summary>
     public static double Percent(long part, long whole) => whole <= 0 ? 0 : Math.Floor(part * 100.0 / whole);
+
+    /// <summary>A share, rounded down like <see cref="Percent"/>; one too small for a figure reads as less than the smallest, not as nothing.</summary>
+    public static string Share(double part, double whole, int decimals = 0)
+    {
+        double steps = Math.Pow(10, decimals);
+        double rounded = Math.Floor(part * (100 * steps) / whole);
+        bool isLess = rounded == 0 && part > 0;
+        return $"{(isLess ? "<" : "")}{((isLess ? 1 : rounded) / steps).ToString($"F{decimals}", CultureInfo.InvariantCulture)}%";
+    }
 
     /// <summary>
     /// One step lower when the dump lacks some thread stacks: their references are not counted, so an object they
@@ -67,7 +81,7 @@ internal static class HeapFindings
         : $"{(doubt is null ? "" : doubt + " ")}The dump lacks the stacks of {RuleSupport.Count(unscannedStacks, "thread", "threads")}, so the references on them are not counted.";
 
     /// <summary>Evidence that some thread stacks were not scanned; empty when every stack was.</summary>
-    public static string[] StackGapEvidence(RuleContext context, HeapGraph heap) => heap.UnscannedThreads.Count is var missing and > 0
+    public static string[] StackGapEvidence(RuleContext context, HeapGraph heap) => heap.UnscannedStacks is var missing and > 0
         ?
         [
             context.AddEvidence(new CounterEvidence

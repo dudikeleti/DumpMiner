@@ -143,59 +143,104 @@ internal static class ExportTable
         return symbols.Count == 0 ? null : new SymbolTable(symbols, NativeSymbolSource.Exports);
     }
 
-    /// <summary>The module's dynamic symbol table, 24 bytes a symbol, and its string table; null when they cannot be read.</summary>
-    private static (ElfHeaders Headers, byte[] Table, byte[] Names, int Count)? ReadElfSymbols(NativeModule module)
+    /// <summary>
+    /// The function of the ELF module itself that its code calls through the slot of its linkage table at
+    /// <paramref name="slot"/>, as the loader finds it: a dump of the heap does not hold the slot. Null for a function of
+    /// another module, and when the module's tables cannot be read.
+    /// </summary>
+    public static ulong? FindLinkedElfFunction(NativeModule module, ulong slot)
     {
-        const long DtNull = 0, DtHash = 4, DtStrtab = 5, DtSymtab = 6, DtStrsz = 10, DtGnuHash = 0x6FFFFEF5;
-        if (ElfHeaders.TryRead(module) is not { Dynamic: var (dynamicAddress, dynamicSize) } headers || dynamicSize is 0 or > 0x10000)
+        const long DtPltRelSz = 2, DtSymtab = 6, DtRela = 7, DtRelaSz = 8, DtJmpRel = 23;
+        const uint GlobDat = 6, JumpSlot = 7, Relative = 8;
+        const int StFunc = 2;
+        const int EntrySize = 24, MaxBytes = 1 << 26;
+        if (!module.IsElf || ReadDynamic(module) is not var (headers, dynamic))
         {
             return null;
         }
 
-        byte[] dynamic = new byte[(int)dynamicSize];
-        if (!module.TryRead(dynamicAddress, dynamic))
+        foreach ((long at, long size) in (ReadOnlySpan<(long, long)>)[(DtJmpRel, DtPltRelSz), (DtRela, DtRelaSz)])
         {
-            return null;
-        }
-
-        ulong? hash = null, gnuHash = null, strings = null, symbolTable = null;
-        ulong stringSize = 0;
-        for (int i = 0; i + 16 <= dynamic.Length; i += 16)
-        {
-            long tag = BinaryPrimitives.ReadInt64LittleEndian(dynamic.AsSpan(i));
-            ulong value = BinaryPrimitives.ReadUInt64LittleEndian(dynamic.AsSpan(i + 8));
-            switch (tag)
+            if (!dynamic.TryGetValue(at, out ulong address) || !dynamic.TryGetValue(size, out ulong bytes) || bytes is 0 or > MaxBytes)
             {
-                case DtNull:
-                    i = dynamic.Length;
-                    break;
-                case DtHash:
-                    hash = Address(module, headers, value);
-                    break;
-                case DtGnuHash:
-                    gnuHash = Address(module, headers, value);
-                    break;
-                case DtStrtab:
-                    strings = Address(module, headers, value);
-                    break;
-                case DtSymtab:
-                    symbolTable = Address(module, headers, value);
-                    break;
-                case DtStrsz:
-                    stringSize = value;
-                    break;
+                continue;
+            }
+
+            byte[] relocations = new byte[bytes - (bytes % EntrySize)];
+            if (!module.TryRead(Address(module, headers, address), relocations))
+            {
+                continue;
+            }
+
+            for (int i = 0; i < relocations.Length; i += EntrySize)
+            {
+                ReadOnlySpan<byte> relocation = relocations.AsSpan(i, EntrySize);
+                if (BinaryPrimitives.ReadUInt64LittleEndian(relocation) != slot - headers.LoadBias)
+                {
+                    continue;
+                }
+
+                byte[] symbol = new byte[EntrySize];
+                return BinaryPrimitives.ReadUInt32LittleEndian(relocation[8..]) switch
+                {
+                    Relative => headers.LoadBias + BinaryPrimitives.ReadUInt64LittleEndian(relocation[16..]),
+                    GlobDat or JumpSlot when dynamic.TryGetValue(DtSymtab, out ulong symbols)
+                        && module.TryRead(Address(module, headers, symbols) + (BinaryPrimitives.ReadUInt32LittleEndian(relocation[12..]) * (ulong)EntrySize), symbol)
+                        && (symbol[4] & 0xF) == StFunc && BinaryPrimitives.ReadUInt16LittleEndian(symbol.AsSpan(6)) != 0
+                        => headers.LoadBias + BinaryPrimitives.ReadUInt64LittleEndian(symbol.AsSpan(8)),
+                    _ => null,
+                };
             }
         }
 
-        if (strings is not { } stringTable || symbolTable is not { } symbolsAddress || stringSize is 0 or > 1 << 26
-            || (hash is { } h ? HashCount(module, h) : gnuHash is { } g ? GnuHashCount(module, g) : null) is not { } count || count is <= 0 or > MaxSymbols)
+        return null;
+    }
+
+    /// <summary>The module's dynamic symbol table, 24 bytes a symbol, and its string table; null when they cannot be read.</summary>
+    private static (ElfHeaders Headers, byte[] Table, byte[] Names, int Count)? ReadElfSymbols(NativeModule module)
+    {
+        const long DtHash = 4, DtStrtab = 5, DtSymtab = 6, DtStrsz = 10, DtGnuHash = 0x6FFFFEF5;
+        if (ReadDynamic(module) is not var (headers, dynamic)
+            || !dynamic.TryGetValue(DtStrtab, out ulong strings) || !dynamic.TryGetValue(DtSymtab, out ulong symbols)
+            || !dynamic.TryGetValue(DtStrsz, out ulong stringSize) || stringSize is 0 or > 1 << 26)
+        {
+            return null;
+        }
+
+        int? counted = dynamic.TryGetValue(DtHash, out ulong hash) ? HashCount(module, Address(module, headers, hash))
+            : dynamic.TryGetValue(DtGnuHash, out ulong gnuHash) ? GnuHashCount(module, Address(module, headers, gnuHash))
+            : null;
+        if (counted is not { } count || count is <= 0 or > MaxSymbols)
         {
             return null;
         }
 
         byte[] table = new byte[count * 24];
         byte[] names = new byte[stringSize];
-        return module.TryRead(symbolsAddress, table) && module.TryRead(stringTable, names) ? (headers, table, names, count) : null;
+        return module.TryRead(Address(module, headers, symbols), table) && module.TryRead(Address(module, headers, strings), names) ? (headers, table, names, count) : null;
+    }
+
+    // The values of the module's dynamic section, by tag. Of the tags that can stand there more than once, the last.
+    private static (ElfHeaders Headers, Dictionary<long, ulong> Values)? ReadDynamic(NativeModule module)
+    {
+        if (ElfHeaders.TryRead(module) is not { Dynamic: var (address, size) } headers || size is 0 or > 0x10000)
+        {
+            return null;
+        }
+
+        byte[] dynamic = new byte[(int)size];
+        if (!module.TryRead(address, dynamic))
+        {
+            return null;
+        }
+
+        Dictionary<long, ulong> values = [];
+        for (int i = 0; i + 16 <= dynamic.Length && BinaryPrimitives.ReadInt64LittleEndian(dynamic.AsSpan(i)) is not 0 and var tag; i += 16)
+        {
+            values[tag] = BinaryPrimitives.ReadUInt64LittleEndian(dynamic.AsSpan(i + 8));
+        }
+
+        return (headers, values);
     }
 
     // The loader rewrites the dynamic section's addresses to the process's; a file's copy holds the link-time ones.

@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -36,6 +37,27 @@ public sealed class HttpRuleTests
         Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
         Assert.All(corpusCase.Expected.Where(f => f.Problem == run.Problem), label => Assert.Contains(report.Findings, label.IsMatchedBy));
         Assert.Equal(run.FindingIds.Count > 0 ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Many_clients_in_use_to_one_origin_are_no_finding_but_the_verdict_says_who_keeps_them(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "http-clients-by-name")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        RuleRun run = Assert.Single(report.Rules);
+        string table = corpusCase.Facts["table"]!.GetValue<string>();
+        string fact = $"{corpusCase.Facts["clients"]} HttpClient handlers in use each have their own connection pool to {corpusCase.Facts["origin"]!.GetValue<string>()}, held through {table}.";
+        Assert.Equal((RuleOutcome.RuledOut, fact), (run.Outcome, run.Notable));
+        Assert.EndsWith($" {fact}", run.Message, StringComparison.Ordinal);
+        Assert.Contains(fact, report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Equal([Subject.Field(table)], run.Subjects);
     }
 
     [Theory]
@@ -93,6 +115,63 @@ public sealed class HttpRuleTests
         {
             Assert.DoesNotContain(facts[secret]!.GetValue<string>(), json, StringComparison.Ordinal);
         }
+    }
+
+    // Each gRPC channel makes a handler of its own. One that nothing disposed lives as long as its HTTP/2 connection,
+    // which leads back to it, and so does a handler that connects through a method of the object that holds it.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Channels_and_handlers_that_only_their_idle_connections_keep_count_as_dropped(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Facts["droppedClients"] is not JsonArray expected)
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+        (int stale, int revived, int staleHeld) = StackBounds(corpusCase);
+        Assert.Equal(expected.Count, report.Findings.Count);
+        foreach (JsonNode? dropped in expected)
+        {
+            string origin = dropped!["origin"]!.GetValue<string>();
+            string type = dropped["type"]!.GetValue<string>();
+            string? method = dropped["method"]?.GetValue<string>();
+            int count = dropped["count"]!.GetValue<int>();
+            int inUse = dropped["inUse"]!.GetValue<int>();
+            Finding finding = Assert.Single(report.Findings, f => f.Message.Text.Contains($"{origin},", StringComparison.Ordinal));
+            Assert.Equal(Confidence.High, finding.Confidence);
+            Assert.Equal([Subject.Type(type), .. method is null ? Array.Empty<Subject>() : [Subject.Method(method)]], finding.Subjects);
+            CounterEvidence[] counters = [.. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>()];
+            double found = Assert.Single(counters, static c => c.Name == "dropped-handlers").Value;
+            double foundInUse = counters.SingleOrDefault(static c => c.Name == "handlers-in-use")?.Value ?? 0;
+            AssertBetween(found, count - stale - revived, count + revived, $"{origin} dropped", finding.Message.Text);
+            AssertBetween(found + foundInUse - (count + inUse), 0, stale + revived, $"{origin} handlers", finding.Message.Text);
+            AssertBetween(counters.SingleOrDefault(static c => c.Name == "handlers-held-by-running-method")?.Value ?? 0, inUse - staleHeld, inUse, $"{origin} held", finding.Message.Text);
+            Assert.Equal(
+                type.StartsWith("Grpc.", StringComparison.Ordinal)
+                    ? $"{found} GrpcChannel objects, each with its own connection pool to {origin}, were dropped: a channel made for each use, whose connections no other call reuses."
+                    : $"{found} HttpClient handlers, each with its own connection pool to {origin}, were dropped: a handler made for each use, whose connections no other request reuses.",
+                finding.Message.Text);
+        }
+    }
+
+    // A shared channel, channels and clients the program keeps, and dropped clients whose event streams it still reads.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Channels_in_use_and_handlers_whose_connections_serve_a_stream_are_ruled_out(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "grpc-channels-in-use")
+        {
+            return;
+        }
+
+        var facts = corpusCase.Facts;
+        int inUse = 1 + facts["depots"]!.GetValue<int>() + facts["printers"]!.GetValue<int>() + facts["watched"]!.GetValue<int>();
+        Assert.Equal(
+            $"No dropped HttpClient handler has a connection pool in the heap. {inUse} handlers in use were not counted, since a handler in use may be shared.",
+            Assert.Single(Analyze(corpusCase).Rules).Message);
     }
 
     [Theory]
@@ -153,9 +232,8 @@ public sealed class HttpRuleTests
     /// At most how many handlers stack words alone move between the counts. The stack scan is conservative, so a stale
     /// word on a thread's stack, such as one an idle thread-pool thread still holds to the continuation of a finished
     /// request or to a handler's stages, keeps what it points to and gives it another referrer. <c>Stale</c>: handlers
-    /// taken for in use because only stacks keep their live stages, or a stack reference gives their HttpClientHandler a
-    /// second referrer. <c>Revived</c>: the other handlers whose pool manager only stacks keep, so that the counts of
-    /// their connections decide. <c>StaleHeld</c>: handlers of the object an async call runs for, when a stack word, or an
+    /// taken for in use because only stacks, and their own idle connections, keep their live stages. <c>Revived</c>: the
+    /// other handlers whose pool manager only stacks keep, so that the counts of their connections decide. <c>StaleHeld</c>: handlers of the object an async call runs for, when a stack word, or an
     /// object only stacks keep, references that object too; the rule then takes them for the object's own.
     /// </summary>
     private static (int Stale, int Revived, int StaleHeld) StackBounds(CorpusCase corpusCase)
@@ -164,7 +242,7 @@ public sealed class HttpRuleTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
         ClrRuntime runtime = session.Runtime!;
         ClrHeap clrHeap = runtime.Heap;
-        var heap = new HeapGraph(runtime, cancellationToken);
+        var heap = new HeapGraph(runtime, cancellationToken, session: session);
         var instances = new HeapInstances(clrHeap, cancellationToken);
         HeapRoot[] stackRoots = [.. heap.RootReferences.Where(static r => r.Kind == RootKind.Stack)];
         HashSet<ulong> reached = Reach(heap.RootReferences.Where(static r => r.Kind != RootKind.Stack), static _ => true);
@@ -172,12 +250,16 @@ public sealed class HttpRuleTests
         HashSet<ulong> stackReferenced = [.. stackRoots.Select(static r => r.Object), .. stackOnly.SelectMany(a => Children(clrHeap.GetObject(a)).Select(static c => c.Address))];
 
         // The handlers the rule classifies: by pool manager, with what the manager's pools do, as the rule reads them.
-        Dictionary<ulong, ConnectionUse> uses = ClrHttp.Pools(instances).Pools
+        IReadOnlyList<HttpPool> pools = ClrHttp.Pools(instances).Pools;
+        Dictionary<ulong, ConnectionUse> uses = pools
             .GroupBy(static p => p.Manager.Address)
             .ToDictionary(static g => g.Key, static g => g.Max(static p => ClrHttp.Use(p.Pool) ?? ConnectionUse.Unknown));
 
         IReadOnlySet<ulong> rotated = ClrHttp.RotatedFactoryManagers(instances).Managers;
         IReadOnlyDictionary<ulong, List<ClrObject>> stages = ClrHttp.Stages(instances).ByManager;
+        HashSet<ulong> connections = [.. pools.Where(p => uses[p.Manager.Address] != ConnectionUse.Serving).SelectMany(ClrHttp.ConnectionSide).Select(static o => o.Address)];
+        HashSet<ulong> byProgram = Reach(heap.RootReferences.Where(static r => r.Kind != RootKind.Stack), address => !connections.Contains(address));
+        HashSet<ulong> byProgramOrStacks = Reach(heap.RootReferences, address => !connections.Contains(address));
         int stale = 0;
         int revived = 0;
         foreach ((ulong manager, ConnectionUse use) in uses)
@@ -188,11 +270,10 @@ public sealed class HttpRuleTests
                 continue;
             }
 
-            ulong[] live = stages.TryGetValue(manager, out List<ClrObject>? own) ? [.. own.Select(static s => s.Address).Where(heap.IsLive)] : [];
-            ulong? front = ClrHttp.OwnClientHandler(settings)?.Address;
-            if (live.Length > 0 && !(front is { } single && heap.HasSingleReferrer(single)))
+            ulong[] own = stages.TryGetValue(manager, out List<ClrObject>? read) ? [.. read.Select(static s => s.Address)] : [];
+            if (own.Any(byProgramOrStacks.Contains))
             {
-                stale += live.All(stackOnly.Contains) || (front is { } referenced && stackReferenced.Contains(referenced)) ? 1 : 0;
+                stale += own.Any(byProgram.Contains) ? 0 : 1;
             }
             else if (stackOnly.Contains(manager) && use is ConnectionUse.Serving or ConnectionUse.Idle)
             {

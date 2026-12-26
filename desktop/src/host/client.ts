@@ -29,12 +29,14 @@ import {
     type Investigation,
     type LockReport,
     type MemoryParams,
+    type MemberUsageReport,
     type MemoryReadReport,
     type MemoryReport,
     type MetadataParams,
     type MetadataReport,
     type RuntimeParams,
     type RuntimeReport,
+    type UsagesParams,
     type WhatIsParams,
     type ThreadPoolParams,
     type ThreadPoolReport,
@@ -332,6 +334,11 @@ export class HostClient {
     /** What a module defines and references, or one type's members, from the module's metadata. */
     metadata(params: MetadataParams, signal?: AbortSignal): Promise<MetadataReport> {
         return this.#request<MetadataReport>(Methods.metadata, params, signal).result;
+    }
+
+    /** The code of the open dump's modules that sets a member, leaves it without a value and uses it without a check. */
+    usages(params: UsagesParams, signal?: AbortSignal): Promise<MemberUsageReport> {
+        return this.#request<MemberUsageReport>(Methods.usages, params, signal).result;
     }
 
     /** What the runtime keeps of the code it loaded: its domains and loader heaps, or one type's method table. */

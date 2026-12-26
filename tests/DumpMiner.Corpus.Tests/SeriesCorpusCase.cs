@@ -55,15 +55,11 @@ public sealed class SeriesCorpusCase
     public static TheoryData<string> Ids(bool withFix = false, string? series = null)
     {
         var data = new TheoryData<string>();
-        if (CorpusCase.CorpusDirectory is { } root)
+        foreach (string id in series is null ? CorpusFolder.Cases(LabelledCorpus.SeriesLabelsFileName) : CorpusFolder.CasesOf(series, LabelledCorpus.SeriesLabelsFileName))
         {
-            foreach (string labels in System.IO.Directory.EnumerateFiles(root, LabelledCorpus.SeriesLabelsFileName, SearchOption.AllDirectories).Order(StringComparer.Ordinal))
+            if (!withFix || Load(id).Labels["afterFix"] is not null)
             {
-                JsonNode? node = JsonNode.Parse(File.ReadAllText(labels));
-                if ((!withFix || node?["afterFix"] is not null) && (series is null || node?["series"]?["name"]?.GetValue<string>() == series))
-                {
-                    data.Add(Path.GetFileName(Path.GetDirectoryName(labels)!));
-                }
+                data.Add(id);
             }
         }
 
@@ -77,21 +73,9 @@ public sealed class SeriesCorpusCase
 
     public static SeriesCorpusCase Load(string id)
     {
-        if (CorpusCase.CorpusDirectory is not { } root)
-        {
-            Assert.Skip($"No corpus: set {CorpusCase.EnvironmentVariable} to a folder created by 'DumpMiner.Corpus generate'.");
-            throw new InvalidOperationException("unreachable");
-        }
-
-        if (id == NoSeries)
-        {
-            Assert.Skip($"The corpus in {root} has no series that this test applies to.");
-            throw new InvalidOperationException("unreachable");
-        }
-
-        string directory = Path.Combine(root, id);
-        string path = Path.Combine(directory, LabelledCorpus.SeriesLabelsFileName);
-        return new SeriesCorpusCase(directory, JsonNode.Parse(File.ReadAllText(path))!.AsObject(), LabelledCorpus.ReadSeriesLabels(path));
+        Assert.SkipWhen(id == NoSeries, $"No corpus in {CorpusFolder.Variable}, or no series in it that this test applies to.");
+        string path = CorpusFolder.File(id, LabelledCorpus.SeriesLabelsFileName);
+        return new SeriesCorpusCase(Path.GetDirectoryName(path)!, JsonNode.Parse(File.ReadAllText(path))!.AsObject(), LabelledCorpus.ReadSeriesLabels(path));
     }
 
     /// <summary>Opens one of this case's dumps.</summary>

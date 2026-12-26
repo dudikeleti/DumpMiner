@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Symbols;
@@ -66,6 +67,66 @@ public sealed class ExceptionStackTests
             }
         }
     }
+
+    public static TheoryData<string> LoggedIds => [.. CorpusCase.IdsOf("logged-exceptions")];
+
+    /// <summary>
+    /// The text that .NET kept, then the recorded frames, are the stack that the exception told the program, and the list
+    /// of exceptions names the first method of each part.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LoggedIds))]
+    public void An_exception_in_a_log_has_the_stack_it_had_in_the_program(string id)
+    {
+        using DumpSession session = Open(id);
+        ExceptionListReport list = HeapExceptions.Take(session, TestContext.Current.CancellationToken).Report(new ExceptionListOptions { Top = int.MaxValue });
+        List<ExceptionDetail> read = [.. Exceptions(session).Select(e => ClrMapping.Exception(e, session.Dac))];
+        foreach (JsonNode? logged in CorpusCase.Load(id).Facts["exceptions"]!.AsArray())
+        {
+            // The facts of each hold those of its first inner exception.
+            ExceptionDetail? exception = Assert.Single(read, e => e.Type == logged!["type"]!.GetValue<string>() && e.InnerExceptionCount == Several(logged) && StackMatches(e, logged));
+            for (JsonNode? told = logged; told is not null; told = told["inner"], exception = exception.InnerException)
+            {
+                Assert.NotNull(exception);
+                Assert.Equal((told["type"]!.GetValue<string>(), Several(told)), (exception.Type, exception.InnerExceptionCount));
+                Assert.True(StackMatches(exception, told), $"{exception.Type}: {string.Join(" | ", exception.KeptStack?.Lines ?? [])} | {string.Join(" | ", exception.Frames.Select(static f => f.Name))}");
+
+                ExceptionEntry entry = Assert.Single(list.Exceptions!.Items, e => e.Address == exception.Address);
+                Assert.Equal((exception.KeptStack?.ThrownIn, exception.Frames is [var first, ..] ? first.Name : null), (entry.KeptThrowSite, entry.ThrowSite?.Name));
+            }
+        }
+
+        static int? Several(JsonNode told) => told["innerExceptions"]!.GetValue<int>() is > 1 and var several ? several : null;
+    }
+
+    // The runtime leaves some of the recorded frames out of its text, such as those that only throw an exception again.
+    private static bool StackMatches(ExceptionDetail exception, JsonNode told)
+    {
+        string[] lines = [.. (told["stackTrace"]?.GetValue<string>() ?? string.Empty).Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)];
+        IReadOnlyList<string> kept = exception.KeptStack?.Lines ?? [];
+        if (!lines.Take(kept.Count).SequenceEqual(kept))
+        {
+            return false;
+        }
+
+        var frames = new Queue<string>(exception.Frames.Select(static f => Plain(f.Name)));
+        string[] methods = [.. lines.Skip(kept.Count).Where(static l => !l.StartsWith("---", StringComparison.Ordinal)).Select(static l => Plain(l["at ".Length..l.IndexOf('(', StringComparison.Ordinal)]))];
+        return methods.All(method =>
+        {
+            while (frames.TryDequeue(out string? frame))
+            {
+                if (frame == method)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }) && (methods.Length > 0) == (exception.FrameCount > 0);
+    }
+
+    // The runtime's text writes Outer.Inner and Method[T], ClrMD Outer+Inner and Method.
+    private static string Plain(string method) => method.Split('[')[0].Replace('+', '.');
 
     private static IEnumerable<ClrException> Exceptions(DumpSession session) =>
         session.Runtime!.Heap.EnumerateObjects().Where(static o => o.IsException).Select(static o => o.AsException()).OfType<ClrException>();

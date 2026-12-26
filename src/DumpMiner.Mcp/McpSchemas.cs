@@ -53,6 +53,9 @@ public static class McpSchemas
     /// <summary>The schema of <see cref="Mcp.MetadataView"/>, the result of <c>get_metadata</c>.</summary>
     public static PublishedSchema MetadataView { get; } = new("mcp-metadata-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP get_metadata result", typeof(MetadataView));
 
+    /// <summary>The schema of <see cref="Mcp.UsageView"/>, the result of <c>find_usages</c>.</summary>
+    public static PublishedSchema UsageView { get; } = new("mcp-usage-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP find_usages result", typeof(UsageView));
+
     /// <summary>The schema of <see cref="Mcp.HandleListView"/>, the result of <c>list_handles</c>.</summary>
     public static PublishedSchema HandleListView { get; } = new("mcp-handle-list", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP list_handles result", typeof(HandleListView));
 
@@ -135,5 +138,5 @@ public static class McpSchemas
     public static PublishedSchema DiffView { get; } = new("mcp-diff-view", AnalysisReport.CurrentSchemaVersion, "DumpMiner MCP diff_dumps result", typeof(DiffView));
 
     /// <summary>The schemas of the documents the MCP server writes besides those of the Core library.</summary>
-    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, StringListView, FieldListView, HeapQueryView, SyncBlockListView, HeapVerificationView, OutOfMemoryView, RuntimeView, WhatIsView, MemoryReadView, ExceptionListView, ThreadPoolView, TimerListView, AsyncListView, ObjectView, SavedObjectView, SavedMemoryView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
+    public static IReadOnlyList<PublishedSchema> All { get; } = [OpenedDump, ClosedDump, AnalysisOverview, FindingDetail, EvidenceList, ModuleList, ExtractedModules, ThreadList, LockList, TypeList, ObjectListView, HandleListView, FinalizerQueueView, SegmentListView, StringListView, FieldListView, HeapQueryView, SyncBlockListView, HeapVerificationView, OutOfMemoryView, RuntimeView, WhatIsView, MemoryReadView, ExceptionListView, ThreadPoolView, TimerListView, AsyncListView, ObjectView, SavedObjectView, SavedMemoryView, ObjectComparisonView, StackView, MethodView, DecompileView, MetadataView, UsageView, RootPathView, ReferrerView, MemoryView, RetainedView, WhatIfView, DiffView, ReproductionView];
 }

@@ -9,6 +9,8 @@ namespace DumpMiner.CrashPrograms.Shapes;
 /// <summary>Divisions by zero, by the type of the number and by where it was.</summary>
 public sealed class ArithmeticShapes : ShapeSet
 {
+    private static readonly ValueSource ListCount = Field("System.Collections.Generic.List<T>.Count").Or(Field("System.Collections.Generic.List<T>._size")).AsKey();
+
     public override IReadOnlyList<CrashShape> All { get; }
 
     public ArithmeticShapes() => All =
@@ -25,8 +27,8 @@ public sealed class ArithmeticShapes : ShapeSet
         Zero(nameof(BySecondOfTwo), () => BySecondOfTwo(new Node { Long = 4 }), Field("Node.Count").AsKey()),
         Zero(nameof(ByArgument), () => ByArgument(10, new Node().Count), Argument("by").AsKey(), Field("Node.Count")),
         Zero(nameof(ByArrayLength), () => ByArrayLength(new Node { Numbers = [] }), Field("System.Array.Length").AsKey()),
-        Zero(nameof(ByListCount), () => ByListCount(Order.Sample()), Field("System.Collections.Generic.List<T>.Count").AsKey()),
-        Zero(nameof(ByListCountInLocal), () => ByListCountInLocal(Order.Sample()), Local("orders"), Field("System.Collections.Generic.List<T>.Count").AsKey()),
+        Zero(nameof(ByListCount), () => ByListCount(Order.Sample()), ListCount),
+        Zero(nameof(ByListCountInLocal), () => ByListCountInLocal(Order.Sample()), Local("orders"), ListCount),
         Zero(nameof(ByCountOfMatches), () => ByCountOfMatches(new Node { List = [] }), Return("System.Linq.Enumerable.Count").AsKey()),
         Zero(nameof(ByCountedLocal), () => ByCountedLocal(new Node { Nodes = new Node[3] }), Local("found").AsKey()),
         Zero(nameof(ByDifference), () => ByDifference(5, 5)) with { Expression = "(first - second)" },

@@ -16,28 +16,15 @@ namespace DumpMiner.Tests.Mcp;
 /// </summary>
 public sealed class DiffToolTests(McpServerFixture fixture) : IClassFixture<McpServerFixture>
 {
-    public static TheoryData<string> Series()
-    {
-        var data = new TheoryData<string>();
-        foreach (string folder in SeriesFolders())
-        {
-            data.Add(Path.GetFileName(folder));
-        }
+    private const string Labels = "series.json";
 
-        if (data.Count == 0)
-        {
-            data.Add("(no corpus)");
-        }
-
-        return data;
-    }
+    public static TheoryData<string> Series() => CorpusFolder.Rows(CorpusFolder.Cases(Labels));
 
     [Theory]
     [MemberData(nameof(Series))]
     public async Task Diff_dumps_pages_what_the_cli_compares(string id)
     {
-        string folder = SeriesFolders().SingleOrDefault(f => Path.GetFileName(f) == id) ?? throw CorpusToolTests.SkipNoCorpus();
-        string[] steps = Steps(folder);
+        string[] steps = Steps(CorpusFolder.File(id, Labels));
         McpServerProcess server = fixture.Server;
         string[] handles = await OpenAsync(steps);
         try
@@ -119,8 +106,7 @@ public sealed class DiffToolTests(McpServerFixture fixture) : IClassFixture<McpS
     [Fact]
     public async Task Thresholds_and_types_alone_match_the_cli()
     {
-        string folder = SeriesFolders().FirstOrDefault(f => Path.GetFileName(f).StartsWith("static-collection-growth.", StringComparison.Ordinal)) ?? throw CorpusToolTests.SkipNoCorpus();
-        string[] steps = Steps(folder);
+        string[] steps = Steps(CorpusFolder.File("static-collection-growth.net11.0", Labels));
         string[] handles = await OpenAsync(steps);
         try
         {
@@ -146,7 +132,7 @@ public sealed class DiffToolTests(McpServerFixture fixture) : IClassFixture<McpS
     [Fact]
     public async Task A_dump_compared_with_itself_shows_no_change()
     {
-        string step = SeriesFolders().Select(f => Steps(f)[0]).FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string step = Steps(CorpusFolder.Any(Labels))[0];
         string[] handles = await OpenAsync([step]);
         try
         {
@@ -169,7 +155,7 @@ public sealed class DiffToolTests(McpServerFixture fixture) : IClassFixture<McpS
     [Fact]
     public async Task A_minidump_is_not_compared()
     {
-        string mini = CorpusToolTests.CorpusDumps().Select(d => Path.Combine(Path.GetDirectoryName(d)!, "dump.mini.dmp")).FirstOrDefault(File.Exists) ?? throw CorpusToolTests.SkipNoCorpus();
+        string mini = CorpusFolder.Any("dump.mini.dmp");
         string[] handles = await OpenAsync([mini, Path.Combine(Path.GetDirectoryName(mini)!, "dump.dmp")]);
         try
         {
@@ -236,15 +222,10 @@ public sealed class DiffToolTests(McpServerFixture fixture) : IClassFixture<McpS
 
     private static IReadOnlyList<OwnerChange> Owners(JsonElement page) => page.GetProperty("owners").Deserialize(AnalysisJsonContext.Default.IReadOnlyListOwnerChange)!;
 
-    private static IEnumerable<string> SeriesFolders() =>
-        Environment.GetEnvironmentVariable(CorpusToolTests.CorpusVariable) is { Length: > 0 } root
-            ? Directory.EnumerateFiles(root, "series.json", SearchOption.AllDirectories).Select(Path.GetDirectoryName).OfType<string>().Order(StringComparer.Ordinal)
-            : [];
-
     // The steps in the order they were written, as the series lists them.
-    private static string[] Steps(string folder)
+    private static string[] Steps(string labels)
     {
-        using JsonDocument series = JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "series.json")));
-        return [.. series.RootElement.GetProperty("steps").EnumerateArray().Select(s => Path.Combine(folder, s.GetProperty("file").GetString()!))];
+        using JsonDocument series = JsonDocument.Parse(File.ReadAllText(labels));
+        return [.. series.RootElement.GetProperty("steps").EnumerateArray().Select(s => Path.Combine(Path.GetDirectoryName(labels)!, s.GetProperty("file").GetString()!))];
     }
 }

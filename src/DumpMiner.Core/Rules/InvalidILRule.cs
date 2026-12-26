@@ -44,6 +44,7 @@ internal sealed class InvalidILRule : IRule
     };
 
     private static readonly CompositeFormat Unexplained = CompositeFormat.Parse("{0} threw {1} where the runtime compiles it from {2}, and the check of that IL found no problem the runtime throws it for.");
+    private static readonly CompositeFormat Unchecked = CompositeFormat.Parse("{0} threw {1} where the runtime compiles it from {2}, which could not be checked.");
     private static readonly CompositeFormat Running = CompositeFormat.Parse("Thread {0} runs {1}, and {2} is not type-safe: {3}");
     private static readonly CompositeFormat ThrewUnsafe = CompositeFormat.Parse("{0} threw {1} while it runs {2}, which is not type-safe: {3}");
     private static readonly CompositeFormat Fails = CompositeFormat.Parse("{0} has {1}, which fails when the method is called: {2}");
@@ -73,7 +74,7 @@ internal sealed class InvalidILRule : IRule
             + "Exceptions held by threads are read from every dump; those on the heap only where the dump holds it. "
             + $"At most {MaxFindings} findings.",
         MessageFormat = CompositeFormat.Parse("{0} threw {1} because of a problem in {2}: {3}"),
-        OtherMessageFormats = [Unexplained, Running, ThrewUnsafe, Fails, Unsafe],
+        OtherMessageFormats = [Unexplained, Unchecked, Running, ThrewUnsafe, Fails, Unsafe],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -89,6 +90,7 @@ internal sealed class InvalidILRule : IRule
         List<Finding> findings = [];
         List<CausalLink> links = [];
         List<string> examined = [];
+        List<ClrMethod> notChecked = [];
         foreach (Thrown thrown in Exceptions(context, rewritten, cancellationToken))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -102,7 +104,11 @@ internal sealed class InvalidILRule : IRule
             ILProblem[] reasons = [.. check.Problems.Where(p => symptom ? p.Effect == ILProblemEffect.TypeUnsafe : Explains(p, thrown.Type))];
             if (reasons.Length == 0 && (symptom || check.Origin is not (MethodILOrigin.Profiler or MethodILOrigin.Rejit)))
             {
-                if (!symptom)
+                if (check.IsMissing)
+                {
+                    notChecked.Add(thrown.Method);
+                }
+                else if (!symptom)
                 {
                     examined.Add($"{thrown.Type} in {check.Evidence.Method.Signature ?? check.Evidence.Method.Name}");
                 }
@@ -137,8 +143,17 @@ internal sealed class InvalidILRule : IRule
                 break;
             }
 
-            if (reported.Add(method.MethodDesc) && CheckOf(session, method, checks) is { } check
-                && check.Problems.Any(static p => p.Effect is ILProblemEffect.Rejected or ILProblemEffect.Unresolved or ILProblemEffect.Throws or ILProblemEffect.TypeUnsafe))
+            if (!reported.Add(method.MethodDesc))
+            {
+                continue;
+            }
+
+            Checked check = CheckOf(session, method, checks);
+            if (check.IsMissing)
+            {
+                notChecked.Add(method);
+            }
+            else if (check.Problems.Any(static p => p.Effect is ILProblemEffect.Rejected or ILProblemEffect.Unresolved or ILProblemEffect.Throws or ILProblemEffect.TypeUnsafe))
             {
                 findings.Add(ReportLatent(context, check));
             }
@@ -147,6 +162,15 @@ internal sealed class InvalidILRule : IRule
         if (findings.Count > 0)
         {
             return new Detected(findings) { Links = links };
+        }
+
+        if (notChecked.Count > 0)
+        {
+            string[] files = [.. notChecked.Select(MetadataNames.MissingFileOf).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase)];
+            return new Inconclusive(
+                OutcomeReason.ImageNotFound,
+                $"{RuleSupport.Count(notChecked.Count, "method", "methods")} with IL that a profiler gave, or that threw an exception the runtime throws for IL it cannot compile, could not be checked: "
+                    + $"neither the dump nor this machine has the code of {RuleSupport.List(files)}, which the check needs.");
         }
 
         return new RuledOut(examined.Count == 0
@@ -165,7 +189,7 @@ internal sealed class InvalidILRule : IRule
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (activity.Thread.CurrentException is { } exception && Of(exception, activity.Thread, rewritten) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
+            if (activity.Thread.LastThrown is { } exception && Of(exception, activity.Thread, rewritten) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
             {
                 yield return thrown;
             }
@@ -230,8 +254,10 @@ internal sealed class InvalidILRule : IRule
                 ],
                 [.. subjects.Distinct()],
                 [exceptionId, checkId],
-                messageFormat: Unexplained,
-                doubt: "The check found no problem the runtime throws this exception for; the JIT compiler rejects some IL that the check does not look for, and code can throw the exception itself.");
+                messageFormat: check.IsMissing ? Unchecked : Unexplained,
+                doubt: check.IsMissing
+                    ? $"Neither the dump nor this machine has the code of {MetadataNames.MissingFileOf(thrown.Method)}, which the check of the IL needs, and code can throw the exception itself."
+                    : "The check found no problem the runtime throws this exception for; the JIT compiler rejects some IL that the check does not look for, and code can throw the exception itself.");
         }
 
         if (symptom)
@@ -311,7 +337,9 @@ internal sealed class InvalidILRule : IRule
     /// <summary>
     /// The methods a profiler gave IL that the dump lists: those of every module that run a ReJIT version, then those given
     /// a body with <c>SetILFunctionBody</c> where the runtime describes the module's table of such bodies (.NET 11 and
-    /// later). A body of a method the runtime has not loaded has no method descriptor and is left out.
+    /// later). A body of a method the runtime has not loaded has no method descriptor and is left out. A module emitted
+    /// while the program ran has none: a profiler can neither ReJIT nor rewrite it, and the runtime keeps the module's own
+    /// IL where it keeps a profiler's.
     /// </summary>
     private static IEnumerable<ClrMethod> Rewritten(DumpSession session, CancellationToken cancellationToken)
     {
@@ -320,12 +348,11 @@ internal sealed class InvalidILRule : IRule
             yield break;
         }
 
-        foreach (ClrModule module in runtime.EnumerateModules())
+        foreach (ClrModule module in runtime.EnumerateModules().Where(static m => !m.IsDynamic))
         {
             cancellationToken.ThrowIfCancellationRequested();
             IEnumerable<ulong> rejit = dac.RejitMethods(module.Address, out _) ?? [];
-            // The bodies of a module emitted while the program ran are its own.
-            IEnumerable<ulong> bodies = module.IsDynamic ? [] : (session.ProfilerBodies(module, out _) ?? []).Select(b => dac.MethodDescOf(module.Address, b.Token, methodTable: 0));
+            IEnumerable<ulong> bodies = (session.ProfilerBodies(module, out _) ?? []).Select(b => dac.MethodDescOf(module.Address, b.Token, methodTable: 0));
             foreach (ulong methodDesc in rejit.Concat(bodies).Where(static md => md != 0).Distinct())
             {
                 if (runtime.GetMethodByHandle(methodDesc) is { } method)
@@ -373,8 +400,8 @@ internal sealed class InvalidILRule : IRule
         MethodRef named = ClrMapping.Method(method);
         var evidence = new ILCheckEvidence
         {
-            Title = listed.Length == 0
-                ? $"The IL of {named.Name}: no problem the runtime meets"
+            Title = check is null ? $"The IL of {named.Name}, which could not be checked"
+                : listed.Length == 0 ? $"The IL of {named.Name}: no problem the runtime meets"
                 : string.Create(CultureInfo.InvariantCulture, $"The IL of {named.Name}: {listed.Length:N0} problem{(listed.Length == 1 ? string.Empty : "s")} the runtime meets"),
             Method = named,
             Origin = il?.Origin,
@@ -383,7 +410,7 @@ internal sealed class InvalidILRule : IRule
             Unverifiable = problems.Count - listed.Length,
             Limits = check?.Limits ?? note,
         };
-        return checks[method.MethodDesc] = new Checked(il?.Origin, listed, evidence);
+        return checks[method.MethodDesc] = new Checked(il?.Origin, listed, evidence, IsMissing: check is null && MetadataNames.MissingFileOf(method) is not null);
     }
 
     // The subjects of the names a problem quotes, so that a message that describes it names only what its subjects name.
@@ -424,7 +451,11 @@ internal sealed class InvalidILRule : IRule
         public ulong MethodDesc => Method.MethodDesc;
     }
 
-    private sealed record Checked(MethodILOrigin? Origin, IReadOnlyList<ILProblem> Problems, ILCheckEvidence Evidence);
+    /// <param name="Origin">Whose IL it is.</param>
+    /// <param name="Problems">What the check found, but for what is only unverifiable.</param>
+    /// <param name="Evidence">The check as evidence.</param>
+    /// <param name="IsMissing">Whether the IL was not checked, since neither the dump nor this machine has the file with its metadata.</param>
+    private sealed record Checked(MethodILOrigin? Origin, IReadOnlyList<ILProblem> Problems, ILCheckEvidence Evidence, bool IsMissing);
 
     // Whether a method runs IL a profiler gave it, asked of the runtime's data access library once for each method. The
     // runtime keeps the IL of a module emitted while the program ran where it keeps a profiler's bodies; that IL is the

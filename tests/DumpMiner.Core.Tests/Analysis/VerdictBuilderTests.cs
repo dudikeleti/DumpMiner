@@ -26,6 +26,22 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
+    public void Without_findings_the_verdict_states_what_a_check_saw_while_it_ruled_its_problem_out()
+    {
+        const string Fact = "Most of the live heap, 90.0 MiB of 95.0 MiB, is 12 System.Char[] objects.";
+        var clean = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut) with { Notable = Fact }], OneRuntime);
+        var cancelled = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut) with { Notable = Fact }, Run(RuleOutcome.Cancelled)], OneRuntime);
+
+        Assert.Equal(VerdictKind.NoFindings, clean.Kind);
+        Assert.Equal(
+            $"No known problem was found. {Fact} Ruled out 1 of 1 checks. Only the problems the checks look for were checked, so this does not show that the process is healthy.",
+            clean.Text);
+        Assert.Equal(
+            $"Inconclusive. No known problem was found, but 1 of 2 checks did not finish, because the analysis was cancelled. {Fact} Ruled out 1 of 2 checks.",
+            cancelled.Text);
+    }
+
+    [Fact]
     public void The_tally_counts_checks_whose_problem_cannot_occur_apart_from_checks_left_out()
     {
         var verdict = VerdictBuilder.Build(
@@ -170,6 +186,20 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
+    public void A_check_that_does_not_read_the_platform_makes_the_verdict_inconclusive_and_says_what_it_needs()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.RuledOut), Run(RuleOutcome.Inconclusive, OutcomeReason.PlatformNotSupported)],
+            OneRuntime);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 3 checks could not be done, because it needs what DumpMiner reads in x64 dumps of Windows and Linux only. Ruled out 2 of 3 checks.",
+            verdict.Text);
+    }
+
+    [Fact]
     public void A_check_that_does_not_read_the_runtime_is_counted_apart_from_checks_the_dump_could_not_decide()
     {
         var verdict = VerdictBuilder.Build(
@@ -250,6 +280,21 @@ public sealed class VerdictBuilderTests
 
         Assert.Equal("Sentence F1.", VerdictBuilder.Build([lead, twin], [], OneRuntime).Text);
         Assert.Equal("Sentence F1. There is 1 other finding.", VerdictBuilder.Build([lead, twin, apart], [], OneRuntime).Text);
+    }
+
+    [Fact]
+    public void A_fact_about_what_another_finding_found_is_not_counted_as_another_finding()
+    {
+        Finding lead = Finding("F1", FindingRole.Symptom, Confidence.High, Severity.Critical) with { EvidenceIds = ["E1"] };
+        Finding second = Finding("F2", FindingRole.Symptom, Confidence.High, Severity.High) with { EvidenceIds = ["E2"] };
+        Finding fact = Finding("F3", FindingRole.Info, Confidence.High, Severity.Info) with { EvidenceIds = ["E3", "E1"] };
+        Finding factOfSecond = Finding("F4", FindingRole.Info, Confidence.High, Severity.Info) with { EvidenceIds = ["E4", "E2"] };
+        Finding apart = Finding("F5", FindingRole.Info, Confidence.High, Severity.Info) with { EvidenceIds = ["E5"] };
+        const string Lead = "Best lead, not proven: Sentence F1. It shows what went wrong, but no check found the cause.";
+
+        Assert.Equal(Lead, VerdictBuilder.Build([lead, fact], [], OneRuntime).Text);
+        Assert.Equal($"{Lead} There is 1 other finding.", VerdictBuilder.Build([lead, second, fact, factOfSecond], [], OneRuntime).Text);
+        Assert.Equal($"{Lead} There is 1 other finding.", VerdictBuilder.Build([lead, fact, apart], [], OneRuntime).Text);
     }
 
     [Fact]

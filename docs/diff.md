@@ -120,10 +120,11 @@ The verdict is one of:
 A dump is not compared when no .NET runtime in it can be opened
 (`reasonCode` `no-runtime`), when a heap walk could miss objects in it, such as
 a minidump or a dump written during a garbage collection (`heap-not-in-dump`),
-or when the heap walk fails (`heap-walk-failed`). Its counts are `null`, its
-`note` says why, the report's `status` is `partial`, and the exit code is 1. The
-other dumps are still compared. `reasonCode` is an open enum: new values may be
-added.
+when part of its heap is lost, as when the file was copied in part, so that its
+counts would be too low (`dump-damaged`), or when the heap walk fails
+(`heap-walk-failed`). Its counts are `null`, its `note` says why, the report's
+`status` is `partial`, and the exit code is 1. The other dumps are still compared.
+`reasonCode` is an open enum: new values may be added.
 
 `unscannedStacks` counts the threads whose stacks are not in a dump; objects only
 they hold were not counted, and the dump's `note` says so.

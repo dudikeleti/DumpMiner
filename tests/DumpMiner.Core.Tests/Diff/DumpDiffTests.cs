@@ -383,6 +383,21 @@ public sealed class DumpDiffTests
             report.Verdict.Text);
     }
 
+    [Theory]
+    [InlineData(987, "98% of the live heap's growth")]
+    [InlineData(996, "all of the live heap's growth")]
+    [InlineData(1100, "more than the whole live heap grew, as other objects were freed")]
+    public void The_verdict_rounds_the_owner_s_share_of_the_growth_down(long thousandths, string share)
+    {
+        const long Grew = 2 * MiB;
+        DiffReport report = Build(
+            Owned(Census(1, (Widget, 1000, 1 * MiB)), Top(1001, 1 * MiB)),
+            Owned(Census(1, (Widget, 2000, 2 * MiB)), Top(2001, 2 * MiB)),
+            Owned(Census(1, (Widget, 3000, 1 * MiB + Grew)), Top(3001, 1 * MiB + (Grew * thousandths / 1000))));
+
+        Assert.Contains($" and 2,000 objects more, {share}.", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void The_verdict_says_which_types_that_grew_are_steps_of_the_chain()
     {

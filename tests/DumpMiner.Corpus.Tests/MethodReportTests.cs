@@ -31,7 +31,7 @@ public sealed class MethodReportTests
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         // A transition frame, such as a call into native code, names a method but its instruction pointer is elsewhere.
         List<(ClrMethod Method, ulong InstructionPointer)> frames = [.. runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null && f.InstructionPointer != 0)
             .Select(static f => (f.Method!, f.InstructionPointer))
             .DistinctBy(static f => f.Item1.MethodDesc)];
@@ -117,7 +117,7 @@ public sealed class MethodReportTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         List<(ClrMethod Method, ulong InstructionPointer)> frames = [.. runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null && f.InstructionPointer != 0)
             .Select(static f => (f.Method!, f.InstructionPointer))
             .DistinctBy(static f => f.Item1.MethodDesc)];
@@ -180,6 +180,8 @@ public sealed class MethodReportTests
                     a => Assert.True(a is null || report.Code.Any(r => InRegion(r, Address(a)) || Address(a) == Address(r.Start) + (ulong)r.SizeBytes), $"{method.Name}: {a} is outside its code."));
                 Assert.Equal(clause.Kind == ExceptionClauseKind.Filter, clause.FilterStart is not null);
                 Assert.Equal(clause.Kind == ExceptionClauseKind.Catch, clause.CatchType is not null);
+                // A clause can say what it catches without a token, as those of an async method's precompiled wrapper do.
+                Assert.NotEqual("0x00000000", clause.CatchType);
             }
 
             // Clauses can outnumber those of the IL: since .NET 10 the JIT compiler inlines methods with clauses. Where
@@ -211,7 +213,6 @@ public sealed class MethodReportTests
                 mapped += native.Count;
                 traceable ??= $"{method.Signature} ({report.Compilation}, {report.ILToNative.Count(static e => e.ILOffset is not null)} of {report.ILToNative.Count} map entries lead to IL)";
             }
-
 
             expected += report.IL is { ExceptionClauses.Count: > 0 } && report.Compilation == MethodCompilation.Jit ? 1 : 0;
             clauses += native.Count;
@@ -306,7 +307,7 @@ public sealed class MethodReportTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         ClrMethod[] methods = [.. runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Where(static f => f.Method is not null && f.InstructionPointer != 0)
             .Select(static f => f.Method!)
             .DistinctBy(static m => m.MethodDesc)];
@@ -314,9 +315,15 @@ public sealed class MethodReportTests
         bool decodable = session.Target.DataReader.Architecture is Architecture.X64 or Architecture.X86;
 
         int decoded = 0;
+        List<string> notDecoded = [];
         foreach (ClrMethod method in methods)
         {
             MethodReport report = MethodReport.Read(session, method.MethodDesc);
+            if (report.Disassembly is null)
+            {
+                notDecoded.Add($"{ClrMapping.MethodName(method)}: {report.CodeNote} {report.DisassemblyNote}");
+            }
+
             if (report.Code.Count == 0)
             {
                 // A transition frame's method can have no code of its own; codeNote says why.
@@ -363,7 +370,7 @@ public sealed class MethodReportTests
             Assert.All(report.ILToNative.Where(static e => e.Start != e.End), e => Assert.Contains(e.Start, starts));
         }
 
-        Assert.True(!decodable || decoded > 0, "No method on the stacks was disassembled.");
+        Assert.True(!decodable || decoded > 0, $"No method on the stacks was disassembled:\n{string.Join('\n', notDecoded)}");
     }
 
     [Theory]
@@ -376,7 +383,7 @@ public sealed class MethodReportTests
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         Assert.SkipUnless(session.Target.DataReader.Architecture is Architecture.X64 or Architecture.X86, "Native code of this processor is not disassembled yet.");
         ClrMethod transfer = runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace())
+            .SelectMany(static t => ThreadWalk.Frames(t))
             .Select(static f => f.Method)
             .First(static m => m?.Name == "Transfer" && m.Type.DisplayName?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
 

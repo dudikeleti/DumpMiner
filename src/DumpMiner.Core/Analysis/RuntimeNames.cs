@@ -6,7 +6,7 @@ using System.Text;
 
 namespace DumpMiner.Analysis;
 
-/// <summary>Writes the names that the runtime's library gives methods as ClrMD writes them, for the methods that ClrMD cannot read.</summary>
+/// <summary>Writes the names that the runtime's library gives methods as ClrMD writes them, for the methods that ClrMD cannot read or whose type has no name.</summary>
 internal static class RuntimeNames
 {
     /// <summary>

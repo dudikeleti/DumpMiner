@@ -123,8 +123,7 @@ public sealed class ObjectToolTests
     [Fact]
     public async Task An_event_lists_its_subscribers_methods_a_page_at_a_time_as_the_command_line_does()
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == "event-handler-leak.net11.0")
-            ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump("event-handler-leak.net11.0");
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
         // The event's delegate: the first step of the path the leak finding cites.
@@ -180,5 +179,5 @@ public sealed class ObjectToolTests
     }
 
     private static string Dump() =>
-        CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == Case) ?? throw CorpusToolTests.SkipNoCorpus();
+        CorpusFolder.Dump(Case);
 }

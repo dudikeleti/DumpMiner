@@ -98,6 +98,12 @@ public sealed record CrashResult
 
     /// <summary>Of <see cref="Named"/>, those that did not.</summary>
     public required IReadOnlyList<string> Unexpected { get; init; }
+
+    /// <summary>How the analysis compared the object with the others of its type; null when the label says nothing of them.</summary>
+    public required ComparisonResult? Comparison { get; init; }
+
+    /// <summary>What the analysis found of the other code that sets and uses the member; null when the label says nothing of any.</summary>
+    public required UsageResult? Usage { get; init; }
 }
 
 /// <summary>The verdict on what the analysis named in a crash.</summary>

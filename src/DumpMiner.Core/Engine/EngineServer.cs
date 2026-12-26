@@ -6,6 +6,7 @@ using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
@@ -31,6 +32,7 @@ public sealed class EngineServer : IDisposable
     private readonly CancellationTokenSource _sessionCancellation;
     private readonly HashSet<string> _queued = [];
     private readonly HashSet<string> _cancelledBeforeStart = [];
+    private readonly IdleCollector _idle = new();
     private DumpSession? _session;
     private ThreadReport? _threads;
     private LockReport? _locks;
@@ -39,6 +41,7 @@ public sealed class EngineServer : IDisposable
     private FinalizationQueues? _finalizer;
     private SegmentReport? _segments;
     private SyncBlockTable? _syncBlocks;
+    private MemberSearch? _members;
     private HeapVerification? _verification;
     private OutOfMemoryReport? _outOfMemory;
     private HeapExceptions? _exceptions;
@@ -82,8 +85,10 @@ public sealed class EngineServer : IDisposable
     public void Dispose()
     {
         _sessionCancellation.Cancel();
+        _idle.Dispose();
         _roots?.Dispose();
         _heap?.Dispose();
+        _members?.Dispose();
         _session?.Dispose();
         _sessionCancellation.Dispose();
         _rpc.Dispose();
@@ -201,12 +206,14 @@ public sealed class EngineServer : IDisposable
                 continue;
             }
 
+            _idle.Enter();
             try
             {
                 await DispatchAsync(id, method, parameters, opening ? _sessionCancellation.Token : requestCancellation.Token).ConfigureAwait(false);
             }
             finally
             {
+                _idle.Exit();
                 lock (_currentLock)
                 {
                     _current = null;
@@ -331,6 +338,9 @@ public sealed class EngineServer : IDisposable
                     break;
                 case EngineProtocol.Metadata:
                     await _rpc.WriteResultAsync(id, ReadMetadata(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.MetadataRequest), cancellationToken), AnalysisJsonContext.Default.MetadataReport).ConfigureAwait(false);
+                    break;
+                case EngineProtocol.Usages:
+                    await _rpc.WriteResultAsync(id, FindUsages(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.UsagesRequest), cancellationToken), AnalysisJsonContext.Default.MemberUsageReport).ConfigureAwait(false);
                     break;
                 case EngineProtocol.Runtime:
                     await _rpc.WriteResultAsync(id, ReadRuntime(JsonRpc.ReadParams(parameters, EngineJsonContext.Default.RuntimeRequest), cancellationToken), AnalysisJsonContext.Default.RuntimeReport).ConfigureAwait(false);
@@ -469,6 +479,8 @@ public sealed class EngineServer : IDisposable
     {
         _roots?.Dispose();
         _roots = null;
+        _members?.Dispose();
+        _members = null;
         _session?.Dispose();
         _session = null;
         _threads = null;
@@ -821,6 +833,28 @@ public sealed class EngineServer : IDisposable
         catch (ArgumentException ex) when (ex.GetType() == typeof(ArgumentException) && DumpSession.ClrMDFailure(ex) is null)
         {
             throw new JsonRpcParamsException(ex.Message);
+        }
+    }
+
+    private MemberUsageReport FindUsages(UsagesRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Target))
+        {
+            throw new JsonRpcParamsException("target is empty.");
+        }
+
+        ThrowIfNegativePage(request.Skip, request.Top);
+        try
+        {
+            return OrInvalidQuery(() => (_members ??= new MemberSearch(SessionOrFail())).Report(request.Target, new MemberUsageOptions { Skip = request.Skip, Top = request.Top }, cancellationToken));
+        }
+        catch (UnknownMethodException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownMethod, ex.Message, ex.InDynamicMethod ? null : MethodReport.AddressHint));
+        }
+        catch (UnknownTypeException ex)
+        {
+            throw new RequestFailedException(Detail(ErrorCode.UnknownType, ex.Message, ex.Hint ?? MemberUsageReport.TargetHint));
         }
     }
 
