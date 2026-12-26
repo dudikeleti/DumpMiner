@@ -320,7 +320,9 @@ FaultAddress.from                        generated
 FaultAddress.kind                        generated
 FaultAddress.protection                  dump-name        # r, w and x as the dump's memory map records them
 FaultCall.address                        dump-name
+FaultCall.function                       dump-name
 FaultCall.location                       dump-name        # module!function+0x10: a module's file name, never its path
+FaultCall.module                         dump-name        # a file name, never a path
 FaultCall.slot                           dump-name
 FaultCall.text                           dump-name        # the call instruction, disassembled from the dump's code
 FaultInstruction.address                 dump-name
