@@ -29,16 +29,33 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore --configuration Release
-      - name: The same programs again and again
+      - name: The same program again and again
         if: matrix.what == 'repeat'
         run: |
-          for ($i = 1; $i -le 20; $i++) {
-            $env:DUMPMINER_CORPUS = "$env:RUNNER_TEMP/r$i"
-            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out $env:DUMPMINER_CORPUS --scenario large-hash-tables colliding-struct-keys finalizer-short-call --framework net10.0 net11.0 | Out-Null
-            $lines = dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release -- --filter-class "*.StackReportTests" --filter-class "*.StackScanTests" --filter-class "*.MethodReportTests" --filter-class "*.FieldRecordsTests"
-            "Round $i, $($lines.Count) lines"
-            $lines | Select-String -Pattern 'failed DumpMiner' -Context 0, 14 | ForEach-Object { $_.ToString() }
-            $lines | Select-String -Pattern '  (total|failed|succeeded):|error' | ForEach-Object { $_.ToString() }
-            Remove-Item -Recurse -Force $env:DUMPMINER_CORPUS
+          $corpus = "$env:RUNNER_TEMP/r"
+          $cli = "src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"
+          $seen = @{}
+          for ($i = 1; $i -le 100; $i++) {
+            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out $corpus --scenario clock-polling --framework net10.0 net11.0 | Out-Null
+            foreach ($case in 'clock-polling.net10.0', 'clock-polling.net11.0') {
+              $dump = "$corpus/$case/dump.dmp"
+              dotnet $cli analyze $dump --offline --format json --output "$env:RUNNER_TEMP/a.json" | Out-Null
+              $report = Get-Content "$env:RUNNER_TEMP/a.json" -Raw | ConvertFrom-Json
+              $rule = $report.rules | Where-Object ruleId -eq 'DM0011'
+              $threads = (Get-Content "$corpus/$case/labels.json" -Raw | ConvertFrom-Json).facts.hotThreads
+              $stacks = foreach ($t in $threads) {
+                $text = dotnet $cli stack $dump --thread $t --offline
+                [pscustomobject]@{ Thread = $t; Text = $text; Found = [bool]($text -match 'KeepTime'); Native = [bool]($text -match 'ntdll|kernel') }
+              }
+              $key = "$case $($rule.outcome), found $(@($stacks | Where-Object Found).Count), in native code $(@($stacks | Where-Object Native).Count)"
+              $seen[$key]++
+              if (@($stacks | Where-Object { -not $_.Found }).Count -gt 0 -and $seen[$key] -le 3) {
+                "== Round $i, $key"
+                $rule.message
+                foreach ($s in $stacks) { "-- thread $($s.Thread)"; $s.Text | Select-Object -First 45 }
+              }
+            }
+            Remove-Item -Recurse -Force $corpus
           }
+          $seen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) x $($_.Name)" }
           exit 0
