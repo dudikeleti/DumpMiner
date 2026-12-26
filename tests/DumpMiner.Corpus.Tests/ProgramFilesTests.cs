@@ -22,25 +22,8 @@ namespace DumpMiner.Tests.Corpus;
 public sealed class ProgramFilesTests
 {
     // The scenarios whose analysis reads the program's own code, such as which call releases a lock and what a thread sleeps
-    // in, each with a rule that cannot say the same without that code; null where a dump of Linux alone tells enough.
-    private static readonly Dictionary<string, string?> Scenarios = new()
-    {
-        ["async-hang"] = null,
-        ["async-lock-leak"] = "DM0010",
-        ["sleeping-pool"] = null,
-        ["host-start-wait"] = "DM0010",
-        ["unhandled-exception"] = "DM0016",
-        ["dictionary-cache"] = "DM0101",
-        ["replaced-tables"] = "DM0101",
-        ["repeating-work-in-use"] = "DM0105",
-        ["timer-leak-kinds"] = "DM0105",
-        ["timer-leak-loops"] = "DM0105",
-        ["assemblies-loaded-again"] = "DM0201",
-    };
-
-    // The same where the dump lacks the program's IL too, as a heap dump of Windows does. A dump of Linux holds that of the
-    // methods that the program ran.
-    private static readonly Dictionary<string, string[]> ScenariosWithoutCode = new()
+    // in, each with the rules that cannot say the same without that code: none where the rest of the dump tells enough.
+    private static readonly Dictionary<string, string[]> Scenarios = new()
     {
         ["unhandled-exception"] = ["DM0001", "DM0002", "DM0015", "DM0016"],
         ["exceptions-being-handled"] = ["DM0001"],
@@ -49,16 +32,23 @@ public sealed class ProgramFilesTests
         ["semaphore-lock-contention"] = ["DM0004"],
         ["semaphore-workers"] = ["DM0004"],
         ["finalizer-asleep"] = ["DM0005"],
+        ["async-hang"] = [],
         ["async-lock-leak"] = ["DM0010"],
         ["async-static-gate"] = ["DM0010"],
         ["async-waits"] = ["DM0010"],
+        ["host-start-wait"] = ["DM0010"],
+        ["sleeping-pool"] = [],
+        ["dictionary-cache"] = ["DM0101"],
+        ["replaced-tables"] = ["DM0101"],
+        ["repeating-work-in-use"] = ["DM0105"],
+        ["timer-leak-kinds"] = ["DM0105"],
+        ["timer-leak-loops"] = ["DM0105"],
+        ["assemblies-loaded-again"] = ["DM0201"],
     };
 
     private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public static TheoryData<string> Cases => [.. Scenarios.Keys.SelectMany(CorpusCase.IdsOf).DefaultIfEmpty(CorpusCase.NoCorpus)];
-
-    public static TheoryData<string> CasesWithoutCode => [.. ScenariosWithoutCode.Keys.SelectMany(CorpusCase.IdsOf).DefaultIfEmpty(CorpusCase.NoCorpus)];
+    public static TheoryData<string> Cases => [.. Scenarios.Keys.SelectMany(CorpusCase.IdsOf)];
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -76,7 +66,13 @@ public sealed class ProgramFilesTests
         Assert.Equal((null, filesHere.Modules), (notHere.Folder, notHere.Modules));
         Assert.Contains(FromFile(application, otherBuild: false), notHere.NotFound);
         Assert.Equal(notHere.Modules - notHere.Readable, notHere.NotFound.Sum(static f => f.Count));
-        Assert.Superset(new[] { Scenarios[corpusCase.Scenario] }.OfType<string>().ToHashSet(), SaidOtherwise(here, without, application));
+        HashSet<string> otherwise = SaidOtherwise(here, without, application);
+        if (OperatingSystem.IsWindows() && !corpusCase.IsNetFramework)
+        {
+            // Other dumps hold the program's IL, or the pages of it that also hold what the runtime reads: which ones is up
+            // to the build of the program.
+            Assert.Superset(Scenarios[corpusCase.Scenario].ToHashSet(), otherwise);
+        }
 
         string folder = ProgramFolder(corpusCase);
         AnalysisReport with = Analyze(corpusCase, moved.Path, folder);
@@ -87,19 +83,19 @@ public sealed class ProgramFilesTests
     }
 
     [Theory]
-    [MemberData(nameof(CasesWithoutCode))]
+    [MemberData(nameof(Cases))]
     public void What_only_the_programs_code_shows_is_not_ruled_out_without_it(string id)
     {
         var corpusCase = CorpusCase.Load(id);
         using var without = new DumpWithoutCode(corpusCase);
 
-        Assert.Superset(ScenariosWithoutCode[corpusCase.Scenario].ToHashSet(), SaidOtherwise(Analyze(corpusCase, corpusCase.DumpPath), Analyze(corpusCase, without.Path), corpusCase.ProgramFile));
+        Assert.Equal(Scenarios[corpusCase.Scenario].ToHashSet(), SaidOtherwise(Analyze(corpusCase, corpusCase.DumpPath), Analyze(corpusCase, without.Path), corpusCase.ProgramFile));
     }
 
     [Fact]
     public void An_assembly_loaded_from_memory_that_the_dump_lacks_is_told_from_a_missing_file()
     {
-        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("assemblies-in-use").FirstOrDefault() ?? CorpusCase.NoCorpus);
+        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("assemblies-in-use")[0]);
         using var dump = new DumpWithoutImages(corpusCase);
         string extracted = Directory.CreateTempSubdirectory("dumpminer-extract-").FullName;
         try
@@ -124,7 +120,7 @@ public sealed class ProgramFilesTests
     [Fact]
     public void A_folder_with_another_build_of_the_program_is_said_to_hold_one()
     {
-        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("async-lock-leak").FirstOrDefault() ?? CorpusCase.NoCorpus);
+        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("async-lock-leak")[0]);
         using var moved = new MovedDump(corpusCase.DumpPath);
         string other = Directory.CreateTempSubdirectory("dumpminer-other-").FullName;
         try
