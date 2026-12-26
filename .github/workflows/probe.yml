@@ -37,21 +37,27 @@ jobs:
         shell: bash
         run: |
           g() { dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/look$1" --framework $2 --scenario ${@:3}; }
-          g 0 net8.0 finalizer-short-call efcore-import-in-progress crash-shapes-release deadlock busy-lock report-in-progress
-          g 0 net10.0 crash-shapes-release finalizer-short-call deadlock busy-lock
+          g 0 net8.0 efcore-import-in-progress report-in-progress crash-shapes-release busy-lock deadlock deadlock-three-way deadlock-lock-and-tasks finalizer-lock-wait hostile-names lock-held-over-task
+          for i in 1 2 3 4 5 6 7 8; do g $i net8.0 finalizer-short-call; done
       - name: Look
         if: matrix.what == 'look'
         shell: bash
         run: |
           set +e
           dotnet build probe/look -c Release -o "$RUNNER_TEMP/l" -v q; dotnet build probe/values -c Release -o "$RUNNER_TEMP/v" -v q
-          D="$RUNNER_TEMP"; look() { dotnet "$D/l/DumpMiner.Corpus.Tests.dll" "$@" 2>&1 | cut -c1-260; }; miner() { dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll "$@" 2>&1; }
-          for f in net8.0 net10.0; do echo "#### finalizer $f"; look "$D/look0/finalizer-short-call.$f/dump.dmp"; done
-                    e="$D/look0/efcore-import-in-progress.net8.0/dump.dmp"
-          for o in $(look "$e" objects DumpMiner.Corpus.Scenarios.Shop.ShopContext); do echo "#### context $o"; miner roots "$e" $o | head -60; done
-          for f in net8.0 net10.0; do echo "#### mini $f"; dotnet "$D/v/DumpMiner.Corpus.Tests.dll" "$D/look0/crash-shapes-release.$f/dump.mini.dmp" 2>&1 | cut -c1-330 | grep -A34 "RecordProperty\|DeepProperty"; done
-          echo "#### report"; look "$D/look0/report-in-progress.net8.0/dump.dmp" failed
-          echo "#### deadlock"; for c in deadlock busy-lock; do for f in net8.0 net10.0; do echo "## $c $f"; look "$D/look0/$c.$f/dump.dmp" roots; done; done
+          D="$RUNNER_TEMP"; look() { dotnet "$D/l/DumpMiner.Corpus.Tests.dll" "$@" 2>&1 | tr -d '\r' | cut -c1-260; }; miner() { dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll "$@" 2>&1; }
+          e="$D/look0/efcore-import-in-progress.net8.0/dump.dmp"
+          for o in $(look "$e" objects DumpMiner.Corpus.Scenarios.Shop.ShopContext); do echo "#### context $o"; miner roots "$e" 0x$o | head -70; done
+          echo "#### locks"; for c in busy-lock deadlock deadlock-three-way deadlock-lock-and-tasks finalizer-lock-wait hostile-names lock-held-over-task; do echo "## $c"; look "$D/look0/$c.net8.0/dump.dmp" locks; done
+          echo "#### mini"; dotnet "$D/v/DumpMiner.Corpus.Tests.dll" "$D/look0/crash-shapes-release.net8.0/dump.mini.dmp" 2>&1 | cut -c1-200 | grep "^## .*RecordProperty"
+          for i in 1 2 3 4 5 6 7 8; do echo "#### finalizer $i"; look "$D/look$i/finalizer-short-call.net8.0/dump.dmp" | grep -A28 "^activity\|^thread"; done
+      - name: Test what was looked at
+        if: matrix.what == 'look' && !cancelled()
+        shell: bash
+        run: |
+          set +e
+          for i in 0 1 2 3 4 5 6 7 8; do echo "#### tests $i"; DUMPMINER_CORPUS="$RUNNER_TEMP/look$i" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class "*.AnalysisTests" --filter-class "*.ThreadRuleTests" --filter-class "*.CorpusLabelTests" --filter-class "*.LackingBasicTypesTests" --filter-class "*.FaultingValueTests" --filter-class "*.StackReportTests" 2>&1 | grep -A14 "^failed\|total:\|failed:\|Some_lock"; done
+          exit 0
       - name: Generate the corpus
         if: matrix.what == 'corpus'
         shell: bash

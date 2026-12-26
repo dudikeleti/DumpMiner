@@ -2,6 +2,15 @@ using System.Reflection; using System.Text.Json; using DumpMiner.Analysis; using
 using var s = DumpSession.Open(args[0], new DumpOpenOptions(), default);
 var rt = s.Runtime; var mem = s.Target.DataReader;
 if (args is [_, "objects", var type]) { foreach (var o in rt.Heap.EnumerateObjects().Where(o => o.Type?.Name == type)) Console.WriteLine(o.Address.ToString("x")); return; }
+if (args is [_, "locks"])
+{
+    foreach (var a in new ThreadStacks(rt, s.Dac, default).Activities.Where(a => a.Blocking == Blocking.Lock && a.CallerIndex >= 0))
+    {
+        var f = a.Frames[a.CallerIndex];
+        Console.WriteLine($"lock wait {a.Thread.ManagedThreadId} caller {f.Method?.Name} {GcInfoHeader.Of(s, rt, f.InstructionPointer)} roots={a.Thread.EnumerateStackRoots().Count(r => r.StackFrame?.StackPointer == f.StackPointer)}");
+    }
+    return;
+}
 if (args is [_, "queues"])
 {
     var pool = ThreadPoolState.Read(rt, default);
