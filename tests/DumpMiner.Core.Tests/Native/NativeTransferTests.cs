@@ -105,6 +105,19 @@ public sealed class NativeTransferTests
         Assert.Equal((null, NativeFrameSource.LeafFunction), (frames[0].Note, frames[1].Source));
     }
 
+    // A call just went there too, but the module describes the function: that is what finds the caller.
+    [Fact]
+    public void The_caller_of_a_function_stopped_at_its_first_instruction_comes_from_the_unwind_table()
+    {
+        string call = "E8" + Convert.ToHexString(BitConverter.GetBytes(CalleeAt - (CallerAt + 8)));
+        var memory = new RangeMemory(Ranges(call, "C3"), OSPlatform.Windows, (Thread, Module + CalleeAt, Stack));
+        using NativeModuleSet modules = Modules(memory);
+
+        NativeEntry[] frames = [.. NativeStack.Read(modules, memory, runtime: null, Thread, [], cut: false, TestContext.Current.CancellationToken).Cast<NativeEntry>()];
+
+        Assert.Equal((Module + CallerAt + 8, NativeFrameSource.UnwindTable), (frames[1].InstructionPointer, frames[1].Source));
+    }
+
     // The frame that Windows pushes for an exception holds where the thread stopped, also when that is address 0.
     [Fact]
     public void Unwinding_goes_through_the_frame_of_an_exception_at_address_0()

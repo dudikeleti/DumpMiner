@@ -210,25 +210,15 @@ internal static class NativeStack
                 {
                     step = UnwindStep.ReturnAddress(calling, stack, NativeFrameSource.LeafFunction);
                 }
-                else if (NativeTransfer.Find(registers, target => target == ip, memory, modules) is not [])
-                {
-                    // Nothing ran at the address, whatever is there: a bad function pointer goes to memory that is no
-                    // code, or not there at all.
-                    step = UnwindStep.ReturnAddress(registers.Clone(), stack, NativeFrameSource.LeafFunction);
-                }
-                else if (module is null)
-                {
-                    Note(UnwindNote.NotInModule);
-                    return;
-                }
-                else if (module.Unwind is not { } table)
-                {
-                    Note(module.FileMissing ? UnwindNote.ImageNotFound : UnwindNote.NoUnwindInfo);
-                    return;
-                }
                 else
                 {
-                    step = table.Unwind(registers, stack);
+                    step = module?.Unwind?.Unwind(registers, stack) ?? UnwindStep.Failed(module is null ? UnwindNote.NotInModule : UnwindNote.NoUnwindInfo);
+                    if (step is { Caller: null, EndOfStack: false } && NativeTransfer.Find(registers, target => target == ip, memory, modules) is not [])
+                    {
+                        // Nothing ran at the address, whatever is there: a bad function pointer goes to memory that is no
+                        // code, or not there at all.
+                        step = UnwindStep.ReturnAddress(registers.Clone(), stack, NativeFrameSource.LeafFunction);
+                    }
                 }
 
                 if (step.EndOfStack)
