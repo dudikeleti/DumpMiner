@@ -36,7 +36,7 @@ jobs:
           $cli = "src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"
           $seen = @{}
           for ($i = 1; $i -le 100; $i++) {
-            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out $corpus --scenario clock-polling --framework net10.0 net11.0 | Out-Null
+            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out $corpus --scenario clock-polling finalizer-short-call --framework net10.0 net11.0 | Out-Null
             foreach ($case in 'clock-polling.net10.0', 'clock-polling.net11.0') {
               $dump = "$corpus/$case/dump.dmp"
               dotnet $cli analyze $dump --offline --format json --output "$env:RUNNER_TEMP/a.json" | Out-Null
@@ -55,6 +55,13 @@ jobs:
                 foreach ($s in $stacks) { "-- thread $($s.Thread)"; $s.Text | Select-Object -First 45 }
               }
             }
+            foreach ($case in 'finalizer-short-call.net10.0', 'finalizer-short-call.net11.0') {
+              dotnet $cli analyze "$corpus/$case/dump.dmp" --offline --format json --output "$env:RUNNER_TEMP/a.json" | Out-Null
+              $rule = (Get-Content "$env:RUNNER_TEMP/a.json" -Raw | ConvertFrom-Json).rules | Where-Object ruleId -eq 'DM0005'
+              $seen["$case $($rule.outcome)"]++
+              if ($rule.outcome -ne 'ruled-out') { "== Round $i, $case"; $rule.message }
+            }
+            if ($i -eq 1) { Get-ChildItem $corpus -Recurse -Filter dump.dmp | ForEach-Object { "$($_.Directory.Name) $([math]::Round($_.Length / 1MB)) MB" } }
             Remove-Item -Recurse -Force $corpus
           }
           $seen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) x $($_.Name)" }
