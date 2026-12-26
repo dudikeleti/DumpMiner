@@ -34,41 +34,23 @@ internal static class LostClients
         }
 
         HeapGraph heap = context.Heap;
-        ReferenceGraph graph = context.Dominators.Graph;
-        RetainedIndex dominators = context.Dominators.Index;
-        Dictionary<int, ClrObject> tables = heap.Collections
-            .Where(static c => c is { Layout.Kind: CollectionKind.Dictionary, Root.IsPassing: false })
-            .Select(c => heap.GetObject(c.Address))
-            .Concat(context.Instances.Of(InstanceKind.ConcurrentDictionary))
-            .Select(t => (Node: graph.NodeOf(t.Address), Table: t)).Where(static t => t.Node >= 0)
-            .DistinctBy(static t => t.Node).ToDictionary(static t => t.Node, static t => t.Table);
-        Dictionary<(int Table, string Origin), HashSet<ulong>> kept = [];
-        foreach ((string origin, ulong stage) in inUse)
+        Dictionary<(ulong Table, string Origin), HashSet<ulong>> kept = [];
+        foreach (((string origin, ulong stage), ClrObject table, _) in InTables(context, inUse, cancellationToken))
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int node = graph.NodeOf(stage);
-            for (int i = 0; i < MaxSteps && node > ReferenceGraph.VirtualRoot && dominators.KeptNumber(node) >= 0; i++)
-            {
-                if (tables.ContainsKey(node))
-                {
-                    (CollectionsMarshal.GetValueRefOrAddDefault(kept, (node, origin), out _) ??= []).Add(stage);
-                    break;
-                }
-
-                node = dominators.Dominator(node);
-            }
+            (CollectionsMarshal.GetValueRefOrAddDefault(kept, (table.Address, origin), out _) ??= []).Add(stage);
         }
 
         List<Finding> findings = [];
         HeapHolders? holders = null;
         try
         {
-            foreach (((int table, string origin), HashSet<ulong> stages) in kept.Where(k => k.Value.Count >= minHandlers).OrderByDescending(static k => k.Value.Count).ThenBy(static k => k.Key.Origin, StringComparer.Ordinal))
+            foreach (((ulong address, string origin), HashSet<ulong> stages) in kept.Where(k => k.Value.Count >= minHandlers).OrderByDescending(static k => k.Value.Count).ThenBy(static k => k.Key.Origin, StringComparer.Ordinal))
             {
-                if (findings.Count < MaxFindings && KeyContents.Read(heap, context.Dominators, tables[table]) is { Contents: { } contents } keys && contents * 2 <= keys.Keys &&
-                    (holders ??= new HeapHolders(heap, context.Dominators, cancellationToken)).ChainTo(tables[table].Address) is { } chain)
+                ClrObject table = heap.GetObject(address);
+                if (findings.Count < MaxFindings && KeyContents.Read(heap, context.Dominators, table) is { Contents: { } contents } keys && contents * 2 <= keys.Keys &&
+                    (holders ??= new HeapHolders(heap, context.Dominators, cancellationToken)).ChainTo(address) is { } chain)
                 {
-                    findings.Add(Report(context, tables[table], origin, stages, keys, contents, chain));
+                    findings.Add(Report(context, table, origin, stages, keys, contents, chain));
                 }
             }
         }
@@ -78,6 +60,43 @@ internal static class LostClients
         }
 
         return findings;
+    }
+
+    /// <summary>
+    /// The table that alone keeps each handler, for those that a dictionary keeps, and the object right under the table's
+    /// array that leads to it: handlers with a key of their own differ in it, and those of one entry, such as a service
+    /// that keeps many, share it.
+    /// </summary>
+    public static IEnumerable<((string Origin, ulong Stage) Handler, ClrObject Table, ulong Entry)> InTables(RuleContext context, IEnumerable<(string Origin, ulong Stage)> inUse, CancellationToken cancellationToken)
+    {
+        HeapGraph heap = context.Heap;
+        ReferenceGraph graph = context.Dominators.Graph;
+        RetainedIndex dominators = context.Dominators.Index;
+        Dictionary<int, ClrObject> tables = heap.Collections
+            .Where(static c => c is { Layout.Kind: CollectionKind.Dictionary, Root.IsPassing: false })
+            .Select(c => heap.GetObject(c.Address))
+            .Concat(context.Instances.Of(InstanceKind.ConcurrentDictionary))
+            .Select(t => (Node: graph.NodeOf(t.Address), Table: t)).Where(static t => t.Node >= 0)
+            .DistinctBy(static t => t.Node).ToDictionary(static t => t.Node, static t => t.Table);
+        foreach ((string Origin, ulong Stage) handler in inUse)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            int node = graph.NodeOf(handler.Stage);
+            int entry = node;
+            int below = node;
+            for (int i = 0; i < MaxSteps && node > ReferenceGraph.VirtualRoot && dominators.KeptNumber(node) >= 0; i++)
+            {
+                if (tables.TryGetValue(node, out ClrObject table))
+                {
+                    yield return (handler, table, graph.Address(entry));
+                    break;
+                }
+
+                entry = graph.Type(node)?.IsArray == true ? below : entry;
+                below = node;
+                node = dominators.Dominator(node);
+            }
+        }
     }
 
     private static Finding Report(RuleContext context, ClrObject table, string origin, HashSet<ulong> stages, KeyContents keys, int contents, RootChain chain)

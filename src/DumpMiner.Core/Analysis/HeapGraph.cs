@@ -22,8 +22,11 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal sealed class HeapGraph
 {
-    /// <summary>Collections and multicast delegates with fewer items are not recorded.</summary>
+    /// <summary>Collections with fewer items are not recorded.</summary>
     internal const int MinContainerItems = 16;
+
+    // The event of many objects can have few subscribers on each, and many on all together.
+    private const int MinTargets = 2;
 
     internal const string UnknownType = "(unknown type)";
 
@@ -284,7 +287,7 @@ internal sealed class HeapGraph
     /// <summary>Which objects are live: <see cref="ObjectMarks.IsReached"/> is true for the address of each live object.</summary>
     internal ObjectMarks Marks => _marks;
 
-    /// <summary>Live multicast delegates with at least <see cref="MinContainerItems"/> targets.</summary>
+    /// <summary>Live multicast delegates with at least <see cref="MinTargets"/> targets.</summary>
     internal IReadOnlyList<HeapDelegate> MulticastDelegates => _delegates;
 
     /// <summary>Live recognized collections with at least <see cref="MinContainerItems"/> items.</summary>
@@ -1799,7 +1802,7 @@ internal sealed class HeapGraph
         if (shape.Delegate is { } layout)
         {
             long invocations = ClrDelegates.InvocationCount(obj, layout);
-            if (invocations >= MinContainerItems)
+            if (invocations >= MinTargets)
             {
                 _delegates.Add(new HeapDelegate(obj.Address, layout, invocations, root, referrer));
             }

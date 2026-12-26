@@ -88,8 +88,15 @@ internal sealed partial record ProgramPlace(string Name, Subject Subject, bool I
                 continue;
             }
 
-            // A box has its state machine in a field, and a variable of a struct type has the object in one of its own.
-            ClrReference variable = reference.Field?.Name == "StateMachine" && reference.InnerField is { } inner ? inner : reference;
+            // A box has its state machine in a field next to those of a task, and a variable of a struct type has the
+            // object in one of its own.
+            bool isMachine = reference.Field?.Name == "StateMachine";
+            if (!isMachine && ClrTasks.IsTask(holder.Type!))
+            {
+                continue;
+            }
+
+            ClrReference variable = isMachine && reference.InnerField is { } inner ? inner : reference;
             if (variable.Field?.Name is { } name && VariableName().Match(name) is { Success: true } match)
             {
                 return match.Groups["name"].Value;
