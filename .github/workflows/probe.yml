@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [crashes]
+        what: [look]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -32,6 +32,27 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore --configuration Release
+      - name: Generate what to look at
+        if: matrix.what == 'look'
+        shell: bash
+        run: |
+          g() { dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/look$1" --framework $2 --scenario ${@:3}; }
+          g 0 net8.0 finalizer-short-call efcore-import-in-progress crash-shapes-release deadlock report-in-progress
+          g 0 net10.0 crash-shapes-release finalizer-short-call
+          for i in 1 2 3; do g $i net8.0 aspnetcore-sync-over-async; done
+      - name: Look
+        if: matrix.what == 'look'
+        shell: bash
+        run: |
+          dotnet build probe/look -c Release -o "$RUNNER_TEMP/l" -v q; dotnet build probe/values -c Release -o "$RUNNER_TEMP/v" -v q
+          D="$RUNNER_TEMP"; look() { dotnet "$D/l/DumpMiner.Corpus.Tests.dll" "$@" 2>&1 | cut -c1-260; }; miner() { dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll "$@" 2>&1; }
+          for f in net8.0 net10.0; do echo "#### finalizer $f"; look "$D/look0/finalizer-short-call.$f/dump.dmp"; done
+          for i in 1 2 3; do echo "#### queues $i"; look "$D/look$i/aspnetcore-sync-over-async.net8.0/dump.dmp" queues; done
+          e="$D/look0/efcore-import-in-progress.net8.0/dump.dmp"
+          for o in $(look "$e" objects DumpMiner.Corpus.Scenarios.Shop.ShopContext); do echo "#### context $o"; miner gcroot "$e" $o | head -60; done
+          for f in net8.0 net10.0; do echo "#### mini $f"; dotnet "$D/v/DumpMiner.Corpus.Tests.dll" "$D/look0/crash-shapes-release.$f/dump.mini.dmp" 2>&1 | cut -c1-330 | grep -A34 "RecordProperty\|DeepProperty"; done
+          echo "#### report"; look "$D/look0/report-in-progress.net8.0/dump.dmp" all
+          echo "#### deadlock"; look "$D/look0/deadlock.net8.0/dump.dmp" all
       - name: Generate the corpus
         if: matrix.what == 'corpus'
         shell: bash
