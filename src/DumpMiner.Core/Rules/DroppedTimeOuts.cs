@@ -154,7 +154,8 @@ internal static class DroppedTimeOuts
         }
     }
 
-    private static string Duration(uint milliseconds) => milliseconds switch
+    /// <summary>A time as text, such as "45 minutes".</summary>
+    public static string Duration(uint milliseconds) => milliseconds switch
     {
         >= 2 * 60 * 60 * 1000 => $"{Count(milliseconds / (60 * 60 * 1000))} hours",
         >= 2 * 60 * 1000 => $"{Count(milliseconds / (60 * 1000))} minutes",
