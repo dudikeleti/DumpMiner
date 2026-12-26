@@ -35,7 +35,9 @@ internal sealed class AppendOnlyCollectionRule : IRule
             + "eviction or a registry that is never cleaned. Also reports a Dictionary, ConcurrentDictionary or HashSet of "
             + "that size, whether or not anything was removed from it, whose entries no look-up finds again: most of its keys "
             + "have the same content as another one, so they are compared by reference, or a key equals only itself and "
-            + "nothing but the table still references it. A collection in a field that a "
+            + "nothing but the table still references it. Three more structures of that size only grow: 10,000 or more objects that "
+            + "each reference the one before them, a StringBuilder that is only appended to, and, whatever its size, a table with 1,000 or more "
+            + "TaskCompletionSource objects that nobody completed and whose tasks nothing awaits. A collection in a field that a "
             + "method gives another one from time to time, as a cache of two generations does, starts again each time and is "
             + "only mentioned. When other collections hold the same items, as the index and the list of a "
             + "least-recently-used cache do, neither keeps them alive alone: the finding then names them and counts what "
@@ -47,7 +49,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             + "Medium confidence: a collection whose keys are limited, such as one entry per customer, stops growing on "
             + "its own, and a single dump cannot show how fast it grows. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("Nothing was ever removed from {0}: it holds all {1} items added to it, most often {2}, and keeps at least {3} alive."),
-        OtherMessageFormats = [WithCoHolder, WithCoHolders, WithEqualKeys, WithLostKeys],
+        OtherMessageFormats = [WithCoHolder, WithCoHolders, WithEqualKeys, WithLostKeys, GrowingStructures.Chain, GrowingStructures.Chains, GrowingStructures.Text, GrowingStructures.Unanswered],
     };
 
     /// <summary>For a collection whose items another collection also holds, so that neither keeps them alive alone.</summary>
@@ -73,14 +75,30 @@ internal sealed class AppendOnlyCollectionRule : IRule
 
         HeapGraph heap = context.Heap;
         long threshold = SignificantBytes(heap.LiveBytes);
-        List<HeapCollection> nothingRemoved = [.. heap.Collections.Where(static c => c.History.NothingRemoved && !c.Root.IsPassing)];
+        List<HeapCollection> unchanged = [.. heap.Collections.Where(static c => c.History.NothingRemoved && !c.Root.IsPassing)];
+        List<HeapCollection> nothingRemoved = [.. unchanged.Where(c => !IsReadOnly(heap, c, out _))];
         List<HeapCollection> appendOnly = [.. nothingRemoved.Where(c => !InChangeTracker(heap, c))];
         List<Finding> unmatched = WithoutMatches(context, heap, threshold, cancellationToken, out HashSet<ulong> named);
+        unmatched.AddRange(GrowingStructures.Find(context, threshold, named, cancellationToken).Take(MaxFindings - unmatched.Count));
         List<Growth> growing = appendOnly.Count == 0 ? [] : [.. Growing(context, heap, appendOnly, threshold, cancellationToken).Where(g => !named.Contains(g.Collection.Address))];
         (List<Replaced> replaced, growing) = Replaced.Part(context, heap, growing);
+        string? notTold = null;
+        if (growing.Select(g => IsReadOnly(heap, g.Collection, out string? file) ? null : file).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } files)
+        {
+            int all = growing.Count;
+            growing = [.. growing.Where(g => !IsReadOnly(heap, g.Collection, out string? file) && file is null)];
+            int left = all - growing.Count;
+            notTold = $"Nothing was ever removed from {(left == 1 ? "a collection that keeps" : $"{Count(left)} collections that each keep")} at least {Bytes(threshold)} alive, but neither the dump nor this machine has the code of "
+                + $"{RuleSupport.List(files)}, whose names would show whether anything can be added to {(left == 1 ? "it" : "them")}.";
+        }
 
         if (growing.Count == 0 && unmatched.Count == 0)
         {
+            if (notTold is not null)
+            {
+                return new Inconclusive(OutcomeReason.ImageNotFound, notTold);
+            }
+
             if (replaced is [var again, ..])
             {
                 string StartsAgain(Func<long, string> size) =>
@@ -93,7 +111,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
                 $"{Count(appendOnly.Count)} {(appendOnly.Count == 1 ? "collection" : "collections")} never had an item removed, but none keeps {size(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes, size: size)}).");
             return appendOnly.Count == 0
                 ? new RuledOut(nothingRemoved.Count == 0
-                    ? string.Create(CultureInfo.InvariantCulture, $"Every collection with {HeapGraph.MinContainerItems} or more items has a modification counter different from its item count.")
+                    ? string.Create(CultureInfo.InvariantCulture, $"Every collection with {HeapGraph.MinContainerItems} or more items has a modification counter different from its item count{(unchanged.Count > 0 ? " or is the read-only list of a collection expression" : null)}.")
                     : string.Create(CultureInfo.InvariantCulture, $"The only {(nothingRemoved.Count == 1 ? "collection" : $"{Count(nothingRemoved.Count)} collections")} that never had an item removed {(nothingRemoved.Count == 1 ? "is a map" : "are maps")} of Entity Framework Core's change tracker, which DM0108 checks through the context."))
                 : new RuledOut(TooSmall(Bytes)) { ExactReason = TooSmall(ExactBytes) };
         }
@@ -110,7 +128,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         }
 
         List<Growth> reported = [];
-        List<string> notes = [];
+        List<string> notes = notTold is null ? [] : [notTold];
         List<string> cited = [];
         foreach (Growth growth in growing.OrderByDescending(static g => g.Bytes))
         {
@@ -131,7 +149,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             reported.Add(growth);
         }
 
-        return new Detected([.. unmatched, .. reported.Select(g => Report(context, heap, g))]) { ReportedBy = [.. cited.Distinct()], Note = cited.Count > 0 ? string.Join(" ", notes.Distinct()) : null };
+        return new Detected([.. unmatched, .. reported.Select(g => Report(context, heap, g))]) { ReportedBy = [.. cited.Distinct()], Note = notes.Count > 0 ? string.Join(" ", notes.Distinct()) : null };
     }
 
     // The tables in which most keys have the same content as another one, the one that keeps the most alive first.
@@ -211,6 +229,21 @@ internal sealed class AppendOnlyCollectionRule : IRule
 
     // Entity Framework Core's change tracker keeps every entity a context tracks in maps that only grow while the context
     // lives: what grows is the context's life, which DM0108 reports, not a collection the program can bound.
+    // The compiler wraps the list that it fills for a collection expression, such as [.. items] for an IReadOnlyList<T>, in a
+    // class of its own, and nothing else ever gets that list.
+    // Without its name, any class around nothing but a list can be that one: then the file with the name is given.
+    private static bool IsReadOnly(HeapGraph heap, HeapCollection collection, out string? missing)
+    {
+        missing = null;
+        if (collection.Referrer == 0 || heap.GetObject(collection.Referrer).Type is not { } around)
+        {
+            return false;
+        }
+
+        missing = around is { Fields.Length: 1 } && MetadataNames.MissingFileOf(around) is { } file && MetadataNames.Implements(around, "System.Collections.IList") ? file : null;
+        return around.DisplayName?.StartsWith("<>z__ReadOnly", StringComparison.Ordinal) == true;
+    }
+
     private static bool InChangeTracker(HeapGraph heap, HeapCollection collection) =>
         collection.Referrer != 0 && heap.GetObject(collection.Referrer).Type?.DisplayName?.StartsWith(ChangeTrackerNamespace, StringComparison.Ordinal) == true;
 
