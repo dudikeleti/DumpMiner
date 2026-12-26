@@ -410,9 +410,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   reference, had an empty stack too. In x64 dumps of Windows and Linux, DumpMiner now
   finds the method from the native frames, and every view and rule goes on from there. In
   other dumps the two rules say that they did not see what the thread runs
-  ([`stack`](docs/cli.md#stack-dump---thread-id)). The same goes for a thread that a dump
-  stopped in a stub of the runtime, such as the one that a call to an interface's method
-  goes through.
+  ([`stack`](docs/cli.md#stack-dump---thread-id)), as they do in a dump with the heap that
+  .NET 10 wrote on Windows without what names the method, which a full dump holds. The
+  same goes for a thread that a dump stopped in a stub of the runtime, such as the one
+  that a call to an interface's method goes through.
 - DM0011 named a step that all work goes through as what kept a processor busy: in a web
   application under load, a middleware that only calls the next one was on the stack of
   each request, so three requests at work of their own were reported as three threads in

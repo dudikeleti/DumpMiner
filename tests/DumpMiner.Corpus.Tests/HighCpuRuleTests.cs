@@ -10,6 +10,7 @@ using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
 using DumpMiner.Rules;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -27,6 +28,8 @@ public sealed class HighCpuRuleTests
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     public static TheoryData<string> Variants => CorpusCase.VariantIds();
+
+    public static TheoryData<string> ClockCases => [.. CorpusCase.IdsOf("clock-polling")];
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -93,6 +96,45 @@ public sealed class HighCpuRuleTests
         Assert.Equal(OperatingSystem.IsWindows(), counters.Count > 0);
         Assert.Equal(counters, evidence.OfType<CounterEvidence>().Skip(1).Select(static c => (c.Name, c.Value)));
         Assert.Equal((FindingRole.Cause, Severity.Medium, confidence), (finding.Role, finding.Severity, finding.Confidence));
+    }
+
+    // As in a dump with the heap that .NET 10 writes on Windows, which lacks the pointer before the code of a method that
+    // the runtime's own walk does not show.
+    [Theory]
+    [MemberData(nameof(ClockCases))]
+    public void Threads_in_code_that_the_dump_cannot_name_are_not_ruled_out(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        string method = corpusCase.Facts["hotMethod"]!.GetValue<string>();
+        HashSet<ulong> code = [];
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            foreach (ClrThread thread in session.Runtime!.Threads)
+            {
+                code.UnionWith(ThreadWalk.Frames(thread)
+                    .Where(f => f.Method is { } running && ClrMapping.MethodName(running) == method)
+                    .Select(f => session.Dac!.CodeHeaderAt(f.InstructionPointer)!.Start));
+            }
+        }
+
+        Assert.NotEmpty(code);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.Hide(copy, code.Select(static start => (start - sizeof(ulong), start)));
+
+            RuleRun run = Assert.Single(Analyze(copy, corpusCase).Rules);
+
+            Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound), (run.Outcome, run.ReasonCode));
+            Assert.StartsWith("3 threads run managed code, or native code that managed code called, that the runtime's walk of the stack does not show", run.Message, StringComparison.Ordinal);
+            Assert.EndsWith("a full dump holds it.", run.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
     }
 
     [Theory]

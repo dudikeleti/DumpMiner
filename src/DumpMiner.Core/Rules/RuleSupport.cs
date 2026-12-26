@@ -242,10 +242,16 @@ internal static class RuleSupport
     /// <paramref name="which"/> says which thread, with its verb, and <paramref name="unchecked"/> what the rule did not
     /// check for that.
     /// </summary>
-    public static Inconclusive UnseenCode(RuleContext context, string which, string @unchecked) => new(
-        !NativeStack.Supports(context.Runtime.DataTarget.DataReader) ? OutcomeReason.PlatformNotSupported : context.HeapState.Shortfall(HeapAccess.Objects) ?? OutcomeReason.ImageNotFound,
-        $"{which} managed code, or native code that managed code called, that the runtime's walk of the stack does not show, so {@unchecked} was not checked. "
-        + "DumpMiner finds such code from native frames, in x64 dumps of Windows and Linux that hold the heap.");
+    public static Inconclusive UnseenCode(RuleContext context, string which, string @unchecked)
+    {
+        OutcomeReason reason = !NativeStack.Supports(context.Runtime.DataTarget.DataReader)
+            ? OutcomeReason.PlatformNotSupported
+            : context.HeapState.Shortfall(HeapAccess.Objects) ?? OutcomeReason.ImageNotFound;
+        string why = reason == OutcomeReason.ImageNotFound
+            ? "The dump lacks what names that code, as a dump with the heap that .NET 10 writes on Windows can; a full dump holds it."
+            : "DumpMiner finds such code from native frames, in x64 dumps of Windows and Linux that hold the heap.";
+        return new(reason, $"{which} managed code, or native code that managed code called, that the runtime's walk of the stack does not show, so {@unchecked} was not checked. {why}");
+    }
 
     /// <summary>A count with its noun: "1 thread", "3 threads".</summary>
     public static string Count(long count, string singular, string plural) =>

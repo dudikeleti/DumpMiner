@@ -29,6 +29,9 @@ internal sealed class ClockPollingScenario : Scenario
     // DumpMiner finds the managed code from native frames, which it does not read on Arm64.
     public override bool RunsOnMacOS => false;
 
+    // A heap dump that .NET 10 writes on Windows names only the code that the runtime's own walk of a thread finds.
+    public override bool FullDump => OperatingSystem.IsWindows();
+
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
         [new(Problem, [Subject.Method(facts["hotMethod"]!.GetValue<string>())])];
 
