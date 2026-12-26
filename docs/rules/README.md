@@ -47,6 +47,27 @@ to do about it and when it can be wrong in the sections "When it is a fact worth
 knowing", "What to do about the fact" and "When the fact can be wrong", which
 the catalog gives as `fact`.
 
+## What the rules miss
+
+"No known problem was found" says what was checked, not that the process is
+healthy. Each rule knows certain forms of its problem, and programs have others.
+
+How many was measured for 2.3.0 with 96 small programs, written for this and not
+used to develop any rule: 68 with one problem each and 28 with none. On their
+.NET 10 dumps the rules
+
+- named the problem and its place in 24 programs;
+- reported it as another problem, or with other names, in 18;
+- missed it in 26, most of all async calls that never complete (8 of 8) and
+  memory that grows (7 of 10);
+- reported a cause in 3 of the 28 programs without a problem. A mistake of the
+  deadlock rule gave a fourth, and is corrected.
+
+So when a program hangs or grows and the verdict names no cause, go on with what
+the dump shows: [`async`](../cli.md#async-dump) lists what every async call waits for,
+[`retained`](../retained-report.md) what holds the memory, and
+[`diff`](../diff.md) what grew between two dumps.
+
 ## Writing a rule
 
 A rule implements `IRule`. Its `RuleDescriptor` gives a new ID, the one problem
