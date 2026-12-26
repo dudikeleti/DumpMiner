@@ -682,7 +682,7 @@
                 "description": "The places.",
                 "type": "array",
                 "items": {
-                  "description": "A place that makes an object and leaves its field without a value.",
+                  "description": "A place that makes an object and leaves its field without a value; one whose method then stores null or 0 there is a MemberSet only.",
                   "type": "object",
                   "properties": {
                     "type": {

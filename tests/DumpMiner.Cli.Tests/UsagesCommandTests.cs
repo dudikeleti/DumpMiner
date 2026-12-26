@@ -23,7 +23,7 @@ public sealed class UsagesCommandTests
         MemberUsageReport report = JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.MemberUsageReport)!;
         MemberUsage usage = Assert.Single(report.Members!);
         Assert.Equal((AnalysisStatus.Complete, null, Contact), (report.Status, report.ReasonCode, report.Target));
-        Assert.Equal((5, 1, 2, 5), (usage.Sets!.Total, usage.Sets.CountClearing, usage.Creations!.Total, usage.Uses!.Total));
+        Assert.Equal((6, 2, 2, 5), (usage.Sets!.Total, usage.Sets.CountClearing, usage.Creations!.Total, usage.Uses!.Total));
 
         (exitCode, string markdown, error) = Run("usages", CorpusDump(Case), Contact, "--skip", "1", "--top", "2");
         Assert.True(exitCode == CliApp.Success, error);

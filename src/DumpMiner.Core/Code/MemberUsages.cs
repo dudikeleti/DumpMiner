@@ -95,9 +95,10 @@ internal sealed class MemberUsages
                 continue;
             }
 
+            int before = Stores.Count;
             (bool reads, bool stores) = Places(flow);
             Readers += reads ? 1 : 0;
-            MemberPathsResult? paths = (reads && _target.CanBeMissing) || method.Makes ? MemberPaths.Follow(_code, _called, _target, _scan, flow) : null;
+            MemberPathsResult? paths = (reads && _target.CanBeMissing) || method.Makes ? MemberPaths.Follow(_code, _called, _target, _scan, flow, Stores.Skip(before).Where(static s => s.Clears).Select(static s => s.At).ToHashSet()) : null;
             if (paths is null && reads && _target.CanBeMissing)
             {
                 Skip(method);

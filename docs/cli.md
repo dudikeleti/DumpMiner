@@ -2035,7 +2035,8 @@ lists
 - the code that sets the field, with the expression it stores, those that store null
   or 0 first; a property setter, an object initializer and a constructor count as much
   as an assignment;
-- the code that makes an object and leaves the field without a value;
+- the code that makes an object and leaves the field without a value, but not the code
+  that stores null or 0 there itself, which is in the first list;
 - the code that uses the value, or what the method returns, without a check for null
   or 0 in the same method: it reads or calls something of it, locks it, divides by it,
   asks a `T?` for its value, or passes it to a method that needs it.

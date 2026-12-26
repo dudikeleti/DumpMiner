@@ -142,7 +142,7 @@ internal sealed partial class MemberPaths
         _checks = true;
         if (value.Known == 0)
         {
-            state.Fields[(of, field)] = Nothing;
+            state.Fields[(of, field)] = state.Frames is [var only] && _clears.Contains(only.At - 1) ? Cleared : Nothing;
             return;
         }
 

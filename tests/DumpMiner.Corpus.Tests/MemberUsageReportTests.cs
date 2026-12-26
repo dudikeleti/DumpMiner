@@ -29,9 +29,10 @@ public sealed class MemberUsageReportTests
         MemberUsage usage = Assert.Single(Read(id, Contact).Members!);
 
         Assert.Equal((Orders + "Order.Contact", MemberKind.Field, Orders + "Contact", MissingValue.Null), (usage.Member, usage.Kind, usage.Type, usage.Missing));
-        Assert.Equal((5, 1), (usage.Sets!.Total, usage.Sets.CountClearing));
+        Assert.Equal((6, 2), (usage.Sets!.Total, usage.Sets.CountClearing));
         Assert.Equal(
             [
+                ("Desk.AtCounter", "null", true, null),
                 ("Archive.Anonymize", "null", true, null),
                 ("OrderContactsProgram.Repair", "new Contact(…)", false, null),
                 ("Desk.FromWeb", "new Contact(…)", false, null),
@@ -39,6 +40,7 @@ public sealed class MemberUsageReportTests
                 ("Archive.Copy", "order.Contact", false, null),
             ],
             usage.Sets.Items.Select(static s => (Short(s.Method), s.Expression, s.Clears, s.Parameter)));
+        // Code that sets the field of a new object to null is told once, as code that sets it.
         Assert.Equal([("Desk.ByPhone", false), ("Archive.Copy", true)], usage.Creations!.Items.Select(static c => (Short(c.Method), c.Sometimes)));
         Assert.Equal(
             [

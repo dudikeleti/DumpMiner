@@ -58,6 +58,7 @@ internal sealed partial class MemberPaths
     private readonly MemberTarget _target;
     private readonly MemberScan _scan;
     private readonly ILFlow _flow;
+    private readonly IReadOnlySet<int> _clears;
     private readonly SymbolTable _symbols = new();
     private readonly Dictionary<(ulong, EntityHandle), int> _members = [];
     private readonly Dictionary<string, int> _unresolved = [];
@@ -88,13 +89,14 @@ internal sealed partial class MemberPaths
     // The fields that hold where an iterator stopped, and its state when it starts.
     private (int Field, long Start)? _iterator;
 
-    private MemberPaths(CodeReader code, CalledCode called, MemberTarget target, MemberScan scan, ILFlow flow, bool joinsMore)
+    private MemberPaths(CodeReader code, CalledCode called, MemberTarget target, MemberScan scan, ILFlow flow, IReadOnlySet<int> clears, bool joinsMore)
     {
         _code = code;
         _called = called;
         _target = target;
         _scan = scan;
         _flow = flow;
+        _clears = clears;
         _joinsMore = joinsMore;
     }
 
@@ -104,7 +106,8 @@ internal sealed partial class MemberPaths
     /// <param name="target">The member.</param>
     /// <param name="scan">What has the member, and which constructors make an object that does.</param>
     /// <param name="flow">The method.</param>
-    public static MemberPathsResult? Follow(CodeReader code, CalledCode called, MemberTarget target, MemberScan scan, ILFlow flow)
+    /// <param name="clears">Its operations that store null or zero in the member.</param>
+    public static MemberPathsResult? Follow(CodeReader code, CalledCode called, MemberTarget target, MemberScan scan, ILFlow flow, IReadOnlySet<int> clears)
     {
         // A loop that fills a list tells of one element more each time round, so its ways never become one. Where that makes
         // the search too long, ways that differ only in which members are known to have a value go on as one.
@@ -116,7 +119,7 @@ internal sealed partial class MemberPaths
             {
                 // Without what tests tell of other values there are fewer ways to follow, and more that no run can take. Only
                 // a method that uses the value on one of those is followed again with all that is known.
-                var paths = new MemberPaths(code, called, target, scan, flow, joinsMore);
+                var paths = new MemberPaths(code, called, target, scan, flow, clears, joinsMore);
                 MemberPathsResult rough = paths.Run(keepsFacts: false);
                 return rough.Uses.Count == 0 ? rough : paths.Run(keepsFacts: true) with { Made = rough.Made };
             }
@@ -278,6 +281,10 @@ internal sealed partial class MemberPaths
     }
 
     private static readonly SymbolicValue Nothing = new(SymbolicKind.Missing, 0);
+
+    // What a field holds after the method itself stored null or zero there: that place is told as one that sets the field, so
+    // the object is not told as one that was left without a value too.
+    private static readonly SymbolicValue Cleared = Nothing with { Number = 2 };
 
     private bool Do(SymbolicState state, Stack<SymbolicState> open, SymbolicFrame frame, int at, OpCode code, SymbolicValue[] inputs)
     {
@@ -513,7 +520,7 @@ internal sealed partial class MemberPaths
         // The object that the way ends for is one that the method made, unless another one misses the value too.
         if (state.Fields.Where(static f => f.Key.Field == TheMember && f.Value.IsMissing).Select(static f => f.Key.Holder).Take(2).ToArray() is [var holder] && state.Made.Contains(holder))
         {
-            Record(holder, left: true, set: false);
+            Record(state, holder);
         }
 
         if (readByCalled)
@@ -661,8 +668,8 @@ internal sealed partial class MemberPaths
 
     private void Record(SymbolicState state, int made)
     {
-        bool left = !state.Fields.TryGetValue((made, TheMember), out SymbolicValue value) || value.Known == 0;
-        Record(made, left, !left);
+        bool any = state.Fields.TryGetValue((made, TheMember), out SymbolicValue value);
+        Record(made, left: !any || (value.Known == 0 && value != Cleared), set: any && value.Known != 0);
     }
 
     private void Record(int made, bool left, bool set)

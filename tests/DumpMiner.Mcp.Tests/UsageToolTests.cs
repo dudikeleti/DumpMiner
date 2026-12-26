@@ -37,7 +37,7 @@ public sealed class UsageToolTests
         {
             JsonElement view = await server.CallOkAsync("find_usages", cursor is null ? new { handle, target = Contact, maxItems = 2 } : new { handle, target = Contact, maxItems = 2, cursor });
             JsonElement member = Assert.Single(view.GetProperty("members").EnumerateArray());
-            Assert.Equal(5, view.GetProperty("page").GetProperty("total").GetInt32());
+            Assert.Equal(6, view.GetProperty("page").GetProperty("total").GetInt32());
             setters.AddRange(Methods(member.GetProperty("sets")));
             users.AddRange(Methods(member.GetProperty("uses")));
             Assert.All(member.GetProperty("uses").GetProperty("items").EnumerateArray(), static u => Assert.Equal("OrderContacts.cs", u.GetProperty("source").GetProperty("file").GetString()));
