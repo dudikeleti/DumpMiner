@@ -66,6 +66,19 @@ and this project adheres to
 
 ### Fixed
 
+- DM0100 found an event leak only when a single handler was all that referenced each
+  leaked object. It said "ruled out" of objects that listened to two events, that
+  subscribed twice, that kept their handler in a field, or whose own children point
+  back at them, as a window's controls do. It now looks for objects that would be
+  garbage if the events did not call them, names every event that holds them, and
+  counts all the memory that goes with them
+  ([DM0100](docs/rules/DM0100.md)). Its message says "kept alive only by" instead of
+  "referenced only by".
+- DM0100 reported a leak where objects in use had subscribed with lambdas: it took the
+  object that the compiler makes for a lambda's captured variables for the subscriber.
+  The lambda now stands for the object it runs for, and a real leak through lambdas
+  names that object's type. Lambdas that an async call waits for, such as one that
+  completes a `TaskCompletionSource` at the next event, were reported too.
 - `stack`, `get_stack` and the desktop app showed neither arguments nor locals of
   a frame with an `int`, a `bool` or another number among them, when the dump was a
   heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of
@@ -90,6 +103,12 @@ and this project adheres to
 - The number of threads that the report's summary, `info` and the JSON documents give
   for the dump (`threads` of a runtime) counted threads that had already ended. It
   now counts the live .NET threads, as `threads` does, and the desktop app says so.
+- The desktop app's Memory page drew what several roots together keep alive twice
+  in the graph of what keeps the objects alive: in the owners listed for it, and
+  again in a rectangle of its own. So every other rectangle was too small, and the
+  one for owners not listed could be missing. That rectangle now stands only for
+  what is not listed, and an owner that several roots keep says so. The list, the
+  command-line tool and the MCP server were right.
 - A symbol download that failed for a moment, because the connection was refused
   or cut or the server was busy, is tried a second time. Until now the report
   went on without that file, and could miss what only the file tells.
@@ -101,6 +120,11 @@ and this project adheres to
   checks an indirect call, on Windows 11 24H2, Windows Server 2025 and later: they
   keep the check in a page that belongs to no module. It now shows the caller, and
   all the frames after it.
+- `stack` said of a thread that stopped in the runtime's write barrier, the code
+  that stores a reference in an object, that nothing is known about its caller. It
+  now says that managed code called it, which .NET's own walk of the thread does
+  not list. Code of a dynamic method, such as a compiled regular expression's, is
+  taken for managed code there too, and no longer for native code.
 
 ## [2.2.0] - 2026-12-23
 

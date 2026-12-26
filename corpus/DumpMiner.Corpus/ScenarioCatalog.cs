@@ -20,6 +20,7 @@ internal static class ScenarioCatalog
             UiSyncOverAsyncScenario.ApplicationContext, UiSyncOverAsyncScenario.FloodedQueue, UiSyncOverAsyncScenario.WaitAll,
             UiSyncOverAsyncScenario.WaitWithTimeout, UiSyncOverAsyncScenario.NoContext, new ObjectHeadersScenario(), new MemoryShapesScenario(),
             new TypeLayoutsScenario(), new StoredOrdersScenario(), new CollectionShapesScenario(), new HeldObjectsScenario(), new ClinicRecordsScenario(),
+            new EventLeakShapesScenario(), new EventSubscribersInUseScenario(),
         ];
 #else
     [
@@ -42,6 +43,7 @@ internal static class ScenarioCatalog
         PoolStarvationScenario.Mixed,
         new EventHandlerLeakScenario(),
         new SingletonEventLeakScenario(),
+        new EventLeakShapesScenario(),
         BlockedFinalizerScenario.OnEvent,
         BlockedFinalizerScenario.AsleepForGood,
         new FinalizerLockWaitScenario(),
@@ -62,6 +64,7 @@ internal static class ScenarioCatalog
         new AwaitingRequestsScenario(),
         new PoolConsumersScenario(),
         new SubscribedWidgetsScenario(),
+        new EventSubscribersInUseScenario(),
         new BatchInProgressScenario(),
         TaskFailuresScenario.Unobserved,
         TaskFailuresScenario.ObservedFailures,
