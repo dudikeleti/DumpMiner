@@ -124,11 +124,12 @@ internal sealed class AnalysisState : IDisposable
             : null;
     }
 
-    // The missing files of .NET that would name types of the objects that a rule reads, and methods on the stacks.
+    // The missing files of .NET that would name types of the objects that a rule reads, and methods on the stacks. Without
+    // the fields of its types, no rule can go without a file of the program either.
     private string[] FilesOfNames(RuleDescriptor rule) => Session is null ? [] :
     [
         .. (rule.Cost == RuleCost.Heap && HeapState.Walkable == true ? Stacks.FilesOfNames.Union(Instances.FilesOfNames, StringComparer.OrdinalIgnoreCase) : Stacks.FilesOfNames)
-            .Where(RuleSupport.IsDotNetModule).Order(StringComparer.OrdinalIgnoreCase),
+            .Where(f => Session.LacksFields || RuleSupport.IsDotNetModule(f)).Order(StringComparer.OrdinalIgnoreCase),
     ];
 
     // What every rule reads: the threads, the methods on their stacks, and the fields of the runtime library's objects.

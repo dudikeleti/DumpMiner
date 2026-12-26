@@ -28,13 +28,19 @@ internal sealed class MetadataNames
     // More than any type has: other numbers are not those of a generic type.
     private const int MaxTypes = 64;
 
-    private readonly DumpSession _session;
+    private readonly nint _library;
+    private readonly Lazy<FieldRecordLayout?> _layout;
     private readonly TokenLookup _modules;
     private readonly ConcurrentDictionary<ulong, string?> _types = [];
     private readonly ConcurrentDictionary<ulong, LambdaClass> _lambdaClasses = [];
     private readonly Lock _reading = new();
 
-    private MetadataNames(DumpSession session, ClrRuntime runtime) => (_session, _modules) = (session, new TokenLookup(session, runtime));
+    private MetadataNames(DumpSession session, ClrRuntime runtime)
+    {
+        _library = FieldRecords.LibraryOf(runtime);
+        _layout = new Lazy<FieldRecordLayout?>(() => _library == 0 ? null : FieldRecordLayout.Of(runtime, _library));
+        _modules = new TokenLookup(session, runtime);
+    }
 
     /// <summary>Makes the names of a dump's runtime known, for as long as the runtime is used.</summary>
     public static void Add(DumpSession session, ClrRuntime runtime) => OfRuntimes.Add(runtime, new MetadataNames(session, runtime));
@@ -90,9 +96,9 @@ internal sealed class MetadataNames
         // The compiler still marks the class of lambdas that capture nothing as serializable, a flag that .NET has made obsolete.
         const TypeAttributes OfLambdas = TypeAttributes.NestedPrivate | TypeAttributes.Sealed | TypeAttributes.BeforeFieldInit, Serializable = (TypeAttributes)0x2000;
         return type.BaseType is { Name: "System.Object" }
-            && _session.Dac?.MethodTableAt(type.MethodTable) is { Interfaces: 0, FirstField: not 0, InstanceFields: { } fields, StaticFields: { } statics } table
+            && _layout.Value is { } layout && DacProcess.MethodTableAt(_library, type.MethodTable) is { Interfaces: 0, FirstField: not 0, InstanceFields: { } fields, StaticFields: { } statics } table
             && ((TypeAttributes)table.Attributes & ~Serializable) == OfLambdas
-            && FieldRecords.ArePublic(type.Heap.Runtime.DataTarget.DataReader, table.FirstField, fields + statics)
+            && layout.ArePublic(type.Heap.Runtime.DataTarget.DataReader, table.FirstField, fields + statics)
             ? (fields, statics) switch
             {
                 ( > 0, 0) => LambdaClass.Capturing,

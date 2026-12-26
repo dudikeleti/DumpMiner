@@ -1331,25 +1331,38 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                MethodTableData data;
-                if (((delegate* unmanaged<nint, ulong, MethodTableData*, int>)(*(nint**)sos)[GetMethodTableData])(sos, methodTable, &data) != S_OK || data.IsFree != 0)
-                {
-                    return null;
-                }
-
-                MethodTableFieldData fields;
-                bool hasFields = ((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)(*(nint**)sos)[GetMethodTableFieldData])(sos, methodTable, &fields) == S_OK;
-                return new DacMethodTable(
-                    data.Module, data.Class, data.ParentMethodTable, data.NumInterfaces, data.NumMethods, data.NumVtableSlots, data.NumVirtuals, data.BaseSize,
-                    data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0,
-                    hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null,
-                    hasFields ? fields.FirstField : 0);
+                return MethodTableAt(sos, methodTable);
             }
             finally
             {
                 ReleaseInstance(sos);
             }
         }
+    }
+
+    /// <summary>What <see cref="MethodTableAt(ulong)"/> gives, from the library that <paramref name="sos"/> is an <c>ISOSDacInterface</c> of.</summary>
+    internal static DacMethodTable? MethodTableAt(nint sos, ulong methodTable)
+    {
+        MethodTableData data;
+        if (((delegate* unmanaged<nint, ulong, MethodTableData*, int>)(*(nint**)sos)[GetMethodTableData])(sos, methodTable, &data) != S_OK || data.IsFree != 0)
+        {
+            return null;
+        }
+
+        MethodTableFieldData fields;
+        bool hasFields = ((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)(*(nint**)sos)[GetMethodTableFieldData])(sos, methodTable, &fields) == S_OK;
+        return new DacMethodTable(
+            data.Module, data.Class, data.ParentMethodTable, data.NumInterfaces, data.NumMethods, data.NumVtableSlots, data.NumVirtuals, data.BaseSize,
+            data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0,
+            hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null,
+            hasFields ? fields.FirstField : 0);
+    }
+
+    /// <summary>What a library says of the field whose record is at <paramref name="field"/>; null when it cannot describe it.</summary>
+    internal static FieldDescData? FieldAt(nint sos, ulong field)
+    {
+        FieldDescData data;
+        return ((delegate* unmanaged<nint, ulong, FieldDescData*, int>)(*(nint**)sos)[GetFieldDescData])(sos, field, &data) == S_OK ? data : null;
     }
 
     /// <summary>

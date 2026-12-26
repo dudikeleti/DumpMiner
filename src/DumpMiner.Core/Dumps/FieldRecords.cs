@@ -12,8 +12,8 @@ namespace DumpMiner.Dumps;
 /// The fields of types whose metadata is in neither the dump nor a file on this machine, as in a heap dump of Windows that is
 /// read without the program's files. The runtime's library describes none of them, since it asks the metadata for the type that
 /// a field is declared with, and ClrMD then gives such a type no fields at all: no static field that keeps a cache, and no task
-/// that an async method awaits. The runtime's own record of a field (<c>FieldDesc</c>, field.h) says all but the field's name
-/// and its declared type, so ClrMD gets the field from there, with no name and only its element type.
+/// that an async method awaits. The runtime's own record of a field says all but the field's name and its declared type
+/// (<see cref="FieldRecordLayout"/>), so ClrMD gets the field from there, with no name and only its element type.
 /// </summary>
 internal sealed unsafe class FieldRecords : IDisposable
 {
@@ -22,14 +22,7 @@ internal sealed unsafe class FieldRecords : IDisposable
     // ISOSDacInterface: the three methods of IUnknown and 88 of its own.
     private const int Methods = 91;
 
-    // The bits of a record's two numbers, after the address of the type's method table.
-    private const uint RowMask = 0xffffff, PackedRowMask = 0x1ffff, OffsetMask = 0x7ffffff;
-    private const uint IsStatic = 1 << 24, IsThreadStatic = 1 << 25, HasWholeRow = 1 << 30;
-    private const uint AccessMask = 7 << AccessShift;
-    private const int AccessShift = 27, TypeShift = 27;
-
-    // Larger numbers stand for a place that the runtime keeps elsewhere, such as that of an edited type's new field.
-    private const uint LastOffset = OffsetMask - 7;
+    private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
     private const int Done = 0, Failed = unchecked((int)0x80004005);
 
@@ -41,27 +34,25 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     private readonly nint _library;
     private readonly IDataReader _memory;
-    private readonly bool _packsRows;
+    private readonly FieldRecordLayout _layout;
 
-    private FieldRecords(nint library, ClrRuntime runtime)
+    private FieldRecords(nint library, ClrRuntime runtime, FieldRecordLayout layout)
     {
         _library = library;
         _memory = runtime.DataTarget.DataReader;
-        _packsRows = runtime.ClrInfo is { Flavor: ClrFlavor.Desktop } or { Version.Major: < 8 };
+        _layout = layout;
     }
 
     /// <summary>
     /// Has ClrMD read the fields that the runtime's library does not describe from the runtime's records. Null, and nothing
-    /// is changed, when this version of ClrMD does not keep the library where it is looked for.
+    /// is changed, when this version of ClrMD does not keep the library where it is looked for, or when the records are not in
+    /// a layout that is known.
     /// </summary>
     public static FieldRecords? Read(ClrRuntime runtime)
     {
-        const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
-        object? services = typeof(ClrRuntime).GetField("_services", Hidden)?.GetValue(runtime);
-        object? sos = services?.GetType().GetField("_sos", Hidden)?.GetValue(services);
-        Type? wrapper = sos?.GetType().BaseType;
-        FieldInfo? table = wrapper?.GetField("_unknownVTable", Hidden);
-        if (sos?.GetType().GetProperty("Self", Hidden)?.GetValue(sos) is not nint library || table is not { FieldType.IsPointer: true })
+        object? sos = Wrapper(runtime);
+        if (LibraryOf(sos) is not (not 0 and var library) || sos!.GetType().BaseType?.GetField("_unknownVTable", Hidden) is not { FieldType.IsPointer: true } table
+            || FieldRecordLayout.Of(runtime, library) is not { } layout)
         {
             return null;
         }
@@ -75,12 +66,21 @@ internal sealed unsafe class FieldRecords : IDisposable
             return (nint)copy;
         });
 
-        var records = new FieldRecords(library, runtime);
+        var records = new FieldRecords(library, runtime, layout);
         OfLibraries[library] = records;
         table.SetValue(sos, Pointer.Box(extended, table.FieldType));
         runtime.FlushCachedData();
         return records;
     }
+
+    /// <summary>The runtime's library as ClrMD holds it, an <c>ISOSDacInterface</c>; 0 when this version of ClrMD keeps it elsewhere.</summary>
+    internal static nint LibraryOf(ClrRuntime runtime) => LibraryOf(Wrapper(runtime));
+
+    private static nint LibraryOf(object? wrapper) => wrapper?.GetType().GetProperty("Self", Hidden)?.GetValue(wrapper) is nint library ? library : 0;
+
+    private static object? Wrapper(ClrRuntime runtime) => typeof(ClrRuntime).GetField("_services", Hidden)?.GetValue(runtime) is { } services
+        ? services.GetType().GetField("_sos", Hidden)?.GetValue(services)
+        : null;
 
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));
 
@@ -92,7 +92,7 @@ internal sealed unsafe class FieldRecords : IDisposable
         try
         {
             return result == Done || data is null || !OfLibraries.TryGetValue(library, out FieldRecords? records) ? result
-                : records.Describe(field) is { } described ? Give(described, data)
+                : records._layout.Describe(records._memory, field) is { } described ? Give(described, data)
                 : result;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -105,43 +105,5 @@ internal sealed unsafe class FieldRecords : IDisposable
             *data = described;
             return Done;
         }
-    }
-
-    /// <summary>Whether the runtime's records of <paramref name="count"/> fields, the first of which is at <paramref name="first"/>, are all of public ones.</summary>
-    public static bool ArePublic(IDataReader memory, ulong first, int count)
-    {
-        ulong size = (ulong)memory.PointerSize + (2 * sizeof(uint));
-        return Enumerable.Range(0, count).All(i => memory.Read(first + ((ulong)i * size) + (ulong)memory.PointerSize, out uint number)
-            && (FieldAttributes)((number & AccessMask) >> AccessShift) == FieldAttributes.Public);
-    }
-
-    /// <summary>What the runtime's record at an address says of a field; null when the dump lacks the record.</summary>
-    internal DacProcess.FieldDescData? Describe(ulong field)
-    {
-        int pointer = _memory.PointerSize;
-        Span<byte> record = stackalloc byte[pointer + (2 * sizeof(uint))];
-        if (_memory.Read(field, record) != record.Length)
-        {
-            return null;
-        }
-
-        uint first = MemoryMarshal.Read<uint>(record[pointer..]);
-        uint second = MemoryMarshal.Read<uint>(record[(pointer + sizeof(uint))..]);
-
-        // Before .NET 8 a row that needs few bits shares its number with a hash of the name.
-        uint row = first & (_packsRows && (first & HasWholeRow) == 0 ? PackedRowMask : RowMask);
-        uint offset = second & OffsetMask;
-        var type = (int)(second >> TypeShift);
-        return row == 0 || type == 0 ? null : new DacProcess.FieldDescData
-        {
-            Type = type,
-            SignatureType = type,
-            TokenOfType = 0x02000000,
-            Field = 0x04000000 | row,
-            Offset = offset > LastOffset ? uint.MaxValue : offset,
-            IsStatic = (first & IsStatic) != 0 ? 1 : 0,
-            IsThreadStatic = (first & IsThreadStatic) != 0 ? 1 : 0,
-            NextField = field + (ulong)record.Length,
-        };
     }
 }

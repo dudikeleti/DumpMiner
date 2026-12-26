@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection;
 using DumpMiner.Analysis;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
@@ -37,6 +38,39 @@ public sealed class FieldRecordsTests
         Assert.NotEmpty(statics);
         Assert.All(statics, type => Assert.Equal(Values(type, type, domains), Values(type, unnamed[type.MethodTable], others)));
         Assert.Equal(Roots(whole), Roots(lacking));
+    }
+
+    /// <summary>
+    /// Another version of the runtime can keep other bits in its records. Read as another version's, they would give wrong
+    /// fields without a word, so the records of the runtime's own types have to agree with what its library says of them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_layout_of_the_records_is_the_one_that_the_runtimes_own_types_have(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        nint library = FieldRecords.LibraryOf(runtime);
+
+        FieldRecordLayout layout = Assert.IsType<FieldRecordLayout>(FieldRecordLayout.Of(runtime, library));
+
+        Assert.Equal(corpusCase.IsNetFramework ? FieldRecordLayout.Framework : FieldRecordLayout.Whole, layout);
+
+        // The library does not say how a field can be accessed, and the metadata does.
+        IDataReader memory = runtime.DataTarget.DataReader;
+        ClrType[] types = [.. runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap().Take(1_000).Select(t => runtime.GetTypeByMethodTable(t.MethodTable)).OfType<ClrType>().Where(static t => t.StaticFields.Length > 0)];
+        Assert.NotEmpty(types);
+        Assert.All(types, type =>
+        {
+            Dictionary<int, FieldAttributes> attributes = type.Fields.Where(f => f.ContainingType == type).Cast<ClrField>().Concat(type.StaticFields).Concat(type.ThreadStaticFields).ToDictionary(static f => f.Token, static f => f.Attributes);
+            ulong first = DacProcess.MethodTableAt(library, type.MethodTable)!.FirstField;
+            for (int i = 0; i < attributes.Count; i++)
+            {
+                ulong record = first + ((ulong)i * ((ulong)memory.PointerSize + (2 * sizeof(uint))));
+                Assert.Equal((attributes[(int)layout.Describe(memory, record)!.Value.Field] & FieldAttributes.FieldAccessMask) == FieldAttributes.Public, layout.ArePublic(memory, record, 1));
+            }
+        });
     }
 
     private static Dictionary<ulong, ClrType> TypesOfProgram(DumpSession session) => session.Runtime!.EnumerateModules().Where(CodeReader.IsOfProgram)

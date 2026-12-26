@@ -129,6 +129,32 @@ public sealed class ProgramFilesTests
         static bool NamesMissingCode(string? text) => text?.Contains("either the dump nor this machine has the code of ", StringComparison.Ordinal) == true;
     }
 
+    /// <summary>
+    /// The fields of types without names are read from the runtime's records. For a runtime whose records are not known, such as
+    /// a newer one, those types have no fields, and any rule can miss its problem.
+    /// </summary>
+    [Fact]
+    public void Without_the_fields_of_the_program_either_no_problem_is_ruled_out()
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "A dump of macOS has the program's files, so nothing is missing without them.");
+        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("async-hang")[0]);
+        using var without = new DumpWithoutCode(corpusCase, withNames: false);
+        using var session = DumpSession.Open(without.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var state = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken) { Session = session };
+        RuleDescriptor[] rules = [.. AnalysisRunner.CreateDefault().Rules.Where(static r => r.HeapAccess != HeapAccess.None)];
+        Assert.False(session.LacksFields);
+        Assert.All(rules, r => Assert.Null(state.Shortfall(r)));
+
+        session.LacksFields = true;
+
+        Assert.All(rules, r =>
+        {
+            (OutcomeReason code, string why) = Assert.NotNull(state.Shortfall(r));
+            Assert.Equal(OutcomeReason.ImageNotFound, code);
+            Assert.Contains(corpusCase.ProgramFile, why, StringComparison.Ordinal);
+        });
+    }
+
     [Fact]
     public void An_assembly_loaded_from_memory_that_the_dump_lacks_is_told_from_a_missing_file()
     {

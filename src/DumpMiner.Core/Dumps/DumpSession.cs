@@ -60,6 +60,12 @@ public sealed partial class DumpSession : IDisposable
     /// <summary>Gets the address space as the dump file describes it; null when the file's index cannot be read.</summary>
     internal DumpMemoryMap? MemoryMap { get; }
 
+    /// <summary>
+    /// Gets whether the types of the files that <see cref="ProgramFiles.NotFound"/> lists have no fields here, since the
+    /// runtime's own records of them cannot be read either.
+    /// </summary>
+    internal bool LacksFields { get; set; }
+
     /// <summary>Gets why <see cref="Dac"/> is null; null before it is first read, or when it is not null.</summary>
     internal string? DacFailure { get; private set; }
 
@@ -253,9 +259,16 @@ public sealed partial class DumpSession : IDisposable
             }
 
             ProgramFiles? programFiles = ProgramFiles.Read(session, cancellationToken);
-            if (kept is not null && programFiles is { NotFound.Count: > 0 } && FieldRecords.Read(kept) is { } records)
+            if (kept is not null && programFiles is { NotFound.Count: > 0 })
             {
-                owned.Add(records);
+                if (FieldRecords.Read(kept) is { } records)
+                {
+                    owned.Add(records);
+                }
+                else
+                {
+                    session.LacksFields = true;
+                }
             }
 
             session.Summary = dump with { ProgramFiles = programFiles, SymbolNotes = files.Notes };
