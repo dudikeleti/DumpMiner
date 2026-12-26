@@ -48,6 +48,15 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot"] = (0.83, 0.82),
     };
 
+    /// <summary>
+    /// The floors for hot code in the heap dumps that .NET 8 writes on Windows. They also lack which IL the machine code of a
+    /// method that was compiled again is of, so only what the whole method leaves no doubt about is named.
+    /// </summary>
+    private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithoutMaps = new(StringComparer.Ordinal)
+    {
+        ["crash-shapes-hot"] = (0.67, 0.63),
+    };
+
     public static TheoryData<string> Cases => CorpusCase.CrashIds();
 
     public static TheoryData<string> Shapes => CorpusCase.CrashIds("crash-shapes-");
@@ -65,10 +74,8 @@ public sealed class FaultingValueTests
         // Registers and arguments are read on x64 only, so elsewhere much of the code says too little to name a value.
         if (crashes.Count > 0 && corpusCase.Architecture == "x64")
         {
-            bool partOfTheCode = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion == 10;
-            (double right, double origin) = partOfTheCode && FloorsWithPartOfTheCode.TryGetValue(corpusCase.Scenario, out (double Right, double Origin) lower)
-                ? lower
-                : Floors.GetValueOrDefault(corpusCase.Scenario, (1, 1));
+            bool partOfTheCode = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion is 8 or 10;
+            (double right, double origin) = (partOfTheCode ? FloorWithPartOfTheCode(corpusCase) : null) ?? Floors.GetValueOrDefault(corpusCase.Scenario, (1, 1));
             AssertNamed(crashes, right, origin);
         }
     }
@@ -92,7 +99,7 @@ public sealed class FaultingValueTests
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
         CorpusCase corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
-        (double right, double origin) = FloorsWithPartOfTheCode[corpusCase.Scenario];
+        (double right, double origin) = FloorWithPartOfTheCode(corpusCase)!.Value;
         foreach (string path in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
         {
             List<(ulong Start, ulong End)> away = AwayFromFrames(corpusCase, path);
@@ -180,6 +187,11 @@ public sealed class FaultingValueTests
         Assert.True(wrong.Length == 0, $"Named wrong: {wrong}");
         return result.Crashes;
     }
+
+    private static (double Right, double Origin)? FloorWithPartOfTheCode(CorpusCase corpusCase) =>
+        (corpusCase.RuntimeMajorVersion < 9 && FloorsWithoutMaps.TryGetValue(corpusCase.Scenario, out (double, double) floor)) || FloorsWithPartOfTheCode.TryGetValue(corpusCase.Scenario, out floor)
+            ? floor
+            : null;
 
     private static void AssertNamed(List<CrashResult> crashes, double right, double origin)
     {

@@ -45,9 +45,12 @@ than one expression in ordinary code.
   only while no wrong one appears.
 - The native code is decoded for x64 only. On other architectures the IL and the
   dump's values must be enough by themselves, so more stays unnamed there.
-- A dump can lack most of the code: the heap dumps that .NET 10 writes on Windows
-  hold only a few bytes of compiled code to each side of where a thread stopped.
-  There the part that is held must be enough.
+- A dump can lack most of the code: the heap dumps that .NET 8 and .NET 10 write on
+  Windows hold only a few bytes of compiled code to each side of where a thread
+  stopped. There the part that is held must be enough.
+- Those of .NET 8 also lack which IL the compiled code is of when a method ran often
+  enough to be compiled again. The value is then named only when the whole method
+  leaves one possible, so more is silent there. A full dump has it.
 - A rule's message templates come in more forms, which end with the expression
   and whether it was null or zero. The rule catalog lists them all.
 - A held-out program whose result someone has read is no longer held out. A change

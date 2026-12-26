@@ -21,6 +21,7 @@ internal sealed class CrashFrame
     private readonly Lazy<NativeFlow?> _nativeFlow;
     private readonly Lazy<(int Start, int End)?> _statement;
     private readonly Lazy<bool> _optimized;
+    private readonly Lazy<bool> _lacksMap;
 
     /// <summary>Creates the frame.</summary>
     /// <param name="session">The open dump.</param>
@@ -43,6 +44,7 @@ internal sealed class CrashFrame
         _native = new(() => NativeCode.At(session, runtime, method.Type.Module, address, returns: !faulted), LazyThreadSafetyMode.None);
         _nativeFlow = new(() => Follow(allRegisters), LazyThreadSafetyMode.None);
         _statement = new(FindStatement, LazyThreadSafetyMode.None);
+        _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
         _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
     }
 
@@ -74,11 +76,17 @@ internal sealed class CrashFrame
     public bool TakesContinuation => _session.AsyncMethods?.TakesContinuation(Method.MethodDesc) == true;
 
     /// <summary>Whether the frame stopped in a handler of an exception, or in the code that runs when a protected region ends.</summary>
-    public bool IsInHandler => Flow is { Method: var method } && _session.Dac?.IlOffset(Faulted ? Address : Address - 1) is >= 0 and var offset
+    public bool IsInHandler => Flow is { Method: var method } && _session.Dac?.IlOffset(Kept) is >= 0 and var offset
         && method.Regions.Any(r => offset >= r.HandlerOffset && offset < r.HandlerOffset + r.HandlerLength);
 
     /// <summary>The first operation of the statement the frame stopped in, and the first after it, by position; null when the IL is not read.</summary>
     public (int Start, int End)? Statement => _statement.Value;
+
+    /// <summary>
+    /// Whether the dump has the method's IL, but not which of it the machine code is of. .NET 8 writes that to a heap dump on
+    /// Windows, and to a minidump, only for the first code of a method and not for what is compiled again.
+    /// </summary>
+    public bool LacksMap => _lacksMap.Value;
 
     /// <summary>What the runtime's data access library reads an argument or a local variable as, where the frame stopped.</summary>
     public DumpValue Variable(ILExpression variable)
@@ -147,6 +155,12 @@ internal sealed class CrashFrame
         _ => DumpValue.Unknown,
     };
 
+    // An address of the instruction the frame stopped at.
+    private ulong Kept => Faulted ? Address : Address - 1;
+
+    // Whether the method only calls another that the runtime can suspend.
+    private bool IsWrapper => _session.AsyncMethods?.IsWrapper(Method.MethodDesc) == true;
+
     private NativeFlow? Follow(bool allRegisters)
     {
         return Native is { } native && Stop is >= 0 and var stop
@@ -163,7 +177,7 @@ internal sealed class CrashFrame
         }
 
         int all = method.Operations.Count;
-        if (dac.IlOffset(Faulted ? Address : Address - 1) is not { } offset || _session.AsyncMethods?.IsWrapper(Method.MethodDesc) == true)
+        if (dac.IlOffset(Kept) is not { } offset || IsWrapper)
         {
             return null;
         }
@@ -189,10 +203,9 @@ internal sealed class CrashFrame
     // another version of its code, or lacking, but asking for each byte of very large code takes long.
     private IEnumerable<int> MappedOffsets(DacProcess dac)
     {
-        ulong known = Faulted ? Address : Address - 1;
-        IReadOnlyList<(ulong Start, ulong Size)> regions = NativeCode.Regions(_session, known);
+        IReadOnlyList<(ulong Start, ulong Size)> regions = NativeCode.Regions(_session, Kept);
         return regions.Sum(static r => (long)r.Size) <= MaxSampledBytes
-            ? regions.SelectMany(r => dac.IlOffsets(r.Start, r.Size, known)).Select(static m => m.Offset)
+            ? regions.SelectMany(r => dac.IlOffsets(r.Start, r.Size, Kept)).Select(static m => m.Offset)
             : Method.ILOffsetMap.Select(static m => m.ILOffset);
     }
 }

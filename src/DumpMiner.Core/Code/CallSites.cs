@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Immutable;
+using System.Reflection.Emit;
 
 namespace DumpMiner.Code;
 
@@ -15,6 +16,7 @@ internal readonly record struct PassedValue(CodePlace Place, int Frame, NativeVa
 internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, OriginMatcher origins)
 {
     private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>> _statements = [];
+    private readonly Dictionary<(CrashFrame, CrashFrame?), IReadOnlyList<ScopedOperation>> _stops = [];
 
     /// <summary>The operations of the statement a frame stopped in.</summary>
     public IReadOnlyList<ScopedOperation> Statement(CrashFrame frame)
@@ -31,8 +33,62 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     /// <summary>The operations of the whole method of a frame; null when its IL is not read.</summary>
     public IReadOnlyList<ScopedOperation>? Method(CrashFrame frame) => StatementOperations.OfMethod(frame, expressions);
 
-    /// <summary>The calls in the statement a frame stopped in, in the order they run.</summary>
-    public IEnumerable<(ScopedOperation Operation, ILCall Call)> Calls(CrashFrame frame) => Calls(Statement(frame));
+    /// <summary>
+    /// The operations of the statement that the frame at a position called or threw from. When the dump does not map the
+    /// frame's machine code to its IL, the ones it can have stopped at, each after the calls whose code it is in.
+    /// </summary>
+    public IReadOnlyList<ScopedOperation> Stopped(int frame) => Stopped(stack.Frames[frame], stack[frame - 1]);
+
+    private IReadOnlyList<ScopedOperation> Stopped(CrashFrame frame, CrashFrame? called)
+    {
+        if (!frame.LacksMap || frame.Faulted || (called is null && stack.Stop != CrashStop.Throw))
+        {
+            return Statement(frame);
+        }
+
+        if (!_stops.TryGetValue((frame, called), out IReadOnlyList<ScopedOperation>? found))
+        {
+            found = Stops(frame, called);
+            _stops.Add((frame, called), found);
+        }
+
+        return found;
+    }
+
+    private List<ScopedOperation> Stops(CrashFrame frame, CrashFrame? called)
+    {
+        // Above the frame of a method can be a handler of its own, which no call of it reaches.
+        if ((called is not null && called.Method.MethodDesc == frame.Method.MethodDesc) || Method(frame) is not { } method || StatementOperations.MayHide(method, expressions))
+        {
+            return [];
+        }
+
+        List<ScopedOperation> found = [];
+        Stack<ScopedOperation> within = [];
+        foreach (ScopedOperation operation in method)
+        {
+            while (within.TryPeek(out ScopedOperation outer) && operation.Scope.Caller != outer.Scope)
+            {
+                within.Pop();
+            }
+
+            ILCall? call = operation.Scope.Flow.CallAt(operation.Index);
+            if (called is null ? operation.Code == OpCodes.Throw : call is not null && IsCallTo(call, called))
+            {
+                found.AddRange(within.Reverse().Append(operation).Except(found));
+            }
+
+            if (call is not null)
+            {
+                within.Push(operation);
+            }
+        }
+
+        return found;
+    }
+
+    /// <summary>The calls in the statement that the frame at a position called or threw from, in the order they run.</summary>
+    public IEnumerable<(ScopedOperation Operation, ILCall Call)> Calls(int frame) => Calls(Stopped(frame));
 
     private static IEnumerable<(ScopedOperation Operation, ILCall Call)> Calls(IReadOnlyList<ScopedOperation> operations) =>
         operations.Select(static o => (Operation: o, Call: o.Scope.Flow.CallAt(o.Index)!)).Where(static c => c.Call is not null);
@@ -54,7 +110,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         if (made.Count == 0)
         {
             // A method that ends with a call can leave the stack before it, and the compiler of the library puts short ones into others.
-            made = CallsTo(called, StatementOperations.WithCalled(caller, expressions));
+            made = CallsTo(called, caller.LacksMap ? Stopped(caller, called) : StatementOperations.WithCalled(caller, expressions));
         }
 
         if (made.Count > 1)

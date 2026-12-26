@@ -3595,14 +3595,14 @@ public sealed class CorpusLabelTests
     private static bool OnWindows(CorpusCase corpusCase) => corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows";
 
     /// <summary>
-    /// Asserts the value of a static field that is not a reference, where the dump holds it. Windows dumps of .NET 10 leave
-    /// out most of the runtime's loader heaps, which hold such values; the runtime keeps a type's static references on
-    /// the heap.
+    /// Asserts the value of a static field that is not a reference, where the dump holds it. Windows dumps of .NET 8 and
+    /// .NET 10 leave out most of the runtime's loader heaps, which hold such values; the runtime keeps a type's static
+    /// references on the heap.
     /// </summary>
     private static void AssertStaticValue<T>(CorpusCase corpusCase, T expected, T? value)
         where T : struct
     {
-        if (value is not null || !(OnWindows(corpusCase) && corpusCase.RuntimeMajorVersion == 10))
+        if (value is not null || !(OnWindows(corpusCase) && corpusCase.RuntimeMajorVersion is 8 or 10))
         {
             Assert.Equal(expected, value);
         }
