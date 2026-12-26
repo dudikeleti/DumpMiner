@@ -244,8 +244,9 @@ public sealed class StackReportTests
                     return;
                 }
 
-                // Whatever the dump keeps of a stub's map, its IL is in no file.
-                if (method.Name?.StartsWith("IL_STUB", StringComparison.Ordinal) == true)
+                // Whatever the dump keeps of a stub's map, its IL is in no file. The stub that calls a native method can
+                // carry that method's name.
+                if (method.Name?.StartsWith("IL_STUB", StringComparison.Ordinal) == true || method.Attributes.HasFlag(System.Reflection.MethodAttributes.PinvokeImpl))
                 {
                     Assert.Equal((null, IlOffsetNote.NoMap, null, SourceNote.NoIlOffset), (frame.IlOffset, frame.IlOffsetNote, frame.Source, frame.SourceNote));
                     return;

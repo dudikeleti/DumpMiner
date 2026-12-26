@@ -6,6 +6,7 @@ using System.Reflection.PortableExecutable;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
@@ -33,6 +34,7 @@ public sealed class ProgramFilesTests
         ["semaphore-workers"] = ["DM0004"],
         ["finalizer-asleep"] = ["DM0005"],
         ["async-hang"] = [],
+        ["timed-queries-in-progress"] = ["DM0011"],
         ["async-lock-leak"] = ["DM0010"],
         ["async-static-gate"] = ["DM0010"],
         ["async-waits"] = ["DM0010"],
@@ -45,6 +47,8 @@ public sealed class ProgramFilesTests
         ["timer-leak-loops"] = ["DM0105"],
         ["assemblies-loaded-again"] = ["DM0201"],
     };
+
+    private static readonly Regex NoName = new(@"\S*\.dll!0x[0-9a-f]{8}\S*");
 
     private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
@@ -71,7 +75,7 @@ public sealed class ProgramFilesTests
         Assert.Equal((null, filesHere.Modules), (notHere.Folder, notHere.Modules));
         Assert.Contains(FromFile(application, otherBuild: false), notHere.NotFound);
         Assert.Equal(notHere.Modules - notHere.Readable, notHere.NotFound.Sum(static f => f.Count));
-        HashSet<string> otherwise = SaidOtherwise(here, without, application);
+        HashSet<string> otherwise = SaidOtherwise(here, without);
         if (OperatingSystem.IsWindows() && !corpusCase.IsNetFramework)
         {
             // Other dumps hold the program's IL, or the pages of it that also hold what the runtime reads: which ones is up
@@ -93,8 +97,13 @@ public sealed class ProgramFilesTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var without = new DumpWithoutCode(corpusCase);
+        AnalysisReport here = Analyze(corpusCase, corpusCase.DumpPath);
 
-        Assert.Equal(Scenarios[corpusCase.Scenario].ToHashSet(), SaidOtherwise(Analyze(corpusCase, corpusCase.DumpPath), Analyze(corpusCase, without.Path), corpusCase.ProgramFile));
+        Assert.Equal(Scenarios[corpusCase.Scenario].ToHashSet(), SaidOtherwise(here, Analyze(corpusCase, without.Path)));
+
+        // As a heap dump of Windows on such a computer, which has no names either.
+        using var unnamed = new DumpWithoutCode(corpusCase, withNames: false);
+        Assert.Superset(Scenarios[corpusCase.Scenario].ToHashSet(), SaidOtherwise(here, Analyze(corpusCase, unnamed.Path)));
     }
 
     /// <summary>A computer without the program's files often has none of the names in them either: a heap dump of Windows lacks those.</summary>
@@ -292,14 +301,15 @@ public sealed class ProgramFilesTests
 
     // The rules that do not say the same without the program's files. Each names the file whose code it lacks: where it now
     // decides nothing, where it reports what it did not report before, and where it reports less than before.
-    private static HashSet<string> SaidOtherwise(AnalysisReport here, AnalysisReport without, string application)
+    private static HashSet<string> SaidOtherwise(AnalysisReport here, AnalysisReport without)
     {
         HashSet<string> rules = [];
+        string[] lacking = [.. without.Dump!.ProgramFiles!.NotFound.Select(static f => f.Name)];
         foreach ((RuleRun before, RuleRun after) in here.Rules.Zip(without.Rules))
         {
             string[] saidBefore = [.. here.Findings.Where(f => f.RuleId == before.RuleId).Select(f => Said(here, f))];
             Finding[] findings = [.. without.Findings.Where(f => f.RuleId == before.RuleId)];
-            if (before.Outcome == after.Outcome && saidBefore.SequenceEqual(findings.Select(f => Said(without, f))))
+            if (before.Outcome == after.Outcome && saidBefore.Length == findings.Length && findings.All(f => IsAmong(saidBefore, Said(without, f))))
             {
                 continue;
             }
@@ -312,16 +322,20 @@ public sealed class ProgramFilesTests
             }
 
             Assert.All(
-                findings.Where(f => findings.Length < saidBefore.Length || !saidBefore.Contains(Said(without, f))),
+                findings.Where(f => findings.Length < saidBefore.Length || !IsAmong(saidBefore, Said(without, f))),
                 f => AssertNames(Said(without, f)));
         }
 
         return rules;
 
+        // Without its name a type or a method is shown by its file and its token.
+        static bool IsAmong(string[] texts, string text) =>
+            texts.Contains(text) || (NoName.IsMatch(text) && texts.Any(t => Regex.IsMatch(t, $"^{string.Join(".+?", NoName.Split(text).Select(Regex.Escape))}$", RegexOptions.Singleline)));
+
         void AssertNames(string? text)
         {
             Assert.Contains("either the dump nor this machine has the code of ", text, StringComparison.Ordinal);
-            Assert.Contains(application, text, StringComparison.Ordinal);
+            Assert.Contains(lacking, f => text!.Contains(f, StringComparison.Ordinal));
         }
     }
 

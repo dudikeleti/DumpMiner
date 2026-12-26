@@ -18,7 +18,7 @@ internal sealed class CalledByDelegateScenario : Scenario
 
     private CalledByDelegateScenario(bool endless) => _endless = endless;
 
-    /// <summary>Three couriers ask for an order in a loop, without a pause.</summary>
+    /// <summary>Three couriers ask for their order in a loop, without a pause.</summary>
     public static CalledByDelegateScenario BusyWait { get; } = new(endless: true);
 
     /// <summary>Trap: two threads run a long query each, through the step that times them.</summary>
@@ -27,12 +27,12 @@ internal sealed class CalledByDelegateScenario : Scenario
     public override string Name => _endless ? "busy-wait" : "timed-queries-in-progress";
 
     public override string Title => _endless
-        ? "Three threads wait for an order by asking again and again"
+        ? "Three threads wait for an order each by asking again and again"
         : "Two threads run a long query each, through the step that times them (trap)";
 
     public override string Description => _endless
-        ? "Each of three couriers has a thread that waits for an order in Waiting.Until, which calls Enumerable.Any on the " +
-          "empty queue through a delegate, in a loop without a pause. Each keeps a processor busy for as long as no order comes."
+        ? "Each of three couriers has a thread that waits for an order in Waiting.Until, which asks Queue.Contains through a " +
+          "delegate whether the order is ready, in a loop without a pause. None ever is, so each keeps a processor busy."
         : "QueryLog.Timed calls each query through a delegate and notes how long it took. One thread is in the highest of " +
           "the readings of an archive, Enumerable.Max, and another in the lowest, Enumerable.Min. Both end after some " +
           "time. Both have QueryLog.Timed on their stacks, which only passes them on, and each was started by a lambda of " +
@@ -48,7 +48,7 @@ internal sealed class CalledByDelegateScenario : Scenario
     public override JsonObject Arrange(ScenarioContext context)
     {
         Thread[] threads = _endless
-            ? [.. Enumerable.Range(1, Couriers).Select(static c => ScenarioContext.StartThread($"Courier {c}", OrderDesk.Deliver))]
+            ? [.. Enumerable.Range(1, Couriers).Select(static c => ScenarioContext.StartThread($"Courier {c}", () => OrderDesk.Deliver(-c)))]
             :
             [
                 ScenarioContext.StartThread("Highest reading", static () => QueryLog.Timed("highest", MeterArchive.Readings.Max)),

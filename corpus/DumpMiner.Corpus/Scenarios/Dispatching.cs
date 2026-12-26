@@ -5,16 +5,17 @@ using System.Runtime.CompilerServices;
 
 namespace DumpMiner.Corpus.Scenarios.Dispatching;
 
-/// <summary>The orders that no courier has yet.</summary>
+/// <summary>The orders that are ready for a courier.</summary>
 internal static class OrderDesk
 {
-    private static readonly Queue<int> Open = new();
+    private static readonly Queue<int> Ready = new(Enumerable.Range(1, 1_000));
+    private static readonly List<int> OnTheWay = [];
 
-    /// <summary>A courier's work: takes an order as soon as there is one.</summary>
-    public static void Deliver()
+    /// <summary>A courier's work: takes an order along as soon as it is ready.</summary>
+    public static void Deliver(int order)
     {
-        Waiting.Until(Open.Any);
-        Open.Dequeue();
+        Waiting.Until(Ready.Contains, order);
+        OnTheWay.Add(order);
     }
 }
 
@@ -27,10 +28,10 @@ internal static class Waiting
 
     /// <summary>The bug: asks again and again, without a pause between two questions.</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    public static void Until(Func<bool> condition)
+    public static void Until(Func<int, bool> happened, int what)
     {
         Interlocked.Increment(ref _running);
-        while (!condition())
+        while (!happened(what))
         {
         }
     }

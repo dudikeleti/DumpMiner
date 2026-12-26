@@ -9,11 +9,15 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Dumps;
 
 /// <summary>
-/// The fields of types whose metadata is in neither the dump nor a file on this machine, as in a heap dump of Windows that is
-/// read without the program's files. The runtime's library describes none of them, since it asks the metadata for the type that
-/// a field is declared with, and ClrMD then gives such a type no fields at all: no static field that keeps a cache, and no task
-/// that an async method awaits. The runtime's own record of a field says all but the field's name and its declared type
-/// (<see cref="FieldRecordLayout"/>), so ClrMD gets the field from there, with no name and only its element type.
+/// The fields that the runtime's library cannot describe. ClrMD leaves out such a field and those after it in its type.
+/// <para>
+/// In a heap dump of Windows that is read without the program's files, it is all fields of the program's types, since the
+/// library asks the metadata for the type that a field is declared with, and that is in neither the dump nor a file on this
+/// machine: no static field that keeps a cache, and no task that an async method awaits. In any other dump it can be one
+/// field, whose declared type the library looks for in memory that the dump lacks.
+/// </para>
+/// The runtime's own record of a field says all but the field's name and its declared type
+/// (<see cref="FieldRecordLayout"/>), so ClrMD gets the field from there.
 /// </summary>
 internal sealed unsafe class FieldRecords : IDisposable
 {
@@ -29,49 +33,60 @@ internal sealed unsafe class FieldRecords : IDisposable
     private static readonly ConcurrentDictionary<nint, FieldRecords> OfLibraries = [];
 
     // A copy of the library's table of methods for each library that the process loads. ClrMD calls through it as long as it
-    // holds the library, also when it lets go of it, so none is freed.
+    // holds the library, also when it lets go of it, so none is freed. Another version of the library can be loaded later where
+    // one was, so a copy is made again when it is not of the table that is there now.
     private static readonly ConcurrentDictionary<nint, nint> Tables = [];
 
     private readonly nint _library;
     private readonly IDataReader _memory;
-    private readonly FieldRecordLayout _layout;
 
-    private FieldRecords(nint library, ClrRuntime runtime, FieldRecordLayout layout)
+    // Most dumps never ask for it: the library describes every field.
+    private readonly Lazy<FieldRecordLayout?> _layout;
+
+    private FieldRecords(nint library, ClrRuntime runtime)
     {
         _library = library;
         _memory = runtime.DataTarget.DataReader;
-        _layout = layout;
+        _layout = new(() => FieldRecordLayout.Of(runtime, library));
     }
 
+    /// <summary>Whether the runtime keeps its records in a layout that is known. When not, the fields stay left out.</summary>
+    public bool AreReadable => _layout.Value is not null;
+
     /// <summary>
-    /// Has ClrMD read the fields that the runtime's library does not describe from the runtime's records. Null, and nothing
-    /// is changed, when this version of ClrMD does not keep the library where it is looked for, or when the records are not in
-    /// a layout that is known.
+    /// Has ClrMD read the fields that the runtime's library does not describe from the runtime's records; to be called before
+    /// ClrMD has read the fields of a type. Null, and nothing is changed, when this version of ClrMD does not keep the library
+    /// where it is looked for.
     /// </summary>
     public static FieldRecords? Read(ClrRuntime runtime)
     {
         object? sos = Wrapper(runtime);
-        if (LibraryOf(sos) is not (not 0 and var library) || sos!.GetType().BaseType?.GetField("_unknownVTable", Hidden) is not { FieldType.IsPointer: true } table
-            || FieldRecordLayout.Of(runtime, library) is not { } layout)
+        if (LibraryOf(sos) is not (not 0 and var library) || sos!.GetType().BaseType?.GetField("_unknownVTable", Hidden) is not { FieldType.IsPointer: true } table)
         {
             return null;
         }
 
         var original = (nint)Pointer.Unbox(table.GetValue(sos)!);
-        nint* extended = (nint*)Tables.GetOrAdd(original, static original =>
-        {
-            nint* copy = (nint*)NativeMemory.Alloc(Methods, (nuint)sizeof(nint));
-            new ReadOnlySpan<nint>((void*)original, Methods).CopyTo(new Span<nint>(copy, Methods));
-            copy[GetFieldDescData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.FieldDescData*, int>)&Describe;
-            return (nint)copy;
-        });
+        nint extended = Tables.AddOrUpdate(original, Extended, static (original, copy) => IsOf(original, copy) ? copy : Extended(original));
 
-        var records = new FieldRecords(library, runtime, layout);
+        var records = new FieldRecords(library, runtime);
         OfLibraries[library] = records;
-        table.SetValue(sos, Pointer.Box(extended, table.FieldType));
-        runtime.FlushCachedData();
+        table.SetValue(sos, Pointer.Box((void*)extended, table.FieldType));
         return records;
     }
+
+    private static nint Extended(nint original)
+    {
+        nint* copy = (nint*)NativeMemory.Alloc(Methods, (nuint)sizeof(nint));
+        Of(original).CopyTo(new Span<nint>(copy, Methods));
+        copy[GetFieldDescData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.FieldDescData*, int>)&Describe;
+        return (nint)copy;
+    }
+
+    private static bool IsOf(nint original, nint copy) =>
+        Of(original)[..GetFieldDescData].SequenceEqual(Of(copy)[..GetFieldDescData]) && Of(original)[(GetFieldDescData + 1)..].SequenceEqual(Of(copy)[(GetFieldDescData + 1)..]);
+
+    private static ReadOnlySpan<nint> Of(nint table) => new((void*)table, Methods);
 
     /// <summary>The runtime's library as ClrMD holds it, an <c>ISOSDacInterface</c>; 0 when this version of ClrMD keeps it elsewhere.</summary>
     internal static nint LibraryOf(ClrRuntime runtime) => LibraryOf(Wrapper(runtime));
@@ -92,7 +107,7 @@ internal sealed unsafe class FieldRecords : IDisposable
         try
         {
             return result == Done || data is null || !OfLibraries.TryGetValue(library, out FieldRecords? records) ? result
-                : records._layout.Describe(records._memory, field) is { } described ? Give(described, data)
+                : records._layout.Value?.Describe(records._memory, field) is { } described ? Give(described, data)
                 : result;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

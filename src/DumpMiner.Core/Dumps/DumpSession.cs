@@ -248,6 +248,12 @@ public sealed partial class DumpSession : IDisposable
                 EntryAssembly = DumpOrigin.EntryAssembly(target, kept),
             };
             var session = new DumpSession(dump, kept?.DataTarget ?? target, kept, keptDac, options.VerifyDacSignature, files, map, owned);
+            FieldRecords? fields = kept is null ? null : FieldRecords.Read(kept);
+            if (fields is not null)
+            {
+                owned.Add(fields);
+            }
+
             if (kept is not null)
             {
                 MetadataNames.Add(session, kept);
@@ -259,18 +265,7 @@ public sealed partial class DumpSession : IDisposable
             }
 
             ProgramFiles? programFiles = ProgramFiles.Read(session, cancellationToken);
-            if (kept is not null && programFiles is { NotFound.Count: > 0 })
-            {
-                if (FieldRecords.Read(kept) is { } records)
-                {
-                    owned.Add(records);
-                }
-                else
-                {
-                    session.LacksFields = true;
-                }
-            }
-
+            session.LacksFields = kept is not null && programFiles is { NotFound.Count: > 0 } && fields is not { AreReadable: true };
             session.Summary = dump with { ProgramFiles = programFiles, SymbolNotes = files.Notes };
             return session;
         }

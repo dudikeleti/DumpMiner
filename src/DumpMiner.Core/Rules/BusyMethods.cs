@@ -69,6 +69,10 @@ internal sealed class BusyMethods(DumpSession? session, ClrRuntime runtime)
         return code;
     }
 
+    /// <summary>The file with the code of the method that <see cref="CodeOf"/> starts with, when nothing has that code, so whether it only passed the thread on is not known.</summary>
+    public string? NotRead(ThreadActivity activity) =>
+        Of(activity).FirstOrDefault() is { Method: { } method, Index: > 0 and var index } && !MatchesRegex(activity, index) && _code?.Lacks(method) == true ? CodeTarget.FileName(method.Type.Module) : null;
+
     private bool PassesOn(ThreadActivity activity, ClrMethod method, int index)
     {
         if (_code is null || index == 0)

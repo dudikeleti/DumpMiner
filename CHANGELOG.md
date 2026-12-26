@@ -509,7 +509,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   first assembly, also when it lacked a part of its heap besides.
 - `stack` said of a stub that .NET makes, such as the one that resumes an async method on
   .NET 11, that the thread is in the method's prolog, or that its map could not be read.
-  It now says that no IL belongs to the instruction (`no-map`).
+  It now says that no IL belongs to the instruction (`no-map`). The same goes for the stub
+  that calls a P/Invoke method, for which `stack` and `method` gave IL offsets although such
+  a method has no IL.
+- A type had only some of its fields, without a word, when the dump lacks what the runtime
+  keeps about the type that one of its fields is declared with: that one and those after it
+  were left out. They are now read from the runtime's own record of each field.
 - On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
   native code. It now names the method that called it, and the P/Invoke beside it, as on
   .NET 10.

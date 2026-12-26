@@ -200,11 +200,14 @@ public sealed record MethodReport
         // After tiered compilation the runtime can keep the map of another version of the code than the one it records
         // as current; such a map would point at no instruction of this code. An entry can also start where the code ends
         // (.NET Framework keeps one that runs past it), which is no instruction of this code either.
-        // The wrapper of an async method, when precompiled, has a map to the IL the runtime wrote for it, not to the method's.
+        // The wrapper of an async method, when precompiled, has a map to the IL the runtime wrote for it, not to the method's,
+        // and so has the stub that calls a native method, which has no IL at all.
         bool wrapper = session.AsyncMethods?.IsWrapper(method.MethodDesc) == true;
-        ILToNativeMap[] map = wrapper ? [] : [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
+        bool native = FatalErrors.IsPInvoke(method);
+        ILToNativeMap[] map = wrapper || native ? [] : [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
         string? mapNote = code.Length == 0 || map.Length > 0 ? null
             : wrapper ? "This code is the wrapper that the runtime writes around an async method, for callers that want its task. It is not compiled from the method's IL: the method has another descriptor, whose code is."
+            : native ? "This code is the stub that the runtime writes to call the native method. It is not compiled from IL of the module."
             : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
             : "The runtime kept no IL-to-native map of this code.";
         (MethodDisassembly? disassembly, string? disassemblyNote) = NativeDisassembler.Disassemble(session, runtime, method, code);

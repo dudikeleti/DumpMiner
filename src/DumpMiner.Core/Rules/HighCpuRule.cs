@@ -325,6 +325,9 @@ internal sealed class HighCpuRule : IRule
             messageFormat: longestInput is not null ? RegexWithoutTimeout : caller is not null ? InLibrary : null,
             doubt: longestInput is null
                 ? "One dump shows one moment, and threads busy with work that ends look the same; dumps taken seconds apart that show these threads in this method again show that the work does not end."
+                    + (threads.Select(busy.NotRead).FirstOrDefault(static f => f is not null) is { } file
+                        ? $" Neither the dump nor this machine has the code of {file}, which would show whether the method only passes the threads on, each to work of its own."
+                        : "")
                 : "One dump shows one moment, and long matches that end look the same; dumps taken seconds apart that show these threads in the same matches again show that the matches backtrack without end.");
     }
 

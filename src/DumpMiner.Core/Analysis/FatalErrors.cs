@@ -388,7 +388,7 @@ internal static class FatalErrors
         .TakeWhile(f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is { } m && (IsStub(m) || IsPInvoke(m)))
         .FirstOrDefault(f => f.Method is { } m && !IsStub(m) && (f.FrameName == HeapGraph.NativeCallFrame || IsPInvoke(m)))?.Method;
 
-    private static bool IsPInvoke(ClrMethod method) => (method.Attributes & System.Reflection.MethodAttributes.PinvokeImpl) != 0;
+    internal static bool IsPInvoke(ClrMethod method) => (method.Attributes & System.Reflection.MethodAttributes.PinvokeImpl) != 0;
 
     private static bool IsStub(ClrMethod method) => IsStub(method.Type.DisplayName, method.Name);
 

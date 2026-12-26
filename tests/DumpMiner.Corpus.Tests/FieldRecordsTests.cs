@@ -44,6 +44,31 @@ public sealed class FieldRecordsTests
     }
 
     /// <summary>
+    /// The runtime's library looks for the type that a field is declared with, and can need memory for it that the dump lacks.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Every_type_has_the_fields_that_the_runtime_counts(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        nint library = FieldRecords.LibraryOf(runtime);
+        IDataReader memory = runtime.DataTarget.DataReader;
+        ulong length = (ulong)memory.PointerSize + (2 * sizeof(uint));
+
+        string[] lacking = [.. from type in runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(t => runtime.GetTypeByMethodTable(t.MethodTable)).OfType<ClrType>()
+            let known = DacProcess.MethodTableAt(library, type.MethodTable)
+            where known is { InstanceFields: not null, StaticFields: not null }
+            let found = type.Fields.Length + type.StaticFields.Length + type.ThreadStaticFields.Length
+            where found != known.InstanceFields + known.StaticFields
+            let next = known.FirstField + (length * (ulong)(type.Fields.Count(f => f.ContainingType == type) + type.StaticFields.Length + type.ThreadStaticFields.Length))
+            select $"{type.DisplayName} has {found} of {known.InstanceFields} and {known.StaticFields} fields; the dump {(memory.Read(next, out uint _) ? "has" : "lacks")} the record of the next."];
+
+        Assert.Empty(lacking);
+    }
+
+    /// <summary>
     /// Another version of the runtime can keep other bits in its records. Read as another version's, they would give wrong
     /// fields without a word, so the records of the runtime's own types have to agree with what its library says of them.
     /// </summary>
