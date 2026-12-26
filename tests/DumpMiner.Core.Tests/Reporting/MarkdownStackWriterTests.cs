@@ -55,6 +55,18 @@ public sealed class MarkdownStackWriterTests
         Assert.Contains("| 4 | libcoreclr.so+0x3b1e69, where the thread was interrupted |", markdown, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_stack_that_ends_for_want_of_memory_says_that_the_thread_did_not_start_there()
+    {
+        StackReport report = Golden();
+        ThreadFrame last = report.Frames!.Items[4] with { UnwindNote = UnwindNote.CallerMemoryMissing };
+
+        string markdown = Write(report with { Frames = report.Frames with { Items = [last] } });
+
+        Assert.Contains("Frame 4 is not where the thread started: the frames past it are not shown, because the dump lacks", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Where native frames could not be followed further", markdown, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(UnwindNote.ImageNotFound, "its module is not in the dump, and no file of the same build was found")]
     [InlineData(UnwindNote.NotInModule, "its code is in no module")]

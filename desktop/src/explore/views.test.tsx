@@ -416,6 +416,9 @@ describe('ThreadsView', () => {
         expect(unwindNoteWords('no-caller-registers')).toBe(
             'The native frames past this one are not shown: native code called it; the runtime kept no record of the caller’s registers, and DumpMiner reads unwind information only for precompiled methods.',
         );
+        expect(unwindNoteWords('caller-memory-missing')).toBe(
+            'This is not where the thread started. The frames past this one are not shown: the dump lacks what .NET needs to find them, such as what it keeps about the caller’s code.',
+        );
         expect(unwindNoteWords('from-a-newer-engine')).toBe('The native frames past this one are not shown: native unwinding could not go on.');
         expect(foundByWords('from-a-newer-engine')).toBe('found by native unwinding');
         expect(nativeWords({ ...native, symbolIsExact: false, symbolFrom: 'pdb' })).toBe(

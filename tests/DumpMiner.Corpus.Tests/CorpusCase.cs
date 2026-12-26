@@ -222,16 +222,22 @@ public sealed class CorpusCase
     /// <summary>
     /// Whether no frame shows which method of the program a thread runs. It stopped in native code that managed code called
     /// without a mark on the stack. Only native frames lead from there to the method, and DumpMiner does not read those on
-    /// macOS; on Windows the dump can lack the code they lead to (see <see cref="LacksItsCode"/>).
+    /// macOS; on Windows the dump can lack the code they lead to (see <see cref="LacksItsCode"/>), or that of a caller
+    /// further out, where the walk then ends: at managed code, which starts no thread but the main one.
     /// </summary>
-    public static bool StoppedWhereNoFrameShows(ClrThread thread) =>
-        (OperatingSystem.IsMacOS() || LacksItsCode(thread))
-        && !ThreadWalk.Frames(thread).Any(static f => f.Method is { } method && RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), Path.GetFileName(method.Type.Module.Name)));
+    public static bool StoppedWhereNoFrameShows(ClrThread thread)
+    {
+        ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread)];
+        return (OperatingSystem.IsMacOS() || LacksItsCode(thread))
+            && (!frames.Any(static f => f.Method is { } method && RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), Path.GetFileName(method.Type.Module.Name)))
+                || LacksItsCode(thread) && frames[^1].Kind == ClrStackFrameKind.ManagedMethod);
+    }
 
     /// <summary>
-    /// Whether the dump lacks what the runtime keeps about the code that a thread runs. Up to .NET 10 a heap dump of Windows
-    /// holds that only for the methods that the runtime's own walk of the stacks lists, and the walk lists none of a thread
-    /// that stopped in native code which managed code called without a mark on the stack.
+    /// Whether the dump can lack what the runtime keeps about the code that a thread runs. Up to .NET 10 a heap dump of
+    /// Windows holds that for the methods that the runtime's own walk of the stacks lists, and for some others, but not for
+    /// generic methods compiled while the process ran. The walk lists none of a thread that stopped in native code which
+    /// managed code called without a mark on the stack.
     /// </summary>
     public static bool LacksItsCode(ClrThread thread) =>
         thread.Runtime.DataTarget.DataReader is WalkContextReader reader && reader.TargetPlatform == OSPlatform.Windows

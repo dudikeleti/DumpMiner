@@ -397,7 +397,7 @@ export function foundByWords(source: string): string {
 
 export { symbolFromWords };
 
-const UNWIND_NOTES: Record<UnwindNote, string> = {
+const UNWIND_NOTES: Record<Exclude<UnwindNote, 'caller-memory-missing'>, string> = {
     'image-not-found': 'its module is not in the dump and no file of the same build was found, so its unwind information was not read',
     'no-unwind-info': 'its module records no unwind information for its function',
     'unwind-info-unreadable': 'its module’s unwind information for its function could not be read',
@@ -413,7 +413,11 @@ const UNWIND_NOTES: Record<UnwindNote, string> = {
 
 /** Why no frame is shown past this one toward the thread's start; nothing is guessed. A note from a newer engine gets a plain sentence. */
 export function unwindNoteWords(note: string): string {
-    const why = Object.hasOwn(UNWIND_NOTES, note) ? UNWIND_NOTES[note as UnwindNote] : 'native unwinding could not go on';
+    if (note === ('caller-memory-missing' satisfies UnwindNote)) {
+        return 'This is not where the thread started. The frames past this one are not shown: the dump lacks what .NET needs to find them, such as what it keeps about the caller’s code.';
+    }
+
+    const why = Object.hasOwn(UNWIND_NOTES, note) ? UNWIND_NOTES[note as keyof typeof UNWIND_NOTES] : 'native unwinding could not go on';
     return `The native frames past this one are not shown: ${why}.`;
 }
 

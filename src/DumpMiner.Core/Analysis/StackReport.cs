@@ -185,6 +185,8 @@ public sealed record StackReport
         ClrStackFrame? outermost = walk.Cut ? frames.LastOrDefault(f => f.Kind == ClrStackFrameKind.ManagedMethod) : null;
         string? variablesNote = frames.Length == 0 ? null : FrameVariables.WhyNotRead(session, thread, outermost, out dacWalk);
         using var variables = variablesNote is null ? new FrameVariables(session, runtime, sources, cancellationToken) : null;
+        bool lacksCaller = dacWalk is [.., { LacksCaller: true } last] && frames[^1] is { Kind: ClrStackFrameKind.ManagedMethod } end
+            && (last.StackPointer, last.InstructionPointer) == (end.StackPointer, end.InstructionPointer);
         ListPage page = ListPage.Of(entries.Count, options.Skip, options.Top);
         var items = new List<ThreadFrame>(page.Count);
         for (int i = page.Skip; i < page.Skip + page.Count; i++)
@@ -196,8 +198,13 @@ public sealed record StackReport
                 continue;
             }
 
-            var (index, unwindNote) = (RuntimeEntry)entries[i];
+            (int index, UnwindNote? unwindNote) = (RuntimeEntry)entries[i];
             ClrStackFrame frame = frames[index];
+            if (lacksCaller && index == frames.Length - 1)
+            {
+                unwindNote = UnwindNote.CallerMemoryMissing;
+            }
+
             ThreadFrame described = Describe(i, index == 0 ? null : frames[index - 1], frame, walk.RootsOf(frame), sources, session) with { RootsNote = walk.RootsNoteOf(frame), UnwindNote = unwindNote };
             if (variables is not null && frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: var method })
             {

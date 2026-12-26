@@ -122,7 +122,7 @@ public sealed partial class NativeStackAgreementTests
             if (thread.UnwindsManagedCode && !endsAtManagedCode && !debuggerEndsAtManagedCode)
             {
                 // Every native frame up to the managed frame, if any, past which DumpMiner says it finds no caller.
-                ulong end = frames.FirstOrDefault(f => f.UnwindNote == UnwindNote.NoCallerRegisters) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
+                ulong end = frames.FirstOrDefault(f => f.UnwindNote is UnwindNote.NoCallerRegisters or UnwindNote.CallerMemoryMissing) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
                 expected = [.. thread.Frames.Where(f => f.StackPointer < end && IsNativeFrame(f))];
                 actual = [.. frames.Where(f => f.Kind == FrameKind.Native).Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
                 scope = end == ulong.MaxValue ? "every frame" : $"up to managed frame at 0x{end:x}";
@@ -157,12 +157,14 @@ public sealed partial class NativeStackAgreementTests
             // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame
             // can unwinding reach managed code the runtime does not list: the code that overflowed, the exception
             // dispatcher's caller, or the code that called a precode or the write barrier. The debugger's next frame is that
-            // code too.
+            // code too. Only the heap dumps of Windows up to .NET 10 lack what the runtime's own walk needs.
             bool CallsManagedCode(ThreadFrame frame) =>
                 thread.Frames.IndexOf((Convert.ToUInt64(frame.InstructionPointer, 16), Convert.ToUInt64(frame.StackPointer, 16))) is var at and >= 0
                 && at + 1 < thread.Frames.Count && IsCompiled(thread.Frames[at + 1].InstructionPointer);
             Assert.All(frames, f => Assert.True(
-                f.UnwindNote is null or UnwindNote.NoCallerRegisters || f.UnwindNote == UnwindNote.ManagedCodeNotListed && !listsManagedCode && CallsManagedCode(f),
+                f.UnwindNote is null or UnwindNote.NoCallerRegisters
+                    || f.UnwindNote == UnwindNote.CallerMemoryMissing && windows && session.Runtime!.ClrInfo.Version.Major <= 10
+                    || f.UnwindNote == UnwindNote.ManagedCodeNotListed && !listsManagedCode && CallsManagedCode(f),
                 $"OS thread {thread.Id}, frame {f.Index} ({f.Name}): {f.UnwindNote}"));
         }
 

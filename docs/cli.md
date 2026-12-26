@@ -613,6 +613,12 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   runtime's walk of a thread whose stack overflowed lists no managed frame: its
   native frames end at the exception dispatcher, whose caller, the managed code
   that overflowed, gives it `managed-code-not-listed`.
+- The runtime's own walk can end early too, where the dump lacks what the runtime
+  keeps about the code of the next caller. The last managed frame then has
+  `caller-memory-missing`: the thread did not start there. A heap dump that .NET
+  10 writes on Windows lacks this for some code compiled while the process ran,
+  such as generic methods, below a thread that stopped in native code which .NET
+  calls without a mark on the stack.
 
 The corpus tests compare every native frame of every thread of every corpus dump
 with the platform's native debugger, by instruction and stack pointer: of Linux

@@ -94,6 +94,13 @@ public enum UnwindNote
     /// </summary>
     NoCallerRegisters,
 
+    /// <summary>
+    /// The runtime's walk ended at a managed frame because the dump lacks memory that it needs to find the caller, so no
+    /// frame past it is shown. A heap dump that .NET 10 writes on Windows lacks what the runtime keeps about some of the
+    /// code compiled while the process ran, such as that of generic methods.
+    /// </summary>
+    CallerMemoryMissing,
+
     /// <summary>The thread has more native frames than DumpMiner reads, as in runaway recursion.</summary>
     TooManyFrames,
 }

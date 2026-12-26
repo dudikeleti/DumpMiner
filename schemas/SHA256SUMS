@@ -287,7 +287,7 @@ cb2c315c7418a2e588743039fa3d5b94884046342cfc651fea18d08957b9a570  1.3/mcp-object
 d980a9cd63839b2042191fe51746bb8ee407f0cc77b4f84ad6409e2d9e29fec4  1.3/mcp-saved-memory.schema.json
 d663ef22b221fb7e7ea72f047316957a85c60d6fb98108ef2706165beeb31e66  1.3/mcp-saved-object.schema.json
 6aea56de23fac16cfe9abd4bc8c9652f65002639bab5ce7b09c62b5af279225b  1.3/mcp-segment-list.schema.json
-749da3f719a420d60636f0cee8e93c1d24850046b95d2250c1d42708ff84979b  1.3/mcp-stack.schema.json
+b789b89ae865256fc5243ef7467cbed9802609804db7cdd00c0c70cf09126bcf  1.3/mcp-stack.schema.json
 76bf0c9b5b53077b7551b32d365c22fbdabd1b5915293e58c25ea465b423670a  1.3/mcp-string-list.schema.json
 f3087164ab2828b689f8244b808da69be93f802e935892f15746818f0eedf0c9  1.3/mcp-sync-block-list.schema.json
 7eded8148a4573a04520ca36739840bf2dd6bac56d9ed8a2fffd776ce839af18  1.3/mcp-thread-list.schema.json
@@ -315,7 +315,7 @@ c76632c02a57eaec3b52372909eabf09dec02c5916cdef0fadb57970d385525c  1.3/reproduce-
 69678213f305b157ae2f2e8b42ae31c71eb897b28e4b3cfe4bf64a538c82bbb2  1.3/rule-catalog.schema.json
 3adf093aae8fb02f216540f7dca11d830a18be751e61c28a9d659678d42444fb  1.3/runtime-report.schema.json
 f41ae91d59c97d697492ac1c77729bc80d7f5bdad0e1d68cecd9f936195d0465  1.3/segment-report.schema.json
-51cd851f479440edf00f76be9908ae33b6ba8a96ef55216dac3a83b397f1a950  1.3/stack-report.schema.json
+63f020a351998d5876754ccb23bb3384eda8e7314a3d525af200026917497f36  1.3/stack-report.schema.json
 3e09d1a0aeaba100c79698152c88330101c3ec88346144ee16d4037f9fd1a6e2  1.3/string-report.schema.json
 8c188dcf03fe287d72e2d4f4337f5ef23c0aba9c32671782d79c513b765e2ea1  1.3/sync-block-report.schema.json
 22a1548fd5dae0c357bffce15c117da095c8c804d41b191e2028acb2da0621c5  1.3/thread-report.schema.json

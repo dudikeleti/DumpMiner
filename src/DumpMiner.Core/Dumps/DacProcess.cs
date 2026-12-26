@@ -29,6 +29,9 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int E_NOTIMPL = unchecked((int)0x80004001);
     private const int E_NOINTERFACE = unchecked((int)0x80004002);
 
+    // CORDBG_E_READVIRTUAL_FAILURE: the dump lacks memory that the library asked for.
+    private const int MemoryNotRead = unchecked((int)0x80131C49);
+
     private static readonly Guid IUnknown = new("00000000-0000-0000-C000-000000000046");
     private static readonly Guid ICLRDataTarget = new("3E11CCEE-D08B-43e5-AF01-32717A64DA03");
     private static readonly Guid ICLRRuntimeLocator = new("b760bf44-9377-4597-8be7-58083bdc5146");
@@ -449,6 +452,7 @@ internal sealed unsafe class DacProcess : IDisposable
         nint* methods = *(nint**)walk;
         byte* context = stackalloc byte[X64ContextSize];
         ulong interruption = 0;
+        int next = S_OK;
         do
         {
             uint size;
@@ -493,7 +497,12 @@ internal sealed unsafe class DacProcess : IDisposable
                 break;
             }
         }
-        while (((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk) == S_OK);
+        while ((next = ((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk)) == S_OK);
+
+        if (next == MemoryNotRead && frames is [.., var outermost])
+        {
+            frames[^1] = outermost with { LacksCaller = true };
+        }
 
         return frames;
     }
@@ -2028,12 +2037,18 @@ internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IR
     public ulong RuntimeFrame { get; init; }
 
     /// <summary>
+    /// Whether the library's walk ended at this frame because the dump lacks memory that it needs to find the caller, such
+    /// as what the runtime keeps about the caller's code.
+    /// </summary>
+    public bool LacksCaller { get; init; }
+
+    /// <summary>
     /// The frame without the values that differ in <paramref name="other"/>, the same frame read with other values in the
     /// registers that the dump lost.
     /// </summary>
     public DacFrame WithoutWhatChangedIn(DacFrame other)
     {
-        return new DacFrame(StackPointer, InstructionPointer, Unchanged(ReadArguments, other.ReadArguments), Unchanged(ReadLocals, other.ReadLocals)) { Registers = Registers, RuntimeFrame = RuntimeFrame };
+        return new DacFrame(StackPointer, InstructionPointer, Unchanged(ReadArguments, other.ReadArguments), Unchanged(ReadLocals, other.ReadLocals)) { Registers = Registers, RuntimeFrame = RuntimeFrame, LacksCaller = LacksCaller };
 
         static IReadOnlyList<DacVariable?>? Unchanged(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
             others is null || others.Count != variables?.Count ? variables

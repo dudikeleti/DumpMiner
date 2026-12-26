@@ -408,6 +408,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   call, and DM0013 names it, the instruction, and the memory that the pointer was read
   from. The same holds for a pointer to memory that is no code, for which `stack` left out
   the native callers.
+- `stack` said "native code called it" of the last frame it could show where the dump
+  lacks what the runtime keeps about that frame's caller. It now says that the thread did
+  not start there, and why the rest is missing (`caller-memory-missing`). A heap dump that
+  .NET 10 writes on Windows can lack this for generic methods.
 - DM0013 names the jump that went to an address that holds no code when the compiler put
   it at the end of a function in place of a call, which leaves that function off the
   stack. For Control Flow Guard's check of such a jump, it named the call before it.

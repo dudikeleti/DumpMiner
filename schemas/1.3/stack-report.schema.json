@@ -1254,6 +1254,10 @@
                     "description": "A managed frame whose caller is native code: the runtime keeps no record of the caller's registers there, and DumpMiner unwinds managed code only where its module holds precompiled unwind information, so the native frames past it are not shown."
                   },
                   {
+                    "const": "caller-memory-missing",
+                    "description": "The runtime's walk ended at a managed frame because the dump lacks memory that it needs to find the caller, so no frame past it is shown. A heap dump that .NET 10 writes on Windows lacks what the runtime keeps about some of the code compiled while the process ran, such as that of generic methods."
+                  },
+                  {
                     "const": "too-many-frames",
                     "description": "The thread has more native frames than DumpMiner reads, as in runaway recursion."
                   },

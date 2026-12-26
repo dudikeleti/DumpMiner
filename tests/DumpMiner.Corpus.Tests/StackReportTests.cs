@@ -20,6 +20,8 @@ public sealed class StackReportTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    public static TheoryData<string> DeadlockCases => CorpusCase.IdsOf("deadlock").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Every_thread_lists_the_runtime_s_frames_and_the_objects_each_holds_in_its_own_stack_memory(string id)
@@ -390,6 +392,43 @@ public sealed class StackReportTests
         Assert.True(!read || homes > 0, $"No reference of {id} has a home on the stack.");
         // A heap dump of Windows can lack the IL headers that list a method's locals.
         Assert.True(!read || named > 0 || !corpusCase.IsCorpusProgram || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
+    }
+
+    // As in a heap dump that .NET 10 writes on Windows, which lacks what comes before the code of some methods.
+    [Theory]
+    [MemberData(nameof(DeadlockCases))]
+    public void A_stack_ends_where_the_dump_lacks_the_code_of_the_caller_and_says_so(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64, "Memory is taken out of a Linux core only, and DumpMiner walks stacks with the runtime's library on x64.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            int thread;
+            ulong code;
+            ThreadFrame[] whole;
+            using (DumpSession session = Open(corpusCase))
+            {
+                (thread, ClrMethod caller) = session.Runtime!.Threads
+                    .SelectMany(static t => ThreadWalk.Frames(t).Select(static f => f.Method).OfType<ClrMethod>().Select(m => (t.ManagedThreadId, Method: m)))
+                    .First(static f => f.Method.Name?.Contains("<StartThread>", StringComparison.Ordinal) == true);
+                code = caller.HotColdInfo.HotStart;
+                whole = [.. StackReport.Read(session, thread, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+            }
+
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.Hide(copy, [(code - sizeof(ulong), code)]);
+            using var lacking = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            ThreadFrame[] shown = [.. StackReport.Read(lacking, thread, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+
+            Assert.DoesNotContain(whole, static f => f.UnwindNote == UnwindNote.CallerMemoryMissing);
+            Assert.Equal(whole.TakeWhile(static f => !f.Name.Contains("<StartThread>", StringComparison.Ordinal)).Select(static f => (f.Name, f.StackPointer)), shown.Select(static f => (f.Name, f.StackPointer)));
+            Assert.Equal(UnwindNote.CallerMemoryMissing, shown[^1].UnwindNote);
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
     }
 
     [Theory]

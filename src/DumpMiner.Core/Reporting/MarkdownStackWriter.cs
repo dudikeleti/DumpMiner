@@ -98,7 +98,7 @@ public static class MarkdownStackWriter
             }
         }
 
-        ThreadFrame[] stops = [.. frames.Items.Where(f => f.UnwindNote is not null)];
+        ThreadFrame[] stops = [.. frames.Items.Where(f => f.UnwindNote is not (null or UnwindNote.CallerMemoryMissing))];
         if (stops.Length > 0)
         {
             writer.WriteLine();
@@ -108,6 +108,12 @@ public static class MarkdownStackWriter
             {
                 writer.WriteLine(string.Create(Invariant, $"- Frame {frame.Index:N0}: {NoteText(frame.UnwindNote!.Value)}"));
             }
+        }
+
+        if (frames.Items.FirstOrDefault(static f => f.UnwindNote == UnwindNote.CallerMemoryMissing) is { } cut)
+        {
+            writer.WriteLine();
+            writer.WriteLine(string.Create(Invariant, $"Frame {cut.Index:N0} is not where the thread started: {NoteText(UnwindNote.CallerMemoryMissing)}"));
         }
 
         if (report.NativeFramesNote is { } nativeNote)
@@ -279,6 +285,7 @@ public static class MarkdownStackWriter
         UnwindNote.ManagedCodeNotListed => "its caller is managed code that the runtime's walk does not list.",
         UnwindNote.PassedManagedFrame => "unwinding went past a managed frame without reaching managed code, so it does not match the runtime's walk.",
         UnwindNote.NoCallerRegisters => "native code called it; the runtime kept no record of the caller's registers, and DumpMiner reads unwind information only for precompiled methods.",
+        UnwindNote.CallerMemoryMissing => "the frames past it are not shown, because the dump lacks what the runtime needs to find them, such as what it keeps about the caller's code.",
         UnwindNote.TooManyFrames => "the thread has more native frames than DumpMiner reads.",
         _ => $"{Words(note)}.",
     };
