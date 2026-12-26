@@ -455,7 +455,7 @@ public sealed class SyncBlockTable
 /// <param name="Waiters">Number of threads waiting to take it.</param>
 internal readonly record struct ThreadingLockState(bool Held, ulong OwnerId, bool OwnerIsManagedId, int Recursion, int Waiters)
 {
-    internal const string TypeName = "System.Threading.Lock";
+    private const string TypeName = "System.Threading.Lock";
 
     // Bits 0 to 6 of Lock._state are flags and the spinner count; the count of waiters starts at bit 7. The corpus pins
     // it: two threads deadlocked on two locks leave 129 (held, one waiter) in each, on .NET 10 and .NET 11 alike.
@@ -464,10 +464,16 @@ internal readonly record struct ThreadingLockState(bool Held, ulong OwnerId, boo
     // Bounds the walk of a condition's waiters on a damaged dump.
     private const int MaxMonitorWaiters = 100_000;
 
+    /// <summary>
+    /// Whether a type is .NET's lock. A program that also runs on .NET 8 or an earlier version often brings a class of this
+    /// name for it, whose lock is the monitor of an object.
+    /// </summary>
+    public static bool IsLock(ClrType? type) => type is { DisplayName: TypeName } && ClrMapping.IsCoreLibrary(ClrMapping.FileName(type.Module.Name));
+
     /// <summary>The state of the lock at <paramref name="address"/>; null when no <c>System.Threading.Lock</c> is there.</summary>
     public static ThreadingLockState? Read(ClrHeap heap, ulong address)
     {
-        if (heap.GetObjectType(address) is not { DisplayName: TypeName } type || type.GetFieldByName("_state") is not { } stateField)
+        if (heap.GetObjectType(address) is not { } type || !IsLock(type) || type.GetFieldByName("_state") is not { } stateField)
         {
             return null;
         }
@@ -492,7 +498,7 @@ internal readonly record struct ThreadingLockState(bool Held, ulong OwnerId, boo
     /// </summary>
     public static int? MonitorWaiters(ClrHeap heap, ulong address)
     {
-        if (heap.GetObjectType(address) is not { DisplayName: TypeName } type || type.GetFieldByName("_waitEventOrCondition") is not { } field)
+        if (heap.GetObjectType(address) is not { } type || !IsLock(type) || type.GetFieldByName("_waitEventOrCondition") is not { } field)
         {
             return null;
         }

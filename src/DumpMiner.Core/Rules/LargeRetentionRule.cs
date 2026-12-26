@@ -64,6 +64,7 @@ internal sealed class LargeRetentionRule : IRule
         ReferenceGraph graph = dominators.Graph;
         List<RootRetention> large = [];
         Dictionary<string, RootRetention> threadStatics = new(StringComparer.Ordinal);
+        long unnamed = 0;
         for (int node = ReferenceGraph.VirtualRoot + 1; node < graph.FirstObject; node++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -84,6 +85,10 @@ internal sealed class LargeRetentionRule : IRule
             else if (retention.Bytes >= threshold)
             {
                 large.Add(retention);
+            }
+            else if (root.Kind == RootKind.Handle && heap.GetObject(root.Object).Type?.DisplayName == "System.Object[]")
+            {
+                unnamed += retention.Bytes;
             }
         }
 
@@ -116,6 +121,15 @@ internal sealed class LargeRetentionRule : IRule
         if (findings.Count > 0 || cited.Count > 0)
         {
             return new Detected(findings) { ReportedBy = cited, Note = cited.Count > 0 ? string.Join(" ", notes) : null, ExactNote = cited.Count > 0 ? string.Join(" ", exactNotes) : null };
+        }
+
+        // The values of one thread-static field, on all threads, may be among these.
+        if (unnamed >= threshold && StaticStorage.Of(context.Runtime).FilesOfThreadStatics is { Count: > 0 } files)
+        {
+            string NotTold(Func<long, string> size) =>
+                $"GC handles to arrays keep {size(unnamed)} alive together. A thread of this runtime keeps the values of its thread-static fields in such arrays, but neither the dump nor this machine has the code of "
+                + $"{RuleSupport.List(files)}, which would show whether they are those of one field.";
+            return new Inconclusive(OutcomeReason.ImageNotFound, NotTold(Bytes)) { ExactReason = NotTold(ExactBytes) };
         }
 
         string NoneLarge(Func<long, string> size) => $"No static field, thread-static field or GC handle keeps {size(threshold)} alive by itself ({SignificantBytesReason(heap.LiveBytes, size: size)}).";

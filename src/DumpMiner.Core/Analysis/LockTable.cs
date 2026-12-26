@@ -216,7 +216,7 @@ internal sealed class LockTable
     private (Candidate Candidate, bool Idle)? NotHeldBy(ThreadActivity activity, ulong value) =>
         _heap.GetSegmentByAddress(value) is not null && _heap.GetObject(value) is { IsValid: true } obj &&
         Probe(obj) is { } candidate && candidate.Owner?.Address != activity.Thread.Address
-            ? (candidate, obj.Type?.DisplayName == ThreadingLockState.TypeName && obj.TryReadField("_state", out uint state) && state == 0)
+            ? (candidate, ThreadingLockState.IsLock(obj.Type) && obj.TryReadField("_state", out uint state) && state == 0)
             : null;
 
     /// <summary>
@@ -287,7 +287,7 @@ internal sealed class LockTable
             return new Candidate(obj.Address, obj, _monitorsWithLock.Contains(obj.Address) ? LockKind.ThreadingLock : LockKind.SyncBlock, monitorOwner);
         }
 
-        if (obj.Type?.DisplayName != ThreadingLockState.TypeName)
+        if (!ThreadingLockState.IsLock(obj.Type))
         {
             return null;
         }
