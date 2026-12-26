@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using Iced.Intel;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Native;
@@ -61,6 +62,19 @@ internal sealed class X64Registers
         value = _values[register];
         return IsKnown(register);
     }
+
+    /// <summary>The value of a general-purpose register, or of the part of one that <paramref name="register"/> names; null when not known, and for any other register.</summary>
+    public ulong? ValueOf(Register register) =>
+        register.IsGPR() && register.GetFullRegister() - Register.RAX is >= 0 and < Count and var number && TryGet(number, out ulong value)
+            ? register.GetSize() switch
+            {
+                1 when register is >= Register.AH and <= Register.BH => (value >> 8) & 0xff,
+                1 => value & 0xff,
+                2 => value & 0xffff,
+                4 => value & 0xffffffff,
+                _ => value,
+            }
+            : null;
 
     public void Set(int register, ulong value)
     {

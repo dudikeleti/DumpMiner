@@ -184,8 +184,9 @@ internal sealed class PeUnwindTable : UnwindTable
 
         if (machineFrame)
         {
+            // An exception stops a thread at address 0 when it called a function through a null pointer.
             caller.RipIsExact = true;
-            return caller.Rip == 0 ? UnwindStep.Outermost : UnwindStep.Found(caller, NativeFrameSource.InterruptedContext);
+            return UnwindStep.Found(caller, NativeFrameSource.InterruptedContext);
         }
 
         return UnwindStep.ReturnAddress(caller, stack, NativeFrameSource.UnwindTable);

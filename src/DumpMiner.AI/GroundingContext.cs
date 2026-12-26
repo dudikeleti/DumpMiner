@@ -330,7 +330,7 @@ internal sealed class GroundingContext : IGrounding
         ["pointerOrigin"] = fault.PointerOrigin is { } origin
             ? new JsonObject { ["register"] = origin.Register, ["method"] = origin.Method.Name, ["name"] = origin.Name, ["isArgument"] = origin.IsArgument }
             : null,
-        ["call"] = fault.Call is { } call ? new JsonObject { ["location"] = call.Location, ["text"] = call.Text } : null,
+        ["call"] = fault.Call is { } call ? new JsonObject { ["location"] = call.Location, ["function"] = call.Function, ["text"] = call.Text } : null,
         ["guardCheckedTarget"] = fault.GuardCheckedTarget,
 
         // The message is added by the projection, which withholds it unless exception messages are included.

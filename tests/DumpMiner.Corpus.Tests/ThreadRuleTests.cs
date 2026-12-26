@@ -426,6 +426,81 @@ public sealed class ThreadRuleTests
         }
     }
 
+    // The memory that was called follows a page that may be run, whose protection the runtime's dump on Linux gives it. The
+    // signal says that this one may not be run; a minidump holds the protection that Windows gave it.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_call_to_memory_that_may_not_be_run_is_not_said_to_be_allowed(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "data-run-as-code")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase);
+
+        JsonObject facts = corpusCase.Facts;
+        string at = facts["faultAddress"]!.GetValue<string>();
+        string caller = facts["caller"]!.GetValue<string>();
+        bool linux = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux";
+        Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0013");
+        NativeFault fault = Assert.IsType<NativeFault>(Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<FatalErrorEvidence>()).Fault);
+        FaultCall call = Assert.IsType<FaultCall>(fault.Call);
+        Assert.StartsWith($"{caller}+0x", call.Location, StringComparison.Ordinal);
+        Assert.Equal(
+            $"Thread {facts["thread"]!["managedThreadId"]!.GetValue<int>()} ended the process with {(linux ? "signal 11 (SIGSEGV, an access to memory it may not touch)" : "exception 0xc0000005 (an access violation)")}, running code at address {at}, memory the dump shows holding data, not code, in the call at {call.Location}, called from {caller}.",
+            finding.Message.Text);
+        FaultAddress address = Assert.IsType<FaultAddress>(fault.Address);
+        Assert.Equal((at, FaultAddressKind.NotExecutable, linux ? null : "rw-"), (address.Address, address.Kind, address.Protection));
+        Assert.StartsWith($"Address {at} holds data, which may not be run as code:", fault.Explanation[1], StringComparison.Ordinal);
+    }
+
+    // No frame can be unwound at address 0 itself: only the return address on top of the stack leads to the call.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_call_through_a_null_function_pointer_is_shown_with_the_code_that_made_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "null-callback")
+        {
+            return;
+        }
+
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        AnalysisReport report = Analyze(corpusCase);
+
+        JsonObject facts = corpusCase.Facts;
+        int thread = facts["thread"]!["managedThreadId"]!.GetValue<int>();
+        string caller = facts["caller"]!.GetValue<string>();
+        string? native = facts["nativeMethod"]?.GetValue<string>();
+        Finding finding = Assert.Single(report.Findings, f => f.RuleId == "DM0013");
+        NativeFault fault = Assert.IsType<NativeFault>(Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<FatalErrorEvidence>()).Fault);
+        FaultCall call = Assert.IsType<FaultCall>(fault.Call);
+        Assert.StartsWith("call ", call.Text, StringComparison.Ordinal);
+        Assert.Equal(("0x0", FaultAddressKind.NearNull), (fault.Address?.Address, fault.Address?.Kind));
+        Assert.Equal(
+            native is null
+                ? $"Thread {thread} ended the process with exception 0xc0000005 (an access violation), running code at address 0x0, a null pointer, in the call at {call.Location}, called from {caller}."
+                : $"Thread {thread} ended the process with signal 11 (SIGSEGV, an access to memory it may not touch), running code at address 0x0, a null pointer, in the call at {call.Location}, which {caller} called through {native}.",
+            finding.Message.Text);
+
+        // The stack goes on from address 0 to the function that made the call, and from there to the managed code.
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
+        ThreadFrame[] frames = [.. StackReport.Read(session, thread, new StackOptions { Top = 0 }, cancellationToken).Frames!.Items];
+        int stopped = Array.FindIndex(frames, static f => f.InstructionPointer == "0x0");
+        Assert.True(stopped >= 0, string.Join('\n', frames.Select(static f => f.Name)));
+        Assert.Null(frames[stopped].UnwindNote);
+        int called = Array.FindIndex(frames, f => f.Method?.Name == caller);
+        ThreadFrame[] between = [.. frames[(stopped + 1)..called].Where(static f => f.Kind == FrameKind.Native)];
+        if (native is not null)
+        {
+            Assert.NotEmpty(between);
+            Assert.All(between, static f => Assert.StartsWith("libc.", f.Name, StringComparison.Ordinal));
+            Assert.StartsWith("libc.", call.Location, StringComparison.Ordinal);
+        }
+    }
+
     // A finalizer in Thread.Sleep is blocked when its code passes the infinite timeout, read from the dump or, where a
     // heap dump lacks the module's image, as on Windows, from the same build of the module's file, which the finding
     // then cites; one that sleeps for a while is slow, not blocked.
@@ -567,7 +642,7 @@ public sealed class ThreadRuleTests
     public void A_fatal_error_is_reported_with_what_ended_the_process_and_not_as_an_exception(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "fatal-error" || corpusCase.Scenario is "damaged-reference" or "native-crash-in-catch")
+        if (corpusCase.Problem != "fatal-error" || corpusCase.Scenario is "damaged-reference" or "native-crash-in-catch" or "data-run-as-code" or "null-callback")
         {
             return;
         }

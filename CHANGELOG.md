@@ -396,6 +396,21 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   10, a native crash there was "an unhandled" exception of the type that the block had
   caught; on .NET 11, neither that crash nor a call to `Environment.FailFast` in a
   catch block was reported at all. DM0013 now reports both.
+- DM0013 could say of a crash on Linux that the memory "allows this access" and "changed
+  after the fault", when the program had called memory that may not be run as code, or
+  written memory that it may only read. The runtime's dump writer gives the memory around
+  the code that a thread runs the access of the page before it. DM0013 now goes by what
+  the kernel's signal says and by the headers of the module that the address is in, and
+  gives no `protection` where neither tells it.
+- A crash on a call through a null function pointer, from managed or native code, was not
+  explained: `stack` showed neither address 0 nor the native code that made the call, and
+  DM0013 said only which P/Invoke led there. Both now go on to the code that made the
+  call, and DM0013 names it, the instruction, and the memory that the pointer was read
+  from. The same holds for a pointer to memory that is no code, for which `stack` left out
+  the native callers.
+- DM0013 names the jump that went to an address that holds no code when the compiler put
+  it at the end of a function in place of a call, which leaves that function off the
+  stack. For Control Flow Guard's check of such a jump, it named the call before it.
 - On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
   native code. It now names the method that called it, and the P/Invoke beside it, as on
   .NET 10.

@@ -113,7 +113,8 @@ internal sealed class DumpMemoryMap
         ulong pageSize = DefaultPageSize,
         ulong? kernelImage = null,
         IEnumerable<(ulong Start, ulong End)>? held = null,
-        IReadOnlyDictionary<uint, ThreadCpuTime>? threadTimes = null)
+        IReadOnlyDictionary<uint, ThreadCpuTime>? threadTimes = null,
+        bool protectionIsOfRangeStart = false)
     {
         Source = source;
         Regions = Disjoint(regions);
@@ -124,6 +125,7 @@ internal sealed class DumpMemoryMap
         PageSize = pageSize;
         KernelImage = kernelImage;
         ThreadTimes = threadTimes ?? ReadOnlyDictionary<uint, ThreadCpuTime>.Empty;
+        ProtectionIsOfRangeStart = protectionIsOfRangeStart;
     }
 
     public MemoryMapKind Source { get; }
@@ -199,6 +201,13 @@ internal sealed class DumpMemoryMap
     /// <c>clock_gettime</c> without entering the kernel, as an ELF core's auxiliary vector records it; null when none does.
     /// </summary>
     public ulong? KernelImage { get; }
+
+    /// <summary>
+    /// Whether a region's protection can be that of a page before it. createdump, which writes the .NET runtime's dumps on
+    /// Linux, copies ranges of pages and gives each the protection of its first page, whatever the others have: for the
+    /// code a thread runs the first is the page before, and where that one is not mapped, it writes <c>rwx</c>.
+    /// </summary>
+    public bool ProtectionIsOfRangeStart { get; }
 
     /// <summary>Whether the description includes reserved (uncommitted) regions.</summary>
     public bool KnowsReserved => Source == MemoryMapKind.MinidumpMemoryInfo;
@@ -447,11 +456,9 @@ internal sealed class DumpMemoryMap
             ulong memorySize = BinaryPrimitives.ReadUInt64LittleEndian(p[40..]);
             if (type == DumpFormat.ElfLoad && memorySize > 0 && memorySize <= ulong.MaxValue - address)
             {
-                // p_flags: PF_X 1, PF_W 2, PF_R 4.
-                uint flags = BinaryPrimitives.ReadUInt32LittleEndian(p[4..]);
-                RegionProtection protection = ((flags & 4) != 0 ? RegionProtection.Read : 0) | ((flags & 2) != 0 ? RegionProtection.Write : 0) | ((flags & 1) != 0 ? RegionProtection.Execute : 0);
+                RegionProtection protection = ElfProtection(BinaryPrimitives.ReadUInt32LittleEndian(p[4..]));
                 ulong fileSize = BinaryPrimitives.ReadUInt64LittleEndian(p[32..]);
-                loads.Add((new(address, address + memorySize), flags != 0, protection));
+                loads.Add((new(address, address + memorySize), protection != RegionProtection.None, protection));
                 held.Add((address, address + Math.Min(memorySize, fileSize)));
                 whole &= fileSize >= memorySize;
             }
@@ -511,8 +518,12 @@ internal sealed class DumpMemoryMap
             times = used.ToDictionary(static t => t.Key, static t => new ThreadCpuTime(t.Value, Started: null));
         }
 
-        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, kernelImage: kernelImage, held: held, threadTimes: times);
+        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, kernelImage: kernelImage, held: held, threadTimes: times, protectionIsOfRangeStart: whole);
     }
+
+    /// <summary>What the flags of an ELF segment (<c>p_flags</c>) let code do: PF_X is 1, PF_W is 2 and PF_R is 4.</summary>
+    internal static RegionProtection ElfProtection(uint flags) =>
+        ((flags & 4) != 0 ? RegionProtection.Read : 0) | ((flags & 2) != 0 ? RegionProtection.Write : 0) | ((flags & 1) != 0 ? RegionProtection.Execute : 0);
 
     /// <summary>
     /// Reads NT_FILE (count, page size, count × (start, end, page offset), then count NUL-terminated names), each

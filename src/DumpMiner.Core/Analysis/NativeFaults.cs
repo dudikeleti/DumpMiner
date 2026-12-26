@@ -29,6 +29,9 @@ internal static class NativeFaults
     // The frames whose variables are searched for the pointer: the native frames and the managed callers near them.
     private const int MaxOriginFrames = 64;
 
+    // The check of an indirect call is some twenty instructions.
+    private const int MaxGuardCheckBytes = 0x100;
+
     // As a debugger lists them: rax, rbx, rcx, rdx, rsi, rdi, rip, rsp, rbp, r8 to r15, by X64Registers' numbers.
     private static readonly (string Name, int Number)[] Listed =
     [
@@ -102,9 +105,11 @@ internal static class NativeFaults
         if (faultAt is (var at2, var from))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            FaultAddressKind kind = Classify(at2, record, session.MemoryMap, ranThere, registers);
+            RegionProtection? forbidden = ForbiddenBySignal(record, ranThere);
+            RegionProtection? protection = ProtectionAt(session, at2, forbidden, rip);
+            FaultAddressKind kind = Classify(at2, record, session.MemoryMap, ranThere, registers, protection, forbidden);
             List<WhatIsMeaning> meanings = kind is FaultAddressKind.NearNull or FaultAddressKind.NonCanonical || lookup is null ? [] : [.. lookup.At(at2).Take(4)];
-            address = new FaultAddress { Address = Hex.Address(at2), Kind = kind, From = from, Meanings = meanings, Protection = ProtectionAt(session.MemoryMap, at2) };
+            address = new FaultAddress { Address = Hex.Address(at2), Kind = kind, From = from, Meanings = meanings, Protection = Letters(protection) };
         }
 
         if (decoded is ({ } ins, _) && faultInstruction is not null)
@@ -131,23 +136,27 @@ internal static class NativeFaults
         }
 
         // The call that went to the bad address, or that asked the guard to check it.
-        FaultCall? call = registers is null ? null
-            : ranThere ? CallOf(session, registers, mustReach: true)
-            : guarded is not null ? CallOf(session, registers, mustReach: false)
-            : null;
+        FaultCall? call = registers is not null && (ranThere || guarded is not null) ? CallOf(session, registers, inGuard: guarded is not null) : null;
         if (call is not null)
         {
-            explanation.Add(guarded is not null ? $"The call that the guard checked is at {call.Location}, `{call.Text}`."
+            explanation.Add(guarded is not null ? $"The {call.What} that the guard checked is at {call.Location}, `{call.Text}`."
                 : call.Slot is { } slot
-                ? $"The call at {call.Location}, `{call.Text}`, read the address to run from {slot}{Through(call.Registers)}, and that memory holds {Hex.Address(rip!.Value)}: the function pointer stored there is bad, as in an object that was freed, or a callback that was never set."
-                : $"The call at {call.Location}, `{call.Text}`, went there.");
+                ? $"The {call.What} at {call.Location}, `{call.Text}`, read the address to run from {slot}{Through(call.Registers)}, and that memory holds {Hex.Address(rip!.Value)}: {(rip == 0 ? "the function pointer stored there is null, as a callback that was never set" : "the function pointer stored there is bad, as in an object that was freed, or a callback that was never set")}."
+                : $"The {call.What} at {call.Location}, `{call.Text}`, went there.");
+            if (call.What == "jump")
+            {
+                explanation.Add("Its function ends with the jump, in place of a call and a return, so the stack does not show the function.");
+            }
         }
 
         // The pointer the faulting operand used, the target the guard checked, or the address the thread ran at, as a
-        // managed variable holds it.
+        // managed variable holds it. Many variables hold null, so for a function pointer that is null, only one that a
+        // register held counts, and for one read from memory, the pointer to that memory.
         List<(string Register, ulong Value)> pointers = guarded is var (checkedRegister, checkedTarget) ? [(checkedRegister, checkedTarget)]
-            : faulted >= 0 ? [.. operands[faulted].Operand.Registers.Select(r => (r.Name, ulong.Parse(r.Value.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)))]
-            : ranThere && rip is { } ran ? [("rip", ran)] : [];
+            : faulted >= 0 ? Pointers(operands[faulted].Operand.Registers)
+            : !ranThere || rip is not { } ran ? []
+            : ran >= NullPage || call is { Slot: null } ? [("rip", ran)]
+            : Pointers(call?.Registers ?? []);
         FaultPointerOrigin? origin = thread is not null && pointers.Count > 0 ? Origin(session, thread, pointers, limits, cancellationToken) : null;
         if (origin is not null)
         {
@@ -286,7 +295,7 @@ internal static class NativeFaults
             List<RegisterValue> values = [];
             foreach (Register register in (ReadOnlySpan<Register>)[used.Base, used.Index])
             {
-                if (register != Register.None && Value(register, registers) is { } value)
+                if (register != Register.None && registers?.ValueOf(register) is { } value)
                 {
                     values.Add(new RegisterValue(register.ToString().ToLowerInvariant(), Hex.Address(value)));
                 }
@@ -298,7 +307,7 @@ internal static class NativeFaults
                 {
                     // The base of every segment but fs and gs is 0 in 64-bit code.
                     Register.ES or Register.CS or Register.SS or Register.DS => 0,
-                    _ => Value(register, registers),
+                    _ => registers?.ValueOf(register),
                 };
                 value = known ?? 0;
                 return known is not null;
@@ -359,31 +368,6 @@ internal static class NativeFaults
         return $"{size}{segment}[{text}]";
     }
 
-    // The value of a general-purpose register, or of its low part, from the saved 64-bit registers.
-    private static ulong? Value(Register register, X64Registers? registers)
-    {
-        if (registers is null || !register.IsGPR())
-        {
-            return null;
-        }
-
-        Register full = register.GetFullRegister();
-        int number = full - Register.RAX;
-        if (number is < 0 or >= X64Registers.Count || !registers.TryGet(number, out ulong value))
-        {
-            return null;
-        }
-
-        return register.GetSize() switch
-        {
-            1 when register is >= Register.AH and <= Register.BH => (value >> 8) & 0xff,
-            1 => value & 0xff,
-            2 => value & 0xffff,
-            4 => value & 0xffffffff,
-            _ => value,
-        };
-    }
-
     /// <summary>
     /// The operand the fault was for: the one whose bytes hold the recorded address; without one, the only operand that
     /// may fault, the only one whose address no process can use, or the only one the processor may have refused.
@@ -425,15 +409,56 @@ internal static class NativeFaults
         return -1;
     }
 
-    private static string? ProtectionAt(DumpMemoryMap? map, ulong address) =>
-        map?.AnyRegionAt(address) is { Committed: true, Protection: { } protection }
-            ? string.Concat(
-                (protection & RegionProtection.Read) != 0 ? "r" : "-",
-                (protection & RegionProtection.Write) != 0 ? "w" : "-",
-                (protection & RegionProtection.Execute) != 0 ? "x" : "-")
-            : null;
+    /// <summary>
+    /// The access that the kernel's signal says the memory did not allow when it faulted: SIGSEGV with the code SEGV_ACCERR,
+    /// which it gives where memory is mapped. Null for any other record, and when how the memory was accessed is not known.
+    /// </summary>
+    private static RegionProtection? ForbiddenBySignal(CrashRecord? record, bool ranThere) =>
+        record is not { Kind: CrashRecordKind.Signal, Code: 11, SignalCode: 2 } ? null
+        : ranThere ? RegionProtection.Execute
+        : record.Access switch
+        {
+            FaultAccess.Read => RegionProtection.Read,
+            FaultAccess.Write => RegionProtection.Write,
+            FaultAccess.Execute => RegionProtection.Execute,
+            _ => null,
+        };
 
-    private static FaultAddressKind Classify(ulong address, CrashRecord? record, DumpMemoryMap? map, bool ranThere, X64Registers? registers)
+    /// <summary>
+    /// What code may do with the committed memory at the address; null when none is there or the dump does not say. Where
+    /// the dump can give a page the protection of another (see <see cref="DumpMemoryMap.ProtectionIsOfRangeStart"/>), a
+    /// module's own headers say it instead, and the pages from the faulting code's on, which are written with those of the
+    /// page before it, have none.
+    /// </summary>
+    private static RegionProtection? ProtectionAt(DumpSession session, ulong address, RegionProtection? forbidden, ulong? rip)
+    {
+        if (session.MemoryMap is not { } map || map.RegionAt(address) is not { } region)
+        {
+            return null;
+        }
+
+        if (!map.ProtectionIsOfRangeStart)
+        {
+            return region.Protection;
+        }
+
+        RegionProtection? protection = session.NativeModules.Find(address) is { IsElf: true } module ? ElfHeaders.TryRead(module)?.ProtectionAt(address)
+            : rip is { } ip && (address / map.PageSize) - (ip / map.PageSize) <= 1 ? null
+            : region.Protection;
+
+        // One that allows the access that the kernel refused is not what the memory had.
+        return (protection & forbidden) is null or RegionProtection.None ? protection : null;
+    }
+
+    // As debuggers write it, such as r-x.
+    private static string? Letters(RegionProtection? protection) => protection is { } known
+        ? string.Concat(
+            (known & RegionProtection.Read) != 0 ? "r" : "-",
+            (known & RegionProtection.Write) != 0 ? "w" : "-",
+            (known & RegionProtection.Execute) != 0 ? "x" : "-")
+        : null;
+
+    private static FaultAddressKind Classify(ulong address, CrashRecord? record, DumpMemoryMap? map, bool ranThere, X64Registers? registers, RegionProtection? protection, RegionProtection? forbidden)
     {
         if (address < NullPage)
         {
@@ -471,31 +496,40 @@ internal static class NativeFaults
                 return FaultAddressKind.Reserved;
             }
 
-            if (found.Protection is { } protection)
+            if (protection is { } known)
             {
                 FaultAccess? access = ranThere ? FaultAccess.Execute : record?.Access;
-                if (protection == RegionProtection.None)
+                if (known == RegionProtection.None)
                 {
                     return FaultAddressKind.NoAccess;
                 }
 
-                if (access == FaultAccess.Write && (protection & RegionProtection.Write) == 0)
+                if (access == FaultAccess.Write && (known & RegionProtection.Write) == 0)
                 {
                     return FaultAddressKind.ReadOnly;
                 }
 
-                if (access == FaultAccess.Execute && (protection & RegionProtection.Execute) == 0)
+                if (access == FaultAccess.Execute && (known & RegionProtection.Execute) == 0)
                 {
                     return FaultAddressKind.NotExecutable;
                 }
 
-                if (access == FaultAccess.Read && (protection & RegionProtection.Read) == 0)
+                if (access == FaultAccess.Read && (known & RegionProtection.Read) == 0)
                 {
                     return FaultAddressKind.NoAccess;
                 }
+
+                return FaultAddressKind.Mapped;
             }
 
-            return FaultAddressKind.Mapped;
+            // The signal alone says that the memory may not be run, or not written. A region without a protection of its own
+            // follows memory without access, and may have none either.
+            return forbidden switch
+            {
+                RegionProtection.Execute => FaultAddressKind.NotExecutable,
+                RegionProtection.Write when found.Protection is not null => FaultAddressKind.ReadOnly,
+                _ => FaultAddressKind.Mapped,
+            };
         }
 
         // A minidump's memory information lists every region of the address space; an address in none is free.
@@ -523,7 +557,7 @@ internal static class NativeFaults
 
             // A repeated string instruction, such as rep stosb, accesses one element after another, as many as rcx counts.
             if (operand.Size == 0 && (decoded.HasRepPrefix || decoded.HasRepePrefix || decoded.HasRepnePrefix) && decoded.MemorySize.GetSize() is > 0 and var element
-                && Value(Register.RCX, registers) is { } count)
+                && registers?.ValueOf(Register.RCX) is { } count)
             {
                 size = string.Create(CultureInfo.InvariantCulture, $"rcx = {Hex.Address(count)} times {(element == 1 ? "1 byte" : $"{element} bytes")}");
             }
@@ -555,6 +589,9 @@ internal static class NativeFaults
         });
     }
 
+    private static List<(string Register, ulong Value)> Pointers(IReadOnlyList<RegisterValue> registers) =>
+        [.. registers.Select(r => (r.Name, ulong.Parse(r.Value.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)))];
+
     // ", where rcx = 0x10 and rax = 0x8".
     private static string Through(IReadOnlyList<RegisterValue> registers) =>
         registers.Count == 0 ? string.Empty : ", where " + string.Join(" and ", registers.Select(r => $"{r.Name} = {r.Value}"));
@@ -562,11 +599,6 @@ internal static class NativeFaults
     // "[rcx+0x18]" from "qword ptr [rcx+0x18]".
     private static string Bracketed(string operand) => operand[operand.IndexOf('[', StringComparison.Ordinal)..];
 
-    /// <summary>
-    /// The call that went to the address the thread ran at: the instruction that ends at the return address on top of the
-    /// stack, which must be a call whose target is that address. The target ran nothing before it faulted, so the
-    /// registers are those of the call, but for the return address it pushed.
-    /// </summary>
     /// <summary>
     /// The register that holds the call target that Windows Control Flow Guard was checking when it faulted: the guard
     /// reads its bitmap as 64-bit words indexed by the target shifted right by 9, and leaves the bitmap's pages for
@@ -580,7 +612,7 @@ internal static class NativeFaults
         }
 
         UsedMemory used = operands[faulted].Used;
-        if (used.Scale != 8 || used.Base == Register.None || Value(used.Index, registers) is not { } index || index < NullPage >> 9)
+        if (used.Scale != 8 || used.Base == Register.None || registers.ValueOf(used.Index) is not { } index || index < NullPage >> 9)
         {
             return null;
         }
@@ -598,92 +630,37 @@ internal static class NativeFaults
         return null;
     }
 
-    // The call instruction that the return address at the top of the stack follows; with mustReach, only one whose
-    // target is the address the thread ran at.
-    private static FaultCall? CallOf(DumpSession session, X64Registers registers, bool mustReach)
+    /// <summary>
+    /// The call, or the jump in place of one, that went to the address the thread ran at, or to Control Flow Guard's check,
+    /// which jumps to the function when the check passes. Null when none is proven, or several could be it.
+    /// </summary>
+    private static FaultCall? CallOf(DumpSession session, X64Registers registers, bool inGuard)
     {
-        IDataReader memory = session.Target.DataReader;
-        Span<byte> top = stackalloc byte[8];
-        if (memory.Read(registers.StackPointer, top) != top.Length)
+        ulong ran = registers.Rip;
+        NativeModule? holds = session.NativeModules.Find(ran);
+        bool Reaches(ulong target) => inGuard ? target <= ran && ran - target < MaxGuardCheckBytes && session.NativeModules.Find(target) == holds : target == ran;
+        if (NativeTransfer.Find(registers, Reaches, session.Target.DataReader, session.NativeModules) is not [var transfer])
         {
             return null;
         }
 
-        ulong returnAddress = BitConverter.ToUInt64(top);
-        const int MaxCallBytes = 7;
-        byte[] before = new byte[MaxCallBytes];
-        if (returnAddress < MaxCallBytes || !TryReadCode(session, returnAddress - MaxCallBytes, before, out _))
+        Instruction instruction = transfer.Instruction;
+        NativeModule? module = session.NativeModules.Find(instruction.IP);
+        var text = new StringOutput();
+        NativeDisassembler.CreateFormatter().Format(instruction, text);
+        return new FaultCall
         {
-            return null;
-        }
-
-        X64Registers caller = registers.Clone();
-        caller.Set(X64Registers.Rsp, registers.StackPointer + 8);
-        for (int length = 2; length <= MaxCallBytes; length++)
-        {
-            ulong start = returnAddress - (ulong)length;
-            var decoder = Decoder.Create(64, new ByteArrayCodeReader(before, MaxCallBytes - length, length), start);
-            decoder.Decode(out Instruction instruction);
-            if (instruction.IsInvalid || instruction.Length != length || instruction.FlowControl is not (FlowControl.Call or FlowControl.IndirectCall))
-            {
-                continue;
-            }
-
-            (bool reaches, ulong? slot, List<RegisterValue> values) = mustReach ? Reaches(instruction, caller, memory, registers.Rip) : (true, null, []);
-            if (!reaches)
-            {
-                continue;
-            }
-
-            var text = new StringOutput();
-            NativeDisassembler.CreateFormatter().Format(instruction, text);
-            return new FaultCall
-            {
-                Address = Hex.Address(start),
-                Location = Where(session, start),
-                Text = text.ToStringAndReset(),
-                Slot = slot is { } at ? Hex.Address(at) : null,
-                Registers = values,
-            };
-        }
-
-        return null;
-    }
-
-    // Whether the call's target is the address the thread ran at: its fixed target, its register, or the slot it reads.
-    private static (bool Reaches, ulong? Slot, List<RegisterValue> Registers) Reaches(in Instruction call, X64Registers registers, IDataReader memory, ulong ran)
-    {
-        switch (call.Op0Kind)
-        {
-            case OpKind.NearBranch64:
-                return (call.NearBranch64 == ran, null, []);
-            case OpKind.Register:
-                return (Value(call.Op0Register, registers) == ran, null, []);
-            case OpKind.Memory:
-                List<RegisterValue> values = [];
-                foreach (Register register in (ReadOnlySpan<Register>)[call.MemoryBase, call.MemoryIndex])
-                {
-                    if (register is not (Register.None or Register.RIP) && Value(register, registers) is { } value)
-                    {
-                        values.Add(new RegisterValue(register.ToString().ToLowerInvariant(), Hex.Address(value)));
-                    }
-                }
-
-                if (!call.TryGetVirtualAddress(0, 0, out ulong slot, (Register register, int _, int _, out ulong value) =>
-                {
-                    ulong? known = register is Register.ES or Register.CS or Register.SS or Register.DS ? 0 : Value(register, registers);
-                    value = known ?? 0;
-                    return known is not null;
-                }))
-                {
-                    return (false, null, values);
-                }
-
-                Span<byte> target = stackalloc byte[8];
-                return (memory.Read(slot, target) == target.Length && BitConverter.ToUInt64(target) == ran, slot, values);
-            default:
-                return (false, null, []);
-        }
+            Address = Hex.Address(instruction.IP),
+            Location = Where(session, instruction.IP),
+            Module = module?.FileName,
+            Function = module?.FindSymbol(instruction.IP) is { Exact: true } symbol ? symbol.Name : null,
+            Text = text.ToStringAndReset(),
+            Slot = transfer.Slot is { } slot ? Hex.Address(slot) : null,
+            Registers = transfer.Slot is null ? [] : [.. ((Register[])[instruction.MemoryBase, instruction.MemoryIndex])
+                .Select(r => (Register: r, Value: transfer.Registers.ValueOf(r)))
+                .Where(r => r.Value is not null)
+                .Select(r => new RegisterValue(r.Register.ToString().ToLowerInvariant(), Hex.Address(r.Value!.Value)))],
+        };
     }
 
     /// <summary>Where code is, as a debugger names it: <c>module!function+0x1c</c>, a managed method with its offset, or the address.</summary>
@@ -824,7 +801,7 @@ internal static class NativeFaults
 
         Register divisor = instruction.Op0Register;
         string name = divisor.ToString().ToLowerInvariant();
-        return Value(divisor, registers) is { } value ? $"{name}, which is {Hex.Address(value)}" : name;
+        return registers?.ValueOf(divisor) is { } value ? $"{name}, which is {Hex.Address(value)}" : name;
     }
 
     private static string Why(FaultAddress address, CrashRecord? record, bool afterHandling)

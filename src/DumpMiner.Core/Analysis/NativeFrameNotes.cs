@@ -27,8 +27,9 @@ public enum NativeFrameSource
 
     /// <summary>
     /// Unwound from a frame that keeps nothing on the stack, so its return address is on top of the stack: a function
-    /// whose module records no unwind information for it, which on x64 Windows marks a function that calls nothing, or
-    /// a precode of the runtime, the stub in no module that a call to a method goes through.
+    /// whose module records no unwind information for it, which on x64 Windows marks a function that calls nothing,
+    /// a precode of the runtime, the stub in no module that a call to a method goes through, or an address that holds no
+    /// code, where a call through a bad function pointer went.
     /// </summary>
     LeafFunction,
 

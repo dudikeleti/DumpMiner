@@ -35,7 +35,7 @@ public sealed class StackScanTests
     /// and writes the crash dump from there.
     /// </summary>
     private static bool OnItsSignalStack(CorpusCase corpusCase, ClrThread thread) =>
-        corpusCase.Scenario is "stack-overflow" or "native-crash" or "native-crash-in-catch" or "damaged-reference"
+        corpusCase.Scenario is "stack-overflow" or "native-crash" or "native-crash-in-catch" or "damaged-reference" or "data-run-as-code" or "null-callback"
         && corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "linux"
         && thread.ManagedThreadId == corpusCase.Facts["thread"]!["managedThreadId"]!.GetValue<int>();
 

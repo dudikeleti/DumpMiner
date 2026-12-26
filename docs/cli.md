@@ -551,12 +551,18 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   stopped at an entry of an ELF module's procedure linkage table, the stub
   through which a call reaches a function of another module, which linkers write
   no call frame information for: the entry is recognized by its jump, read from
-  the dump, else from a file of the same build. The frame a signal handler or
-  the exception dispatcher interrupted stands at the instruction that was
-  running, such as the one that faulted (`interrupted-context`). A signal
-  handler that runs on a stack of its own, as the runtime's does when native
-  code crashes or the stack overflows, has its frames listed innermost, before
-  the code it interrupted.
+  the dump, else from a file of the same build. A call through a bad function
+  pointer stops the thread at an address where it can run nothing, such as 0 for
+  a null pointer. The caller is found the same way there, but only when the code
+  proves it: the return address must follow a call that goes to this address, or
+  a call to a function that ends with a jump to it. A return address that was
+  overwritten leads to such an address too, and no call does: the stack shown
+  ends there, where a debugger can go on with a caller that is none. The frame
+  a signal handler or the exception dispatcher interrupted stands at the
+  instruction that was running, such as the one that faulted
+  (`interrupted-context`). A signal handler that runs on a stack of its own,
+  as the runtime's does when native code crashes or the stack overflows, has
+  its frames listed innermost, before the code it interrupted.
 - A module's unwind information is read from the dump, else from a file of the
   same build: where the dump says the module was, in the symbol cache, and, for
   the files of a .NET runtime only, on the symbol servers.

@@ -253,7 +253,8 @@ internal sealed class ElfUnwindTable : UnwindTable
             return UnwindStep.Failed(UnwindNote.UnwindInfoUnreadable);
         }
 
-        if (rip == 0)
+        // No call returns to address 0, but a signal stops a thread there that called a function through a null pointer.
+        if (rip == 0 && !cie.IsSignalFrame)
         {
             return UnwindStep.Outermost;
         }

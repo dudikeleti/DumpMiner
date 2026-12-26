@@ -370,6 +370,17 @@ public sealed class DumpMemoryMapTests : IDisposable
             DumpMemoryMap.Read(_file)!.Regions);
     }
 
+    // createdump gives the pages it copies together the protection of the first; the kernel gives each mapping its own.
+    [Theory]
+    [InlineData(0x1000, true)]
+    [InlineData(0, false)]
+    public void Only_a_core_that_holds_every_segment_whole_can_give_a_page_the_protection_of_another(ulong secondHeld, bool ofRangeStart)
+    {
+        Write(ElfCore([(Start: 0x1_0000, Size: 0x1000, Flags: 5, FileSize: 0x1000), (Start: 0x2_0000, Size: 0x1000, Flags: 4, FileSize: secondHeld)], []));
+
+        Assert.Equal(ofRangeStart, DumpMemoryMap.Read(_file)!.ProtectionIsOfRangeStart);
+    }
+
     [Fact]
     public void The_load_commands_of_a_mach_o_file_give_its_segments_by_name()
     {

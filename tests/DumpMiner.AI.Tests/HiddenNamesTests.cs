@@ -68,11 +68,13 @@ public sealed class HiddenNamesTests
         JsonNode crash = hidden.Hide(JsonNode.Parse($$$"""
             {"faultLocation":{"module":"libplugin.so","function":"{{{RunTogether}}}","offset":26},
              "frames":[{"name":"libplugin.so!{{{RunTogether}}}+0x1a","symbol":"{{{RunTogether}}}"}],
-             "text":"in native code at libplugin.so!{{{RunTogether}}}+0x1a"}
+             "text":"in native code at libplugin.so!{{{RunTogether}}}+0x1a",
+             "call":{"location":"libplugin.so!{{{Sentence}}}+0x2c","function":"{{{Sentence}}}"},
+             "explanation":["The call at libplugin.so!{{{Sentence}}}+0x2c, `call rax`, went there."]}
             """)!);
 
         Assert.Equal(
-            """{"faultLocation":{"module":"libplugin.so","function":"Hidden1","offset":26},"frames":[{"name":"libplugin.so!Hidden1\u002B0x1a","symbol":"Hidden1"}],"text":"in native code at libplugin.so!Hidden1\u002B0x1a"}""",
+            """{"faultLocation":{"module":"libplugin.so","function":"Hidden1","offset":26},"frames":[{"name":"libplugin.so!Hidden1\u002B0x1a","symbol":"Hidden1"}],"text":"in native code at libplugin.so!Hidden1\u002B0x1a","call":{"location":"libplugin.so!Hidden2\u002B0x2c","function":"Hidden2"},"explanation":["The call at libplugin.so!Hidden2\u002B0x2c, \u0060call rax\u0060, went there."]}""",
             crash.ToJsonString());
     }
 

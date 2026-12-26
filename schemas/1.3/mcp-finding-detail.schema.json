@@ -3039,7 +3039,7 @@
                         }
                       },
                       "protection": {
-                        "description": "What the dump's memory map says the committed memory there allows, as debuggers write it: r, w and x, with - for what it does not, such as r-x; null when no committed memory is there or the dump does not record it.",
+                        "description": "What the dump's memory map says the committed memory there allows, as debuggers write it: r, w and x, with - for what it does not, such as r-x; null when no committed memory is there, or the dump does not record it, as one that the .NET runtime writes on Linux does not for the pages around the code that a thread runs.",
                         "type": [
                           "string",
                           "null"
@@ -3085,7 +3085,7 @@
                     }
                   },
                   "pointerOrigin": {
-                    "description": "The managed argument or local variable whose value the faulting operand's pointer is: the innermost one, of a pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read: limits then says why.",
+                    "description": "The managed argument or local variable whose value the faulting operand's pointer is, or for a call to an address that holds no code, the function pointer or the pointer to the memory it was read from: the innermost variable, of a pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read: limits then says why.",
                     "type": [
                       "object",
                       "null"
@@ -3183,22 +3183,36 @@
                     ]
                   },
                   "call": {
-                    "description": "For a fault where the thread ran code at an address that holds none, the call that went there: the instruction before the return address on top of the stack, when it is a call. Null otherwise, and when the return address does not follow a call.",
+                    "description": "For a fault where the thread ran code at an address that holds none, the call that went there: the instruction before the return address on top of the stack, or a jump at the end of the function that this instruction calls. Null otherwise, and when neither goes to the address, as after a return to an address that was overwritten.",
                     "type": [
                       "object",
                       "null"
                     ],
                     "properties": {
                       "address": {
-                        "description": "The call instruction's address, in hex.",
+                        "description": "The instruction's address, in hex.",
                         "type": "string"
                       },
                       "location": {
                         "description": "Where it is, as a debugger names it: module!function+0x1c, or the address.",
                         "type": "string"
                       },
+                      "module": {
+                        "description": "The module that holds it; null for code in none, such as a method that the JIT compiler compiled.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "function": {
+                        "description": "The function of the module that holds it; null when no symbol of the module names it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "text": {
-                        "description": "The call as WinDbg writes it, such as call qword ptr [rbx+0x8].",
+                        "description": "The instruction as WinDbg writes it, such as call qword ptr [rbx+0x8], or jmp rax for a jump.",
                         "type": "string"
                       },
                       "slot": {
@@ -3220,6 +3234,8 @@
                     "required": [
                       "address",
                       "location",
+                      "module",
+                      "function",
                       "text",
                       "slot",
                       "registers"

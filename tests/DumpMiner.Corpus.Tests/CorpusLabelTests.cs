@@ -387,6 +387,34 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "data-run-as-code":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Equal(facts["caller"]!.GetValue<string>(), OpenDump.Frames(thread)[0]);
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
+                    if (!OnWindows(corpusCase))
+                    {
+                        // The kernel says that the memory is mapped, but not for this access.
+                        CrashRecord crash = CrashRecord.Read(corpusCase.DumpPath);
+                        Assert.Equal((2, facts["faultAddress"]!.GetValue<string>()), (crash.SignalCode, $"0x{crash.FaultAddress:x}"));
+                    }
+
+                    break;
+                }
+
+            case "null-callback":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(facts["caller"]!.GetValue<string>(), OpenDump.Frames(thread));
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
+                    if (!OnWindows(corpusCase))
+                    {
+                        Assert.Equal(0ul, CrashRecord.Read(corpusCase.DumpPath).FaultAddress);
+                    }
+
+                    break;
+                }
+
             case "damaged-reference":
                 {
                     ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());

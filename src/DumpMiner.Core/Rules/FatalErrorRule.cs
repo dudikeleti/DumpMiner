@@ -291,14 +291,14 @@ internal sealed class FatalErrorRule : IRule
             subjects.Add(Subject.Method(native.Name));
         }
 
-        if (evidence.FaultLocation is { Module: { } module })
+        if ((evidence.FaultLocation?.Module ?? evidence.Fault?.Call?.Module) is { } module)
         {
             subjects.Add(Subject.Module(module));
         }
 
         MessageArgument? callerArgument = evidence.Caller is { } named ? new MessageArgument { Text = named.Name, EvidenceId = errorId } : null;
         MessageArgument? nativeArgument = evidence.NativeMethod is { } through ? new MessageArgument { Text = through.Name, EvidenceId = errorId } : null;
-        var place = new MessageArgument { Text = Place(evidence.FaultLocation), EvidenceId = errorId };
+        var place = new MessageArgument { Text = Place(evidence.FaultLocation, evidence.Fault?.Call), EvidenceId = errorId };
         bool duringGc = evidence.DuringGarbageCollection == true;
         if (error.Crash is null)
         {
@@ -390,11 +390,13 @@ internal sealed class FatalErrorRule : IRule
 
     /// <summary>
     /// Where native code crashed, as a sentence says it after "in": "native code at libc.so.6!memset+0x1a", "the .NET
-    /// runtime's own code at libcoreclr.so+0x4a706d", or "native code" when the dump does not show where.
+    /// runtime's own code at libcoreclr.so+0x4a706d", "the call at libc.so.6!qsort_r+0x7e" for a call to an address
+    /// that holds no code, or "native code" when the dump does not show where.
     /// </summary>
-    internal static string Place(NativeCodeLocation? fault) => fault switch
+    internal static string Place(NativeCodeLocation? fault, FaultCall? call = null) => fault switch
     {
         null => "native code",
+        { Module: null } when call is not null => $"the {call.What} at {call.Location}",
         { InRuntime: true } => $"the .NET runtime's own code at {fault}",
         _ => $"native code at {fault}",
     };

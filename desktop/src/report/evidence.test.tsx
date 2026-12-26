@@ -542,6 +542,28 @@ describe('a fatal error', () => {
         }
     });
 
+    it.each([
+        ['call rax', 'Call'],
+        ['jmp rax', 'Jump in place of a call'],
+    ])('names the instruction that went to an address without code in the expert view: %s', (instruction, title) => {
+        const call = {
+            address: '0x7f5eedc51166',
+            location: 'libshelves.so!sort_shelves+0x26',
+            module: 'libshelves.so',
+            function: 'sort_shelves',
+            text: instruction,
+            slot: null,
+            registers: [],
+        };
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault: { ...fault, call } })} />));
+            expect(text).toContain(`${title}libshelves.so!sort_shelves+0x26 ${instruction}`);
+        } finally {
+            setExpert(false);
+        }
+    });
+
     const raised = {
         ...fault,
         registersFrom: null,

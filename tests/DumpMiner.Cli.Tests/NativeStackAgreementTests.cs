@@ -28,8 +28,9 @@ public sealed partial class NativeStackAgreementTests
     // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
     private const uint ControlAndInteger = 0x100003;
 
-    // gdb's Python prints each thread's physical frames, inlined ones left out, whether each is in a file gdb knows
-    // or in the kernel's shared object, and why the last one has no caller.
+    // gdb's Python prints each thread's physical frames, inlined ones left out, whether each is in a file gdb knows, in
+    // the kernel's shared object, or where a signal interrupted the thread, which can be any address after a call through a
+    // bad pointer, and why the last one has no caller.
     private const string GdbScript = """
         import gdb
         for thread in gdb.selected_inferior().threads():
@@ -39,7 +40,8 @@ public sealed partial class NativeStackAgreementTests
             last = None
             while frame is not None:
                 if frame.type() != gdb.INLINE_FRAME:
-                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x} {'known' if gdb.current_progspace().objfile_for_address(frame.pc()) else 'other'}")
+                    interrupted = last is not None and last.type() == gdb.SIGTRAMP_FRAME
+                    print(f"F {frame.pc():x} {int(frame.read_register('rsp')):x} {'known' if interrupted or gdb.current_progspace().objfile_for_address(frame.pc()) else 'other'}")
                 last = frame
                 try:
                     frame = frame.older()
@@ -283,7 +285,7 @@ public sealed partial class NativeStackAgreementTests
     /// <summary>One thread as the debugger unwound it.</summary>
     /// <param name="Id">The thread's operating system ID.</param>
     /// <param name="Frames">Its physical frames, innermost first.</param>
-    /// <param name="KnownCode">The instructions of its frames that gdb finds in a file or in the kernel's shared object; empty for cdb.</param>
+    /// <param name="KnownCode">The instructions of its frames that gdb finds in a file, in the kernel's shared object or where a signal interrupted the thread; empty for cdb.</param>
     /// <param name="Output">What the debugger wrote about the thread.</param>
     /// <param name="Outermost">Whether the debugger's last frame is where the thread started.</param>
     /// <param name="FirstInstructionUnknown">Whether the debugger does not print the innermost frame's instruction.</param>

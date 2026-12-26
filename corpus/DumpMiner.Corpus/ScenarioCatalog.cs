@@ -34,6 +34,8 @@ internal static class ScenarioCatalog
         FatalErrorScenario.FailFast,
         FatalErrorScenario.NativeCrash,
         new DamagedReferenceScenario(),
+        new DataRunAsCodeScenario(),
+        new NullCallbackScenario(),
         CrashInCatchScenario.FailFast,
         CrashInCatchScenario.NativeCrash,
         DeadlockScenario.TwoThreads,
