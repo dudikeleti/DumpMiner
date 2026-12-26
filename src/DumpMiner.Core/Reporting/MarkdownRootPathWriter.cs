@@ -38,11 +38,13 @@ public static class MarkdownRootPathWriter
                 (var skip, 0) => string.Create(Invariant, $"; none is shown after the {skip:N0} nearest"),
                 (var skip, var count) => string.Create(Invariant, $"; roots {skip + 1:N0} to {skip + count:N0}, nearest first, are shown"),
             };
-            writer.WriteLine(report.Live == true
-                ? string.Create(Invariant, $"- Live: yes, {roots.Total:N0} {(roots.Total == 1 ? "root reaches" : "roots reach")} it{shown}.")
-                : report.Target?.Generation == ObjectGeneration.Frozen
-                    ? "- Live: no root reaches it, but it is in a frozen segment, which the garbage collector never frees."
-                    : "- Live: no. No root reaches it: it is garbage, which a collection of its generation frees, after running its finalizer if it has one.");
+            writer.WriteLine((report.Live, report.Target?.Generation) switch
+            {
+                (true, _) => string.Create(Invariant, $"- Live: yes, {roots.Total:N0} {(roots.Total == 1 ? "root reaches" : "roots reach")} it{shown}."),
+                (null, _) => "- Live: not known. No root reaches it in what is left of the dump, and what kept it alive can be in the lost part.",
+                (_, ObjectGeneration.Frozen) => "- Live: no root reaches it, but it is in a frozen segment, which the garbage collector never frees.",
+                _ => "- Live: no. No root reaches it: it is garbage, which a collection of its generation frees, after running its finalizer if it has one.",
+            });
             int slots = roots.Items.Sum(p => p.StackSlots?.Count ?? 0);
             if (slots > 0)
             {

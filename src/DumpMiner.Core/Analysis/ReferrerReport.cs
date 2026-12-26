@@ -24,12 +24,12 @@ public sealed record ReferrerReport
 
     /// <summary>
     /// Complete when the references were searched and every runtime in the dump was opened; partial when they were
-    /// searched but another runtime could not be opened; failed when a heap walk cannot see the dump's heap, with
-    /// <see cref="ReasonCode"/> saying why.
+    /// searched but another runtime could not be opened, or a damaged dump lost part of the heap, so referrers can be missing;
+    /// failed when a heap walk cannot see the dump's heap. <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the references were not searched; null when they were.</summary>
+    /// <summary>Why the references were not searched, or <c>dump-damaged</c> when a damaged dump lost some of them; null when all were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The object; null when the references were not searched.</summary>
@@ -37,7 +37,8 @@ public sealed record ReferrerReport
 
     /// <summary>
     /// Whether a root reaches the object. Only references between live objects are indexed, so the referrers of an
-    /// object that no root reaches are not listed. Null when the references were not searched.
+    /// object that no root reaches are not listed. Null when the references were not searched, and when no root reaches it in what
+    /// is left of a damaged dump.
     /// </summary>
     public required bool? Live { get; init; }
 

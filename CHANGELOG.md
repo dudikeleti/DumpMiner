@@ -422,8 +422,15 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   decide, and why (`dump-damaged`). DM0013 no longer says that a thread which the damaged
   dump does not list "runs no managed code", and a method whose name is lost shows as its
   module and token in place of `?.{error}`.
+- On such a dump, `types`, `retained`, `whatif`, `strings`, `objects`, `query`, `fields`,
+  `roots`, `referrers`, `exceptions` and `async` gave the numbers of what was left of the
+  heap as `complete`. They now give them as `partial` with the reason `dump-damaged`, and
+  `diff` does not compare the dump, where it reported growth or a drop that never happened.
+  Of an object that no root reaches there, `roots`, `referrers`, `object --retained` and the
+  desktop app said that it is garbage; they now say that it is not known (`live` null), and
+  `async` no longer says that a call waits forever.
 - A dump did not open when it lacked the page in which the runtime keeps the record of its
-  first assembly.
+  first assembly, also when it lacked a part of its heap besides.
 - On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
   native code. It now names the method that called it, and the P/Invoke beside it, as on
   .NET 10.

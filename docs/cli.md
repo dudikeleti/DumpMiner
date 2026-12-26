@@ -2115,7 +2115,9 @@ a collection of its generation frees, after running its finalizer if it has
 one. Objects in frozen segments, such as string literals, are the exception: the
 garbage collector never frees them. An object held only by the locals of a
 thread whose stack could not be read also reads as not live;
-`unscannedThreadStacks` counts such threads. `roots` is a
+`unscannedThreadStacks` counts such threads. In a damaged dump
+(`dump-damaged`), `live` is null where no root reaches the object: the lost part
+can hold what kept it alive. `roots` is a
 [page](#pages-of-a-list) of every root that reaches the object, nearest first.
 
 | Option | Meaning |
@@ -2147,7 +2149,8 @@ handle whose key it is keeps the object alive, as an entry of a
 `ConditionalWeakTable` does. `slots` counts its references to the object.
 
 Only references between live objects are indexed, so the referrers of an object
-that no root reaches are not listed (`live` false, `roots` and `referrers` null).
+that no root reaches are not listed (`live` false, or null in a damaged dump;
+`roots` and `referrers` null).
 
 | Option | Meaning |
 |---|---|
@@ -2367,7 +2370,7 @@ chain in `roots`, which `--max-steps` shortens in the middle, say where with
 | Code | Meaning |
 |---|---|
 | 0 | The command ran and its result is complete. Findings do not change the exit code. |
-| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `query`, `fields`, `object`, `roots` or `referrers` reads, a rule could not decide because the dump lacks part of the heap or because it does not read the dump's runtime (as on .NET Framework), the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely; a case whose rules only could not decide, as on .NET Framework, still counts as analysed. |
+| 1 | The result is incomplete: a runtime in the dump could not be opened, a rule failed, the dump lacks the heap that `retained`, `whatif`, `types`, `objects`, `query`, `fields`, `object`, `roots` or `referrers` reads or a damaged dump lost part of it (`dump-damaged`), a rule could not decide because the dump lacks part of the heap or because it does not read the dump's runtime (as on .NET Framework), the dump does not describe all of the process's memory, the analysis ran past `--time-limit` or its engine process crashed, a module could not be extracted complete, the command was cancelled, or the model could not explain the report or reach a conclusion. The report or output (status `partial` or `failed` for an analysis) says which. When the command was cancelled or the time limit passed before the dump was open, there is no report, and the output is an error report with the code `cancelled` or `time-limit`. For `diff`, a dump could not be compared, or its owners could not be measured. For `eval`, a case was not analysed or compared completely; a case whose rules only could not decide, as on .NET Framework, still counts as analysed. |
 | 2 | The command could not run: invalid arguments, a missing setting, a dump, report, DAC, corpus or output file that cannot be used, a dump beyond what this version can measure, or DumpMiner ran out of memory. |
 | 3 | DumpMiner failed unexpectedly. This is a bug: please [report it](https://github.com/dudikeleti/DumpMiner/issues). |
 

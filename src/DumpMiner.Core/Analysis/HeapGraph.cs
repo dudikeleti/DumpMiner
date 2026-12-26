@@ -110,6 +110,8 @@ internal sealed class HeapGraph
     private readonly CollectedObject? _collected;
     private readonly HashSet<ulong> _walkedSegments = [];
     private readonly List<ulong> _broken = [];
+    private HeapDamage? _damage;
+    private bool _soughtDamage;
     private CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
     private ClrType? _lastType;
@@ -201,6 +203,27 @@ internal sealed class HeapGraph
     /// them. An intact heap has none.
     /// </summary>
     internal IReadOnlyList<ulong> BrokenReferences => _broken;
+
+    /// <summary>
+    /// What a damaged dump lost of the heap; null when nothing was. The marks alone cannot tell: where an array is lost with
+    /// what it holds, nothing refers to the lost objects any more. So the first use walks every segment.
+    /// </summary>
+    internal HeapDamage? Damage
+    {
+        get
+        {
+            if (!_soughtDamage)
+            {
+                _damage = HeapDamage.Of(_heap, HeapInstances.KeepingNone(_heap, _cancellationToken), () => this);
+                _soughtDamage = true;
+            }
+
+            return _damage;
+        }
+    }
+
+    /// <summary>Why the live objects are too few; null when a damaged dump lost nothing of the heap.</summary>
+    internal OutcomeReason? Shortfall => Damage is null ? null : OutcomeReason.DumpDamaged;
 
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;

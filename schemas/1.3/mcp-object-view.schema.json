@@ -15,7 +15,7 @@
       "type": "string"
     },
     "status": {
-      "description": "Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.",
+      "description": "Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap that what the object retains is measured on, or failed when the dump lacks the heap.",
       "oneOf": [
         {
           "const": "complete",
@@ -32,7 +32,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the object was not read, such as heap-not-in-dump; null when it was.",
+      "description": "Why the object was not read, such as heap-not-in-dump, or dump-damaged when what it retains is too low; null otherwise.",
       "oneOf": [
         {
           "const": "cost-limit",
@@ -1097,7 +1097,7 @@
       ]
     },
     "retained": {
-      "description": "What the object keeps alive and what keeps it alive; null unless retained was asked for.",
+      "description": "What the object keeps alive and what keeps it alive; null unless retained was asked for, and when no root reaches it in what is left of a damaged dump.",
       "type": [
         "object",
         "null"

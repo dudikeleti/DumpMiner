@@ -55,6 +55,10 @@ public static class MarkdownObjectWriter
         {
             writer.WriteLine($"- Retains: {RetainedText(retained)}");
         }
+        else if (report.ReasonCode == OutcomeReason.DumpDamaged)
+        {
+            writer.WriteLine("- Retains: not known. No root reaches it in what is left of the dump, and what kept it alive can be in the lost part.");
+        }
 
         if (report.Saved is { } saved)
         {

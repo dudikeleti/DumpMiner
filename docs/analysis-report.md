@@ -353,7 +353,10 @@ totals over part of the heap would mislead.
 A dump can also hold all of the heap by its own lists, and still have lost part of
 it: a file that was copied in part reads as zeros where the copy left something
 out. `managedHeapWalkable` does not tell, since only a walk of the heap finds it.
-Each rule that walks the heap then gives `dump-damaged`.
+Each rule that walks the heap then gives `dump-damaged`, and so do the reports that
+count its objects, such as `types` and `retained`. One loss has no trace: where a
+reference reads as null although it was not, as in a static field, nothing shows that
+an object was there, and what only it held is missing from the live objects.
 
 ## Verdict
 

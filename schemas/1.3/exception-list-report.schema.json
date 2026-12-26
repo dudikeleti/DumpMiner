@@ -382,7 +382,7 @@
       ]
     },
     "status": {
-      "description": "Complete when the heap was walked and every runtime in the dump was opened; partial when the heap was walked but another runtime could not be opened; failed when it was not walked, with ReasonCode saying why.",
+      "description": "Complete when the heap was walked and every runtime in the dump was opened; partial when the heap was walked but another runtime could not be opened, or a damaged dump lost part of the heap, so exceptions can be missing; failed when it was not walked. ReasonCode says why.",
       "oneOf": [
         {
           "const": "complete",
@@ -399,7 +399,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the heap was not walked; null when it was.",
+      "description": "Why the heap was not walked, or dump-damaged when a damaged dump lost part of it; null when all of it was.",
       "oneOf": [
         {
           "const": "cost-limit",

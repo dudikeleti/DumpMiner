@@ -15,7 +15,7 @@
       "type": "string"
     },
     "status": {
-      "description": "Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not walked.",
+      "description": "Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not walked.",
       "oneOf": [
         {
           "const": "complete",
@@ -32,7 +32,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the heap was not walked, such as heap-not-in-dump; null when it was.",
+      "description": "Why the heap was not walked, such as heap-not-in-dump, or dump-damaged when a damaged dump lost part of it; null when all of it was.",
       "oneOf": [
         {
           "const": "cost-limit",

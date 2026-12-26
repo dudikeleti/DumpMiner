@@ -106,8 +106,15 @@ internal sealed class HeapInstances
     /// <param name="cancellationToken">Cancels the walk.</param>
     /// <param name="only">The kinds to keep; every kind when empty.</param>
     internal HeapInstances(ClrHeap heap, bool pastFailures, CancellationToken cancellationToken, params ReadOnlySpan<InstanceKind> only)
+        : this(heap, pastFailures, only.IsEmpty ? KindOf : OneOf([.. only]), cancellationToken)
+    {
+    }
+
+    private HeapInstances(ClrHeap heap, bool pastFailures, Func<ClrType, InstanceKind?> kindOf, CancellationToken cancellationToken)
     {
         Dictionary<ClrType, (InstanceKind? Kind, bool Unnamed)> kinds = [];
+        ClrType? last = null;
+        (InstanceKind? Kind, bool Unnamed) known = default;
         long count = 0;
         foreach (ClrSegment segment in heap.Segments)
         {
@@ -134,10 +141,14 @@ internal sealed class HeapInstances
                 }
 
                 previous = obj;
-                if (!kinds.TryGetValue(type, out (InstanceKind? Kind, bool Unnamed) known))
+                if (!ReferenceEquals(type, last))
                 {
-                    known = (KindOf(type) is { } of && (only.IsEmpty || only.Contains(of)) ? of : null, type is { DisplayName: null, Module: not { IsDynamic: true } });
-                    kinds.Add(type, known);
+                    if (!kinds.TryGetValue(type, out known))
+                    {
+                        kinds.Add(type, known = (kindOf(type), IsUnnamed(type)));
+                    }
+
+                    last = type;
                 }
 
                 UnnamedObjects += known.Unnamed ? 1 : 0;
@@ -147,18 +158,24 @@ internal sealed class HeapInstances
                 }
             }
 
-            if (unread is { } last)
+            if (unread is { } rest)
             {
-                _unread.Add(new UnreadStretch(last, segment.ObjectRange.End, segment.Kind));
+                _unread.Add(new UnreadStretch(rest, segment.ObjectRange.End, segment.Kind));
             }
         }
     }
+
+    /// <summary>A walk that keeps no object, and only tells what of the heap cannot be read.</summary>
+    internal static HeapInstances KeepingNone(ClrHeap heap, CancellationToken cancellationToken) => new(heap, pastFailures: true, static _ => null, cancellationToken);
 
     /// <summary>Where the walk found no object although one should have started there.</summary>
     public IReadOnlyList<UnreadStretch> Unread => _unread;
 
     /// <summary>The objects whose type has no name. A type that the program made while it ran does not count: a heap dump can lack its name.</summary>
     public long UnnamedObjects { get; }
+
+    /// <summary>Whether a damaged dump lost the name of <paramref name="type"/>.</summary>
+    internal static bool IsUnnamed(ClrType type) => type is { DisplayName: null, Module: not { IsDynamic: true } };
 
     /// <summary>The objects of one kind, in heap order.</summary>
     public IReadOnlyList<ClrObject> Of(InstanceKind kind) => _instances.GetValueOrDefault(kind) ?? [];
@@ -191,6 +208,8 @@ internal sealed class HeapInstances
             return (default, true);
         }
     }
+
+    private static Func<ClrType, InstanceKind?> OneOf(InstanceKind[] kinds) => type => KindOf(type) is { } kind && kinds.Contains(kind) ? kind : null;
 
     private static InstanceKind? KindOf(ClrType type) => type.DisplayName switch
     {

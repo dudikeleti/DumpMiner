@@ -165,6 +165,9 @@ public enum NotComparedReason
 
     /// <summary>The heap walk failed; the note gives the error.</summary>
     HeapWalkFailed,
+
+    /// <summary>The dump opened, but part of its heap is lost, as when the file was copied in part, so its counts would be too low.</summary>
+    DumpDamaged,
 }
 
 /// <summary>A list of type changes that may be cut to a page of them, the largest ones by default.</summary>

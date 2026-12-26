@@ -50,7 +50,7 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
             }
 
             _types = options.NeedsWalk ? TypeCensus.Take(session, walkSegments: true, Counted, cancellationToken)
-                : _live is { } live ? TypeCensus.Of(live)
+                : Live(cancellationToken) is { } live ? TypeCensus.Of(live)
                 : TypeCensus.Take(session, walkSegments: false, Counted, cancellationToken);
         }
 
@@ -161,7 +161,7 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
                 return kept;
             }
 
-            if (_live is { } live && _retained is { Thresholds: { Top: 0, MinBytes: 0 }, Owners: { } all } measured)
+            if (Live(cancellationToken) is { } live && _retained is { Thresholds: { Top: 0, MinBytes: 0 }, Owners: { } all } measured)
             {
                 return _ownedCensus = HeapCensus.Of(session, live, OwnerCensus.Of(all), ownersMissing: null, (long)measured.Timing.TotalMs);
             }
@@ -185,7 +185,7 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         }
 
         // A census with owners that could not count the heap says why, and counting again would fail again.
-        return _census ??= _live is { } counted ? HeapCensus.Of(session, counted, owners: null, ownersMissing: null, (long)counted.TotalMs)
+        return _census ??= Live(cancellationToken) is { } counted ? HeapCensus.Of(session, counted, owners: null, ownersMissing: null, (long)counted.TotalMs)
             : _ownedCensus is { Heap: null } notCounted ? notCounted
             : HeapCensus.Take(session, owners: false, Counted, measured: null, cancellationToken);
     }
@@ -298,6 +298,13 @@ internal sealed class HeapMeasurements(DumpSession session) : IDisposable
         {
             _retained = RetainedAnalysis.Narrow(all, new RetainedOptions { Top = 0, MinBytes = RetainedOptions.DefaultMinBytes });
         }
+    }
+
+    // The live objects counted so far, checking the request's own token when they look for what the dump lost.
+    private LiveCount? Live(CancellationToken cancellationToken)
+    {
+        _marked?.Heap.CancelQueriesWith(cancellationToken);
+        return _live;
     }
 
     private void Counted(LiveCount live)

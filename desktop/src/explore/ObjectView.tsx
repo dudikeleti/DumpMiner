@@ -30,6 +30,7 @@ import { codePlace, memoryPlace, type Place, runtimeTypePlace, typeDefinition, u
 import { FolderChoice, SaveOutcome, useSave } from './SaveToFolder';
 import { PulsedWords, SyncBlockEntryView } from './SyncBlockView';
 import { Breakable } from '../report/Breakable';
+import { NOT_KNOWN_LIVE } from '../report/reasons';
 import { methodTitle, rootsNoteWords } from './threads';
 import { fieldRows, holders, knownElement, tokenHolder, tokenModule, type FieldRow, type Holders, type KnownStruct } from './known-structs';
 
@@ -1015,8 +1016,12 @@ function RootPaths({ address, all, onAll }: { address: string; all: boolean; onA
 }
 
 function Liveness({ report }: { report: RootPathReport }) {
-    if (report.live === null || report.roots === null) {
+    if (report.roots === null) {
         return null;
+    }
+
+    if (report.live === null) {
+        return <p>{NOT_KNOWN_LIVE}</p>;
     }
 
     const unscanned = report.unscannedThreadStacks ?? 0;
@@ -1404,6 +1409,7 @@ function Measured({ address, elementOffset, textLength }: { address: string; ele
 
                 return (
                     <>
+                        <Incomplete status={report.status} reasonCode={report.reasonCode} />
                         <p>
                             If nothing referenced it, the garbage collector would free <b>{bytes(retained.bytes)}</b> in {plural(retained.objects, 'object')}:
                             this object and every object only it keeps alive.

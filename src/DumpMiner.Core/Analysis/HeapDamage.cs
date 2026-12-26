@@ -29,7 +29,7 @@ internal sealed record HeapDamage(long LostBytes, long UnnamedObjects)
     private const long PageSize = 0x1000;
 
     // An object from this size on is on the large object heap, unless the program raised the limit.
-    private const ulong LargeObjectBytes = 85_000;
+    private const long LargeObjectBytes = 85_000;
 
     /// <summary>What a walk of the heap found lost; null when it found nothing lost.</summary>
     /// <param name="heap">The heap.</param>
@@ -43,40 +43,52 @@ internal sealed record HeapDamage(long LostBytes, long UnnamedObjects)
         }
 
         MemoryRange[] contexts = [.. heap.EnumerateAllocationContexts().OrderBy(static c => c.Start)];
-        long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, () => IsReferredTo(stretch)));
+        ulong[]? handles = null;
+        long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, IsReferredTo));
         return lost == 0 && walk.UnnamedObjects == 0 ? null : new HeapDamage(lost, walk.UnnamedObjects);
 
-        bool IsReferredTo(UnreadStretch stretch)
+        bool IsReferredTo(ulong start, ulong end)
         {
             try
             {
-                return graph().BrokenReferences.Any(r => r >= stretch.Start && r < stretch.End);
+                handles ??= [.. heap.Runtime.EnumerateHandles().Select(static h => h.Object.Address)];
+                return handles.Any(IsInside) || graph().BrokenReferences.Any(IsInside);
             }
             catch (Exception ex) when (ex is not OperationCanceledException && OutOfResources.What(ex) is null)
             {
                 // The live objects of a whole dump can be found.
                 return true;
             }
+
+            bool IsInside(ulong address) => address >= start && address < end;
         }
     }
+
+    /// <summary>Why a list of objects that <paramref name="walk"/> found is too short; null when nothing of the heap is lost.</summary>
+    public static OutcomeReason? Shortfall(ClrHeap heap, HeapInstances walk, HeapGraph graph) =>
+        Of(heap, walk, () => graph) is null ? null : OutcomeReason.DumpDamaged;
 
     /// <summary>
     /// The lost bytes of a stretch. A dump of a running process can catch a thread between taking the memory of an object and
     /// writing its type, which is no damage: a small object is then right before the thread's allocation context, and a large
     /// one anywhere on its heap, for as long as clearing it takes. Nothing refers to either yet.
     /// </summary>
-    internal static long Lost(UnreadStretch stretch, IReadOnlyList<MemoryRange> contexts, Func<bool> isReferredTo)
+    /// <param name="stretch">The stretch.</param>
+    /// <param name="contexts">The memory that threads took for objects they have not made yet, in the order of the addresses.</param>
+    /// <param name="isReferredTo">Whether a handle or a live object refers to something from the first address up to the second.</param>
+    internal static long Lost(UnreadStretch stretch, IReadOnlyList<MemoryRange> contexts, Func<ulong, ulong, bool> isReferredTo)
     {
         long lost = 0;
         ulong from = stretch.Start;
         foreach (MemoryRange context in contexts.Where(c => c.Start >= stretch.Start && c.End <= stretch.End))
         {
-            lost += context.Start - from is var before && before > LargeObjectBytes ? Page(before) : 0;
+            long before = Page(context.Start - from);
+            lost += before > LargeObjectBytes || (before > 0 && isReferredTo(from, context.Start)) ? before : 0;
             from = context.End;
         }
 
         lost += Page(stretch.End - from);
-        return lost > 0 && stretch.Kind is GCSegmentKind.Large or GCSegmentKind.Pinned && !isReferredTo() ? 0 : lost;
+        return lost > 0 && stretch.Kind is GCSegmentKind.Large or GCSegmentKind.Pinned && !isReferredTo(stretch.Start, stretch.End) ? 0 : lost;
 
         static long Page(ulong bytes) => (long)bytes >= PageSize ? (long)bytes : 0;
     }

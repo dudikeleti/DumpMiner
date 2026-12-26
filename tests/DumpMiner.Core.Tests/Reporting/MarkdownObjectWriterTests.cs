@@ -143,6 +143,14 @@ public sealed class MarkdownObjectWriterTests
     }
 
     [Fact]
+    public void What_an_object_retains_is_not_known_where_no_root_reaches_it_in_a_damaged_dump()
+    {
+        string markdown = Write(Report(new HeapObject("0x20", "Shop.Order", 48, ObjectGeneration.Gen2)) with { Status = AnalysisStatus.Partial, ReasonCode = OutcomeReason.DumpDamaged });
+
+        Assert.Contains("- Retains: not known. No root reaches it in what is left of the dump, and what kept it alive can be in the lost part.", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_exception_that_was_never_thrown_says_so()
     {
         var exception = new ExceptionDetail { Address = "0x20", Type = "System.OutOfMemoryException", Message = null, HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false };

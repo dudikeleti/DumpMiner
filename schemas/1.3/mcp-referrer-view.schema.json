@@ -15,7 +15,7 @@
       "type": "string"
     },
     "status": {
-      "description": "Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.",
+      "description": "Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the dump lacks the heap.",
       "oneOf": [
         {
           "const": "complete",
@@ -32,7 +32,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the references were not searched, such as heap-not-in-dump; null when they were.",
+      "description": "Why the references were not searched, such as heap-not-in-dump, or dump-damaged when a damaged dump lost some of them; null when all were.",
       "oneOf": [
         {
           "const": "cost-limit",
@@ -169,7 +169,7 @@
       ]
     },
     "live": {
-      "description": "Whether a root reaches the object. Only references between live objects are indexed, so a garbage object has no referrers listed. Null when the references were not searched.",
+      "description": "Whether a root reaches the object. Only references between live objects are indexed, so a garbage object has no referrers listed. Null when the references were not searched, and when no root reaches it in what is left of a damaged dump.",
       "type": [
         "boolean",
         "null"

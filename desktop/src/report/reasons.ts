@@ -56,6 +56,9 @@ const REASONS: Record<string, Reason> = {
     },
 };
 
+/** What an object that no root reaches is, where the dump lost a part of the heap or of the roots. */
+export const NOT_KNOWN_LIVE = 'No root reaches it in what is left of the dump. What kept it alive can be in the lost part.';
+
 /** Why a check did not decide; a code this version does not know shows as itself. */
 export const reasonText = (code: string): string => REASONS[code]?.text ?? code;
 

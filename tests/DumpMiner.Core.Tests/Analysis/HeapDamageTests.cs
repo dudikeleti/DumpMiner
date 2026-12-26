@@ -27,7 +27,23 @@ public sealed class HeapDamageTests
     [InlineData(85_000, 0)]
     [InlineData(90_000, 90_000)]
     public void An_object_that_a_thread_was_making_is_not_lost(ulong bytes, long lost) =>
-        Assert.Equal(lost, Lost(bytes + Context, GCSegmentKind.Generation0, new MemoryRange(Start + bytes, Start + bytes + Context)));
+        Assert.Equal(lost, HeapDamage.Lost(new UnreadStretch(Start, Start + bytes + Context, GCSegmentKind.Generation0), [new MemoryRange(Start + bytes, Start + bytes + Context)], static (_, _) => false));
+
+    /// <summary>What precedes the context is more than an object in the making where something refers into it.</summary>
+    [Fact]
+    public void Referred_to_memory_before_a_context_is_lost()
+    {
+        var stretch = new UnreadStretch(Start, Start + 0x8000 + Context, GCSegmentKind.Generation0);
+        List<(ulong, ulong)> asked = [];
+
+        long lost = HeapDamage.Lost(stretch, [new MemoryRange(Start + 0x8000, Start + 0x8000 + Context)], (start, end) =>
+        {
+            asked.Add((start, end));
+            return true;
+        });
+
+        Assert.Equal((0x8000, (Start, Start + 0x8000)), (lost, Assert.Single(asked)));
+    }
 
     [Fact]
     public void What_follows_a_context_is_lost() =>
@@ -49,7 +65,7 @@ public sealed class HeapDamageTests
     {
         var stretch = new UnreadStretch(Start, Start + 0x100_0000, kind);
 
-        Assert.Equal((0, 0x100_0000), (HeapDamage.Lost(stretch, [], static () => false), HeapDamage.Lost(stretch, [], static () => true)));
+        Assert.Equal((0, 0x100_0000), (HeapDamage.Lost(stretch, [], static (_, _) => false), HeapDamage.Lost(stretch, [], static (_, _) => true)));
     }
 
     [Fact]
@@ -61,5 +77,5 @@ public sealed class HeapDamageTests
     }
 
     private static long Lost(ulong bytes, GCSegmentKind kind, params MemoryRange[] contexts) =>
-        HeapDamage.Lost(new UnreadStretch(Start, Start + bytes, kind), contexts, static () => throw new InvalidOperationException("Only a stretch of large objects needs the graph."));
+        HeapDamage.Lost(new UnreadStretch(Start, Start + bytes, kind), contexts, static (_, _) => throw new InvalidOperationException("The stretch alone tells."));
 }

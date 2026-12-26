@@ -382,7 +382,7 @@
       ]
     },
     "status": {
-      "description": "Complete when the roots were searched and every runtime in the dump was opened; partial when they were searched but another runtime could not be opened; failed when a heap walk cannot see the dump's heap, with ReasonCode saying why.",
+      "description": "Complete when the roots were searched and every runtime in the dump was opened; partial when they were searched but another runtime could not be opened, or a damaged dump lost part of the heap, so roots can be missing; failed when a heap walk cannot see the dump's heap. ReasonCode says why.",
       "oneOf": [
         {
           "const": "complete",
@@ -399,7 +399,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the roots were not searched; null when they were.",
+      "description": "Why the roots were not searched, or dump-damaged when a damaged dump lost part of the heap they lead to; null when all were.",
       "oneOf": [
         {
           "const": "cost-limit",
@@ -536,7 +536,7 @@
       ]
     },
     "live": {
-      "description": "Whether a root reaches the object. One that none reaches is garbage: a collection of its generation reclaims it, after running its finalizer if it has one, unless it is in a frozen segment, which is never collected. Null when the roots were not searched.",
+      "description": "Whether a root reaches the object. One that none reaches is garbage: a collection of its generation reclaims it, after running its finalizer if it has one, unless it is in a frozen segment, which is never collected. Null when the roots were not searched, and when none reaches it in what is left of a damaged dump.",
       "type": [
         "boolean",
         "null"

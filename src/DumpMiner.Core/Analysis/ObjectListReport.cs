@@ -26,12 +26,12 @@ public sealed record ObjectListReport
 
     /// <summary>
     /// Complete when the heap was measured and every runtime in the dump was opened; partial when the heap was measured
-    /// but another runtime could not be opened; failed when the heap was not measured, with <see cref="ReasonCode"/>
-    /// saying why.
+    /// but another runtime could not be opened, or a damaged dump lost part of the heap, so the numbers are too low; failed
+    /// when the heap was not measured. <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured; null when it was.</summary>
+    /// <summary>Why the heap was not measured, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The full name of the type listed, as the dump and the type report name it; null when every type is.</summary>
@@ -302,7 +302,7 @@ public sealed class ObjectList : IDisposable
         }
 
         string[] methodTables = type is null && methodTable is null ? [] : [.. listedTypes.Order().Select(Hex.Address)];
-        return new(dump, null, options, heap, objects, methodTables, live.Totals, RetainedAnalysis.Elapsed(start));
+        return new(dump, live.Shortfall, options, heap, objects, methodTables, live.Totals, RetainedAnalysis.Elapsed(start));
     }
 
     private static void Walk(ClrHeap heap, HeapGraph graph, ObjectListOptions options, Func<ClrType, bool> collect, Action<ulong, ulong, ClrType, bool> pick, CancellationToken cancellationToken)
@@ -362,7 +362,7 @@ public sealed class ObjectList : IDisposable
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = Dump,
-            Status = RetainedAnalysis.StatusOf(Dump, measured: _heap is not null),
+            Status = RetainedAnalysis.StatusOf(Dump, Reason),
             ReasonCode = Reason,
             Type = Type,
             MinBytes = MinBytes,

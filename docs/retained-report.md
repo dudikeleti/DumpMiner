@@ -100,8 +100,8 @@ computed the same way.
 
 | Property | Meaning |
 |---|---|
-| `status` | `complete` when the heap was measured and every runtime opened; `partial` when the heap of one runtime was measured but another runtime could not be opened (`dump.runtimes[].error` says why); `failed` when the heap was not measured. |
-| `reasonCode` | Why the heap was not measured: `no-runtime` or `heap-not-in-dump` (a dump without the whole heap, such as a minidump, or one written during a garbage collection). Null when it was. |
+| `status` | `complete` when the heap was measured and every runtime opened; `partial` when the heap of one runtime was measured but another runtime could not be opened (`dump.runtimes[].error` says why), or when a damaged dump lost part of the heap; `failed` when the heap was not measured. |
+| `reasonCode` | Why the heap was not measured: `no-runtime` or `heap-not-in-dump` (a dump without the whole heap, such as a minidump, or one written during a garbage collection). `dump-damaged` with `partial`: the dump opened, but no object can be read in a part of its heap, as when the file was copied in part, so the numbers are too low and a holder can be missing. Null when all of the heap was measured. |
 | `thresholds` | `top` (most roots and owners listed, 0 for all) and `minBytes`. |
 | `heap` | `liveObjects`, `liveBytes`, `rootCount` and `sharedBytes`; null when the heap was not measured. Handles of the same kind to the same object count as one root. |
 | `roots` | Roots that retain at least `minBytes`, largest first, then by kind and name: `kind`, `name`, `retainedBytes`. Names are not unique: a static field of each application domain, a `thread-static` field's value on each thread, and handles of the same kind to objects of the same type, share one. |

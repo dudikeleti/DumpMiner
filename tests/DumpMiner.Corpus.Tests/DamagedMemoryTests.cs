@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -23,6 +24,9 @@ public sealed class DamagedMemoryTests
     public static TheoryData<string> Crashes => Cases("fail-fast");
 
     public static TheoryData<string> Deadlocks => Cases("deadlock");
+
+    /// <summary>A collection ran right before the dump, so the threads have taken little memory since.</summary>
+    public static TheoryData<string> CollectedHeaps => Cases("finalizer-touched-cache");
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -57,6 +61,140 @@ public sealed class DamagedMemoryTests
     }
 
     /// <summary>
+    /// What is left of such a heap is listed and counted, by every command that reads the heap, as a part of it. A comparison
+    /// leaves the dump out: what it lost would look like a drop, and like growth in the dump after it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(SubscribersInUse))]
+    public void Numbers_of_a_heap_that_lost_a_part_say_so(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End) pages;
+        ulong list;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrObject lines = dump.StaticObject(corpusCase.Facts["lines"]!.GetValue<string>());
+            list = lines.Address;
+            ClrObject items = lines.ReadObjectField("_items");
+            pages = (PagesOf(items.Address, items.Address).End, PagesOf(items.Address, items.Address + items.Size).End);
+        }
+
+        long whole = 0;
+        ulong[] live;
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation))
+        {
+            live = Live(session);
+            foreach ((string report, AnalysisStatus status, OutcomeReason? reason, long? objects) in Reports(session, list))
+            {
+                Assert.Equal((report, AnalysisStatus.Complete, null), (report, status, reason));
+                whole = Math.Max(whole, objects ?? 0);
+            }
+
+            using var measurements = new HeapMeasurements(session);
+            Assert.Equal(whole, measurements.Census(owners: false, Cancellation).Heap?.Objects);
+        }
+
+        long? left = null;
+        OnDamaged(corpusCase, copy => DumpMemory.Zero(copy, pages.Start, pages.End), copy =>
+        {
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            foreach ((string report, AnalysisStatus status, OutcomeReason? reason, long? objects) in Reports(session, list))
+            {
+                Assert.Equal((report, AnalysisStatus.Partial, OutcomeReason.DumpDamaged), (report, status, reason));
+                Assert.Equal((report, left ??= objects), (report, objects ?? left));
+            }
+
+            Assert.InRange(left!.Value, 1, whole - 1);
+
+            // What only the lost part held is still there, and nothing says that it is garbage.
+            ulong orphan = live.Except(Live(session)).First(address => session.Runtime!.Heap.GetObject(address).IsValid);
+            RootPathReport paths = RootIndex.Find(session, orphan, new RootPathOptions(), Cancellation);
+            Assert.Equal((null, 0), (paths.Live, paths.Roots?.Total));
+            Assert.Null(RootIndex.FindReferrers(session, orphan, new ReferrerOptions(), Cancellation).Live);
+            Assert.Null(ObjectReport.Read(session, orphan, new ObjectOptions { Retained = true }, Cancellation).Retained);
+            Assert.Contains(AsyncSnapshot.Take(session, Cancellation).Report(new AsyncOptions()).Notes, static n => n.StartsWith("Whether each call can still go on was not checked, because the dump is damaged: ", StringComparison.Ordinal));
+            foreach (bool owners in (bool[])[false, true])
+            {
+                using var measurements = new HeapMeasurements(session);
+                HeapCensus census = measurements.Census(owners, Cancellation);
+                Assert.Equal((null, NotComparedReason.DumpDamaged), (census.Heap, census.Reason));
+                Assert.StartsWith("It was not compared because the dump is damaged: in ", census.Note, StringComparison.Ordinal);
+                Assert.Contains(" To compare it, copy the dump file again ", census.Note, StringComparison.Ordinal);
+            }
+
+            return true;
+        });
+    }
+
+    /// <summary>
+    /// A thread that is stopped while it makes an object leaves a small gap right before the memory it took for its next ones. A
+    /// lost part there looks the same in a small heap, but a handle still refers to what it held.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CollectedHeaps))]
+    public void A_lost_part_before_the_memory_that_a_thread_takes_from_is_no_object_in_the_making(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End) pages;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrHeap heap = dump.Runtime.Heap;
+            ulong[] handles = [.. dump.Runtime.EnumerateHandles().Select(static h => h.Object.Address)];
+            pages = heap.EnumerateAllocationContexts()
+                .Select(c => (Start: PagesOf(heap.GetSegmentByAddress(c.Start)!.ObjectRange.Start, c.Start).Start + PageSize, End: c.Start & ~(PageSize - 1)))
+                .FirstOrDefault(p => p.End > p.Start && p.End - p.Start < 80_000 && handles.Any(h => h >= p.Start && h < p.End));
+        }
+
+        Assert.SkipWhen(pages == default, "No thread of this dump takes memory right after less than 80,000 bytes of objects that a handle refers to.");
+
+        TypeReport report = OnDamaged(corpusCase, copy => DumpMemory.Zero(copy, pages.Start, pages.End), copy =>
+        {
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            return TypeReport.Read(session, new TypeOptions(), Cancellation);
+        });
+
+        Assert.Equal((AnalysisStatus.Partial, OutcomeReason.DumpDamaged), (report.Status, report.ReasonCode));
+    }
+
+    private static ulong[] Live(DumpSession session)
+    {
+        var graph = new HeapGraph(session.Runtime!, Cancellation, session: session);
+        return [.. session.Runtime!.Heap.EnumerateObjects(carefully: true).Select(static o => o.Address).Where(graph.IsLive)];
+    }
+
+    /// <summary>What each report that reads the heap says of itself, with the number of live objects of those that count them.</summary>
+    private static IEnumerable<(string Report, AnalysisStatus Status, OutcomeReason? Reason, long? Objects)> Reports(DumpSession session, ulong address)
+    {
+        using var measurements = new HeapMeasurements(session);
+        TypeReport types = measurements.Types(new TypeOptions(), Cancellation);
+        yield return ("types", types.Status, types.ReasonCode, types.Heap?.LiveObjects);
+        StringReport strings = measurements.Strings(new StringOptions(), Cancellation);
+        yield return ("strings", strings.Status, strings.ReasonCode, strings.Heap?.LiveObjects);
+        ObjectListReport objects = measurements.Objects(new ObjectListOptions { Type = "System.String" }, Cancellation);
+        yield return ("objects", objects.Status, objects.ReasonCode, objects.Heap?.LiveObjects);
+        FieldListReport fields = measurements.Fields(new FieldListOptions { Type = "System.String" }, Cancellation);
+        yield return ("fields", fields.Status, fields.ReasonCode, null);
+        HeapQueryReport query = measurements.Query(new HeapQuery { From = new HeapQuerySource { Type = "System.String" }, GroupBy = ["length()"] }, new HeapQueryOptions(), onePage: false, Cancellation);
+        yield return ("query", query.Status, query.ReasonCode, query.Heap?.LiveObjects);
+        RetainedReport retained = measurements.Retained(new RetainedOptions(), Cancellation);
+        yield return ("retained", retained.Status, retained.ReasonCode, retained.Heap?.LiveObjects);
+        WhatIfReport whatIf = measurements.WhatIf([new HeapCut(HeapCutKind.Root, retained.Roots!.Items[0].Name)], new RetainedOptions(), Cancellation);
+        yield return ("whatif", whatIf.Status, whatIf.ReasonCode, whatIf.Before?.LiveObjects);
+        RootPathReport roots = measurements.Roots(Cancellation).Find(address, new RootPathOptions(), Cancellation);
+        yield return ("roots", roots.Status, roots.ReasonCode, null);
+        ReferrerReport referrers = measurements.Roots(Cancellation).Referrers(address, new ReferrerOptions(), Cancellation);
+        yield return ("referrers", referrers.Status, referrers.ReasonCode, null);
+        ObjectReport retainedObject = ObjectReport.Read(session, address, new ObjectOptions { Retained = true }, Cancellation);
+        yield return ("object --retained", retainedObject.Status, retainedObject.ReasonCode, null);
+        ExceptionListReport exceptions = HeapExceptions.Take(session, Cancellation).Report(new ExceptionListOptions());
+        yield return ("exceptions", exceptions.Status, exceptions.ReasonCode, null);
+        AsyncReport calls = AsyncSnapshot.Take(session, Cancellation).Report(new AsyncOptions());
+        yield return ("async", calls.Status, calls.ReasonCode, null);
+    }
+
+    /// <summary>
     /// The runtime's list of managed threads ends where one of them cannot be read. The thread that ended the process is then not
     /// said to run no managed code, and no check is decided from the threads that are left.
     /// </summary>
@@ -74,7 +212,7 @@ public sealed class DamagedMemoryTests
             threads = dump.Runtime.Threads.Length;
         }
 
-        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, [PagesOf(thread.Address, thread.Address + sizeof(ulong))]));
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, [(thread.Address, thread.Address + sizeof(ulong))]));
 
         Finding crash = Assert.Single(report.Findings, static f => f.RuleId == "DM0013");
         Assert.StartsWith($"OS thread 0x{thread.OSThreadId:x}, which is not among the managed threads that this damaged dump still lists, ended the process with ", crash.Message.Text, StringComparison.Ordinal);
@@ -133,16 +271,39 @@ public sealed class DamagedMemoryTests
         Assert.All(report.Rules, static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (r.RuleId, r.Outcome, r.ReasonCode)));
     }
 
+    /// <summary>Such a dump opens too when it lacks a part of its heap, which makes it look for the object before the missing part.</summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void A_dump_without_the_record_of_an_assembly_and_a_part_of_the_heap_opens(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End)[] pages;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ulong assembly = dump.Runtime.BaseClassLibrary.AssemblyAddress;
+            ClrObject array = dump.Runtime.Heap.EnumerateObjects().First(static o => o.IsArray && o.Size > 2 * PageSize);
+            pages = [.. new[] { PagesOf(assembly, assembly + sizeof(ulong)), PagesOf(array.Address + PageSize, array.Address + PageSize + sizeof(ulong)) }.Order()];
+        }
+
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, pages));
+
+        Assert.All(report.Rules, static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive), (r.RuleId, r.Outcome)));
+    }
+
     private static (ulong Start, ulong End) PagesOf(ulong start, ulong end) => (start & ~(PageSize - 1), (end + PageSize - 1) & ~(PageSize - 1));
 
-    private static AnalysisReport Analyze(CorpusCase corpusCase, Action<string> damage)
+    private static AnalysisReport Analyze(CorpusCase corpusCase, Action<string> damage) => OnDamaged(corpusCase, damage, copy =>
+        Assert.IsType<AnalysisCompleted>(AnalysisRunner.CreateDefault().Run(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report);
+
+    private static T OnDamaged<T>(CorpusCase corpusCase, Action<string> damage, Func<string, T> read)
     {
         string copy = Path.Combine(Directory.CreateTempSubdirectory("dumpminer-damaged-").FullName, "dump.dmp");
         try
         {
             File.Copy(corpusCase.DumpPath, copy);
             damage(copy);
-            return Assert.IsType<AnalysisCompleted>(AnalysisRunner.CreateDefault().Run(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report;
+            return read(copy);
         }
         finally
         {

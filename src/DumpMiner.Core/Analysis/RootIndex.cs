@@ -54,7 +54,7 @@ public sealed class RootIndex : IDisposable
     {
         CompressedGraph referrers = graph.Graph.Reverse(cancellationToken);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
-        return new RootIndex(session, dump, null, new SearchState(session.Runtime!.Heap, graph.Heap, [.. graph.Roots], graph.FirstObject, referrers));
+        return new RootIndex(session, dump, graph.Heap.Shortfall, new SearchState(session.Runtime!.Heap, graph.Heap, [.. graph.Roots], graph.FirstObject, referrers));
     }
 
     /// <summary>
@@ -142,7 +142,7 @@ public sealed class RootIndex : IDisposable
         int node = ReferenceGraph.NodeOf(index.Heap.Marks, index.FirstObject, address);
         if (node < 0)
         {
-            return Report(target, live: false, new RootPaths(0, Skip: 0, Truncated: false, []));
+            return Report(target, Unreached, new RootPaths(0, Skip: 0, Truncated: false, []));
         }
 
         Span<int> toward = index.Toward.Span;
@@ -168,7 +168,7 @@ public sealed class RootIndex : IDisposable
                     : path);
             }
 
-            return Report(target, live: reaching.Count > 0, new RootPaths(page.Total, page.Skip, page.Truncated, paths));
+            return Report(target, reaching.Count > 0 ? true : Unreached, new RootPaths(page.Total, page.Skip, page.Truncated, paths));
         }
         finally
         {
@@ -202,7 +202,7 @@ public sealed class RootIndex : IDisposable
         int node = ReferenceGraph.NodeOf(index.Heap.Marks, index.FirstObject, address);
         if (node < 0)
         {
-            return ReferrerReport(target, live: false, roots: null, referrers: null);
+            return ReferrerReport(target, Unreached, roots: null, referrers: null);
         }
 
         // An object that references the target twice has two edges to it; each referrer is counted once.
@@ -522,12 +522,15 @@ public sealed class RootIndex : IDisposable
         return null;
     }
 
+    // Whether an object that no root reaches is live: what the dump lost can have reached it.
+    private bool? Unreached => _reason == OutcomeReason.DumpDamaged ? null : false;
+
     private ReferrerReport ReferrerReport(HeapObject? target, bool? live, IReadOnlyList<PathRoot>? roots, ReferrerList? referrers) => new()
     {
         SchemaVersion = AnalysisReport.CurrentSchemaVersion,
         Tool = ToolInfo.Current,
         Dump = _dump,
-        Status = RetainedAnalysis.StatusOf(_dump, measured: _reason is null),
+        Status = RetainedAnalysis.StatusOf(_dump, _reason),
         ReasonCode = _reason,
         Target = target,
         Live = live,
@@ -541,7 +544,7 @@ public sealed class RootIndex : IDisposable
         SchemaVersion = AnalysisReport.CurrentSchemaVersion,
         Tool = ToolInfo.Current,
         Dump = _dump,
-        Status = RetainedAnalysis.StatusOf(_dump, measured: _reason is null),
+        Status = RetainedAnalysis.StatusOf(_dump, _reason),
         ReasonCode = _reason,
         Target = target,
         Live = live,

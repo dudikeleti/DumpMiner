@@ -28,11 +28,12 @@ public sealed record AsyncReport
 
     /// <summary>
     /// Complete when the heap was read and every runtime in the dump was opened; partial when another runtime could not
-    /// be opened; failed when the heap was not read, with <see cref="ReasonCode"/> saying why.
+    /// be opened, or a damaged dump lost part of the heap, so calls can be missing; failed when the heap was not read.
+    /// <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not read, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not read, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The tasks on the heap that have not completed, live or garbage, by kind.</summary>
@@ -647,7 +648,7 @@ public sealed class AsyncSnapshot
         }
 
         ClrRuntime runtime = session.Runtime!;
-        var instances = new HeapInstances(runtime.Heap, cancellationToken);
+        var instances = new HeapInstances(runtime.Heap, pastFailures: true, cancellationToken);
         Dictionary<ulong, HeapRoot> roots = [];
         var graph = new HeapGraph(
             runtime, cancellationToken, collect: static type => ClrTasks.IsTask(type) || ClrTasks.IsRuntimeAsyncContinuation(type),
@@ -757,7 +758,8 @@ public sealed class AsyncSnapshot
         ulong[] waits = [.. leaves.Values.Where(static l => LeafKind(l) == AsyncFrameKind.BlockingWait).Select(static l => l.Address)];
         Dictionary<ulong, ClrThread> waiters = waits.Length > 0 ? Waiters(runtime, waits, cancellationToken) : [];
         List<string> notes = [];
-        AsyncWaitVerdicts? verdicts = Verdicts(session, dump, runtime, graph, instances, runtimeAsync, notes, cancellationToken);
+        HeapDamage? damage = HeapDamage.Of(runtime.Heap, instances, () => graph);
+        AsyncWaitVerdicts? verdicts = Verdicts(session, dump, runtime, graph, instances, damage, runtimeAsync, notes, cancellationToken);
         var frames = new Dictionary<ulong, AsyncFrame>();
         AsyncFrame FrameOf(ulong address, int depth, bool repeated = false)
         {
@@ -881,14 +883,20 @@ public sealed class AsyncSnapshot
         {
             RuntimeAsyncMethods = suspended.Values.Count(static m => m.IsAsync),
         };
-        return new AsyncSnapshot(dump, null, counts, methods, chains, notes);
+        return new AsyncSnapshot(dump, damage is null ? null : OutcomeReason.DumpDamaged, counts, methods, chains, notes);
     }
 
     // Whether each wait can still end, by the checks of DM0010 on the heap graph and instances already read.
     private static AsyncWaitVerdicts? Verdicts(
-        DumpSession session, DumpSummary dump, ClrRuntime runtime, HeapGraph graph, HeapInstances instances, RuntimeAsyncCalls runtimeAsync, List<string> notes,
-        CancellationToken cancellationToken)
+        DumpSession session, DumpSummary dump, ClrRuntime runtime, HeapGraph graph, HeapInstances instances, HeapDamage? damage, RuntimeAsyncCalls runtimeAsync,
+        List<string> notes, CancellationToken cancellationToken)
     {
+        if (damage is not null)
+        {
+            notes.Add($"Whether each call can still go on was not checked, because {damage}: one of them can be what would end a wait.");
+            return null;
+        }
+
         using var state = new AnalysisState(dump, runtime, cancellationToken) { Session = session, Heap = graph, Instances = instances, RuntimeAsync = runtimeAsync };
         var rule = new AsyncHangRule();
         var context = new RuleContext(state, rule.Descriptor);
@@ -943,13 +951,13 @@ public sealed class AsyncSnapshot
         ];
         int skip = Math.Min(options.Skip, kept.Count);
         int count = options.Top == 0 ? kept.Count - skip : Math.Min(options.Top, kept.Count - skip);
-        bool read = _reason is null;
+        bool read = RetainedAnalysis.IsMeasured(_reason);
         return new AsyncReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = _dump,
-            Status = RetainedAnalysis.StatusOf(_dump, measured: read),
+            Status = RetainedAnalysis.StatusOf(_dump, _reason),
             ReasonCode = _reason,
             Counts = _counts,
             Methods = _methods,

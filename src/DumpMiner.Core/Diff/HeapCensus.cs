@@ -104,7 +104,7 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
             : null;
     }
 
-    /// <summary>The census of an open dump whose live objects a walk counted.</summary>
+    /// <summary>The census of an open dump whose live objects a walk counted; without them when a damaged dump lost some.</summary>
     /// <param name="session">The open dump.</param>
     /// <param name="live">What the walk counted.</param>
     /// <param name="owners">The owners, when they were measured.</param>
@@ -112,6 +112,11 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
     /// <param name="elapsedMs">Milliseconds spent counting the dump.</param>
     internal static HeapCensus Of(DumpSession session, LiveCount live, OwnerCensus? owners, string? ownersMissing, long elapsedMs)
     {
+        if (live.Damage is { } damage)
+        {
+            return new(live.Dump, ProcessIdOf(session), null, NotComparedReason.DumpDamaged, $"It was not compared because {damage}. {DamageRemedy}", elapsedMs);
+        }
+
         int unscanned = live.Heap.UnscannedStacks;
         string? gap = unscanned == 0
             ? null
@@ -154,6 +159,11 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
         LiveCount live = LiveCount.Of(summary, graph, start);
         counted?.Invoke(live);
 
+        if (live.Damage is not null)
+        {
+            return Of(session, live, owners: null, ownersMissing: null, Elapsed(start));
+        }
+
         // The owners take a graph of the heap: more objects than it can number, no room for it in the temporary folder,
         // or ClrMD failing on a damaged part of the dump leaves this dump's owners out but keeps its types.
         RetainedReport? all = null;
@@ -182,6 +192,8 @@ public sealed record HeapCensus(DumpSummary Dump, int? ProcessId, LiveHeap? Heap
 
         return Of(session, live, ownerCensus, ownersMissing, Elapsed(start));
     }
+
+    private static readonly string DamageRemedy = new HeapState(null, null).Remedy(OutcomeReason.DumpDamaged, "To compare it")!;
 
     private static int? ProcessIdOf(DumpSession session) => session.Target.DataReader.ProcessId is > 0 and var id ? id : null;
 

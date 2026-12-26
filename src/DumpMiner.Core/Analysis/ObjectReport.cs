@@ -28,13 +28,13 @@ public sealed record ObjectReport
 
     /// <summary>
     /// Complete when the object was read and every runtime in the dump was opened; partial when the object was read but
-    /// another runtime could not be opened; failed when a heap walk cannot see the dump's heap, with
-    /// <see cref="ReasonCode"/> saying why. A dump that leaves out memory the process never wrote, as macOS dumps do,
-    /// is read: that memory reads as zeros, which is what it held.
+    /// another runtime could not be opened, or a damaged dump lost part of the heap that <see cref="Retained"/> is measured on;
+    /// failed when a heap walk cannot see the dump's heap. <see cref="ReasonCode"/> says why. A dump that leaves out memory the
+    /// process never wrote, as macOS dumps do, is read: that memory reads as zeros, which is what it held.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the object was not read; null when it was.</summary>
+    /// <summary>Why the object was not read, or <c>dump-damaged</c> when what it retains is too low; null otherwise.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The object; null when it was not read.</summary>
@@ -67,7 +67,10 @@ public sealed record ObjectReport
     /// <summary>The methods a delegate calls, and the objects it calls them on; null for any other object.</summary>
     public required DelegateCalls? Delegate { get; init; }
 
-    /// <summary>What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap.</summary>
+    /// <summary>
+    /// What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap, and
+    /// when no root reaches the object in what is left of a damaged dump.
+    /// </summary>
     public required ObjectRetained? Retained { get; init; }
 
     /// <summary>The file the object was saved to, when asked; null otherwise.</summary>
@@ -152,14 +155,15 @@ public sealed record ObjectReport
         SavedObject? saved = options.Save is { } save ? ObjectFile.Save(runtime.DataTarget.DataReader, obj, type, save, cancellationToken) : null;
         List<InlineStruct>? structs = type.IsString || type.IsArray ? null : [];
         List<int>? sizes = structs is null ? null : [];
+        (ObjectRetained? Kept, OutcomeReason? Shortfall)? retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null;
         List<ObjectField>? fields = structs is null ? null : reader.Fields(type, address, interior: false, sizes, structs);
         return new ObjectReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = dump,
-            Status = RetainedAnalysis.StatusOf(dump, measured: true),
-            ReasonCode = null,
+            Status = RetainedAnalysis.StatusOf(dump, retained?.Shortfall),
+            ReasonCode = retained?.Shortfall,
             Target = ObjectReader.Describe(obj, type, segment),
             MethodTable = Hex.Address(type.MethodTable),
             TypeModule = ClrMapping.FileName(type.Module?.Name),
@@ -167,7 +171,7 @@ public sealed record ObjectReport
             Header = ObjectHeaders.Read(session, obj, type),
             Exception = type.IsException && obj.AsException() is { } exception ? Describe(session, exception) : null,
             Delegate = DelegateCallReader.Read(obj, type, options),
-            Retained = options.Retained ? Retention(session, address, dominators, cancellationToken) : null,
+            Retained = retained?.Kept,
             Saved = saved,
             Fields = fields,
             Structs = structs,
@@ -186,15 +190,22 @@ public sealed record ObjectReport
         return ClrMapping.Exception(exception, session.Dac, e => values.Of(e, thread));
     }
 
-    private static ObjectRetained Retention(DumpSession session, ulong address, Func<HeapDominators>? dominators, CancellationToken cancellationToken)
+    private static (ObjectRetained? Kept, OutcomeReason? Shortfall) Retention(DumpSession session, ulong address, Func<HeapDominators>? dominators, CancellationToken cancellationToken)
     {
         if (dominators is not null)
         {
-            return dominators().Object(address);
+            return Of(dominators());
         }
 
         using HeapDominators measured = HeapDominators.Compute(new HeapGraph(session.Runtime!, cancellationToken, session: session), cancellationToken);
-        return measured.Object(address);
+        return Of(measured);
+
+        (ObjectRetained?, OutcomeReason?) Of(HeapDominators tree)
+        {
+            ObjectRetained kept = tree.Object(address);
+            OutcomeReason? shortfall = tree.Graph.Heap.Shortfall;
+            return (kept.Live || shortfall is null ? kept : null, shortfall);
+        }
     }
 
     /// <summary>How <see cref="TryParseAddress"/> wants an address written, for messages.</summary>

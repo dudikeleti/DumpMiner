@@ -39,6 +39,7 @@ public sealed class GcStopPointTests
         Assert.NotNull(GcInfoHeader.VersionOf(session, runtime));
         IDataReader memory = runtime.DataTarget.DataReader;
         int atSafePoints = 0;
+        bool sleepsAnywhere = false;
         List<string> unread = [];
         foreach (ClrThread thread in runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
@@ -101,12 +102,14 @@ public sealed class GcStopPointTests
                     atSafePoint || gc.InterruptibleRanges.Length == 0 || gc.InterruptibleRanges.Any(r => offset >= r.Start && offset <= r.End),
                     $"A frame waits for a call outside the interruptible code of its method: {where}");
                 atSafePoints += atSafePoint ? 1 : 0;
+                sleepsAnywhere |= frame.Name == "System.Threading.Thread.Sleep" && gc.InterruptibleRanges.Length > 0;
             }
         }
 
         // The safe points read are return addresses: frames that wait for a call stand at them. A program of its own can
-        // have no frame but those of unoptimized code, which records none.
-        Assert.True(atSafePoints > 0 || !corpusCase.IsCorpusProgram, $"No frame waits at a safe point; the GC information of {unread.Count} frames was not read: {string.Join(", ", unread.Distinct())}.");
+        // have no frame but those of unoptimized code, which records none. In a program of the corpus the main thread
+        // sleeps, and the library's code of that has safe points only, until so many calls that it is compiled again.
+        Assert.True(atSafePoints > 0 || sleepsAnywhere || !corpusCase.IsCorpusProgram, $"No frame waits at a safe point; the GC information of {unread.Count} frames was not read: {string.Join(", ", unread.Distinct())}.");
         Assert.True(unread.Count == 0 || OperatingSystem.IsWindows(), $"The GC information of {string.Join(", ", unread.Distinct())} was not read.");
     }
 }
