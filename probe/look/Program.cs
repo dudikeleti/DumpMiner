@@ -2,6 +2,43 @@ using System.Reflection; using System.Text.Json; using DumpMiner.Analysis; using
 using var s = DumpSession.Open(args[0], new DumpOpenOptions(), default);
 var rt = s.Runtime; var mem = s.Target.DataReader;
 if (args is [_, "objects", var type]) { foreach (var o in rt.Heap.EnumerateObjects().Where(o => o.Type?.Name == type)) Console.WriteLine(o.Address.ToString("x")); return; }
+if (args is [_, "walk"])
+{
+    string Show(IEnumerable<ClrStackFrame> frames) => string.Join(" | ", frames.Take(4).Select(f => $"{f.Kind} {f.InstructionPointer:x} {f.StackPointer:x} {f.Method?.Name ?? f.FrameName}"));
+    string At(ulong a, int n) { var b = new byte[n]; int r = mem.Read(a, b); return $"{a:x} {r}/{n} {Convert.ToHexString(b, 0, Math.Max(r, 0))}"; }
+    using var raw = DataTarget.LoadDump(args[0], new DataTargetOptions { FileLocator = s.Files }); using var rawRt = raw.ClrVersions[0].CreateRuntime(s.Summary.Runtimes[0].Dac.Path, true);
+    foreach (var t in rt.Threads.Where(t => t.IsFinalizer))
+    {
+        var rawThread = rawRt.Threads.Single(r => r.OSThreadId == t.OSThreadId);
+        Console.WriteLine($"raw walk: {Show(rawThread.EnumerateStackTrace())}");
+        var given = (mem as WalkContextReader)?.ManagedCaller(t.OSThreadId);
+        Console.WriteLine($"reader {mem.GetType().Name} lost={ThreadWalk.IsLost(t)} given {given?.Rip:x} {given?.StackPointer:x} start {ThreadRegisters.WalkStart(mem, t.OSThreadId, new byte[ThreadRegisters.ContextSize])}");
+        Console.WriteLine($"walk: {Show(t.EnumerateStackTrace())} || with context {Show(t.EnumerateStackTrace(true))} || ours {Show(ThreadWalk.Frames(t))}");
+        Console.WriteLine($"dac frames: {s.Dac.Frames(t.OSThreadId)?.Count}");
+        if (NativeStack.ManagedCaller(s.NativeModules, mem, rt, t.OSThreadId, default) is not { } c) { Console.WriteLine("no managed caller"); continue; }
+        foreach (ulong ip in new[] { c.Rip, mem.ReadPointer(c.StackPointer + 0x28) })
+        {
+            var h = s.Dac.CodeHeaderAt(ip); var m = rt.GetMethodByInstructionPointer(ip);
+            Console.WriteLine($"ip {ip:x} method {m?.Name} header {h} versions {string.Join(" ", s.Dac.CodeVersions(m?.MethodDesc ?? 0)?.Select(v => $"{v.Start:x}") ?? [])}");
+            Console.WriteLine($"  around {At(ip - 15, 30)}");
+            if (h is null) { for (ulong a = ip & ~0xFUL; a > ip - 0x200; a -= 16) if (mem.ReadPointer(a - 8) is > 0x10000 and var w && w >> 40 == ip >> 40) { Console.WriteLine($"  back {At(a - 8, 8)}"); break; } continue; }
+            Console.WriteLine($"  before {At(h.Start - 8, 8)}"); ulong real = mem.ReadPointer(h.Start - 8); if (real != 0) Console.WriteLine($"  real {At(real, 80)}");
+            Console.WriteLine($"  after {At((h.Start + h.Size + 3) & ~3UL, 24)}");
+            Console.WriteLine($"  desc {At(m?.MethodDesc ?? 0, 32)}");
+        }
+    }
+    return;
+}
+if (args is [_, "models"])
+{
+    foreach (var o in rt.Heap.EnumerateObjects().Where(o => o.Type is not null && (o.Type.Name.EndsWith("ShopContext") || o.Type.Name.EndsWith("Internal.CurrentDbContext") || o.Type.Name.EndsWith("Metadata.Internal.Model") || o.Type.Name.EndsWith(".RuntimeModel") || o.Type.Name.EndsWith("SqliteRuntimeModelConvention") || o.Type.Name.EndsWith("Memory.CacheEntry") || o.Type.Name.EndsWith("ServiceProviderCache") || o.Type.Name.EndsWith("ModelRuntimeInitializer"))))
+    {
+        Console.WriteLine($"{o.Address:x} {o.Type.Name} gen {rt.Heap.GetSegmentByAddress(o.Address)?.GetGeneration(o.Address)}");
+        if (o.Type.Name.EndsWith("Internal.Model")) foreach (var f in o.Type.Fields.Where(f => f.Name is "_modelFinalizedConventions" or "_conventionDispatcher" or "_scopedModelDependencies" or "_modelDependencies" or "_builder")) Console.WriteLine($"   {f.Name}+{f.Offset:x} = {f.ReadObject(o.Address, false).Address:x} {f.ReadObject(o.Address, false).Type?.Name}");
+        if (o.Type.Name.EndsWith("Internal.Model")) for (var t = o.Type; t is not null; t = t.BaseType) foreach (var f in t.Fields.Where(f => f.ContainingType == t && f.Name.Contains("untimeAnnotations"))) { var d = f.ReadObject(o.Address, false); Console.WriteLine($"   {f.Name} = {d.Address:x} {d.Type?.Name}"); }
+    }
+    return;
+}
 if (args is [_, "locks"])
 {
     foreach (var a in new ThreadStacks(rt, s.Dac, default).Activities.Where(a => a.Blocking == Blocking.Lock && a.CallerIndex >= 0))
