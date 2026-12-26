@@ -72,6 +72,9 @@ internal sealed class OrderProgressScenario : Scenario
             ["method"] = Method,
             ["requests"] = Requests,
             ["clientsLeft"] = _left ? Requests : 0,
+
+            // None waits for code of the program: the requests wait for a timer, and the server for its next client.
+            ["waitingCalls"] = new JsonArray(),
         };
     }
 }

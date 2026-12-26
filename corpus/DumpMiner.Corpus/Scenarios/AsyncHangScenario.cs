@@ -322,6 +322,13 @@ internal sealed class AsyncHangScenario : Scenario
             // by Task.WhenAny or WaitAsync, and the relay's own; the gate waits of the manifests' parts after the
             // first; and one for each gate of a static field.
             ["checkedTasks"] = checkedTasks,
+
+            // The calls that the verdict tells of, since nothing is found: of methods with as many, the first by name.
+            ["waitingCalls"] = new JsonArray(
+                AsyncLockScenario.WaitingCalls("DumpMiner.Corpus.Scenarios.Fulfillment.InventoryRpc.CallAsync", PendingReservations, "the task of a TaskCompletionSource"),
+                AsyncLockScenario.WaitingCalls($"{typeof(ManifestExport).FullName}.{nameof(ManifestExport.WritePartAsync)}", ManifestExports * (PartsPerExport - 1), "a SemaphoreSlim"),
+                AsyncLockScenario.WaitingCalls($"{typeof(Approvals).FullName}.{nameof(Approvals.WaitForApprovalAsync)}", Waits, "the task of a TaskCompletionSource")),
+            ["otherWaitingMethods"] = 18,
             ["noGcRegion"] = noGcRegion && GCSettings.LatencyMode == GCLatencyMode.NoGCRegion,
         };
     }
