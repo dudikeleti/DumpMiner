@@ -28,6 +28,9 @@ public sealed partial class NativeStackAgreementTests
     // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
     private const uint ControlAndInteger = 0x100003;
 
+    // Where Windows starts a thread again to handle an exception, on the stack of the code that the exception stopped.
+    private const string ExceptionDispatcher = "ntdll!KiUserExceptionDispatch";
+
     // gdb's Python prints each thread's physical frames, inlined ones left out, whether each is in a file gdb knows, in
     // the kernel's shared object, or where a signal interrupted the thread, which can be any address after a call through a
     // bad pointer, and why the last one has no caller.
@@ -220,15 +223,17 @@ public sealed partial class NativeStackAgreementTests
     }
 
     // cdb reads the dump's own images: corpus dumps of Windows hold all memory. An empty symbol path keeps it offline.
+    // It takes a return to address 0 for the end of a stack, which is also where a call through a null pointer stopped. From
+    // the registers that Windows saved for the exception it goes on: they are where the exception dispatcher's frame starts.
     private static List<DebuggerThread> Cdb(string cdb, string dump)
     {
         DirectoryInfo symbols = Directory.CreateTempSubdirectory("dumpminer-cdb-");
         try
         {
-            string output = Run(cdb, ["-z", dump, "-y", symbols.FullName, "-c", "~*k 2000; q"]);
+            string Commands(string commands) => Run(cdb, ["-z", dump, "-y", symbols.FullName, "-c", $"{commands}; q"]).ReplaceLineEndings("\n");
             var threads = new List<DebuggerThread>();
             ulong? returnAddress = null;
-            foreach (string line in output.ReplaceLineEndings("\n").Split('\n'))
+            foreach (string line in Commands("~*k 2000").Split('\n'))
             {
                 if (CdbThread().Match(line) is { Success: true } thread)
                 {
@@ -241,11 +246,26 @@ public sealed partial class NativeStackAgreementTests
                     threads[^1].Frames.Add((returnAddress ?? 0, CdbNumber(frame.Groups["sp"].Value)));
                     returnAddress = CdbNumber(frame.Groups["ret"].Value);
                     threads[^1] = threads[^1] with { Outermost = returnAddress == 0 };
+                    if (frame.Groups["site"].Value.StartsWith(ExceptionDispatcher, StringComparison.Ordinal))
+                    {
+                        // The thread can have been at any address when the exception stopped it.
+                        threads[^1].KnownCode.Add(returnAddress.Value);
+                    }
                 }
 
                 if (threads.Count > 0)
                 {
                     threads[^1].Output.Add(line);
+                }
+            }
+
+            foreach (DebuggerThread thread in threads.Where(static t => t.Outermost && t.KnownCode.Contains(0)))
+            {
+                ulong at = 0;
+                foreach (Match frame in CdbFrame().Matches(Commands($"~~[{thread.Id:x}]s; .cxr {thread.Frames[^1].StackPointer:x}; k 2000")))
+                {
+                    thread.Frames.Add((at, CdbNumber(frame.Groups["sp"].Value)));
+                    at = CdbNumber(frame.Groups["ret"].Value);
                 }
             }
 
@@ -281,13 +301,13 @@ public sealed partial class NativeStackAgreementTests
 
     // 00 000000c4`1f4ff4c8 00007ffc`1b2a3cfe     ntdll!NtWaitForSingleObject+0x14, the frame number shown or not.
     // An inlined function's row has no stack pointer of its own and is not matched.
-    [GeneratedRegex(@"^\s*(?:[0-9a-f]+\s+)?(?<sp>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<ret>[0-9a-f]{8}`[0-9a-f]{8})\s+\S")]
+    [GeneratedRegex(@"^\s*(?:[0-9a-f]+\s+)?(?<sp>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<ret>[0-9a-f]{8}`[0-9a-f]{8})\s+(?<site>\S.*)$", RegexOptions.Multiline)]
     private static partial Regex CdbFrame();
 
     /// <summary>One thread as the debugger unwound it.</summary>
     /// <param name="Id">The thread's operating system ID.</param>
     /// <param name="Frames">Its physical frames, innermost first.</param>
-    /// <param name="KnownCode">The instructions of its frames that gdb finds in a file, in the kernel's shared object or where a signal interrupted the thread; empty for cdb.</param>
+    /// <param name="KnownCode">The instructions of its frames that gdb finds in a file, in the kernel's shared object or where a signal interrupted the thread; for cdb, where an exception did.</param>
     /// <param name="Output">What the debugger wrote about the thread.</param>
     /// <param name="Outermost">Whether the debugger's last frame is where the thread started.</param>
     /// <param name="FirstInstructionUnknown">Whether the debugger does not print the innermost frame's instruction.</param>
