@@ -104,7 +104,7 @@ public sealed class MetadataReportTests
 
         // The stack's method is compiled, and its descriptor is the one frames name.
         MetadataType ledger = MetadataReport.Read(session, $"{FileName(module)}!{Ledger}", cancellationToken: TestContext.Current.CancellationToken).Type!;
-        ClrMethod transfer = runtime.Threads.SelectMany(static t => t.EnumerateStackTrace()).Select(static f => f.Method)
+        ClrMethod transfer = runtime.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Select(static f => f.Method)
             .First(static m => m?.Name == "Transfer" && m.Type.DisplayName == Ledger)!;
         MetadataMethod reported = Assert.Single(ledger.Members.Methods, static m => m.Name == "Transfer");
         Assert.Equal(Hex.Address(transfer.MethodDesc), reported.MethodDesc);

@@ -30,7 +30,7 @@ public sealed class ValueComparisonTests
     // Programs whose objects are of many types and many sizes, and miss nothing that they should have.
     private static readonly string[] Healthy =
     [
-        "aspnetcore-slow-dependency", "efcore-captive-context", "efcore-import-in-progress", "memory-cache-size-limit", "requests-in-flight", "stored-orders", "held-objects",
+        "aspnetcore-slow-dependency", "efcore-captive-context", "efcore-import-in-progress", "efcore-units-of-work", "memory-cache-size-limit", "requests-in-flight", "stored-orders", "held-objects",
     ];
 
     public static TheoryData<string> Compared => CorpusCase.CrashIds("crash-comparisons-");
@@ -39,7 +39,7 @@ public sealed class ValueComparisonTests
 
     public static TheoryData<string> Variants => CorpusCase.CrashVariantIds();
 
-    public static TheoryData<string> HealthyCases => Healthy.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    public static TheoryData<string> HealthyCases => [.. Healthy.SelectMany(CorpusCase.IdsOf)];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -196,7 +196,7 @@ public sealed class ValueComparisonTests
     {
         Dictionary<ulong, (ClrType Type, List<ulong> Addresses)> types = [];
         ClrHeap heap = session.Runtime!.Heap;
-        foreach (ulong address in new HeapGraph(session.Runtime, Cancellation).Marks.Reached())
+        foreach (ulong address in new HeapGraph(session.Runtime, Cancellation, session: session).Marks.Reached())
         {
             if (heap.GetObjectType(address) is { IsArray: false, IsString: false } type)
             {

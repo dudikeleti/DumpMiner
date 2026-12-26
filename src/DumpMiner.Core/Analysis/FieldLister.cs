@@ -130,7 +130,7 @@ internal sealed class FieldLister(DumpSession session, HeapGraph graph, FieldLis
 
         if (reached.Count == 0 && other.Form == ValueForm.Struct)
         {
-            throw new ArgumentException($"{path} is a struct inside the object, so its fields are among those of the object that holds it, as {path}.{HeapGraph.FieldName(other.Type?.Fields.FirstOrDefault()?.Name)}.");
+            throw new ArgumentException($"{path} is a struct inside the object, so its fields are among those of the object that holds it, as {path}.{(other.Type?.Fields is [var inner, ..] ? HeapGraph.FieldName(inner) : "?")}.");
         }
 
         if (reached.Count == 0 && other.Form != default)

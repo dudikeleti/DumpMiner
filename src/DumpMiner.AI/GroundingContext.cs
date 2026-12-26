@@ -330,7 +330,7 @@ internal sealed class GroundingContext : IGrounding
         ["pointerOrigin"] = fault.PointerOrigin is { } origin
             ? new JsonObject { ["register"] = origin.Register, ["method"] = origin.Method.Name, ["name"] = origin.Name, ["isArgument"] = origin.IsArgument }
             : null,
-        ["call"] = fault.Call is { } call ? new JsonObject { ["location"] = call.Location, ["text"] = call.Text } : null,
+        ["call"] = fault.Call is { } call ? new JsonObject { ["location"] = call.Location, ["function"] = call.Function, ["text"] = call.Text } : null,
         ["guardCheckedTarget"] = fault.GuardCheckedTarget,
 
         // The message is added by the projection, which withholds it unless exception messages are included.
@@ -468,7 +468,7 @@ internal sealed class GroundingContext : IGrounding
         {
             JsonObject node = Node<Evidence>(evidence);
             node["exception"] = Exception(evidence.Exception);
-            // Where the exception was caught, by name and line: the try and handler offsets tell a model nothing more.
+            // Where the exception was caught, or cleaned up after, by name and line: the try and handler offsets tell a model nothing more.
             node.Remove("caughtBy");
             if (evidence.CaughtBy is { } caught)
             {
@@ -478,6 +478,18 @@ internal sealed class GroundingContext : IGrounding
                     ["catchType"] = caught.CatchType,
                     ["file"] = caught.Source is { } source ? Redaction.FileNameOf(source.File) : null,
                     ["line"] = caught.Source?.Line,
+                };
+            }
+
+            node.Remove("runsFinally");
+            if (evidence.RunsFinally is { } run)
+            {
+                node["runsFinally"] = new JsonObject
+                {
+                    ["method"] = run.Method,
+                    ["catchMethod"] = run.CatchMethod,
+                    ["file"] = run.Source is { } source ? Redaction.FileNameOf(source.File) : null,
+                    ["line"] = run.Source?.Line,
                 };
             }
 

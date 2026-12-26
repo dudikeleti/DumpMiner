@@ -47,7 +47,7 @@ public sealed partial class BuiltInRulesTests
 
         // A caught exception is no problem: its texts must not advise on one in flight.
         RuleFactHelp caught = Assert.Single(catalog.Rules, r => r.Id == "DM0001").Fact!;
-        Assert.StartsWith("Threads that were running a catch block that caught the exception they had thrown.", caught.Description, StringComparison.Ordinal);
+        Assert.StartsWith("Threads that were running a catch block that caught the exception they had thrown, or a `finally` block before that catch block.", caught.Description, StringComparison.Ordinal);
         Assert.DoesNotContain("NullReferenceException", caught.WhatToDo, StringComparison.Ordinal);
         Assert.Null(Assert.Single(catalog.Rules, r => r.Id == "DM0003").Fact);
     }

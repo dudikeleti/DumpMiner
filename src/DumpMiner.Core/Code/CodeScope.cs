@@ -8,12 +8,13 @@ using DumpMiner.Rules;
 namespace DumpMiner.Code;
 
 /// <summary>
-/// A run of a method that expressions are read in: a frame of the stack, or a method that one calls and whose arguments are
-/// then the caller's expressions.
+/// A run of a method that expressions are read in: a frame of the stack, a method that is still to run on objects of the
+/// dump, or a method that one of these calls and whose arguments are then the caller's expressions.
 /// </summary>
 internal sealed class CodeScope
 {
     private readonly ImmutableArray<CodePlace?> _arguments = [];
+    private readonly ImmutableArray<ulong> _given = [];
     private readonly CrashFrame? _frame;
 
     /// <summary>The run a frame of the stack stands for.</summary>
@@ -25,6 +26,15 @@ internal sealed class CodeScope
 
     /// <summary>Any run of a method, for expressions that are written and not evaluated.</summary>
     public CodeScope(ILFlow flow) => Flow = flow;
+
+    /// <summary>A run of a method that has not started, such as a callback's, as far as what it will get is known.</summary>
+    /// <param name="flow">The method.</param>
+    /// <param name="given">The objects it gets as its arguments, <c>this</c> first, by address.</param>
+    public CodeScope(ILFlow flow, ImmutableArray<ulong> given)
+    {
+        Flow = flow;
+        _given = given;
+    }
 
     /// <summary>The run of a method that code in <paramref name="caller"/> starts.</summary>
     /// <param name="caller">Where the call is.</param>
@@ -39,12 +49,18 @@ internal sealed class CodeScope
         _arguments = arguments;
     }
 
+    /// <summary>The object that a run which has not started gets as an argument; null for any other run, and for an argument it does not get.</summary>
+    public ulong? Given(int argument) => Caller is null && argument < _given.Length ? _given[argument] : null;
+
+    /// <summary>Whether the method is read for a frame of a stack.</summary>
+    public bool HasFrame => _frame is not null;
+
     /// <summary>The frame of the stack, or for a method called, the frame that calls it.</summary>
     public CrashFrame Frame => _frame ?? throw new InvalidOperationException("The method is read for no frame of a stack.");
 
     public ILFlow Flow { get; }
 
-    /// <summary>Where the method is called from; null for a frame of the stack.</summary>
+    /// <summary>Where the method is called from; null for a frame of the stack, and for a method that is still to run.</summary>
     public CodeScope? Caller { get; }
 
     /// <summary>How many calls lead to it from the frame of the stack.</summary>

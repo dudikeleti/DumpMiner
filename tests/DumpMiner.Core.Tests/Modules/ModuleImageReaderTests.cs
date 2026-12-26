@@ -2,9 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
@@ -42,6 +44,30 @@ public sealed class ModuleImageReaderTests
         Assert.Equal(ModuleFileSource.Dump, loaded.Source);
         Assert.Null(loaded.SourcePath);
         Assert.Equal((ModuleFileSource.LocalFile, path, "0x1000"), (fromFile.Source, fromFile.SourcePath, fromFile.ImageBase));
+    }
+
+    [Fact]
+    public void A_file_smaller_than_a_page_is_read()
+    {
+        var assembly = new PersistedAssemblyBuilder(new AssemblyName("Small"), typeof(object).Assembly);
+        assembly.DefineDynamicModule("Small").DefineType("Empty").CreateType();
+        string path = Path.GetTempFileName();
+        try
+        {
+            assembly.Save(path);
+            byte[] file = File.ReadAllBytes(path);
+            Assert.InRange(file.Length, 1, 4095);
+
+            ModuleImageInfo image = ModuleImageReader.FromFile(path, ModuleFileSource.LocalFile, "0x0", []);
+
+            Assert.Empty(image.Missing);
+            Assert.Equal(HeadersOf(file).SectionHeaders.Select(static s => s.Name), image.Headers!.Sections.Select(static s => s.Name));
+            Assert.Equal("Small", image.Assembly!.Name);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Theory]
@@ -86,6 +112,30 @@ public sealed class ModuleImageReaderTests
         Assert.Equal(new Version(system.Major, system.Minor, expected.FileBuildPart, expected.FilePrivatePart).ToString(), image.Version!.FileVersion);
         Assert.Equal(expected.CompanyName, Text(image.Version, "CompanyName"));
         Assert.Contains(image.Debug, d => d.Pdb is { Portable: false } pdb && pdb.Path.EndsWith("kernel32.pdb", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>
+    /// The C# compiler doesn't align the table of the one function that an assembly imports, so the function can lie across
+    /// the end of a page. Of a long table that is not aligned, some always do.
+    /// </summary>
+    [Theory]
+    [InlineData(Machine.Amd64, 0)]
+    [InlineData(Machine.Amd64, 4)]
+    [InlineData(Machine.Amd64, 7)]
+    [InlineData(Machine.I386, 0)]
+    [InlineData(Machine.I386, 2)]
+    public void Imported_functions_are_counted_whichever_way_their_table_is_aligned(Machine machine, int misalignment)
+    {
+        byte[] file = new ImportingFile(machine, misalignment, functions: 3000).Build();
+        PEHeader header = HeadersOf(file).PEHeader!;
+        ModuleImageInfo loaded = ModuleImageReader.FromMemory(FakeMemory.Loaded(file, header.ImageBase).Read, header.ImageBase, null, [], out _);
+        ModuleImageInfo flat = ModuleImageReader.FromMemory(FakeMemory.Flat(file, FlatBase).Read, FlatBase, ImageLayout.Flat, [], out _);
+
+        Assert.All([loaded, flat], static image =>
+        {
+            Assert.Empty(image.Missing);
+            Assert.Equal([new ImportedModule("many.dll", 3000)], image.Imports!.Modules);
+        });
     }
 
     [Fact]
@@ -263,5 +313,53 @@ public sealed class ModuleImageReaderTests
         BinaryPrimitives.WriteInt32LittleEndian(signed.AsSpan(directories + (4 * 8)), offset);
         BinaryPrimitives.WriteInt32LittleEndian(signed.AsSpan(directories + (4 * 8) + 4), Size);
         return signed;
+    }
+
+    /// <summary>A native file with one section, which imports functions of one library by ordinal.</summary>
+    private sealed class ImportingFile(Machine machine, int misalignment, int functions)
+        : PEBuilder(new PEHeaderBuilder(machine, sectionAlignment: 0x1000), deterministicIdProvider: null)
+    {
+        private const int SectionRva = 0x1000;
+        private const int NameOffset = 40;
+        private const int TableOffset = 64;
+
+        private readonly int _table = TableOffset + misalignment;
+
+        public byte[] Build()
+        {
+            var file = new BlobBuilder();
+            Serialize(file);
+            return file.ToArray();
+        }
+
+        protected override ImmutableArray<Section> CreateSections() =>
+            [new Section(".rdata", SectionCharacteristics.ContainsInitializedData | SectionCharacteristics.MemRead)];
+
+        protected override BlobBuilder SerializeSection(string name, SectionLocation location)
+        {
+            Assert.Equal(SectionRva, location.RelativeVirtualAddress);
+            bool is64 = machine == Machine.Amd64;
+            byte[] section = new byte[_table + ((functions + 1) * (is64 ? 8 : 4))];
+            BinaryPrimitives.WriteInt32LittleEndian(section, SectionRva + _table);
+            BinaryPrimitives.WriteInt32LittleEndian(section.AsSpan(12), SectionRva + NameOffset);
+            "many.dll"u8.CopyTo(section.AsSpan(NameOffset));
+            for (int i = 0; i < functions; i++)
+            {
+                if (is64)
+                {
+                    BinaryPrimitives.WriteUInt64LittleEndian(section.AsSpan(_table + (i * 8)), 0x8000_0000_0000_0001);
+                }
+                else
+                {
+                    BinaryPrimitives.WriteUInt32LittleEndian(section.AsSpan(_table + (i * 4)), 0x8000_0001);
+                }
+            }
+
+            var builder = new BlobBuilder();
+            builder.WriteBytes(section);
+            return builder;
+        }
+
+        protected override PEDirectoriesBuilder GetDirectories() => new() { ImportTable = new DirectoryEntry(SectionRva, NameOffset) };
     }
 }

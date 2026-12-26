@@ -189,7 +189,7 @@ internal sealed record ThreadPoolThread(ClrThread Thread, ThreadPoolThreadRole R
 
     private static ThreadPoolThreadRole? HelperRole(ClrThread thread)
     {
-        foreach (ClrStackFrame frame in thread.EnumerateStackTrace().Take(MaxFrames))
+        foreach (ClrStackFrame frame in ThreadWalk.Frames(thread).Take(MaxFrames))
         {
             switch (frame.Method)
             {

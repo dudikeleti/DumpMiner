@@ -80,10 +80,13 @@ internal static class DumpModules
 
     /// <summary>
     /// The images, by address, that <paramref name="runtime"/> read into memory as their files are, and did not lay out by
-    /// their sections: assemblies without native code, outside Windows.
+    /// their sections: outside Windows, assemblies without native code, and on Linux, also a second copy of one with it,
+    /// which the runtime does not list and <paramref name="map"/> tells.
     /// </summary>
-    public static IReadOnlySet<ulong> FlatImages(ClrRuntime runtime) =>
-        runtime.EnumerateModules().Where(static m => m.ImageBase != 0 && PeImageRebuilder.LayoutOf(m.Layout) == ImageLayout.Flat).Select(static m => m.ImageBase).ToHashSet();
+    public static IReadOnlySet<ulong> FlatImages(IDataReader reader, ClrRuntime runtime, DumpMemoryMap? map) =>
+        runtime.EnumerateModules().Where(static m => m.ImageBase != 0 && PeImageRebuilder.LayoutOf(m.Layout) == ImageLayout.Flat).Select(static m => m.ImageBase)
+            .Concat(reader.EnumerateModules().Where(m => ModuleImage.IsMappedFile(m, reader, map)).Select(static m => m.ImageBase))
+            .ToHashSet();
 
     /// <summary>Each file the core's file table maps, from the lowest address it maps to the highest, by path.</summary>
     private static IEnumerable<(string Path, ulong Start, ulong End)> MappedFiles(DumpMemoryMap map) =>

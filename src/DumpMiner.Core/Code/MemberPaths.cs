@@ -67,6 +67,9 @@ internal sealed partial class MemberPaths
     private readonly HashSet<int> _ran = [];
     private readonly Dictionary<int, bool> _repeated = [];
 
+    // Whether ways that differ only in which members are known to have a value go on as one, after those that do so for doubts.
+    private readonly bool _joinsMore;
+
     // Where a value was first tested, and those that are tested in more than one place.
     private readonly Dictionary<int, int> _tested = [];
     private readonly HashSet<int> _retested = [];
@@ -85,13 +88,14 @@ internal sealed partial class MemberPaths
     // The fields that hold where an iterator stopped, and its state when it starts.
     private (int Field, long Start)? _iterator;
 
-    private MemberPaths(CodeReader code, CalledCode called, MemberTarget target, MemberScan scan, ILFlow flow)
+    private MemberPaths(CodeReader code, CalledCode called, MemberTarget target, MemberScan scan, ILFlow flow, bool joinsMore)
     {
         _code = code;
         _called = called;
         _target = target;
         _scan = scan;
         _flow = flow;
+        _joinsMore = joinsMore;
     }
 
     /// <summary>Follows a method; null when it has too many ways through it.</summary>
@@ -102,17 +106,24 @@ internal sealed partial class MemberPaths
     /// <param name="flow">The method.</param>
     public static MemberPathsResult? Follow(CodeReader code, CalledCode called, MemberTarget target, MemberScan scan, ILFlow flow)
     {
-        try
+        // A loop that fills a list tells of one element more each time round, so its ways never become one. Where that makes
+        // the search too long, ways that differ only in which members are known to have a value go on as one.
+        return Try(joinsMore: false) ?? Try(joinsMore: true);
+
+        MemberPathsResult? Try(bool joinsMore)
         {
-            // Without what tests tell of other values there are fewer ways to follow, and more that no run can take. Only a
-            // method that uses the value on one of those is followed again with all that is known.
-            var paths = new MemberPaths(code, called, target, scan, flow);
-            MemberPathsResult rough = paths.Run(keepsFacts: false);
-            return rough.Uses.Count == 0 ? rough : paths.Run(keepsFacts: true) with { Made = rough.Made };
-        }
-        catch (SearchTooLongException)
-        {
-            return null;
+            try
+            {
+                // Without what tests tell of other values there are fewer ways to follow, and more that no run can take. Only
+                // a method that uses the value on one of those is followed again with all that is known.
+                var paths = new MemberPaths(code, called, target, scan, flow, joinsMore);
+                MemberPathsResult rough = paths.Run(keepsFacts: false);
+                return rough.Uses.Count == 0 ? rough : paths.Run(keepsFacts: true) with { Made = rough.Made };
+            }
+            catch (SearchTooLongException)
+            {
+                return null;
+            }
         }
     }
 
@@ -252,11 +263,18 @@ internal sealed partial class MemberPaths
         frame.Stack.RemoveRange(below, frame.Stack.Count - below);
         frame.Stack.AddRange(inputs);
         frame.At = at;
+        Part(state, open, holder);
+        return true;
+    }
+
+    // The ways on which the member of an object has a value and on which it has none part here. Gives the one with a value.
+    private SymbolicState Part(SymbolicState state, Stack<SymbolicState> open, int holder)
+    {
         SymbolicState other = state.Clone();
-        other.Fields[(holder, TheMember)] = _symbols.Get(SymbolKind.Present, 0, SymbolicValue.Of(holder));
+        other.Fields[(holder, TheMember)] = Present(holder);
         open.Push(other);
         state.Fields[(holder, TheMember)] = Nothing;
-        return true;
+        return other;
     }
 
     private static readonly SymbolicValue Nothing = new(SymbolicKind.Missing, 0);
@@ -568,7 +586,28 @@ internal sealed partial class MemberPaths
         frame.Stack.Clear();
         frame.Stack.Add(_symbols.Get(SymbolKind.Something, Site(frame.Flow.Method, handler)));
         frame.At = handler;
+        frame.Leaving = StillLeaving(frame.Flow.Method, frame.Leaving, handler);
         return caught;
+    }
+
+    // An exception that gets out of a finally block ends the leave that the block ran for: control does not go on to where
+    // the code was leaving to. Only those of the blocks that the handler is in go on.
+    private static ImmutableStack<int> StillLeaving(ILMethod method, ImmutableStack<int> leaving, int handler)
+    {
+        ExceptionRegion[] blocks = [.. method.Regions.Where(static r => r.Kind == ExceptionRegionKind.Finally)];
+        int offset = method.Operations[handler].Offset;
+        int around = blocks.Count(b => offset >= b.HandlerOffset && offset < b.HandlerOffset + b.HandlerLength);
+        int running = leaving.Count(IsTarget);
+        while (running > around)
+        {
+            leaving = leaving.Pop(out int next);
+            running -= IsTarget(next) ? 1 : 0;
+        }
+
+        return leaving;
+
+        // What a leave wants to reach at last, after the blocks on the way.
+        bool IsTarget(int next) => !Array.Exists(blocks, b => method.IndexOf(b.HandlerOffset) == next);
     }
 
     private static void Leave(SymbolicFrame frame, ILOperation operation)

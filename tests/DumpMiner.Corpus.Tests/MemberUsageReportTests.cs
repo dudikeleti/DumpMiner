@@ -18,7 +18,7 @@ public sealed class MemberUsageReportTests
     private const string Orders = "DumpMiner.CrashPrograms.OrderContacts.";
     private const string Contact = Programs + "OrderContacts.Order.Contact";
 
-    public static TheoryData<string> Cases => CorpusCase.IdsOf("imported-order-crash").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    public static TheoryData<string> Cases => [.. CorpusCase.IdsOf("imported-order-crash")];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -63,9 +63,11 @@ public sealed class MemberUsageReportTests
         MemberUsage subject = Named(Programs + "OrderContacts.Labels.Copied");
         MemberUsage field = Named(Contact);
 
-        // A property that gives back a field, a member that a type inherits, a type as the source and as the metadata write
-        // it, a method and a field by its token, and spaces that were pasted along.
+        // A property that gives back a field, a parameter that a primary constructor keeps in one, a member that a type
+        // inherits, a type as the source and as the metadata write it, a method and a field by its token, and spaces that were
+        // pasted along.
         Assert.Equal(Text(Programs + "HelperChecks.Parcel._carrier"), Text(Programs + "HelperChecks.Parcel.Carrier"));
+        Assert.Equal(Text(Programs + "Connections.QueryRunner.<pool>P"), Text(Programs + "Connections.QueryRunner.pool"));
         Assert.Equal(Text(Programs + "DriverLogs.Vehicle.Log"), Text(Programs + "DriverLogs.Truck.Log"));
         Assert.Equal(Text("System.Collections.Generic.List`1._items"), Text("System.Private.CoreLib.dll!System.Collections.Generic.List<T>._items"));
         Assert.Equal(Json(subject), Text($"{subject.Module}!{subject.MetadataToken}"));
@@ -86,6 +88,37 @@ public sealed class MemberUsageReportTests
 
         Assert.Equal([string.Empty, "System.Char", "System.Char[]"], members.Select(static m => string.Join(", ", m.Parameters!)).Order(StringComparer.Ordinal).Take(3));
         Assert.All(members, static m => Assert.Equal((MemberKind.Method, "System.String", null, null), (m.Kind, m.Type, m.Sets, m.Creations)));
+    }
+
+    /// <summary>
+    /// Not when an exception gets out of the block that ends an inner loop, nor for an object that no more names tell from
+    /// others: each made the search go round one place until it gave up on the method.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void No_caller_is_too_long_to_follow_for_where_the_call_is(string id)
+    {
+        MemberUsage usage = Assert.Single(Read(id, Programs + "StockCatalog.Catalog.Find").Members!);
+
+        Assert.Equal(
+            ["Shelf.Tag", "Shelf.Price", "Shelf.OtherAsked", "Shelf.Total", "Shelf.Cheapest", "Shelf.Cheapest", "Shelf.PriceOfChosen", "Shelf.TotalOfOrders"],
+            usage.Uses!.Items.Select(static u => Short(u.Method)));
+        Assert.Empty(usage.NotFollowed);
+    }
+
+    /// <summary>
+    /// So much code that some of it does have too many ways through it, but not a loop that fills a list, whose count is
+    /// another on each way round.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Hardly_any_caller_of_a_common_method_is_too_long_to_follow(string id)
+    {
+        MemberUsage usage = Assert.Single(Read(id, "System.Private.CoreLib.dll!System.Collections.Generic.List<T>.Count").Members!);
+
+        Assert.True(usage.CountReaders > 500, $"Only {usage.CountReaders} methods call it.");
+        Assert.DoesNotContain("System.Collections.Generic.List<T>.FindAll", usage.NotFollowed);
+        Assert.True(usage.NotFollowed.Count * 25 < usage.CountReaders, $"{usage.NotFollowed.Count} of {usage.CountReaders} are not searched: {string.Join(", ", usage.NotFollowed)}");
     }
 
     [Theory]

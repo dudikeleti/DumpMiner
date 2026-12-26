@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
@@ -20,7 +21,7 @@ internal static class RuleSupport
 
     /// <summary>The methods that made the blocking calls of <paramref name="threads"/>, each once.</summary>
     public static IEnumerable<Subject> CallerSubjects(this RuleContext context, IEnumerable<ClrThread> threads) =>
-        threads.Select(t => context.Stacks.ActivityOf(t)?.Caller).OfType<ClrMethod>().Select(m => Subject.Method(ClrMapping.MethodName(m))).Distinct();
+        threads.Select(t => context.Stacks.ActivityOf(t)?.CallerName()).OfType<string>().Select(Subject.Method).Distinct();
 
     /// <summary>Links each of <paramref name="causes"/> to the finding it causes.</summary>
     public static IEnumerable<CausalLink> LinkTo(this IEnumerable<Finding> causes, Finding effect) =>
@@ -115,6 +116,41 @@ internal static class RuleSupport
             .Select(static e => (e, e.Exception.FaultingValue!));
 
     /// <summary>
+    /// Evidence that what was null or zero for an exception was not looked for, as neither the dump nor this machine has the
+    /// code that would show it; none when it was.
+    /// </summary>
+    public static string[] ValueNotSearched(RuleContext context, ExceptionDetail exception) => context.MissingFileOf(exception) is not { } file ? [] :
+    [
+        context.AddEvidence(new CounterEvidence
+        {
+            Title = $"What was {(exception.Type == "System.DivideByZeroException" ? "zero" : "null")} was not looked for: neither the dump nor this machine has the code of {file}, which would show it",
+            Name = "values-not-looked-for",
+            Value = 1,
+            Unit = CounterUnit.Count,
+        }),
+    ];
+
+    /// <summary>
+    /// What to say when threads throw exceptions for a null or a zero and nothing was found out about it, as neither the
+    /// dump nor this machine has the code that would show which value it was; null when there is no such exception.
+    /// </summary>
+    public static Inconclusive? ValuesNotSearched(RuleContext context)
+    {
+        (ClrThread Thread, string File)[] throwing =
+        [
+            .. context.Runtime.Threads
+                .Where(t => t.IsAlive && !context.EndedByFatalError(t))
+                .Select(t => (Thread: t, File: context.ExceptionOf(t) is { } exception ? context.MissingFileOf(exception.Exception) : null))
+                .Where(static t => t.File is not null)
+                .Select(static t => (t.Thread, t.File!)),
+        ];
+        return throwing.Length == 0 ? null : new Inconclusive(
+            OutcomeReason.ImageNotFound,
+            (throwing is [var only] ? $"Thread {Id(only.Thread)} throws an exception for a null or a zero" : $"{Count(throwing.Length, "thread", "threads")} throw exceptions for a null or a zero")
+            + $", but neither the dump nor this machine has the code of {List([.. throwing.Select(static t => t.File).Distinct()])}, which would show which value it was.");
+    }
+
+    /// <summary>
     /// Whether a frame's method, named as <see cref="ClrMapping.MethodName"/> names it, is the program's: outside .NET's
     /// namespaces and modules, which also hold methods outside those namespaces, such as System.Net.Sockets' Interop+Sys.
     /// A method the dump cannot name, its type or its own name being "?", may be anyone's, and stacks that differ only in
@@ -124,9 +160,22 @@ internal static class RuleSupport
         ClrTasks.IsProgramMethod(method) && !method.StartsWith("?.", StringComparison.Ordinal) && !method.EndsWith(".?", StringComparison.Ordinal) &&
         (module is null || !IsDotNetModule(module));
 
-    private static bool IsDotNetModule(string module) =>
+    /// <summary>Whether a file, by its name, is a part of .NET or one of Microsoft's libraries for it.</summary>
+    public static bool IsDotNetModule(string module) =>
         module.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || module.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
         module.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) || module.Equals("netstandard.dll", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// What other code must do before the thread goes on, as a sentence says it after "waits for"; null when the thread
+    /// waits for no other code that the dump shows.
+    /// </summary>
+    public static string? WaitsForOther(ThreadActivity? activity) => activity?.WaitsFor switch
+    {
+        WaitTarget.Task => "a task",
+        WaitTarget.Signal => "a signal",
+        WaitTarget.Thread => "another thread to end",
+        _ => null,
+    };
 
     /// <summary>The managed thread ID as message text.</summary>
     public static string Id(ClrThread thread) => thread.ManagedThreadId.ToString(CultureInfo.InvariantCulture);
@@ -146,6 +195,16 @@ internal static class RuleSupport
     public static string UnidentifiedLockWaits(LockTable locks, bool more) => locks.UnknownWaiters.Count == 0
         ? ""
         : $" The lock that {Count(locks.UnknownWaiters.Count, more ? "more thread waits" : "thread waits", more ? "more threads wait" : "threads wait")} for could not be identified.";
+
+    /// <summary>
+    /// The outcome of a rule that did not see what a thread runs (see <see cref="ThreadActivity.RunsUnseenCode"/>):
+    /// <paramref name="which"/> says which thread, with its verb, and <paramref name="unchecked"/> what the rule did not
+    /// check for that.
+    /// </summary>
+    public static Inconclusive UnseenCode(RuleContext context, string which, string @unchecked) => new(
+        !NativeStack.Supports(context.Runtime.DataTarget.DataReader) ? OutcomeReason.PlatformNotSupported : context.HeapState.Shortfall(HeapAccess.Objects) ?? OutcomeReason.ImageNotFound,
+        $"{which} managed code, or native code that managed code called, that the runtime's walk of the stack does not show, so {@unchecked} was not checked. "
+        + "DumpMiner finds such code from native frames, in x64 dumps of Windows and Linux that hold the heap.");
 
     /// <summary>A count with its noun: "1 thread", "3 threads".</summary>
     public static string Count(long count, string singular, string plural) =>

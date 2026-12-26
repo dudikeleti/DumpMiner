@@ -44,6 +44,12 @@ const NATIVE: CounterLead = {
     note: 'maddress runs in WinDbg and cdb, not in dotnet-dump.',
 };
 
+const MODULES: CounterLead = {
+    to: { tab: 'modules', module: null },
+    label: 'The assemblies that the process has loaded, each with its file and size',
+    sos: ['clrmodules'],
+};
+
 /** The counters a rule writes that the explorer lists one by one, by the counter's name. */
 const LEADS: Readonly<Partial<Record<string, CounterLead>>> = {
     'queued-work-items': POOL,
@@ -84,6 +90,9 @@ const LEADS: Readonly<Partial<Record<string, CounterLead>>> = {
     'native-allocations-of-one-size': NATIVE,
     'unreferenced-native-bytes': NATIVE,
     'native-memory-held-by-type': NATIVE,
+    'assembly-copies': MODULES,
+    'unused-assembly-copies': MODULES,
+    'unused-assembly-bytes': MODULES,
 };
 
 const ALLOCATIONS_NOTE =

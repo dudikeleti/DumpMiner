@@ -175,12 +175,14 @@ public sealed class DumpMemoryMapTests : IDisposable
         Write(ElfCore(
             loads:
             [
-                (Start: 0x1_0000, Size: 0x4000, Flags: 6),
-                (Start: 0x2_0000, Size: 0x2000, Flags: 0),
-                (Start: 0x3_0000, Size: 0x1000, Flags: 5),
+                (Start: 0x1_0000, Size: 0x4000, Flags: 6, FileSize: 0x4000),
+                (Start: 0x2_0000, Size: 0x2000, Flags: 0, FileSize: 0),
+                (Start: 0x3_0000, Size: 0x1000, Flags: 5, FileSize: 0x1000),
             ],
-            Status(threadId: 77, threadPointer: 0x1_3f00),
-            Note(0x4649_4C45, FileNote((Start: 0x1_1000, End: 0x1_2000, Name: "/data/a.bin"), (Start: 0x3_0000, End: 0x3_1000, Name: "/lib/b.so")))));
+            [
+                Status(threadId: 77, threadPointer: 0x1_3f00),
+                Note(0x4649_4C45, FileNote((Start: 0x1_1000, End: 0x1_2000, Name: "/data/a.bin"), (Start: 0x3_0000, End: 0x3_1000, Name: "/lib/b.so"))),
+            ]));
 
         DumpMemoryMap map = DumpMemoryMap.Read(_file)!;
 
@@ -354,6 +356,31 @@ public sealed class DumpMemoryMapTests : IDisposable
         Assert.Equal([new AddressRange(0x10_0000, 0x10_1000)], DumpMemoryMap.Read(_file)!.Held.Ranges);
     }
 
+    // createdump wrote the page of code a thread ran, with the access of the page before it, which was only reserved.
+    [Fact]
+    public void A_segment_without_access_in_a_core_that_holds_every_segment_whole_is_memory_in_use()
+    {
+        Write(ElfCore([(Start: 0x1_0000, Size: 0x1000, Flags: 5), (Start: 0x2_1000, Size: 0x1000, Flags: 0)]));
+
+        Assert.Equal(
+            [
+                new MapRegion(new(0x1_0000, 0x1_1000), true, RegionBacking.Private, 0x1_0000, null, RegionProtection.Read | RegionProtection.Execute),
+                new MapRegion(new(0x2_1000, 0x2_2000), true, RegionBacking.Private, 0x2_1000, null, Protection: null),
+            ],
+            DumpMemoryMap.Read(_file)!.Regions);
+    }
+
+    // createdump gives the pages it copies together the protection of the first; the kernel gives each mapping its own.
+    [Theory]
+    [InlineData(0x1000, true)]
+    [InlineData(0, false)]
+    public void Only_a_core_that_holds_every_segment_whole_can_give_a_page_the_protection_of_another(ulong secondHeld, bool ofRangeStart)
+    {
+        Write(ElfCore([(Start: 0x1_0000, Size: 0x1000, Flags: 5, FileSize: 0x1000), (Start: 0x2_0000, Size: 0x1000, Flags: 4, FileSize: secondHeld)], []));
+
+        Assert.Equal(ofRangeStart, DumpMemoryMap.Read(_file)!.ProtectionIsOfRangeStart);
+    }
+
     [Fact]
     public void The_load_commands_of_a_mach_o_file_give_its_segments_by_name()
     {
@@ -465,11 +492,11 @@ public sealed class DumpMemoryMapTests : IDisposable
         Write(ElfCore(
             loads:
             [
-                (Start: 0x1_0000, Size: 0x2000, Flags: 5),
-                (Start: 0x1_2000, Size: 0x3000, Flags: 0),
-                (Start: 0x1_5000, Size: 0x1000, Flags: 6),
+                (Start: 0x1_0000, Size: 0x2000, Flags: 5, FileSize: 0x2000),
+                (Start: 0x1_2000, Size: 0x3000, Flags: 0, FileSize: 0),
+                (Start: 0x1_5000, Size: 0x1000, Flags: 6, FileSize: 0x1000),
             ],
-            Note(0x4649_4C45, FileNote((Start: 0x1_0000, End: 0x1_6000, Name: "/lib/c.so")))));
+            [Note(0x4649_4C45, FileNote((Start: 0x1_0000, End: 0x1_6000, Name: "/lib/c.so")))]));
 
         DumpMemoryMap map = DumpMemoryMap.Read(_file)!;
 

@@ -20,6 +20,8 @@ public sealed class StackReportTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    public static TheoryData<string> DeadlockCases => [.. CorpusCase.IdsOf("deadlock")];
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Every_thread_lists_the_runtime_s_frames_and_the_objects_each_holds_in_its_own_stack_memory(string id)
@@ -31,7 +33,7 @@ public sealed class StackReportTests
         int dynamicFrames = 0;
         Dictionary<ulong, MetadataReader?> metadata = [];
         // The images of the modules, measured as a macOS core's must be: ClrMD reads only their headers' size there.
-        (ulong Base, ulong Size)[] modules = [.. dump.Runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, memory)))];
+        (ulong Base, ulong Size)[] modules = [.. dump.Runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, memory, map: null)))];
         int? protectedObjectsOffset = HeapGraph.ProtectedObjectsOffset(dump.Runtime);
         ThreadReport threads = ThreadReport.Read(session, TestContext.Current.CancellationToken);
 
@@ -39,10 +41,9 @@ public sealed class StackReportTests
         {
             StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
             // ClrMD names no dynamic method, whose code the runtime makes outside every module; the runtime's library, when
-            // DumpMiner uses it, does. ClrMD can also report a frame of no method at no instruction or one in native code,
-            // as for a thread that runs no managed code: that is no frame. The walk stops at a depth, as on a stack that
-            // overflowed, and the report says so.
-            ClrStackFrame[] runtimeWalk = [.. thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth + 1)];
+            // DumpMiner uses it, does. ClrMD can also report a frame of no method in native code: that is no frame.
+            // The walk stops at a depth, as on a stack that overflowed, and the report says so.
+            ClrStackFrame[] runtimeWalk = [.. ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1)];
             bool cut = runtimeWalk.Length > ClrMapping.MaxStackDepth;
             ClrStackFrame[] frames = [.. runtimeWalk.Take(ClrMapping.MaxStackDepth).Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Kind == ClrStackFrameKind.ManagedMethod
                 && (f.Method is not null || session.Dac is not null && f.InstructionPointer != 0 && !modules.Any(m => f.InstructionPointer - m.Base < m.Size)))];
@@ -226,7 +227,11 @@ public sealed class StackReportTests
                     return;
                 }
 
-                ulong at = Address(frame.InstructionPointer) - (walked == 0 ? 0UL : 1UL);
+                // Only a frame at the thread's own stack pointer stands at an instruction, and one whose instruction the
+                // processor refused: the exception keeps that address. Every other waits for a call to return.
+                bool refused = walked > 0 && items[walked - 1].Name == ThreadWalk.FaultFrameName
+                    && thread.CurrentException?.StackTrace is [var kept, ..] && (kept.StackPointer, kept.InstructionPointer) == (Address(frame.StackPointer), Address(frame.InstructionPointer));
+                ulong at = Address(frame.InstructionPointer) - (refused || (walked == 0 && Address(frame.StackPointer) == registers.StackPointer) ? 0UL : 1UL);
                 // The wrapper of an async method runs none of its IL, so a map to IL is to other IL.
                 if (IsAsyncWrapper(session, method, metadata) is { } wrapper)
                 {
@@ -236,6 +241,13 @@ public sealed class StackReportTests
                 if (frame.IlOffsetNote is IlOffsetNote.AsyncWrapper)
                 {
                     Assert.Equal((null, SourceNote.NoIlOffset), (frame.Source, frame.SourceNote));
+                    return;
+                }
+
+                // Whatever the dump keeps of a stub's map, its IL is in no file.
+                if (method.Name?.StartsWith("IL_STUB", StringComparison.Ordinal) == true)
+                {
+                    Assert.Equal((null, IlOffsetNote.NoMap, null, SourceNote.NoIlOffset), (frame.IlOffset, frame.IlOffsetNote, frame.Source, frame.SourceNote));
                     return;
                 }
 
@@ -348,6 +360,8 @@ public sealed class StackReportTests
                         continue;
                     }
 
+                    Assert.True(variable is not { Kind: ObjectValueKind.Struct, Home: { } place } || memory.Read(Address(place), out byte _), $"{where}: nothing is at the home of {variable}.");
+
                     // A reference, or the ref a struct's method has to its struct, is the pointer its home holds; the type
                     // is that of the object the heap has there.
                     if (variable.Home is { } home && (variable.Kind == ObjectValueKind.Reference || variable is { Kind: ObjectValueKind.Struct, Value: not null }))
@@ -371,9 +385,12 @@ public sealed class StackReportTests
                     }
 
                     FrameVariable scenario = Assert.Single(locals, l => l.Name == "scenario");
-                    Assert.Equal(("DumpMiner.Corpus.Scenario", ObjectValueKind.Reference), (scenario.Type, scenario.Kind));
+                    // The dump that .NET writes at a crash holds what names a local's type only where the runtime's own walk
+                    // gets to the frame, which it does not from the runtime's code that damaged-reference crashed in.
+                    string? Named(string type) => corpusCase.Scenario == "damaged-reference" ? null : type;
+                    Assert.Equal((Named("DumpMiner.Corpus.Scenario"), ObjectValueKind.Reference), (scenario.Type, scenario.Kind));
                     Assert.Equal("DumpMiner.Corpus.Scenario", dump.Heap.GetObject(Address(scenario.Address!)).Type!.BaseType!.DisplayName);
-                    Assert.Equal("DumpMiner.Corpus.ScenarioContext", Assert.Single(locals, l => l.Name == "context").Type);
+                    Assert.Equal(Named("DumpMiner.Corpus.ScenarioContext"), Assert.Single(locals, l => l.Name == "context").Type);
                     named++;
                 }
             }
@@ -384,6 +401,43 @@ public sealed class StackReportTests
         Assert.True(!read || named > 0 || !corpusCase.IsCorpusProgram || corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows", $"No frame of {id} is ScenarioHost.Run with named locals.");
     }
 
+    // As in a heap dump that .NET 10 writes on Windows, which lacks what comes before the code of some methods.
+    [Theory]
+    [MemberData(nameof(DeadlockCases))]
+    public void A_stack_ends_where_the_dump_lacks_the_code_of_the_caller_and_says_so(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.X64, "Memory is taken out of a Linux core only, and DumpMiner walks stacks with the runtime's library on x64.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            int thread;
+            ulong code;
+            ThreadFrame[] whole;
+            using (DumpSession session = Open(corpusCase))
+            {
+                (thread, ClrMethod caller) = session.Runtime!.Threads
+                    .SelectMany(static t => ThreadWalk.Frames(t).Select(static f => f.Method).OfType<ClrMethod>().Select(m => (t.ManagedThreadId, Method: m)))
+                    .First(static f => f.Method.Name?.Contains("<StartThread>", StringComparison.Ordinal) == true);
+                code = caller.HotColdInfo.HotStart;
+                whole = [.. StackReport.Read(session, thread, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+            }
+
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.Hide(copy, [(code - sizeof(ulong), code)]);
+            using var lacking = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            ThreadFrame[] shown = [.. StackReport.Read(lacking, thread, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
+
+            Assert.DoesNotContain(whole, static f => f.UnwindNote == UnwindNote.CallerMemoryMissing);
+            Assert.Equal(whole.TakeWhile(static f => !f.Name.Contains("<StartThread>", StringComparison.Ordinal)).Select(static f => (f.Name, f.StackPointer)), shown.Select(static f => (f.Name, f.StackPointer)));
+            Assert.Equal(UnwindNote.CallerMemoryMissing, shown[^1].UnwindNote);
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Frames_of_the_program_name_a_line_of_its_sources(string id)
@@ -392,21 +446,31 @@ public sealed class StackReportTests
         using DumpSession session = Open(corpusCase);
         using OpenDump dump = corpusCase.Open();
 
-        ThreadFrame[] program = [.. dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId)
-            .SelectMany(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items)
-            .Where(f => f.Kind == FrameKind.Managed && f.Module == corpusCase.ProgramFile)];
+        HashSet<int> withoutCode = [.. session.Runtime!.Threads.Where(t => t.IsAlive && CorpusCase.LacksItsCode(t)).Select(static t => t.ManagedThreadId)];
+        (int Thread, ThreadFrame Frame)[] frames = [.. dump.Runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId)
+            .SelectMany(t => StackReport.Read(session, t.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items.Select(f => (Thread: t.ManagedThreadId, Frame: f)))
+            .Where(f => f.Frame.Kind == FrameKind.Managed && f.Frame.Module == corpusCase.ProgramFile)];
+        ThreadFrame[] program = [.. frames.Select(static f => f.Frame)];
         ThreadFrame[] own = [.. program.Where(f => f.IlOffset is not null)];
 
         // The runtime's library maps every frame of the program, including those that run another version of the code,
         // such as one compiled to replace a long-running loop.
-        Assert.All(program, f => Assert.False(f.IlOffsetNote is IlOffsetNote.MapNotRead or IlOffsetNote.OtherCode, $"{f.Name} at {f.InstructionPointer}: {f.IlOffsetNote}."));
+        Assert.All(frames, f => Assert.False(
+            f.Frame.IlOffsetNote is IlOffsetNote.OtherCode || (f.Frame.IlOffsetNote is IlOffsetNote.MapNotRead && !withoutCode.Contains(f.Thread)),
+            $"{f.Frame.Name} at {f.Frame.InstructionPointer}: {f.Frame.IlOffsetNote}."));
         Assert.NotEmpty(own);
         Assert.All(own, frame =>
         {
             // The compiler gives no line to the code that starts an async method's state machine, whose MoveNext it called.
             if (frame.SourceNote is SourceNote.NoSequencePoint)
             {
+                // Nor to the members that it writes for a record.
                 int dot = frame.Name.LastIndexOf('.');
+                if (frame.Name[dot..] is ".GetHashCode" or ".Equals")
+                {
+                    return;
+                }
+
                 Assert.Contains(program, f => f.Name.StartsWith($"{frame.Name[..dot]}+<{frame.Name[(dot + 1)..]}>d__", StringComparison.Ordinal) && f.Name.EndsWith(".MoveNext", StringComparison.Ordinal));
                 return;
             }
@@ -426,7 +490,7 @@ public sealed class StackReportTests
         var corpusCase = CorpusCase.Load(id);
         using DumpSession session = Open(corpusCase);
         int[] ids = [.. session.Runtime!.Threads.Select(t => t.ManagedThreadId)];
-        int busiest = session.Runtime.Threads.Where(t => t.IsAlive).MaxBy(t => t.EnumerateStackTrace().Count())!.ManagedThreadId;
+        int busiest = session.Runtime.Threads.Where(t => t.IsAlive).MaxBy(t => ThreadWalk.Frames(t).Count())!.ManagedThreadId;
 
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         StackFrames all = StackReport.Read(session, busiest, new StackOptions { Top = 0 }, cancellationToken).Frames!;

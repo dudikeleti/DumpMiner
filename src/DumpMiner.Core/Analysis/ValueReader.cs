@@ -183,7 +183,7 @@ internal sealed class ValueReader
         if (!_flags.TryGetValue(type.MethodTable, out ClrInstanceField[]? flags))
         {
             flags = type.IsArray || type.IsString ? [] : [.. type.Fields.Where(static f =>
-                f.ElementType is ClrElementType.Boolean or ClrElementType.Int32 && f.Type is not { IsEnum: true } && DisposedFlags.Contains(HeapGraph.FieldName(f.Name), StringComparer.Ordinal))];
+                f.ElementType is ClrElementType.Boolean or ClrElementType.Int32 && f.Type is not { IsEnum: true } && DisposedFlags.Contains(HeapGraph.FieldName(f), StringComparer.Ordinal))];
             _flags.Add(type.MethodTable, flags);
         }
 
@@ -345,7 +345,7 @@ internal sealed class ValueReader
 
     private IEnumerable<FieldPath> Paths(ClrType type, ClrType holder, string? seenAs, string within, FieldPath? nullable, int depth)
     {
-        foreach (string name in holder.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal))
+        foreach (string name in holder.Fields.Select(static f => HeapGraph.FieldName(f)).Distinct(StringComparer.Ordinal))
         {
             FieldAccess access = Resolve(type, within + name, seenAs);
             if (access.Problem == ValueForm.Absent)
@@ -386,7 +386,7 @@ internal sealed class ValueReader
         { IsString: true } => "A string has value(), its text, and length().",
         { IsArray: true } => "An array has length() and, when it holds objects or structs, count().",
         { Fields.Length: 0 } => "It has no fields.",
-        _ => $"{type.DisplayName} has {NameChoices.Of(asked, [.. type.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)])}.",
+        _ => $"{type.DisplayName} has {NameChoices.Of(asked, [.. type.Fields.Select(static f => HeapGraph.FieldName(f)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)])}.",
     };
 
     private static bool IsNullable(ClrType type) => type.DisplayName?.StartsWith("System.Nullable<", StringComparison.Ordinal) == true;
@@ -469,7 +469,7 @@ internal sealed class ValueReader
 
     private static ClrInstanceField? Named(ClrType type, string name, string? seenAs)
     {
-        ClrInstanceField[] named = [.. type.Fields.Where(f => HeapGraph.FieldName(f.Name) == name || f.Name == name)];
+        ClrInstanceField[] named = [.. type.Fields.Where(f => HeapGraph.FieldName(f) == name || f.Name == name)];
         if (named.Length < 2)
         {
             return named is [var only] ? only : null;

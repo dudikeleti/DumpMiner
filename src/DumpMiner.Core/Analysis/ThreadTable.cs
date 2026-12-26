@@ -376,7 +376,7 @@ internal sealed class ThreadTable
             LockCount = unchecked((int)thread.LockCount),
             Apartment = ApartmentOf(thread.OSThreadId),
             IsBackground = (state & Background) != 0,
-            CurrentException = thread.CurrentException is { } exception
+            CurrentException = thread.LastThrown is { } exception
                 ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.DisplayName ?? HeapGraph.UnknownType }
                 : null,
             StackBase = thread.StackBase == 0 ? null : Hex.Address(thread.StackBase),
@@ -464,17 +464,18 @@ internal sealed class ThreadTable
     // walk of the whole stack, which only a thread in the foreground with a deep stack needs.
     private static string? OutermostManagedFrame(ClrThread thread, IReadOnlyList<Frame> frames, bool outermostRead) => outermostRead
         ? frames.LastOrDefault(static f => f.Kind == FrameKind.Managed)?.Name
-        : thread.EnumerateStackTrace().LastOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null)?.Method is { } method
+        : ThreadWalk.Frames(thread).LastOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null)?.Method is { } method
             ? ClrMapping.MethodName(method)
             : null;
 
     /// <summary>
     /// Whether a frame, named <c>Namespace.Type.Method</c>, is of a method named as programs name their entry point:
     /// <c>Main</c> in C# and Visual Basic, <c>main</c> by F#'s custom, <c>&lt;Main&gt;</c> for an async Main and
-    /// <c>&lt;Main&gt;$</c> for top-level statements.
+    /// <c>&lt;Main&gt;$</c> for top-level statements. Where the dump lacks the name of a method that a stack starts in, it counts
+    /// as one: the runtime starts any other thread in a method of its own.
     /// </summary>
     internal static bool IsEntryPointName(string frame) =>
-        frame[(frame.LastIndexOf('.') + 1)..] is "Main" or "main" or "<Main>" or "<Main>$";
+        frame[(frame.LastIndexOf('.') + 1)..] is "Main" or "main" or "<Main>" or "<Main>$" || ClrMapping.IsToken(frame);
 
     // COM keeps a thread's apartment in its own data of the thread, which the TEB's ReservedForOle points to: the flags of
     // SOleTlsData, as SOS reads them. Offsets from Windows' winternl.h and SOS's ComThreadState.

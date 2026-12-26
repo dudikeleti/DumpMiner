@@ -2,13 +2,50 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.CommandLine;
+using System.Globalization;
 using DumpMiner.Corpus;
+using DumpMiner.Corpus.Scenarios;
+using DumpMiner.Corpus.Scenarios.DeedArchive;
+
+if (args is ["scenario", JournalInMainScenario.ScenarioName])
+{
+    // The scenario is about what nothing but a variable of Main holds.
+    var journal = new Queue<JournalEntry>();
+    JournalInMainScenario.Work(journal);
+    int exitCode = ScenarioHost.Run(JournalInMainScenario.ScenarioName);
+    GC.KeepAlive(journal);
+    return exitCode;
+}
+
+if (args is ["lines", var lines])
+{
+    // The process that the scenarios about another process's output start.
+    return Tools.Write(int.Parse(lines, CultureInfo.InvariantCulture));
+}
 
 var outOption = new Option<DirectoryInfo>("--out") { Description = "Folder to write the corpus to.", Required = true };
+var scratchOption = new Option<DirectoryInfo?>("--scratch")
+{
+    Description = "Folder to write each dump to first, such as one in memory. Only what is left without its zeros then goes to --out.",
+};
 var scenarioOption = new Option<string[]>("--scenario")
 {
     Description = "Scenarios and series to generate (default: all but the on-demand scenarios).",
     AllowMultipleArgumentsPerToken = true,
+};
+var partOption = new Option<CorpusPart?>("--part")
+{
+    Description = "One part of the scenarios and series, k/n: every n-th from the k-th on. The n parts together are all of them.",
+    CustomParser = static result =>
+    {
+        if (CorpusPart.TryParse(result.Tokens[0].Value) is { } part)
+        {
+            return part;
+        }
+
+        result.AddError($"--part is \"{result.Tokens[0].Value}\", not k/n with 1 <= k <= n.");
+        return null;
+    },
 };
 var frameworkOption = new Option<string[]>("--framework")
 {
@@ -24,11 +61,20 @@ var timeoutOption = new Option<int>("--timeout") { Description = "Seconds to wai
 
 var generate = new Command("generate", "Run scenarios, dump them and write labels.")
 {
-    outOption, scenarioOption, frameworkOption, heapOption, timeoutOption,
+    outOption, scratchOption, scenarioOption, partOption, frameworkOption, heapOption, timeoutOption,
 };
+generate.Validators.Add(result =>
+{
+    if (result.GetResult(scenarioOption) is not null && result.GetResult(partOption) is not null)
+    {
+        result.AddError("--part takes a part of the whole corpus, so it goes without --scenario.");
+    }
+});
 generate.SetAction(parse => Generator.Run(
     parse.GetRequiredValue(outOption),
+    parse.GetValue(scratchOption),
     parse.GetValue(scenarioOption) ?? [],
+    parse.GetValue(partOption),
     parse.GetValue(frameworkOption) ?? [],
     parse.GetValue(heapOption),
     TimeSpan.FromSeconds(parse.GetValue(timeoutOption)),

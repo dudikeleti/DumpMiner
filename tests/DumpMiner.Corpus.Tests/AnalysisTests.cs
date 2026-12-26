@@ -36,22 +36,24 @@ public sealed partial class AnalysisTests
         List<AnalysisUpdate> updates = [.. runner.Run(corpusCase.DumpPath, options, TestContext.Current.CancellationToken)];
         AnalysisReport report = Assert.IsType<AnalysisCompleted>(updates[^1].Value).Report;
 
-        // Some checks do not read .NET Framework's data, so they cannot rule their problem out there.
-        Assert.Equal(corpusCase.IsNetFramework ? AnalysisStatus.Partial : AnalysisStatus.Complete, report.Status);
+        // Some checks do not read .NET Framework's data, or native frames of macOS, so they cannot rule their problem out there.
+        Assert.Equal(corpusCase.IsNetFramework || report.Rules.Any(CorpusCase.NeedsNativeFrames) ? AnalysisStatus.Partial : AnalysisStatus.Complete, report.Status);
         Assert.All(report.Rules, r => Assert.True(
             r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut
+                || CorpusCase.NeedsNativeFrames(r)
                 || (r is { RuleId: "DM0007" or "DM0010" or "DM0106", Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.RuntimeNotSupported } && corpusCase.IsNetFramework),
             $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);
 
-        // A message names only what its subjects name, the native function where a crash faulted, and the expression that
-        // was null or zero: the AI layer hides a name the dump writes as a sentence through these, wherever a message quotes it.
+        // A message names only what its subjects name, the native function where a crash faulted or whose call went to a bad
+        // address, and the expression that was null or zero: the AI layer hides a name the dump writes as a sentence through
+        // these, wherever a message quotes it.
         foreach (Finding finding in report.Findings)
         {
             string[] names =
             [
                 .. finding.Subjects.Where(s => s.Kind is SubjectKind.Type or SubjectKind.Method or SubjectKind.Field or SubjectKind.Module).Select(s => s.Id),
-                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<FatalErrorEvidence>().Select(e => e.FaultLocation?.Function).OfType<string>(),
+                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<FatalErrorEvidence>().SelectMany(e => (string?[])[e.FaultLocation?.Function, e.Fault?.Call?.Function]).OfType<string>(),
                 .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ExceptionEvidence>().Select(e => e.Exception.FaultingValue?.Expression).OfType<string>(),
             ];
             foreach (Match name in finding.Message.Arguments.SelectMany(a => DottedName().Matches(a.Text)))
@@ -94,7 +96,7 @@ public sealed partial class AnalysisTests
     [Fact]
     public void The_report_says_which_files_the_rules_looked_for()
     {
-        var corpusCase = CorpusCase.Load(CorpusCase.Ids().First().Data);
+        var corpusCase = CorpusCase.Load("deadlock.net11.0");
         string cache = Directory.CreateTempSubdirectory("dumpminer-analysis-").FullName;
         try
         {
@@ -157,7 +159,44 @@ public sealed partial class AnalysisTests
             Assert.InRange(by.PassedAt, by.TryOffset, by.TryOffset + by.TryLength - 1);
             Assert.InRange(by.RunsAt, by.HandlerOffset, by.HandlerOffset + by.HandlerLength - 1);
             Assert.NotNull(by.Source);
-            Assert.Equal("retry.Wait();", File.ReadLines(RepositoryFiles.SourceOf(by.Source.File)).ElementAt(by.Source.Line - 1).Trim());
+            Assert.Equal("retry.Wait();", LineOf(by.Source));
+        }
+
+        // The same for a catch block with a filter, and for a finally block that runs before the catch block. An exception that
+        // the catch block of another one led to is not caught by that catch block.
+        if (corpusCase.Scenario == "exceptions-being-handled")
+        {
+            JsonNode filtered = corpusCase.Facts["filtered"]!;
+            Finding caught = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(Text(filtered, "handlingMethod"))));
+            Assert.Equal("Threads {0} were running the catch block in {3} that caught {1}, thrown in {2}, when the dump was taken.", caught.Message.Template);
+            Assert.All(caught.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>(), e =>
+            {
+                Assert.Equal((Text(filtered, "handlingMethod"), corpusCase.Facts["exceptionType"]!.GetValue<string>()), (e.CaughtBy!.Method, e.CaughtBy.CatchType));
+                Assert.InRange(e.CaughtBy.FilterOffset!.Value, e.CaughtBy.TryOffset + e.CaughtBy.TryLength, e.CaughtBy.HandlerOffset - 1);
+                Assert.Equal("next.Wait();", LineOf(e.CaughtBy.Source));
+                Assert.Null(e.RunsFinally);
+            });
+
+            JsonNode disposing = corpusCase.Facts["disposing"]!;
+            Finding cleaning = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(Text(disposing, "handlingMethod"))));
+            Assert.Equal("Thread {0} was running the finally block in {3} before the catch block in {4} that takes {1}, thrown in {2}, when the dump was taken.", cleaning.Message.Template);
+            ExceptionEvidence passed = Assert.Single(cleaning.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>());
+            Assert.Null(passed.CaughtBy);
+            FinallyRun cleanup = Assert.IsType<FinallyRun>(passed.RunsFinally);
+            Assert.Equal((Text(disposing, "handlingMethod"), Text(disposing, "handlingMethod")), (cleanup.Method, cleanup.CatchMethod));
+            Assert.InRange(cleanup.PassedAt, cleanup.TryOffset, cleanup.TryOffset + cleanup.TryLength - 1);
+            Assert.InRange(cleanup.RunsAt, cleanup.HandlerOffset, cleanup.HandlerOffset + cleanup.HandlerLength - 1);
+            Assert.All([caught, cleaning], static f => Assert.Equal((FindingRole.Info, Severity.Info, Confidence.High, null), (f.Role, f.Severity, f.Confidence, f.Doubt)));
+
+            Finding thrown = Assert.Single(report.Findings, f => f.Subjects.Contains(Subject.Method(Text(corpusCase.Facts["thrown"]!, "throwingMethod"))));
+            Assert.Equal(("Thread {0} was throwing {1} in {2} when the dump was taken.", FindingRole.Cause), (thrown.Message.Template, thrown.Role));
+            Assert.Equal(3, report.Findings.Count);
+        }
+
+        // The process ended in the catch block, by the throw that ended it.
+        if (corpusCase.Scenario == "rethrown-exception")
+        {
+            Assert.Equal("Thread {0} was throwing {1} in {2} when the dump was taken.", Assert.Single(report.Findings).Message.Template);
         }
 
         if (corpusCase.Scenario != "unhandled-exception")
@@ -180,6 +219,11 @@ public sealed partial class AnalysisTests
         Assert.IsType<ThreadGroupEvidence>(report.Evidence[crash.EvidenceIds[1]]);
         Assert.Equal(VerdictKind.Inconclusive, report.Verdict.Kind);
         Assert.Equal([crash.Id], report.Verdict.FindingIds);
+
+        static string Text(JsonNode node, string name) => node[name]!.GetValue<string>();
+
+        static string LineOf(SourceLocation? source) =>
+            File.ReadLines(RepositoryFiles.SourceOf(Assert.IsType<SourceLocation>(source).File)).ElementAt(source!.Line - 1).Trim();
     }
 
     [Theory]
@@ -239,18 +283,31 @@ public sealed partial class AnalysisTests
         var (mini, miniTraces) = Results(runner, variant.Path, corpusCase.OpenOptions);
         Assert.Subset(fullTraces, miniTraces);
 
+        // A minidump of Windows lacks the metadata of an assembly that the program loaded from memory, so DM0011 names only
+        // the program's method that called it there.
+        if (OperatingSystem.IsWindows() && corpusCase.Scenario == "password-hashing")
+        {
+            string library = $"{SubjectKind.Method}:{corpusCase.Facts["groups"]!.AsArray().Single(static g => g!["caller"] is not null)!["method"]!.GetValue<string>()}, ";
+            Assert.Contains(library, full["DM0011"].Findings, StringComparison.Ordinal);
+            full["DM0011"] = full["DM0011"] with { Findings = full["DM0011"].Findings.Replace(library, "", StringComparison.Ordinal) };
+        }
+
         Assert.All(runner.Rules, rule =>
         {
             Assert.NotEqual(RuleOutcome.Failed, full[rule.Id].Outcome);
             if (rule.HeapAccess == HeapAccess.None)
             {
-                Assert.Equal(full[rule.Id], mini[rule.Id]);
+                // DM0006 needs the heap for one thing: what the threads that the program started and that block on a task wait for.
+                // DM0011 can need it too: a minidump holds what the runtime says of the code its own walk of a stack shows only.
+                Assert.True(
+                    mini[rule.Id] == full[rule.Id] || (rule.Id is "DM0006" or "DM0011" && mini[rule.Id] is { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump }),
+                    $"{rule.Id} on the minidump: {mini[rule.Id]}, on the full dump: {full[rule.Id]}");
             }
             else
             {
                 Assert.True(
                     mini[rule.Id] is { Outcome: RuleOutcome.Found or RuleOutcome.NotApplicable } or { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.HeapNotInDump }
-                        || (full[rule.Id] is { Reason: OutcomeReason.RuntimeNotSupported } && mini[rule.Id] == full[rule.Id])
+                        || (full[rule.Id] is { Reason: OutcomeReason.RuntimeNotSupported or OutcomeReason.PlatformNotSupported } && mini[rule.Id] == full[rule.Id])
                         || (rule.Id == "DM0200" && mini[rule.Id] is { Outcome: RuleOutcome.Inconclusive, Reason: OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump }),
                     $"{rule.Id} on the minidump: {mini[rule.Id]}");
             }
@@ -267,22 +324,48 @@ public sealed partial class AnalysisTests
         var machines = CorpusCase.Load(corpusCase.StateMachineCase!);
         var runner = AnalysisRunner.CreateDefault();
 
-        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> expected = Outcomes(machines);
-        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> actual = Outcomes(corpusCase);
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> expected, Dictionary<string, string> expectedUncounted) = Outcomes(machines);
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> actual, Dictionary<string, string> actualUncounted) = Outcomes(corpusCase);
 
         // How many pool threads block is a matter of timing where the labels tolerate starvation: one run can show it and
         // the other not.
         bool canStarve = corpusCase.Tolerated.Any(static f => f.Problem == Starvation);
         Assert.All(runner.Rules.Where(rule => !(canStarve && rule.Problem == Starvation)), rule => Assert.Equal(expected[rule.Id], actual[rule.Id]));
+        Assert.All(expectedUncounted.Keys.Intersect(actualUncounted.Keys), field => Assert.Equal(expectedUncounted[field], actualUncounted[field]));
 
         // Two runs give a thread another ID and a server another port, which orders findings of the same size.
-        Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Outcomes(CorpusCase of)
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Rules, Dictionary<string, string> Uncounted) Outcomes(CorpusCase of)
         {
             AnalysisReport report = runner.Analyze(of.DumpPath, new AnalysisOptions { Dump = of.OpenOptions }, TestContext.Current.CancellationToken);
-            return report.Rules.ToDictionary(static r => r.RuleId, r => (r.Outcome, r.ReasonCode, string.Join("; ", report.Findings.Where(f => f.RuleId == r.RuleId)
-                .Select(static f => $"{f.Problem} {f.Confidence} [{string.Join(", ", f.Subjects.Select(Named))}]")
-                .Order(StringComparer.Ordinal))));
+
+            // An address that finished work left on the stack of a waiting pool thread can keep an object live in one run and
+            // not in the other, and only the first then has others to compare with. So where the labels do not count the
+            // objects of a crash, the runs have to agree only on the fields that both compare, and not on what the objects
+            // without the value share: among few objects, one more or one less decides whether that is named.
+            HashSet<int>? counted = of.Parsed.Facts?.Crashes is { } crashes
+                ? [.. crashes.Where(static c => c.Comparison is not null).Select(static c => c.Thread.ManagedThreadId)]
+                : null;
+            HashSet<Finding> uncounted = counted is null ? [] : [.. report.Findings.Where(f => f.RuleId == "DM0015"
+                && !f.EvidenceIds.Select(id => report.Evidence[id]).OfType<ExceptionEvidence>().Any(e => e.Thread is { } thread && counted.Contains(thread.ManagedThreadId)))];
+            return (
+                report.Rules.ToDictionary(static r => r.RuleId, r =>
+                {
+                    Finding[] all = [.. report.Findings.Where(f => f.RuleId == r.RuleId)];
+                    Finding[] compared = [.. all.Where(f => !uncounted.Contains(f))];
+                    return (all.Length > 0 && compared.Length == 0 ? RuleOutcome.RuledOut : r.Outcome, r.ReasonCode, string.Join("; ", compared.Select(Described).Order(StringComparer.Ordinal)));
+                }),
+                uncounted.GroupBy(static f => f.Subjects.First(static s => s.Kind == SubjectKind.Field).Id, StringComparer.Ordinal)
+                    .ToDictionary(static g => g.Key, static g => string.Join("; ", g.Select(f => Described(WithoutShared(f, g.Key))).Order(StringComparer.Ordinal)), StringComparer.Ordinal));
         }
+
+        static Finding WithoutShared(Finding finding, string field) =>
+            finding with { Subjects = [.. finding.Subjects.Where(s => s.Kind != SubjectKind.Field || s.Id == field)] };
+
+        static string Described(Finding finding) => $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Where(s => !IsEndedCall(finding, s)).Select(Named))}]";
+
+        // A call of a state machine that ended leaves its object on the heap for a while, and with it the method's name. Runtime
+        // async leaves nothing, so a finding can only name a reader that is gone where a state machine ran it.
+        static bool IsEndedCall(Finding finding, Subject subject) => subject.Kind == SubjectKind.Method && finding.Message.Text.Contains($"{subject.Id} has ended", StringComparison.Ordinal);
 
         // An await of no task fails in the method that awaits when a state machine runs it. Otherwise it fails in the runtime's
         // own method, or in the one that returned no task when that is compiled into it.

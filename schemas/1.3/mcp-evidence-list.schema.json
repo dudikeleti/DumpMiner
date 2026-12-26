@@ -484,8 +484,15 @@
                     "type": "string"
                   },
                   "catchType": {
-                    "description": "The full name of the type the clause catches: the exception's type or a base type of it.",
+                    "description": "The full name of the type the clause catches: the exception's type or a base type of it. For a clause with a filter, the type that the filter checks first, and System.Object when it checks none.",
                     "type": "string"
+                  },
+                  "filterOffset": {
+                    "description": "Where the clause's filter starts, which C# writes as when and which accepted the exception; null for a clause without one.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   },
                   "passedAt": {
                     "description": "Where the exception passed through the method, inside the try block: the offset that the method's IL-to-native map gives the call it came out of. The map marks where each statement starts, so this can be an instruction before the call.",
@@ -571,6 +578,120 @@
                   "method",
                   "methodDesc",
                   "catchType",
+                  "filterOffset",
+                  "passedAt",
+                  "tryOffset",
+                  "tryLength",
+                  "handlerOffset",
+                  "handlerLength",
+                  "runsAt",
+                  "source",
+                  "sourceNote"
+                ]
+              },
+              "runsFinally": {
+                "description": "The finally block that the thread runs for the exception, before the catch block that takes it; null when the dump does not show the thread in one.",
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "method": {
+                    "description": "The method that holds the finally block.",
+                    "type": "string"
+                  },
+                  "methodDesc": {
+                    "description": "The runtime's descriptor of Method, in hex, which SOS's dumpil and ehinfo take.",
+                    "type": "string"
+                  },
+                  "catchMethod": {
+                    "description": "The method whose catch block takes the exception, where the exception's stack trace ends.",
+                    "type": "string"
+                  },
+                  "passedAt": {
+                    "description": "Where the exception passed through the method, inside the try block, as PassedAt says.",
+                    "type": "integer"
+                  },
+                  "tryOffset": {
+                    "description": "Where the try block starts.",
+                    "type": "integer"
+                  },
+                  "tryLength": {
+                    "description": "The try block's length in bytes.",
+                    "type": "integer"
+                  },
+                  "handlerOffset": {
+                    "description": "Where the finally block starts.",
+                    "type": "integer"
+                  },
+                  "handlerLength": {
+                    "description": "The finally block's length in bytes.",
+                    "type": "integer"
+                  },
+                  "runsAt": {
+                    "description": "The offset the thread runs, inside the finally block, as RunsAt says.",
+                    "type": "integer"
+                  },
+                  "source": {
+                    "description": "The source line the thread runs in the finally block; null when it is not known, and SourceNote says why.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "file": {
+                        "description": "The source file's path, as the compiler recorded it in the PDB.",
+                        "type": "string"
+                      },
+                      "line": {
+                        "description": "The line, from 1.",
+                        "type": "integer"
+                      },
+                      "column": {
+                        "description": "The column, from 1.",
+                        "type": "integer"
+                      }
+                    },
+                    "required": [
+                      "file",
+                      "line",
+                      "column"
+                    ]
+                  },
+                  "sourceNote": {
+                    "description": "Why Source is null; null when it is not.",
+                    "oneOf": [
+                      {
+                        "const": "no-pdb",
+                        "description": "The module records no PDB and embeds none, as a module built without debug information or emitted at run time."
+                      },
+                      {
+                        "const": "pdb-not-found",
+                        "description": "The module's PDB is neither where it was written, next to the module, in the symbol cache, nor on a symbol server asked; the dump's symbol notes say where to put it."
+                      },
+                      {
+                        "const": "windows-pdb",
+                        "description": "The module's PDB is a Windows PDB, which DumpMiner does not read; build with portable PDBs."
+                      },
+                      {
+                        "const": "no-sequence-point",
+                        "description": "The PDB has no source line for the instruction, as for code the compiler generated."
+                      },
+                      {
+                        "const": "no-il-offset",
+                        "description": "The frame's IL offset is not known."
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "x-dumpminer-open": true
+                  }
+                },
+                "required": [
+                  "method",
+                  "methodDesc",
+                  "catchMethod",
                   "passedAt",
                   "tryOffset",
                   "tryLength",
@@ -587,7 +708,8 @@
               "title",
               "thread",
               "exception",
-              "caughtBy"
+              "caughtBy",
+              "runsFinally"
             ]
           },
           {
@@ -2457,7 +2579,7 @@
                         }
                       },
                       "protection": {
-                        "description": "What the dump's memory map says the committed memory there allows, as debuggers write it: r, w and x, with - for what it does not, such as r-x; null when no committed memory is there or the dump does not record it.",
+                        "description": "What the dump's memory map says the committed memory there allows, as debuggers write it: r, w and x, with - for what it does not, such as r-x; null when no committed memory is there, or the dump does not record it, as one that the .NET runtime writes on Linux does not for the pages around the code that a thread runs.",
                         "type": [
                           "string",
                           "null"
@@ -2503,7 +2625,7 @@
                     }
                   },
                   "pointerOrigin": {
-                    "description": "The managed argument or local variable whose value the faulting operand's pointer is: the innermost one, of a pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read: limits then says why.",
+                    "description": "The managed argument or local variable whose value the faulting operand's pointer is, or for a call to an address that holds no code, the function pointer or the pointer to the memory it was read from: the innermost variable, of a pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read: limits then says why.",
                     "type": [
                       "object",
                       "null"
@@ -2601,22 +2723,36 @@
                     ]
                   },
                   "call": {
-                    "description": "For a fault where the thread ran code at an address that holds none, the call that went there: the instruction before the return address on top of the stack, when it is a call. Null otherwise, and when the return address does not follow a call.",
+                    "description": "For a fault where the thread ran code at an address that holds none, the call that went there: the instruction before the return address on top of the stack, or a jump at the end of the function that this instruction calls. Null otherwise, and when neither goes to the address, as after a return to an address that was overwritten.",
                     "type": [
                       "object",
                       "null"
                     ],
                     "properties": {
                       "address": {
-                        "description": "The call instruction's address, in hex.",
+                        "description": "The instruction's address, in hex.",
                         "type": "string"
                       },
                       "location": {
                         "description": "Where it is, as a debugger names it: module!function+0x1c, or the address.",
                         "type": "string"
                       },
+                      "module": {
+                        "description": "The module that holds it; null for code in none, such as a method that the JIT compiler compiled.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "function": {
+                        "description": "The function of the module that holds it; null when no symbol of the module names it.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
                       "text": {
-                        "description": "The call as WinDbg writes it, such as call qword ptr [rbx+0x8].",
+                        "description": "The instruction as WinDbg writes it, such as call qword ptr [rbx+0x8], or jmp rax for a jump.",
                         "type": "string"
                       },
                       "slot": {
@@ -2638,6 +2774,8 @@
                     "required": [
                       "address",
                       "location",
+                      "module",
+                      "function",
                       "text",
                       "slot",
                       "registers"

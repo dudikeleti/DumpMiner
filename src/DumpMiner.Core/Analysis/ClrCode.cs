@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -24,12 +25,18 @@ internal static class ClrCode
 
     private const ulong StubPageSize = 0x4000;
 
+    private const int MemoryPageSize = 0x1000;
+
     // The stub precode type of a return buffer stub, whose secret parameter is its own data: the target, then the method desc.
     private const ulong ReturnBufferStub = 0x08;
 
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> StubHeaps = new();
 
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> PrecodeHeaps = new();
+
+    private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> DynamicCodeHeaps = new();
+
+    private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> CodeHeaps = new();
 
     /// <summary>The method whose code or stub is at <paramref name="address"/>; null when the runtime names none.</summary>
     public static ClrMethod? MethodAt(ClrRuntime runtime, ulong address)
@@ -121,6 +128,50 @@ internal static class ClrCode
     public static bool InPrecodeHeap(ClrRuntime runtime, ulong address) =>
         In(PrecodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.NewStubPrecodeHeap, NativeHeapKind.FixupPrecodeHeap)), address);
 
+    /// <summary>
+    /// Whether the compiled code of a managed method is at <paramref name="address"/>, rather than a stub that leads to it.
+    /// ClrMD names no method for the code of a dynamic one, such as a compiled regular expression's, and names a
+    /// precode's method as if the precode were its code.
+    /// </summary>
+    public static bool IsCompiledCode(ClrRuntime runtime, ulong address) =>
+        In(DynamicCodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.HostCodeHeap)), address)
+        || (!InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null);
+
+    /// <summary>
+    /// Whether the compiled code of a managed method made the call that returns to <paramref name="returnAddress"/>. All
+    /// else in the memory the JIT compiler keeps code in are jumps, which call nothing. So this also finds a method the
+    /// runtime cannot name: the heap dumps that .NET 10 writes on Windows lack what comes before the code of a method that
+    /// the runtime's walk does not list, such as one that crashed in a helper of the runtime.
+    /// </summary>
+    public static bool IsCompiledCaller(ClrRuntime runtime, ulong returnAddress) =>
+        In(CodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.LoaderCodeHeap, NativeHeapKind.HostCodeHeap)), returnAddress)
+        || IsCompiledCode(runtime, returnAddress);
+
+    /// <summary>
+    /// Whether the runtime's module keeps an address in the page of <paramref name="address"/>, which is code in no
+    /// module: then that code is the runtime's own. So is its write barrier, which stores a reference in an object: the
+    /// runtime runs a copy of it that it can change, in memory that no list of its heaps names.
+    /// </summary>
+    public static bool InRuntimeCopy(ClrRuntime runtime, IDataReader memory, ulong address)
+    {
+        ulong page = address & ~(ulong)(MemoryPageSize - 1);
+        ModuleInfo module = runtime.ClrInfo.ModuleInfo;
+        byte[] buffer = new byte[MemoryPageSize];
+        for (ulong at = module.ImageBase; at < module.ImageBase + (ulong)module.ImageSize; at += MemoryPageSize)
+        {
+            int read = Math.Max(memory.Read(at, buffer), 0);
+            foreach (ulong word in MemoryMarshal.Cast<byte, ulong>(buffer.AsSpan(0, read)))
+            {
+                if (word - page < MemoryPageSize)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     private static MemoryRange[] Heaps(ClrRuntime runtime, params ReadOnlySpan<NativeHeapKind> kinds)
     {
         List<MemoryRange> heaps = [];
@@ -134,6 +185,16 @@ internal static class ClrCode
 
         return [.. heaps];
     }
+
+    /// <summary>
+    /// The heaps the JIT compiler keeps code in. The runtime's data access library walks a loader code heap by its kind;
+    /// ClrMD walks it at an address it adjusts by the runtime's version, which it reads as 0.0 from a dump of Linux: there
+    /// it reads one empty heap at 0 for .NET 10. It is asked only where <paramref name="dac"/> cannot tell.
+    /// </summary>
+    internal static IEnumerable<ClrNativeHeapInfo> Heaps(ClrJitManager manager, DacProcess? dac) =>
+        dac?.CodeHeaps(manager.Address) is { } heaps
+            ? heaps.Select(static h => new ClrNativeHeapInfo(new MemoryRange(h.Start, h.Start + h.Size), h.Host ? NativeHeapKind.HostCodeHeap : NativeHeapKind.LoaderCodeHeap, ClrNativeHeapState.Active))
+            : manager.EnumerateNativeHeaps().Where(static h => h.MemoryRange.Start != 0);
 
     private static bool In(MemoryRange[] heaps, ulong address)
     {

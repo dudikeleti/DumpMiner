@@ -81,7 +81,10 @@ public sealed record DumpSummary(string Path, DumpOS OS, string Architecture, IR
 /// <param name="RuntimeModulePath">Path of the runtime library as recorded in the dump.</param>
 /// <param name="Dac">The DAC used, or <see langword="null"/> when none could be loaded.</param>
 /// <param name="DacNotes">How the DAC was searched for.</param>
-/// <param name="Threads">Number of threads known to the runtime, or <see langword="null"/> when the runtime could not be opened.</param>
+/// <param name="Threads">
+/// Number of live .NET threads, or <see langword="null"/> when the runtime could not be opened. Threads that have ended
+/// or not started yet, which the runtime still lists, are not counted.
+/// </param>
 /// <param name="ManagedHeapBytes">Total size of the managed heap segments, or <see langword="null"/>.</param>
 /// <param name="ManagedHeapCoverage">
 /// Share of the heap's object bytes that the dump holds, from 0 to 1, or <see langword="null"/> when the runtime could

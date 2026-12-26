@@ -109,5 +109,5 @@ public sealed class DecompileToolTests
     }
 
     private static string Dump() =>
-        CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == Case) ?? throw CorpusToolTests.SkipNoCorpus();
+        CorpusFolder.Dump(Case);
 }

@@ -30,7 +30,8 @@ internal sealed class CrashFrame
     /// <param name="address">The instruction that failed, or for a frame that called another, where the call returns to.</param>
     /// <param name="faulted">Whether the instruction at <paramref name="address"/> itself failed.</param>
     /// <param name="live">The frame's registers and variables; null when it is no longer on the stack, or runs on since.</param>
-    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live)
+    /// <param name="allRegisters">Whether those are all of its registers: a method that was called does not keep them all.</param>
+    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live, bool allRegisters)
     {
         _session = session;
         _runtime = runtime;
@@ -40,7 +41,7 @@ internal sealed class CrashFrame
         Live = live;
         _flow = new(() => reader.Method(method) is { } il ? ILFlow.Of(reader, il) : null, LazyThreadSafetyMode.None);
         _native = new(() => NativeCode.At(session, runtime, method.Type.Module, address, returns: !faulted), LazyThreadSafetyMode.None);
-        _nativeFlow = new(Follow, LazyThreadSafetyMode.None);
+        _nativeFlow = new(() => Follow(allRegisters), LazyThreadSafetyMode.None);
         _statement = new(FindStatement, LazyThreadSafetyMode.None);
         _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
     }
@@ -146,10 +147,10 @@ internal sealed class CrashFrame
         _ => DumpValue.Unknown,
     };
 
-    private NativeFlow? Follow()
+    private NativeFlow? Follow(bool allRegisters)
     {
         return Native is { } native && Stop is >= 0 and var stop
-            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, Faulted ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized)
+            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, allRegisters ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized)
             : null;
     }
 

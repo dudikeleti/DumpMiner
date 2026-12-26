@@ -40,6 +40,15 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         return read;
     }
 
+    /// <summary>Whether a method of the program has IL that neither the dump nor this machine has.</summary>
+    public bool Lacks(ClrMethod method) =>
+        IsOfProgram(method.Type.Module) && Method(method) is null && MethodBodyReader.ReadCode(session, method) is null
+        && (Reader(method.Type.Module) is not { } reader
+            || (Handle(method) is { } handle && TokenLookup.Has(reader, method.MetadataToken) && MethodBodyReader.WhyNoIL(reader.GetMethodDefinition(handle)) is null));
+
+    /// <summary>Whether a module is a file of the program: not a part of .NET, nor an assembly made while the program ran, which has no file to look for.</summary>
+    public static bool IsOfProgram(ClrModule module) => !module.IsDynamic && MemberScan.IsProgram(module);
+
     /// <summary>The IL its module defines for a method that code names; null for a field, for a method without IL, and when neither the dump nor its files have it.</summary>
     public ILMethod? Method(CodeMember member)
     {

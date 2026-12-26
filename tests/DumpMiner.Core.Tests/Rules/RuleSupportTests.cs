@@ -31,6 +31,7 @@ public sealed class RuleSupportTests
     // A dynamic method, as stacks and ClrMD name it, whichever module the runtime keeps it in.
     [InlineData("DynamicClass.Regex1_Scan", null, false)]
     [InlineData("(dynamicClass).IL_STUB_PInvoke", "Shop.dll", false)]
+    [InlineData("ILStubClass.IL_STUB_PInvoke", "?", false)]
     public void A_program_frame_runs_a_method_that_the_program_defines(string method, string? module, bool program) =>
         Assert.Equal(program, RuleSupport.IsProgramFrame(method, module));
 

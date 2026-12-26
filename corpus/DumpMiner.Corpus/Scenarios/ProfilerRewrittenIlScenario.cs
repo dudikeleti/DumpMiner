@@ -44,11 +44,13 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
           "the cause."
         : "A CLR profiler, plain C loaded with CORECLR_PROFILER, gives the methods of InstrumentedMethods new IL: with " +
           "SetILFunctionBody when the module loads, and for Rejitted and RejitBroken with ReJIT once the program has run " +
-          "them. It adds an AssemblyRef to System.Private.CoreLib, TypeRefs, MemberRefs and a user string to the module's " +
-          "metadata for its bodies. Some bodies are valid and run: Replaced, Rejitted, ValidEH, and NewTokens, which uses " +
-          "the new references. The JIT rejects the others with InvalidProgramException (stack underflow, maximum stack too " +
-          "small, stack not empty at ret, a finally that overlaps its try or ends past the code, a branch into an " +
-          "instruction), BadImageFormatException (a local signature token past its table) or the type loader's " +
+          "them. It adds an AssemblyRef to System.Private.CoreLib, TypeRefs, MemberRefs, a local signature, a method and a " +
+          "user string to the module's metadata for its bodies. Some bodies are valid and run: Replaced, Rejitted, ValidEH, " +
+          "and those that use what it added: NewTokens, NewCatchType, whose only added token is the type its handler " +
+          "catches, NewLocals and NewMethod. The JIT rejects the others with InvalidProgramException (stack underflow, " +
+          "maximum stack too small, stack not empty at ret, a finally that overlaps its try or ends past the code, a branch " +
+          "into an instruction, a branch out of a try whose handler catches an added type), BadImageFormatException (a local " +
+          "signature token past its table) or the type loader's " +
           "TypeLoadException and MissingMethodException (references to a type and a method that do not exist). The JIT " +
           "accepts two type errors: WrongArgType passes an int32 as the this of String.get_Length and throws " +
           "NullReferenceException, and WrongReturnType, never called, returns an int32 as an object. The InstrumentedWaiter " +
@@ -68,13 +70,13 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
     {
         var methods = facts["methods"]!.AsArray().Select(static m => m!.AsObject()).ToList();
 
-        // A broken body that no call reached shows no failure, but the dump says where the runtime keeps it: a ReJIT
-        // body always, and on .NET 11 a body set when the module loaded too, since only .NET 11's data contracts describe
-        // the module's table of such bodies.
-        bool loadBodiesListed = Version.Parse(facts["runtimeVersion"]!.GetValue<string>()).Major >= 11;
+        // A broken body that no call reached shows no failure, but the dump says where the runtime keeps it. Only .NET 11's
+        // data contracts describe the metadata the profiler changed, so before that nothing shows a mistake in what one of
+        // the body's tokens names.
+        bool tokensRead = Version.Parse(facts["runtimeVersion"]!.GetValue<string>()).Major >= 11;
         IEnumerable<ExpectedFinding> uncalled = methods
             .Where(m => !m["valid"]!.GetValue<bool>() && m["outcome"]!.GetValue<string>() == "never-called"
-                && (loadBodiesListed || m["replacement"]!.GetValue<string>() == "rejit"))
+                && (tokensRead || !m["brokenByToken"]!.GetValue<bool>()))
             .Select(m => new ExpectedFinding(Problem, [Subject.Method(m["name"]!.GetValue<string>())]));
         if (_crash)
         {
@@ -130,6 +132,12 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
         Expect(calls, "NewTokens", static () => InstrumentedMethods.NewTokens(1), 21);
         Reject<TypeLoadException>(calls, "MissingType", static () => InstrumentedMethods.MissingType(1));
         Reject<MissingMethodException>(calls, "MissingMethod", static () => InstrumentedMethods.MissingMethod(1));
+
+        // NewCatchType throws and catches before it returns: the runtime resolves the type its clause names.
+        Expect(calls, "NewCatchType", static () => InstrumentedMethods.NewCatchType(1), 31);
+        Expect(calls, "NewLocals", static () => InstrumentedMethods.NewLocals(1), 41);
+        Expect(calls, "NewMethod", static () => InstrumentedMethods.NewMethod(1), 51);
+        Reject<InvalidProgramException>(calls, "BranchOutOfTry", static () => InstrumentedMethods.BranchOutOfTry(1));
 
         var never = new ManualResetEventSlim();
         int waiterId = 0;
@@ -223,11 +231,14 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
     [
         "Replaced", "Rejitted", "RejitBroken", "TriggerRejit", "StackUnderflow", "MaxStackTooSmall", "StackNotEmptyAtRet",
         "WrongReturnType", "WrongArgType", "ValidEH", "BadEHOverlap", "BadEHBounds", "BadLocalSig", "BranchIntoInstruction",
-        "NewTokens", "MissingType", "MissingMethod", "ParkedWrongArgType",
+        "NewTokens", "MissingType", "MissingMethod", "NewCatchType", "NewLocals", "NewMethod", "BranchOutOfTry", "ParkedWrongArgType",
     ];
 
     // The bodies that are valid IL: the JIT accepts them and they do what they say.
-    private static readonly HashSet<string> ValidBodies = ["Replaced", "Rejitted", "TriggerRejit", "ValidEH", "NewTokens"];
+    private static readonly HashSet<string> ValidBodies = ["Replaced", "Rejitted", "TriggerRejit", "ValidEH", "NewTokens", "NewCatchType", "NewLocals", "NewMethod"];
+
+    // The broken bodies whose mistake is in what one of their tokens names, or in how the code uses it.
+    private static readonly HashSet<string> BrokenByToken = ["WrongArgType", "BadLocalSig", "MissingType", "MissingMethod", "ParkedWrongArgType"];
 
     /// <summary>
     /// The labels' facts: what the profiler added to the metadata, what it did to each method and what each call did, and
@@ -247,6 +258,7 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
         {
             ["AssemblyRef"] = metadata.GetTableRowCount(TableIndex.AssemblyRef),
             ["TypeRef"] = metadata.GetTableRowCount(TableIndex.TypeRef),
+            ["MethodDef"] = metadata.GetTableRowCount(TableIndex.MethodDef),
             ["MemberRef"] = metadata.GetTableRowCount(TableIndex.MemberRef),
             ["StandAloneSig"] = metadata.GetTableRowCount(TableIndex.StandAloneSig),
             ["UserStringHeapBytes"] = metadata.GetHeapSize(HeapIndex.UserString),
@@ -254,9 +266,12 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
 
         var profilerReferences = report["references"]!.AsArray().Select(static r => r!.AsObject()).ToList();
         string NameOf(long token) => Qualified(profilerReferences.Single(r => r["token"]!.GetValue<long>() == token));
-        string Qualified(JsonObject reference) => reference["table"]!.GetValue<string>() == "MemberRef"
-            ? $"{NameOf(reference["parent"]!.GetValue<long>())}.{reference["name"]!.GetValue<string>()}"
-            : reference["name"]!.GetValue<string>();
+        string Qualified(JsonObject reference) => reference["table"]!.GetValue<string>() switch
+        {
+            "MemberRef" => $"{NameOf(reference["parent"]!.GetValue<long>())}.{reference["name"]!.GetValue<string>()}",
+            "MethodDef" => $"{Methods}.{reference["name"]!.GetValue<string>()}",
+            _ => reference["name"]!.GetValue<string>(),
+        };
 
         var references = new JsonArray();
         foreach (JsonObject reference in profilerReferences)
@@ -278,12 +293,12 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
             {
                 entry["scope"] = NameOf(reference["parent"]!.GetValue<long>());
             }
-            else if (table == "MemberRef")
+            else if (table is "MemberRef" or "MethodDef" or "StandAloneSig")
             {
                 entry["signature"] = reference["signature"]!.GetValue<string>();
             }
 
-            if (table != "UserString")
+            if (table is not ("UserString" or "StandAloneSig"))
             {
                 entry["resolves"] = !Unresolvable.Contains(name);
             }
@@ -318,6 +333,7 @@ internal sealed class ProfilerRewrittenIlScenario : Scenario
                 ["ilAddress"] = replacement == "set-il-function-body" ? method["ilAddress"]!.GetValue<ulong>() : null,
                 ["rejitId"] = method["rejitId"]!.GetValue<ulong>() is > 0 and var rejitId ? rejitId : null,
                 ["valid"] = ValidBodies.Contains(name),
+                ["brokenByToken"] = BrokenByToken.Contains(name),
                 ["outcome"] = call.Outcome,
                 ["value"] = call.Value,
                 ["valueBeforeReJit"] = call.ValueBeforeReJit,

@@ -80,7 +80,7 @@ internal sealed class FrameStateReader
     {
         CrashRecord crash = CrashRecord.Read(session.Summary.Path);
         return [.. runtime.Threads
-            .Where(t => t.IsAlive && t.CurrentException is not null)
+            .Where(t => t.IsAlive && t.LastThrown is not null)
             .OrderBy(t => crash.Kind is CrashRecordKind.Signal or CrashRecordKind.Exception && t.OSThreadId == crash.OSThreadId ? 0 : 1)
             .ThenBy(t => t.ManagedThreadId)];
     }
@@ -94,7 +94,7 @@ internal sealed class FrameStateReader
     internal static Result Read(DumpSession session, ClrThread thread, string? programFolder, string imageFolder, CancellationToken cancellationToken)
     {
         ClrRuntime runtime = session.Runtime ?? throw new InvalidOperationException("No runtime was opened.");
-        ClrException exception = thread.CurrentException ?? throw new InvalidOperationException("The thread has no exception.");
+        ClrException exception = thread.LastThrown ?? throw new InvalidOperationException("The thread has no exception.");
         return new FrameStateReader(session, runtime).Read(thread, exception, programFolder, imageFolder, cancellationToken);
     }
 
@@ -215,8 +215,8 @@ internal sealed class FrameStateReader
                 continue;
             }
 
-            // Optimized code keeps an argument only while it needs it, but its value often stays where the frame or the
-            // methods it called left it: in a stack slot, or in a register a callee saved on the stack.
+            // The JIT compiler records few locations of arguments in optimized code, but the value often stays where the
+            // frame or the methods it called left it: in a stack slot, or in a register a callee saved on the stack.
             List<string>? candidates = null;
             if (declared is not null && FindType(declared) is { IsObjectReference: true } && !(parameter < 0 && method.Type is { IsValueType: true }))
             {
@@ -274,7 +274,7 @@ internal sealed class FrameStateReader
         }
 
         Dictionary<string, List<ulong>> byClass = _heapSearches.Select(s => s.Declared).Distinct(StringComparer.Ordinal).ToDictionary(n => n, _ => new List<ulong>(), StringComparer.Ordinal);
-        foreach (ClrObject obj in _heap.EnumerateObjects())
+        foreach (ClrObject obj in _heap.EnumerateObjects(carefully: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (obj.Type is not { IsString: false, IsArray: false } type)

@@ -145,6 +145,7 @@ public sealed class GroundingContextTests
         Method = "Shop.Ledger.TryTransfer",
         MethodDesc = "0x7f5a0c3b1f28",
         CatchType = "System.InvalidOperationException",
+        FilterOffset = null,
         PassedAt = 0x12,
         TryOffset = 0x10,
         TryLength = 0x08,
@@ -154,6 +155,39 @@ public sealed class GroundingContextTests
         Source = new SourceLocation("/src/Shop/Ledger.cs", 57, 13),
         SourceNote = null,
     };
+
+    private static readonly FinallyRun Finally = new()
+    {
+        Method = "Shop.Ledger.Post",
+        MethodDesc = "0x7f5a0c3b1f40",
+        CatchMethod = "Shop.Ledger.TryTransfer",
+        PassedAt = 0x08,
+        TryOffset = 0x06,
+        TryLength = 0x0a,
+        HandlerOffset = 0x10,
+        HandlerLength = 0x07,
+        RunsAt = 0x12,
+        Source = new SourceLocation("/src/Shop/Ledger.cs", 81, 9),
+        SourceNote = null,
+    };
+
+    [Fact]
+    public void An_exception_on_its_way_to_a_catch_is_sent_with_the_finally_block_that_runs()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        AnalysisReport report = sample with
+        {
+            Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence) { ["E6"] = (ExceptionEvidence)sample.Evidence["E6"] with { RunsFinally = Finally } },
+        };
+
+        JsonNode evidence = JsonNode.Parse(GroundingContext.Build(report, All).Json)!["evidence"]!;
+
+        Assert.Equal(
+            """{"method":"Shop.Ledger.Post","catchMethod":"Shop.Ledger.TryTransfer","file":"Ledger.cs","line":81}""",
+            evidence["E6"]!["runsFinally"]!.ToJsonString());
+        Assert.Null(evidence["E6"]!["caughtBy"]);
+        Assert.Null(JsonNode.Parse(GroundingContext.Build(sample, All).Json)!["evidence"]!["E6"]!["runsFinally"]);
+    }
 
     [Fact]
     public void A_caught_exception_is_sent_with_its_catch_by_method_type_file_name_and_line_never_with_the_path_the_PDB_records()
@@ -222,7 +256,8 @@ public sealed class GroundingContextTests
     {
         string[] reviewed =
         [
-            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "basis", "call", "caller", "calls", "catchType", "caughtBy", "clears", "code",
+            "abortMessage", "abortMessageWithheld", "address", "architecture", "awaits", "basis", "call", "caller", "calls", "catchMethod", "catchType", "caughtBy",
+            "clears", "code",
             "compared", "confidence", "count", "countClearing", "countMissing", "countModules", "countNotRead", "countOfOthers", "countReaders", "creations",
             "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
             "expression", "failFast", "fault", "faultAccess", "faultAddress", "faultingValue", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings",
@@ -231,7 +266,7 @@ public sealed class GroundingContextTests
             "limits", "line", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "member", "message", "messageWithheld",
             "method", "missing", "module", "modulesNotRead", "name", "nativeMethod", "notChecked", "notFollowed", "noTraits", "offset", "operationName", "origin", "os",
             "osThreadId", "outcome", "owner", "parameter", "parameters", "parentSpanId", "pointerOrigin", "problem", "problems", "property", "protection", "reasonCode",
-            "recordedIn", "recursion", "recursionSource", "register", "registers", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runtimes", "sets",
+            "recordedIn", "recursion", "recursionSource", "register", "registers", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runsFinally", "runtimes", "sets",
             "setSince", "severity", "signal", "signalCode", "sizeBytes", "sometimes", "source", "sources", "spanId", "startTime", "status", "steps", "subjects",
             "symbolFrom", "target", "text", "thread", "threads", "title", "to", "total", "traceId", "traits", "truncated", "type", "unhandled", "unit", "unverifiable",
             "usage", "used", "uses", "value", "verdict", "version", "waiters", "waitsAt",
@@ -242,7 +277,7 @@ public sealed class GroundingContextTests
         {
             Evidence = new OrderedDictionary<string, Evidence>(sample.Evidence)
             {
-                ["E6"] = (ExceptionEvidence)sample.Evidence["E6"] with { CaughtBy = Caught },
+                ["E6"] = (ExceptionEvidence)sample.Evidence["E6"] with { CaughtBy = Caught, RunsFinally = Finally },
                 ["E9"] = fatal with
                 {
                     NativeMethod = new MethodRef { Name = "Shop.Native.Memset" },

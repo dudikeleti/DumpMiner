@@ -27,9 +27,6 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
     // SIGABRT, which a thread raises itself: no instruction faulted.
     private const uint SigAbrt = 6;
 
-    // CONTEXT_AMD64 | CONTEXT_CONTROL | CONTEXT_INTEGER
-    private const uint ControlAndInteger = 0x100003;
-
     // How far above a thread's stack pointer the record of a C++ throw is looked for: the frames of the unhandled
     // exception filter and of the dispatch below the record take a few kilobytes.
     private const int CxxRecordReach = 64 << 10;
@@ -192,13 +189,11 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
     private CrashRecord? CxxRecordOnStack(uint osThreadId)
     {
         IDataReader reader = session!.Target.DataReader;
-        byte[] context = new byte[Marshal.SizeOf<AMD64Context>()];
-        if (!reader.GetThreadContext(osThreadId, ControlAndInteger, context))
+        if (ThreadRegisters.OfX64(reader, osThreadId) is not { StackPointer: var stackPointer })
         {
             return null;
         }
 
-        ulong stackPointer = X64Registers.From(MemoryMarshal.Read<AMD64Context>(context)).StackPointer;
         byte[] stack = new byte[CxxRecordReach];
         int read = Math.Max(reader.Read(stackPointer & ~7UL, stack), 0);
         for (int offset = 0; offset + CrashRecord.ExceptionRecordSize <= read; offset += 8)
@@ -364,8 +359,7 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
     }
 
     // Code the JIT compiler made lies in no module; a crash there is not in native code.
-    private bool IsManaged(ulong address) =>
-        session?.Runtime is { } runtime && !ClrCode.InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null;
+    private bool IsManaged(ulong address) => session?.Runtime is { } runtime && ClrCode.IsCompiledCode(runtime, address);
 
     private static NativeCodeLocation Location(ulong address, NativeModule? module, NativeSymbol? symbol)
     {
@@ -378,9 +372,12 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
             Function = exact?.Name,
             SymbolFrom = exact?.From,
             Offset = module is null ? null : (long)(exact?.Offset ?? address - module.Base),
-            InRuntime = module is not null && RuntimeModules.Contains(module.FileName),
+            InRuntime = module is not null && IsRuntimeModule(module.FileName),
         };
     }
+
+    /// <summary>Whether <paramref name="fileName"/> is the .NET runtime's own native code or its JIT compiler.</summary>
+    public static bool IsRuntimeModule(string fileName) => RuntimeModules.Contains(fileName);
 }
 
 /// <summary>Where native code faulted, and the registers the operating system saved for it.</summary>

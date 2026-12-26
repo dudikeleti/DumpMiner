@@ -16,6 +16,11 @@ const NATIVE_BREAK = /^![A-Za-z_]$/;
 const UNDERSCORE_BREAK = /^[A-Za-z0-9]_[A-Za-z]$/;
 const ACCESSOR_PREFIX = /(^|[^A-Za-z0-9])(get|set|add|remove|op)_$/;
 
+// A generic type and its first argument are one piece, as in Dictionary<System.Int64>, unless that is a long one: then
+// also after the angle, as in ObserveOnObserverLongRunning<DumpMiner., which is wider than a button in a narrow window.
+const LONG_PIECE = 30;
+const GENERIC = /.*?[A-Za-z0-9_]<(?=[A-Za-z_])|.+/g;
+
 // Characters a piece never starts with: another break character, a space, which breaks anyway, or a closing bracket.
 const NO_BREAK_BEFORE = new Set([...BREAK_AFTER, '!', ' ', ')', ']']);
 
@@ -40,7 +45,7 @@ export function breakPoints(text: string): string[] {
     }
 
     parts.push(text.slice(start));
-    return parts;
+    return parts.flatMap((part) => (part.length > LONG_PIECE ? (part.match(GENERIC) ?? []) : [part]));
 }
 
 /**

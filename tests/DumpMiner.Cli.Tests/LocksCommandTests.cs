@@ -138,12 +138,7 @@ public sealed class LocksCommandTests
 
     private static string Serialize(LockEntry entry) => JsonSerializer.Serialize(entry, AnalysisJsonContext.Default.LockEntry);
 
-    private static string CorpusDump(string corpusCase, string file = "dump.dmp")
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, corpusCase, file);
-    }
+    private static string CorpusDump(string corpusCase, string file = "dump.dmp") => CorpusFolder.File(corpusCase, file);
 
     private static (int Total, int Skip, bool Truncated) Where(LockEntryList locks) => (locks.Total, locks.Skip, locks.Truncated);
 }

@@ -329,10 +329,10 @@ public sealed record TypeList
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not measured.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The whole live heap; null when it was not measured.</summary>
@@ -366,10 +366,10 @@ public sealed record ObjectListView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not measured.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The type listed; null when objects of every type were listed.</summary>
@@ -421,10 +421,10 @@ public sealed record StringListView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not measured.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Which strings were counted and which values listed.</summary>
@@ -510,10 +510,10 @@ public sealed record HeapQueryView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not measured.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The query that was asked, in the format that <c>dumpminer query --file</c> reads.</summary>
@@ -966,10 +966,10 @@ public sealed record ExceptionListView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not walked.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not walked.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not walked, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not walked, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Every exception object counted by type, filters left out, most first.</summary>
@@ -1095,10 +1095,10 @@ public sealed record AsyncListView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not read.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not read.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not read, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not read, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The tasks on the heap that have not completed, by kind.</summary>
@@ -1381,10 +1381,10 @@ public sealed record ObjectView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap that what the object retains is measured on, or failed when the dump lacks the heap.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the object was not read, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the object was not read, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when what it retains is too low; null otherwise.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The object; null when it was not read.</summary>
@@ -1408,7 +1408,7 @@ public sealed record ObjectView
     /// <summary>The methods a delegate calls on this page, and the objects it calls them on; null for any other object.</summary>
     public required DelegateCalls? Delegate { get; init; }
 
-    /// <summary>What the object keeps alive and what keeps it alive; null unless retained was asked for.</summary>
+    /// <summary>What the object keeps alive and what keeps it alive; null unless retained was asked for, and when no root reaches it in what is left of a damaged dump.</summary>
     public required ObjectRetained? Retained { get; init; }
 
     /// <summary>The fields of an object that is neither an array nor a string; null otherwise.</summary>
@@ -1561,16 +1561,16 @@ public sealed record ReferrerView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the dump lacks the heap.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the references were not searched, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    /// <summary>Why the references were not searched, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost some of them; null when all were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The object; null when the references were not searched.</summary>
     public required HeapObject? Target { get; init; }
 
-    /// <summary>Whether a root reaches the object. Only references between live objects are indexed, so a garbage object has no referrers listed. Null when the references were not searched.</summary>
+    /// <summary>Whether a root reaches the object. Only references between live objects are indexed, so a garbage object has no referrers listed. Null when the references were not searched, and when no root reaches it in what is left of a damaged dump.</summary>
     public required bool? Live { get; init; }
 
     /// <summary>Threads whose stacks could not be read, so an object only their locals hold reads as not live; null when the references were not searched.</summary>
@@ -1610,16 +1610,16 @@ public sealed record RootPathView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the dump lacks the heap.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the dump lacks the heap.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the roots were not searched, such as <c>heap-not-in-dump</c>; null when they were.</summary>
+    /// <summary>Why the roots were not searched, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost some of them; null when all were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The object; null when the roots were not searched.</summary>
     public required HeapObject? Target { get; init; }
 
-    /// <summary>Whether a root reaches the object; one that none reaches is garbage. Null when the roots were not searched.</summary>
+    /// <summary>Whether a root reaches the object; one that none reaches is garbage. Null when the roots were not searched, and when none reaches it in what is left of a damaged dump.</summary>
     public required bool? Live { get; init; }
 
     /// <summary>Threads whose stacks could not be read, so an object only their locals hold reads as not live; null when the roots were not searched.</summary>
@@ -1765,10 +1765,10 @@ public sealed record RetainedView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not measured.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The live heap; null when it was not measured.</summary>
@@ -1886,10 +1886,10 @@ public sealed record WhatIfView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not measured.</summary>
+    /// <summary>Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not measured.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not measured, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The cuts, in the order given, with the number of references each matched.</summary>

@@ -137,6 +137,12 @@ included.
   them.
 - `memory` and `exceptions` do not share these walks.
 
+A second after its last answer, the engine gives the memory that the request left behind
+back to the system, and keeps what the list above says. It does so again 40 seconds later,
+when .NET's own pools of arrays let go of theirs. On a 4.3 GB dump with 81 million objects
+it had 7 GB of private memory when `analyze` ended, 3.1 to 3.6 GB a second later, and
+3.1 GB in the end. The desktop app's host does the same.
+
 ## Versions
 
 A host ignores notifications, and properties of results and notifications, that it

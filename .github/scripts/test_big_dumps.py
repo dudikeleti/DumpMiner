@@ -132,6 +132,42 @@ class RunTests(unittest.TestCase):
                     os.kill(pid, 9)
 
 
+class IdleTests(unittest.TestCase):
+    # Answers each request after a notification, holds 200 MB with the answer to analyze, and keeps 100 MB of them.
+    ENGINE = """
+import json, sys, time
+for line in sys.stdin:
+    request = json.loads(line)
+    print(json.dumps({"method": "progress"}), flush=True)
+    kept, left = (bytearray(100 << 20), bytearray(100 << 20)) if request["method"] == "analyze" else (None, None)
+    outcome = {"error": {"message": "Dump not found."}} if request["params"].get("path") == "missing" else {"result": {}}
+    print(json.dumps({"id": request["id"]} | outcome), flush=True)
+    time.sleep(0.5)
+    left = None
+"""
+
+    def measure(self, engine: str, dump: str, limit: int) -> dict:
+        with tempfile.TemporaryDirectory() as folder, mock.patch("big_dumps.IDLE_SECONDS", 1), contextlib.redirect_stdout(io.StringIO()):
+            results = os.path.join(folder, "results.jsonl")
+            self.assertEqual(main(["idle", "--name", "idle", "--results", results, "--dump", dump, "--max-private-mb", str(limit), "--", sys.executable, "-c", engine]), 0)
+            with open(results, encoding="utf-8") as recorded:
+                return json.loads(recorded.read())
+
+    def test_the_memory_that_the_engine_keeps_counts_and_not_what_it_had_with_the_answer(self):
+        result = self.measure(self.ENGINE, "app.dmp", 180)
+        self.assertEqual(result["problems"], [])
+        self.assertGreaterEqual(result["peakPrivateMB"], 100)
+        self.assertEqual(result["exitCode"], 0)
+
+    def test_an_engine_that_keeps_more_than_the_limit_is_a_problem(self):
+        result = self.measure(self.ENGINE, "app.dmp", 90)
+        self.assertRegex(result["problems"][0], r"^kept 1\d\d MB of private memory, more than the limit of 90 MB$")
+
+    def test_a_request_that_fails_and_an_engine_that_ends_are_problems(self):
+        self.assertEqual(self.measure(self.ENGINE, "missing", 180)["problems"], ["open: Dump not found."])
+        self.assertEqual(self.measure("raise SystemExit(3)", "app.dmp", 180)["problems"], ["open: the engine ended"])
+
+
 class CheckTests(unittest.TestCase):
     def check(self, *records: dict) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as folder:

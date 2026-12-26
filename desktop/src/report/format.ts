@@ -20,7 +20,8 @@ export function bytes(value: number): string {
     const units = ['bytes', 'KiB', 'MiB', 'GiB', 'TiB'];
     let unit = 0;
     let scaled = value;
-    while (scaled >= 1024 && unit < units.length - 1) {
+    // By the figure as it is printed, so that a size just short of a unit reads 1.0 MiB, not 1024.0 KiB.
+    while (Number(scaled.toFixed(1)) >= 1024 && unit < units.length - 1) {
         scaled /= 1024;
         unit++;
     }
@@ -29,7 +30,7 @@ export function bytes(value: number): string {
 }
 
 /** Bytes to the byte, as SOS counts them: 9,368,570 bytes. */
-export const exactBytes = (value: number): string => `${count(value)}${NBSP}bytes`;
+export const exactBytes = (value: number): string => `${count(value)}${NBSP}${value === 1 ? 'byte' : 'bytes'}`;
 
 /** A size or count in hexadecimal, as SOS prints sizes: 0x3d50. */
 export const hex = (value: number): string => `0x${value.toString(16)}`;
@@ -37,17 +38,22 @@ export const hex = (value: number): string => `0x${value.toString(16)}`;
 /** An HRESULT as Windows shows it: 0x80131509. */
 export const hresult = (value: number): string => `0x${(value >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
 
-/** A share in percent; one decimal near 100, so that a part short of the whole never reads as all of it. */
-export function share(part: number, whole: number): string {
+/**
+ * A share in percent, rounded down as the report's own texts and the command line round it, so that one share reads the
+ * same everywhere and a part short of the whole never reads as all of it. A part too small for a figure reads as less
+ * than the smallest one, not as nothing.
+ */
+export function share(part: number, whole: number, decimals = 0): string {
     if (whole <= 0) {
         return '';
     }
 
-    const percent = (part / whole) * 100;
-    return percent > 99 && percent < 100 ? `${percent.toFixed(1)}%` : `${String(Math.round(percent))}%`;
+    const steps = 10 ** decimals;
+    const rounded = Math.floor((part * (100 * steps)) / whole);
+    return rounded === 0 && part > 0 ? `<${(1 / steps).toFixed(decimals)}%` : `${(rounded / steps).toFixed(decimals)}%`;
 }
 
-export const duration = (ms: number): string => (ms < 1000 ? `${String(Math.round(ms))}${NBSP}ms` : `${(ms / 1000).toFixed(1)}${NBSP}s`);
+export const duration = (ms: number): string => (Math.round(ms) < 1000 ? `${String(Math.round(ms))}${NBSP}ms` : `${(ms / 1000).toFixed(1)}${NBSP}s`);
 
 /** How long something has run, to the second: 45 s, 1 min 12 s, 2 h 5 min. */
 export function elapsed(ms: number): string {

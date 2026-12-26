@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -8,6 +9,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -17,19 +19,19 @@ public sealed class HeapRuleTests
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     /// <summary>Cases whose scenario keeps values that only a thread's thread-static storage holds.</summary>
-    public static TheoryData<string> ThreadStorageCases => [.. CorpusCase.Ids().Select(row => row.Data)
-        .Where(id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey("threadStaticValues"))];
+    public static TheoryData<string> ThreadStorageCases => CorpusCase.Ids(static c => c.Facts.ContainsKey("threadStaticValues"));
 
     [Theory]
     [MemberData(nameof(Cases))]
     public void Heap_rules_report_only_labelled_problems(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104", "DM0107", "DM0108"];
+        string[] heapRules = ["DM0100", "DM0101", "DM0102", "DM0103", "DM0104", "DM0107", "DM0108", "DM0110"];
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
 
-        Assert.Equal(AnalysisStatus.Complete, report.Status);
+        // A whole dump that is taken for a damaged one says here what is missing.
+        Assert.True(report.Status == AnalysisStatus.Complete, $"{report.Status}: {report.Rules.FirstOrDefault(static r => r.Outcome == RuleOutcome.Inconclusive)?.Message}");
         Assert.Equal(heapRules, report.Rules.Select(r => r.RuleId).Order());
         var problems = report.Rules.Select(r => r.Problem).ToHashSet();
         var expected = corpusCase.Expected.Where(f => problems.Contains(f.Problem)).ToList();
@@ -80,16 +82,41 @@ public sealed class HeapRuleTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Channels_whose_readers_left_are_counted_with_those_that_still_have_one(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "event-streams-left")
+        {
+            return;
+        }
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0100" } }, TestContext.Current.CancellationToken);
+
+        JsonObject facts = corpusCase.Facts;
+        string end = $"while {facts["watching"]} others have one: the code that read them has ended.";
+        Assert.Equal(
+            [
+                $"{facts["others"]} channels in {facts["channelIn"]} have no reader, and only {facts["listenersIn"]} keeps them alive, {end}",
+                $"{facts["others"]} channels in {facts["outboxesIn"]} have no reader, {end}",
+            ],
+            report.Findings.Select(static f => f.Message.Text).Order(StringComparer.Ordinal));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void The_heap_index_scans_every_thread_stack(string id)
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
 
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
 
+        // A Windows dump does not list a thread that started while it was written, so what the thread holds can be unknown.
+        HashSet<uint> listed = [.. Assert.IsAssignableFrom<IThreadReader>(session.Target.DataReader).EnumerateOSThreadIds()];
+        ClrThread[] unscanned = [.. heap.UnscannedThreads.Where(t => listed.Contains(t.OSThreadId) || session.Target.DataReader.TargetPlatform != OSPlatform.Windows)];
         Assert.True(
-            heap.UnscannedThreads.Count == 0,
-            $"Not scanned: {string.Join(", ", heap.UnscannedThreads.Select(static t => $"thread {t.ManagedThreadId} (OS {t.OSThreadId}, state {t.State})"))}; exited: {heap.ExitedThreads}");
+            unscanned.Length == 0,
+            $"Not scanned: {string.Join(", ", unscanned.Select(static t => $"thread {t.ManagedThreadId} (OS {t.OSThreadId}, state {t.State})"))}; exited: {heap.ExitedThreads}");
         Assert.Contains(heap.Roots, static r => r.Kind == RootKind.Stack);
     }
 
@@ -111,7 +138,7 @@ public sealed class HeapRuleTests
         }
 
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
 
         string name = (facts["root"] ?? facts["retainedBy"])!.GetValue<string>();
         RootKind kind = facts["rootKind"] is { } wire ? Enum.GetValues<RootKind>().Single(k => AnalysisJsonContext.Wire(k) == wire.GetValue<string>()) : RootKind.StaticField;
@@ -161,7 +188,7 @@ public sealed class HeapRuleTests
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
         ClrRuntime runtime = session.Runtime!;
-        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken, session: session);
 
         // The types a module lists and those of every object on the heap, live or not, which includes the generic
         // instantiations a module does not list. A plain walk can stop early on a heap that is being changed.
@@ -206,7 +233,7 @@ public sealed class HeapRuleTests
     {
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, cancellationToken: TestContext.Current.CancellationToken);
-        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+        var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
         int threads = corpusCase.Facts["threadIds"]!.AsArray().Count;
 
         foreach (JsonNode? value in corpusCase.Facts["threadStaticValues"]!.AsArray())
@@ -217,6 +244,84 @@ public sealed class HeapRuleTests
             Assert.True(roots.Count == threads, $"{roots.Count} roots named {name}, not one on each of the {threads} threads");
             Assert.All(roots, root => Assert.Equal(type, heap.GetObject(root.Object).Type?.DisplayName));
             Assert.All(roots, root => Assert.True(heap.IsLive(root.Object), $"{name} holds {root.Object:x}, but the graph counts it dead"));
+        }
+    }
+
+    /// <summary>
+    /// The runtime leaves the addresses of the arrays it keeps thread-static values in on stacks, also of those a thread
+    /// outgrew. They tell nothing of what holds a value: with all of them written to one stack, every root stays the same,
+    /// also where the dump lacks the GC information that tells them from what a frame holds.
+    /// </summary>
+    [Theory]
+    [InlineData("thread-static-cache.net10.0", false)]
+    [InlineData("thread-static-cache.net10.0", true)]
+    [InlineData("thread-static-cache.net11.0", false)]
+    [InlineData("collection-shapes.net10.0", false)]
+    [InlineData("collection-shapes.net10.0", true)]
+    [InlineData("collection-shapes.net11.0", false)]
+    public void Addresses_of_thread_storage_on_a_stack_make_it_the_root_of_no_value(string id, bool withoutGCInformation)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        Assert.SkipWhen(withoutGCInformation && !OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        string folder = Directory.CreateTempSubdirectory("dumpminer-storage-").FullName;
+        try
+        {
+            string original = Path.Combine(folder, "original.dmp");
+            string copy = Path.Combine(folder, "dump.dmp");
+            File.Copy(corpusCase.DumpPath, original);
+            if (withoutGCInformation)
+            {
+                DumpMemory.Hide(original, FrameReferencesTests.GCInformation(corpusCase, start: true));
+            }
+
+            File.Copy(original, copy);
+            (List<HeapRoot> Values, long LiveObjects) before = Read(original, (heap, runtime) =>
+            {
+                HashSet<ulong> values = [.. ThreadStatics(heap).Select(static r => r.Object)];
+                ClrArray[] arrays = [.. runtime.Heap.EnumerateObjects().Where(o => o.Type?.DisplayName == "System.Object[]" && !heap.IsLive(o.Address)).Select(static o => o.AsArray())];
+                HashSet<ulong> containers = [.. ArraysWith(arrays, values)];
+                ulong[] storage = [.. containers, .. ArraysWith(arrays, containers)];
+                Assert.True(storage.Length > containers.Count);
+                foreach ((ulong address, ulong word) in EmptyStackWords(heap, runtime.DataTarget.DataReader).Zip(storage, static (address, word) => (address, word)))
+                {
+                    DumpMemory.Write(copy, address, word);
+                }
+            });
+            (List<HeapRoot> Values, long LiveObjects) after = Read(copy);
+
+            Assert.Equal(before.Values, after.Values);
+            Assert.Equal(before.LiveObjects, after.LiveObjects);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        static List<HeapRoot> ThreadStatics(HeapGraph heap) => [.. heap.RootReferences.Where(static r => r.Kind == RootKind.ThreadStatic)];
+
+        static (List<HeapRoot> Values, long LiveObjects) Read(string dump, Action<HeapGraph, ClrRuntime>? inspect = null)
+        {
+            using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+            var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
+            inspect?.Invoke(heap, session.Runtime!);
+            return (ThreadStatics(heap), heap.LiveObjects);
+        }
+
+        static IEnumerable<ulong> ArraysWith(ClrArray[] arrays, HashSet<ulong> objects) =>
+            arrays.Where(a => Enumerable.Range(0, a.Length).Any(i => objects.Contains(a.GetObjectValue(i).Address))).Select(static a => a.Address);
+
+        // Words that hold nothing, between the first and the last managed frame of a stack the graph scanned.
+        static IEnumerable<ulong> EmptyStackWords(HeapGraph heap, IDataReader reader)
+        {
+            ulong[] frames = heap.StackThreads.Values.Select(static t => ThreadWalk.Frames(t).Select(static f => f.StackPointer).ToArray()).First(static f => f.Length > 1);
+            for (ulong address = frames[0]; address < frames[^1]; address += (ulong)reader.PointerSize)
+            {
+                if (reader.ReadPointer(address, out ulong word) && word == 0)
+                {
+                    yield return address;
+                }
+            }
         }
     }
 
@@ -250,6 +355,86 @@ public sealed class HeapRuleTests
             string root = facts["root"]?.GetValue<string>() ?? holdingEvent;
             string through = root == holdingEvent ? "" : $" through {holdingEvent}";
             Assert.Matches($"^{Regex.Escape(root)} keeps [0-9.,]+ \\S+ alive by itself{Regex.Escape(through)}, which {leak.Id} already reports\\.$", note);
+        }
+
+        if (Has("leaks", "bytesOfEachAtLeast"))
+        {
+            Assert.Equal(facts["leaks"]!.AsArray().Count, report.Findings.Count(static f => f.RuleId == "DM0100"));
+            foreach (JsonNode? leak in facts["leaks"]!.AsArray())
+            {
+                Finding finding = Single("DM0100", leak!["type"]!.GetValue<string>());
+                long leaked = leak["leaked"]!.GetValue<long>();
+                long handlers = leak["handlersInEachEvent"]!.GetValue<long>();
+                string[] events = [.. leak["events"]!.AsArray().Select(static e => e!.GetValue<string>())];
+
+                // Stale addresses on a stack, as above.
+                long fewest = leaked - 20;
+                Assert.InRange(Counter(finding, "subscribers-referenced-only-by-event"), fewest, leaked);
+                Assert.True(Counter(finding, "retained-bytes") >= fewest * Fact("bytesOfEachAtLeast"));
+                Assert.All(events, e => Assert.Contains(e, finding.Message.Text, StringComparison.Ordinal));
+
+                CounterEvidence[] shares = [.. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Where(static c => c.Name == "handlers-of-event")];
+                Assert.Equal(events.Length > 1 ? events.Length : 0, shares.Length);
+                Assert.All(shares, s => Assert.InRange(s.Value, fewest * handlers, leaked * handlers));
+
+                // Each event has a path from its root to a subscriber, through its own field.
+                ObjectPathEvidence[] paths = [.. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ObjectPathEvidence>()];
+                Assert.Equal(events.Length, paths.Length);
+                Assert.All(events, e => Assert.Single(paths, p => p.Root.Name == e || p.Steps[1].Field == OpenDump.SplitMember(e).Member));
+                Assert.All(paths, p => Assert.Equal(leak["type"]!.GetValue<string>(), p.Steps[^1].Type));
+            }
+        }
+
+        if (Has("subscriptions", "leakedOfEach"))
+        {
+            JsonArray subscriptions = facts["subscriptions"]!.AsArray();
+            Assert.Equal(subscriptions.Count, report.Findings.Count(static f => f.RuleId == "DM0100"));
+            foreach (JsonNode? subscription in subscriptions)
+            {
+                string type = subscription!["type"]!.GetValue<string>();
+                string? subscribedTo = subscription["subscribedTo"]?.GetValue<string>();
+                Finding finding = Single("DM0100", type);
+
+                // Stale addresses on a stack, as above.
+                long fewest = Fact("leakedOfEach") - 20;
+                Assert.InRange(Counter(finding, "subscribers-referenced-only-by-event"), fewest, Fact("leakedOfEach"));
+                Assert.True(Counter(finding, "retained-bytes") >= fewest * subscription["bytesOfEachAtLeast"]!.GetValue<long>());
+
+                // The path goes from the root to one subscriber, and leaves out the callbacks before its own.
+                ObjectPathEvidence path = Assert.Single(finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ObjectPathEvidence>());
+                if (subscribedTo is null)
+                {
+                    Assert.Contains("only by their subscriptions to the thread pool's list of registered waits,", finding.Message.Text, StringComparison.Ordinal);
+                }
+                else if (subscription["knownBy"]?.GetValue<string>() is { } known)
+                {
+                    Assert.Contains(Subject.Type(known), finding.Subjects);
+                    Assert.Contains($"only by the event {known} in a GC handle,", finding.Message.Text, StringComparison.Ordinal);
+                }
+                else if (Has("runningJobs"))
+                {
+                    // The message names the field that has the callbacks, a library's own when a library has them, and
+                    // the subjects name the program's field that leads there too.
+                    Assert.Equal(subscribedTo, path.Root.Name);
+                    Assert.Contains(Subject.Field(subscribedTo), finding.Subjects);
+                    Assert.Contains(finding.Subjects, s => s.Kind == SubjectKind.Field && finding.Message.Text.Contains($" {s.Id},", StringComparison.Ordinal));
+                }
+                else
+                {
+                    Assert.Equal(subscribedTo, path.Root.Name);
+                    Assert.Contains($"only by their subscriptions to {subscribedTo},", finding.Message.Text, StringComparison.Ordinal);
+                }
+
+                Assert.Equal(type, path.Steps[^1].Type);
+                Assert.InRange(path.Steps.Count, 3, 20);
+            }
+
+            // Its handlers are the only collection that keeps much alive, and the leak says so already.
+            if (report.Findings.SingleOrDefault(f => f.Subjects.Any(static s => s.Id.EndsWith(".Bus.Handlers", StringComparison.Ordinal))) is { } handlers)
+            {
+                Assert.Equal([handlers.Id], Cited("DM0101"));
+                Assert.Equal([handlers.Id], Cited("DM0102"));
+            }
         }
 
         if (Has("retainedBy", "minimumCount", "arrayBytes"))

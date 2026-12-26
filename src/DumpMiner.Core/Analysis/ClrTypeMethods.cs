@@ -13,12 +13,14 @@ internal static class ClrTypeMethods
         /// The type's name as the runtime gives it. Read it, not <see cref="ClrType.Name"/>, for any name DumpMiner shows or
         /// matches: ClrMD takes the <c>[*]</c> of a one-dimensional array whose index can start at other than 0 for generic
         /// arguments and names a <c>long[*]</c> <c>System.Int64&lt;*&gt;</c>, which the runtime, SOS and C# write
-        /// <c>System.Int64[*]</c>. No other name holds <c>&lt;*&gt;</c>, since no generic argument is named <c>*</c>.
+        /// <c>System.Int64[*]</c>. No other name holds <c>&lt;*&gt;</c>, since no generic argument is named <c>*</c>. A type
+        /// that the runtime does not name, since a file of the program is missing, gets the name of <see cref="MetadataNames"/>.
         /// </summary>
         public string? DisplayName =>
-            type.Name is { } name && name.Contains("<*>", StringComparison.Ordinal) && type.IsArray
-                ? name.Replace("<*>", "[*]", StringComparison.Ordinal)
-                : type.Name;
+            type.Name is not { } name ? MetadataNames.Of(type)
+            : name.Contains("<T1", StringComparison.Ordinal) || name.Contains('`') ? MetadataNames.Of(type) ?? name
+            : name.Contains("<*>", StringComparison.Ordinal) && type.IsArray ? name.Replace("<*>", "[*]", StringComparison.Ordinal)
+            : name;
 
         /// <summary>
         /// The method that the type's own definition gives the metadata token <paramref name="token"/>, or null. ClrMD lists

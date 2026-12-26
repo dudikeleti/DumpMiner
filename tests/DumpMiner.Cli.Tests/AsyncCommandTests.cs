@@ -115,8 +115,8 @@ public sealed class AsyncCommandTests
     }
 
     // The verdicts are the checks of DM0010 for every call: the calls the rule reports of a method are those that async
-    // says wait forever, on a lock nothing holds or on a source only static fields reach, and async finds such calls only
-    // where the rule finds some. It finds more methods: the rule names only the first of the program's on each chain, while
+    // says wait forever, on a lock nothing holds, on a full channel nothing reads or on a source only static fields reach,
+    // and async finds such calls only where the rule finds some. It finds more methods: the rule names only the first of the program's on each chain, while
     // their callers wait as long. The trap and the dump of pending requests have none.
     [Theory]
     [InlineData("async-hang.net10.0")]
@@ -152,6 +152,12 @@ public sealed class AsyncCommandTests
     [InlineData("async-forwarded-calls.net10.0")]
     [InlineData("async-forwarded-calls.net11.0")]
     [InlineData("async-forwarded-calls.net11.0-runtime-async")]
+    [InlineData("async-full-channels.net10.0")]
+    [InlineData("async-full-channels.net11.0")]
+    [InlineData("async-full-channels.net11.0-runtime-async")]
+    [InlineData("aspnetcore-dead-worker.net10.0")]
+    [InlineData("aspnetcore-dead-worker.net11.0")]
+    [InlineData("aspnetcore-dead-worker.net11.0-runtime-async")]
     public void A_call_waits_forever_where_rule_DM0010_finds_it_does(string corpusCase)
     {
         string dump = CorpusDump(corpusCase);
@@ -167,7 +173,7 @@ public sealed class AsyncCommandTests
         Assert.Equal(findings.Length == 0, stuck.Count == 0);
 
         string scenario = corpusCase[..corpusCase.IndexOf('.', StringComparison.Ordinal)];
-        if (scenario is "async-hang" or "async-dropped-feeds" or "async-method-shapes" or "async-composed-waits" or "async-forwarded-calls")
+        if (scenario is "async-hang" or "async-dropped-feeds" or "async-method-shapes" or "async-composed-waits" or "async-forwarded-calls" or "async-full-channels" or "aspnetcore-dead-worker")
         {
             Assert.NotEmpty(findings);
         }
@@ -176,9 +182,66 @@ public sealed class AsyncCommandTests
             Assert.Empty(stuck);
         }
 
-        static int Sum(AsyncWaitCounts w) => w.Hung + w.UnheldLock + w.OnlyStaticFields + w.NotChecked + w.CanEnd;
-        static int Stuck(AsyncWaitCounts w) => w.Hung + w.UnheldLock + w.OnlyStaticFields;
+        static int Sum(AsyncWaitCounts w) => Stuck(w) + w.NotChecked + w.CanEnd;
+        static int Stuck(AsyncWaitCounts w) => w.Hung + w.UnheldLock + w.UnreadChannel + w.OnlyStaticFields;
         static int Calls(string count) => int.Parse(count.Split(' ')[0], NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
+    }
+
+    // Calls that await each other in a circle: no task starts their chain, so it starts at one of the calls, comes last, and
+    // closes with the frame that it starts with. All that await a call of the circle are in the chain, and hang with it.
+    [Theory]
+    [InlineData("async-circles.net10.0")]
+    [InlineData("async-circles.net11.0")]
+    [InlineData("async-circles.net11.0-runtime-async")]
+    public void Calls_that_await_each_other_are_one_chain_that_closes(string corpusCase)
+    {
+        const string Assortment = "DumpMiner.Corpus.Scenarios.Assortment.";
+        AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump(corpusCase), "--top", "0", "--frames", "0");
+
+        AsyncChain[] circles = [.. calls.Chains!.Items.Where(c => c.Wait?.Kind == AsyncWaitKind.Circle).OrderBy(c => c.Number)];
+        Assert.Equal(7, circles.Length);
+        Assert.All(calls.Chains.Items.Except(circles), c => Assert.True(c.Number < circles[0].Number, $"Chain {c.Number} comes after a circle."));
+        Assert.All(circles, c =>
+        {
+            Assert.Equal((AsyncWaitVerdict.Hung, (PathRoot?)null), (c.Wait!.Verdict, c.Wait.ReachedFrom));
+            Assert.NotNull(c.Frames[0].Method);
+            Assert.Equal(c.Frames[0].Address, Assert.Single(c.Frames, f => f.Repeated).Address);
+        });
+
+        string[] expected =
+        [
+            "Bundle.PriceAsync, Bundle.PriceOfPartAsync",
+            "CategoryTree.DescribeAsync, CategoryTree.LoadAsync", "CategoryTree.DescribeAsync, CategoryTree.LoadAsync",
+            "ProductImages.DrawAsync", "ProductImages.DrawAsync", "ProductImages.DrawAsync",
+            "StockFeed.ReadAsync, StockFeed.StopAsync",
+        ];
+        Assert.Equal(expected, circles.Select(c => string.Join(", ", c.Frames.Select(f => f.Method).OfType<string>()
+            .Where(m => m.StartsWith(Assortment, StringComparison.Ordinal)).Select(m => m[Assortment.Length..]).Distinct().Order(StringComparer.Ordinal))).Order(StringComparer.Ordinal));
+        Assert.Equal(7, circles.SelectMany(c => c.Frames).Count(f => f.Kind is AsyncFrameKind.StateMachine or AsyncFrameKind.RuntimeAsyncMethod && f.Method == Assortment + "CategoryTree.DescribeAsync"));
+    }
+
+    // Calls that the start of a host waits for, and that wait for the host to have started: they hang, and so does what waits
+    // for the start. One whose source other code of the service reaches can end, and Task.WhenAny is not followed.
+    [Theory]
+    [InlineData("host-start-wait.net10.0")]
+    [InlineData("host-start-wait.net11.0")]
+    [InlineData("host-start-wait.net11.0-runtime-async")]
+    public void Calls_that_keep_their_host_from_starting_wait_for_the_start(string corpusCase)
+    {
+        const string Office = "DumpMiner.Corpus.Scenarios.TicketOffice.";
+        AsyncReport calls = Read(AnalysisJsonContext.Default.AsyncReport, "async", CorpusDump(corpusCase), "--top", "0", "--frames", "0");
+
+        AsyncChain[] starts = [.. calls.Chains!.Items.Where(c => c.Wait?.Kind == AsyncWaitKind.ApplicationStart)];
+        Assert.All(starts, c => Assert.Equal((AsyncWaitVerdict.Hung, null, null), (c.Wait!.Verdict, c.Wait.ReachedFrom, c.Wait.Field)));
+        Assert.Equal(
+            ["PosterCache.StartAsync", "SeatMapWarmUp.StartAsync"],
+            starts.Select(c => c.Frames.Select(f => f.Method).Last(m => m?.StartsWith(Office, StringComparison.Ordinal) == true)![Office.Length..]).Order(StringComparer.Ordinal));
+        Assert.All(starts, c => Assert.Contains(c.Frames, f => f.Method == "Microsoft.Extensions.Hosting.Internal.Host.StartAsync"));
+
+        AsyncWaitCounts Of(string method) => Assert.Single(calls.Methods, m => m.Method == Office + method).Waits!;
+        Assert.Equal((1, 2), (Of("ApplicationStart.WhenStartedAsync").Hung, Of("ApplicationStart.WhenStartedAsync").CanEnd));
+        Assert.Equal(1, Of("PriceBoard.StartAsync").NotChecked);
+        Assert.All(["DoorScanner.StartAsync", "BoxOffice.StartAsync", "NewsTicker.ExecuteAsync", "MobileShop.StartAsync"], m => Assert.Equal((m, 1), (m, Of(m).CanEnd)));
     }
 
     // A chain that starts at a hung task says so and names no root that could complete it; --wait lists only the chains
@@ -212,6 +275,8 @@ public sealed class AsyncCommandTests
     [InlineData("async-composed-waits")]
     [InlineData("async-dropped-feeds")]
     [InlineData("async-forwarded-calls")]
+    [InlineData("async-full-channels")]
+    [InlineData("async-circles")]
     [InlineData("async-hang")]
     [InlineData("async-live-feeds")]
     [InlineData("async-lock-leak")]
@@ -219,6 +284,8 @@ public sealed class AsyncCommandTests
     [InlineData("async-static-gate")]
     [InlineData("async-waits")]
     [InlineData("awaiting-requests")]
+    [InlineData("aspnetcore-dead-worker")]
+    [InlineData("host-start-wait")]
     [InlineData("aspnetcore-slow-dependency")]
     [InlineData("efcore-captive-context")]
     [InlineData("http-client-per-request-plain")]
@@ -253,7 +320,7 @@ public sealed class AsyncCommandTests
                 .ToDictionary(g => g.Key, g => (Sum(g, m => m.Count), Sum(g, m => m.Live), Waits(g)), StringComparer.Ordinal);
 
         AsyncWaitCounts? Waits(IEnumerable<AsyncMethodGroup> rows) => rows.Any(m => m.Waits is null) ? null : new(
-            Sum(rows, m => m.Waits!.Hung), Sum(rows, m => m.Waits!.UnheldLock), Sum(rows, m => m.Waits!.OnlyStaticFields), Sum(rows, m => m.Waits!.NotChecked), Sum(rows, m => m.Waits!.CanEnd));
+            Sum(rows, m => m.Waits!.Hung), Sum(rows, m => m.Waits!.UnheldLock), Sum(rows, m => m.Waits!.OnlyStaticFields), Sum(rows, m => m.Waits!.NotChecked), Sum(rows, m => m.Waits!.CanEnd), Sum(rows, m => m.Waits!.UnreadChannel));
 
         int Sum(IEnumerable<AsyncMethodGroup> rows, Func<AsyncMethodGroup, int> count) => Math.Min(rows.Sum(count), countedUpTo);
     }

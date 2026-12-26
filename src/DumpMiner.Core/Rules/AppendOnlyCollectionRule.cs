@@ -15,6 +15,9 @@ internal sealed class AppendOnlyCollectionRule : IRule
     // The item type is the most common type among this many items.
     private const int ItemSample = 10_000;
 
+    // Fewer entries tell too little of whether their keys repeat.
+    private const int MinKeys = 100;
+
     private const string ChangeTrackerNamespace = "Microsoft.EntityFrameworkCore.ChangeTracking.Internal.";
 
     public RuleDescriptor Descriptor { get; } = new()
@@ -25,19 +28,25 @@ internal sealed class AppendOnlyCollectionRule : IRule
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
         Description =
-            "Reports a List, Dictionary, HashSet, Queue, Stack or LinkedList that keeps a large part of the live heap alive "
-            + "(at least 16 MiB and 10%) and that nothing was ever removed from: its modification counter equals its "
-            + "count, so every change added one item. That is the shape of a cache without eviction or a registry that "
-            + "is never cleaned. When other collections hold the same items, as the index and the list of a "
+            "Reports a List, Dictionary, HashSet, Queue, Stack, LinkedList, PriorityQueue or sorted collection that keeps a "
+            + "large part of the live heap alive (at least 16 MiB and 10%) and that nothing was ever removed from: its "
+            + "modification counter equals its count, so every change added one item. That is the shape of a cache without "
+            + "eviction or a registry that is never cleaned. Also reports a Dictionary, ConcurrentDictionary or HashSet of "
+            + "that size, whether or not anything was removed from it, whose entries no look-up finds again: most of its keys "
+            + "have the same content as another one, so they are compared by reference, or a key equals only itself and "
+            + "nothing but the table still references it. A collection in a field that a "
+            + "method gives another one from time to time, as a cache of two generations does, starts again each time and is "
+            + "only mentioned. When other collections hold the same items, as the index and the list of a "
             + "least-recently-used cache do, neither keeps them alive alone: the finding then names them and counts what "
             + "they keep alive together, leaving out references from threads' stacks, which hold an object only while a "
             + "method uses it. A collection that only a thread's stack holds is work in progress and is skipped, "
             + "and so are the maps of Entity Framework Core's change tracker: they grow as long as their context lives, "
-            + "and DM0108 reports a context that lives too long. "
+            + "and DM0108 reports a context that lives too long. A collection that a memory-leak finding already names as "
+            + "what its objects are subscribed to is not reported again: the check cites that finding instead. "
             + "Medium confidence: a collection whose keys are limited, such as one entry per customer, stops growing on "
             + "its own, and a single dump cannot show how fast it grows. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("Nothing was ever removed from {0}: it holds all {1} items added to it, most often {2}, and keeps at least {3} alive."),
-        OtherMessageFormats = [WithCoHolder, WithCoHolders],
+        OtherMessageFormats = [WithCoHolder, WithCoHolders, WithEqualKeys, WithLostKeys],
     };
 
     /// <summary>For a collection whose items another collection also holds, so that neither keeps them alive alone.</summary>
@@ -48,6 +57,12 @@ internal sealed class AppendOnlyCollectionRule : IRule
     private static readonly CompositeFormat WithCoHolders = CompositeFormat.Parse(
         "Nothing was ever removed from {0}: it holds all {1} items added to it, most often {2}, and with {3} and {4} more collections that also hold them, keeps at least {5} alive.");
 
+    private static readonly CompositeFormat WithEqualKeys = CompositeFormat.Parse(
+        "{0} holds {1} entries, but their {2} keys have only {3} different contents: a new key never matches an earlier one, so entries pile up that no look-up finds again, and they keep at least {4} alive.");
+
+    private static readonly CompositeFormat WithLostKeys = CompositeFormat.Parse(
+        "{0} holds {1} entries that no look-up can find: a {2} key equals only itself, and nothing but the table references the keys. The entries keep at least {3} alive.");
+
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
         if (context.HeapShortfall(HeapAccess.Objects) is { } shortfall)
@@ -57,12 +72,21 @@ internal sealed class AppendOnlyCollectionRule : IRule
 
         HeapGraph heap = context.Heap;
         long threshold = SignificantBytes(heap.LiveBytes);
-        List<HeapCollection> nothingRemoved = [.. heap.Collections.Where(static c => c.History.NothingRemoved && c.Root.Kind != RootKind.Stack)];
+        List<HeapCollection> nothingRemoved = [.. heap.Collections.Where(static c => c.History.NothingRemoved && !c.Root.IsPassing)];
         List<HeapCollection> appendOnly = [.. nothingRemoved.Where(c => !InChangeTracker(heap, c))];
-        List<Growth> growing = appendOnly.Count == 0 ? [] : [.. Growing(context, heap, appendOnly, threshold, cancellationToken)];
+        List<Finding> unmatched = WithoutMatches(context, heap, threshold, cancellationToken, out HashSet<ulong> named);
+        List<Growth> growing = appendOnly.Count == 0 ? [] : [.. Growing(context, heap, appendOnly, threshold, cancellationToken).Where(g => !named.Contains(g.Collection.Address))];
+        (List<Replaced> replaced, growing) = Replaced.Part(context, heap, growing);
 
-        if (growing.Count == 0)
+        if (growing.Count == 0 && unmatched.Count == 0)
         {
+            if (replaced is [var again, ..])
+            {
+                string StartsAgain(Func<long, string> size) =>
+                    $"{again.Name} holds {Count(again.Growth.Collection.History.Count)} items and keeps {size(again.Growth.Bytes)} alive, and nothing was removed from it, but {again.Method} puts another collection in its place, so it does not only grow.";
+                return new RuledOut(StartsAgain(Bytes)) { ExactReason = StartsAgain(ExactBytes), Notable = StartsAgain(Bytes), Subjects = [Subject.Field(again.Name), Subject.Method(again.Method)] };
+            }
+
             string TooSmall(Func<long, string> size) => string.Create(
                 CultureInfo.InvariantCulture,
                 $"{Count(appendOnly.Count)} {(appendOnly.Count == 1 ? "collection" : "collections")} never had an item removed, but none keeps {size(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes, size: size)}).");
@@ -73,12 +97,31 @@ internal sealed class AppendOnlyCollectionRule : IRule
                 : new RuledOut(TooSmall(Bytes)) { ExactReason = TooSmall(ExactBytes) };
         }
 
-        // A collection that a larger finding names as holding the same items is not reported again.
-        HashSet<ulong> named = [];
+        // A collection that a larger finding names as holding the same items is not reported again, nor one that a leak
+        // names as the list its objects are subscribed to.
+        Dictionary<string, string> leaks = new(StringComparer.Ordinal);
+        foreach (Finding leak in context.PriorFindings.Where(static f => f.Problem == MemoryLeak))
+        {
+            foreach (Subject field in leak.Subjects.Where(static s => s.Kind == SubjectKind.Field))
+            {
+                leaks.TryAdd(field.Id, leak.Id);
+            }
+        }
+
         List<Growth> reported = [];
+        List<string> notes = [];
+        List<string> cited = [];
         foreach (Growth growth in growing.OrderByDescending(static g => g.Bytes))
         {
-            if (reported.Count == MaxFindings || !named.Add(growth.Collection.Address))
+            string? field = Describe(heap, growth.Collection).Field ?? (growth.Collection.Root.IsField ? growth.Collection.Root.Name : null);
+            if (field is not null && leaks.TryGetValue(field, out string? leak))
+            {
+                notes.Add($"Nothing was ever removed from {field}, which {leak} already reports.");
+                cited.Add(leak);
+                continue;
+            }
+
+            if (unmatched.Count + reported.Count >= MaxFindings || !named.Add(growth.Collection.Address))
             {
                 continue;
             }
@@ -87,7 +130,82 @@ internal sealed class AppendOnlyCollectionRule : IRule
             reported.Add(growth);
         }
 
-        return new Detected([.. reported.Select(g => Report(context, heap, g))]);
+        return new Detected([.. unmatched, .. reported.Select(g => Report(context, heap, g))]) { ReportedBy = [.. cited.Distinct()], Note = cited.Count > 0 ? string.Join(" ", notes.Distinct()) : null };
+    }
+
+    // The tables in which most keys have the same content as another one, the one that keeps the most alive first.
+    private static List<Finding> WithoutMatches(RuleContext context, HeapGraph heap, long threshold, CancellationToken cancellationToken, out HashSet<ulong> named)
+    {
+        HeapDominators dominators = context.Dominators;
+        var collections = new CollectionReader(context.Runtime.Heap);
+        IEnumerable<ClrObject> tables = heap.Collections
+            .Where(static c => c is { Layout.Kind: CollectionKind.Dictionary or CollectionKind.HashSet, Root.IsPassing: false })
+            .Select(c => heap.GetObject(c.Address))
+            .Concat(context.Instances.Of(InstanceKind.ConcurrentDictionary));
+        named = [];
+        List<Finding> findings = [];
+        HeapHolders? holders = null;
+        try
+        {
+            foreach ((ClrObject table, long bytes) in tables
+                .Select(t => (Table: t, Node: dominators.Graph.NodeOf(t.Address)))
+                .Where(static t => t.Node >= 0)
+                .Select(t => (t.Table, Bytes: dominators.Retained(t.Node)))
+                .Where(t => t.Bytes >= threshold)
+                .OrderByDescending(static t => t.Bytes))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (findings.Count < MaxFindings && collections.Read(table.Address, table.Type!, ComputedValue.Count) is { Form: ValueForm.Integer } count && (long)count.Bits >= MinKeys &&
+                    KeyContents.Read(heap, dominators, table) is { } keys && (keys.Contents * 2 <= keys.Keys || (keys.ByReference && HasValues(table.Type!))) &&
+                    (holders ??= new HeapHolders(heap, dominators, cancellationToken)).ChainTo(table.Address) is { Root.IsPassing: false } chain)
+                {
+                    named.Add(table.Address);
+                    findings.Add(ReportLostKeys(context, heap, table, (long)count.Bits, bytes, keys, chain));
+                }
+            }
+        }
+        finally
+        {
+            holders?.Dispose();
+        }
+
+        return findings;
+    }
+
+    // A set of objects, also one made of a dictionary with values that say nothing, is there to go through.
+    private static bool HasValues(ClrType table) =>
+        table.DisplayName is { } name && !name.StartsWith("System.Collections.Generic.HashSet<", StringComparison.Ordinal) &&
+        !name.EndsWith(", System.Byte>", StringComparison.Ordinal) && !name.EndsWith(", System.Boolean>", StringComparison.Ordinal) && !name.EndsWith(", System.Object>", StringComparison.Ordinal);
+
+    private static Finding ReportLostKeys(RuleContext context, HeapGraph heap, ClrObject table, long count, long bytes, KeyContents keys, RootChain chain)
+    {
+        ProgramPlace? place = ProgramPlace.On(heap, chain);
+        string typeName = table.Type!.DisplayName!;
+        string name = ProgramPlace.NameOf(typeName, place, chain.Root);
+        string pathId = context.AddEvidence(heap.DescribePath(chain.Root, chain.Path, $"How {chain.Root.Name} reaches the {ShortName(typeName)}"));
+        string countId = context.AddEvidence(new CounterEvidence { Title = $"Entries of {name}", Name = "collection-items", Value = count, Unit = CounterUnit.Count });
+        int? contents = keys.Contents * 2 <= keys.Keys ? keys.Contents : null;
+        string read = keys.Keys < count ? $"the first {Count(keys.Keys)} keys that were read" : "its keys";
+        string contentsId = context.AddEvidence(contents is { } different
+            ? new CounterEvidence { Title = $"Different contents of {read}, each with all that it consists of", Name = "distinct-key-contents", Value = different, Unit = CounterUnit.Count }
+            : new CounterEvidence { Title = $"Keys read, nearly all of which nothing but the table references; {ShortName(keys.Type)} has no Equals method of its own", Name = "keys-referenced-only-by-table", Value = keys.Keys, Unit = CounterUnit.Count });
+        string bytesId = context.AddEvidence(RetainedBytes(bytes, name));
+        return context.CreateFinding(
+            FindingRole.Cause,
+            SeverityOf(bytes, heap.LiveBytes),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
+            arguments:
+            [
+                new MessageArgument { Text = name, EvidenceId = pathId },
+                new MessageArgument { Text = Count(count), EvidenceId = countId },
+                new MessageArgument { Text = keys.Type, EvidenceId = contentsId },
+                .. contents is null ? [] : new[] { new MessageArgument { Text = Count(contents.Value), EvidenceId = contentsId } },
+                new MessageArgument { Text = Bytes(bytes), ExactText = ExactBytes(bytes), EvidenceId = bytesId },
+            ],
+            subjects: [.. place is null ? [] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), Subject.Type(keys.Type), .. ProgramPlace.TypeIn(typeName, place)],
+            evidenceIds: [pathId, countId, contentsId, bytesId, .. StackGapEvidence(context, heap)],
+            messageFormat: contents is null ? WithLostKeys : WithEqualKeys,
+            doubt: DoubtGivenStackGaps("One dump cannot show whether the program looks its entries up by key, or only goes through all of them.", heap.UnscannedStacks));
     }
 
     // Entity Framework Core's change tracker keeps every entity a context tracks in maps that only grow while the context
@@ -107,7 +225,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         Dictionary<int, HeapCollection> holders = [];
         foreach (HeapCollection collection in heap.Collections)
         {
-            if (collection.Root.Kind != RootKind.Stack && graph.NodeOf(collection.Address) is >= 0 and var node)
+            if (!collection.Root.IsPassing && graph.NodeOf(collection.Address) is >= 0 and var node)
             {
                 holders.TryAdd(node, collection);
             }
@@ -240,12 +358,12 @@ internal sealed class AppendOnlyCollectionRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(growth.Bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments: arguments,
             subjects:
             [
-                .. FieldSubjects(holder.Field, collection.Root)
-                    .Concat(growth.CoHolders.Zip(coHolders).SelectMany(static c => FieldSubjects(c.Second.Holder.Field, c.First.Root)))
+                .. SubjectsOf(holder, collection)
+                    .Concat(growth.CoHolders.Zip(coHolders).SelectMany(static c => SubjectsOf(c.Second.Holder, c.First)))
                     .Distinct(),
                 .. itemType is null ? [] : new[] { Subject.Type(itemType) },
             ],
@@ -259,22 +377,72 @@ internal sealed class AppendOnlyCollectionRule : IRule
             ],
             messageFormat: format,
             doubt: DoubtGivenStackGaps(
-                "One dump cannot show whether the collection is meant to keep everything, as a table filled once at startup is, or how fast it grows.",
-                heap.UnscannedThreads.Count));
+                "One dump cannot show whether the collection is meant to keep everything, as a table filled once at startup is, or how fast it grows."
+                    + (growth.Missing is { } file ? $" Neither the dump nor this machine has the code of {file}, which would show whether the program puts another collection in its place from time to time." : ""),
+                heap.UnscannedStacks));
     }
 
-    // How a finding names a collection: by the field that holds it, else by its type and root.
+    // How a finding names a collection: by the field that holds it, or, when that is one of a library's or none, by the
+    // place in the program that leads to it. Only without such a place by the library's field, or its type and root.
     private static Held Describe(HeapGraph heap, HeapCollection collection)
     {
         string typeName = heap.GetObject(collection.Address).Type?.DisplayName ?? HeapGraph.UnknownType;
         string? field = HolderField(heap, collection.Root, collection.Address, collection.Referrer);
-        return new Held(field ?? $"{typeName} in {collection.Root.Name}", field, typeName);
+        return (field is null || !ProgramPlace.IsProgramField(field)) && heap.FindPath(collection.Root.Object, collection.Address) is { } path && ProgramPlace.On(heap, new RootChain(collection.Root, path)) is { } place
+            ? new Held(ProgramPlace.NameOf(typeName, place, collection.Root), place.Subject.Kind == SubjectKind.Field ? place.Subject.Id : null, typeName, place)
+            : new Held(field ?? $"{typeName} in {collection.Root.Place}", field, typeName, Place: null);
     }
+
+    private static IEnumerable<Subject> SubjectsOf(Held holder, HeapCollection collection) =>
+        [
+            .. holder.Place is { Subject: { Kind: not SubjectKind.Field } subject } ? [subject, .. FieldSubjects(null, collection.Root)] : FieldSubjects(holder.Field, collection.Root),
+            .. holder.Place is { IsAmongOthers: true } place ? ProgramPlace.TypeIn(holder.TypeName, place) : [],
+        ];
 
     /// <param name="Collection">A collection nothing was ever removed from.</param>
     /// <param name="Bytes">What it keeps alive, alone or with <paramref name="CoHolders"/>.</param>
     /// <param name="CoHolders">The other collections that hold its items too, the one that keeps the most alive alone first; empty when it keeps them alive alone.</param>
-    private sealed record Growth(HeapCollection Collection, long Bytes, IReadOnlyList<HeapCollection> CoHolders);
+    /// <param name="Missing">The file whose code would show whether the program puts another collection in its place, when neither the dump nor this machine has it.</param>
+    private sealed record Growth(HeapCollection Collection, long Bytes, IReadOnlyList<HeapCollection> CoHolders, string? Missing = null);
 
-    private readonly record struct Held(string Name, string? Field, string TypeName);
+    /// <summary>A large collection that nothing was removed from, in a field that gets another one from time to time.</summary>
+    private sealed record Replaced(Growth Growth, string Name, string Method)
+    {
+        /// <summary>Parts such collections from the others, and notes on these the file whose code would tell, where it is missing.</summary>
+        public static (List<Replaced> Replaced, List<Growth> Others) Part(RuleContext context, HeapGraph heap, List<Growth> growing)
+        {
+            if (growing.Count == 0 || context.Session is not { } session)
+            {
+                return ([], growing);
+            }
+
+            var fields = new ReplacedFields(session, context.Runtime);
+            List<Replaced> replaced = [];
+            List<Growth> others = [];
+            foreach (Growth growth in growing)
+            {
+                HeapCollection collection = growth.Collection;
+                (ClrType Type, ClrField Field)? held = collection.Referrer == 0
+                    ? collection.Root.IsField ? heap.StaticFieldOf(collection.Root.Name) : null
+                    : heap.FieldTo(collection.Referrer, collection.Address) is { ContainingType: { } type } field ? (type, field) : null;
+                string? missing = held is { Field.Name: null } ? MetadataNames.MissingFileOf(held.Value.Type) : null;
+                if (held is { Field.Name: { } name } && ProgramPlace.IsProgramField($"{held.Value.Type.DisplayName}.{name}") && fields.ReplacedBy(held.Value.Type, name, out missing) is { } method)
+                {
+                    replaced.Add(new Replaced(growth, Describe(heap, collection).Name, method));
+                }
+                else
+                {
+                    others.Add(growth with { Missing = missing });
+                }
+            }
+
+            return (replaced, others);
+        }
+    }
+
+    /// <param name="Name">What the finding calls the collection.</param>
+    /// <param name="Field">The field that holds it.</param>
+    /// <param name="TypeName">Its type.</param>
+    /// <param name="Place">The place in the program that leads to it, when no field of the program holds it.</param>
+    private readonly record struct Held(string Name, string? Field, string TypeName, ProgramPlace? Place);
 }

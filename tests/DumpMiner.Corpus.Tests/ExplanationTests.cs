@@ -11,8 +11,9 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>Builds what <c>explain</c> would send to a model for every corpus dump, without sending it.</summary>
 public sealed class ExplanationTests
 {
-    // Far above what the current rules produce (under 4,000 characters); a jump past it means the context stopped being a summary.
-    private const int MaxSentCharacters = 32_768;
+    // Far above what most dumps give (under 4,000 characters); the one with 14 broken methods, each a finding with its
+    // evidence, gives 34,000. A jump past it means the context stopped being a summary.
+    private const int MaxSentCharacters = 40_960;
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 

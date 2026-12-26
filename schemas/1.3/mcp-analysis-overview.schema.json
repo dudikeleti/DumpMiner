@@ -467,6 +467,13 @@
               "null"
             ]
           },
+          "notable": {
+            "description": "A fact, as a sentence, that the rule saw while it ruled its problem out and that a reader must know before taking the dump for a healthy one, such as what holds most of the heap; null when there is none. Message holds it too, and the verdict states it when no rule reported a finding.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "reasonCode": {
             "description": "Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit, an engine crash, or running out of memory. A cancellation the caller asked for has none.",
             "oneOf": [
@@ -485,6 +492,10 @@
               {
                 "const": "heap-contents-partial",
                 "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+              },
+              {
+                "const": "dump-damaged",
+                "description": "The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or their stacks. An intact copy can decide."
               },
               {
                 "const": "memory-map-not-in-dump",
@@ -521,6 +532,10 @@
               {
                 "const": "resource-limit",
                 "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
+              },
+              {
+                "const": "platform-not-supported",
+                "description": "The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it did not look for its problem. Another dump of the same program on the same platform cannot decide either."
               },
               {
                 "type": "null"
@@ -560,6 +575,7 @@
           "outcome",
           "message",
           "exactMessage",
+          "notable",
           "reasonCode",
           "findingIds",
           "evidenceIds",

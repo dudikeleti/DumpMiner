@@ -64,13 +64,23 @@ internal static class HeapCoverage
             ? MissingByProbing(reader.Read, objects, cancellationToken, budget)
             : MissingFromRegions(reader.Read, held, objects, cancellationToken, unlisted, budget);
 
-        ObjectBefore objectBefore = address => heap.FindPreviousObjectOnSegment(address, carefully: true) is { IsValid: true } o
-            ? new HeapObject(o.Address, o.Size, o.Type?.ContainsPointers == false)
-            : null;
         ulong total = Length(objects);
         return new HeapCoverageResult(
             Ratio(total - Length(missing), total),
-            Walkable(heap.CanWalkHeap, missing, objectBefore, (ulong)reader.PointerSize, reader.TargetPlatform == OSPlatform.OSX ? unlisted : []));
+            Walkable(heap.CanWalkHeap, missing, ObjectBefore, (ulong)reader.PointerSize, reader.TargetPlatform == OSPlatform.OSX ? unlisted : []));
+
+        HeapObject? ObjectBefore(ulong address)
+        {
+            try
+            {
+                return heap.FindPreviousObjectOnSegment(address, carefully: true) is { IsValid: true } o ? new HeapObject(o.Address, o.Size, o.Type?.ContainsPointers == false) : null;
+            }
+            catch (NullReferenceException)
+            {
+                // What ClrMD throws at an object whose type the dump lost.
+                return null;
+            }
+        }
     }
 
     /// <summary>

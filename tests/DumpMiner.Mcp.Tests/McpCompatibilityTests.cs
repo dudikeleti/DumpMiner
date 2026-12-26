@@ -204,8 +204,8 @@ public sealed class McpCompatibilityTests
                     Page = new Page { Total = 5, Truncated = true, NextCursor = "c3" },
                     Modules =
                     [
-                        redactor.Module(new DumpModule("System.Private.CoreLib.dll", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/System.Private.CoreLib.dll", "0x7f3a2b100000", 18_175_488, InLoaderList: true, InRuntimeList: true)),
-                        redactor.Module(new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true)),
+                        redactor.Module(new DumpModule("System.Private.CoreLib.dll", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/System.Private.CoreLib.dll", "0x7f3a2b100000", 18_175_488, InLoaderList: true, InRuntimeList: true) { TimesLoaded = 1 }),
+                        redactor.Module(new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true) { TimesLoaded = 1 }),
                     ],
                     ModulesWithoutImage = ["Shop.Plugins.Generated"],
                     NativeLibraries =
@@ -229,10 +229,10 @@ public sealed class McpCompatibilityTests
                     Extractions =
                     [
                         redactor.Extraction(new ModuleExtraction(
-                            new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true),
+                            new DumpModule("Shop.dll", "/app/Shop.dll", "0x7f3a40000000", 65_536, InLoaderList: true, InRuntimeList: true) { TimesLoaded = 1 },
                             "/srv/extracted/app-modules/Shop.dll", ModuleFileSource.Dump, PagesMissing: 0, Error: null)),
                         redactor.Extraction(new ModuleExtraction(
-                            new DumpModule("Shop.Data.dll", "/app/Shop.Data.dll", "0x7f3a40100000", 131_072, InLoaderList: true, InRuntimeList: true),
+                            new DumpModule("Shop.Data.dll", "/app/Shop.Data.dll", "0x7f3a40100000", 131_072, InLoaderList: true, InRuntimeList: true) { TimesLoaded = 1 },
                             "/srv/extracted/app-modules/Shop.Data.dll", ModuleFileSource.Dump, PagesMissing: 2, Error: null)
                         {
                             Notes = ["The dump lacks 2 of the module's 32 pages.", "No file of the same build was found.", "The missing pages were written as zeros."],

@@ -74,7 +74,18 @@ public sealed partial class ModuleExtractor
                 ImageLayout? layout = PeImageRebuilder.LayoutOf(module.Layout);
                 var runtimeModule = new RuntimeModule(Hex.Address(module.Address), module.AssemblyAddress == 0 ? null : Hex.Address(module.AssemblyAddress), module.Layout.ToString(), (long)module.Size);
                 byBase[module.ImageBase] = byBase.TryGetValue(module.ImageBase, out Candidate? listed)
-                    ? listed with { Module = listed.Module with { InRuntimeList = true, Runtime = runtimeModule }, Layout = layout }
+                    ? listed with
+                    {
+                        Module = listed.Module with
+                        {
+                            // createdump lists an assembly loaded from memory under its name alone, which is no path.
+                            Path = listed.Module.Path is { } listedPath && DacLocator.DirectoryName(listedPath) is not null ? listedPath : null,
+                            InRuntimeList = true,
+                            Runtime = listed.Module.Runtime ?? runtimeModule,
+                            TimesLoaded = listed.Module.TimesLoaded + 1,
+                        },
+                        Layout = listed.Layout ?? layout,
+                    }
                     : new Candidate(
                         new DumpModule(
                             FileNameOf(name ?? Hex.Address(module.ImageBase)),
@@ -83,7 +94,7 @@ public sealed partial class ModuleExtractor
                             (long)module.Size,
                             InLoaderList: false,
                             InRuntimeList: true)
-                        { Runtime = runtimeModule },
+                        { Runtime = runtimeModule, TimesLoaded = 1 },
                         module.ImageBase,
                         layout,
                         TimeStamp: 0,
@@ -93,7 +104,7 @@ public sealed partial class ModuleExtractor
 
         if (session.Summary.OS != DumpOS.Windows)
         {
-            HashSet<string> runtimePaths = [.. byBase.Values.Where(c => c.Module.InRuntimeList).Select(c => c.Module.Path).OfType<string>()];
+            HashSet<string> runtimePaths = [.. byBase.Values.Where(c => c.Module.InRuntimeList).Select(c => c.Module.Path ?? c.Module.Name)];
             foreach (Candidate mapping in byBase.Values.Where(c => !c.Module.InRuntimeList).ToList())
             {
                 if (mapping.Module.Path is { } path && runtimePaths.Contains(path) || !PeImageRebuilder.HasPEHeader(session.Target.DataReader.Read, mapping.ImageBase))
@@ -233,7 +244,7 @@ public sealed partial class ModuleExtractor
         (int timeStamp, int imageSize) = build ?? (candidate.TimeStamp, candidate.ImageSize);
         if (timeStamp == 0 || imageSize == 0)
         {
-            notes.Add("The dump does not record the module's build, so no file of the same build could be looked for.");
+            notes.Add(NoBuild(module));
         }
         else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file)
         {
@@ -360,7 +371,7 @@ public sealed partial class ModuleExtractor
         int imageSize = image?.SizeOfImage ?? candidate.ImageSize;
         if (timeStamp == 0 || imageSize == 0)
         {
-            notes.Add("The dump does not record the module's build, so no file of the same build could be looked for.");
+            notes.Add(NoBuild(module));
         }
         else if (FindSameBuild(module, timeStamp, imageSize, notes) is { } file && Copy(directory, module, file.Path, notes) is { } copied)
         {
@@ -392,6 +403,11 @@ public sealed partial class ModuleExtractor
             ? Path.Combine(directory, $"{Path.GetFileNameWithoutExtension(name)}_{module.ImageBase}{Path.GetExtension(name)}")
             : path;
     }
+
+    /// <summary>Why no file of the same build as <paramref name="module"/> is looked for, when the dump does not tell its build.</summary>
+    private static string NoBuild(DumpModule module) => module is { Path: null, InRuntimeList: true }
+        ? "The process loaded the module from memory, not from a file, so there is no file to look for; a full dump holds it."
+        : "The dump does not record the module's build, so no file of the same build could be looked for.";
 
     /// <summary>Looks for the same build outside the dump and adds what the lookup tried to <paramref name="notes"/>.</summary>
     private ModuleFile? FindSameBuild(DumpModule module, int timeStamp, int imageSize, List<string> notes)
@@ -501,7 +517,7 @@ public sealed partial class ModuleExtractor
             }
 
             string name = DacLocator.FileName(module.FileName);
-            long size = (long)ModuleImage.Size(module, memory);
+            long size = (long)ModuleImage.Size(module, memory, session.MemoryMap);
             libraries[module.ImageBase] = new NativeLibrary(
                 name,
                 string.IsNullOrEmpty(module.FileName) ? null : module.FileName,

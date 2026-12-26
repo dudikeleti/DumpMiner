@@ -87,7 +87,7 @@ internal static class VerdictBuilder
         string scope = Scope(dump);
         if (findings.Count == 0)
         {
-            string tally = Tally(runs);
+            string tally = $"{string.Concat(runs.Select(static r => r.Notable).OfType<string>().Select(static fact => $"{fact} "))}{Tally(runs)}";
             return undecided is { Clause: var clause, Remedy: var remedy, Lead: var lead }
                 ? new Verdict { Kind = VerdictKind.Inconclusive, Text = $"Inconclusive. {lead}{clause}. {tally}{remedy}{scope}", FindingIds = [] }
                 : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
@@ -201,24 +201,31 @@ internal static class VerdictBuilder
         {
             List<string> clauses = [];
             List<string> remedies = [];
-            int inconclusive = runs.Count(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: not OutcomeReason.RuntimeNotSupported });
+            int inconclusive = runs.Count(CouldNotDecide);
             if (inconclusive > 0)
             {
                 // The rules analyse one runtime, and its heap state maps every heap access to the same shortfall; rules
                 // that read the process's memory map can add a second one.
                 List<OutcomeReason> shortfalls = [.. runs
-                    .Where(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: not OutcomeReason.RuntimeNotSupported })
+                    .Where(CouldNotDecide)
                     .Select(static r => r.ReasonCode ?? throw new UnreachableException("The runner gives every inconclusive rule a reason."))
                     .Distinct()];
                 clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{inconclusive} of {runs.Count} checks could not decide, so {(inconclusive == 1 ? "its problem" : "their problems")} may be present, because {string.Join(", and ", shortfalls.Select(heap.Explain))}"));
                 remedies.AddRange(shortfalls.Select(s => heap.Remedy(s, "To check them", processCrashed)).OfType<string>().Distinct());
             }
 
-            // A check that does not read the runtime never looked, so its problem is not ruled out; another dump cannot help.
-            int unsupported = runs.Count(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.RuntimeNotSupported });
-            if (unsupported > 0)
+            // A check that does not read the runtime or the platform never looked, so its problem is not ruled out; another
+            // dump cannot help.
+            int runtime = runs.Count(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.RuntimeNotSupported });
+            if (runtime > 0)
             {
-                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{unsupported} of {runs.Count} checks could not be done, because {(unsupported == 1 ? "it does" : "they do")} not read this .NET runtime's data"));
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{runtime} of {runs.Count} checks could not be done, because {(runtime == 1 ? "it does" : "they do")} not read this .NET runtime's data"));
+            }
+
+            int platform = runs.Count(static r => r is { Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.PlatformNotSupported });
+            if (platform > 0)
+            {
+                clauses.Add(string.Create(CultureInfo.InvariantCulture, $"{platform} of {runs.Count} checks could not be done, because {(platform == 1 ? "it needs" : "they need")} what DumpMiner reads in x64 dumps of Windows and Linux only"));
             }
 
             // A rule cut off by the time limit or an engine crash was never decided either, so the verdict must not read as clean.
@@ -296,6 +303,9 @@ internal static class VerdictBuilder
         };
 
         private static string Count(long n, string unit) => string.Create(CultureInfo.InvariantCulture, $"{n:N0} {unit}{(n == 1 ? "" : "s")}");
+
+        private static bool CouldNotDecide(RuleRun run) =>
+            run is { Outcome: RuleOutcome.Inconclusive, ReasonCode: not (OutcomeReason.RuntimeNotSupported or OutcomeReason.PlatformNotSupported) };
 
         private static bool StoppedByLimitOrCrash(RuleRun run) => run.ReasonCode is OutcomeReason.TimeLimit or OutcomeReason.EngineCrashed or OutcomeReason.ResourceLimit;
     }

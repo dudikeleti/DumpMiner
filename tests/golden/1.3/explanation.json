@@ -404,7 +404,8 @@
             "innerException": null
           }
         },
-        "caughtBy": null
+        "caughtBy": null,
+        "runsFinally": null
       },
       "E7": {
         "kind": "activity",
@@ -430,6 +431,7 @@
         "outcome": "found",
         "message": null,
         "exactMessage": null,
+        "notable": null,
         "reasonCode": null,
         "findingIds": [
           "F1"
@@ -446,6 +448,7 @@
         "outcome": "found",
         "message": null,
         "exactMessage": null,
+        "notable": null,
         "reasonCode": null,
         "findingIds": [
           "F2"
@@ -462,6 +465,7 @@
         "outcome": "ruled-out",
         "message": "The finalizer thread is idle.",
         "exactMessage": null,
+        "notable": null,
         "reasonCode": null,
         "findingIds": [],
         "evidenceIds": [
@@ -483,6 +487,7 @@
         "outcome": "not-applicable",
         "message": "The process has no cache type.",
         "exactMessage": null,
+        "notable": null,
         "reasonCode": null,
         "findingIds": [],
         "evidenceIds": [],
@@ -497,6 +502,7 @@
         "outcome": "failed",
         "message": "InvalidOperationException: the stack could not be read.",
         "exactMessage": null,
+        "notable": null,
         "reasonCode": null,
         "findingIds": [],
         "evidenceIds": [],
@@ -511,6 +517,7 @@
         "outcome": "skipped",
         "message": "Excluded by the cost limit.",
         "exactMessage": null,
+        "notable": null,
         "reasonCode": "cost-limit",
         "findingIds": [],
         "evidenceIds": [],
@@ -525,6 +532,7 @@
         "outcome": "cancelled",
         "message": "The analysis was cancelled.",
         "exactMessage": null,
+        "notable": null,
         "reasonCode": null,
         "findingIds": [],
         "evidenceIds": [],
@@ -539,6 +547,7 @@
         "outcome": "inconclusive",
         "message": "The dump lacks the contents of some objects.",
         "exactMessage": null,
+        "notable": null,
         "reasonCode": "heap-contents-partial",
         "findingIds": [],
         "evidenceIds": [],

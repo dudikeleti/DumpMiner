@@ -15,7 +15,7 @@
       "type": "string"
     },
     "status": {
-      "description": "Complete, partial when another runtime in the dump could not be opened, or failed when the heap was not read.",
+      "description": "Complete, partial when another runtime in the dump could not be opened or a damaged dump lost part of the heap, or failed when the heap was not read.",
       "oneOf": [
         {
           "const": "complete",
@@ -32,7 +32,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the heap was not read, such as heap-not-in-dump; null when it was.",
+      "description": "Why the heap was not read, such as heap-not-in-dump, or dump-damaged when a damaged dump lost part of it; null when all of it was.",
       "oneOf": [
         {
           "const": "cost-limit",
@@ -49,6 +49,10 @@
         {
           "const": "heap-contents-partial",
           "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+        },
+        {
+          "const": "dump-damaged",
+          "description": "The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or their stacks. An intact copy can decide."
         },
         {
           "const": "memory-map-not-in-dump",
@@ -85,6 +89,10 @@
         {
           "const": "resource-limit",
           "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
+        },
+        {
+          "const": "platform-not-supported",
+          "description": "The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it did not look for its problem. Another dump of the same program on the same platform cannot decide either."
         },
         {
           "type": "null"
@@ -196,7 +204,7 @@
             ],
             "properties": {
               "hung": {
-                "description": "Calls that wait forever: nothing but calls that wait can reach what they wait for.",
+                "description": "Calls that wait forever: nothing but calls that wait can reach what they wait for, or they await each other in a circle.",
                 "type": "integer"
               },
               "unheldLock": {
@@ -214,6 +222,11 @@
               "canEnd": {
                 "description": "Calls whose wait can still end: code that does not wait reaches what they wait for.",
                 "type": "integer"
+              },
+              "unreadChannel": {
+                "description": "Calls that wait to write to a full channel that nothing which can still run reads; 0 in a document of a version before 1.3.",
+                "type": "integer",
+                "default": 0
               }
             },
             "required": [
@@ -221,7 +234,8 @@
               "unheldLock",
               "onlyStaticFields",
               "notChecked",
-              "canEnd"
+              "canEnd",
+              "unreadChannel"
             ]
           }
         },
@@ -600,11 +614,15 @@
                   "oneOf": [
                     {
                       "const": "hung",
-                      "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it."
+                      "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it; for calls that await each other in a circle; or for the application to have started, which its host signals only once they return."
                     },
                     {
                       "const": "unheld-lock",
                       "description": "It waits for a SemaphoreSlim that callers took whole, that an object it uses holds in a field and that its code releases through that field, as a lock is used, and that no call or thread that can still run holds: it waits forever unless code that reaches the lock through a static field releases it."
+                    },
+                    {
+                      "const": "unread-channel",
+                      "description": "It waits to write to a full channel that no async call, thread or timer that can still run reads: it waits forever unless code that did not run when the dump was taken reads the channel."
                     },
                     {
                       "const": "only-static-fields",
@@ -782,6 +800,14 @@
                   {
                     "const": "value-task-source",
                     "description": "The source of a ValueTask that no task stands behind (IValueTaskSource), such as a read of a channel or of a socket: whoever ends the operation completes it."
+                  },
+                  {
+                    "const": "circle",
+                    "description": "The task of a call that waits, itself or through others, for the call that awaits it: the calls await each other in a circle, so none can complete."
+                  },
+                  {
+                    "const": "application-start",
+                    "description": "What a callback of IHostApplicationLifetime.ApplicationStarted completes, or that token itself ends, for a call that the host waits for before it signals that the application has started, as in StartAsync of a hosted service: the two wait for each other."
                   }
                 ],
                 "x-dumpminer-open": true
@@ -791,11 +817,15 @@
                 "oneOf": [
                   {
                     "const": "hung",
-                    "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it."
+                    "description": "It waits forever: it waits for the task of a TaskCompletionSource, a SemaphoreSlim wait or a task that was never started, which nothing but calls that wait can reach, so no code can complete it; for calls that await each other in a circle; or for the application to have started, which its host signals only once they return."
                   },
                   {
                     "const": "unheld-lock",
                     "description": "It waits for a SemaphoreSlim that callers took whole, that an object it uses holds in a field and that its code releases through that field, as a lock is used, and that no call or thread that can still run holds: it waits forever unless code that reaches the lock through a static field releases it."
+                  },
+                  {
+                    "const": "unread-channel",
+                    "description": "It waits to write to a full channel that no async call, thread or timer that can still run reads: it waits forever unless code that did not run when the dump was taken reads the channel."
                   },
                   {
                     "const": "only-static-fields",
@@ -864,7 +894,7 @@
                 ]
               },
               "field": {
-                "description": "For a lock's wait, the field that holds the lock, as Namespace.Type.Field; null otherwise.",
+                "description": "The field that holds the lock, or the full channel that nothing reads, as Namespace.Type.Field; null for other waits, and for a channel that no field of the program holds.",
                 "type": [
                   "string",
                   "null"

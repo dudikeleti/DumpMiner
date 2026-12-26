@@ -215,7 +215,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         HashSet<string>? hidden = interior ? null : HiddenNames(type);
         foreach (ClrInstanceField field in type.Fields)
         {
-            string fieldName = HeapGraph.FieldName(field.Name);
+            string fieldName = HeapGraph.FieldName(field);
             string name = prefix + fieldName;
             string storedName = storedPrefix + (field.Name ?? fieldName);
             string? stored = storedName == name ? null : storedName;
@@ -437,7 +437,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         HashSet<string>? hidden = null;
         foreach (ClrInstanceField field in type.Fields)
         {
-            string name = HeapGraph.FieldName(field.Name);
+            string name = HeapGraph.FieldName(field);
             if (!seen.Add(name))
             {
                 (hidden ??= []).Add(name);

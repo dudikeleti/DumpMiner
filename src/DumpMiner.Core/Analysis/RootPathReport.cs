@@ -22,12 +22,12 @@ public sealed record RootPathReport
 
     /// <summary>
     /// Complete when the roots were searched and every runtime in the dump was opened; partial when they were searched
-    /// but another runtime could not be opened; failed when a heap walk cannot see the dump's heap, with
-    /// <see cref="ReasonCode"/> saying why.
+    /// but another runtime could not be opened, or a damaged dump lost part of the heap, so roots can be missing; failed when a
+    /// heap walk cannot see the dump's heap. <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the roots were not searched; null when they were.</summary>
+    /// <summary>Why the roots were not searched, or <c>dump-damaged</c> when a damaged dump lost part of the heap they lead to; null when all were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The object; null when the roots were not searched.</summary>
@@ -36,7 +36,7 @@ public sealed record RootPathReport
     /// <summary>
     /// Whether a root reaches the object. One that none reaches is garbage: a collection of its generation reclaims it,
     /// after running its finalizer if it has one, unless it is in a frozen segment, which is never collected. Null when
-    /// the roots were not searched.
+    /// the roots were not searched, and when none reaches it in what is left of a damaged dump.
     /// </summary>
     public required bool? Live { get; init; }
 

@@ -373,6 +373,7 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         {
             Exception = Exception(exception.Exception, maxFrames),
             CaughtBy = exception.CaughtBy is { Source: { } source } caught && !includePaths ? caught with { Source = source with { File = Redaction.FileNameOf(source.File) } } : exception.CaughtBy,
+            RunsFinally = exception.RunsFinally is { Source: { } line } run && !includePaths ? run with { Source = line with { File = Redaction.FileNameOf(line.File) } } : exception.RunsFinally,
         },
         FatalErrorEvidence fatal when !includeExceptionMessages && (fatal.Message is not null || fatal.AbortMessage is not null || fatal.Fault?.CxxException?.Message is not null) => Withheld(fatal),
         AsyncCallsEvidence calls when !includePaths => calls with { Calls = [.. calls.Calls.Select(Await)] },

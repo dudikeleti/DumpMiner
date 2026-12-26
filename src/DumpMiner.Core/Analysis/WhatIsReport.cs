@@ -89,7 +89,7 @@ public sealed record WhatIsReport
         List<string> notes = [];
         if (moduleName is null)
         {
-            meanings.AddRange(new AddressLookup(runtime, session.Dac, session.MemoryMap?.Held).At(number));
+            meanings.AddRange(new AddressLookup(runtime, session.Dac, session.MemoryMap).At(number));
         }
 
         if (TokenKind(number) is not null)

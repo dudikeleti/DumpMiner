@@ -111,7 +111,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             + "the task of a TaskCompletionSource, or a SemaphoreSlim wait, that was dropped or that only hung calls "
             + "hold, as when a table of pending calls forgets a call without completing it; or a task that was created "
             + "but never started; or a ValueTask of a source that was dropped, such as a read of a channel whose writer is "
-            + "gone. Code that can still run, through a root, a weak or dependent handle, or an object that "
+            + "gone. Calls that await each other in a circle, or a call that awaits its own task, wait forever whatever "
+            + "references their tasks, and are reported too. Code that can still run, through a root, a weak or dependent handle, or an object that "
             + "waits for its finalizer, and calls whose wait can end, may complete such a task, so their waits are not "
             + "reported. Only calls that are still referenced count. Task.WhenAny, WaitAsync and a cancellation token end "
             + "a wait on their own, and Task.Delay(Timeout.Infinite) waits forever by design, so these are not reported. "
@@ -123,13 +124,28 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             + "whole, that an object the calls use holds in a field, and that their code releases through that field, as a "
             + "lock is used, and no pending call or thread that can still run references the semaphore or that object, "
             + "except those that wait for it, they are reported with medium confidence: code that reaches the lock through "
-            + "a static field can still release it, which a dump cannot show either. One finding per method and kind of task "
+            + "a static field can still release it, which a dump cannot show either. Calls that wait to write to a full channel "
+            + "are reported with medium confidence too, when no pending call, thread or timer that can still run references the "
+            + "channel or its reader, directly or through a few objects; when a static field holds the channel, or the program "
+            + "has a service provider, only if a task that one of the objects on the way holds is over, such as that of the call "
+            + "that read it. Calls that wait for a connection of an HTTP handler are reported with medium confidence when every connection "
+            + "that the handler allows to one server is held by a response that no pending call, thread or timer that can still run "
+            + "references, directly or through a few objects: only reading or disposing it gives the connection back. Calls and threads "
+            + "that wait for a process to end are reported with low confidence when the program redirected the output of the process and "
+            + "never asked for it: a process that fills the pipe stops until something reads it. A call that the host of a hosted service waits for before it signals ApplicationStarted, and that itself "
+            + "awaits a task which a callback of ApplicationStarted completes, or a Task.Delay with that token, keeps the application from "
+            + "starting: with high confidence when nothing but the signal completes the task, else with medium. One finding per method and kind of task "
             + $"it waits for, at most {MaxFindings} findings.",
         MessageFormat = CompletionSourceCalls,
         OtherMessageFormats =
         [
             CompletionSourceCall, SemaphoreCalls, SemaphoreCall, NeverStartedCalls, NeverStartedCall, ValueTaskSourceCalls, ValueTaskSourceCall,
             StaticSourceCalls, StaticSourceCall, UnnamedStaticSourceCalls, UnnamedStaticSourceCall, UnheldLockCalls, UnheldLockCall,
+            UnreadChannel.Calls, UnreadChannel.OneCall, UnreadChannel.CallsAndEnd, UnreadChannel.OneCallAndEnd,
+            HeldConnections.Calls, HeldConnections.OneCall, HeldConnections.TimedCalls, HeldConnections.OneTimedCall,
+            UnreadChildren.ManyCalls, UnreadChildren.OneCall, UnreadChildren.ManyThreads, UnreadChildren.OneThread,
+            AsyncCircle.EachOther, AsyncCircle.EachOtherAndMore, AsyncCircle.Itself, AsyncCircle.ItselfAndMore, AsyncCircle.Themselves, AsyncCircle.ThemselvesAndMore,
+            StartWait.Of, StartWait.Itself,
         ],
     };
 
@@ -157,12 +173,18 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         }
 
         HeapGraph heap = context.Heap;
-        (List<PendingWait> waits, int unnamed, int pastLimit) = Waits(context, _maxWaitingObjects, cancellationToken);
+        using var references = new References(context, cancellationToken);
+        int budget = _maxWaitingObjects;
+        List<AsyncCircle> circles = AsyncCircle.Find(context, ref budget, cancellationToken);
+        (List<PendingWait> waits, int unnamed, int pastLimit) = Waits(context, budget, cancellationToken);
 
         // A call that runtime async runs can be of a method that the dump does not name, and a wait that is not followed
         // whole could look like one that something else can end.
         string[] notFollowedIds = NotFollowed(context, unnamed, pastLimit, out string notFollowed);
-        if (waits.Count == 0)
+        List<List<AsyncCircle>> circleGroups = AsyncCircle.Groups(circles);
+        StartWaits starts = StartWait.Find(context, cancellationToken);
+        List<List<StartWait>> startGroups = StartWait.Groups(starts.Found);
+        if (waits.Count == 0 && circleGroups.Count == 0 && startGroups.Count == 0 && UnreadChildren.Find(context, NoWaits).Count == 0)
         {
             string calls = pastLimit > 0 ? "No async call that the rule followed" : "No async call of the program";
             return new RuledOut($"{calls} awaits a task that waits for its completion source, a semaphore or to be started, or the source of a ValueTask.{notFollowed}")
@@ -171,57 +193,99 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             };
         }
 
-        Marking marking = WaitsThatCanEnd(context.Runtime, heap, waits, skipRoot: null, cancellationToken);
-        List<WaitGroup> groups = Groups(marking.Hung);
+        HashSet<ulong> inCircles = [.. circles.SelectMany(static c => c.Objects)];
+        Marking marking = WaitsThatCanEnd(context.Runtime, heap, waits, inCircles, skipRoot: null, cancellationToken);
+        HashSet<ulong> forTheStart = [.. starts.Found.Select(static w => w.Task.Address)];
+        List<WaitGroup> groups = Groups(marking.Hung.Where(w => !forTheStart.Contains(w.Task.Address)));
         List<SleepCheck> sleeps = [];
         HashSet<string>? quietStacks = null;
-        (List<UnheldLock> unheld, List<UncheckedLock> uncheckedLocks) = UnheldLocks(context, heap, waits, marking, QuietStacks, cancellationToken);
-        List<LockGroup> lockGroups = LockGroups(unheld);
-        List<WaitGroup> staticGroups = Groups(OnlyStaticFieldsReach(context, heap, waits, marking, QuietStacks, MinCallsOnStaticSource, cancellationToken, out _));
-        string[] waitsNotCheckedIds = [.. LocksNotChecked(context, uncheckedLocks, out string locksNotChecked), .. SourcesNotChecked(context, marking.Undecided, out string sourcesNotChecked)];
-        if (groups.Count == 0 && lockGroups.Count == 0 && staticGroups.Count == 0)
+        MayStillEnd found = WhereQuiet(QuietStacks);
+        List<CausalLink> links = [];
+
+        // What may still end, after what cannot: each gets the evidence of what the dump leaves open.
+        List<Func<string[], Finding>> open =
+        [
+            .. LockGroups(found.Unheld).Select(g => (Func<string[], Finding>)(ids => ReportUnheldLock(context, heap, marking, g, ids, cancellationToken))),
+            .. UnreadChannel.Groups(found.Unread).Select(g => (Func<string[], Finding>)(ids => UnreadChannel.Report(context, g, ids, links))),
+            .. HeldConnections.Groups(found.Connections).Select(g => (Func<string[], Finding>)(ids => HeldConnections.Report(context, g, references.Holders, ids))),
+            .. found.StaticGroups.Select(g => (Func<string[], Finding>)(ids => ReportStaticSource(context, heap, marking, g.Method, g.Calls, ids, cancellationToken))),
+            .. UnreadChildren.Find(context, NotHung(waits, WaitKind.CompletionSource, marking)).Select(g => (Func<string[], Finding>)(ids => g.Report(context, ids))),
+        ];
+        string[] waitsNotCheckedIds =
+        [
+            .. StartsNotChecked(context, starts, waits, marking, out string startsNotChecked),
+            .. LocksNotChecked(context, found.UncheckedLocks, out string locksNotChecked),
+            .. SourcesNotChecked(context, marking.Undecided, out string sourcesNotChecked),
+            .. UnreadChannel.NotReported(context, found.LookedUp, out string channelsNotReported),
+        ];
+        if (circleGroups.Count == 0 && startGroups.Count == 0 && groups.Count == 0 && open.Count == 0)
         {
             string[] notCheckedIds = SleepsNotChecked(context, sleeps, out string notChecked);
+            string[] evidenceIds = [.. notFollowedIds, .. notCheckedIds, .. waitsNotCheckedIds];
+            string notes = notFollowed + notChecked + sourcesNotChecked + channelsNotReported;
+
+            // These wait for good unless code that could not be read says otherwise, such as that of a thread that may sleep
+            // for good with what completes them on its stack.
+            if (startsNotChecked.Length + locksNotChecked.Length > 0 || (notChecked.Length > 0 && WhereQuiet(() => [.. QuietStacks(), .. sleeps.Where(static s => s.ForGood is null).Select(static s => HeapGraph.StackRootName(s.ThreadId))]).Any))
+            {
+                return new Inconclusive(OutcomeReason.ImageNotFound, $"{startsNotChecked}{locksNotChecked}{notChecked}{notFollowed}{sourcesNotChecked}{channelsNotReported}".TrimStart()) { EvidenceIds = evidenceIds };
+            }
+
             return new RuledOut((waits.Count == 1
                 ? "1 task that an async call of the program awaits can still be completed: something that does not wait for it can reach it."
-                : $"{Count(waits.Count)} tasks that async calls of the program await can still be completed: something that does not wait for them can reach them.") + notFollowed + notChecked + locksNotChecked + sourcesNotChecked)
+                : $"{Count(waits.Count)} tasks that async calls of the program await can still be completed: something that does not wait for them can reach them.") + notes)
             {
-                EvidenceIds = [.. notFollowedIds, .. notCheckedIds, .. waitsNotCheckedIds],
+                EvidenceIds = evidenceIds,
             };
         }
 
-        string[] leftOutIds = LeftOut(context, groups.Count + lockGroups.Count + staticGroups.Count);
-        string[] caveatIds = [.. StackGapEvidence(context, heap), .. notFollowedIds, .. waitsNotCheckedIds, .. leftOutIds];
-        // Only findings about locks and static fields cite the threads that sleep, and they come after the others.
-        bool citesSleeps = groups.Count < _maxFindings && staticGroups.Count + lockGroups.Count > 0;
+        string[] leftOutIds = LeftOut(context, circleGroups.Count + startGroups.Count + groups.Count + open.Count);
+        string[] caveatIds = [.. notFollowedIds, .. waitsNotCheckedIds, .. leftOutIds];
+
+        // No stack matters to a circle or to a start that waits for itself. Only the findings on what may still end cite the
+        // threads that sleep, and they come after the others.
+        int others = _maxFindings - Math.Min(circleGroups.Count + startGroups.Count, _maxFindings);
+        string[] reachableIds = others > 0 && groups.Count + open.Count > 0 ? [.. StackGapEvidence(context, heap), .. caveatIds] : [];
+        bool citesSleeps = groups.Count < others && open.Count > 0;
         string[] sleepIds = citesSleeps ? [.. SleepEvidence.ReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
-        Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count);
+        Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedStacks);
         return new Detected(
         [
-            .. groups.Take(_maxFindings).Select(g => Report(context, heap, marking, g.Method, g.Kind, g.Calls, caveatIds, confidence, cancellationToken)),
-            .. lockGroups.Take(_maxFindings - groups.Count).Select(g => ReportUnheldLock(context, heap, marking, g, [.. caveatIds, .. sleepIds], cancellationToken)),
-            .. staticGroups.Take(_maxFindings - groups.Count - lockGroups.Count)
-                .Select(g => ReportStaticSource(context, heap, marking, g.Method, g.Calls, [.. caveatIds, .. sleepIds], cancellationToken)),
-        ]);
+            .. circleGroups.Take(_maxFindings).Select(g => AsyncCircle.Report(context, g, references.Holders, caveatIds)),
+            .. startGroups.Take(_maxFindings - circleGroups.Count).Select(g => StartWait.Report(context, g, references.Holders, caveatIds)),
+            .. groups.Take(others).Select(g => Report(context, heap, marking, g.Method, g.Kind, g.Calls, reachableIds, confidence, cancellationToken)),
+            .. open.Take(others - groups.Count).Select(report => report([.. reachableIds, .. sleepIds])),
+        ])
+        {
+            Links = links,
+        };
 
         // The stacks that cannot hold or complete anything, read once, when a check needs them.
         HashSet<string> QuietStacks() => quietStacks ??= StacksThatRunNoCode(context, sleeps);
+
+        // What may still end, were some stacks of threads that cannot hold or complete anything.
+        MayStillEnd WhereQuiet(Func<HashSet<string>> quiet)
+        {
+            (List<UnheldLock> unheld, List<UncheckedLock> uncheckedLocks) = UnheldLocks(context, heap, waits, inCircles, marking, quiet, cancellationToken);
+            (List<UnreadChannel> unread, List<UnreadChannel> lookedUp) = UnreadChannels(context, waits, inCircles, marking, unheld, quiet, references, cancellationToken);
+            List<WaitGroup> staticGroups = Groups(OnlyStaticFieldsReach(context, heap, waits, inCircles, marking, quiet, MinCallsOnStaticSource, cancellationToken, out _));
+            return new MayStillEnd(unheld, uncheckedLocks, unread, lookedUp, staticGroups, HeldBy(context, waits, inCircles, marking, unheld, quiet, references, cancellationToken));
+        }
     }
 
     /// <summary>
     /// The live tasks, and sources of a <c>ValueTask</c>, that calls of the program's async methods wait for and that only
     /// one party can complete, each with what waits for it; and how many more only calls wait for whose methods the dump
     /// does not name, and how many were not followed because the objects that wait went past
-    /// <paramref name="maxWaitingObjects"/>.
+    /// <paramref name="budget"/>.
     /// </summary>
-    private static (List<PendingWait> Waits, int Unnamed, int PastLimit) Waits(RuleContext context, int maxWaitingObjects, CancellationToken cancellationToken)
+    private static (List<PendingWait> Waits, int Unnamed, int PastLimit) Waits(RuleContext context, int budget, CancellationToken cancellationToken)
     {
         HeapGraph heap = context.Heap;
         ValueTaskWaits valueTasks = context.ValueTaskWaits;
         List<PendingWait> waits = [];
         int unnamed = 0;
         int pastLimit = 0;
-        int budget = maxWaitingObjects;
         foreach (ClrObject task in context.Instances.Of(InstanceKind.Task))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -257,6 +321,30 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         }
     }
 
+    /// <summary>The full channels that calls wait to write to and that nothing which can still run reads, and those of them that are not reported.</summary>
+    private static (List<UnreadChannel> Unread, List<UnreadChannel> Open) UnreadChannels(
+        RuleContext context, List<PendingWait> waits, HashSet<ulong> inCircles, Marking marking, List<UnheldLock> unheld, Func<HashSet<string>> quietStacks, References references, CancellationToken cancellationToken)
+    {
+        return UnreadChannel.Find(context, NotHung(waits, WaitKind.ValueTaskSource, marking), CannotRun(inCircles, marking, unheld), quietStacks, () => references.Holders, cancellationToken);
+    }
+
+    /// <summary>The HTTP connections that calls wait for and that nothing which can still run gives back.</summary>
+    private static List<HeldConnections> HeldBy(
+        RuleContext context, List<PendingWait> waits, HashSet<ulong> inCircles, Marking marking, List<UnheldLock> unheld, Func<HashSet<string>> quietStacks, References references, CancellationToken cancellationToken) =>
+        HeldConnections.Find(context, NotHung(waits, WaitKind.CompletionSource, marking), CannotRun(inCircles, marking, unheld), quietStacks, () => references.Holders, cancellationToken);
+
+    private static readonly Dictionary<ulong, (ClrObject Task, WaitChain Chain)> NoWaits = [];
+
+    // The waits of a kind that code which can still run reaches, by the task.
+    private static Dictionary<ulong, (ClrObject Task, WaitChain Chain)> NotHung(List<PendingWait> waits, WaitKind kind, Marking marking)
+    {
+        HashSet<ulong> hung = [.. marking.Hung.Select(static w => w.Task.Address)];
+        return waits.Where(w => w.Kind == kind && !hung.Contains(w.Task.Address)).ToDictionary(static w => w.Task.Address, static w => (w.Task, w.Chain));
+    }
+
+    private static HashSet<ulong> CannotRun(HashSet<ulong> inCircles, Marking marking, List<UnheldLock> unheld) =>
+        [.. inCircles, .. marking.Hung.Concat(unheld.SelectMany(static l => l.Candidate.Waits)).SelectMany(static w => w.Chain.Objects)];
+
     /// <summary>
     /// What the checks of this rule make of every wait, whether or not the rule would report it: for each task that calls
     /// wait for and that only one party can complete, or source of a <c>ValueTask</c>, whether code that does not wait can
@@ -276,23 +364,40 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         }
 
         HeapGraph heap = context.Heap;
-        (List<PendingWait> waits, int unnamed, int pastLimit) = Waits(context, MaxWaitingObjects, cancellationToken);
-        Dictionary<ulong, AsyncChainWait> tasks = [];
-        Dictionary<ulong, AsyncWaitVerdict> waiting = [];
+        using var references = new References(context, cancellationToken);
+        int budget = MaxWaitingObjects;
+        List<AsyncCircle> circles = AsyncCircle.Find(context, ref budget, cancellationToken);
+        (List<PendingWait> waits, int unnamed, int pastLimit) = Waits(context, budget, cancellationToken);
+        HashSet<ulong> inCircles = [.. circles.SelectMany(static c => c.Objects)];
+        Dictionary<ulong, AsyncChainWait> tasks = circles
+            .SelectMany(static c => c.Tasks)
+            .ToDictionary(static t => t.Address, static _ => new AsyncChainWait { Kind = AsyncWaitKind.Circle, Verdict = AsyncWaitVerdict.Hung, ReachedFrom = null, Field = null });
+        Dictionary<ulong, AsyncWaitVerdict> waiting = inCircles.ToDictionary(static o => o, static _ => AsyncWaitVerdict.Hung);
+        StartWaits starts = StartWait.Find(context, cancellationToken);
+        foreach (StartWait wait in starts.Found.Where(w => w.NeverEnds(context, () => references.Holders)))
+        {
+            tasks[wait.Task.Address] = new AsyncChainWait { Kind = AsyncWaitKind.ApplicationStart, Verdict = AsyncWaitVerdict.Hung, ReachedFrom = null, Field = null };
+            foreach (ulong waiter in Chain(wait.Task, context.RuntimeAsync, context.ValueTaskWaits, ref budget, cancellationToken)?.Objects ?? [])
+            {
+                waiting[waiter] = AsyncWaitVerdict.Hung;
+            }
+        }
+
         if (waits.Count == 0)
         {
             return new AsyncWaitVerdicts(tasks, waiting, unnamed, pastLimit);
         }
 
-        Marking marking = WaitsThatCanEnd(context.Runtime, heap, waits, skipRoot: null, cancellationToken);
+        Marking marking = WaitsThatCanEnd(context.Runtime, heap, waits, inCircles, skipRoot: null, cancellationToken);
         List<SleepCheck> sleeps = [];
         HashSet<string>? quietStacks = null;
-        (List<UnheldLock> unheld, List<UncheckedLock> unread) = UnheldLocks(context, heap, waits, marking, QuietStacks, cancellationToken);
-        List<PendingWait> staticOnly = OnlyStaticFieldsReach(context, heap, waits, marking, QuietStacks, MinCallsOnStaticSource, cancellationToken, out Marking? withoutStatics);
+        (List<UnheldLock> unheld, List<UncheckedLock> unread) = UnheldLocks(context, heap, waits, inCircles, marking, QuietStacks, cancellationToken);
+        (List<UnreadChannel> unreadChannels, _) = UnreadChannels(context, waits, inCircles, marking, unheld, QuietStacks, references, cancellationToken);
+        List<PendingWait> staticOnly = OnlyStaticFieldsReach(context, heap, waits, inCircles, marking, QuietStacks, MinCallsOnStaticSource, cancellationToken, out Marking? withoutStatics);
 
         foreach (PendingWait wait in marking.Hung)
         {
-            tasks[wait.Task.Address] = Verdict(wait, AsyncWaitVerdict.Hung, from: null, field: null);
+            tasks.TryAdd(wait.Task.Address, Verdict(wait, AsyncWaitVerdict.Hung, from: null, field: null));
         }
 
         foreach (UnheldLock held in unheld)
@@ -300,6 +405,14 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             foreach (PendingWait wait in held.Candidate.Waits)
             {
                 tasks.TryAdd(wait.Task.Address, Verdict(wait, AsyncWaitVerdict.UnheldLock, from: null, held.Candidate.Field));
+            }
+        }
+
+        foreach (UnreadChannel channel in unreadChannels)
+        {
+            foreach ((ClrObject write, _) in channel.Waits)
+            {
+                tasks.TryAdd(write.Address, new AsyncChainWait { Kind = AsyncWaitKind.ValueTaskSource, Verdict = AsyncWaitVerdict.UnreadChannel, ReachedFrom = null, Field = channel.Field });
             }
         }
 
@@ -318,7 +431,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             }
         }
 
-        foreach (PendingWait wait in marking.Undecided)
+        HashSet<ulong> undecided = [.. starts.NotChecked(context, NotHung(waits, WaitKind.CompletionSource, marking).Values.Select(static w => w.Task)).Select(static t => t.Address)];
+        foreach (PendingWait wait in marking.Undecided.Concat(waits.Where(w => undecided.Contains(w.Task.Address))))
         {
             tasks.TryAdd(wait.Task.Address, Verdict(wait, AsyncWaitVerdict.NotChecked, from: null, field: null));
         }
@@ -379,6 +493,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         RuleContext context,
         HeapGraph heap,
         List<PendingWait> waits,
+        HashSet<ulong> inCircles,
         Marking marking,
         Func<HashSet<string>> quietStacks,
         int minCalls,
@@ -397,7 +512,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         }
 
         HashSet<string> idleStacks = quietStacks();
-        withoutStatics = WaitsThatCanEnd(context.Runtime, heap, waits, Skip, cancellationToken);
+        withoutStatics = WaitsThatCanEnd(context.Runtime, heap, waits, inCircles, Skip, cancellationToken);
         HashSet<ulong> unreached = [.. withoutStatics.Hung.Select(static w => w.Task.Address)];
         return [.. candidates.Where(w => unreached.Contains(w.Task.Address))];
 
@@ -471,7 +586,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// used; a semaphore that its waiters do not release is a signal, which code that has not run yet releases.
     /// </summary>
     private static (List<UnheldLock> Unheld, List<UncheckedLock> Unchecked) UnheldLocks(
-        RuleContext context, HeapGraph heap, List<PendingWait> waits, Marking marking, Func<HashSet<string>> quietStacks, CancellationToken cancellationToken)
+        RuleContext context, HeapGraph heap, List<PendingWait> waits, HashSet<ulong> inCircles, Marking marking, Func<HashSet<string>> quietStacks, CancellationToken cancellationToken)
     {
         HashSet<ulong> hung = [.. marking.Hung.Select(static w => w.Task.Address)];
         Dictionary<ulong, PendingWait> lockWaits = waits
@@ -512,7 +627,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
         // The pending tasks that can still run whose code reaches each lock: a completed task no longer references its
         // state machine or delegate.
-        HashSet<ulong> cannotRun = [.. marking.Hung.SelectMany(static w => w.Chain.Objects)];
+        HashSet<ulong> cannotRun = [.. marking.Hung.SelectMany(static w => w.Chain.Objects), .. inCircles];
         Dictionary<ulong, List<ulong>> tasksReaching = [];
         foreach (ClrObject task in context.Instances.Of(InstanceKind.Task))
         {
@@ -725,7 +840,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// async method's state machine of its own, or a box made for a state machine that is not a task, such as that of a
     /// pooled <c>ValueTask</c> builder.
     /// </summary>
-    private static bool IsCode(ClrObject obj, ClrType type) => obj.IsDelegate || type.DisplayName?.Contains("+<", StringComparison.Ordinal) == true;
+    internal static bool IsCode(ClrObject obj, ClrType type) => obj.IsDelegate || type.DisplayName?.Contains("+<", StringComparison.Ordinal) == true;
 
     /// <summary>
     /// Whether the code of the async method that <paramref name="call"/> runs releases the lock through the field that
@@ -786,6 +901,34 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     }
 
     /// <summary>
+    /// The tasks that the start of the application waits for and that a callback of <c>ApplicationStarted</c> may be what
+    /// completes, whose code neither the dump nor this machine has: as a sentence for a message and as evidence.
+    /// </summary>
+    private static string[] StartsNotChecked(RuleContext context, StartWaits starts, List<PendingWait> waits, Marking marking, out string sentence)
+    {
+        int count = starts.NotChecked(context, NotHung(waits, WaitKind.CompletionSource, marking).Values.Select(static w => w.Task)).Count;
+        if (count == 0)
+        {
+            sentence = string.Empty;
+            return [];
+        }
+
+        string tasks = RuleSupport.Count(count, "task", "tasks");
+        string why = $"neither the dump nor this machine has the code of {RuleSupport.List([.. starts.Missing])}, which would show whether {(count == 1 ? "it completes" : "they complete")} only once the application has started";
+        sentence = $" The start of the application waits for {tasks}, but {why}.";
+        return
+        [
+            context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{tasks} that the start of the application waits for {(count == 1 ? "is" : "are")} not reported: {why}",
+                Name = "start-waits-not-checked",
+                Value = count,
+                Unit = CounterUnit.Count,
+            }),
+        ];
+    }
+
+    /// <summary>
     /// The locks that no call or thread that can still run holds, but whose waiters' code neither the dump nor this
     /// machine has, so whether they are locks or signals is not known: as a sentence for a message and as evidence.
     /// </summary>
@@ -795,19 +938,21 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         sentence = locks.Count == 0
             ? string.Empty
             : $" {(calls == 1 ? "1 call awaits" : $"{Count(calls)} calls await")} a SemaphoreSlim that no call or thread that can still run holds, but neither the dump nor this machine "
-                + $"has the code that would show whether {(locks.Count == 1 ? "it is a lock" : "each is a lock")} its waiters release, so {(calls == 1 ? "it is" : "they are")} not reported.";
+                + $"has the code of {Files(locks.SelectMany(static l => l.Unread))}, which would show whether {(locks.Count == 1 ? "it is a lock" : "each is a lock")} its waiters release, so {(calls == 1 ? "it is" : "they are")} not reported.";
         return
         [
             .. locks.Select(l => context.AddEvidence(new CounterEvidence
             {
                 Title = $"{(l.Calls == 1 ? "1 call" : $"{Count(l.Calls)} calls")} that {(l.Calls == 1 ? "awaits" : "await")} {l.Candidate.Field}, a SemaphoreSlim that no call or thread that can still run holds, "
-                    + $"{(l.Calls == 1 ? "is" : "are")} not reported: neither the dump nor this machine has the code of {RuleSupport.List([.. l.Unread.Select(static c => c.Method)])}, "
+                    + $"{(l.Calls == 1 ? "is" : "are")} not reported: neither the dump nor this machine has the code of {RuleSupport.List([.. l.Unread.Select(static c => c.Method)])} in {Files(l.Unread)}, "
                     + $"which would show whether {(l.Unread.Count == 1 ? "it releases" : "they release")} the semaphore as a lock",
                 Name = "locks-not-checked",
                 Value = l.Calls,
                 Unit = CounterUnit.Count,
             })),
         ];
+
+        static string Files(IEnumerable<LockCheck> unread) => RuleSupport.List([.. unread.Select(static c => c.Module is { } module ? CodeTarget.FileName(module) : "the program").Distinct()]);
     }
 
     /// <summary>Threads in <c>Thread.Sleep</c> whose code neither the dump nor this machine has, as a sentence for a message and as evidence.</summary>
@@ -816,7 +961,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         List<SleepCheck> notChecked = [.. sleeps.Where(static s => s.ForGood is null)];
         sentence = notChecked.Count == 0
             ? string.Empty
-            : $" {SleepEvidence.Threads(notChecked, "is", "are")} in Thread.Sleep, and neither the dump nor this machine has the code that made {(notChecked.Count == 1 ? "it" : "them")} sleep, "
+            : $" {SleepEvidence.Threads(notChecked, "is", "are")} in Thread.Sleep, and neither the dump nor this machine has the code of {RuleSupport.List([.. notChecked.Select(static s => SleepEvidence.FileName(s.Caller)).Distinct()])}, which made {(notChecked.Count == 1 ? "it" : "them")} sleep, "
                 + $"so whether {(notChecked.Count == 1 ? "it sleeps" : "they sleep")} for good was not checked.";
         return
         [
@@ -931,14 +1076,20 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// <paramref name="budget"/>; when something waits, they take that from it, else nothing. Past the budget, it is
     /// spent: the walk of a later task stops at its first object that waits, or list with slots to read.
     /// </summary>
-    internal static WaitChain? Chain(ClrObject task, RuntimeAsyncCalls runtimeAsync, ValueTaskWaits valueTasks, ref int budget, CancellationToken cancellationToken)
+    internal static WaitChain? Chain(ClrObject task, RuntimeAsyncCalls runtimeAsync, ValueTaskWaits valueTasks, ref int budget, CancellationToken cancellationToken) =>
+        Chain([task], runtimeAsync, valueTasks, ref budget, cancellationToken);
+
+    /// <summary>What waits for any of <paramref name="tasks"/>, as <see cref="Chain(ClrObject, RuntimeAsyncCalls, ValueTaskWaits, ref int, CancellationToken)"/> finds it for one, without the tasks themselves.</summary>
+    internal static WaitChain? Chain(
+        IReadOnlyList<ClrObject> tasks, RuntimeAsyncCalls runtimeAsync, ValueTaskWaits valueTasks, ref int budget, CancellationToken cancellationToken)
     {
-        HashSet<ulong> objects = [task.Address];
+        HashSet<ulong> objects = [.. tasks.Select(static t => t.Address)];
+        int awaited = objects.Count;
         List<Call> calls = [];
         bool unnamed = false;
         int containers = 0;
         long slots = 0;
-        Queue<(ClrObject Object, bool Named)> pending = new([(task, false)]);
+        Queue<(ClrObject Object, bool Named)> pending = new(tasks.Select(static t => (t, false)));
         long steps = 0;
         while (pending.TryDequeue(out (ClrObject Object, bool Named) current))
         {
@@ -952,15 +1103,14 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                 }
             }
 
-            foreach (ClrObject waiter in Waiters(current.Object))
+            foreach (ClrObject waiter in valueTasks.Waiting(current.Object))
             {
                 if (++steps % CancellationInterval == 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                if (waiter.Type is not { DisplayName: { } name } type || (ClrTasks.IsTask(type) && SynchronizationContexts.CanCompleteWithoutItsAntecedent(waiter)) ||
-                    !objects.Add(waiter.Address))
+                if (waiter.Type is not { DisplayName: { } name } type || !objects.Add(waiter.Address))
                 {
                     continue;
                 }
@@ -974,7 +1124,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                 {
                     if (ClrTasks.AsyncMethod(name) is { } method)
                     {
-                        ulong stateMachine = StateMachineObject(waiter);
+                        ulong stateMachine = ValueTaskWaits.StateMachineObject(waiter);
                         if (stateMachine != 0)
                         {
                             objects.Add(stateMachine);
@@ -1001,16 +1151,16 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             }
         }
 
-        if (objects.Count - 1 == containers)
+        if (objects.Count - awaited == containers)
         {
             return new WaitChain([], [], Unnamed: false);
         }
 
         budget -= (int)Taken();
-        objects.Remove(task.Address);
+        objects.ExceptWith(tasks.Select(static t => t.Address));
         return new WaitChain(objects, calls, unnamed);
 
-        long Taken() => objects.Count - 1 - containers + slots;
+        long Taken() => objects.Count - awaited - containers + slots;
 
         static WaitChain? PastTheBudget(ref int budget)
         {
@@ -1018,42 +1168,20 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             return null;
         }
 
-        // What continues the object, and the calls that await a ValueTask whose source it, or its state machine, is.
-        IEnumerable<ClrObject> Waiters(ClrObject awaited)
-        {
-            IEnumerable<ClrObject> waiters = SynchronizationContexts.Resumes(awaited, int.MaxValue).Select(static link => link.Object);
-            if (valueTasks.Sources.Count == 0)
-            {
-                return waiters;
-            }
-
-            ulong stateMachine = StateMachineObject(awaited);
-            return waiters.Concat(valueTasks.WaitingFor(awaited.Address)).Concat(stateMachine == 0 ? [] : valueTasks.WaitingFor(stateMachine));
-        }
-
-        // An async iterator's state machine, and any in a debug build, is a class: an object of its own; else 0.
-        static ulong StateMachineObject(ClrObject call) =>
-            call.Type?.GetFieldByName("StateMachine") is { IsObjectReference: true } && call.TryReadObjectField("StateMachine", out ClrObject machine) && machine.IsValid ? machine.Address : 0;
-
         // Every method of a runtime-async call waits, each kept by an object of its own; the first async one of the program's is the call.
         bool AddMethods(RuntimeAsyncCall? call, bool named)
         {
-            if (call?.Leaf is { } leaf)
+            AddObjects(call, objects);
+            foreach (SuspendedMethod method in named ? [] : call?.Methods ?? [])
             {
-                objects.Add(leaf.Address);
-            }
-
-            foreach (SuspendedMethod method in call?.Methods ?? [])
-            {
-                objects.Add(method.Continuation.Address);
-                if (!named && method.Name is null)
+                if (method.Name is null)
                 {
                     unnamed = true;
                 }
-                else if (!named && method.IsAsync && ClrTasks.IsProgramMethod(method.Name!))
+                else if (ProgramCall(call!, method) is { } found)
                 {
-                    calls.Add(new Call(method.Name!, method.Continuation.Address, call!.Leaf?.Address ?? 0, method.Method));
-                    named = true;
+                    calls.Add(found);
+                    return true;
                 }
             }
 
@@ -1063,21 +1191,75 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     }
 
     /// <summary>
+    /// The calls of the program's async methods that go on, and return, before <paramref name="task"/> completes: the call
+    /// whose task it is, and for one that runtime async runs, every method suspended in it, each with what it awaits when
+    /// that is another of them. Adds the objects that hold them, and those of .NET's calls, to <paramref name="objects"/>.
+    /// </summary>
+    internal static List<(Call Call, ClrObject? Awaited)> CallsOf(ClrObject task, RuntimeAsyncCalls runtimeAsync, HashSet<ulong> objects)
+    {
+        List<(Call, ClrObject?)> calls = [];
+        if (runtimeAsync.Of(task) is { } call)
+        {
+            AddObjects(call, objects);
+            ClrObject? inner = null;
+            foreach (SuspendedMethod method in call.Methods)
+            {
+                if (ProgramCall(call, method) is { } found)
+                {
+                    calls.Add((inner is null ? found : found with { Awaiting = 0 }, inner));
+                }
+
+                inner = method.Continuation;
+            }
+        }
+        else if (task.Type?.DisplayName is { } name && ClrTasks.AsyncMethod(name) is { } method)
+        {
+            ulong stateMachine = ValueTaskWaits.StateMachineObject(task);
+            if (stateMachine != 0)
+            {
+                objects.Add(stateMachine);
+            }
+
+            if (ClrTasks.IsProgramMethod(method))
+            {
+                calls.Add((new Call(method, task.Address, stateMachine), null));
+            }
+        }
+
+        return calls;
+    }
+
+    /// <summary>A method suspended in a call that runtime async runs, as a call of the program's; null for one of .NET's.</summary>
+    internal static Call? ProgramCall(RuntimeAsyncCall call, SuspendedMethod method) =>
+        method is { Name: { } name, IsAsync: true } && ClrTasks.IsProgramMethod(name) ? new Call(name, method.Continuation.Address, call.Leaf?.Address ?? 0, method.Method) : null;
+
+    private static void AddObjects(RuntimeAsyncCall? call, HashSet<ulong> objects)
+    {
+        if (call?.Leaf is { } leaf)
+        {
+            objects.Add(leaf.Address);
+        }
+
+        objects.UnionWith(call?.Methods.Select(static m => m.Continuation.Address) ?? []);
+    }
+
+    /// <summary>
     /// Which waits can end: those whose task, or source of a <c>ValueTask</c>, code that can still run reaches. That code
     /// starts at the roots, the targets of weak and dependent handles (whoever holds a weak reference or a
     /// <c>ConditionalWeakTable</c> can read them), and dead objects that wait for their finalizers, and goes on through
     /// every reference except those of the calls that wait. Once a wait's task is reached, its calls can resume, so their
     /// references are followed too, which can reach the tasks of other waits. A task that is never reached, nothing but
     /// hung calls can reach; a source that may have completed is undecided then, and its calls may run, so what they reach
-    /// can still end. Also records the root the marking first reached each waiting call, and each task, from. With
+    /// can still end. The objects <paramref name="inCircles"/>, which wait for calls that await each other in a circle,
+    /// never go on. Also records the root the marking first reached each waiting call, and each task, from. With
     /// <paramref name="skipRoot"/>, the roots it picks are left out, and the runtime's storage for static fields does not
     /// lead to the fields, which are roots of their own.
     /// </summary>
     private static Marking WaitsThatCanEnd(
-        ClrRuntime runtime, HeapGraph heap, List<PendingWait> waits, Func<HeapRoot, bool>? skipRoot, CancellationToken cancellationToken)
+        ClrRuntime runtime, HeapGraph heap, List<PendingWait> waits, HashSet<ulong> inCircles, Func<HeapRoot, bool>? skipRoot, CancellationToken cancellationToken)
     {
         Dictionary<ulong, PendingWait> open = [];
-        HashSet<ulong> waiters = [];
+        HashSet<ulong> waiters = [.. inCircles];
         foreach (PendingWait wait in waits)
         {
             open.Add(wait.Task.Address, wait);
@@ -1116,7 +1298,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         }
 
         from = null;
-        foreach (ClrHandle handle in runtime.EnumerateHandles().Where(static h => !h.IsStrong))
+        foreach (ClrHandle handle in runtime.EnumerateHandles().Where(static h => !HandleTable.IsRoot(h)))
         {
             Step();
             Visit(handle.Object.Address);
@@ -1211,7 +1393,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         {
             foreach (ulong waiter in wait.Chain.Objects)
             {
-                if (waiters.Remove(waiter) && parked.Remove(waiter))
+                if (!inCircles.Contains(waiter) && waiters.Remove(waiter) && parked.Remove(waiter))
                 {
                     pending.Push(HeapGraph.ReferenceCursor.Before(waiter));
                 }
@@ -1260,7 +1442,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             _ => throw new UnreachableException(),
         };
         string count = one ? "1 call" : $"{Count(calls.Count)} calls";
-        string countId = context.AddEvidence(Calls(context, heap, method, calls, $"{count} of {method} that {(one ? "waits" : "wait")} forever for {what}"));
+        string countId = context.AddEvidence(Calls(context, method, Awaited(calls), $"{count} of {method} that {(one ? "waits" : "wait")} forever for {what}"));
         string? pathId = PathToWait(heap, marking, calls, $"How a root reaches a hung call of {method} and the task it waits for", cancellationToken) is { } path
             ? context.AddEvidence(path)
             : null;
@@ -1277,7 +1459,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             subjects: [Subject.Method(method)],
             evidenceIds: [countId, .. new[] { pathId }.OfType<string>(), .. caveatIds],
             messageFormat: format,
-            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(null, heap.UnscannedStacks));
     }
 
     /// <summary>
@@ -1297,7 +1479,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         bool one = calls.Count == 1;
         string count = one ? "1 call" : $"{Count(calls.Count)} calls";
         string countId = context.AddEvidence(Calls(
-            context, heap, method, calls, $"{count} of {method} that {(one ? "awaits" : "await")} the task of a TaskCompletionSource that only static fields of the program can reach"));
+            context, method, Awaited(calls), $"{count} of {method} that {(one ? "awaits" : "await")} the task of a TaskCompletionSource that only static fields of the program can reach"));
 
         // The marking reached the task from a static field of the program, unless a call that such a field let resume led
         // to it from another root.
@@ -1342,12 +1524,15 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             subjects: [Subject.Method(method), .. fieldName is null ? (Subject[])[] : [Subject.Field(fieldName)]],
             evidenceIds: [countId, .. pathId is null ? (string[])[] : [pathId], .. caveatIds],
             messageFormat: format,
-            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedStacks));
     }
 
+    private static (Call Call, ClrObject Awaited)[] Awaited(IEnumerable<(Call Call, PendingWait Wait)> calls) => [.. calls.Select(static c => (c.Call, c.Wait.Task))];
+
     /// <summary>The calls of <paramref name="method"/> by address, each with the task it awaits and the await it waits at, as evidence.</summary>
-    private static AsyncCallsEvidence Calls(RuleContext context, HeapGraph heap, string method, List<(Call Call, PendingWait Wait)> calls, string title)
+    internal static AsyncCallsEvidence Calls(RuleContext context, string method, IReadOnlyList<(Call Call, ClrObject Awaited)> calls, string title)
     {
+        HeapGraph heap = context.Heap;
         using SourceLines? sources = context.Session is { } session ? new SourceLines(session) : null;
         AwaitPoints? awaits = context.Session is { } open && sources is not null ? new AwaitPoints(open, sources) : null;
         return new()
@@ -1363,7 +1548,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                     .Select(c => new AsyncCall
                     {
                         Call = new ObjectRef { Address = Hex.Address(c.Call.Address), Type = heap.TypeOf(c.Call.Address) },
-                        Awaits = new ObjectRef { Address = Hex.Address(c.Wait.Task.Address), Type = c.Wait.Task.Type?.DisplayName ?? HeapGraph.UnknownType },
+                        Awaits = new ObjectRef { Address = Hex.Address(c.Awaited.Address), Type = c.Awaited.Type?.DisplayName ?? HeapGraph.UnknownType },
                         WaitsAt = c.Call.RuntimeAsyncMethod is null
                             ? awaits?.Of(context.Runtime.Heap.GetObject(c.Call.Address))
                             : awaits?.Of(context.RuntimeAsync.Method(context.Runtime.Heap.GetObject(c.Call.Address))),
@@ -1385,9 +1570,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         string count = one ? "1 call" : $"{Count(group.Calls.Count)} calls";
         string countId = context.AddEvidence(Calls(
             context,
-            heap,
             group.Method,
-            [.. group.Calls.Select(static c => (c.Call, c.Wait))],
+            [.. group.Calls.Select(static c => (c.Call, c.Wait.Task))],
             $"{count} of {group.Method} that {(one ? "awaits" : "await")} the lock {group.Field}, a SemaphoreSlim that no call or thread that can still run holds"));
 
         List<UnheldLock> locks = [.. group.Calls.Select(static c => c.Lock).Distinct()];
@@ -1438,7 +1622,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.High,
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
@@ -1448,7 +1632,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             subjects: [Subject.Method(group.Method), Subject.Field(group.Field)],
             evidenceIds: [countId, .. new[] { pathId, threadsId }.OfType<string>(), .. outsideIds, .. caveatIds],
             messageFormat: one ? UnheldLockCall : UnheldLockCalls,
-            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedStacks));
     }
 
     /// <summary>
@@ -1519,6 +1703,16 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         return throughTask is var (from, path) ? heap.DescribePath(from, path, title) : null;
     }
 
+    /// <summary>Who references each object of the heap, found when a check first asks: it reads every reference of the heap.</summary>
+    private sealed class References(RuleContext context, CancellationToken cancellationToken) : IDisposable
+    {
+        private HeapHolders? _holders;
+
+        public HeapHolders Holders => _holders ??= new HeapHolders(context.Heap, context.Dominators, cancellationToken);
+
+        public void Dispose() => _holders?.Dispose();
+    }
+
     /// <summary>
     /// A call of an async method: its box, or for a method that runtime async runs, its continuation, and the method. Also
     /// the object of its own that holds what the call awaits, else 0: a state machine that is a class, or the first
@@ -1548,6 +1742,13 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// <summary>The calls of one method that wait for one kind of task.</summary>
     private sealed record WaitGroup(string Method, WaitKind Kind, List<(Call Call, PendingWait Wait)> Calls);
 
+    /// <summary>The waits that are over unless code does what a dump cannot show: found, or not checked for lack of code.</summary>
+    private sealed record MayStillEnd(
+        List<UnheldLock> Unheld, List<UncheckedLock> UncheckedLocks, List<UnreadChannel> Unread, List<UnreadChannel> LookedUp, List<WaitGroup> StaticGroups, List<HeldConnections> Connections)
+    {
+        public bool Any => Unheld.Count + UncheckedLocks.Count + Unread.Count + StaticGroups.Count + Connections.Count > 0;
+    }
+
     /// <summary>
     /// A <c>SemaphoreSlim</c> that callers have taken whole: the field of an object that holds it, the waits in its list,
     /// and the waits of calls of the program among them.
@@ -1555,7 +1756,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     private sealed record LockCandidate(ClrObject Lock, ClrInstanceField OwnerField, HashSet<ulong> Nodes, List<PendingWait> Waits)
     {
         /// <summary>The field that holds the lock, as a field subject names it.</summary>
-        public string Field { get; } = $"{OwnerField.ContainingType.DisplayName}.{HeapGraph.FieldName(OwnerField.Name)}";
+        public string Field { get; } = $"{OwnerField.ContainingType.DisplayName}.{HeapGraph.FieldName(OwnerField)}";
     }
 
     /// <summary>A lock that no call or thread that can still run holds, the threads that wait for it in <c>SemaphoreSlim.Wait</c>, and what the code of its waiters shows.</summary>

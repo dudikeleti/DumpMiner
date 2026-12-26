@@ -48,6 +48,8 @@ internal static class ClrTimers
 {
     public const string TimersTimer = "System.Timers.Timer";
 
+    public const string PeriodicTimerState = "System.Threading.PeriodicTimer+State";
+
     private const string QueueType = "System.Threading.TimerQueue";
 
     private const string TimerType = "System.Threading.TimerQueueTimer";
@@ -133,25 +135,33 @@ internal static class ClrTimers
     }
 
     /// <summary>
-    /// The queued timers of the <c>System.Threading.Timer</c> objects that the program still references, each with that
-    /// object: what code holds to change or dispose the timer. A timer that nothing references is disposed when the
-    /// garbage collector finalizes it; the timers of <c>PeriodicTimer</c>, <c>Task.Delay</c> and cancellation timeouts
-    /// have no such object.
+    /// The queued timers of the heap's <c>System.Threading.Timer</c> and <c>TimeProvider</c> timer objects, each with that
+    /// object: what code holds to change or dispose the timer. It can be garbage: a <c>System.Threading.Timer</c> that
+    /// nothing references is disposed when the garbage collector finalizes it. A timer of <c>TimeProvider</c> is not, and
+    /// runs on without its object. The timers of <c>PeriodicTimer</c>, <c>Task.Delay</c> and cancellation timeouts have
+    /// no such object.
     /// </summary>
-    public static Dictionary<ulong, ulong> HeldTimers(HeapInstances instances, HeapGraph heap)
+    public static Dictionary<ulong, ClrObject> Holders(HeapInstances instances)
     {
-        Dictionary<ulong, ulong> held = [];
+        Dictionary<ulong, ClrObject> holders = [];
         foreach (ClrObject timer in instances.Of(InstanceKind.ThreadingTimer))
         {
-            if (heap.IsLive(timer.Address) &&
-                TryReadObject(timer, "_timer", "m_timer", out ClrObject holder) && holder.IsValid &&
+            if (TryReadObject(timer, "_timer", "m_timer", out ClrObject holder) && holder.IsValid &&
                 TryReadObject(holder, "_timer", "m_timer", out ClrObject queued) && queued.IsValid)
             {
-                held.TryAdd(queued.Address, timer.Address);
+                holders.TryAdd(queued.Address, timer);
             }
         }
 
-        return held;
+        foreach (ClrObject timer in instances.Of(InstanceKind.TimeProviderTimer))
+        {
+            if (timer.TryReadObjectField("_timer", out ClrObject queued) && queued.IsValid)
+            {
+                holders.TryAdd(queued.Address, timer);
+            }
+        }
+
+        return holders;
     }
 
     /// <summary>The <c>System.Timers.Timer</c> a queued timer runs for; null for any other timer.</summary>

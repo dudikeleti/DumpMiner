@@ -41,6 +41,13 @@ public sealed record RuleRun
     public string? ExactMessage { get; init; }
 
     /// <summary>
+    /// A fact, as a sentence, that the rule saw while it ruled its problem out and that a reader must know before taking
+    /// the dump for a healthy one, such as what holds most of the heap; null when there is none. <see cref="Message"/>
+    /// holds it too, and the verdict states it when no rule reported a finding.
+    /// </summary>
+    public string? Notable { get; init; }
+
+    /// <summary>
     /// Why the rule was skipped, could not decide, or was stopped, for programs. Null for a rule that found, ruled out
     /// or did not apply to its problem, and for a failed or cancelled rule unless the cause is known: a time limit, an
     /// engine crash, or running out of memory. A cancellation the caller asked for has none.
@@ -135,6 +142,12 @@ public enum OutcomeReason
     HeapContentsPartial,
 
     /// <summary>
+    /// The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a
+    /// stretch of its heap, or it lacks threads that the runtime counts, or their stacks. An intact copy can decide.
+    /// </summary>
+    DumpDamaged,
+
+    /// <summary>
     /// The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump
     /// written without the memory information list. A dump with the memory map can decide.
     /// </summary>
@@ -184,4 +197,10 @@ public enum OutcomeReason
     /// damaged dump. The rule failed; a machine with more memory can decide.
     /// </summary>
     ResourceLimit,
+
+    /// <summary>
+    /// The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it
+    /// did not look for its problem. Another dump of the same program on the same platform cannot decide either.
+    /// </summary>
+    PlatformNotSupported,
 }

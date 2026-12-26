@@ -6,6 +6,7 @@ import { ClampedMemberName, ClampedTypeName, TypeName, useNames } from '../../re
 import { useExpert } from '../../app/expert';
 import { gcRootSos, Sos } from '../../report/Evidence';
 import { BreakPoint } from '../../report/Breakable';
+import { NOT_KNOWN_LIVE } from '../../report/reasons';
 import { delegateRole, delegateRoles, holderOf, runtimeLabel, stepGloss } from '../chains';
 import { useExplorer, useKept } from '../context';
 import { ask, GRAPH_STEP, type Answer, type ExploreSession, type Query } from '../explore-session';
@@ -348,6 +349,10 @@ function KeptAliveBy({ answer }: { answer: Answer<unknown> | undefined }) {
     const paths = report.roots?.items ?? [];
     if (report.live === false) {
         return <p>Nothing keeps it alive: no root reaches it, so it is garbage.</p>;
+    }
+
+    if (report.live === null && report.roots !== null) {
+        return <p>{NOT_KNOWN_LIVE}</p>;
     }
 
     if (paths.length === 0) {

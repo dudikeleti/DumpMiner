@@ -235,7 +235,7 @@ internal sealed class HolderIndex(ClrHeap clrHeap, HeapGraph heap, CompressedGra
     {
         foreach (ClrInstanceField field in type.Fields)
         {
-            string name = declared ?? $"{field.ContainingType?.DisplayName ?? type.DisplayName}.{HeapGraph.FieldName(field.Name)}";
+            string name = declared ?? $"{field.ContainingType?.DisplayName ?? type.DisplayName}.{HeapGraph.FieldName(field)}";
             if (ObjectReader.IsReference(field.ElementType) || field.Type is { DisplayName: "System.Void" })
             {
                 fields.Add((start + field.Offset, Number(null, name)));

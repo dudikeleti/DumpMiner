@@ -28,7 +28,7 @@ public sealed class CompareObjectsToolTests
     [MemberData(nameof(CorpusToolTests.Cases), MemberType = typeof(CorpusToolTests))]
     public async Task Arrays_and_objects_compare_as_on_the_command_line_and_array_contents_only_when_the_user_allows_them(string id)
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump(id);
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--offline"]);
         await using McpServerProcess open = await DumpMinerProcess.StartServerAsync(["--offline", "--include-object-contents"]);
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;

@@ -98,7 +98,7 @@ public static class MarkdownStackWriter
             }
         }
 
-        ThreadFrame[] stops = [.. frames.Items.Where(f => f.UnwindNote is not null)];
+        ThreadFrame[] stops = [.. frames.Items.Where(f => f.UnwindNote is not (null or UnwindNote.CallerMemoryMissing))];
         if (stops.Length > 0)
         {
             writer.WriteLine();
@@ -108,6 +108,12 @@ public static class MarkdownStackWriter
             {
                 writer.WriteLine(string.Create(Invariant, $"- Frame {frame.Index:N0}: {NoteText(frame.UnwindNote!.Value)}"));
             }
+        }
+
+        if (frames.Items.FirstOrDefault(static f => f.UnwindNote == UnwindNote.CallerMemoryMissing) is { } cut)
+        {
+            writer.WriteLine();
+            writer.WriteLine(string.Create(Invariant, $"Frame {cut.Index:N0} is not where the thread started: {NoteText(UnwindNote.CallerMemoryMissing)}"));
         }
 
         if (report.NativeFramesNote is { } nativeNote)
@@ -127,6 +133,7 @@ public static class MarkdownStackWriter
             {
                 StackRootsNote.ExceptionDispatch => "The objects the frames keep alive were not read: the thread is throwing an exception, and this runtime's data access library crashes the process that reads them for such a thread.",
                 StackRootsNote.NoThreadContext => "The stack was not walked: the dump holds no registers for this thread.",
+                StackRootsNote.StackNotInDump => "The stack was not walked: the dump is damaged and does not hold it.",
                 StackRootsNote.NoFrames => "The runtime's stack walk found no .NET frame: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, `analyze` reads the methods that recursed from return addresses on the stack (DM0013).",
                 StackRootsNote.NoManagedCode => "The thread runs no managed code, so the garbage collector finds no references on its stack. A word there that holds an object's address is left from earlier work, and DumpMiner does not count it as a reference to the object.",
                 _ => $"The objects the frames keep alive were not read: {Words(note)}.",
@@ -279,6 +286,7 @@ public static class MarkdownStackWriter
         UnwindNote.ManagedCodeNotListed => "its caller is managed code that the runtime's walk does not list.",
         UnwindNote.PassedManagedFrame => "unwinding went past a managed frame without reaching managed code, so it does not match the runtime's walk.",
         UnwindNote.NoCallerRegisters => "native code called it; the runtime kept no record of the caller's registers, and DumpMiner reads unwind information only for precompiled methods.",
+        UnwindNote.CallerMemoryMissing => "the frames past it are not shown, because the dump lacks what the runtime needs to find them, such as what it keeps about the caller's code.",
         UnwindNote.TooManyFrames => "the thread has more native frames than DumpMiner reads.",
         _ => $"{Words(note)}.",
     };
@@ -293,14 +301,14 @@ public static class MarkdownStackWriter
         _ => $"{Words(note)}.",
     };
 
-    // "amount (System.Int32) = 25, in a register", "1 (System.Boolean): not kept here by the code".
+    // "amount (System.Int32) = 25, in a register", "1 (System.Boolean): no location recorded here by the JIT compiler".
     private static string VariableText(FrameVariable variable)
     {
         string name = variable.Name is { } known ? Escape(known) : variable.Index.ToString(Invariant);
         string type = variable.Type is { } declared ? $" ({Escape(declared)})" : string.Empty;
         if (!variable.Available)
         {
-            return $"{name}{type}: not kept here by the code";
+            return $"{name}{type}: no location recorded here by the JIT compiler";
         }
 
         string value = variable switch

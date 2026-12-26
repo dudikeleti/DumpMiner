@@ -51,6 +51,10 @@
           "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
         },
         {
+          "const": "dump-damaged",
+          "description": "The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or their stacks. An intact copy can decide."
+        },
+        {
           "const": "memory-map-not-in-dump",
           "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
         },
@@ -85,6 +89,10 @@
         {
           "const": "resource-limit",
           "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
+        },
+        {
+          "const": "platform-not-supported",
+          "description": "The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it did not look for its problem. Another dump of the same program on the same platform cannot decide either."
         },
         {
           "type": "null"
@@ -257,7 +265,7 @@
             "x-dumpminer-open": true
           },
           "optimized": {
-            "description": "Whether that code is optimized. Optimized code keeps an argument only while the method still needs it, and the runtime may have inlined callees into it, so its arguments are often gone; null when it is not known.",
+            "description": "Whether that code is optimized. The JIT compiler records the location of few arguments in optimized code, and may have inlined callees into it, so its arguments often cannot be read; null when it is not known.",
             "type": [
               "boolean",
               "null"
@@ -278,7 +286,7 @@
                   "type": "string"
                 },
                 "available": {
-                  "description": "Whether the dump holds the argument's value. Unoptimized code keeps every argument on the stack; optimized code records an argument only where it is still live.",
+                  "description": "Whether the argument's value was read from the dump. Unoptimized code keeps every argument on the stack; in optimized code only one whose location the JIT compiler recorded can be read.",
                   "type": "boolean"
                 },
                 "candidates": {
@@ -325,7 +333,7 @@
               },
               {
                 "const": "arguments-unavailable",
-                "description": "The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read them; the frame was not run."
+                "description": "An argument could not be read, as the JIT compiler records the location of few in optimized code, or the stack could not be walked to read them; the frame was not run."
               },
               {
                 "const": "not-on-stack",
@@ -421,7 +429,7 @@
                   },
                   {
                     "const": "arguments-unavailable",
-                    "description": "The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read them; the frame was not run."
+                    "description": "An argument could not be read, as the JIT compiler records the location of few in optimized code, or the stack could not be walked to read them; the frame was not run."
                   },
                   {
                     "const": "not-on-stack",

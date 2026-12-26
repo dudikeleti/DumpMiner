@@ -53,7 +53,7 @@ internal sealed class OrderLine
 }
 
 /// <summary>The shop's database context, registered with <c>AddDbContext</c>: a new one for each scope.</summary>
-internal sealed class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)
+internal class ShopContext(DbContextOptions<ShopContext> options) : DbContext(options)
 {
     public DbSet<Order> Orders => Set<Order>();
 
@@ -222,6 +222,30 @@ internal sealed class OrderExportWorker(ShopContext db) : BackgroundService
     }
 }
 
+/// <summary>Makes the orders of an import.</summary>
+internal static class ShopOrders
+{
+    private static readonly DateTime Placed = new(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
+
+    public static Order New(string source, int number)
+    {
+        var order = new Order
+        {
+            Number = string.Create(CultureInfo.InvariantCulture, $"{source}-2026-{number:D7}"),
+            CustomerEmail = string.Create(CultureInfo.InvariantCulture, $"buyer{number % 9_000:D4}@example.com"),
+            ShipTo = string.Create(CultureInfo.InvariantCulture, $"{number % 400 + 1} Canal Road, Unit {number % 37 + 1}, Utrecht"),
+            PlacedAt = Placed.AddSeconds(number),
+            Total = 59.97m + (number % 100),
+        };
+        for (int line = 0; line < ShopDatabase.LinesPerOrder; line++)
+        {
+            order.Lines.Add(new OrderLine { Sku = string.Create(CultureInfo.InvariantCulture, $"SKU-{(number + line) % 500:D4}"), Quantity = line + 1, UnitPrice = 19.99m });
+        }
+
+        return order;
+    }
+}
+
 /// <summary>The nightly import of the orders a marketplace sold: one unit of work, with a context of its own scope.</summary>
 internal static class MarketplaceImport
 {
@@ -234,23 +258,9 @@ internal static class MarketplaceImport
     {
         using IServiceScope scope = services.CreateScope();
         ShopContext db = scope.ServiceProvider.GetRequiredService<ShopContext>();
-        var placed = new DateTime(2026, 12, 14, 0, 0, 0, DateTimeKind.Utc);
         for (int i = 1; i <= orders; i++)
         {
-            var order = new Order
-            {
-                Number = string.Create(CultureInfo.InvariantCulture, $"MP-2026-{i:D7}"),
-                CustomerEmail = string.Create(CultureInfo.InvariantCulture, $"buyer{i % 9_000:D4}@example.com"),
-                ShipTo = string.Create(CultureInfo.InvariantCulture, $"{i % 400 + 1} Canal Road, Unit {i % 37 + 1}, Utrecht"),
-                PlacedAt = placed.AddSeconds(i),
-                Total = 59.97m + (i % 100),
-            };
-            for (int line = 0; line < ShopDatabase.LinesPerOrder; line++)
-            {
-                order.Lines.Add(new OrderLine { Sku = string.Create(CultureInfo.InvariantCulture, $"SKU-{(i + line) % 500:D4}"), Quantity = line + 1, UnitPrice = 19.99m });
-            }
-
-            db.Orders.Add(order);
+            db.Orders.Add(ShopOrders.New("MP", i));
         }
 
         // A transaction of its own, so a failed import saves nothing: Microsoft.Data.Sqlite begins it with BEGIN IMMEDIATE,
@@ -259,5 +269,128 @@ internal static class MarketplaceImport
         using IDbContextTransaction transaction = db.Database.BeginTransaction();
         db.SaveChanges();
         transaction.Commit();
+    }
+}
+
+/// <summary>
+/// Imports the settled orders of a payment provider, a file at a time, and saves every few hundred. The defect: it uses one
+/// context for all files and never clears it, so it still tracks every order that it saved.
+/// </summary>
+internal sealed class SettlementJob(ShopContext db, int files)
+{
+    public const int OrdersPerFile = 500;
+
+    private readonly ShopContext _db = db;
+    private readonly ManualResetEventSlim _nextFile = new();
+    private int _imported;
+
+    /// <summary>The job of this process.</summary>
+    public static SettlementJob? Current { get; set; }
+
+    /// <summary>Whether the job has imported every file and waits for the next.</summary>
+    public bool Waits => Volatile.Read(ref _imported) == files;
+
+    public void Run()
+    {
+        while (true)
+        {
+            if (Waits)
+            {
+                _nextFile.Wait();
+            }
+
+            for (int i = 0; i < OrdersPerFile; i++)
+            {
+                _db.Orders.Add(ShopOrders.New("PP", (_imported * OrdersPerFile) + i));
+            }
+
+            _db.SaveChanges();
+            Volatile.Write(ref _imported, _imported + 1);
+        }
+    }
+}
+
+/// <summary>The context of the pickers' tablets, one for each thread.</summary>
+internal sealed class PickingContext(DbContextOptions<ShopContext> options) : ShopContext(options);
+
+/// <summary>
+/// Prints pick lists on threads that live as long as the program. The defect: each thread keeps the context that it got at
+/// its first list, which tracks the orders of every list since.
+/// </summary>
+internal static class PickLists
+{
+    public static readonly ThreadLocal<PickingContext> Session = new(() => new PickingContext(Options!));
+
+    private static readonly ManualResetEventSlim NextList = new();
+
+    private static int s_printed;
+
+    public static DbContextOptions<ShopContext>? Options { get; set; }
+
+    /// <summary>The threads that have printed their lists and wait for the next.</summary>
+    public static int Printed => Volatile.Read(ref s_printed);
+
+    public static void Run(int first, int lists, int ordersPerList)
+    {
+        int lines = 0;
+        for (int list = 0; list < lists; list++)
+        {
+            foreach (Order order in Session.Value!.Orders.Include(static o => o.Lines).OrderBy(static o => o.Id).Skip(first + (list * ordersPerList)).Take(ordersPerList))
+            {
+                lines += order.Lines.Count;
+            }
+        }
+
+        Interlocked.Add(ref s_printed, lines > 0 ? 1 : 0);
+        NextList.Wait();
+    }
+}
+
+/// <summary>Work on orders that has a context of its own and is under way: the traps for a context that tracks too much.</summary>
+internal static class OrdersInWork
+{
+    private static readonly ManualResetEventSlim Answered = new();
+
+    private static int s_shown;
+    private static int s_repriced;
+
+    /// <summary>The requests that have loaded their orders and wait for an answer.</summary>
+    public static int Shown => Volatile.Read(ref s_shown);
+
+    /// <summary>Whether <see cref="Reprice"/> has changed its orders and saves them.</summary>
+    public static bool Repriced => Volatile.Read(ref s_repriced) != 0;
+
+    /// <summary>A request that shows a customer's orders.</summary>
+    public static void Show(DbContextOptions<ShopContext> options, int first, int orders)
+    {
+        using var db = new ShopContext(options);
+        Load(db, first, orders, static _ => { });
+        Interlocked.Increment(ref s_shown);
+        Answered.Wait();
+    }
+
+    /// <summary>
+    /// Gives a discount on many orders at once and saves them, once <paramref name="save"/> is set. The context looks for
+    /// what changed before it opens the connection, so all the while that the save takes it knows.
+    /// </summary>
+    public static void Reprice(DbContextOptions<ShopContext> options, int orders, ManualResetEventSlim save)
+    {
+        using var db = new ShopContext(options);
+        Load(db, 0, orders, static order => order.Total *= 0.9m);
+        db.SavingChanges += (_, _) =>
+        {
+            db.ChangeTracker.DetectChanges();
+            Volatile.Write(ref s_repriced, 1);
+            save.Wait();
+        };
+        db.SaveChanges();
+    }
+
+    private static void Load(ShopContext db, int first, int orders, Action<Order> change)
+    {
+        foreach (Order order in db.Orders.Include(static o => o.Lines).OrderBy(static o => o.Id).Skip(first).Take(orders))
+        {
+            change(order);
+        }
     }
 }

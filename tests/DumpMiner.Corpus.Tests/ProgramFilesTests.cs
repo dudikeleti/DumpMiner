@@ -21,24 +21,36 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class ProgramFilesTests
 {
-    // The scenarios whose analysis reads the program's own code: which call releases a lock, and what a thread sleeps in.
-    private static readonly string[] Scenarios = ["async-lock-leak", "async-hang", "sleeping-pool", "unhandled-exception"];
+    // The scenarios whose analysis reads the program's own code, such as which call releases a lock and what a thread sleeps
+    // in, each with the rules that cannot say the same without that code: none where the rest of the dump tells enough.
+    private static readonly Dictionary<string, string[]> Scenarios = new()
+    {
+        ["unhandled-exception"] = ["DM0001", "DM0002", "DM0015", "DM0016"],
+        ["exceptions-being-handled"] = ["DM0001"],
+        ["deadlock-through-signals"] = ["DM0003"],
+        ["signals-in-progress"] = ["DM0003"],
+        ["semaphore-lock-contention"] = ["DM0004"],
+        ["semaphore-workers"] = ["DM0004"],
+        ["finalizer-asleep"] = ["DM0005"],
+        ["async-hang"] = [],
+        ["async-lock-leak"] = ["DM0010"],
+        ["async-static-gate"] = ["DM0010"],
+        ["async-waits"] = ["DM0010"],
+        ["host-start-wait"] = ["DM0010"],
+        ["sleeping-pool"] = [],
+        ["dictionary-cache"] = ["DM0101"],
+        ["replaced-tables"] = ["DM0101"],
+        ["repeating-work-in-use"] = ["DM0105"],
+        ["timer-leak-kinds"] = ["DM0105"],
+        ["timer-leak-loops"] = ["DM0105"],
+        ["assemblies-loaded-again"] = ["DM0201"],
+    };
 
     private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public static TheoryData<string> Cases
-    {
-        get
-        {
-            var data = new TheoryData<string>();
-            foreach (string id in Scenarios.SelectMany(CorpusCase.IdsOf).DefaultIfEmpty(CorpusCase.NoCorpus))
-            {
-                data.Add(id);
-            }
+    public static TheoryData<string> Cases => [.. Scenarios.Keys.SelectMany(CorpusCase.IdsOf)];
 
-            return data;
-        }
-    }
+    public static TheoryData<string> AllCases => CorpusCase.Ids();
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -51,10 +63,18 @@ public sealed class ProgramFilesTests
 
         using var moved = new MovedDump(corpusCase.DumpPath);
         string application = corpusCase.ProgramFile;
-        ProgramFiles without = Assert.IsType<ProgramFiles>(Analyze(corpusCase, moved.Path).Dump!.ProgramFiles);
-        Assert.Equal((null, filesHere.Modules), (without.Folder, without.Modules));
-        Assert.Contains(new ProgramFileNotFound(application, OtherBuildInFolder: false), without.NotFound);
-        Assert.Equal(without.Modules - without.Readable, without.NotFound.Count);
+        AnalysisReport without = Analyze(corpusCase, moved.Path);
+        ProgramFiles notHere = Assert.IsType<ProgramFiles>(without.Dump!.ProgramFiles);
+        Assert.Equal((null, filesHere.Modules), (notHere.Folder, notHere.Modules));
+        Assert.Contains(FromFile(application, otherBuild: false), notHere.NotFound);
+        Assert.Equal(notHere.Modules - notHere.Readable, notHere.NotFound.Sum(static f => f.Count));
+        HashSet<string> otherwise = SaidOtherwise(here, without, application);
+        if (OperatingSystem.IsWindows() && !corpusCase.IsNetFramework)
+        {
+            // Other dumps hold the program's IL, or the pages of it that also hold what the runtime reads: which ones is up
+            // to the build of the program.
+            Assert.Superset(Scenarios[corpusCase.Scenario].ToHashSet(), otherwise);
+        }
 
         string folder = ProgramFolder(corpusCase);
         AnalysisReport with = Analyze(corpusCase, moved.Path, folder);
@@ -64,10 +84,106 @@ public sealed class ProgramFilesTests
         Assert.Equal(Comparable(here), Comparable(with));
     }
 
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_only_the_programs_code_shows_is_not_ruled_out_without_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var without = new DumpWithoutCode(corpusCase);
+
+        Assert.Equal(Scenarios[corpusCase.Scenario].ToHashSet(), SaidOtherwise(Analyze(corpusCase, corpusCase.DumpPath), Analyze(corpusCase, without.Path), corpusCase.ProgramFile));
+    }
+
+    /// <summary>A computer without the program's files often has none of the names in them either: a heap dump of Windows lacks those.</summary>
+    [Theory]
+    [MemberData(nameof(AllCases))]
+    public void Without_the_names_of_the_program_no_problem_is_ruled_out_or_made_up_in_silence(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "A dump of macOS has the program's files, so nothing is missing without them.");
+        var corpusCase = CorpusCase.Load(id);
+        using var without = new DumpWithoutCode(corpusCase, withNames: false);
+        AnalysisReport here = Analyze(corpusCase, corpusCase.DumpPath);
+        AnalysisReport there = Analyze(corpusCase, without.Path);
+
+        Assert.All(here.Rules.Zip(there.Rules), rules =>
+        {
+            (RuleRun before, RuleRun after) = rules;
+            int found = here.Findings.Count(f => f.RuleId == before.RuleId);
+            Finding[] findings = [.. there.Findings.Where(f => f.RuleId == before.RuleId)];
+            string what = $"{before.RuleId} was {before.Outcome} with {found} findings and is {after.Outcome} ({after.ReasonCode}) with {findings.Length}: {after.Message}";
+            if (findings.Length == 0)
+            {
+                Assert.True(after.Outcome == before.Outcome || (after.Outcome, after.ReasonCode) is (RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound), what);
+                Assert.True(after.Outcome == before.Outcome || NamesMissingCode(after.Message), what);
+            }
+            else if (findings.Length < found)
+            {
+                Assert.True(findings.All(f => NamesMissingCode(Said(there, f))), what);
+            }
+            else if (findings.Length > found)
+            {
+                Assert.True(findings.Count(f => NamesMissingCode(Said(there, f))) >= findings.Length - found, what);
+            }
+        });
+
+        static bool NamesMissingCode(string? text) => text?.Contains("either the dump nor this machine has the code of ", StringComparison.Ordinal) == true;
+    }
+
+    /// <summary>
+    /// The fields of types without names are read from the runtime's records. For a runtime whose records are not known, such as
+    /// a newer one, those types have no fields, and any rule can miss its problem.
+    /// </summary>
+    [Fact]
+    public void Without_the_fields_of_the_program_either_no_problem_is_ruled_out()
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "A dump of macOS has the program's files, so nothing is missing without them.");
+        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("async-hang")[0]);
+        using var without = new DumpWithoutCode(corpusCase, withNames: false);
+        using var session = DumpSession.Open(without.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        using var state = new AnalysisState(session.Summary, session.Runtime!, TestContext.Current.CancellationToken) { Session = session };
+        RuleDescriptor[] rules = [.. AnalysisRunner.CreateDefault().Rules.Where(static r => r.HeapAccess != HeapAccess.None)];
+        Assert.False(session.LacksFields);
+        Assert.All(rules, r => Assert.Null(state.Shortfall(r)));
+
+        session.LacksFields = true;
+
+        Assert.All(rules, r =>
+        {
+            (OutcomeReason code, string why) = Assert.NotNull(state.Shortfall(r));
+            Assert.Equal(OutcomeReason.ImageNotFound, code);
+            Assert.Contains(corpusCase.ProgramFile, why, StringComparison.Ordinal);
+        });
+    }
+
+    [Fact]
+    public void An_assembly_loaded_from_memory_that_the_dump_lacks_is_told_from_a_missing_file()
+    {
+        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("assemblies-in-use")[0]);
+        using var dump = new DumpWithoutImages(corpusCase);
+        string extracted = Directory.CreateTempSubdirectory("dumpminer-extract-").FullName;
+        try
+        {
+            using var session = DumpSession.Open(dump.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            ProgramFiles files = session.Summary.ProgramFiles!;
+            ProgramFileNotFound assembly = Assert.Single(files.NotFound);
+            Assert.True(assembly is { LoadedFromMemory: true, OtherBuildInFolder: false, Count: > 100 }, assembly.ToString());
+            Assert.Equal(files.Modules - files.Readable, assembly.Count);
+
+            var extractor = new ModuleExtractor(session);
+            ModuleExtraction[] missing = [.. extractor.Extract(extractor.Modules, extracted, TestContext.Current.CancellationToken).Where(static e => !e.IsComplete)];
+            Assert.Equal(assembly.Count, missing.Length);
+            Assert.All(missing, static e => Assert.Contains(e.Notes, static n => n.StartsWith("The process loaded the module from memory", StringComparison.Ordinal)));
+        }
+        finally
+        {
+            Directory.Delete(extracted, recursive: true);
+        }
+    }
+
     [Fact]
     public void A_folder_with_another_build_of_the_program_is_said_to_hold_one()
     {
-        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("async-lock-leak").FirstOrDefault() ?? CorpusCase.NoCorpus);
+        var corpusCase = CorpusCase.Load(CorpusCase.IdsOf("async-lock-leak")[0]);
         using var moved = new MovedDump(corpusCase.DumpPath);
         string other = Directory.CreateTempSubdirectory("dumpminer-other-").FullName;
         try
@@ -77,7 +193,7 @@ public sealed class ProgramFilesTests
 
             using var session = DumpSession.Open(moved.Path, corpusCase.OpenOptions with { ProgramFolder = other }, TestContext.Current.CancellationToken);
 
-            Assert.Equal(new ProgramFileNotFound("DumpMiner.Corpus.dll", OtherBuildInFolder: true), session.Summary.ProgramFiles!.NotFound[0]);
+            Assert.Equal(FromFile("DumpMiner.Corpus.dll", otherBuild: true), session.Summary.ProgramFiles!.NotFound[0]);
         }
         finally
         {
@@ -167,6 +283,47 @@ public sealed class ProgramFilesTests
             Directory.Delete(cache, recursive: true);
         }
     }
+
+    // The rules that do not say the same without the program's files. Each names the file whose code it lacks: where it now
+    // decides nothing, where it reports what it did not report before, and where it reports less than before.
+    private static HashSet<string> SaidOtherwise(AnalysisReport here, AnalysisReport without, string application)
+    {
+        HashSet<string> rules = [];
+        foreach ((RuleRun before, RuleRun after) in here.Rules.Zip(without.Rules))
+        {
+            string[] saidBefore = [.. here.Findings.Where(f => f.RuleId == before.RuleId).Select(f => Said(here, f))];
+            Finding[] findings = [.. without.Findings.Where(f => f.RuleId == before.RuleId)];
+            if (before.Outcome == after.Outcome && saidBefore.SequenceEqual(findings.Select(f => Said(without, f))))
+            {
+                continue;
+            }
+
+            rules.Add(after.RuleId);
+            if (findings.Length == 0)
+            {
+                Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound), (after.Outcome, after.ReasonCode));
+                AssertNames(after.Message);
+            }
+
+            Assert.All(
+                findings.Where(f => findings.Length < saidBefore.Length || !saidBefore.Contains(Said(without, f))),
+                f => AssertNames(Said(without, f)));
+        }
+
+        return rules;
+
+        void AssertNames(string? text)
+        {
+            Assert.Contains("either the dump nor this machine has the code of ", text, StringComparison.Ordinal);
+            Assert.Contains(application, text, StringComparison.Ordinal);
+        }
+    }
+
+    private static string Said(AnalysisReport report, Finding finding) => string.Join(
+        Environment.NewLine,
+        [finding.Message.Text, finding.Doubt, .. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().Select(static c => c.Title)]);
+
+    private static ProgramFileNotFound FromFile(string name, bool otherBuild) => new(name, otherBuild) { LoadedFromMemory = false, Count = 1 };
 
     // The folder of the program's file on this computer, which wrote the dump.
     private static string ProgramFolder(CorpusCase corpusCase)

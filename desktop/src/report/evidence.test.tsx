@@ -74,6 +74,7 @@ describe('a caught exception', () => {
             method: 'Shop.Ledger.TryTransfer',
             methodDesc: '0x7f5a0c3b1f28',
             catchType: 'System.InvalidOperationException',
+            filterOffset: null,
             passedAt: 0x0,
             tryOffset: 0x0,
             tryLength: 0x9,
@@ -106,6 +107,41 @@ describe('a caught exception', () => {
         setExpert(false);
         const unknown = { ...caught, caughtBy: { ...caught.caughtBy, source: null, sourceNote: 'pdb-not-found' as const } };
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).toContain('runs the catch block, with no source line: the PDB of its module');
+    });
+
+    it('says that a filter accepted the exception', () => {
+        const filtered = { ...caught, caughtBy: { ...caught.caughtBy, filterOffset: 0x9 } };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={filtered} />))).toContain(
+            'By the catch for InvalidOperationException in Ledger.TryTransfer, whose when accepted it: the exception came out of a call',
+        );
+    });
+
+    it('says which finally block runs before the catch block that takes the exception', () => {
+        const cleaning = {
+            ...exception,
+            runsFinally: {
+                method: 'Shop.Ledger.Post',
+                methodDesc: '0x7f5a0c3b1f40',
+                catchMethod: 'Shop.Ledger.TryTransfer',
+                passedAt: 0x6,
+                tryOffset: 0x6,
+                tryLength: 0xa,
+                handlerOffset: 0x10,
+                handlerLength: 0x7,
+                runsAt: 0x12,
+                source: { file: '/src/Shop/Ledger.cs', line: 81, column: 9 },
+                sourceNote: null,
+            },
+        } satisfies Evidence;
+        const plain = textOf(renderToStaticMarkup(<EvidenceBody evidence={cleaning} />));
+        expect(plain).toContain(
+            'Where it is handledA catch block in Ledger.TryTransfer takes the exception. Before that, the thread runs the finally block, or the end of a using statement, in Ledger.Post, at line 81 of Ledger.cs.',
+        );
+        expect(plain).not.toContain('IL_');
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={cleaning} />));
+        expect(text).toContain('the thread runs IL_0012, in the handler from IL_0010 up to IL_0017.');
+        expect(text).toContain('for the method with the finally block:dumpil 0x7f5a0c3b1f40ehinfo 0x7f5a0c3b1f40');
     });
 
     it('says nothing of a catch when the dump does not show the exception caught', () => {
@@ -501,6 +537,28 @@ describe('a fatal error', () => {
             expect(text).toContain('rsp0xae5237e4e8On the stack of thread 2');
             expect(text).toContain('.cxr 0xae5237ddc0');
             expect(text).toContain('.exr 0xae5237ddc0+0x4f0');
+        } finally {
+            setExpert(false);
+        }
+    });
+
+    it.each([
+        ['call rax', 'Call'],
+        ['jmp rax', 'Jump in place of a call'],
+    ])('names the instruction that went to an address without code in the expert view: %s', (instruction, title) => {
+        const call = {
+            address: '0x7f5eedc51166',
+            location: 'libshelves.so!sort_shelves+0x26',
+            module: 'libshelves.so',
+            function: 'sort_shelves',
+            text: instruction,
+            slot: null,
+            registers: [],
+        };
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault: { ...fault, call } })} />));
+            expect(text).toContain(`${title}libshelves.so!sort_shelves+0x26 ${instruction}`);
         } finally {
             setExpert(false);
         }

@@ -48,11 +48,14 @@ public sealed class RuleContext
     /// <summary>Stacks of all live threads, grouped by identical stack; read on first use and shared by all rules.</summary>
     public ThreadStacks Stacks => _state.Stacks;
 
-    /// <summary>How much of the managed heap the dump holds.</summary>
-    public HeapState HeapState => _state.HeapState;
+    /// <summary>How much of the managed heap the dump holds. For a rule that walks the heap, also what a walk finds lost of it.</summary>
+    public HeapState HeapState => _state.HeapStateFor(Rule);
 
     /// <summary>Which lock each blocked thread waits for and who holds it; built on first use and shared by all rules.</summary>
     internal LockTable Locks => _state.Locks;
+
+    /// <summary>Which threads wait for each other, through locks, tasks, reader-writer locks and more; built on first use and shared by all rules.</summary>
+    internal ThreadWaits Waits => _state.Waits;
 
     /// <summary>What the dump file records about the crash it was written for; read on first use.</summary>
     internal CrashRecord Crash => _state.Crash;
@@ -77,6 +80,9 @@ public sealed class RuleContext
 
     /// <summary>The field that the null or the zero of an exception came from, or the method that returned it; null for any other place.</summary>
     internal MissingOrigin? OriginOf(FaultingValue value) => _state.OriginOf(value);
+
+    /// <summary>The file with the code that would show what was null or zero for an exception, when neither the dump nor this machine has it; null otherwise.</summary>
+    internal string? MissingFileOf(ExceptionDetail exception) => _state.MissingFileOf(exception);
 
     /// <summary>What the code of the dump does with a member that <see cref="OriginOf"/> gave; null when that cannot be read.</summary>
     /// <param name="member">The member.</param>

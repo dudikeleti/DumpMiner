@@ -30,8 +30,12 @@ public sealed class HeapFindingsTests
 
     [Theory]
     [InlineData(0, "0 bytes")]
-    [InlineData(1023, "1023 bytes")]
+    [InlineData(1, "1 byte")]
+    [InlineData(1023, "1,023 bytes")]
     [InlineData(1024, "1.0 KiB")]
+    [InlineData(1023 * 1024, "1023.0 KiB")]
+    [InlineData(MiB - 1, "1.0 MiB")]
+    [InlineData(1024 * MiB - 1, "1.0 GiB")]
     [InlineData(64 * MiB, "64.0 MiB")]
     [InlineData(64_138_012, "61.2 MiB")]
     [InlineData(10L * 1024 * MiB, "10.0 GiB")]
@@ -45,11 +49,29 @@ public sealed class HeapFindingsTests
         Assert.Equal(percent, HeapFindings.Percent(part, whole));
 
     [Theory]
+    [InlineData(0, 1000, 1, "0.0%")]
+    [InlineData(1, 1_000_000, 1, "<0.1%")]
+    [InlineData(1, 1000, 1, "0.1%")]
+    [InlineData(0.29, 1, 1, "29.0%")]
+    [InlineData(1199, 10_000, 1, "11.9%")]
+    [InlineData(9999, 10_000, 1, "99.9%")]
+    [InlineData(10_000, 10_000, 1, "100.0%")]
+    [InlineData(0, 1000, 0, "0%")]
+    [InlineData(9, 1000, 0, "<1%")]
+    [InlineData(10, 1000, 0, "1%")]
+    [InlineData(999, 1000, 0, "99%")]
+    [InlineData(1000, 1000, 0, "100%")]
+    public void A_share_never_reads_as_nothing_or_as_all_when_it_is_neither(double part, double whole, int decimals, string text) =>
+        Assert.Equal(text, HeapFindings.Share(part, whole, decimals));
+
+    [Theory]
     [InlineData("<Instance>k__BackingField", "Instance")]
     [InlineData("_entries", "_entries")]
+    [InlineData("<name>P", "name")]
+    [InlineData("<>P", "<>P")]
     [InlineData("<>9__0_0", "<>9__0_0")]
-    [InlineData(null, "?")]
-    public void Backing_fields_are_named_after_their_property(string? field, string name) => Assert.Equal(name, HeapGraph.FieldName(field));
+    [InlineData("<count>5__2", "<count>5__2")]
+    public void A_field_the_compiler_made_is_named_after_the_property_or_the_constructor_parameter(string field, string name) => Assert.Equal(name, HeapGraph.FieldName(field));
 
     [Theory]
     [InlineData(Confidence.High, 0, Confidence.High)]

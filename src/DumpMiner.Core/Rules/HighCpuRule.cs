@@ -1,10 +1,12 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
@@ -21,14 +23,36 @@ internal sealed class HighCpuRule : IRule
     /// <summary>The share of its life, in percent, that one thread must have spent on a processor to be reported alone.</summary>
     internal const int MinCpuPercent = 90;
 
+    /// <summary>
+    /// How many processors the process must keep busy for the verdict to name threads that run alone: a little less than
+    /// one, as the thread pool measures them in whole percents of all of them.
+    /// </summary>
+    internal const double MinBusyProcessors = 0.75;
+
     /// <summary>How long a thread must have lived for its share of CPU time to count: a thread that just started has a share of almost anything.</summary>
     internal static readonly TimeSpan MinLifetime = TimeSpan.FromSeconds(10);
 
     private const string RegexNamespace = "System.Text.RegularExpressions.";
     private const string RegexRunner = "System.Text.RegularExpressions.RegexRunner";
+    private const string SocketsNamespace = "System.Net.Sockets.";
+
+    // The runtime puts these frames on the stack while it works for managed code itself: in a helper, as to allocate an object,
+    // and when a method was called often enough to be compiled again, optimized.
+    private static readonly FrozenSet<string> RuntimeWorkFrames = FrozenSet.Create(StringComparer.Ordinal, "DynamicHelperFrame", "CallCountingHelperFrame");
+
+    // The namespaces whose calls into native code only compute. The namespace of certificates is not one, as checking a
+    // certificate can wait for a download.
+    private static readonly FrozenSet<string> WorkingNamespaces = FrozenSet.Create(
+        StringComparer.Ordinal, "System.IO.Compression", "System.Globalization", "System.Security.Cryptography");
+
+    // The classes through which .NET has OpenSSL encrypt a connection's data, which it does in memory.
+    private static readonly FrozenSet<string> WorkingLibraries = FrozenSet.Create(StringComparer.Ordinal, "Interop+OpenSsl", "Interop+Ssl");
 
     private static readonly CompositeFormat RegexWithoutTimeout =
         CompositeFormat.Parse("{0} run a regular expression match without a timeout in {1} and wait for nothing.");
+
+    private static readonly CompositeFormat InLibrary =
+        CompositeFormat.Parse("{0} run {1}, called by {2}, and wait for nothing.");
 
     private static readonly CompositeFormat MostlyOnCpu =
         CompositeFormat.Parse("{0} runs {1} and waits for nothing, and has spent {2} of its life on a processor.");
@@ -41,17 +65,19 @@ internal sealed class HighCpuRule : IRule
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.None,
         Description =
-            $"Reports {MinThreads} or more threads that run the same method of the program and wait for nothing: the innermost "
-            + "frame of each is managed code, not a call into native code or the runtime, and no frame on its stack waits, "
-            + "sleeps or takes a lock. A loop that never ends, a spin and a regular expression that backtracks look so, and "
-            + "each such thread keeps a processor busy. The threads are grouped by the innermost method of the program on "
-            + "their stacks, which names the finding. When the heap shows that they run a regular expression match without a "
-            + "timeout, the finding says so; when they are thread-pool threads, it cites the work waiting in the pool's queues "
-            + "and the CPU use the pool measured. One thread alone is reported only when the dump records that it spent "
+            $"Reports {MinThreads} or more threads that run the same method of the program and wait for nothing: no frame on "
+            + "the stack of each waits, sleeps or takes a lock, and its innermost frame is managed code, or native code that "
+            + "only works, such as .NET's compression and cryptography or a socket call that never blocks. A loop that never "
+            + "ends, a spin and a regular expression that backtracks look so, and each such thread keeps a processor busy. The "
+            + "threads are grouped by the innermost method of the program on their stacks, which names the finding. When that "
+            + "is a library's, the finding also names the method that called the library. When the heap shows that they run a "
+            + "regular expression match without a timeout, the finding says so; when they are thread-pool threads, it cites "
+            + "the work waiting in the pool's queues and the CPU use the pool measured. One thread alone is reported only when "
+            + "the dump records that it spent "
             + $"{MinCpuPercent}% or more of its life on a processor, as a Windows minidump with thread times does. One finding "
             + $"per method, at most {MaxFindings} findings, most threads first.",
         MessageFormat = CompositeFormat.Parse("{0} run {1} and wait for nothing."),
-        OtherMessageFormats = [RegexWithoutTimeout, MostlyOnCpu],
+        OtherMessageFormats = [RegexWithoutTimeout, InLibrary, MostlyOnCpu],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -62,7 +88,7 @@ internal sealed class HighCpuRule : IRule
             cancellationToken.ThrowIfCancellationRequested();
             if (HotFrame(activity) is { } frame)
             {
-                string method = ClrMapping.MethodName(frame.Method);
+                string method = SourceName.Of(frame.Method);
                 if (!running.TryGetValue(method, out List<ThreadActivity>? threads))
                 {
                     running.Add(method, threads = []);
@@ -72,6 +98,7 @@ internal sealed class HighCpuRule : IRule
             }
         }
 
+        JoinCallers(running);
         IReadOnlyDictionary<uint, ThreadCpuTime> times = context.MemoryMap?.ThreadTimes ?? ReadOnlyDictionary<uint, ThreadCpuTime>.Empty;
         List<Finding> findings = [];
         foreach (var (method, threads) in running.Where(static g => g.Value.Count >= MinThreads).OrderByDescending(static g => g.Value.Count).ThenBy(static g => g.Key, StringComparer.Ordinal).Take(MaxFindings))
@@ -98,9 +125,18 @@ internal sealed class HighCpuRule : IRule
             return new Detected(findings);
         }
 
+        // Two threads whose code is not shown can be in one method, and one can be in the method of a thread that is shown.
+        int unseen = context.Stacks.Activities.Count(static a => a.RunsUnseenCode);
+        if (unseen + Math.Min(alone.Count, 1) >= MinThreads)
+        {
+            return RuleSupport.UnseenCode(context, RuleSupport.Count(unseen, "thread runs", "threads run"), "whether threads run one method of the program and wait for nothing");
+        }
+
         if (alone.Count == 0)
         {
-            return new RuledOut("No thread runs code of the program and waits for nothing.");
+            return new RuledOut(unseen == 0
+                ? "No thread runs code of the program and waits for nothing."
+                : "No thread is seen to run code of the program and wait for nothing. One thread runs code that the runtime's walk of its stack does not show, and one thread alone is no finding.");
         }
 
         List<string> shown = [.. alone.Take(3).Select(static t => string.Create(CultureInfo.InvariantCulture, $"thread {t.Thread.Thread.ManagedThreadId} in {t.Method}"))];
@@ -116,20 +152,117 @@ internal sealed class HighCpuRule : IRule
             : context.Dump.CapturedAt is null || alone.Any(t => times.GetValueOrDefault(t.Thread.Thread.OSThreadId).Started is null)
                 ? "when a thread that runs alone started, which the dump does not record"
                 : string.Create(CultureInfo.InvariantCulture, $"a thread alone that spent {MinCpuPercent}% or more of at least {MinLifetime.TotalSeconds} seconds of life on a processor, which none did");
+        List<string> evidenceIds = context.AddStacksOf(alone.Take(3).Select(static t => t.Thread.Thread));
+        string? notable = null;
+        if (ProcessorsBusy(context) is { Busy: >= MinBusyProcessors } use)
+        {
+            evidenceIds.Add(AddPoolCpuUse(context));
+            notable = string.Create(CultureInfo.InvariantCulture, $"{which}, and the process kept about {use.Busy:0.0} of {use.Count} processors busy when the thread pool last measured it.");
+        }
+
         return new RuledOut($"{which}. One dump cannot tell work that ends from a loop that does not, so a finding needs {MinThreads} threads in one method, or {or}.")
         {
-            EvidenceIds = context.AddStacksOf(alone.Take(3).Select(static t => t.Thread.Thread)),
+            Notable = notable,
+            EvidenceIds = evidenceIds,
             Subjects = [.. alone.Take(3).Select(static t => Subject.Method(t.Method)).Distinct()],
         };
     }
 
     /// <summary>
-    /// Whether a thread runs and waits for nothing: its innermost frame is managed code, a method or code the runtime made
-    /// at run time such as a compiled regular expression, not a frame of the runtime, which marks a call into native code
-    /// that may wait; and no frame makes a call that the classifier knows to block, as the spin before a wait does.
+    /// Moves each thread that is alone in its method to the threads that run a method which called it: threads in one loop
+    /// can be caught in the loop itself and in what it calls.
     /// </summary>
-    internal static bool WaitsForNothing(ThreadActivity activity) =>
-        activity is { Blocking: Blocking.None, WaitsForTask: false, Frames: [{ Kind: ClrStackFrameKind.ManagedMethod }, ..] };
+    private static void JoinCallers(Dictionary<string, List<ThreadActivity>> running)
+    {
+        foreach (string method in running.Where(static g => g.Value.Count == 1).Select(static g => g.Key).Order(StringComparer.Ordinal).ToArray())
+        {
+            if (running[method] is [var alone] && ProgramMethods(alone).Select(SourceName.Of).FirstOrDefault(m => m != method && running.ContainsKey(m)) is { } caller)
+            {
+                running[caller].Add(alone);
+                running.Remove(method);
+            }
+        }
+    }
+
+    private static bool IsProgram(ClrMethod method) => RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), ClrMapping.FileName(method.Type.Module.Name));
+
+    /// <summary>The methods of the program on a thread's stack, innermost first.</summary>
+    private static IEnumerable<ClrMethod> ProgramMethods(ThreadActivity activity) => activity.Frames.Select(static f => f.Method).OfType<ClrMethod>().Where(IsProgram);
+
+    /// <summary>
+    /// The innermost method on the stacks of all threads that is outside the module of <paramref name="method"/>, which all of
+    /// them run: who called a library. Null when the method is in the module of the entry point that a thread's stack
+    /// starts in, which is the program itself, when no stack shows one, and when the threads share no such method.
+    /// </summary>
+    private static string? CallerOfLibrary(RuleContext context, string method, List<ThreadActivity> threads)
+    {
+        ClrModule? library = ProgramMethods(threads[0]).FirstOrDefault(m => SourceName.Of(m) == method)?.Type.Module;
+        ClrModule? program = context.Stacks.Activities.Select(static a => ProgramMethods(a).LastOrDefault())
+            .FirstOrDefault(static m => m?.Name is { } name && ThreadTable.IsEntryPointName(name))?.Type.Module;
+        if (library is null || program is null || library.Address == program.Address)
+        {
+            return null;
+        }
+
+        HashSet<string>[] others = [.. threads.Skip(1).Select(static t => ProgramMethods(t).Select(SourceName.Of).ToHashSet(StringComparer.Ordinal))];
+        return ProgramMethods(threads[0]).Where(m => m.Type.Module.Address != library.Address).Select(SourceName.Of).FirstOrDefault(m => others.All(o => o.Contains(m)));
+    }
+
+    /// <summary>
+    /// Whether a thread runs and waits for nothing. No frame makes a call that the classifier knows to block, as the spin
+    /// before a wait does, and the innermost frame is managed code, a method or code the runtime made at run time such as a
+    /// compiled regular expression. A frame of the runtime there marks a call into native code, which may wait, unless
+    /// <see cref="OnlyWorks"/> knows the call. The stub that makes the call has no name in a minidump that .NET 10 writes on
+    /// Windows.
+    /// </summary>
+    internal static bool WaitsForNothing(ThreadActivity activity)
+    {
+        if (activity is not { Blocking: Blocking.None, WaitsForTask: false, Frames: [{ } innermost, ..] frames })
+        {
+            return false;
+        }
+
+        return innermost.Kind == ClrStackFrameKind.ManagedMethod
+            || innermost.FrameName is { } frame && RuntimeWorkFrames.Contains(frame)
+            || OnlyWorks(frames.SkipWhile(static f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is null).Select(static f => f.Method).TakeWhile(static m => m is not null && !IsProgram(m))
+                .Select(static m => (m!.Type.DisplayName ?? "?", m.Name ?? "?")));
+    }
+
+    /// <summary>
+    /// Whether .NET's own methods at the top of a stack, innermost first, make a call into native code that works and never
+    /// waits: compression, cryptography and text functions, the allocation of an object, and a socket's operation of an
+    /// async method, for which the operating system answers at once, if only that there is nothing yet.
+    /// </summary>
+    internal static bool OnlyWorks(IEnumerable<(string Type, string Method)> called)
+    {
+        bool inCaller = false;
+        foreach ((string type, string method) in called)
+        {
+            if (type.StartsWith(SocketsNamespace, StringComparison.Ordinal) && SourceName.Of(type, method).EndsWith("Async", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            // The method that makes the call comes after the classes that declare native functions, which optimized code
+            // leaves out.
+            if (!inCaller && (WorkingLibraries.Contains(type) || WorkingNamespaces.Contains(NamespaceOf(type))
+                || type == "System.RuntimeTypeHandle" && method.Contains("InternalAlloc", StringComparison.Ordinal)))
+            {
+                return true;
+            }
+
+            inCaller |= !type.StartsWith("Interop", StringComparison.Ordinal);
+        }
+
+        return false;
+    }
+
+    private static string NamespaceOf(string type)
+    {
+        int end = type.AsSpan().IndexOfAny("+<[");
+        int dot = type.AsSpan(0, end < 0 ? type.Length : end).LastIndexOf('.');
+        return dot < 0 ? "" : type[..dot];
+    }
 
     /// <summary>
     /// The innermost frame of the program on a thread that <see cref="WaitsForNothing"/>, with its index among the thread's
@@ -144,7 +277,7 @@ internal sealed class HighCpuRule : IRule
 
         for (int i = 0; i < activity.Frames.Count; i++)
         {
-            if (activity.Frames[i].Method is { } method && RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), ClrMapping.FileName(method.Type.Module.Name)))
+            if (activity.Frames[i].Method is { } method && IsProgram(method))
             {
                 return (method, i);
             }
@@ -191,6 +324,17 @@ internal sealed class HighCpuRule : IRule
         int? cpuShare = CpuTimeEvidence(context, method, threads, times, evidenceIds);
         evidenceIds.AddRange(ThreadPoolEvidence(context, threads));
 
+        string? caller = longestInput is null ? CallerOfLibrary(context, method, threads) : null;
+        List<MessageArgument> arguments =
+        [
+            new() { Text = $"{Count(threads.Count)} threads", EvidenceId = countId },
+            new() { Text = method, EvidenceId = stackIds[0] },
+        ];
+        if (caller is not null)
+        {
+            arguments.Add(new() { Text = caller, EvidenceId = stackIds[0] });
+        }
+
         // Threads at ordinary work that ends look the same in one dump, so only CPU time that fills the threads' lives
         // raises the confidence. A match without a timeout can backtrack for good, but a long one that ends looks the
         // same, and the heap that shows it is not in every dump, so it changes the message, not the confidence.
@@ -198,14 +342,10 @@ internal sealed class HighCpuRule : IRule
             FindingRole.Cause,
             Severity.Medium,
             cpuShare >= MinCpuPercent ? Confidence.Medium : Confidence.Low,
-            arguments:
-            [
-                new MessageArgument { Text = $"{Count(threads.Count)} threads", EvidenceId = countId },
-                new MessageArgument { Text = method, EvidenceId = stackIds[0] },
-            ],
-            subjects: [Subject.Method(method)],
+            arguments,
+            subjects: caller is null ? [Subject.Method(method)] : [Subject.Method(method), Subject.Method(caller)],
             evidenceIds: evidenceIds,
-            messageFormat: longestInput is null ? null : RegexWithoutTimeout,
+            messageFormat: longestInput is not null ? RegexWithoutTimeout : caller is not null ? InLibrary : null,
             doubt: longestInput is null
                 ? "One dump shows one moment, and threads busy with work that ends look the same; dumps taken seconds apart that show these threads in this method again show that the work does not end."
                 : "One dump shows one moment, and long matches that end look the same; dumps taken seconds apart that show these threads in the same matches again show that the matches backtrack without end.");
@@ -307,19 +447,32 @@ internal sealed class HighCpuRule : IRule
             });
         }
 
-        if (context.Runtime.ThreadPool is { CpuUtilization: > 0 and var utilization })
+        if (context.Runtime.ThreadPool is { CpuUtilization: > 0 })
         {
-            yield return context.AddEvidence(new CounterEvidence
-            {
-                Title = context.Dump.OS == DumpOS.Windows
-                    ? "The machine's CPU use, as the thread pool measured it last"
-                    : "The process's CPU use, as the thread pool measured it last, of the processors it may use",
-                Name = "thread-pool-cpu-utilization",
-                Value = utilization,
-                Unit = CounterUnit.Percent,
-            });
+            yield return AddPoolCpuUse(context);
         }
     }
+
+    private static string AddPoolCpuUse(RuleContext context) => context.AddEvidence(new CounterEvidence
+    {
+        Title = context.Dump.OS == DumpOS.Windows
+            ? "The machine's CPU use, as the thread pool measured it last"
+            : "The process's CPU use, as the thread pool measured it last, of the processors it may use",
+        Name = "thread-pool-cpu-utilization",
+        Value = context.Runtime.ThreadPool!.CpuUtilization,
+        Unit = CounterUnit.Percent,
+    });
+
+    /// <summary>
+    /// How many processors the process kept busy when the thread pool last measured it, and how many it may use; null on
+    /// Windows, where the pool measures the whole machine, and when the pool has not measured.
+    /// </summary>
+    private static (double Busy, int Count)? ProcessorsBusy(RuleContext context) =>
+        context.Dump.OS != DumpOS.Windows && context.Runtime.ThreadPool is { CpuUtilization: > 0 and var percent }
+            && context.Runtime.BaseClassLibrary.GetTypeByName("System.Environment")?.GetStaticFieldByName("<ProcessorCount>k__BackingField") is { } field
+            && context.Runtime.AppDomains.FirstOrDefault() is { } domain && field.Read<int>(domain) is > 0 and var count
+            ? (percent * count / 100.0, count)
+            : null;
 
     /// <summary>
     /// The length of the longest input of the regular expression matches the threads run, read from the runner each
@@ -342,7 +495,7 @@ internal sealed class HighCpuRule : IRule
                 return null;
             }
 
-            ClrObject runner = activity.Thread.EnumerateStackRoots().Select(static r => r.Object)
+            ClrObject runner = ThreadWalk.Roots(activity.Thread).Select(static r => r.Object)
                 .FirstOrDefault(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunner));
             if (!runner.IsValid || !runner.TryReadField("_checkTimeout", out bool timesOut) || timesOut ||
                 !runner.TryReadField("runtextbeg", out int start) || !runner.TryReadField("runtextend", out int end) || end < start)
