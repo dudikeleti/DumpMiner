@@ -51,6 +51,7 @@ public sealed class ThreadRuleTests
             (RuleOutcome, OutcomeReason?) outcome = findings.Count > 0 ? (RuleOutcome.Found, null)
                 : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? (RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)
                 : CorpusCase.NeedsNativeFrames(run) ? (RuleOutcome.Inconclusive, OutcomeReason.PlatformNotSupported)
+                : corpusCase.LacksTheFinalizersName(run) ? (RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound)
                 : (RuleOutcome.RuledOut, null);
             Assert.Equal(outcome, (run.Outcome, run.ReasonCode));
         });
@@ -555,7 +556,7 @@ public sealed class ThreadRuleTests
         RuleRun run = report.Rules.Single(r => r.RuleId == "DM0005");
         if (corpusCase.Scenario is "finalizer-native-sleep" or "finalizer-short-call")
         {
-            bool read = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "macos";
+            bool read = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "macos" && !corpusCase.LacksTheFinalizersName(run);
             Assert.Equal(read ? RuleOutcome.RuledOut : RuleOutcome.Inconclusive, run.Outcome);
             if (corpusCase.Scenario == "finalizer-short-call" && !read)
             {
@@ -1427,10 +1428,20 @@ public sealed class ThreadRuleTests
     public void Some_lock_case_has_a_calling_frame_with_stack_roots_but_no_lock()
     {
         // Otherwise the theory above checks nothing. How many calling frames qualify depends on the runtime and OS.
-        int leftOut = CorpusCase.Ids().Select(row => CorpusCase.Load(row.Data)).Where(c => c.Facts.ContainsKey("lockType")).Sum(LeaveOutThreadsWithLocklessCallerRoots);
+        CorpusCase[] cases = [.. CorpusCase.Ids().Select(row => CorpusCase.Load(row.Data)).Where(c => c.Facts.ContainsKey("lockType"))];
+        int leftOut = cases.Sum(LeaveOutThreadsWithLocklessCallerRoots);
 
         Assert.SkipWhen(leftOut == 0 && !CorpusFolder.IsWhole, "No case in this part of the corpus has one.");
+        Assert.SkipWhen(leftOut == 0 && Array.TrueForAll(cases, LacksCallerRoots), "The dumps lack the GC information of every calling frame, which the runtime reads a frame's roots from.");
         Assert.NotEqual(0, leftOut);
+    }
+
+    private static bool LacksCallerRoots(CorpusCase corpusCase)
+    {
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        var stacks = new ThreadStacks(session.Runtime!, session.Dac, TestContext.Current.CancellationToken);
+        return stacks.Activities.Where(static a => a.Blocking == Blocking.Lock && a.CallerIndex >= 0)
+            .All(a => GcInfoHeader.Of(session, session.Runtime!, a.Frames[a.CallerIndex].InstructionPointer) is { Reading.Missing: true });
     }
 
     /// <summary>

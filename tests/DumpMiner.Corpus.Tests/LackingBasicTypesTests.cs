@@ -36,8 +36,11 @@ public sealed class LackingBasicTypesTests
 
         List<DacFrame> whole = Frames(session.Dac, runtime);
         Assert.Contains(unread, static f => f.Failed);
-        Assert.DoesNotContain(whole, static f => f.Failed);
+        Assert.DoesNotContain(whole, f => f.Failed && !LacksItsVariables(f));
         Assert.Equal(whole.Select(Show), Frames(supplied, runtime).Select(Show));
+
+        // Where the variables of a method's code are is kept with the map from the code to the method's IL.
+        bool LacksItsVariables(DacFrame frame) => OperatingSystem.IsWindows() && CorpusCase.LaterCode(session, frame.InstructionPointer, runtime.GetMethodByInstructionPointer(frame.InstructionPointer)!.MethodDesc) is not null;
     }
 
     /// <summary>

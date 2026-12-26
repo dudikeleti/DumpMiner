@@ -248,7 +248,7 @@ internal static class RuleSupport
             ? OutcomeReason.PlatformNotSupported
             : context.HeapState.Shortfall(HeapAccess.Objects) ?? OutcomeReason.ImageNotFound;
         string why = reason == OutcomeReason.ImageNotFound
-            ? "The dump lacks what names that code, as a dump with the heap that .NET 10 writes on Windows can; a full dump holds it."
+            ? "The dump lacks what names that code, as a dump with the heap that .NET 10 or an earlier version writes on Windows can; a full dump holds it."
             : "DumpMiner finds such code from native frames, in x64 dumps of Windows and Linux that hold the heap.";
         return new(reason, $"{which} managed code, or native code that managed code called, that the runtime's walk of the stack does not show, so {@unchecked} was not checked. {why}");
     }

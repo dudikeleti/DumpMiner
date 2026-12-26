@@ -286,7 +286,8 @@ internal sealed class FaultingValueFinder
             {
                 if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer)
                 {
-                    Agreement shape = throughCall ? ThroughCall(operation, native?.Displacement)
+                    Agreement shape = IsTested(operation, pointer) ? Agreement.Contradicts
+                        : throughCall ? ThroughCall(operation, native?.Displacement)
                         : only is not null ? Agreement.Agrees
                         : native?.Displacement is { } displacement ? Shape(operation, displacement) : Agreement.Unknown;
                     candidates.Add(Weigh(operation, pointer, at, shape, Native));
@@ -300,6 +301,19 @@ internal sealed class FaultingValueFinder
 
             return ([.. candidates.Select(c => c with { Shape = told(c) ? Agreement.Agrees : Agreement.Contradicts })], true);
         }
+    }
+
+    // Whether the way to an operation found that the variable it needs is not null: another one was, then. The value of a field
+    // can have changed since.
+    private static bool IsTested(ScopedOperation operation, ILExpression needed)
+    {
+        ILFlow flow = operation.Scope.Flow;
+        ILExpression variable = needed.Unconverted;
+        return variable is ILArgument or ILLocal && flow.HasOneValue(variable) && flow.Conditions(operation.Index).Any(c => ILExpression.Same(variable, c.IsSet ? c.Value.Unconverted : TextOf(c.Value.Unconverted)));
+
+        // The text that a call found to be neither null nor empty.
+        static ILExpression? TextOf(ILExpression tested) =>
+            tested is ILCall { Method: { Type: "System.String", Name: "IsNullOrEmpty" or "IsNullOrWhiteSpace" }, Arguments: [var text] } ? text.Unconverted : null;
     }
 
     // What the instruction that failed says of the operation it ran for: the call whose object it checked or loaded, or the
@@ -543,9 +557,9 @@ internal sealed class FaultingValueFinder
         {
             Found = first;
         }
-        else if (WithoutCopies([.. distinct.Where(static c => c.Shape == Agreement.Agrees)]) is [{ Origin: Agreement.Fits } fits])
+        else if (WithoutCopies([.. distinct.Where(static c => c.Shape == Agreement.Agrees || c.Origin == Agreement.Fits)]) is [{ Shape: Agreement.Agrees, Origin: Agreement.Fits } fits])
         {
-            // Only this one is needed as the instruction needed it, and is as far into an object as where that got its value.
+            // Only this one is needed as the instruction needed it, and only this one is as far into an object as where that got its value.
             Found = fits;
         }
     }

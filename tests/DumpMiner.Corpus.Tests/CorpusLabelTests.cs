@@ -1427,7 +1427,7 @@ public sealed class CorpusLabelTests
                     {
                         // Only the native frames lead to the finalizer's code, from native code in cooperative mode.
                         Assert.Equal(GCMode.Cooperative, finalizer.GCMode);
-                        if (!NativeStack.Supports(dump.Runtime.DataTarget.DataReader))
+                        if (!NativeStack.Supports(dump.Runtime.DataTarget.DataReader) || CorpusCase.LacksTheCallersName(finalizer))
                         {
                             Assert.Empty(OpenDump.Frames(finalizer));
                             break;
