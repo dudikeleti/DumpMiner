@@ -85,9 +85,9 @@ internal static class CrashFacts
     /// <summary>A shape's method is the one that threw, by the runtime's own stack trace.</summary>
     public static JsonObject Of(CrashShape shape, int managedThreadId, Exception exception)
     {
-        List<DiagnosticMethodInfo> frames = [.. new StackTrace(exception).GetFrames().Select(static f => DiagnosticMethodInfo.Create(f)).OfType<DiagnosticMethodInfo>()];
-        DiagnosticMethodInfo thrower = frames.Find(static f => new AssemblyName(f.DeclaringAssemblyName).Name != CoreLibrary) ?? frames[0];
-        CrashLabel label = new(shape.Exception, $"{thrower.DeclaringTypeName}.{thrower.Name}", shape.Value, shape.Sources);
+        List<MethodBase> frames = [.. new StackTrace(exception).GetFrames().Select(static f => f.GetMethod()).OfType<MethodBase>()];
+        MethodBase thrower = frames.Find(static f => f.DeclaringType!.Assembly.GetName().Name != CoreLibrary) ?? frames[0];
+        CrashLabel label = new(shape.Exception, $"{thrower.DeclaringType!.FullName}.{thrower.Name}", shape.Value, shape.Sources);
         JsonObject crash = Crash(shape.Name, heldOut: false, managedThreadId, exception.GetType().FullName!, label, shape.Run.Method.Module.Assembly);
         crash["expression"] = shape.Expression;
         return crash;

@@ -46,7 +46,9 @@ internal static class ScenarioCatalog
         CrashInCatchScenario.NativeCrash,
         DeadlockScenario.TwoThreads,
         DeadlockScenario.ThreeThreads,
+#if NET9_0_OR_GREATER
         DeadlockScenario.ThreadingLock,
+#endif
         new HostileNamesScenario(),
         SyncOverAsyncScenario.GetResult,
         SyncOverAsyncScenario.Result,
@@ -193,8 +195,10 @@ internal static class ScenarioCatalog
         MemoryCacheScenario.Limited,
         RuntimeCacheScenario.Lasting,
         RuntimeCacheScenario.Expiring,
+#if NET9_0_OR_GREATER
         new RepeatedAssembliesScenario(),
         new AssembliesInUseScenario(),
+#endif
         HotLoopScenario.Endless,
         HotLoopScenario.InProgress,
         CalledByDelegateScenario.BusyWait,
@@ -203,7 +207,9 @@ internal static class ScenarioCatalog
         RegexScenario.Backtracking,
         RegexScenario.BacktrackingCompiled,
         RegexScenario.Scan,
+#if NET9_0_OR_GREATER
         new PasswordHashingScenario(),
+#endif
         new ClosedConnectionScenario(),
         HashCollisionsScenario.StructKeys,
         HashCollisionsScenario.HashMethods,

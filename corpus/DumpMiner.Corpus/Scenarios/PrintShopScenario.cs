@@ -53,8 +53,9 @@ internal sealed class PrintShopScenario : Scenario
     public static PrintShopScenario DeadlockedInBindery { get; } = new(
         "deadlock-through-signals",
         "Deadlocks through a static constructor, an event and a child task",
-        "Four circles in the print shop's bindery. FontUse runs the static constructor of Fonts, which joins FontReader, which calls " +
-        "a method of Fonts and so waits for the static constructor to end. FoldClear holds the lock of a FoldingMachine's sheets and waits " +
+        "Five circles in the print shop's bindery. FontUse runs the static constructor of Fonts, which joins FontReader, which calls " +
+        "a method of Fonts and so waits for the static constructor to end. PaperUse gives a static field of Papers its value, for which it " +
+        "joins PaperReader, which reads that field. FoldClear holds the lock of a FoldingMachine's sheets and waits " +
         "for the event _stopped, which only Stop sets, and FoldStop waits in Stop for that lock. BookClose holds the jobs' lock " +
         "and waits for a task that has ended but for its child, which waits for the lock on the thread BookIndex. DeskClose joins DeskPack, " +
         "which waits for a book on a PackingDesk, and puts the last one there only after that.",
@@ -64,7 +65,7 @@ internal sealed class PrintShopScenario : Scenario
     public static PrintShopScenario SignalsInProgress { get; } = new(
         "signals-in-progress",
         "The waits of deadlock-through-signals, which something else ends (trap)",
-        "The threads of deadlock-through-signals wait in the same calls, but FontReader and BookIndex work for half an hour and need " +
+        "The threads of deadlock-through-signals wait in the same calls, but FontReader, PaperReader and BookIndex work for half an hour and need " +
         "nothing that is held, a timer stops the machine, a StitchingMachine, with SwitchOff, which sets the event without the lock, and " +
         "another timer puts a letter on the desk, a MailDesk. " +
         "A deadlock finding is a false positive.",
@@ -117,10 +118,11 @@ internal sealed class PrintShopScenario : Scenario
     private string[][] ArrangeBindery()
     {
         ReadFonts();
+        ReadPapers();
         ClearMachine();
         CloseBook();
         CloseDesk();
-        return [["FontUse", "FontReader"], ["FoldClear", "FoldStop"], ["BookClose", "BookIndex"], ["DeskClose", "DeskPack"]];
+        return [["FontUse", "FontReader"], ["PaperUse", "PaperReader"], ["FoldClear", "FoldStop"], ["BookClose", "BookIndex"], ["DeskClose", "DeskPack"]];
     }
 
     private JsonNode Circle(string[] threads) => new JsonObject
@@ -285,6 +287,25 @@ internal sealed class PrintShopScenario : Scenario
             found(_deadlocked ? "Garamond" : DoWork("Garamond"));
         };
         Thread use = Run("FontUse", static () => _ = Fonts.Count);
+        reading.Wait();
+        WaitUntilBlocked(use);
+    }
+
+    private void ReadPapers()
+    {
+        using var reading = new ManualResetEventSlim();
+        PaperFolder.Read = () =>
+        {
+            int largest = 0;
+            Thread reader = Run("PaperReader", () =>
+            {
+                reading.Set();
+                largest = _deadlocked ? PaperShelf.Largest() : DoWork(841);
+            });
+            reader.Join();
+            return [420, largest];
+        };
+        Thread use = Run("PaperUse", static () => _ = PaperShelf.Largest());
         reading.Wait();
         WaitUntilBlocked(use);
     }

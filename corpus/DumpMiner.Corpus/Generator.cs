@@ -27,6 +27,10 @@ internal static class Generator
 
     /// <summary>Beside the dump of a program: the program's own files.</summary>
     public const string ProgramDirectoryName = "program";
+
+    /// <summary>The build that only runs when it is named, since its runtime is out of support and need not be installed.</summary>
+    public const string OlderFramework = "net8.0";
+
     private const int SchemaVersion = 2;
     private const int SeriesSchemaVersion = 1;
 
@@ -75,7 +79,7 @@ internal static class Generator
         cases.Sort(static (a, b) => (a.Scenario is null).CompareTo(b.Scenario is null));
 
         var available = AvailableFrameworks();
-        var selected = frameworks.Length == 0 ? available.Keys.Order(StringComparer.Ordinal).ToList() : [.. frameworks];
+        var selected = frameworks.Length == 0 ? available.Keys.Where(static f => f != OlderFramework).Order(StringComparer.Ordinal).ToList() : [.. frameworks];
         foreach (string framework in selected.Where(f => !available.ContainsKey(f)))
         {
             error.WriteLine($"Framework {framework} is not built or cannot run here. Available: {string.Join(", ", available.Keys)}.");

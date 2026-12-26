@@ -49,7 +49,7 @@ var partOption = new Option<CorpusPart?>("--part")
 };
 var frameworkOption = new Option<string[]>("--framework")
 {
-    Description = "Target frameworks to run the scenarios on (default: every framework this tool was built for).",
+    Description = $"Target frameworks to run the scenarios on (default: every framework this tool was built for but {Generator.OlderFramework}).",
     AllowMultipleArgumentsPerToken = true,
 };
 var heapOption = new Option<double>("--heap-gb")

@@ -35,6 +35,27 @@ internal static class Fonts
     public static void Add(string name) => Names.Add(name);
 }
 
+/// <summary>Where the sizes of the paper are, which is known before the first of them is read.</summary>
+internal static class PaperFolder
+{
+    /// <summary>Gives the sizes, and may ask for those that are known already.</summary>
+    public static Func<int[]> Read { get; set; } = static () => [];
+}
+
+/// <summary>The sizes of the shop's paper. It has no static constructor of its own: the field's value is read on another thread.</summary>
+internal static class Papers
+{
+    public static readonly int[] Sizes = PaperFolder.Read();
+}
+
+/// <summary>Takes sheets of a size that the shop has.</summary>
+internal static class PaperShelf
+{
+    /// <summary>Another thread cannot read the field before it has its value.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int Largest() => Papers.Sizes.Max();
+}
+
 /// <summary>A machine that folds sheets, and lets nobody take them while it moves.</summary>
 internal sealed class FoldingMachine
 {

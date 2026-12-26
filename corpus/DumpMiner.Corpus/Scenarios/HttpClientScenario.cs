@@ -327,7 +327,7 @@ internal sealed class HttpClientScenario : Scenario
                 return names.All(static name => GatewayClients.MadeFor(name) == 2);
             },
             "the factory replaced the handler of every name");
-        Task.WaitAll(rotated);
+        Task.WaitAll([.. rotated]);
         GC.Collect(0);
         ScenarioContext.WaitUntil(() => GatewayClients.Disposed >= GatewayNames, "the factory disposed the replaced handlers");
         ShippingClient.DisposeExpired();

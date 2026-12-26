@@ -12,9 +12,9 @@ public static partial class SourceMethod
 {
     /// <summary>The innermost method of <paramref name="program"/> on the stack of an exception, by the runtime's own stack trace; null when it has none.</summary>
     public static string? ThrowerOf(Exception exception, Assembly program) => new StackTrace(exception).GetFrames()
-        .Select(static f => DiagnosticMethodInfo.Create(f))
-        .Where(m => m is not null && new AssemblyName(m.DeclaringAssemblyName).Name == program.GetName().Name)
-        .Select(static m => Of(m!.DeclaringTypeName!, m.Name))
+        .Select(static f => f.GetMethod())
+        .Where(m => m?.DeclaringType is not null && m.DeclaringType.Assembly == program)
+        .Select(static m => Of(m!.DeclaringType!.FullName!, m.Name))
         .FirstOrDefault();
 
     /// <summary>

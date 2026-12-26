@@ -87,6 +87,12 @@ public sealed class WhatIfTests
 
         foreach ((LabelledFinding label, string[] holders, string type) in Held(corpusCase))
         {
+            // Up to .NET 8 the static fields of a generic type are not read, so the dump shows no field to cut.
+            if (corpusCase.RuntimeMajorVersion < 9 && holders.Any(static h => h[..h.LastIndexOf('.')].EndsWith('>')))
+            {
+                continue;
+            }
+
             bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy") && !corpusCase.Facts.ContainsKey("heldByHandles") && !shared.Contains(type);
             List<HeapCut> cuts = [.. holders.Select(holder => Cut(roots, holder))];
             if (cuts.Count > 1)

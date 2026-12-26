@@ -40,6 +40,12 @@ public sealed class FieldRecordsTests
 
         HashSet<string> here = Roots(whole);
         HashSet<string> there = Roots(lacking);
+        if (corpusCase.RuntimeMajorVersion < 9)
+        {
+            // Without the metadata of a module, the library does not say where its thread-static fields are (see StaticStorage).
+            here.RemoveWhere(root => root.StartsWith(nameof(RootKind.ThreadStatic), StringComparison.Ordinal) && !there.Contains(root));
+        }
+
         Assert.True(here.SetEquals(there), $"Only with the program's files: {string.Join(", ", here.Except(there).Take(10))}. Only without: {string.Join(", ", there.Except(here).Take(10))}.");
     }
 

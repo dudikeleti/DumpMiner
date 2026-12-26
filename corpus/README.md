@@ -38,7 +38,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `threading-lock-deadlock` | the two-thread deadlock on `System.Threading.Lock` instances instead of `lock (account)` | live |
 | `deadlock-lock-and-tasks` | `DayClose.Close` holds the lock on a `DayBook` and waits in `Task.WaitAll` for four bookings, each of which needs that lock: a deadlock with a single lock | live |
 | `deadlock-mixed-waits` | six deadlocks of a print shop's threads, each through something other than a `lock`: a `ReaderWriterLockSlim` held to write, a cancellation callback whose registration is being disposed, `Thread.Join`, an async method that continues a `Task.Run`, a reader kept out by a waiting writer, and a `Task.Wait` that gives up after half an hour | live |
-| `deadlock-through-signals` | four deadlocks in the print shop's bindery: `FontUse` runs the static constructor of `Fonts`, which joins `FontReader`, which waits for that constructor to end; `FoldClear` holds a lock and waits for an event that only `FoldingMachine.Stop` sets, and `FoldStop` waits in `Stop` for the lock; `BookClose` holds a lock and waits for a task that has run but for its child task, which waits for the lock on `BookIndex`; `DeskClose` joins `DeskPack`, which waits with `Monitor.Wait` for a book that `DeskClose` puts on the `PackingDesk` only after that | live |
+| `deadlock-through-signals` | five deadlocks in the print shop's bindery: `FontUse` runs the static constructor of `Fonts`, which joins `FontReader`, which waits for that constructor to end; `PaperUse` gives a static field of `Papers` its value, for which it joins `PaperReader`, which reads that field; `FoldClear` holds a lock and waits for an event that only `FoldingMachine.Stop` sets, and `FoldStop` waits in `Stop` for the lock; `BookClose` holds a lock and waits for a task that has run but for its child task, which waits for the lock on `BookIndex`; `DeskClose` joins `DeskPack`, which waits with `Monitor.Wait` for a book that `DeskClose` puts on the `PackingDesk` only after that | live |
 | `writer-lock-contention` | eight threads wait to read a `DepartureBoard` whose `ReaderWriterLockSlim` the thread `TimetableImport` holds to write for ten minutes, while it imports a timetable; five more wait to read a `FareTable` whose lock the thread `FareAudit` holds in upgradeable mode, in `PriceOf`, the method in which they wait | live |
 | `named-mutex-contention` | six lanes of a weighbridge wait in `Weighbridge.Record` for a `Mutex` with a name, which another class keeps in a static field and the thread `Archiver` holds in `WeighingArchive.Compress` | live |
 | `mutex-contention` | five tills wait for the `Mutex` of a `ReceiptPrinter` in `Print`, the method in which a sixth till holds it | live |
@@ -80,7 +80,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `lock-held-over-task` | trap: `DayClose.Close` holds the lock on a `DayBook` while it waits in `Task.WaitAll` for a ten-minute export that needs no lock; four threads wait for the lock until then | live |
 | `mixed-waits-in-progress` | trap: the threads of `deadlock-mixed-waits` hold the same locks and wait in the same calls, but the last one of each cycle works for half an hour and needs no lock | live |
-| `signals-in-progress` | trap: the threads of `deadlock-through-signals` wait in the same calls, but `FontReader` and `BookIndex` work for half an hour and need nothing that is held, a timer stops the `StitchingMachine` in `SwitchOff`, which sets the event without the lock, and another timer puts a letter on the `MailDesk` that `DeskPack` waits at | live |
+| `signals-in-progress` | trap: the threads of `deadlock-through-signals` wait in the same calls, but `FontReader`, `PaperReader` and `BookIndex` work for half an hour and need nothing that is held, a timer stops the `StitchingMachine` in `SwitchOff`, which sets the event without the lock, and another timer puts a letter on the `MailDesk` that `DeskPack` waits at | live |
 | `object-headers` | none (control case): one object in each state of its header: untouched; a thin lock that thread `Clerk` entered three times; a hash code; a hash code and a lock that `Clerk` entered twice, which share a sync block; a lock that `Holder` holds and `Queued` waits for; a `Monitor.Wait` by `Sleeper`; and `GC.SuppressFinalize`. On .NET Framework, strings whose characters the runtime has noted in their header | live |
 | `memory-shapes` | none (control case): arrays and strings of each shape the runtime lays out differently (a 2 by 3 `int[,]` whose indexes start at 5 and 10, a `long[*]` whose index starts at 7, a 3-dimensional array, jagged, struct and reference arrays, a 5-byte array, a string with a surrogate pair, an empty string), a strong, a pinned, a weak and a resurrection-tracking weak GC handle, and a `ConditionalWeakTable` entry, which is a dependent handle | live |
 | `type-layouts` | none (control case): structs of each layout the runtime makes differently, each as a field of `Layouts.Holder`, in an array and boxed: a sequential struct with a byte, a reference and a short, which .NET 10 and 11 reorder, the reference first; one with explicit offsets whose fields overlap; one packed to 1 byte; and one that holds two others inline, one of them with a reference. Also a `Nullable<int>` and an array of them, a class with a finalizer, a class that implements an interface, and an object of a type that a collectible assembly (`RunAndCollect`) defines | live |
@@ -369,8 +369,7 @@ calls protects are among them, as traps.
 10 of the 35 are held out like those above.
 
 Each scenario other than the UI ones runs once per target framework of the
-generator (currently .NET 10 and .NET 11), so every problem is captured on each
-supported runtime. The scenarios with async methods run once more for .NET 11,
+generator (currently .NET 10 and .NET 11), so every problem is captured on both. The scenarios with async methods run once more for .NET 11,
 from a build in which the compiler makes no state machines and the runtime
 suspends the methods itself (runtime async): `net11.0-runtime-async`, which every
 build of the generator for .NET 11 also makes
@@ -383,6 +382,15 @@ the generator's Windows builds (`net10.0-windows`, `net11.0-windows` and
 else. `generate` asks each build which
 scenarios it hosts, and fails when a scenario named with `--scenario` runs on
 none of the selected builds.
+
+`--framework net8.0` runs the scenarios on .NET 8, for which it needs the .NET 8
+and ASP.NET Core 8 runtimes. That runtime keeps much of what the rules read in
+another place: static fields, the frames of a throw and of the runtime's own
+waits, the types behind HTTP, channels and tasks. A run without `--framework`
+leaves it out, and jobs of their own in CI make those dumps and check them against the
+same labels. What .NET 8 does not have does not run there: `System.Threading.Lock`
+in `threading-lock`, and the assemblies that `repeated-assemblies`, `assemblies-in-use` and
+`password-hashing` write while they run.
 
 ## Series
 

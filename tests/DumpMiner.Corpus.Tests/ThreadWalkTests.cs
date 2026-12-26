@@ -83,6 +83,7 @@ public sealed class ThreadWalkTests
             }
         }
 
+        Assert.SkipWhen(throwing == 0 && corpusCase.RuntimeMajorVersion < 10, "The runtime keeps the registers in another kind of frame.");
         Assert.NotEqual(0, throwing);
         // Code that the JIT did not optimize keeps its variables on the stack.
         Assert.True(inRegisters > 0 || corpusCase is not { Architecture: "x64", Scenario: "crash-programs-hot" }, "No frame refers to an object through a register.");
@@ -90,7 +91,7 @@ public sealed class ThreadWalkTests
 
     // The exception keeps where each method was: the instruction that was refused, or a place inside the call that did not
     // return. The walk gives where that call returns to instead, so the two are the same only for the former, and the code
-    // before that can belong to another statement.
+    // before that can belong to another statement. Before .NET 9 the exception keeps the byte before the former too.
     [Theory]
     [MemberData(nameof(AllCrashes))]
     public void The_line_of_a_crash_is_the_one_that_the_exception_kept(string id)
@@ -113,14 +114,16 @@ public sealed class ThreadWalkTests
 
             crashes++;
             bool ofFault = frames[at - 1].FrameName == ThreadWalk.FaultFrameName;
-            refused += ofFault && frames[at].InstructionPointer == kept.InstructionPointer ? 1 : 0;
-            inHelper += ofFault && frames[at].InstructionPointer != kept.InstructionPointer ? 1 : 0;
             ulong read = ThreadWalk.CodeAddress(frames[at], frames[at - 1]);
-            Assert.True(read == kept.InstructionPointer, $"Thread {thread.ManagedThreadId}, {method.Signature}: read at {read:x}, and the exception kept {kept.InstructionPointer:x}.");
+            bool ofInstruction = ofFault && read == frames[at].InstructionPointer;
+            refused += ofInstruction ? 1 : 0;
+            inHelper += ofFault && !ofInstruction ? 1 : 0;
+            Assert.True(read == kept.InstructionPointer || (ofInstruction && corpusCase.RuntimeMajorVersion < 9 && read == kept.InstructionPointer + 1),
+                $"Thread {thread.ManagedThreadId}, {method.Signature}: read at {read:x}, and the exception kept {kept.InstructionPointer:x}.");
 
             // The whole report takes long to read: only where the byte before belongs to other IL.
-            int? offset = StackReport.IlOffset(method, kept.InstructionPointer, session).Offset;
-            if (offset != StackReport.IlOffset(method, kept.InstructionPointer - 1, session).Offset)
+            int? offset = StackReport.IlOffset(method, read, session).Offset;
+            if (offset != StackReport.IlOffset(method, read - 1, session).Offset)
             {
                 StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
                 ThreadFrame frame = Assert.Single(report.Frames!.Items, f => f.Kind == FrameKind.Managed && f.StackPointer == Hex.Address(kept.StackPointer));

@@ -43,7 +43,7 @@ public sealed class StackReportTests
             // ClrMD names no dynamic method, whose code the runtime makes outside every module; the runtime's library, when
             // DumpMiner uses it, does. ClrMD can also report a frame of no method in native code: that is no frame.
             // The walk stops at a depth, as on a stack that overflowed, and the report says so.
-            ClrStackFrame[] runtimeWalk = [.. ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1)];
+            ClrStackFrame[] runtimeWalk = [.. ThreadWalk.Frames(thread, includeContext: corpusCase.RuntimeMajorVersion < 9, maxFrames: ClrMapping.MaxStackDepth + 1)];
             bool cut = runtimeWalk.Length > ClrMapping.MaxStackDepth;
             ClrStackFrame[] frames = [.. runtimeWalk.Take(ClrMapping.MaxStackDepth).Where(f => f.Kind == ClrStackFrameKind.Runtime || f.Kind == ClrStackFrameKind.ManagedMethod
                 && (f.Method is not null || session.Dac is not null && f.InstructionPointer != 0 && !modules.Any(m => f.InstructionPointer - m.Base < m.Size)))];
@@ -229,8 +229,11 @@ public sealed class StackReportTests
 
                 // Only a frame at the thread's own stack pointer stands at an instruction, and one whose instruction the
                 // processor refused: the exception keeps that address. Every other waits for a call to return.
+                // Before .NET 9 it keeps the one before it, as it does for a call: there the thread's registers tell.
                 bool refused = walked > 0 && items[walked - 1].Name == ThreadWalk.FaultFrameName
-                    && thread.CurrentException?.StackTrace is [var kept, ..] && (kept.StackPointer, kept.InstructionPointer) == (Address(frame.StackPointer), Address(frame.InstructionPointer));
+                    && (corpusCase.RuntimeMajorVersion < 9
+                        ? ThreadWalk.CodeAddress(frames[walked], frames[walked - 1]) == Address(frame.InstructionPointer)
+                        : thread.CurrentException?.StackTrace is [var kept, ..] && (kept.StackPointer, kept.InstructionPointer) == (Address(frame.StackPointer), Address(frame.InstructionPointer)));
                 ulong at = Address(frame.InstructionPointer) - (refused || (walked == 0 && Address(frame.StackPointer) == registers.StackPointer) ? 0UL : 1UL);
                 // The wrapper of an async method runs none of its IL, so a map to IL is to other IL.
                 if (IsAsyncWrapper(session, method, metadata) is { } wrapper)
