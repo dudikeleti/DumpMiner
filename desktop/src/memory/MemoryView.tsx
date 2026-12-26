@@ -318,7 +318,7 @@ function Part({
     total: number;
     /** Whether it is a part of the whole, which the bar draws, rather than a part of a part. */
     top?: boolean;
-    /** How many threads .NET knows, which the Report counts. */
+    /** How many live .NET threads there are, which the Report counts. */
     dotnetThreads?: number | null;
     os?: MemoryReport['dump']['os'];
     /** The share of the private memory the Report gives native memory, where the list gives a share of the committed memory. */
@@ -368,7 +368,7 @@ function Part({
                 <p className="small mute">
                     {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}.
                     {nativeShare !== null &&
-                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${String(nativeShare.percent)}% of ${bytes(nativeShare.privateBytes)} of private memory${privateBytes !== null && nativeShare.privateBytes < privateBytes ? `, which, like the ${bytes(nativeShare.nativeBytes)}, leaves out native pages that hold no data${category.missingBytes ? ' or that the dump lacks' : ''}` : ''}. The ${share(size, total)} above is of all the memory the process committed.`}{' '}
+                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${share(nativeShare.nativeBytes, nativeShare.privateBytes)} of ${bytes(nativeShare.privateBytes)} of private memory${privateBytes !== null && nativeShare.privateBytes < privateBytes ? `, which, like the ${bytes(nativeShare.nativeBytes)}, leaves out native pages that hold no data${category.missingBytes ? ' or that the dump lacks' : ''}` : ''}. The ${share(size, total)} above is of all the memory the process committed.`}{' '}
                     A native leak or a native cache shows up here while the .NET heap stays small.
                 </p>
             )}
@@ -376,7 +376,7 @@ function Part({
                 <p className="small mute">
                     The room the threads set aside for their calls. Each thread has its own size, which the program or the runtime chose when the thread
                     started, so this total does not tell what one thread costs. It counts every thread of the process, native ones too
-                    {dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'thread')} .NET knows`}.
+                    {dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'live .NET thread')}`}.
                     {os === 'linux' && ' On Linux a stack counts in full, as the room it was given, though a thread writes only the part it uses.'} It grows
                     with the number of threads, not with the data the program keeps.
                 </p>
@@ -415,13 +415,19 @@ function Sizes({ live, composition }: { live: number; composition: MemoryReport 
         <p className="small mute">
             Sizes of the heap count different things: the live objects, {bytes(live)}, are those still in use
             {gc !== null && gc > live && `; the GC holds ${bytes(gc)}, with objects it has not freed yet, free space and its own tables`}. An owner&apos;s size
-            counts every object that only it keeps alive. Where a check of the Report says &ldquo;at least&rdquo;, it counts only objects that a single
-            reference holds, so an object that two of the owner&apos;s own objects reference, such as a dictionary&apos;s key, counts here but not there.
+            counts every object that one of its objects alone keeps alive. An owner of several objects can free more when all of them go, as what-if shows,
+            since what only several of them together keep alive is not in its size. Where a check of the Report says &ldquo;at least&rdquo;, it counts only
+            objects that a single reference holds, so an object that two of the owner&apos;s own objects reference, such as a dictionary&apos;s key, counts here
+            but not there.
         </p>
     );
 }
 
 const rootWords = (root: Owner['root'], names: Names): string => {
+    if (root.kind === 'multiple') {
+        return 'several roots together';
+    }
+
     const name = rootName(root);
     return root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)}${name === null ? '' : ` ${names.member(name)}`}`;
 };
@@ -458,8 +464,8 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
                             <b className="owner-root" title={top.root.name ?? undefined}>
                                 {rootWords(top.root, names).replace(/^./, (c) => c.toUpperCase())}
                             </b>{' '}
-                            keeps <b>{bytes(top.retainedBytes)}</b> alive: {share(top.retainedBytes, heap.liveBytes)} of the {bytes(heap.liveBytes)} in{' '}
-                            {plural(heap.liveObjects, 'live object')}.
+                            {top.root.kind === 'multiple' ? 'keep' : 'keeps'} <b>{bytes(top.retainedBytes)}</b> alive:{' '}
+                            {share(top.retainedBytes, heap.liveBytes)} of the {bytes(heap.liveBytes)} in {plural(heap.liveObjects, 'live object')}.
                         </>
                     )}
                 </p>
@@ -483,7 +489,9 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
             )}
             {!treemap && owners !== null && owners.items.length > 0 && heap !== null && <OwnerTree items={owners.items} live={heap.liveBytes} />}
             {heap !== null && heap.sharedBytes > 0 && (
-                <p className="small mute">{bytes(heap.sharedBytes)} is kept alive only by several roots together, so no single owner holds it.</p>
+                <p className="small mute">
+                    {bytes(heap.sharedBytes)} is kept alive only by several roots together, so letting go of one of them frees none of it.
+                </p>
             )}
             {owners !== null && (
                 <p className="small mute">

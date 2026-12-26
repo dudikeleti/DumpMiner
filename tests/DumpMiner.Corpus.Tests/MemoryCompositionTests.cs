@@ -47,6 +47,22 @@ public sealed class MemoryCompositionTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Code_is_the_memory_of_the_JIT_compilers_heaps(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        long code = (long)Assert.NotNull(Category(MemoryComposition.Measure(session, cancellationToken: TestContext.Current.CancellationToken), MemoryCategory.Code).Bytes);
+
+        // The heaps that SOS's eeheap lists. A Windows dump leaves out pages of theirs that the process had committed.
+        LoaderHeap[] heaps = [.. RuntimeReport.ReadDomains(session, TestContext.Current.CancellationToken).CodeManagers!.SelectMany(static m => m.Heaps)];
+        long inDump = heaps.Sum(static h => Math.Min(h.Size, h.InDumpBytes));
+        Assert.NotEqual(0, inDump);
+        Assert.InRange(code, inDump, OperatingSystem.IsWindows() ? heaps.Sum(static h => h.Size) : inDump);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void The_committed_total_matches_what_the_operating_system_reported(string id)
     {
         var corpusCase = CorpusCase.Load(id);
@@ -184,7 +200,7 @@ public sealed class MemoryCompositionTests
 
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = session.Runtime!;
-        IReadOnlyList<NativeBlock> blocks = MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, runtime, new MemoryOptions(), TestContext.Current.CancellationToken).Unclaimed!;
+        IReadOnlyList<NativeBlock> blocks = MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, runtime, session.Dac, new MemoryOptions(), TestContext.Current.CancellationToken).Unclaimed!;
         var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken);
         NativeAllocationScan scan = NativeMemoryRule.Allocations(runtime, session.MemoryMap!, blocks, o => heap.IsLive(o.Address), TestContext.Current.CancellationToken)!;
 
@@ -314,7 +330,7 @@ public sealed class MemoryCompositionTests
     private static (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Measure(string path, DumpOpenOptions options)
     {
         using var session = DumpSession.Open(path, options, TestContext.Current.CancellationToken);
-        return MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, new MemoryOptions(), TestContext.Current.CancellationToken);
+        return MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, session.Dac, new MemoryOptions(), TestContext.Current.CancellationToken);
     }
 
     private static int ManagedThreadsInDump(CorpusCase corpusCase)
