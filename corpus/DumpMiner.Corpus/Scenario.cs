@@ -51,8 +51,8 @@ internal abstract class Scenario
     public virtual bool OnDemand => false;
 
     /// <summary>
-    /// Whether the dump holds all the memory of the process: on Linux a dump with the heap leaves out what the process may
-    /// only read, unless the runtime needs it.
+    /// Whether the dump holds all the memory of the process: a dump with the heap leaves out what the process may only read,
+    /// unless the runtime needs it.
     /// </summary>
     public virtual bool FullDump => false;
 
