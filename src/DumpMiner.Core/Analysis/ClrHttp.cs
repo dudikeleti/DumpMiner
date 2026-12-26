@@ -87,8 +87,11 @@ internal static class ClrHttp
     // HttpInvoker.
     private static readonly string[] NextHandler = ["_poolManager", "_underlyingHandler", "_handler", "_innerHandler", "_initialInnerHandler", "<HttpInvoker>k__BackingField"];
 
-    // The pool's lists of connections that can take another request.
-    private static readonly string[] AvailableConnections = ["_availableHttp2Connections", "_availableHttp3Connections"];
+    private const string AvailableHttp2Connections = "_availableHttp2Connections";
+
+    // The pool's lists of connections that can take another request. .NET 9 put the HTTP/1.1 ones in the stack
+    // _http11Connections instead.
+    private static readonly string[] AvailableConnections = ["_availableHttp11Connections", AvailableHttp2Connections, "_availableHttp3Connections"];
 
     // The streams a connection reads through, one around the other, such as TLS around a socket's: the limit guards only
     // against a program's own stream that references many others.
@@ -161,8 +164,14 @@ internal static class ClrHttp
         }
 
         if (!ClrMapping.TryReadReference(ssl, "<LocalCertificateSelectionCallback>k__BackingField", out ClrObject selector) ||
-            !ClrMapping.TryReadReference(ssl, "<ClientCertificates>k__BackingField", out ClrObject certificates) ||
-            !ClrMapping.TryReadReference(ssl, "<ClientCertificateContext>k__BackingField", out ClrObject context))
+            !ClrMapping.TryReadReference(ssl, "<ClientCertificates>k__BackingField", out ClrObject certificates))
+        {
+            return null;
+        }
+
+        // .NET 8 added the certificate context and _allowTlsResume, so options with neither are of an earlier runtime.
+        if (!ClrMapping.TryReadReference(ssl, "<ClientCertificateContext>k__BackingField", out ClrObject context) &&
+            ssl.Type?.GetFieldByName("_allowTlsResume") is not null)
         {
             return null;
         }
@@ -230,24 +239,23 @@ internal static class ClrHttp
     }
 
     /// <summary>
-    /// What a pool's connections do. A pool counts its HTTP/1.1 connections, and keeps the idle ones in a stack: the
-    /// others serve a request, which they do until its response has been read. An HTTP/2 connection counts the requests it
+    /// What a pool's connections do. A pool counts its HTTP/1.1 connections, and keeps the idle ones apart: the others
+    /// serve a request, which they do until its response has been read. An HTTP/2 connection counts the requests it
     /// serves, and leaves the pool's list while it has no room for another. Null when the pool does not have the counts
-    /// of .NET 10 and 11.
+    /// of .NET 6 and later.
     /// </summary>
     public static ConnectionUse? Use(ClrObject pool)
     {
         if (!pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) || !pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) ||
             !pool.TryReadField("_associatedHttp2ConnectionCount", out int http2) || !pool.TryReadField("_pendingHttp2Connection", out bool pendingHttp2) ||
-            !pool.TryReadField("_associatedHttp3ConnectionCount", out int http3) || !pool.TryReadField("_pendingHttp3Connection", out bool pendingHttp3) ||
-            !pool.TryReadObjectField("_http11Connections", out ClrObject idle) || !idle.IsValid || StackCount(idle, connections) is not { } idleCount)
+            UsesHttp3(pool) is not { } http3 || IdleCount(pool, connections) is not { } idle)
         {
             return null;
         }
 
         ConnectionUse http2Use = http2 > 0 ? Http2Use(pool, http2) : ConnectionUse.None;
-        return pending > 0 || connections > idleCount || pendingHttp2 || http2Use == ConnectionUse.Serving ? ConnectionUse.Serving
-            : http2Use == ConnectionUse.Unknown || http3 > 0 || pendingHttp3 ? ConnectionUse.Unknown
+        return pending > 0 || connections > idle || pendingHttp2 || http2Use == ConnectionUse.Serving ? ConnectionUse.Serving
+            : http2Use == ConnectionUse.Unknown || http3 ? ConnectionUse.Unknown
             : connections > 0 || http2 > 0 ? ConnectionUse.Idle
             : ConnectionUse.None;
     }
@@ -296,8 +304,7 @@ internal static class ClrHttp
     /// </summary>
     public static int? AllTaken(ClrObject pool) =>
         pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) && pool.TryReadField("_maxHttp11Connections", out int most) && connections > 0 && connections >= most &&
-        pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) && pending == 0 &&
-        pool.TryReadObjectField("_http11Connections", out ClrObject idle) && idle.IsValid && StackCount(idle, connections) == 0
+        pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) && pending == 0 && IdleCount(pool, connections) == 0
             ? connections
             : null;
 
@@ -495,7 +502,7 @@ internal static class ClrHttp
     private static ConnectionUse Http2Use(ClrObject pool, int connections)
     {
         int available = 0;
-        foreach (ClrObject connection in ListItems(pool, AvailableConnections[0]))
+        foreach (ClrObject connection in ListItems(pool, AvailableHttp2Connections))
         {
             if (!connection.TryReadField("_streamsInUse", out uint requests))
             {
@@ -513,7 +520,7 @@ internal static class ClrHttp
         return available < connections ? ConnectionUse.Serving : ConnectionUse.Idle;
     }
 
-    // The connections that wait in a pool for a request: HTTP/1.1 ones in a ConcurrentStack, the others in a list.
+    // The connections that wait in a pool for a request: since .NET 9 HTTP/1.1 ones in a ConcurrentStack, the others in a list.
     private static IEnumerable<ClrObject> IdleConnections(ClrObject pool)
     {
         int count = pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) ? connections : 0;
@@ -545,6 +552,17 @@ internal static class ClrHttp
         ClrArray array = items.AsArray();
         return Enumerable.Range(0, Math.Min(size, array.Length)).Select(i => array.GetObjectValue(i)).Where(static o => o.IsValid);
     }
+
+    // .NET 9 changed how a pool keeps its HTTP/3 and its idle HTTP/1.1 connections; the second read of each is of an earlier pool.
+    private static bool? UsesHttp3(ClrObject pool) =>
+        pool.TryReadField("_associatedHttp3ConnectionCount", out int count) && pool.TryReadField("_pendingHttp3Connection", out bool pending) ? count > 0 || pending
+            : ClrMapping.TryReadReference(pool, "_http3Connection", out ClrObject connection) ? connection.IsValid
+            : null;
+
+    private static int? IdleCount(ClrObject pool, int connections) =>
+        pool.TryReadObjectField("_http11Connections", out ClrObject stack) && stack.IsValid ? StackCount(stack, connections)
+            : pool.TryReadObjectField("_availableHttp11Connections", out ClrObject list) && list.IsValid && list.TryReadField("_size", out int size) ? size
+            : null;
 
     // A ConcurrentStack is a linked list of nodes; null when it cannot be read or holds more than max items.
     private static int? StackCount(ClrObject stack, int max)

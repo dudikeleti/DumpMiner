@@ -609,6 +609,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
   or a handler without `leave`, and no longer reports a method that works as broken
   because its local variables' signature, or a method it calls, was added too.
+- DM0106 reads the HTTP handlers of .NET 6 to 8. On .NET 6 and 7 it failed or
+  missed most dropped handlers. On .NET 8 it missed the ones that only idle
+  connections kept, and counted a handler as dropped while a response was still
+  read from it.
 
 ## [2.2.0] - 2026-12-23
 
