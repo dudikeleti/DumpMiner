@@ -51,7 +51,6 @@ public sealed class ThreadRuleTests
             (RuleOutcome, OutcomeReason?) outcome = findings.Count > 0 ? (RuleOutcome.Found, null)
                 : run is { RuleId: "DM0007", Message: not RuleSupport.NoThreadPoolThreads } && corpusCase.IsNetFramework ? (RuleOutcome.Inconclusive, OutcomeReason.RuntimeNotSupported)
                 : CorpusCase.NeedsNativeFrames(run) ? (RuleOutcome.Inconclusive, OutcomeReason.PlatformNotSupported)
-                : corpusCase.LacksTheFinalizersName(run) ? (RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound)
                 : (RuleOutcome.RuledOut, null);
             Assert.Equal(outcome, (run.Outcome, run.ReasonCode));
         });
@@ -556,7 +555,7 @@ public sealed class ThreadRuleTests
         RuleRun run = report.Rules.Single(r => r.RuleId == "DM0005");
         if (corpusCase.Scenario is "finalizer-native-sleep" or "finalizer-short-call")
         {
-            bool read = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "macos" && !corpusCase.LacksTheFinalizersName(run);
+            bool read = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "macos";
             Assert.Equal(read ? RuleOutcome.RuledOut : RuleOutcome.Inconclusive, run.Outcome);
             if (corpusCase.Scenario == "finalizer-short-call" && !read)
             {

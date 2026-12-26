@@ -18,6 +18,8 @@ public sealed class ThreadWalkTests
 
     public static TheoryData<string> AllCrashes => CorpusCase.CrashIds();
 
+    public static TheoryData<string> NativeCalls => [.. CorpusCase.IdsOf("finalizer-short-call")];
+
     // For a thread on whose stack the runtime's walk finds no frame, ClrMD gives what was last in a shared buffer. Here that
     // is always a method of another thread, as after a walk of the main thread, whose outermost frame is Main's. The
     // runtime's library, asked for the same walk, tells which method a thread is in, if any. It gives no walk of a thread whose
@@ -43,13 +45,58 @@ public sealed class ThreadWalkTests
 
             (ulong, ulong)? expected = (session.Dac.Frames(thread.OSThreadId, found) ?? [])
                 .Where(f => runtime.GetMethodByInstructionPointer(f.InstructionPointer) is not null)
-                .Select(static f => ((ulong, ulong)?)(f.StackPointer, f.InstructionPointer)).FirstOrDefault();
+                .Select(static f => ((ulong, ulong)?)(f.StackPointer, f.InstructionPointer)).FirstOrDefault()
+                ?? NamedCaller(thread);
             Assert.True(expected == found, $"Thread {thread.ManagedThreadId}: {found}, and the runtime's library says {expected}.");
         }
+
+        // Where the library cannot walk from the managed code that called native code, as the test below has it.
+        static (ulong, ulong)? NamedCaller(ClrThread thread) =>
+            (thread.Runtime.DataTarget.DataReader as WalkContextReader)?.ManagedCaller(thread.OSThreadId) is { } caller && thread.Runtime.GetMethodByInstructionPointer(caller.Rip) is not null
+                ? (caller.StackPointer, caller.Rip)
+                : null;
 
         static bool IsMethod(ClrStackFrame frame) => frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null };
 
         static (ulong, ulong) Position(ClrStackFrame frame) => (frame.StackPointer, frame.InstructionPointer);
+    }
+
+    // A heap dump that .NET 8 writes on Windows can lack the unwind information of the method that called native code, which is
+    // right behind the method's code. The library then walks nothing, and the thread would look as if it ran no .NET code.
+    [Theory]
+    [MemberData(nameof(NativeCalls))]
+    public void The_caller_of_native_code_is_shown_where_the_library_cannot_walk_from_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(OperatingSystem.IsLinux() && corpusCase.Architecture == "x64", "Memory is taken out of an x64 Linux core only.");
+        (string? caller, string? message, ulong end) = Finalizer(corpusCase.DumpPath);
+        Assert.NotNull(caller);
+
+        string copy = Path.GetTempFileName();
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy, overwrite: true);
+            DumpMemory.Hide(copy, [(end, end + 8)]);
+
+            Assert.Equal((caller, message, end), Finalizer(copy, walks: false));
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+
+        (string? Caller, string? Message, ulong End) Finalizer(string path, bool walks = true)
+        {
+            using OpenDump dump = corpusCase.Open(path);
+            ClrThread finalizer = dump.Runtime.Threads.Single(static t => t.IsFinalizer);
+            Assert.Equal(walks, finalizer.EnumerateStackTrace().Any());
+            ClrStackFrame frame = ThreadWalk.Frames(finalizer).First();
+            AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(path, new AnalysisOptions { Dump = corpusCase.OpenOptions }, TestContext.Current.CancellationToken);
+
+            using var session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            DacCodeHeader code = session.Dac!.CodeHeaderAt(frame.InstructionPointer)!;
+            return (frame.Method?.Signature, report.Rules.Single(static r => r.RuleId == "DM0005").Message, (code.Start + code.Size + 3) & ~3UL);
+        }
     }
 
     // The library of .NET 10 crashes the test, too, when it reads the registers of code that threw from its own memory.

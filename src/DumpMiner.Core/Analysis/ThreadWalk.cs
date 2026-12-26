@@ -26,10 +26,11 @@ internal static class ThreadWalk
 
     /// <summary>
     /// The frames the runtime's walk lists for <paramref name="thread"/>, innermost first; none where it finds none, as on a
-    /// thread that runs only native code, and where the dump lost the stack. For such a thread ClrMD gives one, from a buffer that nothing was written to: what
-    /// was read last into that memory, such as the outermost frame of the thread walked before, <c>Main</c> among them. A
-    /// walk starts in managed code only where the thread's registers stand (or those of its <see cref="ManagedCallers"/>), and
-    /// otherwise at a frame of the runtime.
+    /// thread that runs only native code, and where the dump lost the stack. For such a thread ClrMD gives one, from a buffer
+    /// that nothing was written to: what was read last into that memory, such as the outermost frame of the thread walked
+    /// before, <c>Main</c> among them. A walk starts in managed code only where the thread's registers stand (or those of its
+    /// <see cref="ManagedCallers"/>), and otherwise at a frame of the runtime. Where the library cannot walk from the managed
+    /// caller, that is the one frame.
     /// </summary>
     /// <param name="thread">The thread.</param>
     /// <param name="includeContext">Whether to read each frame's registers.</param>
@@ -42,7 +43,29 @@ internal static class ThreadWalk
         }
 
         IEnumerable<ClrStackFrame> frames = maxFrames is { } most ? thread.EnumerateStackTrace(includeContext, most) : thread.EnumerateStackTrace(includeContext);
-        return frames.Take(2).ToArray() is [{ Kind: ClrStackFrameKind.ManagedMethod } only] && !IsWhereItStarts(thread, only) ? [] : frames;
+        return frames.Take(2).ToArray() switch
+        {
+            [] => ManagedCaller(thread),
+            [{ Kind: ClrStackFrameKind.ManagedMethod } only] when !IsWhereItStarts(thread, only) => ManagedCaller(thread),
+            _ => frames,
+        };
+    }
+
+    // The library starts no walk at code whose unwind information the dump lacks, as a heap dump that .NET 8 writes on
+    // Windows can. The native frames lead to that code even so, and its method can have a name.
+    private static ClrStackFrame[] ManagedCaller(ClrThread thread)
+    {
+        if (thread.Runtime.DataTarget.DataReader is not WalkContextReader walk
+            || walk.ManagedCaller(thread.OSThreadId) is not { } caller
+            || thread.Runtime.GetMethodByInstructionPointer(caller.Rip) is not { } method)
+        {
+            return [];
+        }
+
+        byte[] context = new byte[Marshal.SizeOf<AMD64Context>()];
+        return walk.GetThreadContext(thread.OSThreadId, AMD64Context.Context | AMD64Context.ContextControl | AMD64Context.ContextInteger, context)
+            ? [new ClrStackFrame(thread, context, caller.Rip, caller.StackPointer, ClrStackFrameKind.ManagedMethod, method, frameName: null)]
+            : [];
     }
 
     /// <summary>
