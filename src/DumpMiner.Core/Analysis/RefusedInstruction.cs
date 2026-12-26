@@ -40,11 +40,12 @@ internal static class RefusedInstruction
 
         // The runtime passes on what happens in a stub, which reads the object of the call, and in the helpers that write
         // memory. All others give the exception a frame of their own, or end the process.
-        bool own = next is { } instruction && UsesNull(instruction, registers);
+        Register? pointer = next is { } instruction ? NullPointer(instruction, registers) : null;
+        bool own = pointer is not null;
         (Register first, Register second) = memory.TargetPlatform == OSPlatform.Windows ? (Register.RCX, Register.RDX) : (Register.RDI, Register.RSI);
         bool called = calls.Any(c => c.Helper is { } helper && Contains(helper, "ByRef") ? IsNull(registers, Register.RSI) || IsNull(registers, Register.RDI)
             : IsNull(registers, first) || (c.Helper is { } copies && Contains(copies, "MemCpy") && IsNull(registers, second)));
-        return called && calls.Any(static c => c is { Method: null, Helper: null }) ? (own ? null : false)
+        return called && calls.Any(static c => c is { Method: null, Helper: null }) ? (!own ? false : IsLostByCalls(pointer!.Value) ? true : null)
             : called && calls.Any(static c => Writes(c.Helper)) ? false
             : own;
     }
@@ -106,19 +107,24 @@ internal static class RefusedInstruction
         return read > 0 && Decoder.Create(64, bytes.AsSpan(0, read).ToArray(), address).Decode() is { IsInvalid: false } instruction ? instruction : null;
     }
 
-    // Whether an instruction reads or writes where nothing is, as next to a null reference.
-    private static bool UsesNull(in Instruction instruction, X64Registers registers)
+    // The register from which an instruction reads or writes where nothing is, as next to a null reference; none when the address
+    // needs no register, and null when it reads and writes elsewhere.
+    private static Register? NullPointer(in Instruction instruction, X64Registers registers)
     {
         foreach (UsedMemory used in new InstructionInfoFactory().GetInfo(instruction).GetUsedMemory())
         {
             if (used.Access is not (OpAccess.None or OpAccess.NoMemAccess) && used.TryGetVirtualAddress(0, out ulong at, registers.TryGetOperand) && at < NativeFaults.NullPage)
             {
-                return true;
+                return used.Base;
             }
         }
 
-        return false;
+        return null;
     }
+
+    // Whether code has to set a register again after a call before it uses it, so that no call ends right before an instruction
+    // that uses it.
+    private static bool IsLostByCalls(Register register) => register is Register.RCX or Register.RDX or Register.R8 or Register.R9 or Register.R10 or Register.R11;
 
     private static bool IsNull(X64Registers registers, Register register) => registers.ValueOf(register) < NativeFaults.NullPage;
 }

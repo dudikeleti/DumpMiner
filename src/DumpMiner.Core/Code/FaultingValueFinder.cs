@@ -28,6 +28,8 @@ internal sealed record FaultingCandidate(CodePlace Place, int Frame, Agreement S
 /// </summary>
 internal sealed class FaultingValueFinder
 {
+    private const string Monitor = "System.Threading.Monitor";
+
     private readonly DumpSession _session;
     private readonly ClrRuntime _runtime;
     private readonly ExpressionReader _expressions;
@@ -268,7 +270,7 @@ internal sealed class FaultingValueFinder
         if (Found is { } found)
         {
             CodePlace same = _expressions.Simplify(found.Place);
-            Found = Candidates.FirstOrDefault(c => c.Frame == found.Frame && _expressions.Simplify(c.Place).Is(same)) is { } first ? found with { Place = first.Place } : found;
+            Found = uses.Concat(Candidates).FirstOrDefault(c => c.Frame == found.Frame && _expressions.Simplify(c.Place).Is(same)) is { } first ? found with { Place = first.Place } : found;
         }
 
         (List<FaultingCandidate> Candidates, bool Told) Uses(IReadOnlyList<ScopedOperation> operations)
@@ -381,10 +383,12 @@ internal sealed class FaultingValueFinder
 
             if (Found is null && i <= last)
             {
+                // Up to .NET 9 the runtime itself takes a lock, and its exception names no parameter: a lock has only one.
+                bool lockOfNull = parameter is null && i == program && _stack[i - 1] is { Method.Type.Name: Monitor };
                 List<FaultingCandidate> candidates = [];
                 foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(frame))
                 {
-                    if (Refused(call, parameter, byProgram: i == program && RuleSupport.IsProgramFrame(operation.Scope.Flow.Method.Member.ToString(), ClrMapping.FileName(operation.Scope.Flow.Method.Module.Name))) is { } passed)
+                    if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && RuleSupport.IsProgramFrame(operation.Scope.Flow.Method.Member.ToString(), ClrMapping.FileName(operation.Scope.Flow.Method.Module.Name)))) is { } passed)
                     {
                         candidates.Add(Weigh(operation, passed, i, Agreement.Agrees, tested));
                     }
@@ -424,6 +428,8 @@ internal sealed class FaultingValueFinder
 
         Decide(candidates, frame, proven: true);
     }
+
+    private static ILExpression? LockedBy(ILCall call) => call.Method.Type == Monitor ? call.Argument(0) : null;
 
     // The argument of a call that the method called refuses when it is null, with an exception that names the parameter so.
     private static ILExpression? Refused(ILCall call, string? parameter, bool byProgram)

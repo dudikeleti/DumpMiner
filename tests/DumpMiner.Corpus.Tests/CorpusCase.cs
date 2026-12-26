@@ -292,7 +292,9 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         var os = OperatingSystem.IsWindows() ? DumpOS.Windows : OperatingSystem.IsMacOS() ? DumpOS.MacOS : DumpOS.Linux;
         var kind = isNetFramework ? RuntimeKind.Framework : RuntimeKind.Core;
         var lookup = DacLocator.CreateDefault().Locate(new DacRequest(os, kind, clr.ModuleInfo.FileName, identity));
-        return lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
+        ClrRuntime runtime = lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
+        StaticFlags.Assume(runtime);
+        return runtime;
     }
 
     // Before .NET 10 the runtime's library ends the process that asks it for some of what ClrMD does (see MethodTableCheck).

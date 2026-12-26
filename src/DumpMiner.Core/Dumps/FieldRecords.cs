@@ -112,9 +112,11 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     private static nint LibraryOf(object? wrapper) => wrapper?.GetType().GetProperty("Self", Hidden)?.GetValue(wrapper) is nint library ? library : 0;
 
-    private static object? Wrapper(ClrRuntime runtime) => typeof(ClrRuntime).GetField("_services", Hidden)?.GetValue(runtime) is { } services
-        ? services.GetType().GetField("_sos", Hidden)?.GetValue(services)
-        : null;
+    private static object? Wrapper(ClrRuntime runtime) =>
+        Services(runtime) is { } services ? services.GetType().GetField("_sos", Hidden)?.GetValue(services) : null;
+
+    /// <summary>What ClrMD asks about the runtime; null when this version of ClrMD keeps it elsewhere.</summary>
+    internal static object? Services(ClrRuntime runtime) => typeof(ClrRuntime).GetField("_services", Hidden)?.GetValue(runtime);
 
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));
 

@@ -62,6 +62,14 @@ internal sealed class StaticStorage
     public bool IsKnown(ClrThreadStaticField field) =>
         _library == 0 || (field.ContainingType.Module.MetadataAddress != 0 && IsKnown(field.ContainingType) && _objectArrays.GetOrAdd(field.ContainingType.Module.Address, static (_, asked) => asked.Storage.HasObjects(asked.Module), (Storage: this, field.ContainingType.Module)));
 
+    /// <summary>
+    /// Whether the dump says if the runtime has made the static fields of a type. When not, they are read as if it had (see
+    /// <see cref="StaticFlags"/>).
+    /// </summary>
+    public bool IsMadeKnown(ClrType type) =>
+        _library == 0 || type.Heap.Runtime.ClrInfo.Flavor != ClrFlavor.Core ||
+        (DacProcess.StaticsOf(_library, type.Module.Address) is { Flags: var flags } && type.Heap.Runtime.DataTarget.DataReader.Read(StaticFlags.Of(flags, type.MetadataToken), out byte _));
+
     private bool HasObjects(ClrModule module)
     {
         try
