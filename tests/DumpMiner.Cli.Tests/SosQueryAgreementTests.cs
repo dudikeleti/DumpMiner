@@ -34,8 +34,9 @@ public sealed partial class SosAgreementTests
     {
         (string sos, string dump, RuntimeSummary runtime, string runtimeDirectory) = SosCase(id);
         Assert.SkipUnless(Version.Parse(runtime.Version!).Major >= 11, "dumpobj of this SOS crashes on .NET 10 dumps of Linux, as DumpMiner_lists_what_sos_prints says.");
-        Match type = Assert.Single(TypeOfOrders().Matches(Sos(sos, dump, runtimeDirectory, [$"dumpheap -stat -live -type {Order}"])[0]));
-        ulong[] all = [.. Addresses(Sos(sos, dump, runtimeDirectory, [$"dumpheap -live -short -mt {type.Groups["mt"].Value}"])[0])];
+        using var walkable = new WalkableDump(dump);
+        Match type = Assert.Single(TypeOfOrders().Matches(Sos(sos, walkable.DumpPath, runtimeDirectory, [$"dumpheap -stat -live -type {Order}"])[0]));
+        ulong[] all = [.. Addresses(Sos(sos, walkable.DumpPath, runtimeDirectory, [$"dumpheap -live -short -mt {type.Groups["mt"].Value}"])[0])];
         Assert.Equal(all.Order(), Matching().Order());
 
         ulong[] some = [.. all.Where((_, i) => i % 3 == 0).Take(MaxOrders)];
@@ -98,7 +99,8 @@ public sealed partial class SosAgreementTests
         Assert.SkipWhen(OperatingSystem.IsWindows() && Version.Parse(runtime.Version!).Major == 10, "dumprequests of this SOS ends with an error on .NET 10 dumps of Windows, whose runtime library gives a request's method another type than string.");
         HeapQueryObject[] requests = [.. Read(AnalysisJsonContext.Default.HeapQueryReport, "query", dump, "--offline", "--ready", "web-requests", "--top", "0").Result!.Objects!.Items];
 
-        Match[] printed = RequestRow().Matches(Sos(sos, dump, runtimeDirectory, ["dumprequests"])[0]).ToArray();
+        using var walkable = new WalkableDump(dump);
+        Match[] printed = RequestRow().Matches(Sos(sos, walkable.DumpPath, runtimeDirectory, ["dumprequests"])[0]).ToArray();
 
         Assert.InRange(requests.Length, 20, int.MaxValue);
         Assert.Equal(

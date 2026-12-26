@@ -63,7 +63,7 @@ internal sealed class SynchronizationContexts
 {
     private const int MaxQueued = 1024;
     private const int MaxVisited = 4096;
-    private const string ContinuationWrapper = "System.Runtime.CompilerServices.AsyncMethodBuilderCore+ContinuationWrapper";
+    internal const string ContinuationWrapper = "System.Runtime.CompilerServices.AsyncMethodBuilderCore+ContinuationWrapper";
 
     // Callbacks that the task library posts to a context, kept in static fields. Some are static methods, whose
     // delegates have no target to tell them by.
@@ -229,11 +229,11 @@ internal sealed class SynchronizationContexts
     }
 
     /// <summary>
-    /// The references from <paramref name="state"/>, which a queued callback resumes, to a waited task that cannot
-    /// complete before it runs; empty when <paramref name="state"/> is that task, null when none is reached. Objects in
+    /// The references from <paramref name="state"/>, which a queued callback resumes or a thread runs, to a waited task that
+    /// cannot complete before it runs; empty when <paramref name="state"/> is that task, null when none is reached. Objects in
     /// <paramref name="visited"/> were reached before and lead to none.
     /// </summary>
-    private static List<ChainLink>? Resumed(ClrObject state, HashSet<ulong> waited, HashSet<ulong> visited)
+    internal static List<ChainLink>? Resumed(ClrObject state, HashSet<ulong> waited, HashSet<ulong> visited)
     {
         if (waited.Contains(state.Address))
         {

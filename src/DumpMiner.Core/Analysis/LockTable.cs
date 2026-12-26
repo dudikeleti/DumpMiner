@@ -6,7 +6,7 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Analysis;
 
 /// <summary>A lock that at least one thread waits for.</summary>
-internal sealed class ContendedLock(ObjectRef lockObject, LockKind kind, ClrThread? owner)
+internal sealed class ContendedLock(ObjectRef lockObject, LockKind kind, ClrThread? owner, bool changesHands = false)
 {
     private readonly List<ClrThread> _waiters = [];
 
@@ -17,6 +17,9 @@ internal sealed class ContendedLock(ObjectRef lockObject, LockKind kind, ClrThre
 
     /// <summary>The thread that holds the lock; null when it is free or its owner is not a live thread.</summary>
     public ClrThread? Owner { get; } = owner;
+
+    /// <summary>Whether the lock names no owner although threads wait for it: one thread just released it and the next one has not taken it yet.</summary>
+    public bool ChangesHands { get; } = changesHands;
 
     /// <summary>The threads blocked acquiring the lock, by managed thread ID.</summary>
     public IReadOnlyList<ClrThread> Waiters => _waiters;
@@ -287,10 +290,10 @@ internal sealed class LockTable
             return null;
         }
 
-        ClrThread? owner = LockOwner(obj);
+        ClrThread? owner = LockOwner(obj, out bool changesHands);
         return _monitorOfLock.TryGetValue(obj.Address, out ulong monitor)
-            ? new Candidate(monitor, _heap.GetObject(monitor), LockKind.ThreadingLock, owner)
-            : new Candidate(obj.Address, obj, LockKind.ThreadingLock, owner);
+            ? new Candidate(monitor, _heap.GetObject(monitor), LockKind.ThreadingLock, owner, changesHands)
+            : new Candidate(obj.Address, obj, LockKind.ThreadingLock, owner, changesHands);
     }
 
     private ContendedLock Register(Candidate candidate)
@@ -298,7 +301,7 @@ internal sealed class LockTable
         if (!_locks.TryGetValue(candidate.Key, out ContendedLock? entry))
         {
             var lockObject = new ObjectRef { Address = Hex.Address(candidate.Key), Type = candidate.Object.Type?.DisplayName ?? "?" };
-            entry = new ContendedLock(lockObject, candidate.Kind, candidate.Owner);
+            entry = new ContendedLock(lockObject, candidate.Kind, candidate.Owner, candidate.ChangesHands);
             _locks.Add(candidate.Key, entry);
         }
 
@@ -306,12 +309,17 @@ internal sealed class LockTable
     }
 
     /// <summary>The thread in a <c>System.Threading.Lock</c>'s <c>_owningThreadId</c>, by managed or OS thread ID as the field's type says.</summary>
-    private ClrThread? LockOwner(ClrObject lockObject) => ThreadingLockState.Read(_heap, lockObject.Address) switch
+    private ClrThread? LockOwner(ClrObject lockObject, out bool changesHands)
     {
-        { OwnerId: var id and not 0, OwnerIsManagedId: true } => _byManagedId.GetValueOrDefault((int)id),
-        { OwnerId: var id and not 0 } => _byOSId.GetValueOrDefault(unchecked((uint)id)),
-        _ => null,
-    };
+        ThreadingLockState? state = ThreadingLockState.Read(_heap, lockObject.Address);
+        changesHands = state is { OwnerId: 0, Waiters: > 0 };
+        return state switch
+        {
+            { OwnerId: var id and not 0, OwnerIsManagedId: true } => _byManagedId.GetValueOrDefault((int)id),
+            { OwnerId: var id and not 0 } => _byOSId.GetValueOrDefault(unchecked((uint)id)),
+            _ => null,
+        };
+    }
 
     private List<Deadlock> FindDeadlocks()
     {
@@ -369,5 +377,5 @@ internal sealed class LockTable
     }
 
     /// <summary>A lock found on a stack: its identity (the guarded object, or the lock itself), and who holds it.</summary>
-    private readonly record struct Candidate(ulong Key, ClrObject Object, LockKind Kind, ClrThread? Owner);
+    private readonly record struct Candidate(ulong Key, ClrObject Object, LockKind Kind, ClrThread? Owner, bool ChangesHands = false);
 }

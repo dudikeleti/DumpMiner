@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -8,6 +9,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -87,9 +89,12 @@ public sealed class HeapRuleTests
 
         var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
 
+        // A Windows dump does not list a thread that started while it was written, so what the thread holds can be unknown.
+        HashSet<uint> listed = [.. Assert.IsAssignableFrom<IThreadReader>(session.Target.DataReader).EnumerateOSThreadIds()];
+        ClrThread[] unscanned = [.. heap.UnscannedThreads.Where(t => listed.Contains(t.OSThreadId) || session.Target.DataReader.TargetPlatform != OSPlatform.Windows)];
         Assert.True(
-            heap.UnscannedThreads.Count == 0,
-            $"Not scanned: {string.Join(", ", heap.UnscannedThreads.Select(static t => $"thread {t.ManagedThreadId} (OS {t.OSThreadId}, state {t.State})"))}; exited: {heap.ExitedThreads}");
+            unscanned.Length == 0,
+            $"Not scanned: {string.Join(", ", unscanned.Select(static t => $"thread {t.ManagedThreadId} (OS {t.OSThreadId}, state {t.State})"))}; exited: {heap.ExitedThreads}");
         Assert.Contains(heap.Roots, static r => r.Kind == RootKind.Stack);
     }
 
@@ -220,6 +225,74 @@ public sealed class HeapRuleTests
         }
     }
 
+    /// <summary>
+    /// The runtime leaves the addresses of the arrays it keeps thread-static values in on stacks, also of those a thread
+    /// outgrew. They tell nothing of what holds a value: with all of them written to one stack, every root stays the same.
+    /// </summary>
+    [Theory]
+    [InlineData("thread-static-cache.net10.0")]
+    [InlineData("thread-static-cache.net11.0")]
+    [InlineData("collection-shapes.net10.0")]
+    [InlineData("collection-shapes.net11.0")]
+    public void Addresses_of_thread_storage_on_a_stack_make_it_the_root_of_no_value(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        var corpusCase = CorpusCase.Load(id);
+        string folder = Directory.CreateTempSubdirectory("dumpminer-storage-").FullName;
+        try
+        {
+            string copy = Path.Combine(folder, "dump.dmp");
+            File.Copy(corpusCase.DumpPath, copy);
+
+            (List<HeapRoot> Values, long LiveObjects) before = Read(corpusCase.DumpPath, (heap, runtime) =>
+            {
+                HashSet<ulong> values = [.. ThreadStatics(heap).Select(static r => r.Object)];
+                ClrArray[] arrays = [.. runtime.Heap.EnumerateObjects().Where(o => o.Type?.DisplayName == "System.Object[]" && !heap.IsLive(o.Address)).Select(static o => o.AsArray())];
+                HashSet<ulong> containers = [.. ArraysWith(arrays, values)];
+                ulong[] storage = [.. containers, .. ArraysWith(arrays, containers)];
+                Assert.True(storage.Length > containers.Count);
+                foreach ((ulong address, ulong word) in EmptyStackWords(heap, runtime.DataTarget.DataReader).Zip(storage, static (address, word) => (address, word)))
+                {
+                    DumpMemory.Write(copy, address, word);
+                }
+            });
+            (List<HeapRoot> Values, long LiveObjects) after = Read(copy);
+
+            Assert.Equal(before.Values, after.Values);
+            Assert.Equal(before.LiveObjects, after.LiveObjects);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        static List<HeapRoot> ThreadStatics(HeapGraph heap) => [.. heap.RootReferences.Where(static r => r.Kind == RootKind.ThreadStatic)];
+
+        static (List<HeapRoot> Values, long LiveObjects) Read(string dump, Action<HeapGraph, ClrRuntime>? inspect = null)
+        {
+            using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
+            var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken);
+            inspect?.Invoke(heap, session.Runtime!);
+            return (ThreadStatics(heap), heap.LiveObjects);
+        }
+
+        static IEnumerable<ulong> ArraysWith(ClrArray[] arrays, HashSet<ulong> objects) =>
+            arrays.Where(a => Enumerable.Range(0, a.Length).Any(i => objects.Contains(a.GetObjectValue(i).Address))).Select(static a => a.Address);
+
+        // Words that hold nothing, between the first and the last managed frame of a stack the graph scanned.
+        static IEnumerable<ulong> EmptyStackWords(HeapGraph heap, IDataReader reader)
+        {
+            ulong[] frames = heap.StackThreads.Values.Select(static t => t.EnumerateStackTrace().Select(static f => f.StackPointer).ToArray()).First(static f => f.Length > 1);
+            for (ulong address = frames[0]; address < frames[^1]; address += (ulong)reader.PointerSize)
+            {
+                if (reader.ReadPointer(address, out ulong word) && word == 0)
+                {
+                    yield return address;
+                }
+            }
+        }
+    }
+
     // The labels only tolerate large-retention and finalizer-backlog, and say nothing of sizes and counts, so the
     // numbers are checked against what each scenario built.
     private static void AssertHeapMeasurements(CorpusCase corpusCase, AnalysisReport report)
@@ -250,6 +323,34 @@ public sealed class HeapRuleTests
             string root = facts["root"]?.GetValue<string>() ?? holdingEvent;
             string through = root == holdingEvent ? "" : $" through {holdingEvent}";
             Assert.Matches($"^{Regex.Escape(root)} keeps [0-9.,]+ \\S+ alive by itself{Regex.Escape(through)}, which {leak.Id} already reports\\.$", note);
+        }
+
+        if (Has("leaks", "bytesOfEachAtLeast"))
+        {
+            Assert.Equal(facts["leaks"]!.AsArray().Count, report.Findings.Count(static f => f.RuleId == "DM0100"));
+            foreach (JsonNode? leak in facts["leaks"]!.AsArray())
+            {
+                Finding finding = Single("DM0100", leak!["type"]!.GetValue<string>());
+                long leaked = leak["leaked"]!.GetValue<long>();
+                long handlers = leak["handlersInEachEvent"]!.GetValue<long>();
+                string[] events = [.. leak["events"]!.AsArray().Select(static e => e!.GetValue<string>())];
+
+                // Stale addresses on a stack, as above.
+                long fewest = leaked - 20;
+                Assert.InRange(Counter(finding, "subscribers-referenced-only-by-event"), fewest, leaked);
+                Assert.True(Counter(finding, "retained-bytes") >= fewest * Fact("bytesOfEachAtLeast"));
+                Assert.All(events, e => Assert.Contains(e, finding.Message.Text, StringComparison.Ordinal));
+
+                CounterEvidence[] shares = [.. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Where(static c => c.Name == "handlers-of-event")];
+                Assert.Equal(events.Length > 1 ? events.Length : 0, shares.Length);
+                Assert.All(shares, s => Assert.InRange(s.Value, fewest * handlers, leaked * handlers));
+
+                // Each event has a path from its root to a subscriber, through its own field.
+                ObjectPathEvidence[] paths = [.. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ObjectPathEvidence>()];
+                Assert.Equal(events.Length, paths.Length);
+                Assert.All(events, e => Assert.Single(paths, p => p.Root.Name == e || p.Steps[1].Field == OpenDump.SplitMember(e).Member));
+                Assert.All(paths, p => Assert.Equal(leak["type"]!.GetValue<string>(), p.Steps[^1].Type));
+            }
         }
 
         if (Has("retainedBy", "minimumCount", "arrayBytes"))

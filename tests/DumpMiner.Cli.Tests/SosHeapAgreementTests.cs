@@ -62,11 +62,14 @@ public sealed partial class SosAgreementTests
     public void Types_count_what_dumpheap_and_dumpgen_print(string id)
     {
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var walkable = new WalkableDump(dump);
 
-        TypeReport all = Read(AnalysisJsonContext.Default.TypeReport, "types", dump, "--offline", "--liveness", "all", "--by-method-table", "--top", "0");
+        TypeReport all = walkable.WithFillers(Read(AnalysisJsonContext.Default.TypeReport, "types", dump, "--offline", "--liveness", "all", "--by-method-table", "--top", "0"));
         TypeReport live = Read(AnalysisJsonContext.Default.TypeReport, "types", dump, "--offline", "--by-method-table", "--top", "0");
         TypeReport[] parts = [.. Generations.Select(g => Read(AnalysisJsonContext.Default.TypeReport, "types", dump, "--offline", "--liveness", "all", "--by-method-table", "--generation", g.DumpMiner, "--top", "0"))];
-        string[] outputs = Sos(sos, dump, runtimeDirectory, [
+        // Threads allocate in generation 0.
+        parts[0] = walkable.WithFillers(parts[0]);
+        string[] outputs = Sos(sos, walkable.DumpPath, runtimeDirectory, [
             "dumpheap -stat", "dumpheap -stat -live", .. Generations.Select(g => $"dumpgen {g.Sos}"), "dumpheap -stat -dead", .. Generations.Select(g => $"dumpheap -stat -gen {g.Sos}")]);
 
         // dumpheap -stat: every object of every method table, and the free space as its Free row; the total adds both.
@@ -76,16 +79,8 @@ public sealed partial class SosAgreementTests
         Assert.Equal(objects, tally.Live.Count + tally.Dead.Count + tally.Free.Count);
         Assert.Equal(bytes, tally.Live.Bytes + tally.Dead.Bytes + tally.Free.Bytes);
 
-        // dumpheap -stat -live: SOS does not follow thread-static fields, so an object only one reaches is dead to it and
-        // live here. Every method table has at least as many live objects here, and as many live and dead together.
-        Dictionary<ulong, LiveType> liveByTable = live.Types!.Items.ToDictionary(t => Address(t.MethodTable!));
-        foreach ((ulong table, long count, long size, string name) in SosStatistics(outputs[1]).Where(r => r.Name != "Free"))
-        {
-            Assert.True(liveByTable.TryGetValue(table, out LiveType? type), $"SOS finds live objects of {name} ({table:x}), DumpMiner none.");
-            Assert.True(type.Count >= count && type.Bytes >= size, $"{name}: SOS {count} live objects of {size} bytes, DumpMiner {type.Count} of {type.Bytes}.");
-        }
-
-        Assert.Equal(live.Types.Items.Sum(t => t.Count), all.Types!.Items.Sum(t => t.Live!.Count));
+        AssertLiveToBoth(all, outputs[1]);
+        Assert.Equal(live.Types!.Items.Sum(t => t.Count), all.Types!.Items.Sum(t => t.Live!.Count));
         Assert.All(all.Types.Items, t => Assert.Equal(t.Count, t.Live!.Count + t.Dead!.Count));
 
         // dumpheap -stat -dead: the other side of the same difference. Every method table has at most as many dead
@@ -119,6 +114,7 @@ public sealed partial class SosAgreementTests
     public void Objects_of_a_method_table_are_those_dumpheap_lists(string id)
     {
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var walkable = new WalkableDump(dump);
 
         TypeReport all = Read(AnalysisJsonContext.Default.TypeReport, "types", dump, "--offline", "--liveness", "all", "--by-method-table", "--top", "0");
         string[] tables = [.. all.Types!.Items.OrderByDescending(t => t.Count).ThenBy(t => t.MethodTable, StringComparer.Ordinal).Take(MaxMethodTables).Select(t => t.MethodTable!)];
@@ -126,7 +122,7 @@ public sealed partial class SosAgreementTests
         // The part of the heap of each list's first object, to list that part alone.
         (string Sos, string DumpMiner)[] parts = [.. lists.Select(l => Generations.Single(g => g.DumpMiner == AnalysisJsonContext.Wire(l.Objects!.Items[0].Generation!.Value)))];
         ObjectListReport[] inPart = [.. tables.Select((t, i) => Read(AnalysisJsonContext.Default.ObjectListReport, "objects", dump, "--offline", "--method-table", t, "--liveness", "all", "--generation", parts[i].DumpMiner, "--top", "0"))];
-        string[] outputs = Sos(sos, dump, runtimeDirectory, [.. tables.SelectMany((t, i) => (string[])[$"dumpheap -mt {t}", $"dumpheap -mt {t} -live", $"dumpheap -mt {t} -dead", $"dumpheap -mt {t} -gen {parts[i].Sos}"])]);
+        string[] outputs = Sos(sos, walkable.DumpPath, runtimeDirectory, [.. tables.SelectMany((t, i) => (string[])[$"dumpheap -mt {t}", $"dumpheap -mt {t} -live", $"dumpheap -mt {t} -dead", $"dumpheap -mt {t} -gen {parts[i].Sos}"])]);
 
         for (int i = 0; i < tables.Length; i++)
         {
@@ -146,9 +142,10 @@ public sealed partial class SosAgreementTests
     public void Duplicate_strings_are_those_dumpheap_strings_counts(string id)
     {
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
+        using var walkable = new WalkableDump(dump);
 
         StringReport report = Read(AnalysisJsonContext.Default.StringReport, "strings", dump, "--offline", "--liveness", "all", "--max-length", "4096", "--top", "0");
-        string output = Assert.Single(Sos(sos, dump, runtimeDirectory, ["dumpheap -strings"]));
+        string output = Assert.Single(Sos(sos, walkable.DumpPath, runtimeDirectory, ["dumpheap -strings"]));
 
         // SOS prints one row per value kept more than once, its text cut and with characters it does not print as '.'.
         (long Count, long Bytes, string Text)[] duplicates = [.. SosStrings(output).Where(r => r.Count > 1)];
@@ -165,7 +162,7 @@ public sealed partial class SosAgreementTests
         // most as many live strings and at least as many dead ones, and both add up to all of them.
         StringReport live = Read(AnalysisJsonContext.Default.StringReport, "strings", dump, "--offline", "--max-length", "0", "--top", "1");
         StringReport dead = Read(AnalysisJsonContext.Default.StringReport, "strings", dump, "--offline", "--liveness", "dead", "--max-length", "0", "--top", "1");
-        string[] split = Sos(sos, dump, runtimeDirectory, ["dumpheap -strings -live", "dumpheap -strings -dead"]);
+        string[] split = Sos(sos, walkable.DumpPath, runtimeDirectory, ["dumpheap -strings -live", "dumpheap -strings -dead"]);
         long sosLive = SosStrings(split[0]).Sum(r => r.Count);
         long sosDead = SosStrings(split[1]).Sum(r => r.Count);
         Assert.InRange(sosLive, 0, live.Strings!.Objects);
@@ -226,9 +223,10 @@ public sealed partial class SosAgreementTests
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
 
         HeapVerificationReport report = Read(AnalysisJsonContext.Default.HeapVerificationReport, "verify-heap", dump, "--offline", "--top", "0");
-        string output = Assert.Single(Sos(sos, dump, runtimeDirectory, ["verifyheap"]));
+        using var walkable = new WalkableDump(dump);
+        string output = Assert.Single(Sos(sos, walkable.DumpPath, runtimeDirectory, ["verifyheap"]));
 
-        Assert.Equal(SosVerified(output), (report.Objects, report.Corruptions!.Total));
+        Assert.Equal(SosVerified(output), (report.Objects + walkable.Fillers, report.Corruptions!.Total));
         Assert.Equal(0, report.Corruptions.Total);
     }
 
@@ -289,19 +287,20 @@ public sealed partial class SosAgreementTests
             ("no sync block index", headerSlot, 0),
             ("sync block index 0", headerSlot, (ulong)0x08000000 << 32),
         ];
+        using var walkable = new WalkableDump(dump);
         string folder = Directory.CreateTempSubdirectory("dumpminer-corrupt-").FullName;
         try
         {
             foreach ((string name, ulong address, ulong value) in damages)
             {
                 string copy = Path.Combine(folder, "dump.dmp");
-                File.Copy(dump, copy, overwrite: true);
-                WriteToDump(copy, address, value);
+                File.Copy(walkable.DumpPath, copy, overwrite: true);
+                DumpMemory.Write(copy, address, value);
 
                 HeapVerificationReport report = Read(AnalysisJsonContext.Default.HeapVerificationReport, "verify-heap", copy, "--offline", "--top", "0");
                 string output = Assert.Single(Sos(sos, copy, runtimeDirectory, ["verifyheap"]));
 
-                Assert.Equal(SosVerified(output), (report.Objects, report.Corruptions!.Total));
+                Assert.Equal(SosVerified(output), (report.Objects + walkable.Fillers, report.Corruptions!.Total));
                 Assert.True(report.Corruptions.Total > 0, name);
                 Assert.Equal(
                     SosCorruptions(output).Order(),
@@ -354,6 +353,21 @@ public sealed partial class SosAgreementTests
         Assert.Equal(rows.Count(r => r.Name != "Free"), byTable.Count);
     }
 
+    // dumpheap -stat -live: SOS does not follow thread-static fields, so an object only one reaches is dead to it and live
+    // here. Every method table has at least as many live objects here, and as many live and dead together.
+    private static void AssertLiveToBoth(TypeReport report, string output)
+    {
+        Dictionary<ulong, LiveType> byTable = report.Types!.Items.ToDictionary(t => Address(t.MethodTable!));
+        // The runtime keeps thread-static fields in arrays of Object, which SOS counts as live objects. Here each field is a
+        // root of its own and such an array counts as dead, so this type can have a few less.
+        string[] missed = [.. SosStatistics(output)
+            .Where(r => r.Name is not ("Free" or "System.Object[]"))
+            .Select(r => (Sos: r, Live: byTable[r.Table].Live!))
+            .Where(static r => r.Live.Count < r.Sos.Count || r.Live.Bytes < r.Sos.Bytes)
+            .Select(static r => $"{r.Sos.Name} ({r.Sos.Table:x}): SOS {r.Sos.Count} live objects of {r.Sos.Bytes} bytes, DumpMiner {r.Live.Count} of {r.Live.Bytes}.")];
+        Assert.True(missed.Length == 0, string.Join('\n', missed));
+    }
+
     private static IEnumerable<(ulong Table, long Count, long Bytes, string Name)> SosStatistics(string output) =>
         StatisticsRow().Matches(output).Select(m => (Parse(m.Groups["mt"].Value), Number(m.Groups["count"].Value), Number(m.Groups["bytes"].Value), m.Groups["name"].Value.Trim()));
 
@@ -395,100 +409,6 @@ public sealed partial class SosAgreementTests
         HeapCorruptionKind.CouldNotReadGCDesc => "CouldNotReadGCDesc",
         _ => kind.ToString(),
     };
-
-    // Overwrites eight bytes of the process's memory in a dump: in a Linux core, the PT_LOAD segment that holds them; in
-    // a Windows minidump, the range of its memory list (stream 5) or full memory list (stream 9) that does.
-    private static void WriteToDump(string path, ulong address, ulong value)
-    {
-        using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
-        Span<byte> header = stackalloc byte[64];
-        file.ReadExactly(header);
-        long? at = BinaryPrimitives.ReadUInt32LittleEndian(header) == 0x504d444d ? MinidumpOffset(file, header, address) : CoreOffset(file, header, address);
-        if (at is null)
-        {
-            throw new InvalidOperationException($"The dump holds no memory at 0x{address:x}.");
-        }
-
-        Span<byte> bytes = stackalloc byte[sizeof(ulong)];
-        BinaryPrimitives.WriteUInt64LittleEndian(bytes, value);
-        file.Position = at.Value;
-        file.Write(bytes);
-    }
-
-    private static long? CoreOffset(FileStream file, ReadOnlySpan<byte> header, ulong address)
-    {
-        ulong programHeaders = BinaryPrimitives.ReadUInt64LittleEndian(header[32..]);
-        int entrySize = BinaryPrimitives.ReadUInt16LittleEndian(header[54..]);
-        int entries = BinaryPrimitives.ReadUInt16LittleEndian(header[56..]);
-        Span<byte> entry = stackalloc byte[56];
-        for (int i = 0; i < entries; i++)
-        {
-            file.Position = (long)programHeaders + (i * entrySize);
-            file.ReadExactly(entry);
-            ulong offset = BinaryPrimitives.ReadUInt64LittleEndian(entry[8..]);
-            ulong start = BinaryPrimitives.ReadUInt64LittleEndian(entry[16..]);
-            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(entry[32..]);
-            if (BinaryPrimitives.ReadUInt32LittleEndian(entry) == 1 && address >= start && address + sizeof(ulong) <= start + size)
-            {
-                return (long)(offset + (address - start));
-            }
-        }
-
-        return null;
-    }
-
-    private static long? MinidumpOffset(FileStream file, ReadOnlySpan<byte> header, ulong address)
-    {
-        uint streams = BinaryPrimitives.ReadUInt32LittleEndian(header[8..]);
-        uint directory = BinaryPrimitives.ReadUInt32LittleEndian(header[12..]);
-        Span<byte> entry = stackalloc byte[16];
-        for (uint i = 0; i < streams; i++)
-        {
-            file.Position = directory + (i * 12);
-            file.ReadExactly(entry[..12]);
-            uint type = BinaryPrimitives.ReadUInt32LittleEndian(entry);
-            uint rva = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
-            if (type == 9)
-            {
-                file.Position = rva;
-                file.ReadExactly(entry);
-                ulong ranges = BinaryPrimitives.ReadUInt64LittleEndian(entry);
-                ulong data = BinaryPrimitives.ReadUInt64LittleEndian(entry[8..]);
-                for (ulong r = 0; r < ranges; r++)
-                {
-                    file.Position = (long)(rva + 16 + (r * 16));
-                    file.ReadExactly(entry);
-                    ulong start = BinaryPrimitives.ReadUInt64LittleEndian(entry);
-                    ulong size = BinaryPrimitives.ReadUInt64LittleEndian(entry[8..]);
-                    if (address >= start && address + sizeof(ulong) <= start + size)
-                    {
-                        return (long)(data + (address - start));
-                    }
-
-                    data += size;
-                }
-            }
-            else if (type == 5)
-            {
-                file.Position = rva;
-                file.ReadExactly(entry[..4]);
-                uint ranges = BinaryPrimitives.ReadUInt32LittleEndian(entry);
-                for (uint r = 0; r < ranges; r++)
-                {
-                    file.Position = rva + 4 + (r * 16);
-                    file.ReadExactly(entry);
-                    ulong start = BinaryPrimitives.ReadUInt64LittleEndian(entry);
-                    uint size = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
-                    if (address >= start && address + sizeof(ulong) <= start + size)
-                    {
-                        return BinaryPrimitives.ReadUInt32LittleEndian(entry[12..]) + (long)(address - start);
-                    }
-                }
-            }
-        }
-
-        return null;
-    }
 
     private static long Number(string text) => long.Parse(text, NumberStyles.AllowThousands, CultureInfo.InvariantCulture);
 

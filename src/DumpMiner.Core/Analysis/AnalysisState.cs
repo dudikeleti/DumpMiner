@@ -18,6 +18,7 @@ internal sealed class AnalysisState : IDisposable
     // A failure to build an index is cached too, so every rule that needs it fails the same way, once.
     private readonly Lazy<ThreadStacks> _stacks;
     private readonly Lazy<LockTable> _locks;
+    private readonly Lazy<ThreadWaits> _waits;
     private readonly Lazy<CrashRecord> _crash;
     private readonly Lazy<IReadOnlyDictionary<ulong, DispatchedException>?> _dispatched;
     private readonly Lazy<IReadOnlyList<FatalError>> _fatalErrors;
@@ -76,12 +77,15 @@ internal sealed class AnalysisState : IDisposable
         _synchronizationContexts = new(
             synchronizationContexts ?? (() => new SynchronizationContexts(runtime, _threadObjects.Value, SynchronizationContexts.Waiters, cancellationToken)),
             LazyThreadSafetyMode.None);
+        _waits = new(
+            () => new ThreadWaits(runtime, Session, _stacks.Value.Activities, _locks.Value, () => _synchronizationContexts.Value, () => _threadObjects.Value, cancellationToken),
+            LazyThreadSafetyMode.None);
         _traces = new(traces ?? (() => ThreadTraces.Read(runtime, () => _threadObjects.Value, cancellationToken)), LazyThreadSafetyMode.None);
 
         _memoryMap = new(() => DumpMemoryMap.Read(dump.Path), LazyThreadSafetyMode.None);
 
         // Rules read sizes only, so free space between objects, which takes a heap walk, is left unmeasured.
-        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap, runtime.DataTarget, runtime, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
+        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap, runtime.DataTarget, runtime, Session?.Dac, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
     }
 
     public DumpSummary Dump { get; }
@@ -102,6 +106,8 @@ internal sealed class AnalysisState : IDisposable
     public ThreadStacks Stacks => _stacks.Value;
 
     public LockTable Locks => _locks.Value;
+
+    public ThreadWaits Waits => _waits.Value;
 
     /// <summary>What the dump records of a crash: as the dump's file says, or, in a test, as the test says.</summary>
     public CrashRecord Crash { get => _crash.Value; internal init => _crash = new(value); }

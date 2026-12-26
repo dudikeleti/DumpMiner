@@ -58,6 +58,16 @@ and this project adheres to
   not ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 117 programs and
   190 more kinds of statement, each compiled in four ways.
 
+- DM0003 finds deadlocks that do not pass through locks alone. It now follows a
+  thread that waits for a `ReaderWriterLockSlim`, for a task that another thread runs
+  or that continues such a task, for `Thread.Join`, or for a cancellation callback
+  when its registration is disposed, and says what each thread of the cycle waits
+  for. So `Task.WaitAll` under a lock that the tasks need is a deadlock in the
+  report, where it was lock contention before.
+- DM0004 also reports threads that wait for the writer of a `ReaderWriterLockSlim`,
+  and threads that wait for a `System.Threading.Lock` so busy that the dump caught it
+  between two owners. It reported neither.
+
 ### Changed
 
 - The JSON documents are at `schemaVersion` 1.3, which only adds to 1.2; the
@@ -66,6 +76,19 @@ and this project adheres to
 
 ### Fixed
 
+- DM0100 found an event leak only when a single handler was all that referenced each
+  leaked object. It said "ruled out" of objects that listened to two events, that
+  subscribed twice, that kept their handler in a field, or whose own children point
+  back at them, as a window's controls do. It now looks for objects that would be
+  garbage if the events did not call them, names every event that holds them, and
+  counts all the memory that goes with them
+  ([DM0100](docs/rules/DM0100.md)). Its message says "kept alive only by" instead of
+  "referenced only by".
+- DM0100 reported a leak where objects in use had subscribed with lambdas: it took the
+  object that the compiler makes for a lambda's captured variables for the subscriber.
+  The lambda now stands for the object it runs for, and a real leak through lambdas
+  names that object's type. Lambdas that an async call waits for, such as one that
+  completes a `TaskCompletionSource` at the next event, were reported too.
 - `stack`, `get_stack` and the desktop app showed neither arguments nor locals of
   a frame with an `int`, a `bool` or another number among them, when the dump was a
   heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of
@@ -75,6 +98,27 @@ and this project adheres to
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
   the method that awaits it, and named the thread that blocks 100 times.
+- An object that only a `ConditionalWeakTable` keeps alive counted as garbage when
+  its key's type has no reference fields, such as a plain `new object()`. So
+  `roots` said that a collection would free it, and it was missing from the live
+  heap and from what every command that measures it reports: `types`, `retained`,
+  `whatif`, `referrers`, `diff` and the memory rules. A listener of an event that
+  such an entry keeps alive could be reported as leaked. The same goes for any
+  other dependent handle.
+- What only a thread that started while a Windows dump was being written holds counted
+  as garbage. Such a dump does not list the thread, and DumpMiner took it for one that
+  had ended. A starved thread pool adds a worker about twice a second, and in ASP.NET
+  Core a whole request could be missing from the live heap. It is counted now, and where
+  what such a thread holds cannot be told, `unscannedThreadStacks` counts the thread.
+- The number of threads that the report's summary, `info` and the JSON documents give
+  for the dump (`threads` of a runtime) counted threads that had already ended. It
+  now counts the live .NET threads, as `threads` does, and the desktop app says so.
+- The desktop app's Memory page drew what several roots together keep alive twice
+  in the graph of what keeps the objects alive: in the owners listed for it, and
+  again in a rectangle of its own. So every other rectangle was too small, and the
+  one for owners not listed could be missing. That rectangle now stands only for
+  what is not listed, and an owner that several roots keep says so. The list, the
+  command-line tool and the MCP server were right.
 - A symbol download that failed for a moment, because the connection was refused
   or cut or the server was busy, is tried a second time. Until now the report
   went on without that file, and could miss what only the file tells.
@@ -86,6 +130,64 @@ and this project adheres to
   checks an indirect call, on Windows 11 24H2, Windows Server 2025 and later: they
   keep the check in a page that belongs to no module. It now shows the caller, and
   all the frames after it.
+- The same share could read differently in two places, such as 98% in the report and
+  99% on the desktop app's Memory page, and a part of less than half a percent read
+  as 0%. Every share of memory is now rounded down, in the desktop app and on the
+  command line, and one too small for a figure reads as `<1%`, or as `<0.1%` where
+  shares have a decimal. A dump that holds next to nothing of the heap no longer says
+  that 0.0% of it was read.
+- The desktop app gave the times of timers and timeouts to a decimal of the largest
+  unit, so that `HttpClient`'s timeout of 100 s read 1.7 min. It now gives the exact
+  time.
+- The desktop app's Exceptions view counted the exception of a stack overflow twice in
+  the sentence over the list: as being thrown, and as one that the runtime made at
+  start and never threw.
+- `roots`, and the list of what keeps the memory alive, could name a thread's stack
+  for a value that a thread-static field of a generic type or a struct holds, on .NET
+  9 and later, and say that a garbage collection can free it. The runtime keeps such
+  values in arrays, and the address of one is often left on a stack. That address now
+  counts for nothing, and the field is named.
+- The desktop app's Memory page said that an owner's size counts everything only the
+  owner keeps alive. An owner of several objects can free more, since what only
+  several of them together keep alive is not in its size. The page now says so.
+- `memory`, and the desktop app's Memory page, left the code that the JIT compiler made
+  out of a Linux dump of .NET 10, and counted it as native memory that nothing explains,
+  which DM0200 reads. `runtime` had it right.
+- `stack`, the desktop app's Threads view, DM0013 and `reproduce` said that optimized
+  code no longer keeps an argument or a local whose value they could not read. All that
+  is known is that the JIT compiler recorded no location for it: the code can still have
+  it, such as a `decimal` whose parts are in several registers. They now say that.
+- A field that holds a parameter of a primary constructor was shown by the name the
+  compiler gives it, `<name>P`. It is now `name` everywhere, as a property's field already
+  had the property's name, and `usages` finds it by that name. The name in the metadata
+  stays in `storedName` and in the app's Expert view.
+- Sizes read `1 byte` and `1.0 MiB`, no longer `1 bytes` and `1024.0 KiB`.
+- `stack` said of a thread that stopped in the runtime's write barrier, the code
+  that stores a reference in an object, that nothing is known about its caller. It
+  now says that managed code called it, which .NET's own walk of the thread does
+  not list. Code of a dynamic method, such as a compiled regular expression's, is
+  taken for managed code there too, and no longer for native code.
+- In a Linux dump of a crash in native code, or of a stack overflow, what only the stack
+  of the crashed thread holds counted as garbage: `roots` said that a collection would free
+  it, and it was missing from the live heap. The runtime handles such a crash on another
+  stack, and writes the dump from there. The thread's own stack is now read too, from where
+  the crash interrupted it.
+- DM0004 said "The dump shows no deadlock" of threads that were deadlocked, when the
+  thread that held the lock waited for something other than a lock: for tasks that
+  needed the lock, for a `ReaderWriterLockSlim`, or for a cancellation callback. It
+  now says so only when that thread waits for nothing. Otherwise, unless DM0003 finds
+  the deadlock, it says what that thread waits for, in which method, and that the
+  threads are deadlocked if that needs the lock. DM0003 then says the same.
+- A Linux process that ended with a signal in a part of the runtime that managed
+  code calls directly, as on a reference that native code had damaged, was reported
+  as "No known problem was found". DM0013 now reports the crash, with the address.
+- A process that ended inside a catch block was reported with the wrong cause. On .NET
+  10, a native crash there was "an unhandled" exception of the type that the block had
+  caught; on .NET 11, neither that crash nor a call to `Environment.FailFast` in a
+  catch block was reported at all. DM0013 now reports both.
+- On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
+  native code. It now names the method that called it, and the P/Invoke beside it, as on
+  .NET 10.
 - DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
   given a method a `catch` of a type it added to the module. They now show such a
   type by its token. On these dumps DM0014 also finds a branch that leaves a `try`

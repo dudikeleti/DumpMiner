@@ -40,7 +40,15 @@ public sealed class ThreadTableTests
                 .Select(t => t.ManagedThreadId),
         ];
         ThreadDetails thread = Assert.Single(main);
-        Assert.Equal([thread.ManagedThreadId!.Value], startedInMain);
+        if (corpusCase.Scenario == "damaged-reference" && dump.Runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Linux)
+        {
+            // Main crashed in the runtime's own code, which the runtime's walk does not get past.
+            Assert.Empty(startedInMain);
+        }
+        else
+        {
+            Assert.Equal([thread.ManagedThreadId!.Value], startedInMain);
+        }
 
         // Linux names the main thread by the process's ID; Windows lists the process's first thread first.
         IDataReader reader = dump.Runtime.DataTarget.DataReader;
@@ -52,6 +60,19 @@ public sealed class ThreadTableTests
         {
             Assert.Equal(0, thread.DebuggerIndex);
         }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_dump_s_summary_counts_the_threads_the_thread_report_groups(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(
+            corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+        ThreadReport report = ThreadReport.Read(session, TestContext.Current.CancellationToken);
+
+        Assert.Equal(report.Threads, Assert.Single(session.Summary.Runtimes).Threads);
+        Assert.Equal(report.Threads, report.Groups.Sum(g => g.Threads.Count));
     }
 
     [Theory]
