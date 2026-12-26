@@ -79,6 +79,7 @@ public sealed class ThreadWalkTests
             DumpMemory.Hide(copy, [(end, end + 8)]);
 
             Assert.Equal((caller, message, end), Finalizer(copy, walks: false));
+            Assert.Equal(UnwindNote.CallerMemoryMissing, NoteOfNativeCall(corpusCase, copy));
         }
         finally
         {
@@ -97,6 +98,23 @@ public sealed class ThreadWalkTests
             DacCodeHeader code = session.Dac!.CodeHeaderAt(frame.InstructionPointer)!;
             return (frame.Method?.Signature, report.Rules.Single(static r => r.RuleId == "DM0005").Message, (code.Start + code.Size + 3) & ~3UL);
         }
+    }
+
+    // A finalizer called it. A heap dump of Windows can lack what leads there, and then nothing tells who the caller was.
+    [Theory]
+    [MemberData(nameof(NativeCalls))]
+    public void The_caller_of_native_code_is_not_said_to_have_been_called_by_native_code(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.NotEqual(UnwindNote.NoCallerRegisters, NoteOfNativeCall(corpusCase, corpusCase.DumpPath));
+    }
+
+    private static UnwindNote? NoteOfNativeCall(CorpusCase corpusCase, string path)
+    {
+        using var session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        int finalizer = session.Runtime!.Threads.Single(static t => t.IsFinalizer).ManagedThreadId;
+        StackReport report = StackReport.Read(session, finalizer, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
+        return report.Frames!.Items.First(static f => f.Method is not null).UnwindNote;
     }
 
     // The library of .NET 10 crashes the test, too, when it reads the registers of code that threw from its own memory.
@@ -146,9 +164,43 @@ public sealed class ThreadWalkTests
         var corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Only the code of x64 is read.");
         Assert.SkipWhen(OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion < 9, "The runtime does not keep it.");
-        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        AssertTold(corpusCase, corpusCase.DumpPath);
+    }
+
+    // A heap dump of .NET 8 on Windows has 15 bytes of code before where a method stopped, and in every other process other
+    // addresses among them: these can hide where the instructions start.
+    [Theory]
+    [MemberData(nameof(AllCrashes))]
+    public void The_code_next_to_where_it_stopped_tells_it_too(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(OperatingSystem.IsLinux() && corpusCase.Architecture == "x64", "Memory is taken out of an x64 Linux core only.");
+        List<(ulong, ulong)> away;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            away = CorpusCase.CodeAwayFromFrames(session);
+        }
+
+        string copy = Path.GetTempFileName();
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy, overwrite: true);
+            DumpMemory.Hide(copy, away);
+
+            AssertTold(corpusCase, copy);
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
+    private static void AssertTold(CorpusCase corpusCase, string path)
+    {
+        using var session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         int own = 0;
-        List<string> unknown = [];
+        List<string> unknown = [], wrong = [];
         foreach (ClrThread thread in session.Runtime!.Threads.Where(static t => t.IsAlive))
         {
             ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread, includeContext: true)];
@@ -158,16 +210,20 @@ public sealed class ThreadWalkTests
                 {
                     bool? told = RefusedInstruction.IsOwn(frames[i], X64Registers.From(MemoryMarshal.Read<AMD64Context>(frames[i].Context)), session.Dac);
                     own += told == true ? 1 : 0;
+                    string where = $"{frames[i].Method?.Signature} at {frames[i].InstructionPointer:x} on thread {thread.ManagedThreadId}";
                     if (told is null)
                     {
-                        unknown.Add($"{frames[i].Method?.Name} at {frames[i].InstructionPointer:x}");
+                        unknown.Add(where);
                     }
-
-                    Assert.True(told is null || told == ThreadWalk.Faulted(frames[i], session.Dac), $"Thread {thread.ManagedThreadId}, {frames[i].Method?.Signature} at {frames[i].InstructionPointer:x}: read as {told}.");
+                    else if (told != ThreadWalk.Faulted(frames[i], session.Dac))
+                    {
+                        wrong.Add($"{where} is told as {told}");
+                    }
                 }
             }
         }
 
+        Assert.True(wrong is [], string.Join(", ", wrong));
         Assert.True(unknown.Count <= own / 20, $"It cannot be told of {string.Join(", ", unknown)}, and can of {own}.");
     }
 

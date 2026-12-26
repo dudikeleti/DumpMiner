@@ -35,18 +35,20 @@ internal static class ThreadWalk
     /// <param name="thread">The thread.</param>
     /// <param name="includeContext">Whether to read each frame's registers.</param>
     /// <param name="maxFrames">The most frames to read; null for ClrMD's own limit.</param>
-    public static IEnumerable<ClrStackFrame> Frames(ClrThread thread, bool includeContext = false, int? maxFrames = null)
-    {
-        if (IsLost(thread))
-        {
-            return [];
-        }
+    public static IEnumerable<ClrStackFrame> Frames(ClrThread thread, bool includeContext = false, int? maxFrames = null) =>
+        IsLost(thread) ? [] : Walked(thread, includeContext, maxFrames) ?? ManagedCaller(thread);
 
+    /// <summary>Whether <see cref="Frames"/> has only the method that called native code, since the library cannot walk from it.</summary>
+    public static bool IsManagedCallerOnly(ClrThread thread) => !IsLost(thread) && Walked(thread, includeContext: false, maxFrames: null) is null && ManagedCaller(thread) is not [];
+
+    // What the library lists; null when that is nothing.
+    private static IEnumerable<ClrStackFrame>? Walked(ClrThread thread, bool includeContext, int? maxFrames)
+    {
         IEnumerable<ClrStackFrame> frames = maxFrames is { } most ? thread.EnumerateStackTrace(includeContext, most) : thread.EnumerateStackTrace(includeContext);
         return frames.Take(2).ToArray() switch
         {
-            [] => ManagedCaller(thread),
-            [{ Kind: ClrStackFrameKind.ManagedMethod } only] when !IsWhereItStarts(thread, only) => ManagedCaller(thread),
+            [] => null,
+            [{ Kind: ClrStackFrameKind.ManagedMethod } only] when !IsWhereItStarts(thread, only) => null,
             _ => frames,
         };
     }
