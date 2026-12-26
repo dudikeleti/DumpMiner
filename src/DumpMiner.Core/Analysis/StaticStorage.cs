@@ -31,9 +31,26 @@ internal sealed class StaticStorage
     private readonly nint _library;
     private readonly ConcurrentDictionary<ulong, bool> _ownBlocks = [];
     private readonly ConcurrentDictionary<ulong, bool> _objectArrays = [];
+    private readonly Lazy<string[]> _filesOfThreadStatics;
 
-    private StaticStorage(ClrRuntime runtime) =>
+    private StaticStorage(ClrRuntime runtime)
+    {
         _library = FieldRecords.LibraryOf(runtime) is not 0 and var library && !DacProcess.HasStaticsByType(library) ? library : 0;
+        _filesOfThreadStatics = new(() => _library == 0 ? [] :
+        [
+            .. runtime.EnumerateModules().Where(static m => !m.IsDynamic && m.MetadataAddress == 0 && HeapGraph.TypesWithStaticFields(m).Any(static t => t.ThreadStaticFields.Any(HoldsObject)))
+                .Select(CodeTarget.FileName).Distinct(StringComparer.OrdinalIgnoreCase),
+        ]);
+    }
+
+    /// <summary>
+    /// The files of the modules whose thread-static fields hold objects that cannot be told, because neither the dump nor this
+    /// machine has the files: a GC handle to an array is then all that shows of the values of a thread.
+    /// </summary>
+    public IReadOnlyList<string> FilesOfThreadStatics => _filesOfThreadStatics.Value;
+
+    /// <summary>Whether a thread keeps the values of a whole module together, in an array that a GC handle holds, as up to .NET 8.</summary>
+    public bool IsByModule => _library != 0;
 
     public static StaticStorage Of(ClrRuntime runtime) => OfRuntimes.GetValue(runtime, static r => new(r));
 
@@ -72,7 +89,12 @@ internal static class StaticValues
     public static ulong AddressOn(this ClrThreadStaticField field, ClrThread thread) =>
         StaticStorage.Of(thread.Runtime).IsKnown(field) ? field.GetAddress(thread) : 0;
 
-    /// <summary>The object that the field references on a thread; none where <see cref="AddressOn"/> is 0.</summary>
-    public static ClrObject ObjectOn(this ClrThreadStaticField field, ClrThread thread) =>
-        field.AddressOn(thread) != 0 ? field.ReadObject(thread) : default;
+    /// <summary>The object that holds a thread's value of the field, the box of a struct among them; none where <see cref="AddressOn"/> is 0.</summary>
+    public static ClrObject ObjectOn(this ClrThreadStaticField field, ClrThread thread) => field.AddressOn(thread) switch
+    {
+        0 => default,
+        _ when field.IsObjectReference => field.ReadObject(thread),
+        var slot when field.ElementType == ClrElementType.Struct && thread.Runtime.Heap.GetObject(thread.Runtime.DataTarget.DataReader.ReadPointer(slot)) is { IsValid: true } box && box.Type?.MethodTable == field.Type?.MethodTable => box,
+        _ => default,
+    };
 }

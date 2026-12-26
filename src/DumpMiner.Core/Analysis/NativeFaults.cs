@@ -301,17 +301,7 @@ internal static class NativeFaults
                 }
             }
 
-            ulong? address = registers is not null && used.TryGetVirtualAddress(0, out ulong computed, (Register register, int _, int _, out ulong value) =>
-            {
-                ulong? known = register switch
-                {
-                    // The base of every segment but fs and gs is 0 in 64-bit code.
-                    Register.ES or Register.CS or Register.SS or Register.DS => 0,
-                    _ => registers?.ValueOf(register),
-                };
-                value = known ?? 0;
-                return known is not null;
-            }) ? computed : null;
+            ulong? address = registers is not null && used.TryGetVirtualAddress(0, out ulong computed, registers.TryGetOperand) ? computed : null;
             operands.Add(new DecodedOperand(new FaultOperand
             {
                 Text = OperandText(used),

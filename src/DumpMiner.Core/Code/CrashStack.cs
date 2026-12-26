@@ -41,7 +41,7 @@ internal sealed class CrashStack
     /// <summary>The frame at a position; null past the last one.</summary>
     public CrashFrame? this[int index] => index >= 0 && index < Frames.Count ? Frames[index] : null;
 
-    /// <summary>The frames of an exception; null when it has none, or the method that threw is not known.</summary>
+    /// <summary>The frames of an exception; null when it has none, or the method that threw or what the processor refused in it is not known.</summary>
     /// <param name="session">The open dump.</param>
     /// <param name="runtime">The runtime.</param>
     /// <param name="code">Reads the methods' IL.</param>
@@ -63,9 +63,19 @@ internal sealed class CrashStack
         string? runtimeFrame = above < 0 ? null : walked[above].FrameName;
 
         NativeCode? native = NativeCode.At(session, runtime, thrower.Type.Module, first.InstructionPointer + 1, returns: true);
-        ulong? refused = runtimeFrame == ThreadWalk.FaultFrameName && above + 1 < walked.Length && ThreadWalk.CodeAddress(walked[above + 1], walked[above]) == live[at].InstructionPointer
-            ? live[at].InstructionPointer
-            : Refused(first.InstructionPointer, native, runtimeFrame);
+        ulong? refused = Refused(first.InstructionPointer, native, runtimeFrame);
+        if (runtimeFrame == ThreadWalk.FaultFrameName && above + 1 < walked.Length && walked[above + 1].InstructionPointer == live[at].InstructionPointer)
+        {
+            switch (ThreadWalk.Faulted(walked[above + 1], session.Dac))
+            {
+                case true:
+                    refused = live[at].InstructionPointer;
+                    break;
+                case null when refused is null:
+                    return null;
+            }
+        }
+
         bool exact = refused is not null;
         CrashStop stop = exact ? CrashStop.Fault
             : runtimeFrame is null || runtimeFrame == ThrowRegisters.FrameName || runtimeFrame.StartsWith(HeapGraph.HelperFrame, StringComparison.Ordinal) ? CrashStop.Throw

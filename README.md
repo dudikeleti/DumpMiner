@@ -259,10 +259,13 @@ Runtimes:
 - **.NET 10 and .NET 11** are tested: every scenario of the
   [labelled corpus](corpus/README.md) is captured on both, and CI checks the rules
   against it on Linux, Windows and macOS.
+- **.NET 8** is tested on Linux and Windows, with every scenario but the few that need
+  a later version. What a static field of a generic class holds is shown there as held by
+  a GC handle, without the field's name.
 - **.NET Framework 4.8** is supported on Windows and tested on a subset: deadlocks,
   the large object heap and Windows Forms and WPF UI threads. Some rules do not
   apply to it; the [rule pages](docs/rules/README.md) say which.
-- **Earlier .NET versions** are not in the corpus. DumpMiner reads runtimes
+- **Other .NET versions** are not in the corpus. DumpMiner reads runtimes
   through [ClrMD](https://github.com/microsoft/clrmd), which may open them, but
   results there are untested.
 

@@ -241,6 +241,13 @@ public sealed class HeapRuleTests
         {
             string name = value!["root"]!.GetValue<string>();
             string type = value["type"]!.GetValue<string>();
+            if (corpusCase.RuntimeMajorVersion < 9 && (name.Contains('<', StringComparison.Ordinal) || name[0] == '('))
+            {
+                // Which field of a generic type a value is of is not told there: the array of the thread's values is held by a handle.
+                Assert.Equal(threads, session.Runtime!.Heap.EnumerateObjects().Count(o => o.Type?.DisplayName == type && heap.IsLive(o.Address)));
+                continue;
+            }
+
             var roots = heap.RootReferences.Where(r => r.Kind == RootKind.ThreadStatic && r.Name == name).ToList();
             Assert.True(roots.Count == threads, $"{roots.Count} roots named {name}, not one on each of the {threads} threads");
             Assert.All(roots, root => Assert.Equal(type, heap.GetObject(root.Object).Type?.DisplayName));

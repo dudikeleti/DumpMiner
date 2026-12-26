@@ -76,6 +76,15 @@ internal sealed class X64Registers
             }
             : null;
 
+    /// <summary>The value of a register that is a part of a memory operand's address, as Iced asks for it.</summary>
+    public bool TryGetOperand(Register register, int elementIndex, int elementSize, out ulong value)
+    {
+        // The base of every segment but fs and gs is 0 in 64-bit code.
+        ulong? known = register is Register.ES or Register.CS or Register.SS or Register.DS ? 0 : ValueOf(register);
+        value = known ?? 0;
+        return known is not null;
+    }
+
     public void Set(int register, ulong value)
     {
         _values[register] = value;

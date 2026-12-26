@@ -572,6 +572,9 @@ internal sealed class HeapGraph
     {
         List<(string Name, ClrThreadStaticField Field, ulong LoaderAllocator)> threadStaticFields = [];
         bool firstDomain = true;
+
+        // From .NET 9 on the boxes of structs are found in the arrays that a thread keeps its values in.
+        bool withBoxes = StaticStorage.Of(runtime).IsByModule;
         foreach (ClrAppDomain domain in runtime.AppDomains)
         {
             foreach (ClrModule module in runtime.EnumerateModules())
@@ -589,7 +592,7 @@ internal sealed class HeapGraph
                     {
                         threadStatics.Types.Add(type.MethodTable);
                         threadStatics.Definitions.Add((module.Address, type.MetadataToken));
-                        threadStaticFields.AddRange(type.ThreadStaticFields.Where(static f => f.IsObjectReference).Select(f => (QualifiedName(type, f), f, loaderAllocator)));
+                        threadStaticFields.AddRange(type.ThreadStaticFields.Where(f => f.IsObjectReference || (withBoxes && StaticStorage.HoldsObject(f))).Select(f => (QualifiedName(type, f), f, loaderAllocator)));
                         threadStatics.Structs.AddRange(StructFields(type));
                     }
                 }

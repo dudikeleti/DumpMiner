@@ -148,7 +148,7 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
             .ToLookup(static f => f.Code!.Token, f => At(f.Code!, f.Frame, f.Above));
 
         int? At(ILMethod code, ClrStackFrame frame, ClrStackFrame? above) => ThreadTable.IsEntryPointName(code.Member.Name) ? 0
-            : StackReport.IlOffset(frame.Method!, ThreadWalk.CodeAddress(frame, above), session).Offset is { } offset ? code.IndexOf(offset) : null;
+            : StackReport.IlOffset(frame.Method!, ThreadWalk.CodeAddress(frame, above, session.Dac), session).Offset is { } offset ? code.IndexOf(offset) : null;
     }
 
     // Whether some operations of a method run only once the threads that are stuck go on: one of them is in the method and

@@ -133,7 +133,9 @@ public sealed class ProgramFilesTests
             }
             else if (findings.Length < found)
             {
-                Assert.True(findings.All(f => NamesMissingCode(Said(there, f))), what);
+                // What a rule did find says nothing of what it cannot look for: the report lists each file that is missing.
+                RuleDescriptor rule = AnalysisRunner.CreateDefault().Rules.Single(r => r.Id == before.RuleId);
+                Assert.True(findings.All(f => NamesMissingCode(Said(there, f))) || there.Dump!.ProgramFiles!.NotFound.Any(f => KnownLibraries.Has(rule, f.Name)), what);
             }
             else if (findings.Length > found)
             {

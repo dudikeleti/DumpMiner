@@ -237,6 +237,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   normal, but the place to look first when the program hangs. Before, it named only
   50 or more calls of one method
   ([DM0010](docs/rules/DM0010.md#async-calls-that-wait-when-nothing-is-found)).
+- Dumps of .NET 8, on Linux and Windows, are tested with the scenarios of .NET 10 and .NET 11.
+  What that found is under Fixed ([what is tested](README.md#supported-dumps)).
 
 ### Changed
 
