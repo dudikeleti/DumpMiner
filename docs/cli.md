@@ -523,7 +523,12 @@ lists, innermost first; on other platforms `nativeFramesNote` is
   either, so its caller is found the same way. So is that of a thread stopped in
   the page that Windows 11 24H2, Windows Server 2025 and later map right after
   ntdll's image, in no module, with Control Flow Guard's check of every indirect
-  call, whose unwind information says the same. And so is that of a thread
+  call, whose unwind information says the same. So is that of a thread stopped in
+  the runtime's write barrier, the code that stores a reference in an object,
+  which the runtime copies to memory in no module: it is recognized by the
+  addresses in it that the runtime's own data holds. .NET's walk lists no
+  managed frame of such a thread, so its stack ends there, with the note
+  `managed-code-not-listed`. And so is that of a thread
   stopped at an entry of an ELF module's procedure linkage table, the stub
   through which a call reaches a function of another module, which linkers write
   no call frame information for: the entry is recognized by its jump, read from
