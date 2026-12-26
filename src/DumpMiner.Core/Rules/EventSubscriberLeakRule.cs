@@ -14,6 +14,9 @@ internal sealed class EventSubscriberLeakRule : IRule
     // Fewer subscribers of one type are not reported: a few handler objects kept only by an event can be intended.
     private const int MinLeakedSubscribers = 100;
 
+    // So few are reported when they keep a large part of the heap alive.
+    private const int MinLargeSubscribers = 10;
+
     // At most this many events, or types of other subscribers, get a line of evidence each.
     private const int MaxListed = 5;
 
@@ -28,18 +31,20 @@ internal sealed class EventSubscriberLeakRule : IRule
         Description =
             "Reports at least 100 objects of one type that would be garbage if what they subscribed to did not call "
             + "them. That is the shape of a missing unsubscribe, such as closed windows or finished requests that still "
-            + "listen. Besides events, it looks at callbacks registered with a cancellation token, waits registered with the "
+            + "listen. Ten are enough when only events keep them and they hold at least 16 MiB and 10% of the live heap, and an event "
+            + "that many objects have, such as one of each open document, counts as one. Besides events, it looks at callbacks registered with a cancellation token, waits registered with the "
             + "thread pool, observers of an Rx subject, recipients of a messenger, and collections of handlers or of objects of "
             + "a library that each have one, such as the instruments of a meter. An object that several subscriptions hold "
             + "counts, and so does one that its own children or fields point back to; one that anything in use references or "
             + "that an async call waits for does not, and an event that only a thread's stack holds is skipped. A lambda that "
             + "captured variables stands for the object it runs for. A collection whose name does not say that it has handlers "
-            + "counts only when it keeps at least 16 MiB and 10% of the live heap alive this way. Medium confidence: a program can "
+            + "counts only when it keeps at least 16 MiB and 10% of the live heap alive this way. Objects of the program that only GC "
+            + "handles keep alive, which the program has to free, are reported in the same way, 1,000 of them whatever they hold. Medium confidence: a program can "
             + "keep handler objects alive on purpose. With low confidence, it also reports channels of one kind that have no "
             + "reader and that only a table keeps, 100 or more of them with items, while others of the kind have a reader that waits: the "
             + "code that read them is over, as when a browser that listened to events has left. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("{0} {1} objects are kept alive only by the event {2}, which holds at least {3} through them."),
-        OtherMessageFormats = [ByTwoEvents, ByMoreEvents, ByOneSubscription, ByTwoSubscriptions, ByMoreSubscriptions, ChannelsLeftBehind.Message, ChannelsLeftBehind.MessageInTable],
+        OtherMessageFormats = [ByTwoEvents, ByMoreEvents, ByOneSubscription, ByTwoSubscriptions, ByMoreSubscriptions, ChannelsLeftBehind.Message, ChannelsLeftBehind.MessageInTable, UnfreedHandles.Message],
     };
 
     private static readonly CompositeFormat ByTwoEvents = CompositeFormat.Parse(
@@ -72,9 +77,10 @@ internal sealed class EventSubscriberLeakRule : IRule
         ILookup<bool, HandlerList> found = SubscriptionLists.Find(heap, dominators, delegateLists, MinLeakedSubscribers, cancellationToken).ToLookup(static l => l.Missing is null);
         List<HandlerList> lists = [.. found[true]];
         List<SubscriptionSource> sources = [.. events, .. lists];
-        List<Finding> unread = [.. ChannelsLeftBehind.Find(context, MinLeakedSubscribers, cancellationToken).Take(MaxFindings)];
+        List<Finding> unread = [.. ChannelsLeftBehind.Find(context, MinLeakedSubscribers, cancellationToken).Concat(UnfreedHandles.Find(context, SignificantBytes(heap.LiveBytes), cancellationToken)).Take(MaxFindings)];
         if (sources.Count == 0 && !found[false].Any())
         {
+            unread.AddRange(LessBusy().Take(MaxFindings - unread.Count));
             if (unread.Count > 0)
             {
                 return new Detected(unread);
@@ -88,6 +94,11 @@ internal sealed class EventSubscriberLeakRule : IRule
         IReadOnlyList<EventLeak> held = HeldBy(sources);
         EventLeak[] leaks = [.. held.Where(l => l.Bytes >= threshold || l.Events.Any(e => IsCertain(sources[e.Event], graph.Types[l.Type]))).Take(MaxFindings)];
         (int Objects, string Text)? notChecked = NotChecked();
+        if (leaks.Length == 0)
+        {
+            unread.AddRange(LessBusy().Take(MaxFindings - unread.Count));
+        }
+
         if (leaks.Length + unread.Count > 0)
         {
             string[] notCheckedIds = notChecked is not { } other || leaks.Length == 0 ? [] :
@@ -114,6 +125,23 @@ internal sealed class EventSubscriberLeakRule : IRule
         IReadOnlyList<EventLeak> HeldBy(List<SubscriptionSource> all) => EventRetention.Find(
             graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, roles.Of, EventSubscribers.Read(heap, dominators, all, MinLeakedSubscribers, cancellationToken), MinLeakedSubscribers,
             MaxFindings + all.Count - events.Count, cancellationToken);
+
+        // Subscribers of events that have few each: many of them when an event of many objects is counted as one, or a few
+        // that keep a large part of the heap alive.
+        List<Finding> LessBusy()
+        {
+            var few = BusyEvent.Of(heap, graph, heap.MulticastDelegates.Where(static d => !d.Root.IsPassing)).Where(static e => e.Count >= MinLargeSubscribers).ToList();
+            if (few.Count == 0)
+            {
+                return [];
+            }
+
+            return [.. EventRetention.Find(
+                    graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, new AsyncRoles(heap, graph).Of, EventSubscribers.Read(heap, dominators, few, MinLargeSubscribers, cancellationToken), MinLargeSubscribers,
+                    MaxFindings, cancellationToken)
+                .Where(l => l.Bytes >= SignificantBytes(heap.LiveBytes) || l.Subscribers.Count >= MinLeakedSubscribers)
+                .Select(l => Report(context, heap, graph, [.. few], l, []))];
+        }
 
         // The largest leak that would be one if a name that the dump lacks said that what holds it has subscriptions.
         (int Objects, string Text)? NotChecked()
