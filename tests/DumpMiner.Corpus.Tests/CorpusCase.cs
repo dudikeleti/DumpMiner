@@ -7,6 +7,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Evaluation;
 using DumpMiner.Memory;
@@ -228,6 +229,37 @@ public sealed class CorpusCase
         session is { Dac: { } dac, Runtime.ClrInfo.Version.Major: < 9 } && dac.CodeHeaderAt(address) is { Start: var start } && dac.CodeVersions(methodDesc) is [{ Start: var first }, ..] && start != first
             ? start
             : null;
+
+    /// <summary>
+    /// The code of each method that a thread's frame stopped in, but for the bytes next to where: as many as .NET 8 and
+    /// .NET 10 write into a heap dump on Windows.
+    /// </summary>
+    internal static List<(ulong Start, ulong End)> CodeAwayFromFrames(DumpSession session)
+    {
+        const ulong Kept = 15;
+        ulong[] stops = [.. session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method is not null).Select(static f => f.InstructionPointer).Distinct().Order()];
+        List<(ulong, ulong)> away = [];
+        foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
+        {
+            ulong from = start;
+            foreach (ulong stop in stops.Where(s => s - start < size))
+            {
+                if (stop - Kept > from)
+                {
+                    away.Add((from, stop - Kept));
+                }
+
+                from = stop + Kept;
+            }
+
+            if (from < start + size)
+            {
+                away.Add((from, start + size));
+            }
+        }
+
+        return away;
+    }
 }
 
 /// <summary>Another dump of a case's process, written right after the main one.</summary>

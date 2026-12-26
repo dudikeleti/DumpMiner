@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Runtime.InteropServices;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Native;
 using Iced.Intel;
@@ -30,25 +31,51 @@ internal static class RefusedInstruction
     public static bool? IsOwn(ClrStackFrame frame, X64Registers registers, DacProcess? dac)
     {
         ClrRuntime runtime = frame.Thread!.Runtime;
-        IDataReader memory = runtime.DataTarget.DataReader;
         ulong address = frame.InstructionPointer;
+        var targets = new NativeDisassembler.TargetResolver(runtime, 64, []);
+        return IsOwn(runtime.DataTarget.DataReader, address, Start(dac, address), registers, i => targets.For(i));
+    }
+
+    /// <summary>The same, of an address in code.</summary>
+    /// <param name="memory">The dump's memory.</param>
+    /// <param name="address">Where the method was.</param>
+    /// <param name="start">Where its code starts; 0 when that is not known.</param>
+    /// <param name="registers">The registers that the runtime kept of the fault.</param>
+    /// <param name="targets">What a call reaches; null when that is not known.</param>
+    internal static bool? IsOwn(IDataReader memory, ulong address, ulong start, X64Registers registers, Func<Instruction, CallTarget?> targets)
+    {
         Instruction? next = Decode(memory, address);
-        if (next?.Mnemonic is Mnemonic.Div or Mnemonic.Idiv || CallsBefore(runtime, memory, address, Start(dac, address)) is not { Count: > 0 } calls)
+        if (next?.Mnemonic is Mnemonic.Div or Mnemonic.Idiv)
+        {
+            return true;
+        }
+
+        (List<CallTarget> calls, bool certain) = CallsBefore(memory, address, start, targets);
+        if (calls is [])
         {
             return true;
         }
 
         // The runtime passes on what happens in a stub, which reads the object of the call, and in the helpers that write
         // memory. All others give the exception a frame of their own, or end the process.
-        Register? pointer = next is { } instruction ? NullPointer(instruction, registers) : null;
+        List<(Register Base, ulong? Address)> accesses = next is { } instruction ? Accesses(instruction, registers) : [];
+        Register? pointer = accesses.Where(static a => a.Address < NativeFaults.NullPage).Select(static a => (Register?)a.Base).FirstOrDefault();
         bool own = pointer is not null;
-        (Register first, Register second) = memory.TargetPlatform == OSPlatform.Windows ? (Register.RCX, Register.RDX) : (Register.RDI, Register.RSI);
-        bool called = calls.Any(c => c.Helper is { } helper && Contains(helper, "ByRef") ? IsNull(registers, Register.RSI) || IsNull(registers, Register.RDI)
+        if (!own && !certain && (next is null || accesses.Exists(a => a.Address is not { } at || !memory.Read(at, out byte _))))
+        {
+            return null;
+        }
+
+        bool windows = memory.TargetPlatform == OSPlatform.Windows;
+        (Register first, Register second) = windows ? (Register.RCX, Register.RDX) : (Register.RDI, Register.RSI);
+        bool called = calls.Exists(c => c.Helper is { } helper && Contains(helper, "ByRef") ? IsNull(registers, Register.RSI) || IsNull(registers, Register.RDI)
             : IsNull(registers, first) || (c.Helper is { } copies && Contains(copies, "MemCpy") && IsNull(registers, second)));
-        return called && calls.Any(static c => c is { Method: null, Helper: null }) ? (!own ? false : IsLostByCalls(pointer!.Value) ? true : null)
-            : called && calls.Any(static c => Writes(c.Helper)) ? false
+        return called && calls.Exists(static c => !IsKnown(c)) ? (!own ? false : IsLostByCalls(pointer!.Value, windows) ? true : null)
+            : called && calls.Exists(static c => Writes(c.Helper)) ? false
             : own;
     }
+
+    private static bool IsKnown(CallTarget target) => target is not { Method: null, Helper: null };
 
     private static bool Writes(string? helper) =>
         helper is not null && (Contains(helper, "WriteBarrier") || Contains(helper, "ASSIGN") || Contains(helper, "MemSet") || Contains(helper, "MemCpy"));
@@ -60,9 +87,10 @@ internal static class RefusedInstruction
             : address - code.Start < code.HotSize || code.ColdStart == 0 ? code.Start
             : code.ColdStart;
 
-    // What the call that ends at an address reaches; empty when another instruction ends there, and an unknown one where that
-    // cannot be told.
-    private static List<CallTarget> CallsBefore(ClrRuntime runtime, IDataReader memory, ulong address, ulong first)
+    // What the call that ends at an address reaches: none when another instruction ends there, and more than one, or an unknown
+    // one, where the dump has too few bytes before the address to tell. It is certain when no other instruction can end there.
+    // Bytes that are read from the middle of an instruction can look like a call, but do not lead to what the runtime knows.
+    private static (List<CallTarget> Calls, bool Certain) CallsBefore(IDataReader memory, ulong address, ulong first, Func<Instruction, CallTarget?> targets)
     {
         byte[] bytes = new byte[ReadBefore];
         int read = 0;
@@ -71,33 +99,14 @@ internal static class RefusedInstruction
             read++;
         }
 
-        // Read from another byte than the first of an instruction, code gives other instructions, but soon the same again.
-        List<Instruction> last = [];
-        for (int start = 0; start < Math.Min(read, address - (ulong)read == first ? 1 : LongestInstruction); start++)
+        IReadOnlyList<Instruction> before = NativeCode.EndingAt(address, bytes[^read..], fromStart: address - (ulong)read == first);
+        if (before is [] && address != first)
         {
-            var decoder = Decoder.Create(64, new ByteArrayCodeReader(bytes, bytes.Length - read + start, read - start), address - (ulong)(read - start));
-            Instruction instruction = default;
-            while (decoder.IP < address)
-            {
-                decoder.Decode(out instruction);
-                if (instruction.IsInvalid)
-                {
-                    break;
-                }
-            }
-
-            if (!instruction.IsInvalid)
-            {
-                last.Add(instruction);
-            }
+            return ([s_unknown], false);
         }
 
-        var targets = new NativeDisassembler.TargetResolver(runtime, 64, []);
-        IGrouping<ulong, Instruction>[] ways = [.. last.GroupBy(static i => i.IP).OrderByDescending(static g => g.Count())];
-        return address == first ? []
-            : ways is [] ? [s_unknown]
-            : [.. ways.Take(ways[0].Count() * 2 > last.Count ? 1 : ways.Length).Select(static g => g.First())
-                .Where(static i => i.FlowControl is FlowControl.Call or FlowControl.IndirectCall).Select(i => targets.For(i) ?? s_unknown)];
+        List<CallTarget> calls = [.. before.Where(static i => i.FlowControl is FlowControl.Call or FlowControl.IndirectCall).Select(i => targets(i) ?? s_unknown)];
+        return calls.FindAll(IsKnown) is { Count: > 0 } known ? (known, true) : (calls, calls.Count == before.Count);
     }
 
     private static Instruction? Decode(IDataReader memory, ulong address)
@@ -107,24 +116,17 @@ internal static class RefusedInstruction
         return read > 0 && Decoder.Create(64, bytes.AsSpan(0, read).ToArray(), address).Decode() is { IsInvalid: false } instruction ? instruction : null;
     }
 
-    // The register from which an instruction reads or writes where nothing is, as next to a null reference; none when the address
-    // needs no register, and null when it reads and writes elsewhere.
-    private static Register? NullPointer(in Instruction instruction, X64Registers registers)
-    {
-        foreach (UsedMemory used in new InstructionInfoFactory().GetInfo(instruction).GetUsedMemory())
-        {
-            if (used.Access is not (OpAccess.None or OpAccess.NoMemAccess) && used.TryGetVirtualAddress(0, out ulong at, registers.TryGetOperand) && at < NativeFaults.NullPage)
-            {
-                return used.Base;
-            }
-        }
-
-        return null;
-    }
+    // Where an instruction reads or writes, and the register that the address comes from; no address where a register is missing.
+    private static List<(Register Base, ulong? Address)> Accesses(in Instruction instruction, X64Registers registers) =>
+    [
+        .. new InstructionInfoFactory().GetInfo(instruction).GetUsedMemory().Where(static used => used.Access is not (OpAccess.None or OpAccess.NoMemAccess))
+            .Select(used => (used.Base, used.TryGetVirtualAddress(0, out ulong at, registers.TryGetOperand) ? at : (ulong?)null)),
+    ];
 
     // Whether code has to set a register again after a call before it uses it, so that no call ends right before an instruction
     // that uses it.
-    private static bool IsLostByCalls(Register register) => register is Register.RCX or Register.RDX or Register.R8 or Register.R9 or Register.R10 or Register.R11;
+    private static bool IsLostByCalls(Register register, bool windows) =>
+        register is Register.RCX or Register.RDX or Register.R8 or Register.R9 or Register.R10 or Register.R11 || (!windows && register is Register.RDI or Register.RSI);
 
     private static bool IsNull(X64Registers registers, Register register) => registers.ValueOf(register) < NativeFaults.NullPage;
 }

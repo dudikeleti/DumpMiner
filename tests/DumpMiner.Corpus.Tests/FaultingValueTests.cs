@@ -124,33 +124,10 @@ public sealed class FaultingValueTests
         }
     }
 
-    // The code of each method that a stack stopped in, but for the bytes next to where: as many as the runtime writes.
     private static List<(ulong Start, ulong End)> AwayFromFrames(CorpusCase corpusCase, string dump)
     {
-        const ulong Kept = 15;
         using DumpSession session = DumpSession.Open(dump, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        ulong[] stops = [.. session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method is not null).Select(static f => f.InstructionPointer).Distinct().Order()];
-        List<(ulong, ulong)> away = [];
-        foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
-        {
-            ulong from = start;
-            foreach (ulong stop in stops.Where(s => s - start < size))
-            {
-                if (stop - Kept > from)
-                {
-                    away.Add((from, stop - Kept));
-                }
-
-                from = stop + Kept;
-            }
-
-            if (from < start + size)
-            {
-                away.Add((from, start + size));
-            }
-        }
-
-        return [.. away, .. Maps(session, all: dump != corpusCase.DumpPath)];
+        return [.. CorpusCase.CodeAwayFromFrames(session), .. Maps(session, all: dump != corpusCase.DumpPath)];
     }
 
     // The maps from machine code to IL that .NET 8 leaves out of a heap dump of Windows, where it writes that of a method's first
