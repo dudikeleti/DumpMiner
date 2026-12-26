@@ -51,7 +51,7 @@ jobs:
           e="$D/look0/efcore-import-in-progress.net8.0/dump.dmp"
           for o in $(look "$e" objects DumpMiner.Corpus.Scenarios.Shop.ShopContext); do echo "#### context $o"; miner gcroot "$e" $o | head -60; done
           for f in net8.0 net10.0; do echo "#### mini $f"; dotnet "$D/v/DumpMiner.Corpus.Tests.dll" "$D/look0/crash-shapes-release.$f/dump.mini.dmp" 2>&1 | cut -c1-330 | grep -A34 "RecordProperty\|DeepProperty"; done
-          echo "#### report"; look "$D/look0/report-in-progress.net8.0/dump.dmp" all
+          echo "#### report"; look "$D/look0/report-in-progress.net8.0/dump.dmp" failed
           echo "#### deadlock"; for c in deadlock busy-lock; do for f in net8.0 net10.0; do echo "## $c $f"; look "$D/look0/$c.$f/dump.dmp" roots; done; done
       - name: Generate the corpus
         if: matrix.what == 'corpus'

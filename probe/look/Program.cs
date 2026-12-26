@@ -18,6 +18,18 @@ if (args is [_, "roots"])
     }
     return;
 }
+if (args is [_, "failed"])
+{
+    foreach (var t in rt.Threads.Where(t => t.IsAlive))
+    foreach (var f in s.Dac.Frames(t.OSThreadId) ?? [])
+    {
+        var m = rt.GetMethodByInstructionPointer(f.InstructionPointer);
+        if (!f.Failed && f.ReadArguments is not null) continue;
+        string V(IReadOnlyList<DacVariable> v) => v is null ? "none" : string.Join(",", v.Select(x => x is null ? "FAILED" : $"{x.Name}:{x.Flags}:{x.Bytes?.Length}"));
+        Console.WriteLine($"{t.ManagedThreadId} {f.InstructionPointer:x} {m?.Signature} versions={s.Dac.CodeVersions(m?.MethodDesc ?? 0)?.Count} il={s.Dac.IlOffset(f.InstructionPointer - 1)} failed={f.Failed}\n    args {V(f.ReadArguments)}\n    locals {V(f.ReadLocals)}");
+    }
+    return;
+}
 Console.WriteLine($"runtime {rt.ClrInfo.Version} threads {rt.Threads.Length}");
 var heaps = rt.EnumerateClrNativeHeaps().ToArray();
 foreach (var g in heaps.GroupBy(h => h.Kind)) Console.WriteLine($"heaps {g.Key}: {g.Count()} {string.Join(" ", g.Take(4).Select(h => $"{h.MemoryRange.Start:x}-{h.MemoryRange.End:x}"))}");
