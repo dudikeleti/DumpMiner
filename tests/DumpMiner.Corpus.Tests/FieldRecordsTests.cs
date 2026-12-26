@@ -57,7 +57,10 @@ public sealed class FieldRecordsTests
         IDataReader memory = runtime.DataTarget.DataReader;
         ulong length = (ulong)memory.PointerSize + (2 * sizeof(uint));
 
-        string[] lacking = [.. from type in runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(t => runtime.GetTypeByMethodTable(t.MethodTable)).OfType<ClrType>()
+        // An image that ngen made has types that this process never used, and the dump then lacks the records of some.
+        IEnumerable<ClrType?> types = runtime.Heap.EnumerateObjects(carefully: true).Select(static o => o.Type).Concat(
+            corpusCase.IsNetFramework ? [] : runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(t => runtime.GetTypeByMethodTable(t.MethodTable)));
+        string[] lacking = [.. from type in types.OfType<ClrType>().DistinctBy(static t => t.MethodTable)
             let known = DacProcess.MethodTableAt(library, type.MethodTable)
             where known is { InstanceFields: not null, StaticFields: not null }
             let found = type.Fields.Length + type.StaticFields.Length + type.ThreadStaticFields.Length
