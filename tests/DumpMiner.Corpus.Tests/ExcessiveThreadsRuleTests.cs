@@ -201,15 +201,16 @@ public sealed class ExcessiveThreadsRuleTests
             return;
         }
 
-        // With a bar as low as the waiting pool threads, they are reported, and after them the dedicated workers and each kind
-        // of poller, most threads first, then by method.
-        AnalysisReport report = Analyze(corpusCase, minThreads: inspections.GetValue<int>());
-
+        // With a bar as low as the waiting pool threads, they are reported, and after them the dedicated workers, the schedulers
+        // and each kind of poller, most threads first, then by method.
         string[] dedicated =
         [
             corpusCase.Facts["workerMethod"]!.GetValue<string>(),
+            "System.Reactive.Concurrency.EventLoopScheduler.Run",
             .. corpusCase.Facts["pollerMethods"]!.AsArray().Select(static m => m!.GetValue<string>()).Order(StringComparer.Ordinal),
         ];
+        AnalysisReport report = Analyze(corpusCase, minThreads: inspections.GetValue<int>(), maxFindings: dedicated.Length + 1);
+
         string inspecting = corpusCase.Facts["inspectionMethod"]!.GetValue<string>();
         Assert.Equal($"{inspections.GetValue<int>()} threads of the thread pool are blocked in {inspecting} at the same time.", report.Findings[0].Message.Text);
         Assert.Equal(dedicated.Select(Subject.Method), report.Findings.Skip(1).Select(static f => Assert.Single(f.Subjects)));
@@ -217,11 +218,11 @@ public sealed class ExcessiveThreadsRuleTests
         // A method needs as many threads as the bar: the pollers of a kind of device make it, one more do not.
         int pollers = corpusCase.Facts["pollersPerDevice"]!.GetValue<int>();
         Assert.Equal(dedicated.Length, Analyze(corpusCase, minThreads: pollers).Findings.Count);
-        Assert.Equal([Subject.Method(dedicated[0])], Assert.Single(Analyze(corpusCase, minThreads: pollers + 1).Findings).Subjects);
+        Assert.Equal(dedicated.Take(2).Select(Subject.Method), Analyze(corpusCase, minThreads: pollers + 1).Findings.Select(static f => Assert.Single(f.Subjects)));
     }
 
-    private static AnalysisReport Analyze(CorpusCase corpusCase, int? minThreads = null) =>
-        (minThreads is { } bar ? new AnalysisRunner([new ExcessiveThreadsRule(bar)]) : AnalysisRunner.CreateDefault()).Analyze(
+    private static AnalysisReport Analyze(CorpusCase corpusCase, int? minThreads = null, int maxFindings = HeapFindings.MaxFindings) =>
+        (minThreads is { } bar ? new AnalysisRunner([new ExcessiveThreadsRule(bar, maxFindings)]) : AnalysisRunner.CreateDefault()).Analyze(
             corpusCase.DumpPath,
             new AnalysisOptions { RuleIds = new HashSet<string> { "DM0008" }, Dump = corpusCase.OpenOptions },
             TestContext.Current.CancellationToken);
