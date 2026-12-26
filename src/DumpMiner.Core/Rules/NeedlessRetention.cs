@@ -127,10 +127,12 @@ internal static class NeedlessRetention
 
     // The field of a part of a document that leads to the part around it: the parent of an XElement, an XmlNode, a
     // JsonNode or a syntax node. Null when the type has none, and for a type of the program, which means to keep it.
+    // The name is compared first: for the type of a generic field ClrMD searches all types of the program by name, which
+    // took minutes in a large web application.
     private static ClrInstanceField? ParentOf(ClrType type) =>
         ClrTasks.IsProgramMethod($"{type.DisplayName}.") ? null
-        : type.Fields.FirstOrDefault(static f => f is { IsObjectReference: true, Name: { } name, Type: { } declared, ContainingType.DisplayName: { } owner } &&
-            HeapGraph.FieldName(name).Contains("parent", StringComparison.OrdinalIgnoreCase) && ClrMapping.IsOrDerivesFrom(declared, owner));
+        : type.Fields.FirstOrDefault(static f => f is { IsObjectReference: true, Name: { } name } && HeapGraph.FieldName(name).Contains("parent", StringComparison.OrdinalIgnoreCase) &&
+            f is { Type: { } declared, ContainingType.DisplayName: { } owner } && ClrMapping.IsOrDerivesFrom(declared, owner));
 
     private sealed class Search(RuleContext context, long threshold, IReadOnlySet<string> reported, CancellationToken cancellationToken) : IDisposable
     {

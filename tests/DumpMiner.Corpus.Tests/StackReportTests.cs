@@ -429,7 +429,9 @@ public sealed class StackReportTests
             ThreadFrame[] shown = [.. StackReport.Read(lacking, thread, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken).Frames!.Items];
 
             Assert.DoesNotContain(whole, static f => f.UnwindNote == UnwindNote.CallerMemoryMissing);
-            Assert.Equal(whole.TakeWhile(static f => !f.Name.Contains("<StartThread>", StringComparison.Ordinal)).Select(static f => (f.Name, f.StackPointer)), shown.Select(static f => (f.Name, f.StackPointer)));
+
+            // Not by name: another test can fetch the symbols of the runtime's native functions between the two reads.
+            Assert.Equal(whole.TakeWhile(static f => !f.Name.Contains("<StartThread>", StringComparison.Ordinal)).Select(static f => (f.InstructionPointer, f.StackPointer)), shown.Select(static f => (f.InstructionPointer, f.StackPointer)));
             Assert.Equal(UnwindNote.CallerMemoryMissing, shown[^1].UnwindNote);
         }
         finally
