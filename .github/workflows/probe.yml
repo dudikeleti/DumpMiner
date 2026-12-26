@@ -13,56 +13,54 @@ env:
   XUNIT_PRINT_MAX_STRING_LENGTH: 0
 
 jobs:
-  corpus:
+  older:
     name: ${{ matrix.what }}
     runs-on: windows-latest
-    timeout-minutes: 80
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        what: [repeat]
+        what: [corpus, crashes]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
           dotnet-version: 10.0.x
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore --configuration Release
-      - name: The same program again and again
-        if: matrix.what == 'repeat'
+      - name: Generate the corpus
+        if: matrix.what == 'corpus'
+        shell: bash
         run: |
-          $corpus = "$env:RUNNER_TEMP/r"
-          $cli = "src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"
-          $seen = @{}
-          for ($i = 1; $i -le 100; $i++) {
-            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out $corpus --scenario clock-polling finalizer-short-call --framework net10.0 net11.0 | Out-Null
-            foreach ($case in 'clock-polling.net10.0', 'clock-polling.net11.0') {
-              $dump = "$corpus/$case/dump.dmp"
-              dotnet $cli analyze $dump --offline --format json --output "$env:RUNNER_TEMP/a.json" | Out-Null
-              $report = Get-Content "$env:RUNNER_TEMP/a.json" -Raw | ConvertFrom-Json
-              $rule = $report.rules | Where-Object ruleId -eq 'DM0011'
-              $threads = (Get-Content "$corpus/$case/labels.json" -Raw | ConvertFrom-Json).facts.hotThreads
-              $stacks = foreach ($t in $threads) {
-                $text = dotnet $cli stack $dump --thread $t --offline
-                [pscustomobject]@{ Thread = $t; Text = $text; Found = [bool]($text -match 'KeepTime'); Native = [bool]($text -match 'ntdll|kernel') }
-              }
-              $key = "$case $($rule.outcome), found $(@($stacks | Where-Object Found).Count), in native code $(@($stacks | Where-Object Native).Count)"
-              $seen[$key]++
-              if (@($stacks | Where-Object { -not $_.Found }).Count -gt 0 -and $seen[$key] -le 3) {
-                "== Round $i, $key"
-                $rule.message
-                foreach ($s in $stacks) { "-- thread $($s.Thread)"; $s.Text | Select-Object -First 45 }
-              }
-            }
-            foreach ($case in 'finalizer-short-call.net10.0', 'finalizer-short-call.net11.0') {
-              dotnet $cli analyze "$corpus/$case/dump.dmp" --offline --format json --output "$env:RUNNER_TEMP/a.json" | Out-Null
-              $rule = (Get-Content "$env:RUNNER_TEMP/a.json" -Raw | ConvertFrom-Json).rules | Where-Object ruleId -eq 'DM0005'
-              $seen["$case $($rule.outcome)"]++
-              if ($rule.outcome -ne 'ruled-out') { "== Round $i, $case"; $rule.message }
-            }
-            if ($i -eq 1) { Get-ChildItem $corpus -Recurse -Filter dump.dmp | ForEach-Object { "$($_.Directory.Name) $([math]::Round($_.Length / 1MB)) MB" } }
-            Remove-Item -Recurse -Force $corpus
-          }
-          $seen.GetEnumerator() | Sort-Object Name | ForEach-Object { "$($_.Value) x $($_.Name)" }
-          exit 0
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" --framework net8.0
+          df -h "$RUNNER_TEMP"
+      - name: Test the corpus
+        if: matrix.what == 'corpus' && !cancelled()
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+      - name: Generate the crashes
+        if: matrix.what == 'crashes'
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/crashes" --framework net8.0 --scenario
+          crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
+          crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot
+          crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot
+          crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
+          crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard
+      - name: Test the crashes
+        if: matrix.what == 'crashes' && !cancelled()
+        run: >-
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+          --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests"
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
+      - name: Measure
+        if: matrix.what == 'crashes' && !cancelled()
+        shell: bash
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" > "$RUNNER_TEMP/eval.md"; grep -E "^\|" "$RUNNER_TEMP/eval.md" | head -60 | cut -c1-200
