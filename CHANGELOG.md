@@ -612,8 +612,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   or a handler without `leave`, and no longer reports a method that works as broken
   because its local variables' signature, or a method it calls, was added too.
 - DM0106 reads the HTTP handlers of .NET 6 to 8. On .NET 6 and 7 it failed or
-  missed most dropped handlers. On .NET 8 it missed the ones that only idle
-  connections kept, and counted a handler as dropped while a response was still
+  missed most dropped handlers, and on .NET 8 the ones that only idle connections
+  kept. On all three it could count a handler as dropped while a response was still
   read from it.
 - On Linux, a dump of .NET 8 or an earlier runtime could end the engine that reads it, so
   most rules said nothing: always when the program uses Entity Framework Core and a rule
