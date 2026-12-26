@@ -193,6 +193,10 @@ public sealed class CorpusCase
     /// <summary>Opens another dump of this case, such as a variant, the same way.</summary>
     public OpenDump Open(string path) => OpenDump.Load(path, IsNetFramework, VerifyDacSignature, RuntimeMajorVersion);
 
+    /// <summary>Opens this case through another reader of its dump, such as one that hides a part of it.</summary>
+    public OpenDump Open(IDataReader reader) =>
+        OpenDump.Load(new DataTarget(reader, new DataTargetOptions { VerifyDacOnWindows = VerifyDacSignature }), IsNetFramework, RuntimeMajorVersion);
+
     public override string ToString() => Id;
 
     private bool HasCrashes => Parsed.Facts?.Crashes is [_, ..];
@@ -227,17 +231,11 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     private Dictionary<ulong, string>? _suspendedMethods;
 
     /// <summary>Opens a corpus dump's single runtime with a DAC that matches its build identity.</summary>
-    public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion)
-    {
-        var options = new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature };
-        return Load(MachOThreadStates.LoadDump(path, options), isNetFramework, runtimeMajorVersion);
-    }
+    public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion) =>
+        Load(MachOThreadStates.LoadDump(path, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature }), isNetFramework, runtimeMajorVersion);
 
-    /// <summary>Opens a .NET corpus dump's single runtime through a reader that changes what the memory of the dump holds.</summary>
-    internal static OpenDump Load(IDataReader changed, bool verifyDacSignature, int runtimeMajorVersion) =>
-        Load(new DataTarget(changed, new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature }), isNetFramework: false, runtimeMajorVersion);
-
-    private static OpenDump Load(DataTarget target, bool isNetFramework, int runtimeMajorVersion)
+    /// <summary>Opens the single runtime of <paramref name="target"/>, which the open dump disposes.</summary>
+    public static OpenDump Load(DataTarget target, bool isNetFramework, int runtimeMajorVersion)
     {
         try
         {

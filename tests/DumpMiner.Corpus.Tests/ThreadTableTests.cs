@@ -63,6 +63,19 @@ public sealed class ThreadTableTests
     }
 
     [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_dump_s_summary_counts_the_threads_the_thread_report_groups(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(
+            corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+        ThreadReport report = ThreadReport.Read(session, TestContext.Current.CancellationToken);
+
+        Assert.Equal(report.Threads, Assert.Single(session.Summary.Runtimes).Threads);
+        Assert.Equal(report.Threads, report.Groups.Sum(g => g.Threads.Count));
+    }
+
+    [Theory]
     [InlineData("Program.Main", true)]
     [InlineData("Program.<Main>", true)]
     [InlineData("Program.<Main>$", true)]

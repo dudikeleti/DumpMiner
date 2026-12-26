@@ -79,7 +79,7 @@ internal sealed class Rerun
 
             if (choice is null || guessed >= choice.Count || argument.Candidates is not { } candidates || choice[guessed] < 0 || choice[guessed] >= candidates.Count)
             {
-                return Attempt(AttemptOutcome.ArgumentsUnavailable, $"The dump does not hold argument {Named(argument.Name)}.");
+                return Attempt(AttemptOutcome.ArgumentsUnavailable, $"Argument {Named(argument.Name)} could not be read from the dump.");
             }
 
             arguments.Add(argument with { Available = true, Value = new StateValue { Ref = candidates[choice[guessed++]] } });
