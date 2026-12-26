@@ -8,6 +8,16 @@ if (args is [_, "queues"])
     Console.WriteLine($"queued {pool.Queues?.Count}: " + string.Join(", ", pool.Queues?.Queues.Select(q => $"{q.Kind}={q.Count}") ?? []));
     return;
 }
+if (args is [_, "roots"])
+{
+    foreach (var a in new ThreadStacks(rt, dac: null, default).Activities.Where(a => a.Blocking == Blocking.Lock && a.CallerIndex >= 0))
+    {
+        var f = a.Frames[a.CallerIndex];
+        Console.WriteLine($"lock wait {a.Thread.ManagedThreadId} caller {f.Method?.Name} sp={f.StackPointer:x} ip={f.InstructionPointer:x} gcinfo={(s.Dac?.CodeHeaderAt(f.InstructionPointer) is { } h ? $"{h.GCInfo:x} readable={mem.Read(h.GCInfo, new byte[16])}" : "-")} versions={s.Dac?.CodeVersions(f.Method?.MethodDesc ?? 0)?.Count}");
+        foreach (var r in a.Thread.EnumerateStackRoots().Take(24)) Console.WriteLine($"   {r.StackFrame?.StackPointer:x} {r.StackFrame?.Method?.Name ?? r.StackFrame?.FrameName} {r.Object.Type?.Name}");
+    }
+    return;
+}
 Console.WriteLine($"runtime {rt.ClrInfo.Version} threads {rt.Threads.Length}");
 var heaps = rt.EnumerateClrNativeHeaps().ToArray();
 foreach (var g in heaps.GroupBy(h => h.Kind)) Console.WriteLine($"heaps {g.Key}: {g.Count()} {string.Join(" ", g.Take(4).Select(h => $"{h.MemoryRange.Start:x}-{h.MemoryRange.End:x}"))}");
