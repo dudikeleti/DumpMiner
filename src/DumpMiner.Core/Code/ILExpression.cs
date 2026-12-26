@@ -37,6 +37,23 @@ internal abstract record ILExpression(int At)
         _ => false,
     };
 
+    /// <summary>The arguments and local variables that the expression reads, or takes the address of.</summary>
+    public IEnumerable<ILExpression> Variables => this switch
+    {
+        ILArgument or ILLocal => [this],
+        ILAddress address => address.Of.Variables,
+        ILIndirect indirect => indirect.Address.Variables,
+        ILField member => member.Target?.Variables ?? [],
+        ILElement element => [.. element.Array.Variables, .. element.Indexes.SelectMany(static i => i.Variables)],
+        ILLength length => length.Array.Variables,
+        ILCall call => call.Arguments.SelectMany(static a => a.Variables),
+        ILCast cast => cast.Value.Variables,
+        ILConversion conversion => conversion.Value.Variables,
+        ILArithmetic arithmetic => [.. arithmetic.Left.Variables, .. arithmetic.Right?.Variables ?? []],
+        ILChoice choice => choice.Values.SelectMany(static v => v.Variables),
+        _ => [],
+    };
+
     private static bool Same(ImmutableArray<ILExpression> left, ImmutableArray<ILExpression> right) =>
         left.Length == right.Length && left.Zip(right).All(static p => Same(p.First, p.Second));
 }

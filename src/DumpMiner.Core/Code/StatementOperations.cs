@@ -80,14 +80,11 @@ internal static class StatementOperations
             }
 
             found.Add(new ScopedOperation(scope, i));
-            if (depth > 0 && scope.Flow.CallAt(i) is { } call && MayInline(call.Method) && expressions.Enter(scope, call) is { } callee
+            if (depth > 0 && scope.Flow.CallAt(i) is { } call && call.Method.MayInline && expressions.Enter(scope, call) is { } callee
                 && callee.Flow.Method.Operations.Count <= MaxInlinedOperations)
             {
                 Add(callee, 0, callee.Flow.Method.Operations.Count, depth - 1, expressions, found);
             }
         }
     }
-
-    private static bool MayInline(CodeMember method) => method.Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
-        || (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.NoInlining) == 0;
 }

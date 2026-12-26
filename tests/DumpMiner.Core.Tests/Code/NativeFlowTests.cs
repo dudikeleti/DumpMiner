@@ -289,6 +289,128 @@ public sealed class NativeFlowTests
     }
 
     [Fact]
+    public void A_throw_that_several_tests_lead_to_is_told_with_what_each_of_them_found()
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                Label none = a.CreateLabel();
+                a.mov(rax, __[rdi + 0x18]);
+                a.test(rax, rax);
+                a.je(none);
+                a.mov(rbx, __[rdi + 0x20]);
+                a.test(rbx, rbx);
+                a.je(none);
+                a.cmp(rbx, rax);
+                a.jg(none);
+                a.ret();
+                a.Label(ref none);
+                a.call(Callee);
+            },
+            new() { ["rdi"] = Order });
+
+        // The third way was not taken for a null.
+        Assert.Equal(
+            [(NativeValueKind.Unknown, 0L), (NativeValueKind.Loaded, 0x18L), (NativeValueKind.Loaded, 0x20L)],
+            flow.Ways().Select(static w => (w.Kind, w.Displacement)).Order());
+        Assert.Empty(flow.FoundZero());
+    }
+
+    [Fact]
+    public void A_throw_at_the_start_or_in_part_of_the_code_has_no_test_that_led_there()
+    {
+        Assert.Equal([NativeValueKind.Unknown], Stopped(static a => a.call(Callee)).Ways().Select(static w => w.Kind));
+        Assert.Empty(Stopped(static a => a.call(Callee), partial: true).Ways());
+    }
+
+    [Theory]
+    [InlineData("a stub's cell", true)]
+    [InlineData("a table of the object", true)]
+    [InlineData("a table, loaded before", true)]
+    [InlineData("a fixed place", false)]
+    [InlineData("a number", false)]
+    public void What_a_call_reaches_was_looked_up_when_the_code_got_it_from_an_object_or_a_cell(string by, bool looksUp)
+    {
+        NativeFlow flow = Stopped(a =>
+        {
+            switch (by)
+            {
+                case "a stub's cell":
+                    a.mov(r11, 0x7f00_0000_c000);
+                    a.call(__qword_ptr[r11]);
+                    break;
+                case "a table of the object":
+                    a.mov(rax, __[rdi]);
+                    a.call(__qword_ptr[rax + 0x40]);
+                    break;
+                case "a table, loaded before":
+                    a.mov(rax, __[rdi]);
+                    a.mov(rax, __[rax + 0x40]);
+                    a.call(rax);
+                    break;
+                case "a fixed place":
+                    a.call(__qword_ptr[0x7f00_0000]);
+                    break;
+                default:
+                    a.mov(rax, 0x7f00_0000_d000);
+                    a.call(rax);
+                    break;
+            }
+
+            a.mov(rcx, __[rax + 8]);
+        });
+
+        NativeValue pointer = flow.NearNull()!.Value.Pointer;
+
+        Assert.Equal((NativeValueKind.Returned, null, looksUp), (pointer.Kind, pointer.Target, pointer.LooksUp));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_store_through_a_pointer_can_reach_an_exposed_variable_unless_the_caller_passed_the_pointer(bool passed)
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.mov(__[rsp + 8], rbx);
+                a.lea(rcx, __[rsp + 8]);
+                if (!passed)
+                {
+                    a.call(Callee);
+                    a.mov(rsi, rax);
+                    a.mov(__[rsp + 8], rbx);
+                }
+
+                a.mov(__qword_ptr[rsi + 0x10], rdx);
+                a.mov(rax, __[rsp + 8]);
+                a.mov(rcx, __[rax]);
+            },
+            memory: Memory(Stack, 0x40));
+
+        NativeValue pointer = flow.NearNull()!.Value.Pointer;
+
+        Assert.Equal(passed ? (NativeValueKind.Passed, 3) : (NativeValueKind.Unknown, null), (pointer.Kind, pointer.Register));
+    }
+
+    [Fact]
+    public void What_is_loaded_from_an_address_that_the_stack_kept_is_loaded_from_there()
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.mov(__[rsp + 0x18], rdi);
+                a.lea(rcx, __[rsp + 0x10]);
+                a.mov(rax, __[rcx + 8]);
+                a.mov(rcx, __[rax]);
+            },
+            new() { ["rdi"] = 0 },
+            Memory(Stack, 0x40));
+
+        Assert.Equal((NativeValueKind.Passed, Rdi), (flow.NearNull()!.Value.Pointer.Kind, flow.NearNull()!.Value.Pointer.Register));
+    }
+
+    [Fact]
     public void Of_part_of_the_code_a_value_can_have_come_from_elsewhere_too()
     {
         NativeValue pointer = Stopped(static a => Part(a), new() { ["rdi"] = Order }, Memory(Order, 0x20), partial: true).NearNull()!.Value.Pointer;

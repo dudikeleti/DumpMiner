@@ -80,7 +80,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             _flows.Add(body, flow);
         }
 
-        return flow is null ? null : new CodeScope(caller, flow, arguments);
+        return flow is null ? null : new CodeScope(caller, call.At, flow, arguments);
     }
 
     /// <summary>
@@ -92,9 +92,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// <summary>The expressions a method returns: for one that the runtime suspends, the result of its task.</summary>
     public static IEnumerable<CodePlace> Results(CodeScope scope)
     {
-        for (int i = 0; i < scope.Flow.Method.Operations.Count; i++)
+        foreach (int end in scope.Flow.Returns)
         {
-            if (scope.Flow.Method.Operations[i].Code == OpCodes.Ret && scope.Flow.Inputs(i) is [var value])
+            if (scope.Flow.Inputs(end) is [var value])
             {
                 yield return new CodePlace(scope, value);
             }
@@ -206,7 +206,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         ClrType? type = holder.Object is { } address ? TypeAt(address) : holder is { Kind: DumpValueKind.Struct, Type: var given } ? given ?? LayoutOf(target, field) : null;
         ClrInstanceField? found = type?.Fields.FirstOrDefault(f => f.Name == name);
         return found is null ? DumpValue.Unknown
-            : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)found.Offset : found.GetAddress(holder.Bits), found.ElementType, StructOf(found));
+            : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)found.Offset : found.GetAddress(holder.Bits), FieldSignatures.KindOf(found), StructOf(found));
     }
 
     /// <summary>The type that declares a member; null when the runtime does not list it.</summary>
@@ -326,6 +326,34 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         };
     }
 
+    /// <summary>
+    /// Whether code of the framework got a value by itself, from its own static state and its own methods, and from nothing
+    /// that the program gave it: such as the culture that it writes a number for.
+    /// </summary>
+    public bool IsOfFramework(CodePlace place) => IsOfFramework(place, 0);
+
+    private bool IsOfFramework(CodePlace place, int depth)
+    {
+        Step();
+        return depth <= MaxDepth && place.Scope.Caller is not null && !CodeReader.IsOfProgram(place.Scope.Flow.Method.Module) && place.Expression switch
+        {
+            ILConstant => true,
+            ILArgument argument => Sources(place) is [null] && place.Scope.Passed(argument.Index) is { } passed && IsOfFramework(passed, depth + 1),
+            ILLocal => Sources(place) is [_, ..] sources && sources.All(s => s is { } source && IsOfFramework(source, depth + 1)),
+            ILField { Target: null, Field: var field } => Declares(field),
+            ILField { Target: { } target } => Is(target),
+            ILCall { Method: var method, Arguments: var arguments } => Declares(method) && arguments.All(Is),
+            ILChoice { Values: var values } => values.All(Is),
+            ILConversion { Value: var value } => Is(value),
+            ILCast { Value: var value } => Is(value),
+            _ => false,
+        };
+
+        bool Is(ILExpression expression) => IsOfFramework(place.With(expression), depth + 1);
+
+        static bool Declares(CodeMember member) => member.Definition is (var module, _, _) && !CodeReader.IsOfProgram(module);
+    }
+
     private CodePlace Simplify(CodePlace place, int depth)
     {
         Step();
@@ -398,7 +426,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                 simple = simple with { Scope = place.Scope };
             }
 
-            if (ReferenceEquals(simple.Scope, callee) || simple.Expression is not (ILField or ILElement or ILArgument or ILLocal) || (only is { } other && !other.Is(simple)))
+            if (ReferenceEquals(simple.Scope, callee) || (simple.Expression is not (ILField or ILElement or ILArgument or ILLocal) && returned.Expression.Unconverted is not ILArgument)
+                || (only is { } other && !other.Is(simple)))
             {
                 return null;
             }
@@ -480,6 +509,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                 DumpValue[] all = [.. values.Select(v => Read(place.With(v), depth + 1)).Distinct()];
                 return all is [var same] ? same : DumpValue.Unknown;
             case ILCall { Creates: true, Method.OfStruct: false }:
+            case ILOther { At: >= 0 and var made } when place.Scope.Flow.Method.Operations[made].Code == OpCodes.Newarr:
                 return DumpValue.Something;
             case ILCall { Method: var made } when AlwaysReturns(made):
                 return DumpValue.Something;
@@ -545,11 +575,11 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     {
         if (holder.Object is { } address)
         {
-            return Field(TypeAt(address), field) is { } found ? Value(found.GetAddress(address), found.ElementType, StructOf(found)) : DumpValue.Unknown;
+            return Field(TypeAt(address), field) is { } found ? Value(found.GetAddress(address), FieldSignatures.KindOf(found), StructOf(found)) : DumpValue.Unknown;
         }
 
         return holder is { Kind: DumpValueKind.Struct, Bits: var at } && Field(holder.Type ?? LayoutOf(from, field), field) is { } inner
-            ? Value(at + (ulong)inner.Offset, inner.ElementType, StructOf(inner))
+            ? Value(at + (ulong)inner.Offset, FieldSignatures.KindOf(inner), StructOf(inner))
             : DumpValue.Unknown;
     }
 
@@ -605,7 +635,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     {
         if (!cast.OrNull || value.Object is not { } address)
         {
-            return value;
+            // Something can be of another type.
+            return cast.OrNull && value.Kind == DumpValueKind.Something ? DumpValue.Unknown : value;
         }
 
         // An instantiation may convert to another one, which its name does not tell.

@@ -48,8 +48,10 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
 
     private readonly Dictionary<(Place Place, int Index), NativeValue?> _resolved = [];
     private readonly Dictionary<int, HashSet<int>> _after = [];
+    private readonly Dictionary<int, bool> _passing = [];
     private HashSet<ulong>? _exposed;
     private Dictionary<int, ulong>? _passed;
+    private bool _tracing;
 
     /// <summary>The values that registers had when the method started, of those that a register or the method's stack still holds, by register.</summary>
     public IReadOnlyDictionary<int, ulong> Passed => _passed ??= FindPassed();
@@ -194,22 +196,54 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     {
         for (int at = stop, steps = 0; code.IsWhole && steps < code.Instructions.Count && code.Before(at) is [var before]; at = before, steps++)
         {
-            // Equal and not equal, after a test of a value with itself or a comparison with 0.
-            Instruction branch = code.Instructions[before];
-            if (branch.Mnemonic is not (Mnemonic.Je or Mnemonic.Jne) || code.Before(before) is not [var test] || branch.NearBranchTarget == branch.NextIP
-                || (branch.Mnemonic == Mnemonic.Je) != (code.Instructions[at].IP == branch.NearBranchTarget))
+            if (FoundZero(before, at) is { } found)
             {
-                continue;
-            }
-
-            Instruction tested = code.Instructions[test];
-            bool withZero = tested.Mnemonic == Mnemonic.Test ? tested.Op1Kind == OpKind.Register && tested.Op0Register == tested.Op1Register
-                : tested.Mnemonic == Mnemonic.Cmp && IsImmediate(tested.Op1Kind) && tested.GetImmediate(1) == 0;
-            if (withZero)
-            {
-                yield return Source(tested, 0, test, 0);
+                yield return found;
             }
         }
+    }
+
+    /// <summary>
+    /// For each way to the call the method stopped at, the value that the code found to be null or zero there, unknown when
+    /// it took the way for another reason. Empty when the ways are not known.
+    /// </summary>
+    public IReadOnlyList<NativeValue> Ways()
+    {
+        if (!code.IsWhole)
+        {
+            return [];
+        }
+
+        int start = stop;
+        while (code.Before(start) is [var before] && code.Instructions[before].FlowControl is not (FlowControl.ConditionalBranch or FlowControl.UnconditionalBranch))
+        {
+            start = before;
+        }
+
+        return start == 0 ? [NativeValue.Unknown] : [.. code.Before(start).Select(b => FoundZero(b, start) ?? NativeValue.Unknown)];
+    }
+
+    // The value that a branch found to be null or zero when it led to an instruction: equal and not equal, after a test of a
+    // value with itself or a comparison with 0. Null for anything else.
+    private NativeValue? FoundZero(int branch, int at)
+    {
+        Instruction taken = code.Instructions[branch];
+        if (taken.Mnemonic is not (Mnemonic.Je or Mnemonic.Jne) || code.Before(branch) is not [var test] || taken.NearBranchTarget == taken.NextIP
+            || (taken.Mnemonic == Mnemonic.Je) != (code.Instructions[at].IP == taken.NearBranchTarget))
+        {
+            return null;
+        }
+
+        Instruction tested = code.Instructions[test];
+        bool withZero = tested.Mnemonic == Mnemonic.Test ? tested.Op1Kind == OpKind.Register && tested.Op0Register == tested.Op1Register
+            : tested.Mnemonic == Mnemonic.Cmp && IsImmediate(tested.Op1Kind) && tested.GetImmediate(1) == 0;
+        if (!withZero)
+        {
+            return null;
+        }
+
+        NativeValue found = Source(tested, 0, test, 0);
+        return found.Now is { } now ? found with { Now = Truncated(now, tested.Op0Kind == OpKind.Memory ? tested.MemorySize.GetSize() : tested.Op0Register.GetSize()) } : found;
     }
 
     /// <summary>The value a register has where the instruction at a position starts.</summary>
@@ -413,8 +447,33 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
             return Exposed(place.Address);
         }
 
+        if (instruction.IsStringInstruction || (instruction is { OpCount: > 0, Op0Kind: OpKind.Memory } && NativeCode.Number(instruction.MemoryBase) is not (null or X64Registers.Rsp or X64Registers.Rbp)))
+        {
+            return Exposed(place.Address) && instruction.Mnemonic is not (Mnemonic.Cmp or Mnemonic.Test or Mnemonic.Nop) && !IsPassed(instruction, index);
+        }
+
         return instruction.OpCount > 0 && instruction.Op0Kind == OpKind.Memory && instruction.Mnemonic is not (Mnemonic.Cmp or Mnemonic.Test or Mnemonic.Nop)
             && StackAddress(instruction) is { } address && address < place.Address + (ulong)place.Size && place.Address < address + (ulong)Math.Max(instruction.MemorySize.GetSize(), 1);
+    }
+
+    // Whether an instruction writes to what an argument points to: nothing on the stack of the method, which came later. To
+    // know where a pointer came from can ask what other instructions write, which is not followed further.
+    private bool IsPassed(Instruction instruction, int index)
+    {
+        if (instruction.IsStringInstruction || NativeCode.Number(instruction.MemoryBase) is not { } by || _tracing)
+        {
+            return false;
+        }
+
+        if (!_passing.TryGetValue(index, out bool passed))
+        {
+            _tracing = true;
+            passed = Resolve(new Place(by, 0, sizeof(ulong)), index, 0).Kind == NativeValueKind.Passed;
+            _tracing = false;
+            _passing.Add(index, passed);
+        }
+
+        return passed;
     }
 
     // Whether the method takes the address of a place on its stack, so that a call may write there.
@@ -435,6 +494,22 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         return _exposed.Contains(address);
     }
 
+    // Whether the code found out what to call as it ran: the runtime's stub for a method of an interface gets its cell in r11,
+    // and any other way goes through what an object, or a table that the code got, holds. An address that the code has as a
+    // number, or loads from a fixed place, is one that it always calls.
+    private bool LooksUp(Instruction call, int index, int depth)
+    {
+        if (code.Target(index) is not null)
+        {
+            return false;
+        }
+
+        bool loads = call.Op0Kind == OpKind.Memory;
+        return (loads && call is { MemoryBase: Iced.Intel.Register.R11, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: 0 })
+            || (NativeCode.Number(loads ? call.MemoryBase : call.Op0Register) is { } by && Resolve(new Place(by, 0, sizeof(ulong)), index, depth + 1) is var from
+                && (loads ? from.Kind is NativeValueKind.Loaded or NativeValueKind.Returned or NativeValueKind.Passed : from is { Kind: NativeValueKind.Loaded, Base: not null }));
+    }
+
     private NativeValue Written(int index, Place place, int depth)
     {
         Instruction instruction = code.Instructions[index];
@@ -442,7 +517,7 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         {
             // A struct of two registers comes back in rax and, but on Windows, in rdx.
             return place is { IsRegister: true, Register: Rax or Rdx }
-                ? new NativeValue { Kind = NativeValueKind.Returned, Target = code.Target(index), At = index, Displacement = place.Register == Rax ? 0 : sizeof(ulong) }
+                ? new NativeValue { Kind = NativeValueKind.Returned, Target = code.Target(index), LooksUp = LooksUp(instruction, index, depth), At = index, Displacement = place.Register == Rax ? 0 : sizeof(ulong) }
                 : place.IsRegister ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Exposed, Target = code.Target(index), At = index };
         }
 
@@ -489,6 +564,11 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         }
 
         NativeValue address = Address(instruction, index, depth);
+        if (address.Slot is { } named)
+        {
+            return Resolve(new Place(-1, named, size), index, depth);
+        }
+
         return new NativeValue
         {
             Kind = NativeValueKind.Loaded,
@@ -514,7 +594,7 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         NativeValue? offset = NativeCode.Number(instruction.MemoryIndex) is { } second ? Resolve(new Place(second, 0, sizeof(ulong)), index, depth) : null;
         return start is null && offset is null
             ? new NativeValue { Kind = NativeValueKind.Constant, Displacement = (long)instruction.MemoryDisplacement64, Now = instruction.MemoryDisplacement64 }
-            : Sum(start, offset, instruction.MemoryIndexScale, (long)instruction.MemoryDisplacement64, index);
+            : Sum(start, offset, instruction.MemoryIndexScale, (long)instruction.MemoryDisplacement64, index) is var sum && StackAddress(instruction) is { } slot ? sum with { Slot = slot } : sum;
     }
 
     private static NativeValue Sum(NativeValue? start, NativeValue? offset, int scale, long displacement, int at) => new()
@@ -525,6 +605,7 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         Index = offset,
         Scale = scale,
         Displacement = displacement,
+        Slot = offset is null && start?.Slot is { } slot ? slot + (ulong)displacement : null,
         Now = (start is null || start.Now is not null) && (offset is null || offset.Now is not null)
             ? unchecked((start?.Now ?? 0) + ((offset?.Now ?? 0) * (ulong)scale) + (ulong)displacement)
             : null,
@@ -619,11 +700,17 @@ internal sealed record NativeValue
 
     public long Displacement { get; init; }
 
+    /// <summary>The place on the method's own stack that an address names; null for any other.</summary>
+    public ulong? Slot { get; init; }
+
     /// <summary>How many bytes were loaded.</summary>
     public int Size { get; init; }
 
     /// <summary>What the call reaches; null when that is not known.</summary>
     public CallTarget? Target { get; init; }
+
+    /// <summary>Whether the code found out what to call as it ran, by an object or by the types that it ran for.</summary>
+    public bool LooksUp { get; init; }
 
     /// <summary>The register a passed value came in; null when it came on the stack.</summary>
     public int? Register { get; init; }
