@@ -536,8 +536,8 @@ internal sealed partial class MemberPaths
                 ("and", { } a, { } b) => a & b,
                 ("or", { } a, { } b) => a | b,
                 ("xor", { } a, { } b) => a ^ b,
-                ("add", { } a, { } b) when !IsRepeated(frame, at) => unchecked(a + b),
-                ("sub", { } a, { } b) when !IsRepeated(frame, at) => unchecked(a - b),
+                ("add", { } a, { } b) when !IsCounted(state, at, unchecked(a + b)) => unchecked(a + b),
+                ("sub", { } a, { } b) when !IsCounted(state, at, unchecked(a - b)) => unchecked(a - b),
                 _ => null,
             };
             result = calculated is { } number ? new SymbolicValue(SymbolicKind.Number, number)
@@ -555,6 +555,11 @@ internal sealed partial class MemberPaths
 
         frame.Stack.Add(result);
     }
+
+    // Whether a loop may count with the operation: each way round it would come with another number. One in a method that the
+    // loop calls, such as the one that adds to a list, still gives the first few.
+    private bool IsCounted(SymbolicState state, int at, long number) =>
+        IsRepeated(state.Top, at) || (number is < -MaxWays or > MaxWays && state.Frames.SkipLast(1).Any(f => IsRepeated(f, f.At - 1)));
 
     // Whether the operation is in a loop.
     private bool IsRepeated(SymbolicFrame frame, int at)

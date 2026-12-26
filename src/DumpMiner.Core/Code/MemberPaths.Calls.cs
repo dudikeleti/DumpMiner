@@ -74,7 +74,7 @@ internal sealed partial class MemberPaths
 
                 return true;
             case MemberAccess.Read:
-                return Ask(state, frame, at, called, inputs);
+                return Ask(state, open, frame, at, called, inputs);
             case MemberAccess.Write:
                 WriteField(state, called.IsStatic ? _symbols.Get(SymbolKind.Statics, 0) : called.OfStruct ? Struct(state, inputs[0]) : inputs[0], TheMember, inputs[^1]);
                 return true;
@@ -323,17 +323,30 @@ internal sealed partial class MemberPaths
             || (Array.Exists(SameAnswerPrefixes, p => method.Name.StartsWith(p, StringComparison.Ordinal)) && !method.Parameters.Any(static p => p.IsRef));
 
     // The method whose result counts is called: asked the same again, it gives the same.
-    private bool Ask(SymbolicState state, SymbolicFrame frame, int at, CodeMember called, SymbolicValue[] inputs)
+    private bool Ask(SymbolicState state, Stack<SymbolicState> open, SymbolicFrame frame, int at, CodeMember called, SymbolicValue[] inputs)
     {
         SymbolicValue asked = _symbols.Get(new SymbolDefinition(SymbolKind.Call, TheMember, 0, [.. inputs]));
-        if (asked.Symbol is not { } symbol)
+        bool isNamed = asked.Symbol is not null;
+        if (!isNamed)
         {
             asked = Renew(state, SymbolKind.Result, Site(frame.Flow.Method, at));
-            symbol = asked.Symbol!.Value;
-            state.Fields.Remove((symbol, TheMember));
+            state.Fields.Remove((asked.Symbol!.Value, TheMember));
         }
 
-        frame.Stack.Add(IsTask(called.ValueType) ? _symbols.Get(SymbolKind.Promise, 0, asked) : ReadField(state, SymbolicValue.Of(symbol), TheMember));
+        if (IsTask(called.ValueType))
+        {
+            frame.Stack.Add(_symbols.Get(SymbolKind.Promise, 0, asked));
+            return true;
+        }
+
+        if (!isNamed)
+        {
+            // Run again for each case, the operation would ask anew each time.
+            SymbolicState other = Part(state, open, asked.Symbol!.Value);
+            other.Top.Stack.Add(ReadField(other, asked, TheMember));
+        }
+
+        frame.Stack.Add(ReadField(state, asked, TheMember));
         return true;
     }
 

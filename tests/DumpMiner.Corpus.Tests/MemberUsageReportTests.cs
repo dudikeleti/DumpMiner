@@ -90,6 +90,37 @@ public sealed class MemberUsageReportTests
         Assert.All(members, static m => Assert.Equal((MemberKind.Method, "System.String", null, null), (m.Kind, m.Type, m.Sets, m.Creations)));
     }
 
+    /// <summary>
+    /// Not when an exception gets out of the block that ends an inner loop, nor for an object that no more names tell from
+    /// others: each made the search go round one place until it gave up on the method.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void No_caller_is_too_long_to_follow_for_where_the_call_is(string id)
+    {
+        MemberUsage usage = Assert.Single(Read(id, Programs + "StockCatalog.Catalog.Find").Members!);
+
+        Assert.Equal(
+            ["Shelf.Tag", "Shelf.Price", "Shelf.OtherAsked", "Shelf.Total", "Shelf.Cheapest", "Shelf.Cheapest", "Shelf.PriceOfChosen", "Shelf.TotalOfOrders"],
+            usage.Uses!.Items.Select(static u => Short(u.Method)));
+        Assert.Empty(usage.NotFollowed);
+    }
+
+    /// <summary>
+    /// So much code that some of it does have too many ways through it, but not a loop that fills a list, whose count is
+    /// another on each way round.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Hardly_any_caller_of_a_common_method_is_too_long_to_follow(string id)
+    {
+        MemberUsage usage = Assert.Single(Read(id, "System.Private.CoreLib.dll!System.Collections.Generic.List<T>.Count").Members!);
+
+        Assert.True(usage.CountReaders > 500, $"Only {usage.CountReaders} methods call it.");
+        Assert.DoesNotContain("System.Collections.Generic.List<T>.FindAll", usage.NotFollowed);
+        Assert.True(usage.NotFollowed.Count * 25 < usage.CountReaders, $"{usage.NotFollowed.Count} of {usage.CountReaders} are not searched: {string.Join(", ", usage.NotFollowed)}");
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void The_places_come_a_page_at_a_time(string id)
