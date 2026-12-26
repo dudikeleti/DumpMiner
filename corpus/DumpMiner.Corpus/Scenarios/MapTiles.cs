@@ -56,7 +56,14 @@ internal sealed class LabelStore(Func<CacheItemPolicy> policy)
 
     private readonly MemoryCache _labels = new(
         "Labels",
-        new NameValueCollection { ["cacheMemoryLimitMegabytes"] = LimitMegabytes.ToString(CultureInfo.InvariantCulture), ["pollingInterval"] = "00:00:01" });
+        new NameValueCollection
+        {
+            ["cacheMemoryLimitMegabytes"] = LimitMegabytes.ToString(CultureInfo.InvariantCulture),
+            ["pollingInterval"] = "00:00:01",
+
+            // By default the cache drops a tenth of its entries when other programs use 95% of the machine's memory.
+            ["physicalMemoryLimitPercentage"] = "100",
+        });
 
     public long Count => _labels.GetCount();
 
