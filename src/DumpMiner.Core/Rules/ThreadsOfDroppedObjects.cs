@@ -163,7 +163,7 @@ internal static class ThreadsOfDroppedObjects
     }
 
     /// <summary>Whether a module is no part of the program: another file than the one with the entry point, and not named like it, as the assemblies of one product are.</summary>
-    private static bool IsLibrary(RuleContext context, ClrModule module) =>
+    internal static bool IsLibrary(RuleContext context, ClrModule module) =>
         context.Stacks.Activities.SelectMany(static a => a.Frames.Select(static f => f.Method).OfType<ClrMethod>()).FirstOrDefault(static m => ThreadTable.IsEntryPointName(ClrMapping.MethodName(m)))
             is { Type.Module: { } program } && ProductOf(program) is { } product && ProductOf(module) is { } other && !other.Equals(product, StringComparison.OrdinalIgnoreCase);
 

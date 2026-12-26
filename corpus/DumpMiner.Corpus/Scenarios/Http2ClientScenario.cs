@@ -122,6 +122,11 @@ internal sealed class Http2ClientScenario : Scenario
                 Dropped(tracking, typeof(GrpcChannel), Tracked, inUse: 0, method: null),
                 Dropped(customs, typeof(GrpcChannel), Cleared, ClearedHeld, $"{typeof(CustomsDesk).FullName}.{nameof(CustomsDesk.ClearAsync)}"),
                 Dropped(labels, typeof(HttpClient), Labels, inUse: 0, method: null)),
+
+            // The calls that wait: those of the program, and not those of the gRPC library that they wait through.
+            ["waitingCalls"] = new JsonArray(
+                Waiting($"{typeof(CustomsDesk).FullName}.{nameof(CustomsDesk.ClearAsync)}", ClearedHeld),
+                Waiting($"{typeof(TrackingServer).FullName}.FindAsync", ClearedHeld)),
         };
     }
 
@@ -155,8 +160,13 @@ internal sealed class Http2ClientScenario : Scenario
             ["printers"] = Printers,
             ["eventsOrigin"] = events.Origin,
             ["watched"] = Watched,
+            ["waitingCalls"] = new JsonArray(
+                Waiting($"{typeof(TrackingServer).FullName}.FindAsync", SharedHeld),
+                Waiting($"{typeof(TrackingServer).FullName}.WatchAsync", Watched)),
         };
     }
+
+    private static JsonObject Waiting(string method, int calls) => AsyncLockScenario.WaitingCalls(method, calls, "the task of a TaskCompletionSource");
 
     private static JsonObject Dropped(TrackingServer server, Type type, int count, int inUse, string? method) => new()
     {

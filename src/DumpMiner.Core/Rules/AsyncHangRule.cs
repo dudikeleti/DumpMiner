@@ -90,12 +90,6 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     /// </summary>
     internal const int MinCallsOnUnheldLock = 2;
 
-    /// <summary>
-    /// How many calls of one method must wait for a kind of task before the rule tells of them although something can
-    /// still complete it: that many callers behind one limit are why a service looks hung.
-    /// </summary>
-    private const int NotableCalls = 50;
-
     // How many waits of one SemaphoreSlim the rule reads, and how many steps it follows through the state machines,
     // delegates and closures of a call or a frame to the objects that its code uses.
     private const int MaxLockWaits = 1_000_000;
@@ -254,14 +248,17 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
                 ? "1 task that an async call of the program awaits can still be completed: something that does not wait for it can reach it."
                 : $"{Count(waits.Count)} tasks that async calls of the program await can still be completed: something that does not wait for them can reach them.";
 
-            // A server's idle connections wait for the source of a ValueTask, that of their socket's next read.
-            WaitGroup? many = Groups(waits.Where(static w => w.Kind != WaitKind.ValueTaskSource)) is [{ Calls.Count: >= NotableCalls } largest, ..] ? largest : null;
-            string? notable = many is null ? null : $"{Count(many.Calls.Count)} async calls of {many.Method} wait, each for {Awaited(many.Kind)}.";
+            List<WaitingCalls.Group> waiting = WaitingCalls.Of(
+                context,
+                waits.Select(static w => (Awaited: AwaitedBy(w), w.Chain)).Where(static w => w.Awaited is not null).Select(static w => (w.Awaited!, w.Chain)),
+                budget,
+                cancellationToken);
+            string? notable = WaitingCalls.Sentence(waiting);
             return new RuledOut($"{(notable is null ? "" : $"{notable} ")}{canEnd}{notes}")
             {
                 Notable = notable,
                 EvidenceIds = evidenceIds,
-                Subjects = many is null ? [] : [Subject.Method(many.Method)],
+                Subjects = [.. waiting.Take(WaitingCalls.MaxMethods).Select(static g => g.Method).Distinct().Select(Subject.Method)],
             };
         }
 
@@ -495,6 +492,9 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             Field = field,
         };
     }
+
+    private static WaitingCalls.Awaited? AwaitedBy(PendingWait wait) =>
+        wait.Kind == WaitKind.ValueTaskSource ? WaitingCalls.SourceOfValueTask(wait.Task) : new WaitingCalls.Awaited(Awaited(wait.Kind));
 
     private static string Awaited(WaitKind kind) => kind switch
     {

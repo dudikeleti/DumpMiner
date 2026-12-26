@@ -63,10 +63,14 @@ used to develop any rule: 68 with one problem each and 28 with none. On their
 - reported a cause in 3 of the 28 programs without a problem. A mistake of the
   deadlock rule gave a fourth, and is corrected.
 
-So when a program hangs or grows and the verdict names no cause, go on with what
-the dump shows: [`async`](../cli.md#async-dump) lists what every async call waits for,
-[`retained`](../retained-report.md) what holds the memory, and
-[`diff`](../diff.md) what grew between two dumps.
+A miss is not always silence. In 20 of the 26 the verdict names a type or a method
+that has to do with the problem, though it calls it no problem: it says [what holds most
+of the heap](DM0102.md#memory-that-no-single-root-holds) and [which async calls
+wait](DM0010.md#async-calls-that-wait-when-nothing-is-found), as it does for many healthy
+programs too. When a program hangs or grows and the verdict names no cause, go on from
+there: [`async`](../cli.md#async-dump) lists what every async call waits for,
+[`retained`](../retained-report.md) what holds the memory, and [`diff`](../diff.md) what
+grew between two dumps.
 
 ## Writing a rule
 

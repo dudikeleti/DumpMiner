@@ -233,6 +233,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - It also says when 50 or more `HttpClient` handlers in use each have their own
   connections to one origin, and which field of the program keeps them
   ([DM0106](docs/rules/DM0106.md#many-clients-in-use)).
+- And it names the program's async calls that wait, and what they wait for: often
+  normal, but the place to look first when the program hangs. Before, it named only
+  50 or more calls of one method
+  ([DM0010](docs/rules/DM0010.md#async-calls-that-wait-when-nothing-is-found)).
 
 ### Changed
 

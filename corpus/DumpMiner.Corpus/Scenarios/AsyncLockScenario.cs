@@ -256,18 +256,21 @@ internal sealed class AsyncLockScenario : Scenario
             ["tillCloser"] = closer.ManagedThreadId,
             ["ledgerWaits"] = Entries,
 
-            // The calls that the verdict tells of, as enough calls of one method wait.
-            ["manyCallsWait"] = new JsonObject
-            {
-                ["method"] = $"{typeof(QuoteCache).FullName}.{nameof(QuoteCache.GetAsync)}",
-                ["calls"] = CachedQuotes,
-                ["for"] = "a SemaphoreSlim",
-            },
+            // The calls that the verdict tells of, since nothing is found: those of the three methods with the most, and how
+            // many other methods have some.
+            ["waitingCalls"] = new JsonArray(
+                WaitingCalls($"{typeof(QuoteCache).FullName}.{nameof(QuoteCache.GetAsync)}", CachedQuotes, "a SemaphoreSlim"),
+                WaitingCalls($"{typeof(ExportThrottle).FullName}.{nameof(ExportThrottle.ExportAsync)}", Exports, "a SemaphoreSlim"),
+                WaitingCalls($"{typeof(JournalWriter).FullName}.{nameof(JournalWriter.AppendAsync)}", Appends, "a SemaphoreSlim")),
+            ["otherWaitingMethods"] = 5,
 
             // The tasks the rule checks: the wait of each call for its gate.
             ["checkedTasks"] = CachedQuotes + Exports + Appends + Consumers + 1 + Reads + Postings + Entries,
         };
     }
+
+    /// <summary>The calls of a method that wait, and what each waits for, as the verdict names it.</summary>
+    internal static JsonObject WaitingCalls(string method, int calls, string awaited) => new() { ["method"] = method, ["calls"] = calls, ["for"] = awaited };
 
     /// <summary>Lets a call run on without keeping its <c>ValueTask</c>.</summary>
     private static void Forget(ValueTask call) => _ = call;
