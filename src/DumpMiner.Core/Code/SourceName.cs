@@ -17,7 +17,7 @@ internal static class SourceName
 
     /// <inheritdoc cref="Of(CodeMember)"/>
     public static string Of(ClrMethod method) =>
-        ClrMapping.IsNamed(method) ? Of(method.Type.DisplayName ?? "?", method.Name ?? "?") : ClrMapping.MethodName(method);
+        ClrMapping.IsNamed(method) ? Of(ClrMapping.DeclaringType(method) ?? "?", method.Name ?? "?") : ClrMapping.MethodName(method);
 
     /// <inheritdoc cref="Of(CodeMember)"/>
     /// <param name="type">The full name of the type that declares the method.</param>
@@ -39,7 +39,7 @@ internal static class SourceName
     /// The lambda or the local function of <see cref="Of(ClrMethod)"/> that holds the code of a method, as the compiler
     /// numbers them, such as <c>b__0_1</c>. Null when the code is the method's own.
     /// </summary>
-    public static string? Lambda(ClrMethod method) => ClrMapping.IsNamed(method) ? Lambda(method.Type.DisplayName ?? "?", method.Name ?? "?") : null;
+    public static string? Lambda(ClrMethod method) => ClrMapping.IsNamed(method) ? Lambda(ClrMapping.DeclaringType(method) ?? "?", method.Name ?? "?") : null;
 
     /// <inheritdoc cref="Lambda(ClrMethod)"/>
     /// <param name="type">The full name of the type that declares the method.</param>

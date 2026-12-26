@@ -41,6 +41,15 @@ internal static class ClrMapping
             ? $"{method.Type.DisplayName ?? "?"}.{name}"
             : $"{FileName(method.Type.Module.Name) ?? "?"}!0x{method.MetadataToken:x8}";
 
+    /// <summary>
+    /// The name of the type that declares a method, as <see cref="MethodName"/> starts with it: where the dump names the method
+    /// alone, that is part of the method's name. Null for a type without a name.
+    /// </summary>
+    public static string? DeclaringType(ClrMethod method) =>
+        method.Type.Name is null && method.Name is { } name && MethodName(method) is var whole && whole.EndsWith($".{name}", StringComparison.Ordinal)
+            ? whole[..^(name.Length + 1)]
+            : method.Type.DisplayName;
+
     /// <summary>Whether what <see cref="MethodName"/> gave a method is its token, since the dump lacks its name.</summary>
     public static bool IsToken(string methodName) => methodName.LastIndexOf("!0x06", StringComparison.Ordinal) is > 0 and var at && at == methodName.Length - "!0x06000000".Length;
 

@@ -224,7 +224,7 @@ internal sealed class HighCpuRule : IRule
         return innermost.Kind == ClrStackFrameKind.ManagedMethod
             || innermost.FrameName is { } frame && RuntimeWorkFrames.Contains(frame)
             || OnlyWorks(frames.SkipWhile(static f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is null).Select(static f => f.Method).TakeWhile(static m => m is not null && !BusyMethods.IsProgram(m))
-                .Select(static m => (m!.Type.DisplayName ?? "?", m.Name ?? "?")));
+                .Select(static m => (ClrMapping.DeclaringType(m!) ?? "?", m!.Name ?? "?")));
     }
 
     /// <summary>

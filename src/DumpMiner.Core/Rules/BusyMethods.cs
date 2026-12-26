@@ -29,7 +29,7 @@ internal sealed class BusyMethods(DumpSession? session, ClrRuntime runtime)
 
     /// <summary>Whether a frame above the one at <paramref name="index"/> matches a regular expression.</summary>
     public static bool MatchesRegex(ThreadActivity activity, int index) =>
-        activity.Frames.Take(index).Any(static f => f.Method?.Type.DisplayName?.StartsWith(RegexNamespace, StringComparison.Ordinal) == true);
+        activity.Frames.Take(index).Any(static f => f.Method is { } method && ClrMapping.DeclaringType(method)?.StartsWith(RegexNamespace, StringComparison.Ordinal) == true);
 
     /// <summary>Those of <see cref="OfProgram"/> that did not only pass the thread on. A match that backtracks without end is told by itself, whoever called it.</summary>
     public IEnumerable<(ClrMethod Method, int Index)> Of(ThreadActivity activity)
