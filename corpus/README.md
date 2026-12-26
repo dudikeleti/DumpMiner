@@ -411,7 +411,9 @@ each live one (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework
 Core apps) and 38 series dumps. They hold 96 GB, but take about a third of that
 on the disk, since the generator leaves out the zeros, which most of a Linux or
 macOS dump is (`SparseFile`): a copy made with a tool that does not know sparse
-files takes the full size. Dumps of Windows are far smaller, 12 GB in all. Windows
+files takes the full size. `--scratch <folder>` writes each dump there first, and what
+is left of it to `--out`: with a folder in memory of 2 GB, as CI uses on macOS, the
+zeros never reach the disk. Dumps of Windows are far smaller, 12 GB in all. Windows
 also gets twelve .NET Framework full dumps of 110 to 150 MB (the two deadlocks, the
 two large object heap cases and the eight UI cases) and 24 UI cases of about 13 MB
 from the Windows builds, each with its minidump. A scenario that needs an operating

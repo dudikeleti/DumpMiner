@@ -14,13 +14,13 @@ internal static class SparseFile
     private const int Block = 4096;
 
     /// <summary>
-    /// Writes the file at <paramref name="path"/> anew without its zero blocks. A file system of Linux or macOS gives no
-    /// space to what was never written, and reads it as zeros.
+    /// Writes the file at <paramref name="source"/> to <paramref name="target"/>, which can be the same, without its zero
+    /// blocks. A file system of Linux or macOS gives no space to what was never written, and reads it as zeros.
     /// </summary>
-    public static void DropZeros(string path)
+    public static void CopyWithoutZeros(string source, string target)
     {
-        string sparse = path + ".sparse";
-        using (SafeFileHandle from = File.OpenHandle(path, options: FileOptions.SequentialScan))
+        string sparse = target + ".sparse";
+        using (SafeFileHandle from = File.OpenHandle(source, options: FileOptions.SequentialScan))
         using (SafeFileHandle to = File.OpenHandle(sparse, FileMode.Create, FileAccess.Write))
         {
             long length = RandomAccess.GetLength(from);
@@ -32,7 +32,7 @@ internal static class SparseFile
                 for (int read = 0; read < chunk.Length;)
                 {
                     int count = RandomAccess.Read(from, chunk[read..], at + read);
-                    read += count > 0 ? count : throw new EndOfStreamException($"{path} ends before its length.");
+                    read += count > 0 ? count : throw new EndOfStreamException($"{source} ends before its length.");
                 }
 
                 for (int start = 0; start < chunk.Length;)
@@ -53,6 +53,6 @@ internal static class SparseFile
             }
         }
 
-        File.Move(sparse, path, overwrite: true);
+        File.Move(sparse, target, overwrite: true);
     }
 }

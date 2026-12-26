@@ -35,6 +35,7 @@ internal static class Generator
 
     public static int Run(
         DirectoryInfo output,
+        DirectoryInfo? scratch,
         string[] scenarioNames,
         string[] frameworks,
         double heapGigabytes,
@@ -42,6 +43,12 @@ internal static class Generator
         TextWriter log,
         TextWriter error)
     {
+        if (scratch is not null && Path.TrimEndingDirectorySeparator(scratch.FullName) == Path.TrimEndingDirectorySeparator(output.FullName))
+        {
+            error.WriteLine("--scratch and --out are the same folder.");
+            return 2;
+        }
+
         // A case is a scenario or a series; scenarios come first.
         var cases = new List<(string Name, Scenario? Scenario, Series? Series)>();
         IEnumerable<string> names = scenarioNames.Length > 0
@@ -102,26 +109,21 @@ internal static class Generator
                 }
 
                 generated.Add(name);
-                var directory = new DirectoryInfo(Path.Combine(output.FullName, caseId));
-                if (directory.Exists)
-                {
-                    directory.Delete(recursive: true);
-                }
-
-                directory.Create();
+                DirectoryInfo directory = NewDirectory(output, caseId);
+                DirectoryInfo dumps = scratch is null ? directory : NewDirectory(scratch, caseId);
                 var stopwatch = Stopwatch.StartNew();
                 try
                 {
                     (JsonObject labels, string file) = scenario is not null
-                        ? (Generate(scenario, framework, host, directory, heapGigabytes, timeout, log), LabelsFileName)
-                        : (GenerateSeries(series!, framework, host, directory, timeout, log), SeriesLabelsFileName);
+                        ? (Generate(scenario, framework, host, directory, dumps, heapGigabytes, timeout, log), LabelsFileName)
+                        : (GenerateSeries(series!, framework, host, dumps, timeout, log), SeriesLabelsFileName);
                     labels["case"] = caseId;
                     File.WriteAllText(Path.Combine(directory.FullName, file), labels.ToJsonString(Indented) + Environment.NewLine);
 
                     // The large heaps, made only on demand, are full of data: a second copy would only take room.
-                    if (!OperatingSystem.IsWindows() && scenario is not { OnDemand: true })
+                    if (scratch is not null || (!OperatingSystem.IsWindows() && scenario is not { OnDemand: true }))
                     {
-                        Array.ForEach(directory.GetFiles("*.dmp"), static f => SparseFile.DropZeros(f.FullName));
+                        Array.ForEach(dumps.GetFiles("*.dmp"), dump => SparseFile.CopyWithoutZeros(dump.FullName, Path.Combine(directory.FullName, dump.Name)));
                     }
 
                     long size = directory.EnumerateFiles("*.dmp").Sum(f => f.Length);
@@ -131,6 +133,13 @@ internal static class Generator
                 {
                     failures++;
                     error.WriteLine($"FAIL  {caseId}: {ex.Message}");
+                }
+                finally
+                {
+                    if (scratch is not null)
+                    {
+                        dumps.Delete(recursive: true);
+                    }
                 }
             }
         }
@@ -145,6 +154,18 @@ internal static class Generator
         return failures == 0 ? 0 : 1;
     }
 
+    private static DirectoryInfo NewDirectory(DirectoryInfo parent, string name)
+    {
+        var directory = new DirectoryInfo(Path.Combine(parent.FullName, name));
+        if (directory.Exists)
+        {
+            directory.Delete(recursive: true);
+        }
+
+        directory.Create();
+        return directory;
+    }
+
     // A process that Windows ended exits with the NTSTATUS that ended it. Whether a crash gets as far as writing its dump
     // can depend on the processor (the stack its exception record needs), so the processor is named too.
     private static string ExitCode(int code) => OperatingSystem.IsWindows()
@@ -156,16 +177,17 @@ internal static class Generator
         string framework,
         HostBuild host,
         DirectoryInfo directory,
+        DirectoryInfo dumps,
         double heapGigabytes,
         TimeSpan timeout,
         TextWriter log)
     {
         if (scenario.OwnProgram is { } program)
         {
-            return GenerateFrom(program, scenario, framework, host, directory, timeout);
+            return GenerateFrom(program, scenario, framework, host, directory, dumps, timeout);
         }
 
-        string dumpPath = Path.Combine(directory.FullName, DumpFileName);
+        string dumpPath = Path.Combine(dumps.FullName, DumpFileName);
         var start = host.StartInfo();
         start.ArgumentList.Add("scenario");
         start.ArgumentList.Add(scenario.Name);
@@ -213,11 +235,11 @@ internal static class Generator
                 memory = new JsonObject { ["before"] = before, ["after"] = ProcessMemory.Read(pid) };
                 if (host.NetFramework)
                 {
-                    WindowsDump.WriteMini(process, Path.Combine(directory.FullName, MiniDumpFileName));
+                    WindowsDump.WriteMini(process, Path.Combine(dumps.FullName, MiniDumpFileName));
                 }
                 else
                 {
-                    TakeDump(pid, DumpType.Normal, Path.Combine(directory.FullName, MiniDumpFileName), timeout, stderr, log);
+                    TakeDump(pid, DumpType.Normal, Path.Combine(dumps.FullName, MiniDumpFileName), timeout, stderr, log);
                 }
             }
 
@@ -235,7 +257,8 @@ internal static class Generator
 
     /// <summary>Runs the program that a scenario is about, as its user would, and has the runtime write the dump when it crashes.</summary>
     /// <remarks>Its files stay beside the dump, for a reader on another computer.</remarks>
-    private static JsonObject GenerateFrom(string program, Scenario scenario, string framework, HostBuild host, DirectoryInfo directory, TimeSpan timeout)
+    private static JsonObject GenerateFrom(
+        string program, Scenario scenario, string framework, HostBuild host, DirectoryInfo directory, DirectoryInfo dumps, TimeSpan timeout)
     {
         var tell = host.StartInfo();
         tell.ArgumentList.Add("scenario");
@@ -249,7 +272,7 @@ internal static class Generator
             File.Copy(Path.Combine(Path.GetDirectoryName(host.AssemblyPath)!, program + extension), Path.Combine(folder.FullName, program + extension));
         }
 
-        string dumpPath = Path.Combine(directory.FullName, DumpFileName);
+        string dumpPath = Path.Combine(dumps.FullName, DumpFileName);
         var start = (host with { AssemblyPath = Path.Combine(folder.FullName, program + ".dll") }).StartInfo();
 
         // A process's environment is in its dump. This one gets nothing of the computer it runs on but what Windows needs.
@@ -297,7 +320,7 @@ internal static class Generator
     public static string StepDumpFileName(int step) => string.Create(CultureInfo.InvariantCulture, $"step{step}.dmp");
 
     /// <summary>Runs a series in one process and dumps it after each step, and after the fix when the series has one.</summary>
-    private static JsonObject GenerateSeries(Series series, string framework, HostBuild host, DirectoryInfo directory, TimeSpan timeout, TextWriter log)
+    private static JsonObject GenerateSeries(Series series, string framework, HostBuild host, DirectoryInfo dumps, TimeSpan timeout, TextWriter log)
     {
         var start = host.StartInfo();
         start.RedirectStandardInput = true;
@@ -310,12 +333,12 @@ internal static class Generator
             JsonArray steps = [];
             JsonObject? afterFix = null;
             JsonObject? last = null;
-            int dumps = series.Steps + (series.HasFix ? 1 : 0);
-            for (int dump = 1; dump <= dumps; dump++)
+            int count = series.Steps + (series.HasFix ? 1 : 0);
+            for (int dump = 1; dump <= count; dump++)
             {
                 JsonObject message = WaitUntilReady(process, timeout, stderr);
                 string file = dump <= series.Steps ? StepDumpFileName(dump) : AfterFixDumpFileName;
-                TakeDump(message["pid"]!.GetValue<int>(), DumpType.WithHeap, Path.Combine(directory.FullName, file), timeout, stderr, log);
+                TakeDump(message["pid"]!.GetValue<int>(), DumpType.WithHeap, Path.Combine(dumps.FullName, file), timeout, stderr, log);
                 var entry = new JsonObject { ["file"] = file, ["facts"] = message["facts"]?.DeepClone() };
                 if (dump <= series.Steps)
                 {

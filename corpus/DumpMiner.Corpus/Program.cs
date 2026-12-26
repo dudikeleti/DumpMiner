@@ -24,6 +24,10 @@ if (args is ["lines", var lines])
 }
 
 var outOption = new Option<DirectoryInfo>("--out") { Description = "Folder to write the corpus to.", Required = true };
+var scratchOption = new Option<DirectoryInfo?>("--scratch")
+{
+    Description = "Folder to write each dump to first, such as one in memory. Only what is left without its zeros then goes to --out.",
+};
 var scenarioOption = new Option<string[]>("--scenario")
 {
     Description = "Scenarios and series to generate (default: all but the on-demand scenarios).",
@@ -43,10 +47,11 @@ var timeoutOption = new Option<int>("--timeout") { Description = "Seconds to wai
 
 var generate = new Command("generate", "Run scenarios, dump them and write labels.")
 {
-    outOption, scenarioOption, frameworkOption, heapOption, timeoutOption,
+    outOption, scratchOption, scenarioOption, frameworkOption, heapOption, timeoutOption,
 };
 generate.SetAction(parse => Generator.Run(
     parse.GetRequiredValue(outOption),
+    parse.GetValue(scratchOption),
     parse.GetValue(scenarioOption) ?? [],
     parse.GetValue(frameworkOption) ?? [],
     parse.GetValue(heapOption),

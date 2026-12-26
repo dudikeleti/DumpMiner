@@ -408,28 +408,22 @@ jobs:
 
       - *build
 
-      # A macOS runner comes with several Xcodes of 10 GB and more, and these jobs need only the C compiler of the selected
-      # one. With the corpus its disk was 97% full, and in one run two such runners broke down.
-      - &make-room
-        name: Make room for the corpus
-        if: runner.os == 'macOS'
-        shell: bash
-        run: |
-          df -h "$RUNNER_TEMP"
-          selected="$(realpath "$(xcode-select -p)/../..")"
-          for xcode in /Applications/Xcode*.app; do
-            if [[ ! -L "$xcode" && "$(realpath "$xcode")" != "$selected" ]]; then
-              sudo rm -rf "$xcode"
-            fi
-          done
-          df -h "$RUNNER_TEMP"
-
       - &generate-corpus
         name: Generate dump corpus
         shell: bash
         run: |
-          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus"
+          # On macOS each dump goes to memory first, and only what is left without its zeros to the disk, 80 GB in all. With
+          # the zeros it was over 200 GB, and the disks of several runners began to fail around the end of that.
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            diskutil erasevolume HFS+ scratch $(hdiutil attach -nomount ram://4194304)
+            scratch=(--scratch /Volumes/scratch)
+          fi
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" "${scratch[@]}"
           df -h "$RUNNER_TEMP"
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            iostat -Id
+            hdiutil detach -force /Volumes/scratch
+          fi
 
       - name: Check corpus labels against the dumps
         run: >-
@@ -521,8 +515,6 @@ jobs:
 
       - *build
 
-      - *make-room
-
       - *generate-corpus
 
       - *allow-sandbox
@@ -590,8 +582,6 @@ jobs:
       - *restore
 
       - *build
-
-      - *make-room
 
       - *generate-corpus
 
@@ -686,8 +676,6 @@ jobs:
       - *restore
 
       - *build
-
-      - *make-room
 
       - *generate-corpus
 
