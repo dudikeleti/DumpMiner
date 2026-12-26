@@ -25,4 +25,14 @@ public sealed class RuntimeNamesTests
     [InlineData("Shop.Cache`1.Load()", "Shop.Cache`1.Load")]
     [InlineData("Shop.Cache`1[[System.Int32, System.Private.Co", "Shop.Cache<System.Int32>")]
     public void A_method_is_named_as_ClrMD_names_it(string signature, string name) => Assert.Equal(name, RuntimeNames.Method(signature));
+
+    [Theory]
+    [InlineData("Shop.Table<Shop.Pool<Shop.Item[]>+Entry[], Shop>System.Object, System.Private.CoreLib", true)]
+    [InlineData("Shop.Table<Shop.Pool<Shop.Item[]>+Entry[], Shop>+NodeSystem.Object, System.Private.CoreLib", true)]
+    [InlineData("Shop.Table<Shop.Pool<Shop.Item[]>+Entry[], System.Object>+Node", false)]
+    [InlineData("Shop.Cache<System.Byte[,], System.Int32>[,]", false)]
+    [InlineData("Shop.Cart+<>c__DisplayClass3_0<System.Byte[]>[]", false)]
+    [InlineData("Shop.Cart+<LoadAsync>d__4<System.Byte[]>", false)]
+    [InlineData("Shop.Cart", false)]
+    public void A_name_in_which_ClrMD_lost_its_place_is_told(string name, bool misread) => Assert.Equal(misread, RuntimeNames.IsMisread(name));
 }
