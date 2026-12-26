@@ -344,6 +344,10 @@ public sealed class MethodReportTests
             {
                 // Only code the dump lacks, with no same build of its module at hand, goes undecoded.
                 Assert.StartsWith("The dump lacks the method's native code", report.DisassemblyNote, StringComparison.Ordinal);
+                Assert.Contains(report.Code, r => session.Target.DataReader.Read(Address(r.Start), new byte[r.SizeBytes]) != (int)r.SizeBytes);
+                Assert.False(
+                    !corpusCase.IsNetFramework && method.CompilationType == MethodCompilationType.Ngen && File.Exists(method.Type.Module.Name),
+                    $"{ClrMapping.MethodName(method)} was compiled ahead of time, and its file is here.");
                 continue;
             }
 
@@ -370,7 +374,9 @@ public sealed class MethodReportTests
             Assert.All(report.ILToNative.Where(static e => e.Start != e.End), e => Assert.Contains(e.Start, starts));
         }
 
-        Assert.True(!decodable || decoded > 0, $"No method on the stacks was disassembled:\n{string.Join('\n', notDecoded)}");
+        // A heap dump of Windows has only the code around some frames, so when the JIT compiler wrote the code of all of them,
+        // there can be none to decode.
+        Assert.True(!decodable || decoded > 0 || OperatingSystem.IsWindows(), $"No method on the stacks was disassembled:\n{string.Join('\n', notDecoded)}");
     }
 
     [Theory]

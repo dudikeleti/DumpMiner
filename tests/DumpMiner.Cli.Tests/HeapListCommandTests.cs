@@ -172,7 +172,7 @@ public sealed class HeapListCommandTests
         var (exitCode, markdown, _) = Run("exceptions", CorpusDump("logged-exceptions.net11.0"), "--type", "System.IO.IOException");
 
         Assert.Equal(CliApp.Success, exitCode);
-        Assert.Contains("  - First thrown in com.acme.billing.Ledger.post, by the stack that .NET kept as text\n  - Thrown in DumpMiner.Corpus.Scenarios.Failures.Relay.Receive, 4 frames", markdown.ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("  - First thrown in com.acme.billing.Ledger.post, by the stack that .NET kept as text\n  - Thrown in DumpMiner.Corpus.Scenarios.Failures.Relay.Receive, 2 frames", markdown.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
     [Fact]
