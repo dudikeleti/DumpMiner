@@ -462,9 +462,9 @@ public sealed class StackReportTests
         // The runtime's library maps every frame of the program, including those that run another version of the code,
         // such as one compiled to replace a long-running loop.
         Assert.All(frames, f => Assert.False(
-            f.Frame.IlOffsetNote is IlOffsetNote.OtherCode || (f.Frame.IlOffsetNote is IlOffsetNote.MapNotRead && !withoutCode.Contains(f.Thread)),
+            f.Frame.IlOffsetNote is IlOffsetNote.OtherCode || (f.Frame.IlOffsetNote is IlOffsetNote.MapNotRead && !withoutCode.Contains(f.Thread) && !LacksMap(f.Frame)),
             $"{f.Frame.Name} at {f.Frame.InstructionPointer}: {f.Frame.IlOffsetNote}."));
-        Assert.NotEmpty(own);
+        Assert.True(own.Length > 0 || Array.TrueForAll(program, LacksMap));
         Assert.All(own, frame =>
         {
             // The compiler gives no line to the code that starts an async method's state machine, whose MoveNext it called.
@@ -487,6 +487,8 @@ public sealed class StackReportTests
             Assert.InRange(source.Line, 1, File.ReadLines(file).Count());
             Assert.True(source.Column >= 1);
         });
+
+        bool LacksMap(ThreadFrame frame) => OperatingSystem.IsWindows() && CorpusCase.LaterCode(session, Address(frame.InstructionPointer), Address(frame.Method!.MethodDesc!)) is not null;
     }
 
     [Theory]

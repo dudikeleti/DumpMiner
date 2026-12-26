@@ -540,7 +540,7 @@ internal static class Generator
                 ["file"] = Path.GetFileName(dumpPath),
                 ["program"] = scenario.OwnProgram ?? typeof(Generator).Assembly.GetName().Name,
                 ["trigger"] = scenario.Trigger == DumpTrigger.Crash ? "crash" : "live",
-                ["type"] = netFramework ? "full" : "heap",
+                ["type"] = netFramework || scenario.FullDump ? "full" : "heap",
                 ["os"] = OSName(),
                 ["architecture"] = message["architecture"]?.GetValue<string>(),
                 // A crash dump is written once, by the runtime, so a crash has no variants.

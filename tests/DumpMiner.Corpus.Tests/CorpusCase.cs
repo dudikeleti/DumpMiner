@@ -219,6 +219,15 @@ public sealed class CorpusCase
     public static bool LacksItsCode(ClrThread thread) =>
         thread.Runtime.DataTarget.DataReader is WalkContextReader reader && reader.TargetPlatform == OSPlatform.Windows
         && thread.Runtime.ClrInfo.Version.Major <= 10 && reader.ManagedCaller(thread.OSThreadId) is not null;
+
+    /// <summary>
+    /// Where the machine code at an address starts when a method was compiled again into it before .NET 9; null for any
+    /// other code. A heap dump that .NET 8 writes on Windows has only for a method's first code which IL it is of.
+    /// </summary>
+    internal static ulong? LaterCode(DumpSession session, ulong address, ulong methodDesc) =>
+        session is { Dac: { } dac, Runtime.ClrInfo.Version.Major: < 9 } && dac.CodeHeaderAt(address) is { Start: var start } && dac.CodeVersions(methodDesc) is [{ Start: var first }, ..] && start != first
+            ? start
+            : null;
 }
 
 /// <summary>Another dump of a case's process, written right after the main one.</summary>
