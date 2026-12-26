@@ -137,7 +137,7 @@ internal sealed class NativeCode
         List<Instruction> instructions = [];
         foreach ((ulong start, ulong size) in regions)
         {
-            if (NativeDisassembler.ReadCode(session, runtime, module, sources, start, (int)size) is not ({ } code, _))
+            if (NativeDisassembler.ReadCode(session, runtime, ref sources, start, (int)size) is not ({ } code, _))
             {
                 (ulong Start, ulong Size) part = regions.First(r => inside - r.Start < r.Size);
                 return Part(memory, part.Start, part.Start + part.Size, address, returns, [.. session.Dac!.IlOffsets(part.Start, part.Size, inside).Select(static m => m.Start)], i => targets.For(i)) is { Count: > 0 } known
