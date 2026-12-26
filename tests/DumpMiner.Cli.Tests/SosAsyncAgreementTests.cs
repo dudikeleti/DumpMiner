@@ -93,7 +93,8 @@ public sealed partial class SosAgreementTests
         int.Parse(Regex.Match(output, $@"^{name}:\s+(\d+)", RegexOptions.Multiline).Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture);
 
     // timerinfo: "(L) 0x<timer> @ <due> ms every <period|------> ms | <state> (<state type>) -> <callback>"; SOS names a
-    // callback only when it runs on an object.
+    // callback only when it runs on an object, and by that object's type. DumpMiner names a method as stacks do: code that
+    // the reference types of a generic type share is of Cache<System.__Canon>, where the object is a Cache<Order>.
     private static void AssertSameTimers(TimerReport timers, string output)
     {
         Match[] rows = [.. SosTimer().Matches(output).Cast<Match>()];
@@ -104,9 +105,25 @@ public sealed partial class SosAgreementTests
                 Parse(r.Groups["state"].Value), r.Groups["stateType"].Value)).Order(),
             listed.Select(t => (Address(t.Address), t.List == TimerListKind.ShortTimers ? "S" : "L", t.DueTime, t.Period, t.State is { } s ? Address(s.Address) : 0UL, t.State?.Type ?? "")).Order());
 
-        Dictionary<ulong, string> callbacks = listed.Where(t => t.Callback is not null).ToDictionary(t => Address(t.Address), t => t.Callback!.Name);
-        Assert.All(rows.Where(r => r.Groups["callback"].Value.Length > 0), r => Assert.Equal(r.Groups["callback"].Value, callbacks[Parse(r.Groups["timer"].Value)]));
+        Dictionary<ulong, TimerView> calling = listed.Where(t => t.Callback is not null).ToDictionary(t => Address(t.Address));
+        Assert.All(rows.Where(r => r.Groups["callback"].Value.Length > 0), r =>
+        {
+            (string printed, TimerView timer) = (r.Groups["callback"].Value, calling[Parse(r.Groups["timer"].Value)]);
+            string name = timer.Callback!.Name;
+            if (name.Contains(SharedType, StringComparison.Ordinal))
+            {
+                Assert.StartsWith(timer.Target!.Type + ".", printed, StringComparison.Ordinal);
+                Assert.Matches($"^{Regex.Escape(name).Replace(Regex.Escape(SharedType), ".+", StringComparison.Ordinal)}$", printed);
+            }
+            else
+            {
+                Assert.Equal(printed, name);
+            }
+        });
     }
+
+    // The runtime's type for a type argument that is any reference type.
+    private const string SharedType = "System.__Canon";
 
     private const int WaitingOnChildren = 0x800000;
 
