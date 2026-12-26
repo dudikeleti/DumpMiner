@@ -29,6 +29,22 @@ if (args is [_, "walk"])
     }
     return;
 }
+if (args is [_, "busy"])
+{
+    string At(ulong a, int n) { var b = new byte[n]; int r = mem.Read(a, b); return $"{a:x} {r}/{n} {Convert.ToHexString(b, 0, Math.Max(r, 0))}"; }
+    foreach (var t in rt.Threads.Where(t => t.GCMode == GCMode.Cooperative))
+    {
+        var frames = ThreadWalk.Frames(t).ToList();
+        Console.WriteLine($"busy {t.OSThreadId:x} frames {frames.Count}: {string.Join(" | ", frames.Take(12).Select(f => $"{f.InstructionPointer:x} {f.StackPointer:x} {f.Method?.Type.Name?.Split('.').Last()}.{f.Method?.Name ?? f.FrameName}"))}");
+        if (frames.Count > 3) continue;
+        ulong ip = frames[^1].InstructionPointer, sp = frames[^1].StackPointer; var h = s.Dac.CodeHeaderAt(ip); var m = rt.GetMethodByInstructionPointer(ip);
+        Console.WriteLine($"  last {m?.CompilationType} header {h} code {At(ip - 16, 32)}");
+        if (h is not null) { Console.WriteLine($"  before {At(h.Start - 8, 8)} real {At(mem.ReadPointer(h.Start - 8), 96)}"); Console.WriteLine($"  start {At(h.Start, 64)}"); Console.WriteLine($"  after {At((h.Start + h.Size + 3) & ~3UL, 32)}"); }
+        for (int i = 0; i < 80; i++) if (mem.ReadPointer(sp + (ulong)i * 8) is > 0x10000 and var w && rt.GetMethodByInstructionPointer(w) is { } c)
+            Console.WriteLine($"  sp+{i * 8:x} {w:x} {c.Type.Name?.Split('.').Last()}.{c.Name} {c.CompilationType} header {s.Dac.CodeHeaderAt(w)} after {(s.Dac.CodeHeaderAt(w) is { } g ? At((g.Start + g.Size + 3) & ~3UL, 16) : "")}");
+    }
+    return;
+}
 if (args is [_, "models"])
 {
     foreach (var o in rt.Heap.EnumerateObjects().Where(o => o.Type is not null && (o.Type.Name.EndsWith("ShopContext") || o.Type.Name.EndsWith("Internal.CurrentDbContext") || o.Type.Name.EndsWith("Metadata.Internal.Model") || o.Type.Name.EndsWith(".RuntimeModel") || o.Type.Name.EndsWith("SqliteRuntimeModelConvention") || o.Type.Name.EndsWith("Memory.CacheEntry") || o.Type.Name.EndsWith("ServiceProviderCache") || o.Type.Name.EndsWith("ModelRuntimeInitializer"))))
