@@ -236,7 +236,7 @@ public sealed record StackReport
                 IsGc = thread.IsGc,
                 StackBase = thread.StackBase == 0 ? null : Hex.Address(thread.StackBase),
                 StackLimit = thread.StackLimit == 0 ? null : Hex.Address(thread.StackLimit),
-                CurrentException = thread.CurrentException is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.DisplayName ?? HeapGraph.UnknownType } : null,
+                CurrentException = thread.LastThrown is { } exception ? new ObjectRef { Address = Hex.Address(exception.Address), Type = exception.Type.DisplayName ?? HeapGraph.UnknownType } : null,
             },
             Frames = new StackFrames(page.Total, walk.Cut, page.Skip, page.Truncated, items),
             RootsNote = walk.RootsNote,
@@ -967,7 +967,7 @@ internal sealed record StackWalk(
             : frames.Length == 0 ? StackRootsNote.NoFrames
             : StackReport.DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
             : HeapGraph.HoldsNoReferences(thread, frames, HeapGraph.ProtectedObjectsOffset(runtime)) ? StackRootsNote.NoManagedCode
-            : thread.CurrentException is not null && !frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod) ? StackRootsNote.NoFrames
+            : thread.LastThrown is not null && !frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod) ? StackRootsNote.NoFrames
             : null;
         ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
             ? thread.EnumerateStackRoots()

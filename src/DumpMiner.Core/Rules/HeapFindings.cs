@@ -81,7 +81,7 @@ internal static class HeapFindings
         : $"{(doubt is null ? "" : doubt + " ")}The dump lacks the stacks of {RuleSupport.Count(unscannedStacks, "thread", "threads")}, so the references on them are not counted.";
 
     /// <summary>Evidence that some thread stacks were not scanned; empty when every stack was.</summary>
-    public static string[] StackGapEvidence(RuleContext context, HeapGraph heap) => heap.UnscannedThreads.Count is var missing and > 0
+    public static string[] StackGapEvidence(RuleContext context, HeapGraph heap) => heap.UnscannedStacks is var missing and > 0
         ?
         [
             context.AddEvidence(new CounterEvidence

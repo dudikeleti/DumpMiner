@@ -80,7 +80,7 @@ internal sealed class FrameStateReader
     {
         CrashRecord crash = CrashRecord.Read(session.Summary.Path);
         return [.. runtime.Threads
-            .Where(t => t.IsAlive && t.CurrentException is not null)
+            .Where(t => t.IsAlive && t.LastThrown is not null)
             .OrderBy(t => crash.Kind is CrashRecordKind.Signal or CrashRecordKind.Exception && t.OSThreadId == crash.OSThreadId ? 0 : 1)
             .ThenBy(t => t.ManagedThreadId)];
     }
@@ -94,7 +94,7 @@ internal sealed class FrameStateReader
     internal static Result Read(DumpSession session, ClrThread thread, string? programFolder, string imageFolder, CancellationToken cancellationToken)
     {
         ClrRuntime runtime = session.Runtime ?? throw new InvalidOperationException("No runtime was opened.");
-        ClrException exception = thread.CurrentException ?? throw new InvalidOperationException("The thread has no exception.");
+        ClrException exception = thread.LastThrown ?? throw new InvalidOperationException("The thread has no exception.");
         return new FrameStateReader(session, runtime).Read(thread, exception, programFolder, imageFolder, cancellationToken);
     }
 

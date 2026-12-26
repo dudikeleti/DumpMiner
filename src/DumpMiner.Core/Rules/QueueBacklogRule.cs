@@ -154,7 +154,7 @@ internal sealed class QueueBacklogRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(backlog.Bytes, heap.LiveBytes),
-            GivenStackGaps(certain ? Confidence.Medium : Confidence.Low, heap.UnscannedThreads.Count),
+            GivenStackGaps(certain ? Confidence.Medium : Confidence.Low, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = Count(backlog.Items), EvidenceId = countId },
@@ -180,7 +180,7 @@ internal sealed class QueueBacklogRule : IRule
                 certain
                     ? "One dump cannot show whether the queue still grows, or is being emptied after a burst."
                     : "One dump cannot show whether these items wait for something to take them, or are kept to be used again, as in a pool.",
-                heap.UnscannedThreads.Count));
+                heap.UnscannedStacks));
     }
 
     private enum Unlimited

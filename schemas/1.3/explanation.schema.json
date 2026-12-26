@@ -5591,6 +5591,10 @@
                     "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
                   },
                   {
+                    "const": "dump-damaged",
+                    "description": "The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or names of types or methods. An intact copy can decide."
+                  },
+                  {
                     "const": "memory-map-not-in-dump",
                     "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
                   },

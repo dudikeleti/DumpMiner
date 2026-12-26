@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -66,9 +67,34 @@ public sealed class ThreadStacks
             }
         }
 
+        LostThreads = dac?.LostThreads(runtime) ?? 0;
+        LostExceptions = activities.Count(static a => a.Thread.LostItsException);
+        LostStacks = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows ? 0 : activities.Count(static a =>
+            a.Frames.Any(static f => f.FrameName == HeapGraph.NativeCallFrame) && !a.Frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod));
+        UnnamedMethods = activities.SelectMany(static a => a.Frames).Select(static f => f.Method).OfType<ClrMethod>()
+            .Where(static m => !ClrMapping.IsNamed(m)).Select(static m => m.MethodDesc).Distinct().Count();
         Groups = ordered;
         Activities = activities;
     }
+
+    /// <summary>How many managed threads the dump does not list (see <see cref="DacProcess.LostThreads"/>).</summary>
+    internal int LostThreads { get; }
+
+    /// <summary>The threads whose last exception a damaged dump lost.</summary>
+    internal int LostExceptions { get; }
+
+    /// <summary>
+    /// The threads that called native code from managed code, as the runtime marked on their stacks, and on which no managed
+    /// method is found: a damaged dump lacks what the runtime keeps to find the method of a code address. Not told on Windows,
+    /// where a whole heap dump can lack that of some methods.
+    /// </summary>
+    internal int LostStacks { get; }
+
+    /// <summary>
+    /// The methods on the stacks that the dump gives no name, though it should: a damaged dump lacks the metadata of their
+    /// modules. A check that looks for a method by its name misses them.
+    /// </summary>
+    internal int UnnamedMethods { get; }
 
     /// <summary>Groups of threads with identical stacks, largest first.</summary>
     public IReadOnlyList<ThreadGroupEvidence> Groups { get; }

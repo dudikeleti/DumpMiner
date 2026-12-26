@@ -415,6 +415,15 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - DM0013 names the jump that went to an address that holds no code when the compiler put
   it at the end of a function in place of a call, which leaves that function off the
   stack. For Control Flow Guard's check of such a jump, it named the call before it.
+- `analyze` could report a leak that is not there, or rule a problem out, in a dump that is
+  damaged but opens, such as a file of which a part was not copied and reads as zeros: the
+  objects that the lost part held looked like garbage. The checks now find that objects,
+  managed threads, or the names of types and methods are lost, and say that they cannot
+  decide, and why (`dump-damaged`). DM0013 no longer says that a thread which the damaged
+  dump does not list "runs no managed code", and a method whose name is lost shows as its
+  module and token in place of `?.{error}`.
+- A dump did not open when it lacked the page in which the runtime keeps the record of its
+  first assembly.
 - On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
   native code. It now names the method that called it, and the P/Invoke beside it, as on
   .NET 10.

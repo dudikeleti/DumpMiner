@@ -148,7 +148,7 @@ internal sealed class UnhandledExceptionRule : IRule
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (CaughtExceptions.IsAtThrow(activity.Frames, activity.Thread.CurrentException, out bool again) && MayBeUnhandled(context, activity.Thread) && !context.EndedByFatalError(activity.Thread) && context.ExceptionOf(activity.Thread) is { } exception)
+            if (CaughtExceptions.IsAtThrow(activity.Frames, activity.Thread.LastThrown, out bool again) && MayBeUnhandled(context, activity.Thread) && !context.EndedByFatalError(activity.Thread) && context.ExceptionOf(activity.Thread) is { } exception)
             {
                 findings.Add(Report(context, activity.Thread, exception, Confidence.Medium, crashId: null, again));
             }

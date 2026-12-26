@@ -110,12 +110,12 @@ internal static class DroppedTimeOuts
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(dropped.Bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments: method.Length == 0 ? arguments : [.. arguments, new MessageArgument { Text = method, EvidenceId = countId }],
             subjects: subjects,
             evidenceIds: [countId, bytesId, .. gapIds],
             messageFormat: method.Length == 0 ? Message : MessageWithCallback,
-            doubt: DoubtGivenStackGaps("The memory is freed as the time-outs go off, so it only matters when sources are made faster than that.", heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps("The memory is freed as the time-outs go off, so it only matters when sources are made faster than that.", heap.UnscannedStacks));
     }
 
     // The program's method that a time-out calls: the first that code registered with the source's token.

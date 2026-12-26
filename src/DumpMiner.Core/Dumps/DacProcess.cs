@@ -64,6 +64,8 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int ValueGetBytes = 6;
     private const int ValueGetNumLocations = 28;
     private const int ValueGetLocationByIndex = 29;
+    private const int GetThreadStoreData = 3;
+    private const int GetThreadData = 17;
     private const int GetMethodDescData = 20;
     private const int GetMethodDescPtrFromIP = 21;
     private const int GetMethodDescName = 22;
@@ -1180,6 +1182,63 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     /// <summary>
+    /// How many of the managed threads that the runtime counts are not in <paramref name="runtime"/>'s list, which in a damaged
+    /// dump ends at the first thread that cannot be read; 0 when the library cannot read the count. A dump can also catch the
+    /// runtime between taking a thread off its list and counting it off: the list then ends as it should, and none is lost.
+    /// </summary>
+    public int LostThreads(ClrRuntime runtime) =>
+        ThreadCount() is { } count && count > runtime.Threads.Length && (runtime.Threads is not [.., var last] || NextThread(last.Address) != 0)
+            ? count - runtime.Threads.Length
+            : 0;
+
+    /// <summary>
+    /// How many managed threads the runtime counts, ones that ended or never started included; null when the library cannot
+    /// read it.
+    /// </summary>
+    private int? ThreadCount()
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                ThreadStoreData data;
+                return ((delegate* unmanaged<nint, ThreadStoreData*, int>)(*(nint**)sos)[GetThreadStoreData])(sos, &data) == S_OK ? data.ThreadCount : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>The thread after the one at <paramref name="thread"/> in the runtime's list, 0 for the last; null when the library cannot read it.</summary>
+    private ulong? NextThread(ulong thread)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                ThreadData data;
+                return ((delegate* unmanaged<nint, ulong, ThreadData*, int>)(*(nint**)sos)[GetThreadData])(sos, thread, &data) == S_OK ? data.NextThread : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
     /// The runtime's sync block table as SOS's <c>syncblk -all</c> reads it (<c>DacpSyncBlockData</c>), one entry per index
     /// from 1, free ones included; null when the library cannot read it.
     /// </summary>
@@ -1573,6 +1632,42 @@ internal sealed unsafe class DacProcess : IDisposable
         public int IsShared;
         public int IsDynamic;
         public int ContainsPointers;
+    }
+
+    // DacpThreadStoreData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThreadStoreData
+    {
+        public int ThreadCount;
+        public int UnstartedThreadCount;
+        public int BackgroundThreadCount;
+        public int PendingThreadCount;
+        public int DeadThreadCount;
+        public ulong FirstThread;
+        public ulong FinalizerThread;
+        public ulong GCThread;
+        public uint HostConfig;
+    }
+
+    // DacpThreadData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThreadData
+    {
+        public uint ManagedThreadId;
+        public uint OSThreadId;
+        public int State;
+        public uint PreemptiveGCDisabled;
+        public ulong AllocationContextPointer;
+        public ulong AllocationContextLimit;
+        public ulong Context;
+        public ulong Domain;
+        public ulong Frame;
+        public uint LockCount;
+        public ulong FirstNestedException;
+        public ulong Teb;
+        public ulong FiberData;
+        public ulong LastThrownObjectHandle;
+        public ulong NextThread;
     }
 
     // DacpSyncBlockData.

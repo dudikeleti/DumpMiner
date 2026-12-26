@@ -55,7 +55,7 @@ internal static class Reproduction
 
         IReadOnlyList<ClrThread> candidates = FrameStateReader.ThreadsWithException(session, runtime);
         ClrThread? thread = options.ThreadId is { } id ? candidates.FirstOrDefault(t => t.ManagedThreadId == id) : candidates.Count > 0 ? candidates[0] : null;
-        if (thread?.CurrentException is not { } exception)
+        if (thread?.LastThrown is not { } exception)
         {
             return Failed(OutcomeReason.NoException);
         }

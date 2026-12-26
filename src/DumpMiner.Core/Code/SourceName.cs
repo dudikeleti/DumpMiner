@@ -1,6 +1,9 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
+
 namespace DumpMiner.Code;
 
 /// <summary>Names methods as the source has them, where the compiler moved code to methods and types of its own.</summary>
@@ -11,6 +14,10 @@ internal static class SourceName
     /// an iterator or an async method, the one that it is written in.
     /// </summary>
     public static string Of(CodeMember method) => Of(method.Type, method.Name);
+
+    /// <inheritdoc cref="Of(CodeMember)"/>
+    public static string Of(ClrMethod method) =>
+        ClrMapping.IsNamed(method) ? Of(method.Type.DisplayName ?? "?", method.Name ?? "?") : ClrMapping.MethodName(method);
 
     /// <inheritdoc cref="Of(CodeMember)"/>
     /// <param name="type">The full name of the type that declares the method.</param>

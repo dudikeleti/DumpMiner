@@ -25,4 +25,19 @@ public sealed class HeapStateTests
 
         Assert.Equal((true, false, false), (unknown.Holds(HeapAccess.None), unknown.Holds(HeapAccess.Objects), unknown.Holds(HeapAccess.Contents)));
     }
+
+    [Fact]
+    public void A_heap_with_a_lost_part_holds_only_what_needs_no_heap()
+    {
+        var damaged = new HeapState(1, true) { Damage = new HeapDamage(0x3000, 0) };
+
+        Assert.Equal((null, OutcomeReason.DumpDamaged, OutcomeReason.DumpDamaged), (damaged.Shortfall(HeapAccess.None), damaged.Shortfall(HeapAccess.Objects), damaged.Shortfall(HeapAccess.Contents)));
+        Assert.Equal(damaged.Damage.ToString(), damaged.Explain(OutcomeReason.DumpDamaged));
+        Assert.Equal("To check it, copy the dump file again from where it was written, or capture the dump again.", damaged.Remedy(OutcomeReason.DumpDamaged, "To check it"));
+        Assert.Equal("To check it, copy the dump file again from where it was written.", damaged.Remedy(OutcomeReason.DumpDamaged, "To check it", crashed: true));
+    }
+
+    [Fact]
+    public void What_the_dump_never_held_goes_before_what_it_lost() =>
+        Assert.Equal(OutcomeReason.HeapNotInDump, new HeapState(0.5, false) { Damage = new HeapDamage(0x3000, 0) }.Shortfall(HeapAccess.Objects));
 }

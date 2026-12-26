@@ -89,40 +89,108 @@ internal sealed class HeapInstances
     private const int CancellationInterval = 4096;
 
     private readonly Dictionary<InstanceKind, List<ClrObject>> _instances = [];
+    private readonly List<UnreadStretch> _unread = [];
 
     /// <param name="heap">The heap to walk.</param>
     /// <param name="cancellationToken">Cancels the walk.</param>
     /// <param name="only">The kinds to keep; every kind when empty.</param>
     internal HeapInstances(ClrHeap heap, CancellationToken cancellationToken, params ReadOnlySpan<InstanceKind> only)
+        : this(heap, pastFailures: false, cancellationToken, only)
     {
-        Dictionary<ClrType, InstanceKind?> kinds = [];
+    }
+
+    /// <param name="heap">The heap to walk.</param>
+    /// <param name="pastFailures">
+    /// Whether to go on with the next segment where ClrMD's walk fails, which is for a caller that looks at <see cref="Unread"/>.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the walk.</param>
+    /// <param name="only">The kinds to keep; every kind when empty.</param>
+    internal HeapInstances(ClrHeap heap, bool pastFailures, CancellationToken cancellationToken, params ReadOnlySpan<InstanceKind> only)
+    {
+        Dictionary<ClrType, (InstanceKind? Kind, bool Unnamed)> kinds = [];
         long count = 0;
-        foreach (ClrObject obj in heap.EnumerateObjects(carefully: true))
+        foreach (ClrSegment segment in heap.Segments)
         {
-            if (++count % CancellationInterval == 0)
+            ulong? unread = null;
+            ClrObject previous = default;
+            foreach (ClrObject obj in pastFailures ? UntilFailure(segment) : segment.EnumerateObjects(carefully: true))
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                if (++count % CancellationInterval == 0)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+
+                if (obj.Type is not { } type)
+                {
+                    // A walk that failed did so at the object before.
+                    unread ??= obj.Address != 0 ? obj.Address : previous.Address != 0 ? previous.Address : segment.ObjectRange.Start;
+                    continue;
+                }
+
+                if (unread is { } start)
+                {
+                    _unread.Add(new UnreadStretch(start, obj.Address, segment.Kind));
+                    unread = null;
+                }
+
+                previous = obj;
+                if (!kinds.TryGetValue(type, out (InstanceKind? Kind, bool Unnamed) known))
+                {
+                    known = (KindOf(type) is { } of && (only.IsEmpty || only.Contains(of)) ? of : null, type is { DisplayName: null, Module: not { IsDynamic: true } });
+                    kinds.Add(type, known);
+                }
+
+                UnnamedObjects += known.Unnamed ? 1 : 0;
+                if (known.Kind is { } found)
+                {
+                    (CollectionsMarshal.GetValueRefOrAddDefault(_instances, found, out _) ??= []).Add(obj);
+                }
             }
 
-            if (obj.Type is not { } type)
+            if (unread is { } last)
             {
-                continue;
-            }
-
-            if (!kinds.TryGetValue(type, out InstanceKind? kind))
-            {
-                kinds.Add(type, kind = KindOf(type) is { } of && (only.IsEmpty || only.Contains(of)) ? of : null);
-            }
-
-            if (kind is { } found)
-            {
-                (CollectionsMarshal.GetValueRefOrAddDefault(_instances, found, out _) ??= []).Add(obj);
+                _unread.Add(new UnreadStretch(last, segment.ObjectRange.End, segment.Kind));
             }
         }
     }
 
+    /// <summary>Where the walk found no object although one should have started there.</summary>
+    public IReadOnlyList<UnreadStretch> Unread => _unread;
+
+    /// <summary>The objects whose type has no name. A type that the program made while it ran does not count: a heap dump can lack its name.</summary>
+    public long UnnamedObjects { get; }
+
     /// <summary>The objects of one kind, in heap order.</summary>
     public IReadOnlyList<ClrObject> Of(InstanceKind kind) => _instances.GetValueOrDefault(kind) ?? [];
+
+    /// <summary>
+    /// The objects of <paramref name="segment"/> in order, up to where ClrMD's walk fails, as it does, with whatever exception the
+    /// bad bytes lead to, at a type whose record a damaged dump lost. The last object given is then the default one.
+    /// </summary>
+    private static IEnumerable<ClrObject> UntilFailure(ClrSegment segment)
+    {
+        using IEnumerator<ClrObject> objects = segment.EnumerateObjects(carefully: true).GetEnumerator();
+        while (Next(objects) is var (obj, failed))
+        {
+            yield return obj;
+            if (failed)
+            {
+                break;
+            }
+        }
+    }
+
+    private static (ClrObject Object, bool Failed)? Next(IEnumerator<ClrObject> objects)
+    {
+        try
+        {
+            return objects.MoveNext() ? (objects.Current, false) : null;
+        }
+        catch (Exception ex) when (OutOfResources.What(ex) is null)
+        {
+            return (default, true);
+        }
+    }
 
     private static InstanceKind? KindOf(ClrType type) => type.DisplayName switch
     {

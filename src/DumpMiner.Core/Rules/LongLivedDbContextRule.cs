@@ -205,7 +205,7 @@ internal sealed class LongLivedDbContextRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments: arguments,
             subjects:
             [
@@ -217,7 +217,7 @@ internal sealed class LongLivedDbContextRule : IRule
             messageFormat: holder is null ? ResolvedFromRoot : null,
             doubt: DoubtGivenStackGaps(
                 "One dump cannot show whether the change tracker keeps growing: code may clear it, as ChangeTracker.Clear does, or detach the entities it no longer needs.",
-                heap.UnscannedThreads.Count));
+                heap.UnscannedStacks));
     }
 
     // Contexts of one type, of which scopes or threads are the only holders, with little to save.

@@ -24,7 +24,7 @@ internal static class CaughtExceptions
     public static (CaughtBy? CaughtBy, FinallyRun? RunsFinally) Find(DumpSession session, IReadOnlyDictionary<ulong, DispatchedException>? dispatched, ClrThread thread, ExceptionDetail detail, SourceLines sources)
     {
         if (dispatched?.GetValueOrDefault(thread.Address) is { Unhandled: true }
-            || thread.CurrentException is not { Type: { } type } exception
+            || thread.LastThrown is not { Type: { } type } exception
             || Hex.Address(exception.Address) != detail.Address)
         {
             return default;

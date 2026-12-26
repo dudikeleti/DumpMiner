@@ -173,7 +173,7 @@ internal sealed class MemoryCacheWithoutLimitRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments: arguments,
             subjects:
             [
@@ -193,7 +193,7 @@ internal sealed class MemoryCacheWithoutLimitRule : IRule
             messageFormat: holder is null ? UnheldLasting : Lasting,
             doubt: DoubtGivenStackGaps(
                 "One dump cannot show whether the keys are limited, such as one entry per product, which stops the cache growing on its own, or keep changing, as keys built from a version or a user do.",
-                heap.UnscannedThreads.Count));
+                heap.UnscannedStacks));
     }
 
     private static Finding Report(RuleContext context, HeapGraph heap, HeapHolders holders, ClrObject cache, MemoryCacheState state, long bytes)
@@ -230,13 +230,13 @@ internal sealed class MemoryCacheWithoutLimitRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments: arguments,
             subjects: [.. holder is { } field ? [Subject.Field(field.Field)] : Array.Empty<Subject>(), .. state.ValueType is { } type ? [Subject.Type(type)] : Array.Empty<Subject>()],
             evidenceIds: [.. pathId is null ? [countId, bytesId] : new[] { pathId, countId, bytesId }, .. StackGapEvidence(context, heap)],
             messageFormat: holder is null ? Unheld : null,
             doubt: DoubtGivenStackGaps(
                 "One dump cannot show whether the keys are limited, such as one entry per product, which stops the cache growing on its own, or keep changing, as keys built from a query string or a user do.",
-                heap.UnscannedThreads.Count));
+                heap.UnscannedStacks));
     }
 }

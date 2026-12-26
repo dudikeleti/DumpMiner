@@ -185,7 +185,7 @@ public sealed class HeapExceptions
         Dictionary<ulong, ClrThread> throwing = [];
         foreach (ClrThread thread in runtime.Threads)
         {
-            if (thread.IsAlive && thread.CurrentException is { } current)
+            if (thread.IsAlive && thread.LastThrown is { } current)
             {
                 throwing.TryAdd(current.Address, thread);
             }

@@ -24,6 +24,7 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<IReadOnlyList<FatalError>> _fatalErrors;
     private readonly Lazy<HeapGraph> _heap;
     private readonly Lazy<HeapInstances> _instances;
+    private readonly Lazy<HeapState> _walkedHeapState;
     private readonly Lazy<RuntimeAsyncCalls> _runtimeAsync;
     private readonly Lazy<ValueTaskWaits> _valueTaskWaits;
     private readonly Lazy<HeapDominators> _dominators;
@@ -67,7 +68,10 @@ internal sealed class AnalysisState : IDisposable
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken, new CrashSite(Session, HeapState)), LazyThreadSafetyMode.None);
         _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken, session: Session), LazyThreadSafetyMode.None);
-        _instances = new(() => new HeapInstances(runtime.Heap, cancellationToken), LazyThreadSafetyMode.None);
+        _instances = new(() => new HeapInstances(runtime.Heap, pastFailures: true, cancellationToken), LazyThreadSafetyMode.None);
+        _walkedHeapState = new(
+            () => Session is not null && HeapState.Walkable == true ? HeapState with { Damage = HeapDamage.Of(runtime.Heap, Instances, () => Heap) } : HeapState,
+            LazyThreadSafetyMode.None);
         _runtimeAsync = new(() => new RuntimeAsyncCalls(runtime, Session), LazyThreadSafetyMode.None);
         _valueTaskWaits = new(
             () => new ValueTaskWaits(Instances.Of(InstanceKind.Task).Where(task => Heap.IsLive(task.Address)), RuntimeAsync, cancellationToken),
@@ -101,6 +105,36 @@ internal sealed class AnalysisState : IDisposable
 
     public HeapState HeapState { get; }
 
+    /// <summary>
+    /// The heap state as <paramref name="rule"/> has to take it: for a rule that walks the heap, with what a walk finds lost, and
+    /// for a cheaper one without it, since that takes a walk.
+    /// </summary>
+    public HeapState HeapStateFor(RuleDescriptor rule) => rule.Cost == RuleCost.Heap ? _walkedHeapState.Value : HeapState;
+
+    /// <summary>Why <paramref name="rule"/>, which found nothing, cannot rule its problem out, with a clause that fits after "because"; null when it can.</summary>
+    public (OutcomeReason Code, string Why)? Shortfall(RuleDescriptor rule)
+    {
+        HeapState heap = HeapStateFor(rule);
+        return heap.Shortfall(rule.HeapAccess) is { } code ? (code, heap.Explain(code))
+            : heap.Damage is { } damage ? (OutcomeReason.DumpDamaged, damage.ToString())
+            : Session is not null && LostOfThreads() is { } lost ? (OutcomeReason.DumpDamaged, $"the dump is damaged: {lost}")
+            : null;
+    }
+
+    // What every rule reads: the threads, the methods on their stacks, and the fields of the runtime library's objects.
+    private string? LostOfThreads() => BasicTypeTable.LacksLibrary(Runtime)
+        ? "it lacks the runtime's record of its own library, so the fields of that library's objects, such as locks, cannot be read"
+        : Stacks switch
+        {
+            { LostExceptions: > 0 and var threads } => string.Create(CultureInfo.InvariantCulture, $"the last exception of {threads:N0} {(threads == 1 ? "thread" : "threads")} cannot be read"),
+            { LostThreads: 1 } => "it lacks 1 of the managed threads that the runtime counts",
+            { LostThreads: > 1 and var threads } => string.Create(CultureInfo.InvariantCulture, $"it lacks {threads:N0} of the managed threads that the runtime counts"),
+            { LostStacks: > 0 and var stacks } => string.Create(CultureInfo.InvariantCulture, $"the methods that {stacks:N0} {(stacks == 1 ? "thread runs" : "threads run")} cannot be found"),
+            { UnnamedMethods: 1 } => "it gives no name for 1 method on its threads' stacks",
+            { UnnamedMethods: > 1 and var methods } => string.Create(CultureInfo.InvariantCulture, $"it gives no names for {methods:N0} methods on its threads' stacks"),
+            _ => null,
+        };
+
     public ClrRuntime Runtime { get; }
 
     public ThreadStacks Stacks => _stacks.Value;
@@ -133,7 +167,7 @@ internal sealed class AnalysisState : IDisposable
             Runtime.Heap.GetObject(address) is { IsValid: true, IsException: true } thrown
             ? thrown.AsException()
             : null;
-        if ((marked ?? thread.CurrentException) is not { } exception)
+        if ((marked ?? thread.LastThrown) is not { } exception)
         {
             return null;
         }

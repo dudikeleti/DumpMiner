@@ -147,7 +147,7 @@ internal sealed class HeldConnections : BlockedResource
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.High,
-            GivenStackGaps(Confidence.Medium, context.Heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, context.Heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
@@ -166,7 +166,7 @@ internal sealed class HeldConnections : BlockedResource
             },
             doubt: DoubtGivenStackGaps(
                 "Code that did not run when the dump was taken may still read or dispose the responses, such as the handler of an event or of a later request; the dump cannot show such code.",
-                context.Heap.UnscannedThreads.Count));
+                context.Heap.UnscannedStacks));
     }
 }
 

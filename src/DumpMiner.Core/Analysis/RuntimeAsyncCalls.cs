@@ -129,7 +129,7 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
     /// A method that runtime async runs, named as <see cref="ClrTasks.AsyncMethod"/> names the async method of a state
     /// machine: without the type arguments of a generic type or method.
     /// </summary>
-    internal static string NameOf(ClrMethod method) => $"{ClrTasks.WithoutTypeArguments(method.Type.DisplayName ?? "?")}.{WithoutInstantiation(method.Name ?? "?")}";
+    internal static string NameOf(ClrMethod method) => !ClrMapping.IsNamed(method) ? ClrMapping.MethodName(method) : $"{ClrTasks.WithoutTypeArguments(method.Type.DisplayName ?? "?")}.{WithoutInstantiation(method.Name ?? "?")}";
 
     /// <summary>A generic method's name without the instantiation ClrMD adds: <c>Find[[System.__Canon, System.Private.CoreLib]]</c> is <c>Find</c>.</summary>
     internal static string WithoutInstantiation(string method) => method.IndexOf("[[", StringComparison.Ordinal) is > 0 and var at ? method[..at] : method;

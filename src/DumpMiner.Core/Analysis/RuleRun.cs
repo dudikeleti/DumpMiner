@@ -142,6 +142,12 @@ public enum OutcomeReason
     HeapContentsPartial,
 
     /// <summary>
+    /// The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a
+    /// stretch of its heap, or it lacks threads that the runtime counts, or names of types or methods. An intact copy can decide.
+    /// </summary>
+    DumpDamaged,
+
+    /// <summary>
     /// The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump
     /// written without the memory information list. A dump with the memory map can decide.
     /// </summary>

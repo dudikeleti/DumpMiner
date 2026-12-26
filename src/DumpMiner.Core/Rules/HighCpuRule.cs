@@ -88,7 +88,7 @@ internal sealed class HighCpuRule : IRule
             cancellationToken.ThrowIfCancellationRequested();
             if (HotFrame(activity) is { } frame)
             {
-                string method = NameOf(frame.Method);
+                string method = SourceName.Of(frame.Method);
                 if (!running.TryGetValue(method, out List<ThreadActivity>? threads))
                 {
                     running.Add(method, threads = []);
@@ -176,15 +176,13 @@ internal sealed class HighCpuRule : IRule
     {
         foreach (string method in running.Where(static g => g.Value.Count == 1).Select(static g => g.Key).Order(StringComparer.Ordinal).ToArray())
         {
-            if (running[method] is [var alone] && ProgramMethods(alone).Select(NameOf).FirstOrDefault(m => m != method && running.ContainsKey(m)) is { } caller)
+            if (running[method] is [var alone] && ProgramMethods(alone).Select(SourceName.Of).FirstOrDefault(m => m != method && running.ContainsKey(m)) is { } caller)
             {
                 running[caller].Add(alone);
                 running.Remove(method);
             }
         }
     }
-
-    private static string NameOf(ClrMethod method) => SourceName.Of(method.Type.DisplayName ?? "?", method.Name ?? "?");
 
     private static bool IsProgram(ClrMethod method) => RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), ClrMapping.FileName(method.Type.Module.Name));
 
@@ -198,7 +196,7 @@ internal sealed class HighCpuRule : IRule
     /// </summary>
     private static string? CallerOfLibrary(RuleContext context, string method, List<ThreadActivity> threads)
     {
-        ClrModule? library = ProgramMethods(threads[0]).FirstOrDefault(m => NameOf(m) == method)?.Type.Module;
+        ClrModule? library = ProgramMethods(threads[0]).FirstOrDefault(m => SourceName.Of(m) == method)?.Type.Module;
         ClrModule? program = context.Stacks.Activities.Select(static a => ProgramMethods(a).LastOrDefault())
             .FirstOrDefault(static m => m?.Name is { } name && ThreadTable.IsEntryPointName(name))?.Type.Module;
         if (library is null || program is null || library.Address == program.Address)
@@ -206,8 +204,8 @@ internal sealed class HighCpuRule : IRule
             return null;
         }
 
-        HashSet<string>[] others = [.. threads.Skip(1).Select(static t => ProgramMethods(t).Select(NameOf).ToHashSet(StringComparer.Ordinal))];
-        return ProgramMethods(threads[0]).Where(m => m.Type.Module.Address != library.Address).Select(NameOf).FirstOrDefault(m => others.All(o => o.Contains(m)));
+        HashSet<string>[] others = [.. threads.Skip(1).Select(static t => ProgramMethods(t).Select(SourceName.Of).ToHashSet(StringComparer.Ordinal))];
+        return ProgramMethods(threads[0]).Where(m => m.Type.Module.Address != library.Address).Select(SourceName.Of).FirstOrDefault(m => others.All(o => o.Contains(m)));
     }
 
     /// <summary>

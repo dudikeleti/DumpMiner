@@ -106,7 +106,7 @@ internal static class LostClients
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Medium,
-            GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.High, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
@@ -118,6 +118,6 @@ internal static class LostClients
             subjects: [.. place is null ? [] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), .. ProgramPlace.TypeIn(typeName, place), Subject.Type(keys.Type)],
             evidenceIds: [countId, contentsId, pathId, .. StackGapEvidence(context, heap)],
             messageFormat: Message,
-            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(null, heap.UnscannedStacks));
     }
 }

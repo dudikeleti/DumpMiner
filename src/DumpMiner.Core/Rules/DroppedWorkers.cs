@@ -127,7 +127,7 @@ internal static class DroppedWorkers
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Medium,
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
@@ -138,7 +138,7 @@ internal static class DroppedWorkers
             subjects: [Subject.Method(method), Subject.Type(typeName), place.Subject],
             evidenceIds: [countId, keptId, bytesId, .. stackIds, .. gapIds],
             messageFormat: Message,
-            doubt: DoubtGivenStackGaps("One dump cannot show whether something is about to end these threads.", heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps("One dump cannot show whether something is about to end these threads.", heap.UnscannedStacks));
     }
 
     private static IReadOnlyList<Frame> FramesOf(RuleContext context, ReferenceGraph graph, EventLeak dropped) => GroupOf(context, graph, dropped)?.Frames ?? [];

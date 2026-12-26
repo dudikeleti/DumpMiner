@@ -113,7 +113,7 @@ internal sealed class TimerLeakRule : IRule
                 (var running, 0) => $"{Count(running)} {(running == 1 ? "timer is" : "timers are")} running, and none is a periodic timer that the program holds.",
                 _ => $"No periodic timers alone keep {Count(MinObjects)} objects of one type alive that nothing in use references and whose timers nothing in use can stop; {Count(timers)} periodic {(timers == 1 ? "timer" : "timers")} checked.",
             };
-            return new RuledOut(queues.Complete ? message : $"{message} {Incomplete}");
+            return new RuledOut(queues.Complete ? message : $"{message} {Incomplete}") { EvidenceIds = gapIds };
         }
 
         ILookup<(int, int), ulong> queueOf = calls.ToLookup(static c => (c.Handler.List, c.Handler.Item), static c => c.Queue);
@@ -185,7 +185,7 @@ internal sealed class TimerLeakRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Medium,
-            GivenStackGaps(confidence, heap.UnscannedThreads.Count),
+            GivenStackGaps(confidence, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
@@ -194,7 +194,7 @@ internal sealed class TimerLeakRule : IRule
             subjects: [Subject.Method(method), Subject.Type(typeName)],
             evidenceIds: [countId, bytesId, .. methodIds, .. otherIds, .. pathIds, .. gapIds],
             messageFormat: format,
-            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedStacks));
 
         string TypeName(int type) => graph.Types[type].DisplayName ?? HeapGraph.UnknownType;
     }

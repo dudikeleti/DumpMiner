@@ -31,6 +31,15 @@ internal static class DumpMemory
         file.Write(bytes);
     }
 
+    /// <summary>Lets a part of the process's memory read as zeros, as the parts of a file that a copy left out do.</summary>
+    public static void Zero(string path, ulong start, ulong end)
+    {
+        for (ulong address = start; address < end; address += sizeof(ulong))
+        {
+            Write(path, address, 0);
+        }
+    }
+
     /// <summary>
     /// Lists a thread under an ID that no thread has, so that the dump has no registers for the thread. A minidump lists the
     /// threads in a stream; a core has a note with each one's ID and registers (NT_PRSTATUS).

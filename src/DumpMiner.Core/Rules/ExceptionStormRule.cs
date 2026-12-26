@@ -185,7 +185,7 @@ internal sealed class ExceptionStormRule : IRule
             Exception = context.Describe(dropped[0]),
         });
 
-        int unscanned = heap.UnscannedThreads.Count;
+        int unscanned = heap.UnscannedStacks;
         Confidence dense = ConfidenceOf(dropped.Count, allocated);
         return context.CreateFinding(
             FindingRole.Cause,

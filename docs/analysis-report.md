@@ -314,6 +314,7 @@ already knows.
 | `no-runtime` | No .NET runtime in the dump could be opened. |
 | `heap-not-in-dump` | The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide. |
 | `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
+| `dump-damaged` | The dump opened, but part of what it should hold is lost: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or the names of types or methods. A file that was copied in part, or whose disk had an error, is like this. `message` says what is lost. Copying the file again from where it was written can help. |
 | `memory-map-not-in-dump` | The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump that includes the heap can decide. |
 | `memory-not-in-dump` | The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide. |
 | `runtime-not-supported` | On `inconclusive`: the rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem; `message` says what it does not read. Another dump of the same process cannot decide. DM0007, DM0010 and DM0106 give it on .NET Framework. |
@@ -348,6 +349,11 @@ not hold it, a rule that finds nothing is `inconclusive`, never `ruled-out`. A
 rule still reports what it finds, because what is in the dump is real; a rule
 whose findings rest on counts or sizes reports `inconclusive` instead, because
 totals over part of the heap would mislead.
+
+A dump can also hold all of the heap by its own lists, and still have lost part of
+it: a file that was copied in part reads as zeros where the copy left something
+out. `managedHeapWalkable` does not tell, since only a walk of the heap finds it.
+Each rule that walks the heap then gives `dump-damaged`.
 
 ## Verdict
 

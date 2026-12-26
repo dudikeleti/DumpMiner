@@ -182,7 +182,7 @@ internal sealed class EventSubscriberLeakRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(leak.Bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
@@ -201,7 +201,7 @@ internal sealed class EventSubscriberLeakRule : IRule
             },
             doubt: DoubtGivenStackGaps(
                 "One dump cannot show whether the program keeps the subscribers alive on purpose, as a plug-in that only listens does.",
-                heap.UnscannedThreads.Count));
+                heap.UnscannedStacks));
 
         string TypeName(int type) => graph.Types[type].DisplayName ?? HeapGraph.UnknownType;
 

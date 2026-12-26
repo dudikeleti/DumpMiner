@@ -174,7 +174,7 @@ internal sealed class UnreadChannel : BlockedResource
         Finding finding = context.CreateFinding(
             FindingRole.Cause,
             Severity.High,
-            GivenStackGaps(Confidence.Medium, context.Heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, context.Heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
@@ -193,7 +193,7 @@ internal sealed class UnreadChannel : BlockedResource
             },
             doubt: DoubtGivenStackGaps(
                 "Code that did not run when the dump was taken may still read the channel, such as the handler of an event or of a later request; the dump cannot show such code.",
-                context.Heap.UnscannedThreads.Count));
+                context.Heap.UnscannedStacks));
         if (channel.Reader is { Exception: not null, Method: { } failed })
         {
             links.AddRange(context.PriorFindings

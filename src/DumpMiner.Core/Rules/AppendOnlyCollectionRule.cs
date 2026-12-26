@@ -194,7 +194,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = name, EvidenceId = pathId },
@@ -206,7 +206,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             subjects: [.. place is null ? [] : new[] { place.Subject }, .. FieldSubjects(null, chain.Root).Where(s => s != place?.Subject), Subject.Type(keys.Type), .. ProgramPlace.TypeIn(typeName, place)],
             evidenceIds: [pathId, countId, contentsId, bytesId, .. StackGapEvidence(context, heap)],
             messageFormat: contents is null ? WithLostKeys : WithEqualKeys,
-            doubt: DoubtGivenStackGaps("One dump cannot show whether the program looks its entries up by key, or only goes through all of them.", heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps("One dump cannot show whether the program looks its entries up by key, or only goes through all of them.", heap.UnscannedStacks));
     }
 
     // Entity Framework Core's change tracker keeps every entity a context tracks in maps that only grow while the context
@@ -359,7 +359,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         return context.CreateFinding(
             FindingRole.Cause,
             SeverityOf(growth.Bytes, heap.LiveBytes),
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments: arguments,
             subjects:
             [
@@ -379,7 +379,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             messageFormat: format,
             doubt: DoubtGivenStackGaps(
                 "One dump cannot show whether the collection is meant to keep everything, as a table filled once at startup is, or how fast it grows.",
-                heap.UnscannedThreads.Count));
+                heap.UnscannedStacks));
     }
 
     // How a finding names a collection: by the field that holds it, or, when that is one of a library's or none, by the

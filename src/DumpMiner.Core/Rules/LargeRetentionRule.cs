@@ -247,7 +247,7 @@ internal sealed class LargeRetentionRule : IRule
         return context.CreateFinding(
             FindingRole.Info,
             Severity.Info,
-            GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.High, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = root.Name, EvidenceId = pathId },
@@ -258,7 +258,7 @@ internal sealed class LargeRetentionRule : IRule
             ],
             subjects: [.. FieldSubjects(holder.Field, root), .. new[] { holder.Field is null ? through : null, dominant }.OfType<string>().Where(static t => t != HeapGraph.UnknownType).Distinct().Select(Subject.Type)],
             evidenceIds: [pathId, bytesId, shareId, .. StackGapEvidence(context, heap)],
-            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(null, heap.UnscannedStacks));
     }
 
     /// <param name="Nodes">The root's graph nodes: one, or one per thread for a thread-static field, the largest first.</param>

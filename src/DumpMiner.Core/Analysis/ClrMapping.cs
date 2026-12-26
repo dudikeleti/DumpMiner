@@ -21,9 +21,20 @@ internal static class ClrMapping
     /// <summary>Most inner exceptions read per exception, because a corrupt dump can make the chain a cycle.</summary>
     public const int MaxInnerExceptionDepth = 8;
 
+    // What ClrMD gives as the name of a method whose signature it cannot take apart.
+    private const string NoName = "{error}";
+
     public static ThreadRef Thread(ClrThread thread) => new() { ManagedThreadId = thread.ManagedThreadId, OSThreadId = thread.OSThreadId };
 
-    public static string MethodName(ClrMethod method) => $"{method.Type.DisplayName ?? "?"}.{method.Name ?? "?"}";
+    /// <summary>
+    /// Whether the dump gives the method's name. Where it lacks the metadata of the method's module, the runtime's library
+    /// answers with the module's name alone, for which ClrMD has a name of its own.
+    /// </summary>
+    public static bool IsNamed(ClrMethod method) => method.Name != NoName;
+
+    /// <summary>A method's type and name, or, where the dump lacks its name, what tells it from every other method: <c>Shop.dll!0x060004a2</c>.</summary>
+    public static string MethodName(ClrMethod method) =>
+        IsNamed(method) ? $"{method.Type.DisplayName ?? "?"}.{method.Name ?? "?"}" : $"{FileName(method.Type.Module.Name) ?? "?"}!0x{method.MetadataToken:x8}";
 
     /// <summary>The object, when it is one; null for a stale address, such as a handle's object once it was collected.</summary>
     public static ObjectRef? Reference(ClrObject obj) =>
@@ -32,7 +43,7 @@ internal static class ClrMapping
     public static MethodRef Method(ClrMethod method) => new()
     {
         Name = MethodName(method),
-        Signature = method.Signature,
+        Signature = IsNamed(method) ? method.Signature : null,
         Module = FileName(method.Type.Module.Name),
         // A method the runtime made, such as an IL stub for a call between managed and native code, has a token with no
         // row in its module's metadata.

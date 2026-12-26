@@ -20,8 +20,18 @@ internal static class BasicTypeTable
     // A method table leads to the runtime's record of its class, which leads back to it, both among their first words.
     private const int Words = 16;
 
-    /// <summary>Whether the dump lacks the table: every exception has a message, which is a string.</summary>
-    public static bool IsMissing(ClrRuntime runtime) => runtime.Heap.ExceptionType.GetFieldByName("_message") is { ElementType: not ClrElementType.String };
+    /// <summary>
+    /// Whether the dump lacks the table: every exception has a message, which is a string. Not known, so false, where the dump
+    /// <see cref="LacksLibrary"/>.
+    /// </summary>
+    public static bool IsMissing(ClrRuntime runtime) =>
+        !LacksLibrary(runtime) && runtime.Heap.ExceptionType.GetFieldByName("_message") is { ElementType: not ClrElementType.String };
+
+    /// <summary>
+    /// Whether a damaged dump lacks the runtime's record of its own library: ClrMD then gives the library's types no module, and
+    /// cannot read their fields.
+    /// </summary>
+    public static bool LacksLibrary(ClrRuntime runtime) => runtime.Heap.ExceptionType.Module is null;
 
     /// <summary>
     /// Gives ClrMD's memory-mapped reader the entries of the table: each is the address of a method table, so it is read from

@@ -383,7 +383,7 @@ internal static class FatalErrors
     /// </summary>
     private static ClrMethod? NativeMethod(IReadOnlyList<ClrStackFrame> frames) => frames
         .TakeWhile(f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is { } m && (IsStub(m) || IsPInvoke(m)))
-        .FirstOrDefault(f => f.Method is { } m && !IsStub(m) && (f.FrameName == "InlinedCallFrame" || IsPInvoke(m)))?.Method;
+        .FirstOrDefault(f => f.Method is { } m && !IsStub(m) && (f.FrameName == HeapGraph.NativeCallFrame || IsPInvoke(m)))?.Method;
 
     private static bool IsPInvoke(ClrMethod method) => (method.Attributes & System.Reflection.MethodAttributes.PinvokeImpl) != 0;
 

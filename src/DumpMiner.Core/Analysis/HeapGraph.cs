@@ -58,7 +58,7 @@ internal sealed class HeapGraph
     private const string ThreadStartFrame = "DebuggerU2MCatchHandlerFrame";
 
     // The runtime frame of a method that called native code. It reports no references: the method's own frame does.
-    private const string NativeCallFrame = "InlinedCallFrame";
+    internal const string NativeCallFrame = "InlinedCallFrame";
 
     // More than native code of the runtime ever protects for a thread, or in one place: a longer chain is damaged.
     private const int MaxProtectingFrames = 1024;
@@ -66,6 +66,9 @@ internal sealed class HeapGraph
     // Enough for the fields and the collections of what a method works with, and little next to a walk of the heap, also when
     // there are hundreds of threads.
     private const int MaxLeads = 1000;
+
+    // Enough to tell whether something refers into a lost part of the heap.
+    private const int MaxBrokenReferences = 100_000;
 
     private readonly ClrHeap _heap;
     private readonly IDataReader _reader;
@@ -93,6 +96,7 @@ internal sealed class HeapGraph
     private readonly HashSet<ulong> _threadStorage = [];
     private readonly int _longestThreadStorage;
     private readonly List<ClrThread> _unscannedThreads = [];
+    private int _lostThreads;
     private readonly Dictionary<string, ClrThread> _stackThreads = new(StringComparer.Ordinal);
     private readonly Dictionary<ulong, Shape> _shapes = [];
     private readonly List<ClrType> _instantiations = [];
@@ -105,6 +109,7 @@ internal sealed class HeapGraph
     private readonly Dictionary<ulong, bool>? _collectedTypes;
     private readonly CollectedObject? _collected;
     private readonly HashSet<ulong> _walkedSegments = [];
+    private readonly List<ulong> _broken = [];
     private CancellationToken _cancellationToken;
     private readonly ThreadStaticDefinitions? _threadStatics;
     private ClrType? _lastType;
@@ -191,6 +196,12 @@ internal sealed class HeapGraph
     /// <summary>Number of live objects.</summary>
     internal long LiveObjects { get; private set; }
 
+    /// <summary>
+    /// Addresses that live objects refer to although no object starts there, the first <see cref="MaxBrokenReferences"/> of
+    /// them. An intact heap has none.
+    /// </summary>
+    internal IReadOnlyList<ulong> BrokenReferences => _broken;
+
     /// <summary>The number and bytes of the live objects of each type; null unless the graph was built to take a census.</summary>
     internal IEnumerable<TypeTally>? Census => _census?.Values;
 
@@ -217,6 +228,9 @@ internal sealed class HeapGraph
     /// and an object they share can look owned by its other referrer.
     /// </summary>
     internal IReadOnlyList<ClrThread> UnscannedThreads => _unscannedThreads;
+
+    /// <summary>How many threads' references are not all counted: <see cref="UnscannedThreads"/>, and the managed threads that a damaged dump does not list.</summary>
+    internal int UnscannedStacks => _unscannedThreads.Count + _lostThreads;
 
     /// <summary>The thread of each stack root scanned, by the root's name.</summary>
     internal IReadOnlyDictionary<string, ClrThread> StackThreads => _stackThreads;
@@ -889,6 +903,11 @@ internal sealed class HeapGraph
                 ClrObject obj = _heap.GetObject(address);
                 if (obj.Type is not { IsFree: false } type)
                 {
+                    if (obj.Type is null && _broken.Count < MaxBrokenReferences)
+                    {
+                        _broken.Add(address);
+                    }
+
                     continue;
                 }
 
@@ -1137,6 +1156,7 @@ internal sealed class HeapGraph
     {
         byte[] context = new byte[ThreadRegisters.ContextSize];
         HashSet<uint>? osThreads = _reader is IThreadReader threadReader && threadReader.EnumerateOSThreadIds().ToHashSet() is { Count: > 0 } ids ? ids : null;
+        _lostThreads = session?.Dac?.LostThreads(runtime) ?? 0;
         List<(ClrThread Thread, ulong StackPointer, ulong[] Registers, bool Listed)> stacks = [];
         foreach (ClrThread thread in runtime.Threads)
         {
@@ -1301,7 +1321,7 @@ internal sealed class HeapGraph
     // to the same words later: the first of each is the reference followed here.
     private void AddVariablesOfMain(ClrThread thread, DumpSession? session, ClrStackFrame entryPoint, Stack<MarkFrame> pending)
     {
-        if (thread.CurrentException is not null)
+        if (thread.LastThrown is not null)
         {
             return;
         }
@@ -1333,7 +1353,7 @@ internal sealed class HeapGraph
     /// </summary>
     private (ulong StackPointer, ulong[] Objects)? ReadUnlisted(ClrThread thread)
     {
-        ClrStackRoot[] roots = thread.CurrentException is null
+        ClrStackRoot[] roots = thread.LastThrown is null
             ? [.. thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, _heap, _reader))]
             : [];
         return roots.Length == 0
@@ -1357,7 +1377,7 @@ internal sealed class HeapGraph
     internal static bool HoldsNoReferences(ClrThread thread, IEnumerable<ClrStackFrame> frames, int? protectedObjectsOffset) =>
         thread.GCMode == GCMode.Preemptive &&
         frames.All(static frame => frame.Kind == ClrStackFrameKind.Runtime ? frame.FrameName == ThreadStartFrame : frame.Kind != ClrStackFrameKind.ManagedMethod && frame.Method is null) &&
-        thread.CurrentException is null &&
+        thread.LastThrown is null &&
         (protectedObjectsOffset is not { } offset ||
             (thread.Runtime.DataTarget.DataReader.ReadPointer(thread.Address + (ulong)offset, out ulong chain) && chain == 0));
 
@@ -1371,7 +1391,7 @@ internal sealed class HeapGraph
     /// for any other thread, and for a dump whose code <paramref name="session"/> cannot read, as one of .NET Framework.
     /// </summary>
     private HashSet<ulong>? KnownReferences(ClrThread thread, ClrStackFrame[] frames, DumpSession? session, IReadOnlyList<ulong>? protectedObjects) =>
-        session?.Dac is not null && thread.GCMode == GCMode.Preemptive && thread.CurrentException is null && protectedObjects is not null &&
+        session?.Dac is not null && thread.GCMode == GCMode.Preemptive && thread.LastThrown is null && protectedObjects is not null &&
         frames is [{ FrameName: NativeCallFrame }, ..] &&
         frames.All(static frame => frame.Kind != ClrStackFrameKind.Runtime || frame.FrameName is NativeCallFrame or ThreadStartFrame) &&
         (frames[^1].FrameName == ThreadStartFrame || EntryPointFrame(frames) is not null)

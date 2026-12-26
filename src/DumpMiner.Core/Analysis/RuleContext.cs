@@ -48,8 +48,8 @@ public sealed class RuleContext
     /// <summary>Stacks of all live threads, grouped by identical stack; read on first use and shared by all rules.</summary>
     public ThreadStacks Stacks => _state.Stacks;
 
-    /// <summary>How much of the managed heap the dump holds.</summary>
-    public HeapState HeapState => _state.HeapState;
+    /// <summary>How much of the managed heap the dump holds. For a rule that walks the heap, also what a walk finds lost of it.</summary>
+    public HeapState HeapState => _state.HeapStateFor(Rule);
 
     /// <summary>Which lock each blocked thread waits for and who holds it; built on first use and shared by all rules.</summary>
     internal LockTable Locks => _state.Locks;

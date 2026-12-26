@@ -201,10 +201,10 @@ internal sealed class HttpClientMisuseRule : IRule
             }));
         }
 
-        Confidence confidence = GivenStackGaps(unreadable.Total > 0 ? Confidence.Medium : Confidence.High, heap.UnscannedThreads.Count);
+        Confidence confidence = GivenStackGaps(unreadable.Total > 0 ? Confidence.Medium : Confidence.High, heap.UnscannedStacks);
         string? doubt = DoubtGivenStackGaps(
             unreadable.Total > 0 ? $"{unreadable} could not be read, so a count may miss handlers, or include rotated ones." : null,
-            heap.UnscannedThreads.Count);
+            heap.UnscannedStacks);
         return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.OfChannels, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt)), .. lost]);
     }
 

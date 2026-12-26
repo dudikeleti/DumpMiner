@@ -165,7 +165,7 @@ internal sealed class InvalidILRule : IRule
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (activity.Thread.CurrentException is { } exception && Of(exception, activity.Thread, rewritten) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
+            if (activity.Thread.LastThrown is { } exception && Of(exception, activity.Thread, rewritten) is { } thrown && seen.Add((thrown.MethodDesc, thrown.Type)))
             {
                 yield return thrown;
             }

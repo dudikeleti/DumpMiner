@@ -237,7 +237,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         int others = _maxFindings - Math.Min(circleGroups.Count + startGroups.Count, _maxFindings);
         bool citesSleeps = groups.Count < others && open.Count > 0;
         string[] sleepIds = citesSleeps ? [.. SleepEvidence.ReadOutsideTheDump(context, sleeps), .. SleepsNotChecked(context, sleeps, out _)] : [];
-        Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedThreads.Count);
+        Confidence confidence = GivenStackGaps(Confidence.High, heap.UnscannedStacks);
         return new Detected(
         [
             .. circleGroups.Take(_maxFindings).Select(g => AsyncCircle.Report(context, g, references.Holders, [.. notFollowedIds, .. leftOutIds])),
@@ -1407,7 +1407,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             subjects: [Subject.Method(method)],
             evidenceIds: [countId, .. new[] { pathId }.OfType<string>(), .. caveatIds],
             messageFormat: format,
-            doubt: DoubtGivenStackGaps(null, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(null, heap.UnscannedStacks));
     }
 
     /// <summary>
@@ -1472,7 +1472,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             subjects: [Subject.Method(method), .. fieldName is null ? (Subject[])[] : [Subject.Field(fieldName)]],
             evidenceIds: [countId, .. pathId is null ? (string[])[] : [pathId], .. caveatIds],
             messageFormat: format,
-            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedStacks));
     }
 
     private static (Call Call, ClrObject Awaited)[] Awaited(IEnumerable<(Call Call, PendingWait Wait)> calls) => [.. calls.Select(static c => (c.Call, c.Wait.Task))];
@@ -1570,7 +1570,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.High,
-            GivenStackGaps(Confidence.Medium, heap.UnscannedThreads.Count),
+            GivenStackGaps(Confidence.Medium, heap.UnscannedStacks),
             arguments:
             [
                 new MessageArgument { Text = count, EvidenceId = countId },
@@ -1580,7 +1580,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             subjects: [Subject.Method(group.Method), Subject.Field(group.Field)],
             evidenceIds: [countId, .. new[] { pathId, threadsId }.OfType<string>(), .. outsideIds, .. caveatIds],
             messageFormat: one ? UnheldLockCall : UnheldLockCalls,
-            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedThreads.Count));
+            doubt: DoubtGivenStackGaps(doubt, heap.UnscannedStacks));
     }
 
     /// <summary>

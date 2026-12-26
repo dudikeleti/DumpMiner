@@ -1,0 +1,89 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using DumpMiner.Rules;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Analysis;
+
+/// <summary>A stretch of a segment in which a walk of the heap found no object.</summary>
+/// <param name="Start">Where the next object should have been.</param>
+/// <param name="End">The next object found, or the end of the segment.</param>
+/// <param name="Kind">The kind of the segment.</param>
+internal readonly record struct UnreadStretch(ulong Start, ulong End, GCSegmentKind Kind);
+
+/// <summary>
+/// What is lost of a heap whose bytes the dump lists in full, as in a file that was copied in part and reads as zeros from
+/// there on. Such a dump opens, and a walk of its heap goes on past the lost part, so without this the objects that only a
+/// lost object holds look like garbage, and those that a lost object shares look like a leak.
+/// </summary>
+/// <param name="LostBytes">The bytes of the heap in which no object can be read although objects were there.</param>
+/// <param name="UnnamedObjects">The objects whose type the dump gives no name, so no check knows them.</param>
+internal sealed record HeapDamage(long LostBytes, long UnnamedObjects)
+{
+    /// <summary>
+    /// A smaller stretch does not count: it is an object that was overwritten in the process, whose references are few, and not
+    /// a part that the file lost, which is at least a page.
+    /// </summary>
+    private const long PageSize = 0x1000;
+
+    // An object from this size on is on the large object heap, unless the program raised the limit.
+    private const ulong LargeObjectBytes = 85_000;
+
+    /// <summary>What a walk of the heap found lost; null when it found nothing lost.</summary>
+    /// <param name="heap">The heap.</param>
+    /// <param name="walk">The walk.</param>
+    /// <param name="graph">The live objects, asked for only where the walk alone cannot tell.</param>
+    public static HeapDamage? Of(ClrHeap heap, HeapInstances walk, Func<HeapGraph> graph)
+    {
+        if (walk.Unread.Count == 0)
+        {
+            return walk.UnnamedObjects == 0 ? null : new HeapDamage(0, walk.UnnamedObjects);
+        }
+
+        MemoryRange[] contexts = [.. heap.EnumerateAllocationContexts().OrderBy(static c => c.Start)];
+        long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, () => IsReferredTo(stretch)));
+        return lost == 0 && walk.UnnamedObjects == 0 ? null : new HeapDamage(lost, walk.UnnamedObjects);
+
+        bool IsReferredTo(UnreadStretch stretch)
+        {
+            try
+            {
+                return graph().BrokenReferences.Any(r => r >= stretch.Start && r < stretch.End);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && OutOfResources.What(ex) is null)
+            {
+                // The live objects of a whole dump can be found.
+                return true;
+            }
+        }
+    }
+
+    /// <summary>
+    /// The lost bytes of a stretch. A dump of a running process can catch a thread between taking the memory of an object and
+    /// writing its type, which is no damage: a small object is then right before the thread's allocation context, and a large
+    /// one anywhere on its heap, for as long as clearing it takes. Nothing refers to either yet.
+    /// </summary>
+    internal static long Lost(UnreadStretch stretch, IReadOnlyList<MemoryRange> contexts, Func<bool> isReferredTo)
+    {
+        long lost = 0;
+        ulong from = stretch.Start;
+        foreach (MemoryRange context in contexts.Where(c => c.Start >= stretch.Start && c.End <= stretch.End))
+        {
+            lost += context.Start - from is var before && before > LargeObjectBytes ? Page(before) : 0;
+            from = context.End;
+        }
+
+        lost += Page(stretch.End - from);
+        return lost > 0 && stretch.Kind is GCSegmentKind.Large or GCSegmentKind.Pinned && !isReferredTo() ? 0 : lost;
+
+        static long Page(ulong bytes) => (long)bytes >= PageSize ? (long)bytes : 0;
+    }
+
+    /// <summary>What is lost, as a clause that fits after "because".</summary>
+    public override string ToString() => LostBytes > 0
+        ? $"the dump is damaged: in {HeapFindings.Bytes(LostBytes)} of its heap no object can be read, as when a file was copied in part, so a heap walk misses objects"
+        : UnnamedObjects == 1 ? "the dump is damaged: it gives no name for the type of 1 object, so a check that looks for a type can miss it"
+        : string.Create(CultureInfo.InvariantCulture, $"the dump is damaged: it gives no name for the types of {UnnamedObjects:N0} objects, so a check that looks for a type can miss them");
+}

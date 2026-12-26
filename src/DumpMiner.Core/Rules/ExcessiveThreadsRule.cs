@@ -164,7 +164,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
 
         // The work that the threads run is written in the outermost method of the program: the one with the parallel loop.
         ClrMethod outermost = ProgramMethods(threads[0]).Last();
-        string starter = SourceName.Of(outermost.Type.DisplayName ?? "?", outermost.Name ?? "?");
+        string starter = SourceName.Of(outermost);
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Medium,

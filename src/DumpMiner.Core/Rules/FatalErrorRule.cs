@@ -34,11 +34,12 @@ internal sealed class FatalErrorRule : IRule
     private const string ThroughNativeMethodText = "Thread {0} ended the process with {1}, in {2}, which {3} called through {4}.";
     private const string CalledFromText = "Thread {0} ended the process with {1}, in {2}, called from {3}.";
     private const string NoManagedFrameText = "Thread {0} ended the process with {1}, in {2}; its stack shows no managed frame.";
-    private const string NativeThreadText = "OS thread {0}, which runs no managed code, ended the process with {1}, in {2}.";
+    private const string NoManagedCode = "which runs no managed code";
+    private const string NativeThreadText = "OS thread {0}, " + NoManagedCode + ", ended the process with {1}, in {2}.";
     private const string WrittenThroughNativeMethodText = "The dump was written for {1} on thread {0}, in {2}, which {3} called through {4}.";
     private const string WrittenCalledFromText = "The dump was written for {1} on thread {0}, in {2}, called from {3}.";
     private const string WrittenWithoutManagedFrameText = "The dump was written for {1} on thread {0}, in {2}; its stack shows no managed frame.";
-    private const string WrittenOnNativeThreadText = "The dump was written for {1} on OS thread {0}, which runs no managed code, in {2}.";
+    private const string WrittenOnNativeThreadText = "The dump was written for {1} on OS thread {0}, " + NoManagedCode + ", in {2}.";
     private const string FatalThroughNativeMethodText = "Thread {0} ended the process with a fatal error in {1}, which {2} called through {3}.";
     private const string FatalCalledFromText = "Thread {0} ended the process with a fatal error in {1}, called from {2}.";
     private const string FatalWithoutFramesText = "Thread {0} ended the process with a fatal error in {1}; its stack shows no managed frame.";
@@ -79,7 +80,13 @@ internal sealed class FatalErrorRule : IRule
     private static readonly CompositeFormat AbortThroughNativeMethod = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code that {3} called through {4}.");
     private static readonly CompositeFormat AbortCalledFrom = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code called from {3}.");
     private static readonly CompositeFormat AbortWithoutManagedFrame = CompositeFormat.Parse("Thread {0} ended the process with {1} after the C library reported \"{2}\", in native code; its stack shows no managed frame.");
-    private static readonly CompositeFormat AbortOnNativeThread = CompositeFormat.Parse("OS thread {0}, which runs no managed code, ended the process with {1} after the C library reported \"{2}\".");
+    private static readonly CompositeFormat AbortOnNativeThread = CompositeFormat.Parse("OS thread {0}, " + NoManagedCode + ", ended the process with {1} after the C library reported \"{2}\".");
+
+    // The same sentences where the dump is damaged and lacks some of the managed threads, of which this one may be one.
+    private static readonly Dictionary<CompositeFormat, CompositeFormat> WhereThreadsAreLost =
+        new[] { NativeThread, WrittenOnNativeThread, GcNativeThread, GcWrittenOnNativeThread, CxxNativeThread, CxxWrittenOnNativeThread, AbortOnNativeThread }.ToDictionary(
+            static format => format,
+            static format => CompositeFormat.Parse(format.Format.Replace(NoManagedCode, "which is not among the managed threads that this damaged dump still lists", StringComparison.Ordinal)));
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -134,7 +141,7 @@ internal sealed class FatalErrorRule : IRule
             AbortThroughNativeMethod, AbortCalledFrom, AbortWithoutManagedFrame, AbortOnNativeThread,
             CxxThroughNativeMethod, CxxCalledFrom, CxxNoManagedFrame, CxxNativeThread,
             CxxWrittenThroughNativeMethod, CxxWrittenCalledFrom, CxxWrittenWithoutManagedFrame, CxxWrittenOnNativeThread,
-            InManagedCode,
+            InManagedCode, .. WhereThreadsAreLost.Values,
         ],
     };
 
@@ -183,6 +190,12 @@ internal sealed class FatalErrorRule : IRule
             FatalErrorKind.FailFast => FailFast(error, thread, errorId, exceptionId, subjects),
             _ => NativeCrash(context, error, thread, errorId, crashId, subjects),
         };
+
+        if (context.Stacks.LostThreads > 0 && WhereThreadsAreLost.TryGetValue(format, out CompositeFormat? whereLost))
+        {
+            format = whereLost;
+            doubt = "If the thread is one of the managed threads that the dump lost, an exception that code threw may have ended the process.";
+        }
 
         return context.CreateFinding(
             FindingRole.Cause,

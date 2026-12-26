@@ -531,7 +531,7 @@ public sealed class RootIndex : IDisposable
         ReasonCode = _reason,
         Target = target,
         Live = live,
-        UnscannedThreadStacks = _index?.Heap.UnscannedThreads.Count,
+        UnscannedThreadStacks = _index?.Heap.UnscannedStacks,
         Roots = roots,
         Referrers = referrers,
     };
@@ -545,7 +545,7 @@ public sealed class RootIndex : IDisposable
         ReasonCode = _reason,
         Target = target,
         Live = live,
-        UnscannedThreadStacks = _index?.Heap.UnscannedThreads.Count,
+        UnscannedThreadStacks = _index?.Heap.UnscannedStacks,
         Roots = roots,
     };
 

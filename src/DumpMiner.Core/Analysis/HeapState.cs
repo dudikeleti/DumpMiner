@@ -39,6 +39,9 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     /// </summary>
     public const string FullDumpInstruction = "take a full dump: dotnet-dump collect --type Full -p <pid>, or on Windows procdump -ma <pid> or Task Manager's Create dump file";
 
+    /// <summary>What is lost of a heap that the dump lists in full; null when nothing is, or when the heap was not walked.</summary>
+    internal HeapDamage? Damage { get; init; }
+
     /// <summary>The heap state of <paramref name="runtime"/>.</summary>
     public static HeapState Of(RuntimeSummary runtime)
     {
@@ -54,14 +57,16 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     public bool Holds(HeapAccess access) => access switch
     {
         HeapAccess.None => true,
-        HeapAccess.Objects => Walkable == true,
-        HeapAccess.Contents => Walkable == true && Coverage == 1,
+        HeapAccess.Objects => Walkable == true && Damage is not { LostBytes: > 0 },
+        HeapAccess.Contents => Holds(HeapAccess.Objects) && Coverage == 1,
         _ => throw new ArgumentOutOfRangeException(nameof(access), access, null),
     };
 
     /// <summary>Why a rule that needs <paramref name="access"/> cannot rule its problem out; null when the dump holds what it reads.</summary>
     internal OutcomeReason? Shortfall(HeapAccess access) =>
-        Holds(access) ? null : Walkable == true ? OutcomeReason.HeapContentsPartial : OutcomeReason.HeapNotInDump;
+        Holds(access) ? null
+            : Walkable != true ? OutcomeReason.HeapNotInDump
+            : Holds(HeapAccess.Objects) ? OutcomeReason.HeapContentsPartial : OutcomeReason.DumpDamaged;
 
     /// <summary>What is missing, for the heap, the process's memory or the code a check reads, as a clause that fits after "because".</summary>
     internal string Explain(OutcomeReason shortfall) => shortfall switch
@@ -69,6 +74,7 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
         OutcomeReason.HeapNotInDump when Coverage == 1 => "the dump was written during a garbage collection, so a heap walk can miss objects",
         OutcomeReason.HeapNotInDump => "the dump does not hold the whole managed heap, so a heap walk can miss objects",
         OutcomeReason.HeapContentsPartial => "the dump lacks the contents of some objects, such as parts of large arrays that were never written",
+        OutcomeReason.DumpDamaged => Damage?.ToString() ?? "part of the dump is damaged",
         OutcomeReason.MemoryMapNotInDump => "the dump does not describe the process's address space, only the memory it saved",
         OutcomeReason.MemoryNotInDump => "the dump leaves out the process's private memory",
         OutcomeReason.ImageNotFound => "neither the dump nor a file of the same build on this machine holds the code a check reads",
@@ -85,6 +91,7 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     {
         OutcomeReason.HeapNotInDump when Coverage == 1 => crashed ? null : $"{lead}, capture the dump again.",
         OutcomeReason.HeapNotInDump or OutcomeReason.MemoryNotInDump or OutcomeReason.MemoryMapNotInDump => $"{lead}, {FullDumpInstruction}.",
+        OutcomeReason.DumpDamaged => $"{lead}, copy the dump file again from where it was written{(crashed ? string.Empty : ", or capture the dump again")}.",
         OutcomeReason.ImageNotFound =>
             $"{lead}, analyse the dump where the program's files of the same build are, or capture a full dump, which holds the modules.",
         _ => null,

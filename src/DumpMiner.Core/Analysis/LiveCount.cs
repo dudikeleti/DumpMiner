@@ -17,5 +17,5 @@ internal sealed record LiveCount(DumpSummary Dump, LiveHeap Heap, double TotalMs
 
     /// <summary>What a walk that took a census counted, <paramref name="start"/> being when it started.</summary>
     public static LiveCount Of(DumpSummary dump, HeapGraph graph, long start) =>
-        new(dump, new LiveHeap(graph.CensusByName(), graph.LiveObjects, graph.LiveBytes, graph.UnscannedThreads.Count), RetainedAnalysis.Elapsed(start));
+        new(dump, new LiveHeap(graph.CensusByName(), graph.LiveObjects, graph.LiveBytes, graph.UnscannedStacks), RetainedAnalysis.Elapsed(start));
 }

@@ -21,6 +21,10 @@ const REASONS: Record<string, Reason> = {
         text: 'the dump lacks the contents of some objects',
         advice: 'macOS dumps leave these pages out; taking the dump again does not help.',
     },
+    'dump-damaged': {
+        text: 'part of the dump is damaged',
+        advice: 'Copy the dump file again from where it was written, and open the copy.',
+    },
     'cost-limit': { text: 'it costs more than the limit you set', advice: 'Run all checks.' },
     // Neutral on purpose: the usual cause is a missing DAC on this machine, not a damaged dump.
     'no-runtime': { text: 'DumpMiner could not read the .NET runtime in the dump', advice: null },
