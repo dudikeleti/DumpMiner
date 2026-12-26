@@ -243,7 +243,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
 
     /// <summary>
     /// The queues of .NET 6 and later: the global queues, which <c>ThreadPool.s_workQueue</c> holds, and each worker's
-    /// local queue, which <c>ThreadPoolWorkQueue.WorkStealingQueueList.s_queues</c> lists and the worker's
+    /// local queue, which <c>ThreadPoolWorkQueue.WorkStealingQueueList</c> lists and the worker's
     /// <c>[ThreadStatic] ThreadPoolWorkQueueThreadLocals.threadLocals</c> names. Empty when the pool never had work;
     /// null when the queues' fields are not the ones this reader knows, or one of them cannot be read.
     /// </summary>
@@ -325,8 +325,18 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
     private static bool AddLocalQueues(ClrRuntime runtime, ClrModule coreLibrary, ClrAppDomain domain, List<WorkQueue> queues, CancellationToken cancellationToken)
     {
         // The list is created with the first worker that queues locally; before that there are no local items.
-        if (coreLibrary.GetTypeByName("System.Threading.ThreadPoolWorkQueue+WorkStealingQueueList")?.GetStaticFieldByName("s_queues") is not { } field ||
-            field.ReadObject(domain) is not { IsValid: true, IsArray: true } list)
+        if (coreLibrary.GetTypeByName("System.Threading.ThreadPoolWorkQueue+WorkStealingQueueList") is not { } lists)
+        {
+            return true;
+        }
+
+        // The second name is the one before .NET 9.
+        if ((lists.GetStaticFieldByName("s_queues") ?? lists.GetStaticFieldByName("_queues")) is not { } field)
+        {
+            return false;
+        }
+
+        if (field.ReadObject(domain) is not { IsValid: true, IsArray: true } list)
         {
             return true;
         }

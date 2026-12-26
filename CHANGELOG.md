@@ -627,6 +627,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - No static field was read in a heap dump that .NET 7 or 8 writes on Windows, since such a
   dump lacks the runtime's record of which types it has made. What a static field keeps was
   then shown as held by a GC handle alone, and `threadpool` showed no pool.
+- On .NET 8 and earlier, the queues of the thread pool's workers were left out of
+  `threadpool` and of the work items that DM0007 counts, which could then rule out a
+  starved pool. The runtime's list of these queues has another name there.
 - On .NET 8 and earlier, `runtime` could show the value of another type's field for a
   static field of a generic type, or of a type made while the program ran. The runtime
   keeps those elsewhere, so they are now shown as not read, and a note says why.
