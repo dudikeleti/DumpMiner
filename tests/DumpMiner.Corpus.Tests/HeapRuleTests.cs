@@ -31,7 +31,8 @@ public sealed class HeapRuleTests
 
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = heapRules.ToHashSet() }, TestContext.Current.CancellationToken);
 
-        Assert.Equal(AnalysisStatus.Complete, report.Status);
+        // A whole dump that is taken for a damaged one says here what is missing.
+        Assert.True(report.Status == AnalysisStatus.Complete, $"{report.Status}: {report.Rules.FirstOrDefault(static r => r.Outcome == RuleOutcome.Inconclusive)?.Message}");
         Assert.Equal(heapRules, report.Rules.Select(r => r.RuleId).Order());
         var problems = report.Rules.Select(r => r.Problem).ToHashSet();
         var expected = corpusCase.Expected.Where(f => problems.Contains(f.Problem)).ToList();
