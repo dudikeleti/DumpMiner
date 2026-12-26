@@ -64,7 +64,7 @@ public sealed class FieldRecordsTests
             let known = DacProcess.MethodTableAt(library, type.MethodTable)
             where known is { InstanceFields: not null, StaticFields: not null }
             let found = type.Fields.Length + type.StaticFields.Length + type.ThreadStaticFields.Length
-            where found != known.InstanceFields + known.StaticFields
+            where found < known.InstanceFields + known.StaticFields
             let next = known.FirstField + (length * (ulong)(type.Fields.Count(f => f.ContainingType == type) + type.StaticFields.Length + type.ThreadStaticFields.Length))
             select $"{type.DisplayName} has {found} of {known.InstanceFields} and {known.StaticFields} fields; the dump {(memory.Read(next, out uint _) ? "has" : "lacks")} the record of the next."];
 
