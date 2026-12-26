@@ -77,6 +77,15 @@ internal enum InstanceKind
     /// which keeps the locals of one method of the call until it resumes.
     /// </summary>
     AsyncContinuation,
+
+    /// <summary>A <c>SourceCore</c> of <c>System.Threading.Tasks.Dataflow</c>: the part of a block that passes its items on to the blocks it is linked to.</summary>
+    DataflowSource,
+
+    /// <summary>A <c>System.IO.StreamWriter</c>.</summary>
+    StreamWriter,
+
+    /// <summary>A <c>System.IO.StreamReader</c>.</summary>
+    StreamReader,
 }
 
 /// <summary>
@@ -227,6 +236,9 @@ internal sealed class HeapInstances
         SemaphoreWaiters.SemaphoreType => InstanceKind.SemaphoreSlim,
         ClrHosts.LifetimeType => InstanceKind.HostLifetime,
         ClrProcesses.ProcessType => InstanceKind.Process,
+        "System.IO.StreamWriter" => InstanceKind.StreamWriter,
+        "System.IO.StreamReader" => InstanceKind.StreamReader,
+        { } name when name.StartsWith(ClrDataflow.SourceCoreType, StringComparison.Ordinal) && name.EndsWith('>') => InstanceKind.DataflowSource,
         { } name when ClrChannels.IsBounded(name) => InstanceKind.BoundedChannel,
         { } name when name.StartsWith($"{HashSpread.ConcurrentDictionary}<", StringComparison.Ordinal) && name.EndsWith('>') => InstanceKind.ConcurrentDictionary,
         _ when ClrTasks.IsTask(type) => InstanceKind.Task,
