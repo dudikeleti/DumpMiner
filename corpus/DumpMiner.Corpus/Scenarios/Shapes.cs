@@ -73,3 +73,18 @@ internal sealed class Attached(int id)
 {
     public int Id = id;
 }
+
+/// <summary>An object, and a static field, of a class with fields of types that the process never loads: one of its own assembly, and one of another.</summary>
+internal sealed class Unfilled
+{
+    public static Unfilled Current { get; } = new();
+
+    public static NeverLoaded? Shared { get; set; }
+
+    public NeverLoaded? Own { get; set; }
+
+    public System.Net.Mail.Attachment? Elsewhere { get; set; }
+}
+
+/// <summary>Nothing makes one, or runs code that names it.</summary>
+internal sealed class NeverLoaded;

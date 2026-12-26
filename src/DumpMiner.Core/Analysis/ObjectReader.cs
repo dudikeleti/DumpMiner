@@ -224,13 +224,13 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
             ulong at = field.GetAddress(address, interior);
             int offset = (int)(at - start);
             string? token = Hex.Token(field.Token);
-            if (IsReference(field.ElementType))
+            if (IsReference(field))
             {
                 // For a field of a generic type, or of a generic declared type, ClrMD names the declared type with the
                 // type arguments or with placeholders depending on which types it has already met, so that name would
                 // depend on what was read before: only other declared types are given. The referenced object's own
                 // type is exact.
-                ClrType? declared = field.ElementType == ClrElementType.GenericInstantiation || IsGeneric(field.ContainingType) || IsGeneric(fieldType) ? null : fieldType;
+                ClrType? declared = field.ElementType == ClrElementType.GenericInstantiation || IsGeneric(field.ContainingType) || IsGeneric(fieldType) || FieldSignatures.LacksType(field) ? null : fieldType;
                 (string? targetAddress, string? objectType) = Describe(field.ReadObject(address, interior));
                 fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.DisplayName, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
                 sizes?.Add(_memory.PointerSize);
@@ -353,7 +353,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
     }
 
     private long Extent(ClrInstanceField field) =>
-        IsReference(field.ElementType) ? _memory.PointerSize
+        IsReference(field) ? _memory.PointerSize
         : field.ElementType == ClrElementType.Struct && TypeOf(field) is { IsEnum: false } inner ? (IsOtherLayout(inner) ? 1 : Extent(inner))
         : SizeOf(ValueKind(field.ElementType, field.Type));
 
@@ -388,7 +388,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
     /// class without a method table, or a struct laid out otherwise. A reference, a primitive or a pointer has one size.
     /// </summary>
     private bool DependsOnTypeArguments(ClrInstanceField field) =>
-        IsReference(field.ElementType) ? field.ElementType == ClrElementType.Class && field.Type is not { MethodTable: not 0 }
+        IsReference(field) ? field.ElementType == ClrElementType.Class && field.Type is not { MethodTable: not 0 }
         : field.ElementType == ClrElementType.Struct ? TypeOf(field) is not { MethodTable: not 0 } inner || (!inner.IsEnum && IsOtherLayout(inner))
         : field.ElementType is ClrElementType.Var or ClrElementType.MVar;
 
@@ -446,6 +446,9 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
 
         return hidden;
     }
+
+    /// <summary>Whether a field holds a reference, of a type that the process loaded or not.</summary>
+    internal static bool IsReference(ClrField field) => IsReference(FieldSignatures.KindOf(field));
 
     internal static bool IsReference(ClrElementType kind) => kind is ClrElementType.Class or ClrElementType.String or ClrElementType.Object
         or ClrElementType.Array or ClrElementType.SZArray or ClrElementType.GenericInstantiation;

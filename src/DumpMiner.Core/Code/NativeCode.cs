@@ -266,6 +266,30 @@ internal sealed class NativeCode
         return null;
     }
 
+    /// <summary>
+    /// The instructions that can end at an address, by the bytes before it: more than one where these are too few to tell where
+    /// the instructions start. A call that ends there is always among them.
+    /// </summary>
+    /// <param name="address">The address.</param>
+    /// <param name="before">The code right before it.</param>
+    /// <param name="fromStart">Whether an instruction starts at the first of these bytes.</param>
+    public static IReadOnlyList<Instruction> EndingAt(ulong address, byte[] before, bool fromStart)
+    {
+        List<Instruction> found = [];
+
+        // Read from another byte, code soon gives the same instructions again, so the ways from further on say less.
+        for (int skipped = 0; skipped < before.Length && !(fromStart ? skipped > 0 : found is not [] && skipped % MaxInstructionBytes == 0); skipped++)
+        {
+            List<Instruction> way = [.. Decoded(before[skipped..], address - (ulong)(before.Length - skipped))];
+            if (way.TrueForAll(static i => IsCompiled(i, 0, ulong.MaxValue)) && !found.Exists(f => f.IP == way[^1].IP))
+            {
+                found.Add(way[^1]);
+            }
+        }
+
+        return found;
+    }
+
     // Whether the runtime's compiler can have written an instruction: bytes read from the middle of one often give others.
     private static bool IsCompiled(in Instruction instruction, ulong start, ulong end)
     {

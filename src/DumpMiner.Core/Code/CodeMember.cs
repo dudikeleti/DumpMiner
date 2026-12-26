@@ -42,6 +42,17 @@ internal sealed record CodeMember
     public bool CallsDelegate => Name == "Invoke" && !OfStruct && Definition is (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
         && (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.CodeTypeMask) == MethodImplAttributes.Runtime;
 
+    /// <summary>Whether the compiler may put the code of the method into its callers.</summary>
+    public bool MayInline => Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
+        || (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.NoInlining) == 0;
+
+    /// <summary>
+    /// Whether code can come to the method only by what it finds as it runs: the object, the delegate, or the types that code
+    /// shared by several instantiations runs for.
+    /// </summary>
+    public bool IsLookedUp => IsVirtual || CallsDelegate || (Definition is (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
+        && reader.GetMethodDefinition((MethodDefinitionHandle)handle) is var method && (method.GetGenericParameters().Count > 0 || reader.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters().Count > 0));
+
     /// <summary>Where it is defined; null when the dump lacks that module, and for a method of an array.</summary>
     public (ClrModule Module, MetadataReader Reader, EntityHandle Handle)? Definition { get; init; }
 

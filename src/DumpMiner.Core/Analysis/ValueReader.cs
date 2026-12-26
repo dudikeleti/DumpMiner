@@ -284,7 +284,7 @@ internal sealed class ValueReader
             }
 
             offset += field.Offset + (interior ? 0 : (int)_pointerSize);
-            if (ObjectReader.IsReference(field.ElementType) || IsUnloadedReference(field))
+            if (ObjectReader.IsReference(field))
             {
                 return new FieldAccess { Form = ValueForm.Object, Offset = offset, HasValue = [.. guards], Rest = after, Field = field, HoldsAnyType = HoldsAnyType(field.Type) };
             }
@@ -393,9 +393,6 @@ internal sealed class ValueReader
 
     private static (ClrInstanceField Has, ClrInstanceField Value)? NullableParts(ClrType type) =>
         type.GetFieldByName("hasValue") is { } has && type.GetFieldByName("value") is { } value ? (has, value) : null;
-
-    // ClrMD types a reference field whose type the runtime never loaded as System.Void, which no field can be.
-    private static bool IsUnloadedReference(ClrInstanceField field) => field.Type is { DisplayName: "System.Void" };
 
     /// <summary>How to read a value of element type <paramref name="kind"/> at <paramref name="offset"/>; null when the dump does not say.</summary>
     private FieldAccess? ValueAccess(ClrElementType kind, ClrType? type, int offset)

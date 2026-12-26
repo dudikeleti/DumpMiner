@@ -243,10 +243,18 @@ internal static class ClrHttp
     /// What a pool's connections do. A pool counts its HTTP/1.1 connections, and keeps the idle ones apart: the others
     /// serve a request, which they do until its response has been read. An HTTP/2 connection counts the requests it
     /// serves, and leaves the pool's list while it has no room for another. Null when the pool does not have the counts
-    /// of .NET 6 and later.
+    /// of .NET 5 and later.
     /// </summary>
     public static ConnectionUse? Use(ClrObject pool)
     {
+        if (pool.TryReadField("_associatedConnectionCount", out int associated))
+        {
+            // .NET 5 counts HTTP/1.1 connections from before they are open, and keeps no count of the others.
+            return ListCount(pool, "_idleConnections") is { } waiting && ClrMapping.TryReadReference(pool, "_http2Connections", out ClrObject others) && UsesHttp3(pool) is { } quic
+                ? associated > waiting ? ConnectionUse.Serving : others.IsValid || quic ? ConnectionUse.Unknown : associated > 0 ? ConnectionUse.Idle : ConnectionUse.None
+                : null;
+        }
+
         if (!pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) || !pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) ||
             !pool.TryReadField("_associatedHttp2ConnectionCount", out int http2) || !pool.TryReadField("_pendingHttp2Connection", out bool pendingHttp2) ||
             UsesHttp3(pool) is not { } http3 || IdleCount(pool, connections) is not { } idle)
@@ -561,9 +569,10 @@ internal static class ClrHttp
             : null;
 
     private static int? IdleCount(ClrObject pool, int connections) =>
-        pool.TryReadObjectField("_http11Connections", out ClrObject stack) && stack.IsValid ? StackCount(stack, connections)
-            : pool.TryReadObjectField("_availableHttp11Connections", out ClrObject list) && list.IsValid && list.TryReadField("_size", out int size) ? size
-            : null;
+        pool.TryReadObjectField("_http11Connections", out ClrObject stack) && stack.IsValid ? StackCount(stack, connections) : ListCount(pool, "_availableHttp11Connections");
+
+    private static int? ListCount(ClrObject obj, string field) =>
+        obj.TryReadObjectField(field, out ClrObject list) && list.IsValid && list.TryReadField("_size", out int size) ? size : null;
 
     // A ConcurrentStack is a linked list of nodes; null when it cannot be read or holds more than max items.
     private static int? StackCount(ClrObject stack, int max)

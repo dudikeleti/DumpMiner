@@ -24,6 +24,7 @@ internal sealed class ILFlow
     private readonly ImmutableArray<ILExpression>[] _inputs;
     private readonly List<int>[] _before;
     private int[]? _meetings;
+    private int[]? _returns;
     private bool[][]? _live;
 
     private ILFlow(CodeReader reader, ILMethod method)
@@ -55,6 +56,12 @@ internal sealed class ILFlow
 
     /// <summary>Whether control does not always come to an operation from the same one: where ways through the method start, meet or go around.</summary>
     public bool IsMeeting(int index) => OnlyBefore(index) < 0;
+
+    /// <summary>
+    /// The operations that end the method, but for those that only a call to a method that always throws leads to: such code
+    /// is there for the compiler's sake.
+    /// </summary>
+    public IReadOnlyList<int> Returns => _returns ??= [.. Enumerable.Range(0, Method.Operations.Count).Where(i => Method.Operations[i].Code == OpCodes.Ret && Comes(i, true, (from, after) => after != from + 1 || !Throws(from)))];
 
     /// <summary>
     /// The first operation that every way on from a branch comes to; -1 when they end without one. What an exception does
@@ -96,18 +103,41 @@ internal sealed class ILFlow
     /// Whether control can come to <paramref name="to"/> from the start of the method without passing <paramref name="at"/>.
     /// An operation in a catch block counts as one that it can come to, and no other effect of an exception is followed.
     /// </summary>
-    public bool ComesBefore(int to, int at)
+    public bool ComesBefore(int to, int at) => at != 0 && (HandlersOf(to).Any(static r => IsCatch(r)) || Comes(to, false, (_, after) => after != at));
+
+    /// <summary>Whether every way from the start of the method to an operation goes on from a branch that tells something of a value it tests.</summary>
+    /// <param name="index">The operation.</param>
+    /// <param name="tells">Whether a value tells it, by whether the branch found it to be something other than null, false or zero.</param>
+    public bool IsAlwaysTold(int index, Func<ILExpression, bool, bool> tells)
     {
-        if (at == 0)
+        for (int i = 0; i < Method.Operations.Count; i++)
         {
-            return false;
+            if (Method.Operations[i].Code is { FlowControl: FlowControl.Cond_Branch } && After(i).Any(a => Tested(i, a) is var (value, isSet) && tells(value, isSet) && !Comes(index, true, (from, after) => from != i || after != a)))
+            {
+                return true;
+            }
         }
 
-        if (Method.Regions.Any(r => r.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter && Method.Operations[to].Offset is var offset && offset >= r.HandlerOffset && offset < r.HandlerOffset + r.HandlerLength))
-        {
-            return true;
-        }
+        return false;
+    }
 
+    // Whether an operation calls a method that never returns. The framework also has methods that only throw because the
+    // runtime puts code of its own in their place, so there the name has to say it as well.
+    private bool Throws(int index) => Method.Operations[index].Code == OpCodes.Call && CallAt(index) is { Method: { IsVirtual: false, Definition: (var module, _, _) } called }
+        && (CodeReader.IsOfProgram(module) || called.Name.Contains("Throw", StringComparison.Ordinal)) && _reader.Method(called) is { CanReturn: false };
+
+    private IEnumerable<ExceptionRegion> HandlersOf(int index) => Method.Regions.Where(r => IsIn(index, r.HandlerOffset, r.HandlerLength));
+
+    private bool IsIn(int index, int start, int length) => Method.Operations[index].Offset is var offset && offset >= start && offset < start + length;
+
+    private static bool IsCatch(ExceptionRegion region) => region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter;
+
+    // Whether control can come to an operation from the start of the method by the steps that are allowed, from one operation
+    // to another. With exceptions, any operation of a protected region can lead to the block that catches one. That a finally
+    // block runs for an exception matters only to what is in it: the code after it does not run then.
+    private bool Comes(int to, bool withExceptions, Func<int, int, bool> allows)
+    {
+        ExceptionRegion[] caught = withExceptions ? [.. Method.Regions.Where(IsCatch).Union(HandlersOf(to))] : [];
         Dictionary<int, List<int>> afterFinally = AfterFinally();
         HashSet<int> seen = [0];
         Stack<int> open = new([0]);
@@ -118,9 +148,9 @@ internal sealed class ILFlow
                 return true;
             }
 
-            foreach (int after in Next(from))
+            foreach (int after in Next(from).Concat(caught.Where(r => IsIn(from, r.TryOffset, r.TryLength)).SelectMany(EntriesOf)))
             {
-                if (after != at && seen.Add(after))
+                if (allows(from, after) && seen.Add(after))
                 {
                     open.Push(after);
                 }
@@ -422,18 +452,21 @@ internal sealed class ILFlow
         {
             int start = Method.IndexOf(region.TryOffset);
             int end = Method.IndexOf(region.TryOffset + region.TryLength - 1);
-            foreach (int entry in region.Kind == ExceptionRegionKind.Filter ? (ReadOnlySpan<int>)[region.FilterOffset, region.HandlerOffset] : [region.HandlerOffset])
+            foreach (int entry in EntriesOf(region))
             {
-                if (Method.IndexOf(entry) is >= 0 and var handler && start >= 0)
+                if (entry >= 0 && start >= 0)
                 {
                     for (int i = start; i <= end; i++)
                     {
-                        _before[handler].Add(i);
+                        _before[entry].Add(i);
                     }
                 }
             }
         }
     }
+
+    // The first operation of a region's handler, and of the filter that decides whether it runs.
+    private int[] EntriesOf(ExceptionRegion region) => region.Kind == ExceptionRegionKind.Filter ? [Method.IndexOf(region.FilterOffset), Method.IndexOf(region.HandlerOffset)] : [Method.IndexOf(region.HandlerOffset)];
 
     private bool[][] Live()
     {
@@ -506,7 +539,7 @@ internal sealed class ILFlow
         }
 
         Dictionary<int, List<int>> blocks = AfterFinally();
-        HashSet<int> handlers = [.. Method.Regions.SelectMany(r => r.Kind == ExceptionRegionKind.Filter ? (int[])[r.FilterOffset, r.HandlerOffset] : [r.HandlerOffset]).Select(Method.IndexOf)];
+        HashSet<int> handlers = [.. Method.Regions.SelectMany(EntriesOf)];
         Stack<int> open = new(Enumerable.Range(0, count));
         while (open.TryPop(out int at))
         {

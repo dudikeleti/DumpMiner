@@ -44,6 +44,7 @@ public sealed class OrderContactsProgram : UsageProgram
     public override IReadOnlyList<MemberChange> Sets =>
     [
         new(At + ".Desk.FromWeb", static () => Desk.FromWeb("ann@example.com").Contact),
+        new(At + ".Desk.AtCounter", static () => Desk.AtCounter(8).Contact),
         new(At + ".Desk.Assign", static () => { Order order = Phoned(); Desk.Assign(order, new Contact()); return order.Contact; }),
         new(At + ".Archive.Copy", static () => Archive.Copy(Phoned()).Contact),
         new(At + ".Archive.Anonymize", static () => { Order order = Desk.FromWeb("bob@example.com"); Archive.Anonymize(order); return order.Contact; }),
@@ -53,6 +54,7 @@ public sealed class OrderContactsProgram : UsageProgram
     [
         new(At + ".Desk.FromWeb", static () => Desk.FromWeb("ann@example.com").Contact),
         new(At + ".Desk.ByPhone", static () => Desk.ByPhone(7).Contact),
+        new(At + ".Desk.AtCounter", static () => Desk.AtCounter(8).Contact),
         new(At + ".Archive.Copy", static () => Archive.Copy(Phoned()).Contact),
     ];
 
@@ -101,6 +103,10 @@ public static class Desk
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static Order ByPhone(int number) => new() { Number = number, Note = "By phone" };
+
+    // It leaves the contact out as well, and says so.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Order AtCounter(int number) => new() { Number = number, Contact = null, Note = "At the counter" };
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Assign(Order order, Contact contact) => order.Contact = contact;

@@ -169,6 +169,26 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
             ? (reader.GetTypeDefinition((TypeDefinitionHandle)MetadataTokens.EntityHandle(definition)).Attributes & TypeAttributes.Interface) != 0
             : null;
 
+    /// <summary>Whether a token in a method's IL names a type parameter that only stands for classes, interfaces and the like.</summary>
+    public static bool IsReferenceParameter(ILMethod from, int token)
+    {
+        if (!TokenLookup.Has(from.Reader, token) || MetadataTokens.EntityHandle(token) is not { Kind: HandleKind.TypeSpecification } specification)
+        {
+            return false;
+        }
+
+        BlobReader signature = from.Reader.GetBlobReader(from.Reader.GetTypeSpecification((TypeSpecificationHandle)specification).Signature);
+        MethodDefinition method = from.Reader.GetMethodDefinition(from.Handle);
+        GenericParameterHandleCollection? parameters = signature.ReadSignatureTypeCode() switch
+        {
+            SignatureTypeCode.GenericMethodParameter => method.GetGenericParameters(),
+            SignatureTypeCode.GenericTypeParameter => from.Reader.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters(),
+            _ => null,
+        };
+        return parameters is { } known && signature.TryReadCompressedInteger(out int index) && index < known.Count
+            && (from.Reader.GetGenericParameter(known[index]).Attributes & GenericParameterAttributes.ReferenceTypeConstraint) != 0;
+    }
+
     /// <summary>The method that a type's object runs when code calls <paramref name="called"/> through it; <paramref name="called"/> itself when nothing overrides it, null when that is not known.</summary>
     public CodeMember? Override(CodeMember called, ClrType type)
     {

@@ -37,6 +37,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     private const string AsyncHelpers = "System.Runtime.CompilerServices.AsyncHelpers";
 
+    // What stands for a reference type in the names of the code that instantiations over reference types share.
+    private const string Canon = "System.__Canon";
+
     // An object starts with its method table; an array's length comes next, then its elements.
     private const int ObjectHeader = 8;
     private const int LengthOffset = 8;
@@ -72,9 +75,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         if (value.Kind == NativeValueKind.Choice)
         {
-            // The code can have taken a way that is not followed. The others lead to the instruction as well, so that it uses
-            // the expression only when that can come from one of them.
-            return Best(value.Choices.Where(static c => c.Kind != NativeValueKind.Unknown).Select(c => Match(place, c, depth + 1)));
+            // The code can have taken a way that is not followed. Each of the others leads to the instruction as well, so that
+            // the expression it uses is one that has all of their values, and one of them alone shows no more than that it can be.
+            Agreement[] found = [.. value.Choices.Where(static c => c.Kind != NativeValueKind.Unknown).Select(c => Match(place, c, depth + 1))];
+            Agreement best = Best(found);
+            return best > Agreement.Unknown && Array.IndexOf(found, Agreement.Contradicts) >= 0 ? Agreement.Unknown : best;
         }
 
         switch (place.Expression)
@@ -109,7 +114,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                     : value.Kind == NativeValueKind.Loaded ? Loaded(place.With(address), 0, value, depth)
                     : Agreement.Unknown;
             case ILField { Target: null, Field: var field }:
-                return Static(field, value);
+                return Static(place.Scope, field, value);
             case ILField:
                 return Field(expressions.Simplify(place), value, depth);
             case ILElement element:
@@ -202,7 +207,6 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // over reference types share, and whether all of them are reference types there. Null when that is not known.
     private static (bool Context, bool References)? Generic(CodeScope scope)
     {
-        const string Shared = "System.__Canon";
         ILMethod method = scope.Flow.Method;
         MethodDefinition definition = method.Reader.GetMethodDefinition(method.Handle);
         int ofMethod = definition.GetGenericParameters().Count;
@@ -222,7 +226,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         bool context = sharedOfMethod > 0 || (sharedOfType > 0 && (method.Member.IsStatic || method.Member.OfStruct));
         return (context, sharedOfMethod == ofMethod && sharedOfType == ofType);
 
-        static int Count(string? name) => name is null ? 0 : (name.Length - name.Replace(Shared, string.Empty, StringComparison.Ordinal).Length) / Shared.Length;
+        static int Count(string? name) => name is null ? 0 : (name.Length - name.Replace(Canon, string.Empty, StringComparison.Ordinal).Length) / Canon.Length;
     }
 
     private Agreement Call(CodePlace place, ILCall call, NativeValue value, int depth)
@@ -238,11 +242,21 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         // The compiler puts a short method's code into its caller, and knows some without their IL.
-        bool inlined = place.Scope.Frame.IsOptimized;
-        if (value.Kind == NativeValueKind.Returned && value.Target?.Method is null && value.Target?.Helper is null)
+        bool inlined = place.Scope.Frame.IsOptimized && call.Method.MayInline;
+        if (value is { Kind: NativeValueKind.Returned, Target: null or { Method: null, Helper: null } })
         {
-            // A call through a stub or a pointer.
-            return call.ByObject ? Agreement.Fits : Agreement.Unknown;
+            // A call through a cell that the dump lacks is of one method always. Code that is not optimized makes no such call
+            // where the object, or the delegate, decides.
+            bool always = value.Target is not null;
+            if (always ? inlined || !(call.ByObject && (call.Method.IsVirtual || call.Method.CallsDelegate)) : call.Method.IsLookedUp)
+            {
+                return Agreement.Fits;
+            }
+
+            if (!always && !value.LooksUp)
+            {
+                return Agreement.Unknown;
+            }
         }
 
         return !inlined ? Agreement.Contradicts
@@ -263,7 +277,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             : Agreement.Contradicts;
     }
 
-    private Agreement Static(CodeMember field, NativeValue value)
+    private Agreement Static(CodeScope scope, CodeMember field, NativeValue value)
     {
         if (value.Kind == NativeValueKind.Constant)
         {
@@ -276,8 +290,26 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return Agreement.Contradicts;
         }
 
-        return Address(value) is { } from && expressions.AddressOf(field) is { } address ? from == address ? Agreement.Agrees : Agreement.Contradicts : Agreement.Unknown;
+        return Address(value) is { } from && expressions.AddressOf(field) is { } address ? from == address ? Agreement.Agrees : Agreement.Contradicts
+            : !IsShared(scope.Frame) && IsOfArgument(value) ? Agreement.Contradicts
+            : Agreement.Unknown;
     }
+
+    // Whether a value was read out of an object that the method was given: a static field is only found that way in code
+    // that instantiations share, from what it is given of its type parameters.
+    private static bool IsOfArgument(NativeValue value)
+    {
+        NativeValue at = value;
+        while (at is { Kind: NativeValueKind.Loaded or NativeValueKind.Computed, Base: { } inner })
+        {
+            at = inner;
+        }
+
+        return at.Kind == NativeValueKind.Passed;
+    }
+
+    private static bool IsShared(CrashFrame frame) =>
+        FieldSignatures.IsShared(frame.Method.Type) || frame.Method.Name?.Contains(Canon, StringComparison.Ordinal) == true;
 
     private Agreement Field(CodePlace place, NativeValue value, int depth)
     {
@@ -317,7 +349,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return value.Kind != NativeValueKind.Loaded || (at == field && value.Base?.Now is { } now && expressions.TypeAt(now) is { } type && ExpressionReader.Declares(type, at.Field) == false) ? Agreement.Contradicts
-            : expressions.OffsetOf(place, at) is { } start ? Loaded(place.With(at.Target!), offset + start + ObjectHeader, value, depth, at == field ? LoadBase.Object : LoadBase.Inside)
+            : expressions.OffsetOf(place, at) is { } start ? Loaded(place.With(at.Target!), offset + start + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object)
             : Agreement.Unknown;
     }
 

@@ -246,7 +246,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   System.FormatException thrown in Shop.Settings.Read". Before, the sentence of a static
   constructor that failed or of a failed `Task.WaitAll` named only the
   `TypeInitializationException` or the `AggregateException`, and the reason stood in the
-  evidence. What was null or zero for the inner exception is in the sentence too.
+  evidence. What was null or zero for the inner exception is in the sentence too, and how
+  many exceptions there are: "caused by 3 exceptions, the first ...".
 - An exception shows the part of its stack that .NET keeps as text, in every report and in
   the desktop app (`keptStack`). .NET 11 keeps the whole stack of a static constructor's
   exception so, and it was shown with no stack at all. An `AggregateException` says how many
@@ -612,8 +613,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   or a handler without `leave`, and no longer reports a method that works as broken
   because its local variables' signature, or a method it calls, was added too.
 - DM0106 reads the HTTP handlers of .NET 6 to 8. On .NET 6 and 7 it failed or
-  missed most dropped handlers. On .NET 8 it missed the ones that only idle
-  connections kept, and counted a handler as dropped while a response was still
+  missed most dropped handlers, and on .NET 8 the ones that only idle connections
+  kept. On all three it could count a handler as dropped while a response was still
   read from it.
 - On Linux, a dump of .NET 8 or an earlier runtime could end the engine that reads it, so
   most rules said nothing: always when the program uses Entity Framework Core and a rule
@@ -645,6 +646,13 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - A generic type with an array of another generic type among its arguments could be shown
   with a part of its name twice, as in `Table<Pool<Item[]>[], Shop>Order, Shop`. ClrMD loses
   its place in such a name, so it is read from the metadata now.
+- `object` and `runtime --type` showed a field as an empty struct of type `System.Void`
+  when the process had never loaded the field's class, such as the `EventHandler<T>` of an
+  event that nothing subscribed to. It is a reference, and null. For a class
+  of the same module `object` said that the field is of type `Object`; now it gives no type.
+- `reproduce` gave a field of a type such as `int?` the value 0 when it had none, and noted
+  for one with a value that `System.Int32` has no field `hasValue`. The field now gets what
+  it had.
 
 ## [2.2.0] - 2026-12-23
 

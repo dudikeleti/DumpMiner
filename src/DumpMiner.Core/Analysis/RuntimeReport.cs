@@ -466,7 +466,7 @@ public sealed record RuntimeReport
             foreach (ClrAppDomain domain in runtime.AppDomains)
             {
                 ulong at = known ? field.GetAddress(domain) : 0;
-                values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } && at != 0 ? field.ReadStruct(domain).Address : 0, ref structType) with
+                values.Add(Read(field, at, Kind(field) == ObjectValueKind.Struct && at != 0 ? field.ReadStruct(domain).Address : 0, ref structType) with
                 {
                     Domain = Hex.Address(domain.Address),
                     Initialized = made ? field.IsInitialized(domain) : null,
@@ -494,7 +494,7 @@ public sealed record RuntimeReport
                     continue;
                 }
 
-                values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } ? field.ReadStruct(thread).Address : 0, ref structType) with
+                values.Add(Read(field, at, Kind(field) == ObjectValueKind.Struct ? field.ReadStruct(thread).Address : 0, ref structType) with
                 {
                     ManagedThreadId = thread.ManagedThreadId,
                     OSThreadId = thread.OSThreadId,
@@ -566,12 +566,9 @@ public sealed record RuntimeReport
 
         private ulong ReadPointer(ulong at) => runtime.DataTarget.DataReader.ReadPointer(at, out ulong pointer) ? pointer : 0;
 
-        private static ObjectValueKind Kind(ClrField field) => field.ElementType switch
-        {
-            ClrElementType.Class or ClrElementType.String or ClrElementType.Object or ClrElementType.Array or ClrElementType.SZArray or ClrElementType.GenericInstantiation => ObjectValueKind.Reference,
-            ClrElementType.Struct when field.Type is not { IsEnum: true } => ObjectValueKind.Struct,
-            _ => ObjectValueKind.Value,
-        };
+        private static ObjectValueKind Kind(ClrField field) => ObjectReader.IsReference(field) ? ObjectValueKind.Reference
+            : field.ElementType == ClrElementType.Struct && field.Type is not { IsEnum: true } ? ObjectValueKind.Struct
+            : ObjectValueKind.Value;
     }
 }
 

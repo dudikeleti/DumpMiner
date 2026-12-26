@@ -38,13 +38,15 @@ internal sealed class CodeScope
 
     /// <summary>The run of a method that code in <paramref name="caller"/> starts.</summary>
     /// <param name="caller">Where the call is.</param>
+    /// <param name="calledAt">The position of the call there.</param>
     /// <param name="flow">The method called.</param>
     /// <param name="arguments">What it is called with, <c>this</c> first; null for the object a constructor makes.</param>
-    public CodeScope(CodeScope caller, ILFlow flow, ImmutableArray<CodePlace?> arguments)
+    public CodeScope(CodeScope caller, int calledAt, ILFlow flow, ImmutableArray<CodePlace?> arguments)
     {
         _frame = caller._frame;
         Flow = flow;
         Caller = caller;
+        CalledAt = calledAt;
         Depth = caller.Depth + 1;
         _arguments = arguments;
     }
@@ -62,6 +64,9 @@ internal sealed class CodeScope
 
     /// <summary>Where the method is called from; null for a frame of the stack, and for a method that is still to run.</summary>
     public CodeScope? Caller { get; }
+
+    /// <summary>The position of the call in the caller's code; -1 without a caller.</summary>
+    public int CalledAt { get; } = -1;
 
     /// <summary>How many calls lead to it from the frame of the stack.</summary>
     public int Depth { get; }
@@ -84,6 +89,16 @@ internal readonly record struct CodePlace(CodeScope Scope, ILExpression Expressi
 
     public CodePlace With(ILExpression expression) => this with { Expression = expression };
 
-    /// <summary>Whether both read the same places in the same run.</summary>
-    public bool Is(CodePlace other) => ReferenceEquals(Scope, other.Scope) && ILExpression.Same(Expression, other.Expression);
+    /// <summary>
+    /// Whether both read the same places in the same run, and the variables in them the values that the same operations wrote:
+    /// the compiler uses one local variable for several values.
+    /// </summary>
+    public bool Is(CodePlace other) => ReferenceEquals(Scope, other.Scope) && ILExpression.Same(Expression, other.Expression)
+        && Written().Zip(other.Written()).All(static v => v.First.SetEquals(v.Second));
+
+    private IEnumerable<HashSet<int?>> Written()
+    {
+        ILFlow flow = Scope.Flow;
+        return Expression.Variables.Select(v => flow.Values(v, Math.Max(v.At, 0)).Select(static w => w?.At).ToHashSet());
+    }
 }

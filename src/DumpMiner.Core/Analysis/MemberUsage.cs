@@ -99,7 +99,7 @@ public enum MemberKind
 /// <param name="Items">The places.</param>
 public sealed record MemberSets(int Total, int CountClearing, int Skip, bool Truncated, IReadOnlyList<MemberSet> Items);
 
-/// <summary>The places that leave the field of a new object without a value: first those that always do, then by module and method.</summary>
+/// <summary>The places that leave the field of a new object without a value and store no null or 0 there: first those that always do, then by module and method.</summary>
 /// <param name="Total">Number of places.</param>
 /// <param name="Skip">Number of places before <see cref="Items"/>, in this order.</param>
 /// <param name="Truncated">Whether places follow <see cref="Items"/>.</param>
@@ -148,7 +148,7 @@ public sealed record MemberSet : CodeLocation
     public required string? Parameter { get; init; }
 }
 
-/// <summary>A place that makes an object and leaves its field without a value.</summary>
+/// <summary>A place that makes an object and leaves its field without a value; one whose method then stores null or 0 there is a <see cref="MemberSet"/> only.</summary>
 public sealed record MemberCreation : CodeLocation
 {
     /// <summary>The type of the object, as C# writes its definition.</summary>

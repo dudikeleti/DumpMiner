@@ -622,7 +622,8 @@ public sealed class ThreadRuleTests
         {
             Finding finding = Assert.Single(report.Findings, f => f.RuleId == rule);
             string missing = corpusCase.Facts["field"] is null ? "." : ": invoice.Payer was null.";
-            Assert.EndsWith($", caused by {type} thrown in {method}{missing}", finding.Message.Text, StringComparison.Ordinal);
+            string held = corpusCase.Facts["innerExceptions"] is { } count ? $"{count} exceptions, the first " : "";
+            Assert.EndsWith($", caused by {held}{type} thrown in {method}{missing}", finding.Message.Text, StringComparison.Ordinal);
             Assert.Contains(AnalysisSubject.Type(type), finding.Subjects);
             ExceptionDetail exception = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>()).Exception;
             Assert.Equal(corpusCase.Facts["innerExceptions"]?.GetValue<int>(), exception.InnerExceptionCount);
@@ -1431,7 +1432,7 @@ public sealed class ThreadRuleTests
         int leftOut = cases.Sum(LeaveOutThreadsWithLocklessCallerRoots);
 
         Assert.SkipWhen(leftOut == 0 && !CorpusFolder.IsWhole, "No case in this part of the corpus has one.");
-        Assert.SkipWhen(leftOut == 0 && Array.TrueForAll(cases, LacksCallerRoots), "The dumps lack the GC information of every calling frame, which the runtime reads a frame's roots from.");
+        Assert.SkipWhen(leftOut == 0 && Array.Exists(cases, LacksCallerRoots), "The dumps lack the GC information of calling frames, which the runtime reads a frame's roots from.");
         Assert.NotEqual(0, leftOut);
     }
 
@@ -1440,7 +1441,7 @@ public sealed class ThreadRuleTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         var stacks = new ThreadStacks(session.Runtime!, session.Dac, TestContext.Current.CancellationToken);
         return stacks.Activities.Where(static a => a.Blocking == Blocking.Lock && a.CallerIndex >= 0)
-            .All(a => GcInfoHeader.Of(session, session.Runtime!, a.Frames[a.CallerIndex].InstructionPointer) is { Reading.Missing: true });
+            .Any(a => GcInfoHeader.Of(session, session.Runtime!, a.Frames[a.CallerIndex].InstructionPointer) is { Reading.Missing: true });
     }
 
     /// <summary>

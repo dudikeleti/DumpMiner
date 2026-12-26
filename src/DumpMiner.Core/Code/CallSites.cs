@@ -16,6 +16,7 @@ internal readonly record struct PassedValue(CodePlace Place, int Frame, NativeVa
 internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, OriginMatcher origins)
 {
     private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>> _statements = [];
+    private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>?> _methods = [];
     private readonly Dictionary<(CrashFrame, CrashFrame?), IReadOnlyList<ScopedOperation>> _stops = [];
 
     /// <summary>The operations of the statement a frame stopped in.</summary>
@@ -31,24 +32,52 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     }
 
     /// <summary>The operations of the whole method of a frame; null when its IL is not read.</summary>
-    public IReadOnlyList<ScopedOperation>? Method(CrashFrame frame) => StatementOperations.OfMethod(frame, expressions);
+    public IReadOnlyList<ScopedOperation>? Method(CrashFrame frame)
+    {
+        if (!_methods.TryGetValue(frame, out IReadOnlyList<ScopedOperation>? found))
+        {
+            found = StatementOperations.OfMethod(frame, expressions);
+            _methods.Add(frame, found);
+        }
+
+        return found;
+    }
 
     /// <summary>
-    /// The operations of the statement that the frame at a position called or threw from. When the dump does not map the
-    /// frame's machine code to its IL, the ones it can have stopped at, each after the calls whose code it is in.
+    /// The operations of the statement that the frame at a position called or threw from. When the call can stand for others,
+    /// or the dump does not map the frame's machine code to its IL, the ones it can have stopped at, each after the calls
+    /// whose code it is in.
     /// </summary>
     public IReadOnlyList<ScopedOperation> Stopped(int frame) => Stopped(stack.Frames[frame], stack[frame - 1]);
 
+    /// <summary>
+    /// Whether the call that the frame at a position stopped at can stand for others of its method. Of several calls that
+    /// never return and pass the same, the compiler keeps one when it optimizes, and the runtime maps that to the statement
+    /// of only one of them.
+    /// </summary>
+    public bool IsShared(int frame) => IsShared(stack.Frames[frame], stack[frame - 1]);
+
+    private static bool IsShared(CrashFrame frame, CrashFrame? called) =>
+        called is not null && frame is { IsOptimized: true, Faulted: false } && !Returns(called) && frame.NativeFlow?.Ways() is not [_];
+
+    private static bool Returns(CrashFrame called) => called.Flow is { Method: var method } ? method.CanReturn : called.Method.Name?.StartsWith("Throw", StringComparison.Ordinal) != true;
+
+    /// <summary>Whether the code of a frame can hold a method that is not known from its IL.</summary>
+    public bool MayHide(CrashFrame frame) => Method(frame) is not { } method || StatementOperations.MayHide(method, expressions);
+
     private IReadOnlyList<ScopedOperation> Stopped(CrashFrame frame, CrashFrame? called)
     {
-        if (!frame.LacksMap || frame.Faulted || (called is null && stack.Stop != CrashStop.Throw))
+        bool shared = IsShared(frame, called);
+        if (!shared && (!frame.LacksMap || frame.Faulted || (called is null && stack.Stop != CrashStop.Throw)))
         {
             return Statement(frame);
         }
 
         if (!_stops.TryGetValue((frame, called), out IReadOnlyList<ScopedOperation>? found))
         {
-            found = Stops(frame, called);
+            found = shared ? Stops(frame, called) is [_, ..] stops ? stops : Method(frame) ?? []
+                : MayHide(frame) ? []
+                : Stops(frame, called);
             _stops.Add((frame, called), found);
         }
 
@@ -58,7 +87,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     private List<ScopedOperation> Stops(CrashFrame frame, CrashFrame? called)
     {
         // Above the frame of a method can be a handler of its own, which no call of it reaches.
-        if ((called is not null && called.Method.MethodDesc == frame.Method.MethodDesc) || Method(frame) is not { } method || StatementOperations.MayHide(method, expressions))
+        if ((called is not null && called.Method.MethodDesc == frame.Method.MethodDesc) || Method(frame) is not { } method)
         {
             return [];
         }

@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Reflection;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using DumpMiner.Analysis;
@@ -14,6 +15,7 @@ namespace DumpMiner.Code;
 internal sealed class ILMethod
 {
     private Dictionary<int, int>? _byOffset;
+    private bool? _canReturn;
 
     /// <summary>The method, as a call names it.</summary>
     public required CodeMember Member { get; init; }
@@ -35,6 +37,9 @@ internal sealed class ILMethod
 
     /// <summary>Whether the runtime suspends the method: its IL returns the result of the task that its signature returns.</summary>
     public bool IsRuntimeAsync => (Reader.GetMethodDefinition(Handle).ImplAttributes & MethodImplAttributes.Async) != 0;
+
+    /// <summary>Whether it has an operation to return with: a method that only throws has none.</summary>
+    public bool CanReturn => _canReturn ??= Operations.Any(static o => o.Code == OpCodes.Ret);
 
     /// <summary>How many arguments it has, <c>this</c> included.</summary>
     public int ArgumentCount => Member.Parameters.Length + (Member.IsStatic ? 0 : 1);
