@@ -76,7 +76,8 @@ public sealed class ObjectReportTests
                 Assert.True(field.StructNote != StructNote.TooDeep || field.Name.Count(c => c == '.') == ObjectReader.MaxStructDepth, $"{field.Name} is not too deep.");
             }
 
-            foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not { IsEnum: true }))
+            // ClrMD takes a reference to an object of a type that was never loaded for a struct.
+            foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not ({ IsEnum: true } or { DisplayName: "System.Void" })))
             {
                 string name = HeapGraph.FieldName(field);
                 bool described = signatures.TypeOf(field) is { MethodTable: not 0 } fieldType && !IsOtherLayout(fieldType, signatures) && Fits(obj, field, pointerSize, signatures);
@@ -375,6 +376,27 @@ public sealed class ObjectReportTests
         }
 
         static IEnumerable<(string?, int, bool)> Places(ClrType type) => type.Fields.Select(static f => (f.Name, f.Offset, f.ElementType == ClrElementType.Struct));
+    }
+
+    public static TheoryData<string> Shapes => [.. CorpusCase.IdsOf("memory-shapes")];
+
+    [Theory]
+    [MemberData(nameof(Shapes))]
+    public void A_field_of_a_type_that_was_never_loaded_is_a_reference(string id)
+    {
+        const string Unfilled = "DumpMiner.Corpus.Scenarios.Shapes.Unfilled";
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        RuntimeType type = RuntimeReport.ReadType(session, Unfilled, TestContext.Current.CancellationToken).Type!;
+        string address = Assert.Single(Assert.Single(type.Statics!, static f => f.Name == "Current").Values).Address!;
+        ObjectReport report = ObjectReport.Read(session, Hex.ParseAddress(address), new ObjectOptions(), TestContext.Current.CancellationToken);
+
+        StaticField shared = Assert.Single(type.Statics!, static f => f.Name == "Shared");
+        Assert.Null(shared.Type);
+        Assert.All(shared.Values, static v => Assert.Equal((ObjectValueKind.Reference, null, null), (v.Kind, v.Address, v.Fields)));
+        Assert.Equal(["Elsewhere", "Own"], report.Fields!.Select(static f => f.Name).Order());
+        Assert.All(report.Fields!, static f => Assert.Equal((null, ObjectValueKind.Reference, null, null), (f.Type, f.Kind, f.Address, f.StructNote)));
     }
 
     [Theory]

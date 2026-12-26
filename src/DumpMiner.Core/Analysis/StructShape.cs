@@ -212,7 +212,7 @@ internal sealed class StructShapes(DumpSession session, ObjectReader reader)
 
     private (long? Size, int Alignment, StructSizeNote? Note) FieldSize(ClrInstanceField field)
     {
-        if (ObjectReader.IsReference(field.ElementType))
+        if (ObjectReader.IsReference(field))
         {
             return (_pointer, _pointer, null);
         }

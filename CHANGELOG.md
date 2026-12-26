@@ -646,6 +646,13 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - A generic type with an array of another generic type among its arguments could be shown
   with a part of its name twice, as in `Table<Pool<Item[]>[], Shop>Order, Shop`. ClrMD loses
   its place in such a name, so it is read from the metadata now.
+- `object` and `runtime --type` showed a field as an empty struct of type `System.Void`
+  when the process had never loaded the field's class, such as the `EventHandler<T>` of an
+  event that nothing subscribed to. It is a reference, and null. For a class
+  of the same module `object` said that the field is of type `Object`; now it gives no type.
+- `reproduce` gave a field of a type such as `int?` the value 0 when it had none, and noted
+  for one with a value that `System.Int32` has no field `hasValue`. The field now gets what
+  it had.
 
 ## [2.2.0] - 2026-12-23
 

@@ -218,8 +218,7 @@ internal static class ClrMapping
             return true;
         }
 
-        // ClrMD types a reference field whose type the runtime never loaded as System.Void, which no field can be.
-        if (obj.Type?.GetFieldByName(name) is not { Type.DisplayName: "System.Void" } field ||
+        if (obj.Type?.GetFieldByName(name) is not { } field || !ObjectReader.IsReference(field) ||
             !obj.Type.Heap.Runtime.DataTarget.DataReader.ReadPointer(field.GetAddress(obj.Address), out ulong pointer))
         {
             return false;
