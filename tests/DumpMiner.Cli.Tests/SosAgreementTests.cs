@@ -950,7 +950,9 @@ public sealed partial class SosAgreementTests
         string[][] frames = [.. lines.Select(l => l.Split(' ', StringSplitOptions.RemoveEmptyEntries)).Where(p => p is [var sp, var ip, _, ..] && Hex64().IsMatch(sp) && Hex64().IsMatch(ip))];
 
         Assert.Equal(exception.Type, Field("Exception type"));
-        Assert.Equal(exception.Message ?? "<none>", Field("Message"));
+        // A message can have more than one line, and end with the end of one.
+        string message = MessageText().Match(output.ReplaceLineEndings("\n")).Groups[1].Value;
+        Assert.Equal((exception.Message ?? "<none>").ReplaceLineEndings("\n"), message);
         Assert.Equal(unchecked((uint)exception.HResult), uint.Parse(Field("HResult"), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
         // "<none>", or "System.IO.IOException, Use printexception 00007FA3302EBE50 to see more."
         string inner = Field("InnerException");
@@ -1173,6 +1175,9 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex("([0-9a-fA-F]{6,16}) to see more")]
     private static partial Regex InnerAddress();
+
+    [GeneratedRegex(@"^Message: *(.*?)\nInnerException:", RegexOptions.Multiline | RegexOptions.Singleline)]
+    private static partial Regex MessageText();
 
     [GeneratedRegex(@"Ready for finalization ([\d,]+) objects")]
     private static partial Regex ReadyLine();
