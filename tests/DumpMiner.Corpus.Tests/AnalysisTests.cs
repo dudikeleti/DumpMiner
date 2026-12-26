@@ -37,11 +37,10 @@ public sealed partial class AnalysisTests
         AnalysisReport report = Assert.IsType<AnalysisCompleted>(updates[^1].Value).Report;
 
         // Some checks do not read .NET Framework's data, or native frames of macOS, so they cannot rule their problem out there.
-        bool NotShown(RuleRun run) => CorpusCase.NeedsNativeFrames(run) || corpusCase.LacksTheFinalizersName(run);
-        Assert.Equal(corpusCase.IsNetFramework || report.Rules.Any(NotShown) ? AnalysisStatus.Partial : AnalysisStatus.Complete, report.Status);
+        Assert.Equal(corpusCase.IsNetFramework || report.Rules.Any(CorpusCase.NeedsNativeFrames) ? AnalysisStatus.Partial : AnalysisStatus.Complete, report.Status);
         Assert.All(report.Rules, r => Assert.True(
             r.Outcome is RuleOutcome.Found or RuleOutcome.RuledOut
-                || NotShown(r)
+                || CorpusCase.NeedsNativeFrames(r)
                 || (r is { RuleId: "DM0007" or "DM0010" or "DM0106", Outcome: RuleOutcome.Inconclusive, ReasonCode: OutcomeReason.RuntimeNotSupported } && corpusCase.IsNetFramework),
             $"{r.RuleId}: {r.Outcome} {r.Message}"));
         Assert.NotNull(report.Timing.FirstVerdictMs);

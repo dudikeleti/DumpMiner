@@ -1427,14 +1427,15 @@ public sealed class CorpusLabelTests
                     {
                         // Only the native frames lead to the finalizer's code, from native code in cooperative mode.
                         Assert.Equal(GCMode.Cooperative, finalizer.GCMode);
-                        if (!NativeStack.Supports(dump.Runtime.DataTarget.DataReader) || CorpusCase.LacksTheCallersName(finalizer))
+                        if (!NativeStack.Supports(dump.Runtime.DataTarget.DataReader))
                         {
                             Assert.Empty(OpenDump.Frames(finalizer));
                             break;
                         }
                     }
 
-                    Assert.Contains(facts["finalizerMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
+                    // The walk can end at the method that the finalizer called, where the dump lacks what leads on.
+                    Assert.Contains(OpenDump.Frames(finalizer), f => f == facts["finalizerMethod"]!.GetValue<string>() || (CorpusCase.LacksItsCode(finalizer) && f == facts["nativeMethod"]!.GetValue<string>()));
                     int queued = AssertQueuedForFinalization(dump, facts["wrapperType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
 
                     // Every wrapper entered the queue at once, so a shorter queue proves the finalizer finished some.
@@ -2818,7 +2819,9 @@ public sealed class CorpusLabelTests
                     Assert.Contains(import["method"]!.GetValue<string>(), frames);
                     Assert.Contains("Microsoft.Data.Sqlite.SqliteConnection.BeginTransaction", frames);
                     Assert.DoesNotContain(frames, static f => f.Contains("SaveChanges", StringComparison.Ordinal));
-                    ClrObject context = Assert.Single(dump.Objects(facts["contextType"]!.GetValue<string>()));
+                    // Before version 9, the model that Entity Framework Core caches refers to the context it was built with: here
+                    // the one that created the database, which was disposed of long ago.
+                    ClrObject context = Assert.Single(dump.Objects(facts["contextType"]!.GetValue<string>()), static c => !c.ReadField<bool>("_disposed"));
                     Assert.DoesNotContain(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == context.Address));
                     AssertTracks(dump, context, facts);
                     break;
