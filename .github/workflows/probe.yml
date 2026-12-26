@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [fault]
+        what: [crashes]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -32,8 +32,40 @@ jobs:
           dotnet-version: 8.0.x
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore --configuration Release
-      - name: Where the refused instruction is
+      - name: Generate the corpus
+        if: matrix.what == 'corpus'
+        shell: bash
         run: |
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$env:RUNNER_TEMP/c" --framework net8.0 net10.0 --scenario crash-shapes-debug crash-shapes-optimized
-          dotnet build probe -c Release -v q
-          dotnet probe/bin/Release/net11.0/DumpMiner.Corpus.Tests.dll (Get-ChildItem "$env:RUNNER_TEMP/c" -Recurse -Filter dump.dmp | Sort-Object FullName | ForEach-Object FullName)
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" --framework net8.0
+          df -h "$RUNNER_TEMP"
+      - name: Test the corpus
+        if: matrix.what == 'corpus' && !cancelled()
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+      - name: Generate the crashes
+        if: matrix.what == 'crashes'
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/crashes" --framework net8.0 --scenario
+          crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
+          crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot
+          crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot
+          crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
+          crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard
+      - name: Generate the crashes of .NET 10
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/crashes" --framework net10.0 --scenario
+          crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
+      - name: Test the crashes
+        if: matrix.what == 'crashes' && !cancelled()
+        run: >-
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+          --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests" --filter-class "*.ThreadWalkTests"
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
+      - name: Measure
+        if: matrix.what == 'crashes' && !cancelled()
+        shell: bash
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" > "$RUNNER_TEMP/eval.md"; grep -E "^\|" "$RUNNER_TEMP/eval.md" | head -60 | cut -c1-200
