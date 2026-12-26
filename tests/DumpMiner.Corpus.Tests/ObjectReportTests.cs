@@ -53,7 +53,7 @@ public sealed class ObjectReportTests
             // Each field is where ClrMD reads it, with its token; the fields of a struct held inline follow its start.
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields)
             {
-                string name = HeapGraph.FieldName(field.Name);
+                string name = HeapGraph.FieldName(field);
                 long offset = (long)(field.GetAddress(obj.Address, interior: false) - obj.Address);
                 ObjectField[] read = [.. report.Fields!.Where(f => (f.Name == name || f.Name.StartsWith(name + ".", StringComparison.Ordinal))
                     && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName)];
@@ -78,7 +78,7 @@ public sealed class ObjectReportTests
 
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not { IsEnum: true }))
             {
-                string name = HeapGraph.FieldName(field.Name);
+                string name = HeapGraph.FieldName(field);
                 bool described = signatures.TypeOf(field) is { MethodTable: not 0 } fieldType && !IsOtherLayout(fieldType, signatures) && Fits(obj, field, pointerSize, signatures);
                 StructNote? expected = !described ? signatures.NullablePrimitive(field) is null ? StructNote.TypeNotDescribed : null
                     : signatures.TypeOf(field)!.Fields.Length == 0 ? StructNote.NoFields
@@ -97,7 +97,7 @@ public sealed class ObjectReportTests
             foreach (ClrInstanceField field in obj.Type.Fields.Where(f => f.IsObjectReference))
             {
                 ClrObject target = field.ReadObject(obj.Address, interior: false);
-                ObjectField read = Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field.Name) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName);
+                ObjectField read = Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName);
                 Assert.Equal((ObjectValueKind.Reference, target.Address == 0 ? null : Address(target.Address)), (read.Kind, read.Address));
             }
 
@@ -106,7 +106,7 @@ public sealed class ObjectReportTests
             {
                 if (ValueOf(field, obj.Address) is { } value)
                 {
-                    Assert.Equal(value, Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field.Name) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName).Value);
+                    Assert.Equal(value, Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName).Value);
                 }
             }
 
@@ -158,7 +158,7 @@ public sealed class ObjectReportTests
             AssertCovers(ObjectLayouts.Read(session.Runtime, obj, type, fields, sizes, element: null), obj, pointerSize);
             foreach (ClrInstanceField field in type.Fields.Where(f => f.ElementType == ClrElementType.Struct && signatures.TypeOf(f) is { IsEnum: false } fieldType && IsGenericDefinition(fieldType)))
             {
-                string name = HeapGraph.FieldName(field.Name);
+                string name = HeapGraph.FieldName(field);
                 if (signatures.NullablePrimitive(field) is not null)
                 {
                     continue;
@@ -183,7 +183,7 @@ public sealed class ObjectReportTests
                     continue;
                 }
 
-                string name = HeapGraph.FieldName(field.Name);
+                string name = HeapGraph.FieldName(field);
                 ulong at = field.GetAddress(obj.Address);
                 int size = reader.ValueSize(number, null);
                 ObjectField[] parts = [.. fields.Where(f => f.Name.StartsWith(name + ".", StringComparison.Ordinal) && (f.DeclaringType ?? field.ContainingType.DisplayName) == field.ContainingType.DisplayName)];

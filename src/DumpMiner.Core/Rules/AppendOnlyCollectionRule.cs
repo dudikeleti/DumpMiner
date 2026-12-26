@@ -425,7 +425,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
                 (ClrType Type, ClrField Field)? held = collection.Referrer == 0
                     ? collection.Root.IsField ? heap.StaticFieldOf(collection.Root.Name) : null
                     : heap.FieldTo(collection.Referrer, collection.Address) is { ContainingType: { } type } field ? (type, field) : null;
-                string? missing = null;
+                string? missing = held is { Field.Name: null } ? MetadataNames.MissingFileOf(held.Value.Type) : null;
                 if (held is { Field.Name: { } name } && ProgramPlace.IsProgramField($"{held.Value.Type.DisplayName}.{name}") && fields.ReplacedBy(held.Value.Type, name, out missing) is { } method)
                 {
                     replaced.Add(new Replaced(growth, Describe(heap, collection).Name, method));

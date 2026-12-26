@@ -330,12 +330,12 @@ public sealed class DamagedMemoryTests
     }
 
     /// <summary>
-    /// A method whose module's metadata is lost has no name, only a token. No check that knows methods by their names can then
-    /// rule its problem out.
+    /// The name of a method is in its file's metadata: when the dump lost that, the file on this machine has it, and without the
+    /// file the method is shown by its token. Neither is damage: a heap dump of Windows never has the metadata.
     /// </summary>
     [Theory]
     [MemberData(nameof(Deadlocks))]
-    public void A_method_without_a_name_is_shown_by_its_token(string id)
+    public void A_method_is_named_by_its_file_or_else_shown_by_its_token(string id)
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
         var corpusCase = CorpusCase.Load(id);
@@ -346,14 +346,22 @@ public sealed class DamagedMemoryTests
             metadata = PagesOf(program.MetadataAddress, program.MetadataAddress + program.MetadataLength);
         }
 
-        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, [metadata]));
+        using var elsewhere = new DumpWithoutCode(corpusCase, withNames: false);
+        string[] whole = ProgramMethods(Analyze(corpusCase, static _ => { }));
+        string[] fromFile = ProgramMethods(Analyze(corpusCase, copy => DumpMemory.Hide(copy, [metadata])));
+        string[] tokens = ProgramMethods(Assert.IsType<AnalysisCompleted>(AnalysisRunner.CreateDefault().Run(elsewhere.Path, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report);
 
-        RuleRun exceptions = Assert.Single(report.Rules, static r => r.RuleId == "DM0001");
-        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (exceptions.Outcome, exceptions.ReasonCode));
-        Assert.EndsWith(" methods on its threads' stacks.", exceptions.Message, StringComparison.Ordinal);
-        Frame[] frames = [.. report.Evidence.Values.OfType<ThreadGroupEvidence>().SelectMany(static g => g.Frames).Where(f => f.Module == corpusCase.ProgramFile)];
-        Assert.NotEmpty(frames);
-        Assert.All(frames, f => Assert.Matches($"^{Regex.Escape(corpusCase.ProgramFile)}!0x06[0-9a-f]{{6}}$", f.Name));
+        Assert.NotEmpty(whole);
+        Assert.Equal(whole, fromFile);
+        Assert.Equal(whole.Length, tokens.Length);
+        Assert.All(tokens, t => Assert.Matches($"^{Regex.Escape(corpusCase.ProgramFile)}!0x06[0-9a-f]{{6}}$", t));
+
+        string[] ProgramMethods(AnalysisReport report)
+        {
+            Assert.DoesNotContain(report.Rules, static r => r.ReasonCode == OutcomeReason.DumpDamaged);
+            Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, static r => r.RuleId == "DM0003").Outcome);
+            return [.. report.Evidence.Values.OfType<ThreadGroupEvidence>().SelectMany(static g => g.Frames).Where(f => f.Module == corpusCase.ProgramFile).Select(static f => f.Name)];
+        }
     }
 
     /// <summary>

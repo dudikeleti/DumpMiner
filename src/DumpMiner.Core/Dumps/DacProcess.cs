@@ -1342,7 +1342,8 @@ internal sealed unsafe class DacProcess : IDisposable
                 return new DacMethodTable(
                     data.Module, data.Class, data.ParentMethodTable, data.NumInterfaces, data.NumMethods, data.NumVtableSlots, data.NumVirtuals, data.BaseSize,
                     data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0,
-                    hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null);
+                    hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null,
+                    hasFields ? fields.FirstField : 0);
             }
             finally
             {
@@ -1705,7 +1706,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
     // DacpFieldDescData.
     [StructLayout(LayoutKind.Sequential)]
-    private struct FieldDescData
+    internal struct FieldDescData
     {
         public int Type;
         public int SignatureType;
@@ -2214,9 +2215,10 @@ internal sealed record DacSyncBlock(
 /// <param name="InstanceFields">How many instance fields, those of base types included; null when the library does not say.</param>
 /// <param name="StaticFields">How many static fields it declares; null when the library does not say.</param>
 /// <param name="ThreadStaticFields">How many thread-static fields it declares; null when the library does not say.</param>
+/// <param name="FirstField">The record of the first field it declares; those of the others follow, the static ones last. 0 when the library does not say.</param>
 internal sealed record DacMethodTable(
     ulong Module, ulong Class, ulong Parent, int Interfaces, int Methods, int VtableSlots, int Virtuals, uint BaseSize, uint ComponentSize, uint Token,
-    uint Attributes, bool ContainsPointers, int? InstanceFields, int? StaticFields, int? ThreadStaticFields);
+    uint Attributes, bool ContainsPointers, int? InstanceFields, int? StaticFields, int? ThreadStaticFields, ulong FirstField);
 
 /// <summary>One slot of a method table, as SOS's <c>dumpmt -md</c> lists it.</summary>
 /// <param name="Slot">Its number; null for a method added by edit and continue, which has none.</param>

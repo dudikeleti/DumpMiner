@@ -471,10 +471,11 @@ internal sealed class ThreadTable
     /// <summary>
     /// Whether a frame, named <c>Namespace.Type.Method</c>, is of a method named as programs name their entry point:
     /// <c>Main</c> in C# and Visual Basic, <c>main</c> by F#'s custom, <c>&lt;Main&gt;</c> for an async Main and
-    /// <c>&lt;Main&gt;$</c> for top-level statements.
+    /// <c>&lt;Main&gt;$</c> for top-level statements. Where the dump lacks the name of a method that a stack starts in, it counts
+    /// as one: the runtime starts any other thread in a method of its own.
     /// </summary>
     internal static bool IsEntryPointName(string frame) =>
-        frame[(frame.LastIndexOf('.') + 1)..] is "Main" or "main" or "<Main>" or "<Main>$";
+        frame[(frame.LastIndexOf('.') + 1)..] is "Main" or "main" or "<Main>" or "<Main>$" || ClrMapping.IsToken(frame);
 
     // COM keeps a thread's apartment in its own data of the thread, which the TEB's ReservedForOle points to: the flags of
     // SOleTlsData, as SOS reads them. Offsets from Windows' winternl.h and SOS's ComThreadState.

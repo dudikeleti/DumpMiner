@@ -510,12 +510,12 @@ public sealed class RootIndex : IDisposable
         {
             if (field.IsObjectReference && field.Offset == offset)
             {
-                return HeapGraph.FieldName(field.Name);
+                return HeapGraph.FieldName(field);
             }
 
             if (field is { ElementType: ClrElementType.Struct, Type: { } inner } && offset >= field.Offset && FieldAt(inner, offset - field.Offset) is { } rest)
             {
-                return $"{HeapGraph.FieldName(field.Name)}.{rest}";
+                return $"{HeapGraph.FieldName(field)}.{rest}";
             }
         }
 

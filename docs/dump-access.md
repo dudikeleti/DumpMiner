@@ -59,6 +59,14 @@ are not there, and symbol servers have only the files of .NET itself, so the rul
 that read code check less, and `method`, `decompile` and `modules --extract` have
 nothing to read for the program's own assemblies.
 
+A Windows heap dump leaves out the names in those files too. The runtime's own records
+in the dump still tell the types, their fields and what they refer to, so sizes,
+references and values are the same as with the files, and the names are what is missing:
+a type is shown as `Shop.dll!0x02000005`, a method as `Shop.dll!0x06000012` and a field
+as `0x04000007`, by its token in the file's metadata. Where a rule needs a name to
+decide, its outcome is `inconclusive` with the reason `image-not-found`, or the finding
+says so, and both name the file.
+
 Give the folder that holds them, such as the program's publish folder or its build
 output, with `--program`:
 

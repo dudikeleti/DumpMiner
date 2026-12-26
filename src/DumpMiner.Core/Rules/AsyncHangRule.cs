@@ -1756,7 +1756,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
     private sealed record LockCandidate(ClrObject Lock, ClrInstanceField OwnerField, HashSet<ulong> Nodes, List<PendingWait> Waits)
     {
         /// <summary>The field that holds the lock, as a field subject names it.</summary>
-        public string Field { get; } = $"{OwnerField.ContainingType.DisplayName}.{HeapGraph.FieldName(OwnerField.Name)}";
+        public string Field { get; } = $"{OwnerField.ContainingType.DisplayName}.{HeapGraph.FieldName(OwnerField)}";
     }
 
     /// <summary>A lock that no call or thread that can still run holds, the threads that wait for it in <c>SemaphoreSlim.Wait</c>, and what the code of its waiters shows.</summary>

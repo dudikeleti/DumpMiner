@@ -90,6 +90,7 @@ internal sealed class HeapInstances
 
     private readonly Dictionary<InstanceKind, List<ClrObject>> _instances = [];
     private readonly List<UnreadStretch> _unread = [];
+    private readonly HashSet<string> _filesOfNames = new(StringComparer.OrdinalIgnoreCase);
 
     /// <param name="heap">The heap to walk.</param>
     /// <param name="cancellationToken">Cancels the walk.</param>
@@ -112,9 +113,9 @@ internal sealed class HeapInstances
 
     private HeapInstances(ClrHeap heap, bool pastFailures, Func<ClrType, InstanceKind?> kindOf, CancellationToken cancellationToken)
     {
-        Dictionary<ClrType, (InstanceKind? Kind, bool Unnamed)> kinds = [];
+        Dictionary<ClrType, InstanceKind?> kinds = [];
         ClrType? last = null;
-        (InstanceKind? Kind, bool Unnamed) known = default;
+        InstanceKind? known = null;
         long count = 0;
         foreach (ClrSegment segment in heap.Segments)
         {
@@ -145,14 +146,17 @@ internal sealed class HeapInstances
                 {
                     if (!kinds.TryGetValue(type, out known))
                     {
-                        kinds.Add(type, known = (kindOf(type), IsUnnamed(type)));
+                        kinds.Add(type, known = kindOf(type));
+                        if (MetadataNames.MissingFileOf(type) is { } file)
+                        {
+                            _filesOfNames.Add(file);
+                        }
                     }
 
                     last = type;
                 }
 
-                UnnamedObjects += known.Unnamed ? 1 : 0;
-                if (known.Kind is { } found)
+                if (known is { } found)
                 {
                     (CollectionsMarshal.GetValueRefOrAddDefault(_instances, found, out _) ??= []).Add(obj);
                 }
@@ -171,11 +175,8 @@ internal sealed class HeapInstances
     /// <summary>Where the walk found no object although one should have started there.</summary>
     public IReadOnlyList<UnreadStretch> Unread => _unread;
 
-    /// <summary>The objects whose type has no name. A type that the program made while it ran does not count: a heap dump can lack its name.</summary>
-    public long UnnamedObjects { get; }
-
-    /// <summary>Whether a damaged dump lost the name of <paramref name="type"/>.</summary>
-    internal static bool IsUnnamed(ClrType type) => type is { DisplayName: null, Module: not { IsDynamic: true } };
+    /// <summary>The files that would name types of objects found, which neither the dump nor this machine has.</summary>
+    public IReadOnlySet<string> FilesOfNames => _filesOfNames;
 
     /// <summary>The objects of one kind, in heap order.</summary>
     public IReadOnlyList<ClrObject> Of(InstanceKind kind) => _instances.GetValueOrDefault(kind) ?? [];

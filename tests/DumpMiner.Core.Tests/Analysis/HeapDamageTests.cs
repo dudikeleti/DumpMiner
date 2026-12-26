@@ -71,11 +71,9 @@ public sealed class HeapDamageTests
     [Fact]
     public void The_damage_is_told_as_a_clause()
     {
-        Assert.Equal("the dump is damaged: in 12.0 KiB of its heap no object can be read, as when a file was copied in part, so a heap walk misses objects", new HeapDamage(0x3000, 2, 7).ToString());
-        Assert.Equal("the dump is damaged: it lacks the stacks of 8 threads, so an object that only they hold looks like garbage", new HeapDamage(0, 8, 7).ToString());
-        Assert.Equal("the dump is damaged: it lacks the stacks of 1 thread, so an object that only they hold looks like garbage", new HeapDamage(0, 1, 0).ToString());
-        Assert.Equal("the dump is damaged: it gives no name for the types of 1,200 objects, so a check that looks for a type can miss them", new HeapDamage(0, 0, 1_200).ToString());
-        Assert.Equal("the dump is damaged: it gives no name for the type of 1 object, so a check that looks for a type can miss it", new HeapDamage(0, 0, 1).ToString());
+        Assert.Equal("the dump is damaged: in 12.0 KiB of its heap no object can be read, as when a file was copied in part, so a heap walk misses objects", new HeapDamage(0x3000, 2).ToString());
+        Assert.Equal("the dump is damaged: it lacks the stacks of 8 threads, so an object that only they hold looks like garbage", new HeapDamage(0, 8).ToString());
+        Assert.Equal("the dump is damaged: it lacks the stacks of 1 thread, so an object that only they hold looks like garbage", new HeapDamage(0, 1).ToString());
     }
 
     private static long Lost(ulong bytes, GCSegmentKind kind, params MemoryRange[] contexts) =>

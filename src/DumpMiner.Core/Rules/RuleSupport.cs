@@ -160,7 +160,8 @@ internal static class RuleSupport
         ClrTasks.IsProgramMethod(method) && !method.StartsWith("?.", StringComparison.Ordinal) && !method.EndsWith(".?", StringComparison.Ordinal) &&
         (module is null || !IsDotNetModule(module));
 
-    private static bool IsDotNetModule(string module) =>
+    /// <summary>Whether a file, by its name, is a part of .NET or one of Microsoft's libraries for it.</summary>
+    public static bool IsDotNetModule(string module) =>
         module.StartsWith("System.", StringComparison.OrdinalIgnoreCase) || module.StartsWith("Microsoft.", StringComparison.OrdinalIgnoreCase) ||
         module.Equals("mscorlib.dll", StringComparison.OrdinalIgnoreCase) || module.Equals("netstandard.dll", StringComparison.OrdinalIgnoreCase);
 

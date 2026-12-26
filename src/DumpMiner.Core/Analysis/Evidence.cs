@@ -793,6 +793,9 @@ public sealed record Frame
 
     /// <summary>Address of the next instruction to run in the frame.</summary>
     public required string InstructionPointer { get; init; }
+
+    /// <summary>Whether the compiler made the class of a method that the dump gives no name; the name of any other method tells.</summary>
+    internal bool IsMadeByCompiler { get; init; }
 }
 
 /// <summary>A reference to a managed method, enough to find it again in the same dump or in another dump of the same build.</summary>

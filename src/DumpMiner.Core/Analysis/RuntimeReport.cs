@@ -492,7 +492,7 @@ public sealed record RuntimeReport
         // A reference has no declared type, as an object's fields have none: ClrMD names some, such as an interface's,
         // as Object. The referenced object's own type is exact.
         private StaticField Field(ClrField field, ClrType? structType, List<StaticValue> values) =>
-            new(HeapGraph.FieldName(field.Name ?? string.Empty), Kind(field) switch
+            new(HeapGraph.FieldName(field), Kind(field) switch
             {
                 ObjectValueKind.Reference => null,
                 ObjectValueKind.Struct => (structType ?? objects.TypeOf(field)) is { } type && !FieldSignatures.IsShared(type) ? type.DisplayName : null,

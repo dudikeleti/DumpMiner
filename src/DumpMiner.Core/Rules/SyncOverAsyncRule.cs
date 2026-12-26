@@ -100,6 +100,14 @@ internal sealed class SyncOverAsyncRule : IRule
             .Select(static t => (t.Threads, t.Method, t.AsyncForm!))];
         if (blocking.Count == 0 && uiThreads.Count == 0 && wrapped.Count == 0)
         {
+            if (own.Select(static g => (Threads: g.Count(), Method: g.Key, File: MetadataNames.MissingFileOf(g.First().Caller!))).FirstOrDefault(static g => g.File is not null) is (var threads, var method, { } file))
+            {
+                return new Inconclusive(
+                    OutcomeReason.ImageNotFound,
+                    $"{RuleSupport.Count(threads, "thread", "threads")} that the program started block on a task in {method}, but neither the dump nor this machine has the code of {file}, "
+                        + "whose names would show whether they wait for the async form of that method.");
+            }
+
             return new RuledOut(pool.Count == 0
                 ? "The process has no thread-pool threads, and no thread that runs a Windows Forms or WPF message loop blocks on a task."
                 : string.Create(CultureInfo.InvariantCulture, $"None of the {pool.Count} thread-pool threads blocks on a task, and no thread that runs a Windows Forms or WPF message loop does."));

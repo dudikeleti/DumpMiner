@@ -210,7 +210,10 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             subjects: [Subject.Method(method)],
             evidenceIds: [countId, .. stackIds],
             messageFormat: oneStack ? null : OneMethod,
-            doubt: $"One dump shows one moment, and {MinThreads} threads is a rule of thumb: a fixed pool of workers sized for a large machine looks the same.");
+            doubt: $"One dump shows one moment, and {MinThreads} threads is a rule of thumb: a fixed pool of workers sized for a large machine looks the same."
+                + (ClrMapping.IsToken(method)
+                    ? $" Neither the dump nor this machine has the code of {method[..method.LastIndexOf('!')]}, so nothing tells whether the method is only a lambda or a local function that calls different ones on these threads."
+                    : ""));
     }
 
     /// <summary>
@@ -240,7 +243,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
                 continue;
             }
 
-            if (!IsGenerated(name))
+            if (!frame.IsMadeByCompiler && !IsGenerated(name))
             {
                 return name;
             }

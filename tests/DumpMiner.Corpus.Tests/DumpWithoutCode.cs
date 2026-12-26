@@ -7,22 +7,29 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
-/// A copy of a Linux corpus dump that lacks the IL of the program, but not its metadata, as the heap dumps that Windows
-/// writes do, on a computer without the program's files.
+/// A copy of a corpus dump on a computer without the program's files, that lacks the IL of the program, and its metadata too
+/// where a test says so. Linux writes both into a dump, so they are taken out there; the heap dumps that Windows writes have
+/// neither, and macOS writes both.
 /// </summary>
 internal sealed class DumpWithoutCode : IDisposable
 {
     private const ulong PageSize = 0x1000;
     private readonly MovedDump _moved;
 
-    public DumpWithoutCode(CorpusCase corpusCase)
+    public DumpWithoutCode(CorpusCase corpusCase, bool withNames = true)
     {
-        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        Assert.SkipUnless(OperatingSystem.IsLinux() || !withNames, "Memory is taken out of a Linux dump only.");
         List<(ulong Start, ulong End)> code = [];
         using (OpenDump dump = corpusCase.Open())
         {
-            foreach (ClrModule module in dump.Runtime.EnumerateModules().Where(static m => CodeReader.IsOfProgram(m) && m.ImageBase != 0 && m.MetadataLength != 0))
+            foreach (ClrModule module in dump.Runtime.EnumerateModules().Where(static m => OperatingSystem.IsLinux() && CodeReader.IsOfProgram(m) && m.ImageBase != 0 && m.MetadataLength != 0))
             {
+                if (!withNames)
+                {
+                    code.Add((module.ImageBase, PageEnd(module.ImageBase + module.Size)));
+                    continue;
+                }
+
                 // The first page has the headers. The IL is before the metadata, and what comes after is of no use here.
                 code.Add((module.ImageBase + PageSize, module.MetadataAddress / PageSize * PageSize));
                 code.Add((PageEnd(module.MetadataAddress + module.MetadataLength), PageEnd(module.ImageBase + module.Size)));
@@ -30,9 +37,12 @@ internal sealed class DumpWithoutCode : IDisposable
         }
 
         code.RemoveAll(static c => c.Start >= c.End);
-        Assert.NotEmpty(code);
+        Assert.Equal(OperatingSystem.IsLinux(), code.Count > 0);
         _moved = new MovedDump(corpusCase.DumpPath);
-        DumpMemory.Hide(_moved.Path, code);
+        if (code.Count > 0)
+        {
+            DumpMemory.Hide(_moved.Path, code);
+        }
     }
 
     /// <summary>Gets the path of the copy.</summary>

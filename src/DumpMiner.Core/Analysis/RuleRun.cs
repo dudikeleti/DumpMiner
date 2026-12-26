@@ -143,7 +143,7 @@ public enum OutcomeReason
 
     /// <summary>
     /// The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a
-    /// stretch of its heap, or it lacks threads that the runtime counts, or names of types or methods. An intact copy can decide.
+    /// stretch of its heap, or it lacks threads that the runtime counts, or their stacks. An intact copy can decide.
     /// </summary>
     DumpDamaged,
 

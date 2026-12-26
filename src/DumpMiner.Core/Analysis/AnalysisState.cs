@@ -5,6 +5,7 @@ using System.Globalization;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -118,8 +119,17 @@ internal sealed class AnalysisState : IDisposable
         return heap.Shortfall(rule.HeapAccess) is { } code ? (code, heap.Explain(code))
             : heap.Damage is { } damage ? (OutcomeReason.DumpDamaged, damage.ToString())
             : Session is not null && LostOfThreads() is { } lost ? (OutcomeReason.DumpDamaged, $"the dump is damaged: {lost}")
+            : FilesOfNames(rule) is { Length: > 0 } files
+                ? (OutcomeReason.ImageNotFound, $"neither the dump nor this machine has the code of {RuleSupport.List(files)}, so a check that looks for a type or a method by its name can miss {(files.Length == 1 ? "those of that file" : "those of these files")}")
             : null;
     }
+
+    // The missing files of .NET that would name types of the objects that a rule reads, and methods on the stacks.
+    private string[] FilesOfNames(RuleDescriptor rule) => Session is null ? [] :
+    [
+        .. (rule.Cost == RuleCost.Heap && HeapState.Walkable == true ? Stacks.FilesOfNames.Union(Instances.FilesOfNames, StringComparer.OrdinalIgnoreCase) : Stacks.FilesOfNames)
+            .Where(RuleSupport.IsDotNetModule).Order(StringComparer.OrdinalIgnoreCase),
+    ];
 
     // What every rule reads: the threads, the methods on their stacks, and the fields of the runtime library's objects.
     private string? LostOfThreads() => BasicTypeTable.LacksLibrary(Runtime)
@@ -130,8 +140,6 @@ internal sealed class AnalysisState : IDisposable
             { LostThreads: 1 } => "it lacks 1 of the managed threads that the runtime counts",
             { LostThreads: > 1 and var threads } => string.Create(CultureInfo.InvariantCulture, $"it lacks {threads:N0} of the managed threads that the runtime counts"),
             { LostStacks: > 0 and var stacks } => string.Create(CultureInfo.InvariantCulture, $"the methods that {stacks:N0} {(stacks == 1 ? "thread runs" : "threads run")} cannot be found"),
-            { UnnamedMethods: 1 } => "it gives no name for 1 method on its threads' stacks",
-            { UnnamedMethods: > 1 and var methods } => string.Create(CultureInfo.InvariantCulture, $"it gives no names for {methods:N0} methods on its threads' stacks"),
             _ => null,
         };
 

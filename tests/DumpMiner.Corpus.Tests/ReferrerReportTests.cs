@@ -221,7 +221,7 @@ public sealed class ReferrerReportTests
     // name can be at more than one offset. A name can hold dots itself, as that of an explicitly implemented property,
     // such as Http1Connection's IHostContextContainer<TContext>.HostContext, does.
     private static IEnumerable<int> FieldOffsets(ClrType type, string path) =>
-        type.Fields.SelectMany(f => HeapGraph.FieldName(f.Name) is var name && name == path ? [f.Offset]
+        type.Fields.SelectMany(f => HeapGraph.FieldName(f) is var name && name == path ? [f.Offset]
             : path.StartsWith($"{name}.", StringComparison.Ordinal) && f.Type is { } inner ? FieldOffsets(inner, path[(name.Length + 1)..]).Select(o => f.Offset + o)
             : []);
 

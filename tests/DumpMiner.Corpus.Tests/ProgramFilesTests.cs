@@ -50,6 +50,8 @@ public sealed class ProgramFilesTests
 
     public static TheoryData<string> Cases => [.. Scenarios.Keys.SelectMany(CorpusCase.IdsOf)];
 
+    public static TheoryData<string> AllCases => CorpusCase.Ids();
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void With_the_programs_folder_the_analysis_is_that_of_the_computer_that_wrote_the_dump(string id)
@@ -90,6 +92,41 @@ public sealed class ProgramFilesTests
         using var without = new DumpWithoutCode(corpusCase);
 
         Assert.Equal(Scenarios[corpusCase.Scenario].ToHashSet(), SaidOtherwise(Analyze(corpusCase, corpusCase.DumpPath), Analyze(corpusCase, without.Path), corpusCase.ProgramFile));
+    }
+
+    /// <summary>A computer without the program's files often has none of the names in them either: a heap dump of Windows lacks those.</summary>
+    [Theory]
+    [MemberData(nameof(AllCases))]
+    public void Without_the_names_of_the_program_no_problem_is_ruled_out_or_made_up_in_silence(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "A dump of macOS has the program's files, so nothing is missing without them.");
+        var corpusCase = CorpusCase.Load(id);
+        using var without = new DumpWithoutCode(corpusCase, withNames: false);
+        AnalysisReport here = Analyze(corpusCase, corpusCase.DumpPath);
+        AnalysisReport there = Analyze(corpusCase, without.Path);
+
+        Assert.All(here.Rules.Zip(there.Rules), rules =>
+        {
+            (RuleRun before, RuleRun after) = rules;
+            int found = here.Findings.Count(f => f.RuleId == before.RuleId);
+            Finding[] findings = [.. there.Findings.Where(f => f.RuleId == before.RuleId)];
+            string what = $"{before.RuleId} was {before.Outcome} with {found} findings and is {after.Outcome} ({after.ReasonCode}) with {findings.Length}: {after.Message}";
+            if (findings.Length == 0)
+            {
+                Assert.True(after.Outcome == before.Outcome || (after.Outcome, after.ReasonCode) is (RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound), what);
+                Assert.True(after.Outcome == before.Outcome || NamesMissingCode(after.Message), what);
+            }
+            else if (findings.Length < found)
+            {
+                Assert.True(findings.All(f => NamesMissingCode(Said(there, f))), what);
+            }
+            else if (findings.Length > found)
+            {
+                Assert.True(findings.Count(f => NamesMissingCode(Said(there, f))) >= findings.Length - found, what);
+            }
+        });
+
+        static bool NamesMissingCode(string? text) => text?.Contains("either the dump nor this machine has the code of ", StringComparison.Ordinal) == true;
     }
 
     [Fact]
@@ -254,11 +291,11 @@ public sealed class ProgramFilesTests
             Assert.Contains("either the dump nor this machine has the code of ", text, StringComparison.Ordinal);
             Assert.Contains(application, text, StringComparison.Ordinal);
         }
-
-        static string Said(AnalysisReport report, Finding finding) => string.Join(
-            Environment.NewLine,
-            [finding.Message.Text, finding.Doubt, .. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().Select(static c => c.Title)]);
     }
+
+    private static string Said(AnalysisReport report, Finding finding) => string.Join(
+        Environment.NewLine,
+        [finding.Message.Text, finding.Doubt, .. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().Select(static c => c.Title)]);
 
     private static ProgramFileNotFound FromFile(string name, bool otherBuild) => new(name, otherBuild) { LoadedFromMemory = false, Count = 1 };
 

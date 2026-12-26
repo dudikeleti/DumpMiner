@@ -524,7 +524,7 @@ internal sealed class HeapGraph
     /// (<c>Namespace.Type.Field</c>); null for an array element or when it cannot be found.
     /// </summary>
     internal string? FieldId(ulong referrer, ulong target) =>
-        FieldTo(referrer, target) is { ContainingType.DisplayName: { } type } field ? $"{type}.{FieldName(field.Name)}" : null;
+        FieldTo(referrer, target) is { ContainingType.DisplayName: { } type } field ? $"{type}.{FieldName(field)}" : null;
 
     /// <summary>Describes a chain of references from a root, naming the field behind each step.</summary>
     internal ObjectPathEvidence DescribePath(HeapRoot root, IReadOnlyList<ulong> path, string title)
@@ -536,7 +536,7 @@ internal sealed class HeapGraph
             {
                 Address = Hex.Address(path[i]),
                 Type = _heap.GetObjectType(path[i])?.DisplayName ?? UnknownType,
-                Field = i == 0 ? null : FieldTo(path[i - 1], path[i]) is { } field ? FieldName(field.Name) : null,
+                Field = i == 0 ? null : FieldTo(path[i - 1], path[i]) is { } field ? FieldName(field) : null,
             });
         }
 
@@ -549,13 +549,15 @@ internal sealed class HeapGraph
     /// <c>&lt;Name&gt;k__BackingField</c>, and the parameter of a primary constructor that the type's members use,
     /// <c>&lt;name&gt;P</c>.
     /// </summary>
-    internal static string FieldName(string? name) => name switch
+    internal static string FieldName(string name) => name switch
     {
-        null => "?",
         ['<', .. var rest] when rest.IndexOf(">k__BackingField", StringComparison.Ordinal) is var end and > 0 => rest[..end],
         ['<', .. { Length: > 0 } parameter, '>', 'P'] when !parameter.Contains('>') => parameter,
         _ => name,
     };
+
+    /// <summary>A field's name, or its metadata token when neither the dump nor this machine has the metadata that names it.</summary>
+    internal static string FieldName(ClrField field) => field.Name is { } name ? FieldName(name) : $"0x{field.Token:x8}";
 
     // Static fields, those of the types made of generic ones last, then [ThreadStatic] fields. ClrMD lists no root for the value a thread holds in a [ThreadStatic]
     // field, which keeps it alive while the thread runs, so each such value is a root of its own. A module lists one
@@ -1232,11 +1234,11 @@ internal sealed class HeapGraph
         Dictionary<ClrThread, ClrStackFrame[]> frameLists = stacks.ToDictionary(static s => s.Thread, static s => s.Listed ? ThreadWalk.Frames(s.Thread, maxFrames: ClrMapping.MaxStackDepth).ToArray() : []);
 
         // What the program's Main holds is followed before the other stacks, so that whatever it leads to is known by it.
-        ClrThread? main = stacks.Select(static s => s.Thread).FirstOrDefault(t => EntryPointFrame(frameLists[t]) is not null);
-        bool mainOnlyWaits = main is not null && !RunsMoreThanMain(frameLists[main]);
+        (ClrThread? main, ClrStackFrame? entryPoint) = stacks.Select(s => (s.Thread, Frame: EntryPointFrame(frameLists[s.Thread]))).FirstOrDefault(static s => s.Frame is not null);
+        bool mainOnlyWaits = main is not null && !RunsMoreThanMain(frameLists[main], entryPoint!);
         if (main is not null && !mainOnlyWaits)
         {
-            AddVariablesOfMain(main, session, EntryPointFrame(frameLists[main])!, pending);
+            AddVariablesOfMain(main, session, entryPoint!, pending);
         }
 
         RuntimeDataDescriptor? descriptor = RuntimeDataDescriptor.TryRead(_reader, runtime.ClrInfo.ContractDescriptorAddress);
@@ -1341,13 +1343,14 @@ internal sealed class HeapGraph
         frames.Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null)
             .Reverse()
             .SkipWhile(static f => f.Method is { Name: "CallEntryPoint", Type.Name: "System.Environment" })
-            .FirstOrDefault() is { Method.Name: { } name } outermost && ThreadTable.IsEntryPointName(name) ? outermost : null;
+            .FirstOrDefault() is { Method: { } method } outermost && ThreadTable.IsEntryPointName(ClrMapping.MethodName(method)) ? outermost : null;
 
     // Whether Main is in a call of another method of the program: not while it only waits, for its application to stop or
     // for its own async part.
-    private static bool RunsMoreThanMain(ClrStackFrame[] frames) =>
+    private static bool RunsMoreThanMain(ClrStackFrame[] frames, ClrStackFrame entryPoint) =>
         frames.Length == ClrMapping.MaxStackDepth ||
-        frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is { Name: { } name } method && !ThreadTable.IsEntryPointName(name) && ClrTasks.IsProgramMethod(ClrMapping.MethodName(method)));
+        frames.Where(f => f != entryPoint && f.Kind == ClrStackFrameKind.ManagedMethod).Select(static f => f.Method).OfType<ClrMethod>().Select(ClrMapping.MethodName)
+            .Any(static name => ClrTasks.IsProgramMethod(name) && (ClrMapping.IsToken(name) || !ThreadTable.IsEntryPointName(name)));
 
     // Each reference has its frame, also when a method that the frame calls saved its register. The scan of the stack comes
     // to the same words later: the first of each is the reference followed here.
@@ -1836,7 +1839,7 @@ internal sealed class HeapGraph
     private static IEnumerable<(string Name, ClrThreadStaticField Field)> StructFields(ClrType type) =>
         type.ThreadStaticFields.Where(static f => f.ElementType == ClrElementType.Struct).Select(f => (QualifiedName(type, f), f));
 
-    private static string QualifiedName(ClrType type, ClrField field) => $"{type.DisplayName}.{FieldName(field.Name)}";
+    private static string QualifiedName(ClrType type, ClrField field) => $"{type.DisplayName}.{FieldName(field)}";
 
     /// <summary>The static field that a root's name gives, with the type that declares it; null when no type of the program has it.</summary>
     internal (ClrType Type, ClrField Field)? StaticFieldOf(string rootName) => _heap.Runtime.EnumerateModules().SelectMany(TypesWithStaticFields).Concat(_ofGenericTypes)

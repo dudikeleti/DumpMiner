@@ -418,11 +418,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   stack. For Control Flow Guard's check of such a jump, it named the call before it.
 - `analyze` could report a leak that is not there, or rule a problem out, in a dump that is
   damaged but opens, such as a file of which a part was not copied and reads as zeros: the
-  objects that the lost part held looked like garbage. The checks now find that objects,
-  managed threads, or the names of types and methods are lost, and say that they cannot
-  decide, and why (`dump-damaged`). DM0013 no longer says that a thread which the damaged
-  dump does not list "runs no managed code", and a method whose name is lost shows as its
-  module and token in place of `?.{error}`.
+  objects that the lost part held looked like garbage. The checks now find that objects
+  or managed threads are lost, and say that they cannot decide, and why (`dump-damaged`).
+  DM0013 no longer says that a thread which the damaged dump does not list "runs no
+  managed code".
 - On such a dump, `types`, `retained`, `whatif`, `strings`, `objects`, `query`, `fields`,
   `roots`, `referrers`, `exceptions` and `async` gave the numbers of what was left of the
   heap as `complete`. They now give them as `partial` with the reason `dump-damaged`, and
@@ -439,6 +438,15 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   the dump nor this machine has the code that would show whether it is a lock. It now says
   that it cannot decide, and which file is missing (`image-not-found`). A finding of DM0001
   says when it lacks the code that would show whether a catch block already runs.
+- A Windows heap dump holds neither the code nor the names in the program's files. On a
+  computer without those files, the program's types had no names and no fields, so
+  references between its objects were lost, `types` counted all of its types as one, and
+  the checks ruled out leaks and async hangs that they find with the files. Types, fields,
+  static values and references are now read from the runtime's own records in the dump and
+  are the same as with the files. What has no name there is shown by its token, such as
+  `Shop.dll!0x02000005`. A check that needs a name to decide says so, and which file is
+  missing (`image-not-found`)
+  ([a dump from another computer](docs/dump-access.md#a-dump-from-another-computer)).
 - A dump did not open when it lacked the page in which the runtime keeps the record of its
   first assembly, also when it lacked a part of its heap besides.
 - `stack` said of a stub that .NET makes, such as the one that resumes an async method on

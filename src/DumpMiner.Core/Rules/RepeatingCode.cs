@@ -55,7 +55,17 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
     /// </summary>
     public bool? WaitsInLoop(ClrObject call)
     {
-        if (ClrTasks.StateMachineIn(call) is not { } machine || machine.Type.GetFieldByName(State) is not { ElementType: ClrElementType.Int32 } field ||
+        if (ClrTasks.StateMachineIn(call) is not { } machine)
+        {
+            return false;
+        }
+
+        if (MetadataNames.MissingFileOf(machine.Type) is not null)
+        {
+            return NotKnown(call);
+        }
+
+        if (machine.Type.GetFieldByName(State) is not { ElementType: ClrElementType.Int32 } field ||
             field.Read<int>(machine.Address, machine.Interior) is not (>= 0 and var state))
         {
             return false;
@@ -70,6 +80,9 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
 
         return loops;
     }
+
+    /// <summary>Adds the file with the async method of a call to <see cref="Missing"/>, as the answer to a question about its loop.</summary>
+    public bool? NotKnown(ClrObject call) => ClrTasks.StateMachineIn(call) is { } machine ? NotKnown(machine.Type.Module) : null;
 
     private bool? NotKnown(ClrModule module)
     {

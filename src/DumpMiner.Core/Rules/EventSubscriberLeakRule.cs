@@ -68,10 +68,11 @@ internal sealed class EventSubscriberLeakRule : IRule
         ReferenceGraph graph = dominators.Graph;
         List<BusyEvent> events = BusyEvent.Of(heap, graph, heap.MulticastDelegates.Where(static d => d.Invocations >= MinLeakedSubscribers && !d.Root.IsPassing));
         HashSet<int> delegateLists = [.. heap.MulticastDelegates.Select(d => ClrDelegates.InvocationList(heap.GetObject(d.Address), d.Layout)).OfType<ulong>().Select(graph.NodeOf)];
-        List<HandlerList> lists = SubscriptionLists.Find(heap, dominators, delegateLists, MinLeakedSubscribers, cancellationToken);
+        ILookup<bool, HandlerList> found = SubscriptionLists.Find(heap, dominators, delegateLists, MinLeakedSubscribers, cancellationToken).ToLookup(static l => l.Missing is null);
+        List<HandlerList> lists = [.. found[true]];
         List<SubscriptionSource> sources = [.. events, .. lists];
         List<Finding> unread = [.. ChannelsLeftBehind.Find(context, MinLeakedSubscribers, cancellationToken).Take(MaxFindings)];
-        if (sources.Count == 0)
+        if (sources.Count == 0 && !found[false].Any())
         {
             if (unread.Count > 0)
             {
@@ -81,14 +82,21 @@ internal sealed class EventSubscriberLeakRule : IRule
             return new RuledOut($"No event, cancellation token or list of handlers has {Count(MinLeakedSubscribers)} or more subscribers.");
         }
 
-        List<Subscription> subscriptions = EventSubscribers.Read(heap, dominators, sources, MinLeakedSubscribers, cancellationToken);
         long threshold = SignificantBytes(heap.LiveBytes);
-        IReadOnlyList<EventLeak> held = EventRetention.Find(
-            graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, new AsyncRoles(heap, graph).Of, subscriptions, MinLeakedSubscribers, MaxFindings + lists.Count, cancellationToken);
+        var roles = new AsyncRoles(heap, graph);
+        IReadOnlyList<EventLeak> held = HeldBy(sources);
         EventLeak[] leaks = [.. held.Where(l => l.Bytes >= threshold || l.Events.Any(e => IsCertain(sources[e.Event], graph.Types[l.Type]))).Take(MaxFindings)];
+        (int Objects, string Text)? notChecked = NotChecked();
         if (leaks.Length + unread.Count > 0)
         {
-            return new Detected([.. leaks.Select(l => Report(context, heap, graph, sources, l)).Concat(unread).Take(MaxFindings)]);
+            string[] notCheckedIds = notChecked is not { } other || leaks.Length == 0 ? [] :
+                [context.AddEvidence(new CounterEvidence { Title = other.Text, Name = "subscribers-not-checked", Value = other.Objects, Unit = CounterUnit.Count })];
+            return new Detected([.. leaks.Select(l => Report(context, heap, graph, sources, l, notCheckedIds)).Concat(unread).Take(MaxFindings)]);
+        }
+
+        if (notChecked is { Text: var unknown })
+        {
+            return new Inconclusive(OutcomeReason.ImageNotFound, unknown);
         }
 
         if (held is [var largest, ..])
@@ -101,6 +109,22 @@ internal sealed class EventSubscriberLeakRule : IRule
         }
 
         return new RuledOut(NoLeak(events.Count, lists.Count));
+
+        IReadOnlyList<EventLeak> HeldBy(List<SubscriptionSource> all) => EventRetention.Find(
+            graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, roles.Of, EventSubscribers.Read(heap, dominators, all, MinLeakedSubscribers, cancellationToken), MinLeakedSubscribers,
+            MaxFindings + all.Count - events.Count, cancellationToken);
+
+        // The largest leak that would be one if a name that the dump lacks said that what holds it has subscriptions.
+        (int Objects, string Text)? NotChecked()
+        {
+            List<SubscriptionSource> all = [.. sources, .. found[false]];
+            return (found[false].Any() ? HeldBy(all) : held)
+                .Where(l => !leaks.Any(r => r.Type == l.Type) && !ClrClosures.IsClosure(graph.Types[l.Type]))
+                .SelectMany(static l => l.Events, (l, e) => (Leak: l, List: all[e.Event] as HandlerList))
+                .FirstOrDefault(static l => l.List?.NamedBy is not null) is ({ } leak, { } list)
+                ? (leak.Subscribers.Count, $"{Count(leak.Subscribers.Count)} {graph.Types[leak.Type].DisplayName} objects are kept alive only by the delegates in {list.Name}, but neither the dump nor this machine has the code of {list.NamedBy}, whose names would show whether that is a list of subscriptions.")
+                : null;
+        }
     }
 
     // Of a lambda that captured no object of the program, only the list tells what it is for: a weak event, for one, keeps
@@ -119,7 +143,7 @@ internal sealed class EventSubscriberLeakRule : IRule
         return $"{busy} {Count(MinLeakedSubscribers)} or more subscribers, but {(lists == 0 ? "events" : "they")} alone keep no {Count(MinLeakedSubscribers)} subscribers of one type alive.";
     }
 
-    private static Finding Report(RuleContext context, HeapGraph heap, ReferenceGraph graph, List<SubscriptionSource> sources, EventLeak leak)
+    private static Finding Report(RuleContext context, HeapGraph heap, ReferenceGraph graph, List<SubscriptionSource> sources, EventLeak leak, string[] notCheckedIds)
     {
         string typeName = TypeName(leak.Type);
         string shortName = ShortName(typeName);
@@ -192,7 +216,7 @@ internal sealed class EventSubscriberLeakRule : IRule
                 new MessageArgument { Text = Bytes(leak.Bytes), ExactText = ExactBytes(leak.Bytes), EvidenceId = bytesId },
             ],
             subjects: [Subject.Type(typeName), .. leak.Events.SelectMany(e => sources[e.Event].Fields(heap)).Distinct()],
-            evidenceIds: [.. pathIds, countId, .. shareIds, bytesId, .. otherIds, .. StackGapEvidence(context, heap)],
+            evidenceIds: [.. pathIds, countId, .. shareIds, bytesId, .. otherIds, .. notCheckedIds, .. StackGapEvidence(context, heap)],
             messageFormat: names.Length switch
             {
                 1 => onlyEvents ? null : ByOneSubscription,

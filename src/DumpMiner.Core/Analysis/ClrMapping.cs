@@ -34,7 +34,12 @@ internal static class ClrMapping
 
     /// <summary>A method's type and name, or, where the dump lacks its name, what tells it from every other method: <c>Shop.dll!0x060004a2</c>.</summary>
     public static string MethodName(ClrMethod method) =>
-        IsNamed(method) ? $"{method.Type.DisplayName ?? "?"}.{method.Name ?? "?"}" : $"{FileName(method.Type.Module.Name) ?? "?"}!0x{method.MetadataToken:x8}";
+        (IsNamed(method) ? method.Name ?? "?" : MetadataNames.Of(method)) is { } name
+            ? $"{method.Type.DisplayName ?? "?"}.{name}"
+            : $"{FileName(method.Type.Module.Name) ?? "?"}!0x{method.MetadataToken:x8}";
+
+    /// <summary>Whether what <see cref="MethodName"/> gave a method is its token, since the dump lacks its name.</summary>
+    public static bool IsToken(string methodName) => methodName.LastIndexOf("!0x06", StringComparison.Ordinal) is > 0 and var at && at == methodName.Length - "!0x06000000".Length;
 
     /// <summary>The object, when it is one; null for a stale address, such as a handle's object once it was collected.</summary>
     public static ObjectRef? Reference(ClrObject obj) =>
@@ -59,6 +64,7 @@ internal static class ClrMapping
             Name = MethodName(method),
             Module = FileName(method.Type.Module.Name),
             InstructionPointer = Hex.Address(frame.InstructionPointer),
+            IsMadeByCompiler = ClrClosures.IsMadeForUnnamed(method),
         },
         { Kind: ClrStackFrameKind.Runtime } => new Frame
         {

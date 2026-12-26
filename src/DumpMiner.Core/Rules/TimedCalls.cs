@@ -259,7 +259,7 @@ internal sealed class TimedCalls
             return;
         }
 
-        foreach (ClrInstanceField field in type.Fields.Where(static f => f.IsObjectReference))
+        foreach (ClrInstanceField field in type.Fields.Where(static f => f is { IsObjectReference: true, Name: not null }))
         {
             ClrObject value = field.ReadObject(obj.Address, interior: false);
             if (value.Address == timer)
@@ -278,7 +278,7 @@ internal sealed class TimedCalls
     private void AddDelegate(TimedCallList calls, int list, int item, ClrObject @delegate, ClrObject state, int[] endedBy, ulong queue, TimedCallKind kind = TimedCallKind.Periodic)
     {
         ClrObject? target = ClrDelegates.Target(@delegate);
-        if (target is { Type.DisplayName: { } name } && !name.EndsWith("+<>c", StringComparison.Ordinal))
+        if (target is { Type: { DisplayName: { } name } targetType } && !ClrClosures.IsShared(targetType))
         {
             if (name.StartsWith(Rx, StringComparison.Ordinal))
             {
@@ -334,13 +334,13 @@ internal sealed class TimedCalls
                         links.Add((child, childWitness));
                     }
                 }
-                else if (_heap.GetObject(_graph.Address(child)) is var @delegate && ClrDelegates.Target(@delegate) is { Type.DisplayName: { } targetName })
+                else if (_heap.GetObject(_graph.Address(child)) is var @delegate && ClrDelegates.Target(@delegate) is { Type: { DisplayName: { } targetName } targetType })
                 {
                     if (targetName.StartsWith(Rx, StringComparison.Ordinal))
                     {
                         links.Add((child, childWitness));
                     }
-                    else if (ClrTasks.IsProgramMethod(targetName) && !targetName.EndsWith("+<>c", StringComparison.Ordinal))
+                    else if (ClrTasks.IsProgramMethod(targetName) && !ClrClosures.IsShared(targetType))
                     {
                         calls.Calls.Add(new TimedCall(new ListedHandler(list, item, @delegate, childWitness, endedBy), Method: null, TimedCallKind.Periodic, queue));
                     }
@@ -358,7 +358,7 @@ internal sealed class TimedCalls
         }
 
         List<int> endedBy = state.TryReadObjectField("_owner", out ClrObject periodicTimer) && _graph.NodeOf(periodicTimer.Address) is >= 0 and var owner ? [owner] : [];
-        (ClrObject Object, string Method)? outermost = null;
+        (ClrObject[] Objects, ClrObject Call, string Method)? outermost = null;
         bool? loops = kind == TimedCallKind.Loop;
         for (int i = 0; i < MaxCalls; i++)
         {
@@ -370,7 +370,7 @@ internal sealed class TimedCalls
 
             if (ClrTasks.AsyncMethod(name) is { } method)
             {
-                outermost = ClrTasks.IsProgramMethod(method) && ObjectOf(call) is { } runsOn ? (runsOn, method) : null;
+                outermost = ClrTasks.IsProgramMethod(method) && ObjectsOf(call) is { Length: > 0 } runsOn ? (runsOn, call, method) : null;
                 loops = loops == true ? true : loops | _code!.WaitsInLoop(call);
             }
 
@@ -388,10 +388,10 @@ internal sealed class TimedCalls
             call = only;
         }
 
-        if (outermost is { } loop && ListFor(loops) is { } calls)
+        if (outermost is { } loop && ListFor(loops != false && loop.Objects.Length > 1 ? _code?.NotKnown(loop.Call) : loops) is { } calls)
         {
             calls.Loops.UnionWith(endedBy);
-            calls.Calls.Add(new TimedCall(new ListedHandler(list, item, loop.Object, WitnessOf(_graph.NodeOf(loop.Object.Address), item), endedBy), loop.Method, kind, queue));
+            calls.Calls.AddRange(loop.Objects.Select(o => new TimedCall(new ListedHandler(list, item, o, WitnessOf(_graph.NodeOf(o.Address), item), endedBy), loop.Method, kind, queue)));
         }
     }
 
@@ -422,17 +422,18 @@ internal sealed class TimedCalls
         return null;
     }
 
-    // The object whose method an async call runs, or for a static method the one object of the program that it uses.
-    private static ClrObject? ObjectOf(ClrObject call)
+    // The object whose method an async call runs, or for a static method the one object of the program that it uses. All that
+    // it uses when neither the dump nor this machine has the names that would tell: one of them is it.
+    private static ClrObject[] ObjectsOf(ClrObject call)
     {
         if (ClrTasks.StateMachineIn(call) is not { } machine)
         {
-            return null;
+            return [];
         }
 
         if (machine.Type.GetFieldByName(ClrClosures.This) is { IsObjectReference: true } self)
         {
-            return self.ReadObject(machine.Address, machine.Interior) is { IsValid: true, Type: not null } runsOn ? runsOn : null;
+            return self.ReadObject(machine.Address, machine.Interior) is { IsValid: true, Type: not null } runsOn ? [runsOn] : [];
         }
 
         ClrObject[] used =
@@ -442,7 +443,7 @@ internal sealed class TimedCalls
                 .Where(static o => o is { IsValid: true, Type.DisplayName: { } name } && ClrTasks.IsProgramMethod(name) && !ClrDelegates.IsDelegate(o.Type))
                 .DistinctBy(static o => o.Address),
         ];
-        return used is [var only] ? only : null;
+        return used.Length == 1 || MetadataNames.MissingFileOf(machine.Type) is not null ? used : [];
     }
 
     // The timers of WPF and Avalonia: a list of their dispatcher holds each that runs, and its Tick event what it calls.

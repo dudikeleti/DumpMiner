@@ -22,8 +22,7 @@ internal readonly record struct UnreadStretch(ulong Start, ulong End, GCSegmentK
 /// </summary>
 /// <param name="LostBytes">The bytes of the heap in which no object can be read although objects were there.</param>
 /// <param name="LostStacks">The managed threads whose stacks are lost, or that the dump no longer lists.</param>
-/// <param name="UnnamedObjects">The objects whose type the dump gives no name, so no check knows them.</param>
-internal sealed record HeapDamage(long LostBytes, int LostStacks, long UnnamedObjects)
+internal sealed record HeapDamage(long LostBytes, int LostStacks)
 {
     /// <summary>
     /// A smaller stretch does not count: it is an object that was overwritten in the process, whose references are few, and not
@@ -44,7 +43,7 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks, long UnnamedOb
         MemoryRange[] contexts = walk.Unread.Count == 0 ? [] : [.. heap.EnumerateAllocationContexts().OrderBy(static c => c.Start)];
         ulong[]? handles = null;
         long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, IsReferredTo));
-        return lost == 0 && lostStacks == 0 && walk.UnnamedObjects == 0 ? null : new HeapDamage(lost, lostStacks, walk.UnnamedObjects);
+        return lost == 0 && lostStacks == 0 ? null : new HeapDamage(lost, lostStacks);
 
         bool IsReferredTo(ulong start, ulong end)
         {
@@ -101,7 +100,5 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks, long UnnamedOb
     /// <summary>What is lost, as a clause that fits after "because".</summary>
     public override string ToString() => LostBytes > 0
         ? $"the dump is damaged: in {HeapFindings.Bytes(LostBytes)} of its heap no object can be read, as when a file was copied in part, so a heap walk misses objects"
-        : LostStacks > 0 ? $"the dump is damaged: it lacks the stacks of {RuleSupport.Count(LostStacks, "thread", "threads")}, so an object that only they hold looks like garbage"
-        : UnnamedObjects == 1 ? "the dump is damaged: it gives no name for the type of 1 object, so a check that looks for a type can miss it"
-        : string.Create(CultureInfo.InvariantCulture, $"the dump is damaged: it gives no name for the types of {UnnamedObjects:N0} objects, so a check that looks for a type can miss them");
+        : $"the dump is damaged: it lacks the stacks of {RuleSupport.Count(LostStacks, "thread", "threads")}, so an object that only they hold looks like garbage";
 }

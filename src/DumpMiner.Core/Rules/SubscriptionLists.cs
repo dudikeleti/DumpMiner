@@ -20,8 +20,10 @@ internal sealed class SubscriptionLists
     private const string RegisteredWait = "System.Threading.RegisteredWaitHandle";
     private const string RegisteredWaits = "the thread pool's list of registered waits";
 
-    // The key of the maps that the MVVM Toolkit's messenger keeps its recipients in.
+    // The key of the maps that the MVVM Toolkit's messenger keeps its recipients in. Without the names in the library's file,
+    // the maps are its arrays of structs: it has no others with many items.
     private const string Recipient = ".Mvvm.Messaging.StrongReferenceMessenger+Recipient";
+    private static readonly string[] MessengerFiles = ["CommunityToolkit.Mvvm.dll", "Microsoft.Toolkit.Mvvm.dll"];
 
     // The objects between a list and a delegate it leads to, such as the operators of an Rx query, and the entries of a
     // list looked at to tell whether it holds handlers.
@@ -46,7 +48,7 @@ internal sealed class SubscriptionLists
     private static readonly string[] SubscriptionWords = ["Subscri", "Handler", "Observer", "Listener", "Callback", "Registration", "Subject", "EventInvoke", "System.Reactive."];
 
     // Types that only pass on what they are part of: the field to name is above them.
-    private static readonly string[] PartPrefixes = ["System.Collections.", "System.Reactive.", "System.Threading.CancellationTokenSource", "CommunityToolkit.Mvvm.Messaging.", "Microsoft.Toolkit.Mvvm.Messaging."];
+    private static readonly string[] PartPrefixes = ["System.Collections.", "System.Reactive.", "System.Threading.CancellationTokenSource", "CommunityToolkit.Mvvm.Messaging.", "Microsoft.Toolkit.Mvvm.Messaging.", .. MessengerFiles.Select(static f => f + "!")];
 
     private readonly HeapGraph _heap;
     private readonly HeapDominators _dominators;
@@ -88,6 +90,9 @@ internal sealed class SubscriptionLists
 
         /// <summary>An object that can stand between a list and a delegate.</summary>
         Link,
+
+        /// <summary>An object that may be one, since neither the dump nor this machine has the file that names its type.</summary>
+        Unnamed,
     }
 
     /// <summary>The lists with at least <paramref name="minHandlers"/> handlers, in name order.</summary>
@@ -200,7 +205,7 @@ internal sealed class SubscriptionLists
                     helper.TryReadObjectField("_waitOrTimerCallback", out ClrObject callback) && callback.IsValid && ClrDelegates.IsDelegate(callback.Type!))
                 {
                     // A static method, and a lambda that captures nothing, work on the state.
-                    bool usesState = ClrDelegates.Target(callback) is not { Type.DisplayName: { } target } || target.EndsWith("+<>c", StringComparison.Ordinal);
+                    bool usesState = ClrDelegates.Target(callback) is not { Type: { } target } || ClrClosures.IsShared(target);
                     ClrObject called = usesState && helper.TryReadObjectField("_state", out ClrObject state) ? state : callback;
                     if (called is { IsValid: true, Type: not null } && _graph.NodeOf(called.Address) is >= 0 and var node)
                     {
@@ -220,7 +225,8 @@ internal sealed class SubscriptionLists
     {
         int[] items = _graph.Graph.Successors(array).ToArray();
         string type = _graph.Type(array)?.DisplayName ?? "";
-        bool messenger = type.Contains(Recipient, StringComparison.Ordinal);
+        string? library = _graph.Type(array)?.ComponentType is { IsValueType: true } entry ? MetadataNames.MissingFileOf(entry) : null;
+        bool messenger = type.Contains(Recipient, StringComparison.Ordinal) || MessengerFiles.Contains(library);
         List<ListedHandler> handlers = [];
         HashSet<ulong> inside = [];
         HashSet<int> read = [];
@@ -241,7 +247,7 @@ internal sealed class SubscriptionLists
             }
 
             int before = handlers.Count;
-            if (messenger && Kind(item) == TypeKind.Other)
+            if (messenger && (Kind(item) == TypeKind.Other || (Kind(item) == TypeKind.Unnamed && MetadataNames.MissingFileOf(_graph.Type(item)!) != library)))
             {
                 handlers.Add(new ListedHandler(array, item, _heap.GetObject(_graph.Address(item)), item));
             }
@@ -259,7 +265,8 @@ internal sealed class SubscriptionLists
                 _graph.Address(array), _graph.Address(array), [array], handlers, registered,
                 messenger ? SubscriptionKind.Recipients : type.Contains("System.Reactive.", StringComparison.Ordinal) || type.StartsWith("System.IObserver<", StringComparison.Ordinal) ? SubscriptionKind.Observers : SubscriptionKind.Handlers,
                 inside,
-                loose)
+                loose,
+                messenger ? null : inside.Select(address => _graph.Type(_graph.NodeOf(address))).OfType<ClrType>().Where(type => KindOf(type) == TypeKind.Unnamed).Select(MetadataNames.MissingFileOf).FirstOrDefault())
             : null;
     }
 
@@ -272,7 +279,7 @@ internal sealed class SubscriptionLists
             return Single(item, item).Select(d => new ListedHandler(array, item, d.Delegate, d.Witness));
         }
 
-        if (Kind(item) is not (TypeKind.Link or TypeKind.Array or TypeKind.Library))
+        if (Kind(item) is not (TypeKind.Link or TypeKind.Array or TypeKind.Library or TypeKind.Unnamed))
         {
             return [];
         }
@@ -293,7 +300,7 @@ internal sealed class SubscriptionLists
             {
                 TypeKind kind = Kind(child);
                 bool isDelegate = kind == TypeKind.Delegate || (isLibrary && kind == TypeKind.Factory);
-                if (!(isDelegate || kind is TypeKind.Link or TypeKind.Array || (isLibrary && kind == TypeKind.Library)) || !IsOnlyFor(child, seen) || !seen.Add(child))
+                if (!(isDelegate || kind is TypeKind.Link or TypeKind.Array or TypeKind.Unnamed || (isLibrary && kind == TypeKind.Library)) || !IsOnlyFor(child, seen) || !seen.Add(child))
                 {
                     continue;
                 }
@@ -343,7 +350,7 @@ internal sealed class SubscriptionLists
         return
         [
             .. found.Select(list => (List: list, Owner: OwnerOf(list, holders)))
-                .GroupBy(static l => (l.Owner.Name, l.Owner.IsField, l.List.Kind))
+                .GroupBy(static l => (l.Owner.Name, l.Owner.IsField, l.List.Kind, l.List.Missing))
                 .OrderBy(static g => g.Key.Name, StringComparer.Ordinal).ThenBy(static g => g.Key.Kind)
                 .Select(g => new HandlerList(
                     g.Key.Name,
@@ -355,7 +362,8 @@ internal sealed class SubscriptionLists
                     g.Select(static l => l.Owner.Address).Distinct().Count(),
                     [.. g.SelectMany(static l => l.List.Handlers)],
                     g.All(static l => l.List.IsLoose),
-                    Chains(g.Select(static l => l.List), holders))),
+                    Chains(g.Select(static l => l.List), holders),
+                    g.Key.Missing)),
         ];
     }
 
@@ -448,6 +456,7 @@ internal sealed class SubscriptionLists
         return name == CallbackNode ? TypeKind.Callback
             : QueuePrefixes.Any(p => name.StartsWith(p, StringComparison.Ordinal)) ? TypeKind.Queue
             : _heap.IsContainer(type) || IsNamedForSubscriptions(WithoutArguments(name)) ? TypeKind.Link
+            : MetadataNames.MissingFileOf(type) is not null && !ClrClosures.IsClosure(type) && !ClrClosures.IsShared(type) ? TypeKind.Unnamed
             : type.ContainsPointers && !ClrTasks.IsProgramMethod(name) && !ClrTasks.IsTask(type) && !name.StartsWith("System.Lazy<", StringComparison.Ordinal) ? TypeKind.Library
             : TypeKind.Other;
     }
@@ -488,5 +497,7 @@ internal sealed class SubscriptionLists
     /// <param name="Kind">What it is.</param>
     /// <param name="Inside">The objects between the list and the delegates.</param>
     /// <param name="IsLoose">As in <see cref="HandlerList"/>.</param>
-    private sealed record Found(ulong Address, ulong Container, IReadOnlyList<int> Lists, List<ListedHandler> Handlers, int Registered, SubscriptionKind Kind, HashSet<ulong> Inside, bool IsLoose);
+    /// <param name="Missing">As in <see cref="HandlerList"/>.</param>
+    private sealed record Found(
+        ulong Address, ulong Container, IReadOnlyList<int> Lists, List<ListedHandler> Handlers, int Registered, SubscriptionKind Kind, HashSet<ulong> Inside, bool IsLoose, string? Missing = null);
 }

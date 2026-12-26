@@ -51,14 +51,35 @@ internal sealed class MovedDump : IDisposable
             // A name can lie across two reads: the end of this one is looked through again with the next.
             bool isLast = data.Length < buffer.Length;
             int done = isLast ? data.Length : data.Length - overlap;
-            output.Write(data[..done]);
+            Write(output, data[..done]);
             if (isLast)
             {
+                output.SetLength(output.Position);
                 return;
             }
 
             data[done..].CopyTo(buffer);
             held = data.Length - done;
+        }
+    }
+
+    // Most of a dump is zeros, and those take no room on Linux and macOS where nothing is written.
+    private static void Write(FileStream output, ReadOnlySpan<byte> data)
+    {
+        const int Block = 64 * 1024;
+        while (data.Length > 0)
+        {
+            ReadOnlySpan<byte> block = data[..Math.Min(data.Length, Block - (int)(output.Position % Block))];
+            if (block.ContainsAnyExcept((byte)0))
+            {
+                output.Write(block);
+            }
+            else
+            {
+                output.Position += block.Length;
+            }
+
+            data = data[block.Length..];
         }
     }
 }

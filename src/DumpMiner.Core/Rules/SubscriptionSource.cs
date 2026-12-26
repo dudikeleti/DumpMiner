@@ -73,7 +73,9 @@ internal readonly record struct ListedHandler(int List, int Item, ClrObject Call
 /// <param name="Items">What its items call.</param>
 /// <param name="IsLoose">Whether its items are objects of libraries that say nothing of a subscription but the delegate in each.</param>
 /// <param name="Chains">For the node of each list, a chain of references from a root to it, or to what has the first item of a linked list.</param>
-internal sealed record HandlerList(string Name, SubscriptionKind Kind, bool IsField, long Count, int Objects, IReadOnlyList<ListedHandler> Items, bool IsLoose, IReadOnlyDictionary<int, RootChain> Chains) : SubscriptionSource(Name, Kind)
+/// <param name="Missing">The file whose names would show whether what stands between the list and its delegates are subscriptions, when neither the dump nor this machine has it.</param>
+internal sealed record HandlerList(
+    string Name, SubscriptionKind Kind, bool IsField, long Count, int Objects, IReadOnlyList<ListedHandler> Items, bool IsLoose, IReadOnlyDictionary<int, RootChain> Chains, string? Missing) : SubscriptionSource(Name, Kind)
 {
     public override long Count { get; } = Count;
 
@@ -84,6 +86,9 @@ internal sealed record HandlerList(string Name, SubscriptionKind Kind, bool IsFi
     /// else, such as a table of commands, so little memory held through one says nothing, unless its name says what it is.
     /// </summary>
     public bool IsCertain => Kind != SubscriptionKind.Handlers || IsMeter || (IsField && !IsLoose && (!ClrTasks.IsProgramMethod(Name) || SubscriptionLists.IsNamedForSubscriptions(Name[(Name.LastIndexOf('.') + 1)..])));
+
+    /// <summary>The file whose names would show whether it has subscriptions, when neither the dump nor this machine has it; null when it is known, or no name would.</summary>
+    public string? NamedBy => Missing ?? (Kind == SubscriptionKind.Handlers && IsField && !IsLoose && Name.LastIndexOf('.') is > 0 and var dot && Name.AsSpan(dot + 1).StartsWith("0x04") ? Name[..Name.IndexOf('!')] : null);
 
     // A meter calls the observable instruments made with it for as long as it lives: only its own Dispose ends that.
     private bool IsMeter => Name.StartsWith("System.Diagnostics.Metrics.", StringComparison.Ordinal);

@@ -54,7 +54,9 @@ internal sealed class ValueTaskWaits
 
             ClrObject source = kind switch
             {
-                WaiterKind.StateMachine => ClrTasks.CurrentAwaiter(task, state)?.Awaited ?? default,
+                WaiterKind.StateMachine => ClrTasks.StateMachineIn(task) is { } machine && MetadataNames.MissingFileOf(machine.Type) is not null
+                    ? SourceThatResumes(task)
+                    : ClrTasks.CurrentAwaiter(task, state)?.Awaited ?? default,
                 WaiterKind.RuntimeAsync => calls.Of(task)?.Awaited ?? default,
                 _ => task.TryReadObjectField("_source", out ClrObject wrapped) ? wrapped : default,
             };
@@ -121,7 +123,8 @@ internal sealed class ValueTaskWaits
     /// or the box of a method that returns a pooled <c>ValueTask</c>.
     /// </summary>
     public static bool IsAsyncMethod(ClrObject source) =>
-        source.Type is { } type && (type.GetFieldByName("<>t__builder") is not null || type.DisplayName?.Contains("+StateMachineBox<", StringComparison.Ordinal) == true);
+        source.Type is { } type && (type.GetFieldByName("<>t__builder") is not null || type.DisplayName?.Contains("+StateMachineBox<", StringComparison.Ordinal) == true
+            || (MetadataNames.MissingFileOf(type) is not null && ClrClosures.IsStateMachine(type)));
 
     /// <summary>
     /// Whether the source has not completed and holds each call that awaits it, to resume it when it does. False when it
@@ -131,7 +134,20 @@ internal sealed class ValueTaskWaits
     /// </summary>
     public bool IsPending(ClrObject source) =>
         source.Type is { } type && type.DisplayName != ClrTimers.PeriodicTimerState &&
-        WaitingFor(source.Address).All(call => Holds(type, source.Address, room: int.MaxValue, interior: false, call.Address, MaxStructDepth));
+        WaitingFor(source.Address).All(call => Resumes(source, type, call.Address));
+
+    // Without the metadata of the program's files no name tells the field with a call's awaiter. The source knows the call.
+    private static ClrObject SourceThatResumes(ClrObject call)
+    {
+        ClrObject machine = StateMachineObject(call) is not 0 and var address ? call.Type!.Heap.GetObject(address) : call;
+        return machine.EnumerateReferences(carefully: true)
+            .FirstOrDefault(held => held.Type is { } type && !ClrTasks.IsTask(type) && Resumes(held, type, call.Address) && (MetadataNames.MissingFileOf(type) is null || MetadataNames.Implements(type, "System.Threading.Tasks.Sources.IValueTaskSource")));
+    }
+
+    // The metadata also has the types of a source's fields. Without it, any field that holds the call tells.
+    private static bool Resumes(ClrObject source, ClrType type, ulong call) => MetadataNames.MissingFileOf(type) is null
+        ? Holds(type, source.Address, room: int.MaxValue, interior: false, call, MaxStructDepth)
+        : source.EnumerateReferences(carefully: true).Any(held => held.Address == call);
 
     private static bool Holds(ClrType type, ulong address, int room, bool interior, ulong call, int depth)
     {

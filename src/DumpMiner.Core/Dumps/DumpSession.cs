@@ -242,12 +242,22 @@ public sealed partial class DumpSession : IDisposable
                 EntryAssembly = DumpOrigin.EntryAssembly(target, kept),
             };
             var session = new DumpSession(dump, kept?.DataTarget ?? target, kept, keptDac, options.VerifyDacSignature, files, map, owned);
+            if (kept is not null)
+            {
+                MetadataNames.Add(session, kept);
+            }
+
             if (kept is not null && BasicTypeTable.IsMissing(kept) && session.Dac is { } dac)
             {
                 BasicTypeTable.Supply(kept, dac);
             }
 
             ProgramFiles? programFiles = ProgramFiles.Read(session, cancellationToken);
+            if (kept is not null && programFiles is { NotFound.Count: > 0 } && FieldRecords.Read(kept) is { } records)
+            {
+                owned.Add(records);
+            }
+
             session.Summary = dump with { ProgramFiles = programFiles, SymbolNotes = files.Notes };
             return session;
         }

@@ -72,8 +72,7 @@ public sealed class ThreadStacks
         bool isWindows = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows;
         LostStacks = activities.Count(a => ThreadWalk.IsLost(a.Thread) || (!isWindows
             && a.Frames.Any(static f => f.FrameName == HeapGraph.NativeCallFrame) && !a.Frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod)));
-        UnnamedMethods = activities.SelectMany(static a => a.Frames).Select(static f => f.Method).OfType<ClrMethod>()
-            .Where(static m => !ClrMapping.IsNamed(m)).Select(static m => m.MethodDesc).Distinct().Count();
+        FilesOfNames = activities.SelectMany(static a => a.Frames).Select(static f => f.Method).OfType<ClrMethod>().Select(MetadataNames.MissingFileOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         Groups = ordered;
         Activities = activities;
     }
@@ -91,11 +90,8 @@ public sealed class ThreadStacks
     /// </summary>
     internal int LostStacks { get; }
 
-    /// <summary>
-    /// The methods on the stacks that the dump gives no name, though it should: a damaged dump lacks the metadata of their
-    /// modules. A check that looks for a method by its name misses them.
-    /// </summary>
-    internal int UnnamedMethods { get; }
+    /// <summary>The files that would name methods on the stacks, which neither the dump nor this machine has.</summary>
+    internal IReadOnlySet<string> FilesOfNames { get; }
 
     /// <summary>Groups of threads with identical stacks, largest first.</summary>
     public IReadOnlyList<ThreadGroupEvidence> Groups { get; }

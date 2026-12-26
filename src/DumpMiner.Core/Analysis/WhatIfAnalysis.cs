@@ -230,7 +230,7 @@ public static class WhatIfAnalysis
             string name = OwnerSignature.NormalizeType(candidate.DisplayName ?? HeapGraph.UnknownType);
             foreach ((int cut, string cutType, string cutField) in fieldCuts)
             {
-                if (cutType != name || candidate.Fields.LastOrDefault(f => f.IsObjectReference && (f.Name == cutField || HeapGraph.FieldName(f.Name) == cutField)) is not { } field)
+                if (cutType != name || candidate.Fields.LastOrDefault(f => f.IsObjectReference && (f.Name == cutField || HeapGraph.FieldName(f) == cutField)) is not { } field)
                 {
                     continue;
                 }
