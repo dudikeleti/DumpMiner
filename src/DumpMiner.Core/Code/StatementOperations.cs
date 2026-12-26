@@ -61,6 +61,15 @@ internal static class StatementOperations
         return found;
     }
 
+    /// <summary>
+    /// Whether the native code can hold a method that is not among the operations listed of it: one that a call reaches by an
+    /// object whose type the code does not tell, which the compiler can have learned while the program ran.
+    /// </summary>
+    public static bool MayHide(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions) =>
+        // The end of a foreach disposes a struct, which has no object that decides what runs.
+        operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { IsVirtual: true, Name: var name } } call && !(name == "Dispose" && call.Arguments is [ILAddress])
+            && expressions.Enter(o.Scope, call) is null);
+
     private static void Add(CodeScope scope, int start, int end, int depth, ExpressionReader expressions, List<ScopedOperation> found)
     {
         for (int i = start; i < end && found.Count < MaxOperations; i++)

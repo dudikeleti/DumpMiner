@@ -30,6 +30,11 @@ internal sealed class FaultingValueFinder
 {
     private const string Monitor = "System.Threading.Monitor";
 
+    // Where an array's elements start, after its length, and where a delegate keeps what it calls and the object for it.
+    private const int FirstElement = 2 * sizeof(ulong);
+    private const int DelegateTarget = sizeof(ulong);
+    private const int DelegateMethod = 3 * sizeof(ulong);
+
     private readonly DumpSession _session;
     private readonly ClrRuntime _runtime;
     private readonly ExpressionReader _expressions;
@@ -247,7 +252,8 @@ internal sealed class FaultingValueFinder
         {
             // Optimized code can run a part of one statement within another, and the map then names the other one.
             (uses, told) = Uses(method);
-            Decide([.. uses.Where(c => c.Shape > Agreement.Unknown && (told || c.Origin == Agreement.Agrees))], failing, proven: told);
+            Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
+            Decide([.. uses.Where(c => c.Shape >= least && (told || c.Origin == Agreement.Agrees))], failing, proven: told);
             Found ??= OnlyIn(method, uses);
         }
 
@@ -353,7 +359,7 @@ internal sealed class FaultingValueFinder
             return;
         }
 
-        foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(_stack.Frames[program]))
+        foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(program))
         {
             if (call.Method.Name is "op_Division" or "op_CheckedDivision" or "op_Modulus" or "Divide" or "Remainder" or "Mod" or "DivRem"
                 && call.Method.Type.StartsWith("System.", StringComparison.Ordinal) && call.Method.Parameters.Length >= 2)
@@ -386,7 +392,7 @@ internal sealed class FaultingValueFinder
                 // Up to .NET 9 the runtime itself takes a lock, and its exception names no parameter: a lock has only one.
                 bool lockOfNull = parameter is null && i == program && _stack[i - 1] is { Method.Type.Name: Monitor };
                 List<FaultingCandidate> candidates = [];
-                foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(frame))
+                foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(i))
                 {
                     if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && RuleSupport.IsProgramFrame(operation.Scope.Flow.Method.Member.ToString(), ClrMapping.FileName(operation.Scope.Flow.Method.Module.Name)))) is { } passed)
                     {
@@ -409,7 +415,7 @@ internal sealed class FaultingValueFinder
     {
         CrashFrame frame = _stack.Frames[at];
         List<FaultingCandidate> candidates = [];
-        foreach (IGrouping<CodeScope, ScopedOperation> operations in _calls.Statement(frame).GroupBy(static o => o.Scope))
+        foreach (IGrouping<CodeScope, ScopedOperation> operations in _calls.Stopped(at).GroupBy(static o => o.Scope))
         {
             CodeScope scope = operations.Key;
             if (IndexOf(scope.Flow.Method, parameter) is not { } index)
@@ -417,16 +423,27 @@ internal sealed class FaultingValueFinder
                 continue;
             }
 
-            var argument = new ILArgument(scope.Caller is null ? operations.First().Index : 0, index);
-            FaultingCandidate candidate = Weigh(new CodePlace(scope, argument), at, Agreement.Agrees, tested);
-            bool refuses = at == 0 && operations.Any(o => o.Code == OpCodes.Throw && scope.Flow.RunsWhenNull(o.Index, argument));
-            if (candidate.Missing == true || candidate.Origin == Agreement.Agrees || (candidate.Missing is null && refuses))
+            foreach (int use in scope.Caller is not null ? [0] : frame.LacksMap ? operations.Select(static o => o.Index) : [operations.First().Index])
             {
-                candidates.Add(candidate);
+                var argument = new ILArgument(use, index);
+                FaultingCandidate candidate = Weigh(new CodePlace(scope, argument), at, Agreement.Agrees, tested);
+                if (candidate.Missing == true || candidate.Origin == Agreement.Agrees || (candidate.Missing is null && Refuses(operations, argument)))
+                {
+                    candidates.Add(candidate);
+                }
             }
         }
 
         Decide(candidates, frame, proven: true);
+
+        // Whether the method threw where the argument was found to be null.
+        bool Refuses(IGrouping<CodeScope, ScopedOperation> operations, ILArgument argument)
+        {
+            ScopedOperation[] thrown = at != 0 ? [] : [.. operations.Where(static o => o.Code == OpCodes.Throw)];
+            return thrown.Length > 0 && (frame.LacksMap ? Array.TrueForAll(thrown, Checks) : Array.Exists(thrown, Checks));
+
+            bool Checks(ScopedOperation o) => o.Scope.Flow.RunsWhenNull(o.Index, argument);
+        }
     }
 
     private static ILExpression? LockedBy(ILCall call) => call.Method.Type == Monitor ? call.Argument(0) : null;
@@ -461,9 +478,7 @@ internal sealed class FaultingValueFinder
     // The one candidate that a whole method has: nothing else in it, or in what the compiler can have put there, fits.
     private FaultingCandidate? OnlyIn(IReadOnlyList<ScopedOperation> method, List<FaultingCandidate> uses) =>
         Distinct(uses.Where(static c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && c.Missing != false)) is [{ Shape: Agreement.Agrees } only]
-            // The end of a foreach disposes a struct, which has no object that decides what runs.
-            && !method.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { IsVirtual: true, Name: var name } } call && !(name == "Dispose" && call.Arguments is [ILAddress])
-                && _expressions.Enter(o.Scope, call) is null)
+            && !StatementOperations.MayHide(method, _expressions)
                 ? only
                 : null;
 
@@ -488,7 +503,7 @@ internal sealed class FaultingValueFinder
 
         _refused = true;
         List<FaultingCandidate> candidates = [];
-        foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(failing))
+        foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(at))
         {
             if (call.Method is { Type: "System.Nullable<T>", Name: "get_Value" or "op_Explicit" } && call.Argument(0) is { } wrapped)
             {
@@ -567,6 +582,11 @@ internal sealed class FaultingValueFinder
     // several values that are missing, the first one needed is then the one that failed.
     private bool IsReached(FaultingCandidate candidate, CrashFrame failing)
     {
+        if (failing.LacksMap)
+        {
+            return false;
+        }
+
         foreach (ScopedOperation operation in _calls.Statement(failing))
         {
             if (operation == candidate.By)
@@ -650,7 +670,7 @@ internal sealed class FaultingValueFinder
         if (code == OpCodes.Callvirt || code == OpCodes.Ldvirtftn)
         {
             CodeMember? called = operation.Scope.Flow.CallAt(operation.Index)?.Method;
-            return displacement == 0 ? Agreement.Agrees
+            return displacement == 0 || ReadsAt(called, displacement) ? Agreement.Agrees
                 : called is null || called is { Name: "Invoke" } || called.Type is "System.String" or "System.Array" ? Agreement.Unknown
                 : !operation.Scope.Frame.IsOptimized ? Agreement.Contradicts
                 : _expressions.Enter(operation.Scope, operation.Scope.Flow.CallAt(operation.Index)!) is null ? Agreement.Unknown
@@ -663,9 +683,24 @@ internal sealed class FaultingValueFinder
             return displacement == 0 ? Agreement.Agrees : Agreement.Contradicts;
         }
 
+        if (operation.Scope.Flow.CallAt(operation.Index)?.Method is { OfArray: true } element)
+        {
+            // Before an element of an array with several dimensions is read, how long each is and where it starts are.
+            int dimensions = element.Parameters.Length - (element.Name == "Set" ? 1 : 0);
+            return displacement == 0 ? Agreement.Unknown : displacement < FirstElement + (dimensions * 2 * sizeof(int)) ? Agreement.Agrees : Agreement.Unknown;
+        }
+
         // An array: its length is read before an element is.
         return displacement == sizeof(ulong) ? Agreement.Agrees : displacement == 0 || (displacement > sizeof(ulong) && code != OpCodes.Ldlen) ? Agreement.Unknown : Agreement.Contradicts;
     }
+
+    // Whether the code of a call reads there of its object: how long a string or an array is, or what a delegate calls.
+    private static bool ReadsAt(CodeMember? called, long displacement) => called switch
+    {
+        { Type: "System.String", Name: "get_Length" or "get_Chars" } or { Type: "System.Array", Name: "get_Length" } => displacement == sizeof(ulong),
+        { CallsDelegate: true } => displacement is DelegateTarget or DelegateMethod,
+        _ => false,
+    };
 
     // The same of what the method called. A stub is refused only the object of the call; a helper, the place of a field in an
     // object, which it stores a reference in or copies a struct from: anything else the method reads itself.
