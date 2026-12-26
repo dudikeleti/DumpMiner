@@ -61,7 +61,8 @@ internal sealed class LabelStore(Func<CacheItemPolicy> policy)
             ["cacheMemoryLimitMegabytes"] = LimitMegabytes.ToString(CultureInfo.InvariantCulture),
             ["pollingInterval"] = "00:00:01",
 
-            // By default the cache drops a tenth of its entries when other programs use 95% of the machine's memory.
+            // By default the cache drops a tenth of its entries when other programs use 95% of the machine's memory. In a
+            // container that counts cached files as memory in use it can still do so, since it can then read over 100%.
             ["physicalMemoryLimitPercentage"] = "100",
         });
 
