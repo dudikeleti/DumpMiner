@@ -141,9 +141,14 @@ internal static class CrashScorer
             || (label.Kind == "element" && named.Name.StartsWith("System.Collections.", StringComparison.Ordinal)
                 && (named.Name.EndsWith(".get_Item", StringComparison.Ordinal) || named.Name.EndsWith(".get_Current", StringComparison.Ordinal))));
 
-    // Whether it is an element of the labelled collection, without saying which.
-    private static bool IsElementOf(ValueSource named, CrashSourceLabel label) => named.Kind == ValueSourceKind.Element && named.Name.EndsWith(UnknownIndex, StringComparison.Ordinal)
-        && label.Name.LastIndexOf('[') is > 0 and var index && named.Name.AsSpan(0, named.Name.Length - UnknownIndex.Length).SequenceEqual(label.Name.AsSpan(0, index));
+    // Whether it is an element of the labelled collection, without saying which, or with only some of the indexes of an array
+    // of several dimensions.
+    private static bool IsElementOf(ValueSource named, CrashSourceLabel label) => named.Kind == ValueSourceKind.Element
+        && label.Name.LastIndexOf('[') is > 0 and var index && named.Name.StartsWith(label.Name[..(index + 1)], StringComparison.Ordinal)
+        && (named.Name.AsSpan(index).SequenceEqual(UnknownIndex) || AreSome(named.Name[(index + 1)..].Split(", "), label.Name[(index + 1)..].Split(", ")));
+
+    private static bool AreSome(string[] named, string[] labelled) =>
+        named.Length == labelled.Length && named.Zip(labelled).All(static i => i.First == i.Second || i.First.TrimEnd(']') == "?");
 
     private static string Text(ValueSource source) => source.Method is { } method ? $"{AnalysisJsonContext.Wire(source.Kind)} {source.Name} of {method}" : $"{AnalysisJsonContext.Wire(source.Kind)} {source.Name}";
 

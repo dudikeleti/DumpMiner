@@ -195,6 +195,11 @@ public sealed record RuntimeReport
                 : "The static fields are not read: before .NET 9 the runtime keeps those of a generic type, and of a type made while the process ran, in a place that DumpMiner does not look up.");
         }
 
+        if (runtimeType.Statics.Any(static f => f.Values.Any(static v => v is { NotRead: false, Initialized: null })))
+        {
+            notes.Add("The dump does not say whether the type's static constructor has run: a heap dump that .NET 7 or 8 writes on Windows lacks the runtime's record of that, and the static fields that hold no object.");
+        }
+
         if (runtimeType.ThreadStatics.Any(static f => f.Values.Count >= MaxThreads))
         {
             notes.Add(string.Create(CultureInfo.InvariantCulture, $"A thread-static field lists its values on the first {MaxThreads} threads that have one."));
@@ -455,6 +460,7 @@ public sealed record RuntimeReport
         {
             cancellationToken.ThrowIfCancellationRequested();
             bool known = StaticStorage.Of(runtime).IsKnown(field.ContainingType);
+            bool made = known && StaticStorage.Of(runtime).IsMadeKnown(field.ContainingType);
             List<StaticValue> values = [];
             ClrType? structType = null;
             foreach (ClrAppDomain domain in runtime.AppDomains)
@@ -463,7 +469,7 @@ public sealed record RuntimeReport
                 values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } && at != 0 ? field.ReadStruct(domain).Address : 0, ref structType) with
                 {
                     Domain = Hex.Address(domain.Address),
-                    Initialized = known ? field.IsInitialized(domain) : null,
+                    Initialized = made ? field.IsInitialized(domain) : null,
                 });
             }
 
@@ -858,8 +864,8 @@ public sealed record StaticValue
     public required uint? OSThreadId { get; init; }
 
     /// <summary>
-    /// Whether the runtime ran the type's static constructor in the domain; null for a thread-static field, and when the field was
-    /// not read, which a note of the report explains.
+    /// Whether the runtime ran the type's static constructor in the domain; null for a thread-static field, when the dump does not
+    /// say, and when the field was not read, which a note of the report explains.
     /// </summary>
     public required bool? Initialized { get; init; }
 

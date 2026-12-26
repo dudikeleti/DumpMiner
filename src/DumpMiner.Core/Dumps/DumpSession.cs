@@ -240,6 +240,7 @@ public sealed partial class DumpSession : IDisposable
             {
                 // Now also the assemblies that the dump does not list, as one of macOS does not.
                 files.SetDump(installations, DumpModules.Images(target.DataReader, kept), target.DataReader.Read);
+                StaticFlags.Assume(kept);
             }
 
             var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes)

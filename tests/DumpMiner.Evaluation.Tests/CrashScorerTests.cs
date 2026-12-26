@@ -68,6 +68,22 @@ public sealed class CrashScorerTests
     }
 
     [Fact]
+    public void An_element_with_a_part_of_its_indexes_is_incomplete_and_one_with_another_index_is_wrong()
+    {
+        CrashLabel label = Crash(new CrashSourceLabel("element", "Shop.Hall.Seats[2, 0]") { Key = true });
+
+        Assert.Equal(CrashVerdict.Right, Verdict("Shop.Hall.Seats[2, 0]"));
+        Assert.Equal(CrashVerdict.Incomplete, Verdict("Shop.Hall.Seats[?, 0]"));
+        Assert.Equal(CrashVerdict.Incomplete, Verdict("Shop.Hall.Seats[2, ?]"));
+        Assert.Equal(CrashVerdict.Incomplete, Verdict("Shop.Hall.Seats[?]"));
+        Assert.Equal(CrashVerdict.Wrong, Verdict("Shop.Hall.Seats[?, 1]"));
+        Assert.Equal(CrashVerdict.Wrong, Verdict("Shop.Hall.Seats[?, 0, 0]"));
+        Assert.Equal(CrashVerdict.Wrong, Verdict("Shop.Hall.Rows[?, 0]"));
+
+        CrashVerdict Verdict(string name) => CrashScorer.Score(label, Value(new ValueSource { Kind = ValueSourceKind.Element, Name = name })).Verdict;
+    }
+
+    [Fact]
     public void A_property_that_only_reads_the_labelled_field_is_incomplete_and_any_other_method_is_wrong()
     {
         CrashLabel label = Crash(new CrashSourceLabel("field", "Shop.Order.Customer") { Key = true, ReadBy = ["Shop.Order.get_Customer", "Shop.Order.get_Buyer"] });

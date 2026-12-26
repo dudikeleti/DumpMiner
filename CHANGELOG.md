@@ -621,6 +621,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   library follows null pointers there: for the thread-static fields of a module that keeps
   no object in one, for the heap's free space, and for some addresses that are no objects.
   It is no longer asked for these.
+- A program's own class named `System.Threading.Lock`, which packages bring for .NET 8, was
+  taken for the one that .NET has since version 9, so that `locks` and the checks could not
+  always tell which lock a thread waits for.
+- No static field was read in a heap dump that .NET 7 or 8 writes on Windows, since such a
+  dump lacks the runtime's record of which types it has made. What a static field keeps was
+  then shown as held by a GC handle alone, and `threadpool` showed no pool.
 - On .NET 8 and earlier, `runtime` could show the value of another type's field for a
   static field of a generic type, or of a type made while the program ran. The runtime
   keeps those elsewhere, so they are now shown as not read, and a note says why.

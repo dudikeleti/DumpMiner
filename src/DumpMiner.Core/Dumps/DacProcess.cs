@@ -79,6 +79,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetMethodTableSlotEnumerator = 3;
     private const int MethodEnumNext = 6;
     private const int TraverseEHInfo = 64;
+    private const int GetDomainLocalModuleDataFromModule = 57;
     private const int GetSyncBlockData = 59;
     private const int GetCodeHeapList = 68;
     private const int TraverseLoaderHeapOfKind = 3;
@@ -1373,6 +1374,13 @@ internal sealed unsafe class DacProcess : IDisposable
         return true;
     }
 
+    /// <summary>Where the runtime keeps the static fields of a module's types, up to .NET 8; null when the library cannot say.</summary>
+    internal static ModuleStatics? StaticsOf(nint sos, ulong module)
+    {
+        ModuleStatics statics;
+        return ((delegate* unmanaged<nint, ulong, ModuleStatics*, int>)(*(nint**)sos)[GetDomainLocalModuleDataFromModule])(sos, module, &statics) == S_OK ? statics : null;
+    }
+
     /// <summary>What a library says of the field whose record is at <paramref name="field"/>; null when it cannot describe it.</summary>
     internal static FieldDescData? FieldAt(nint sos, ulong field)
     {
@@ -1730,6 +1738,18 @@ internal sealed unsafe class DacProcess : IDisposable
         public ulong FirstField;
         public ushort ContextStaticOffset;
         public ushort ContextStaticsSize;
+    }
+
+    // DacpDomainLocalModuleData.
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ModuleStatics
+    {
+        public ulong Domain;
+        public ulong ModuleId;
+        public ulong Flags;
+        public ulong DynamicTypes;
+        public ulong Objects;
+        public ulong Values;
     }
 
     // DacpFieldDescData.
