@@ -40,6 +40,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private static readonly Guid ISOSDacInterface5 = new("127d6abe-6c86-4e48-8e7b-220781c58101");
     private static readonly Guid ISOSDacInterface7 = new("c1020dde-fe98-4536-a53b-f35a74c327eb");
     private static readonly Guid ISOSDacInterface13 = new("3176a8ed-597b-4f54-a71f-83695c6a8c5e");
+    private static readonly Guid ISOSDacInterface14 = new("9aa22aca-6dc6-4a0c-b4e0-70d2416b9837");
     private static readonly Guid ISOSDacInterface15 = new("7ed81261-52a9-4a23-a358-c3313dea30a8");
 
     // Slots in the interfaces' tables of methods, IUnknown's three first.
@@ -1353,9 +1354,23 @@ internal sealed unsafe class DacProcess : IDisposable
         bool hasFields = ((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)(*(nint**)sos)[GetMethodTableFieldData])(sos, methodTable, &fields) == S_OK;
         return new DacMethodTable(
             data.Module, data.Class, data.ParentMethodTable, data.NumInterfaces, data.NumMethods, data.NumVtableSlots, data.NumVirtuals, data.BaseSize,
-            data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0,
+            data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0, data.IsDynamic != 0,
             hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null,
             hasFields ? fields.FirstField : 0);
+    }
+
+    /// <summary>Whether a library, an <c>ISOSDacInterface</c>, says where the static fields of one type are, as .NET 9 and later do.</summary>
+    internal static bool HasStaticsByType(nint sos)
+    {
+        Guid iid = ISOSDacInterface14;
+        nint instance;
+        if (((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)sos)[QueryInterfaceSlot])(sos, &iid, &instance) != S_OK || instance == 0)
+        {
+            return false;
+        }
+
+        ReleaseInstance(instance);
+        return true;
     }
 
     /// <summary>What a library says of the field whose record is at <paramref name="field"/>; null when it cannot describe it.</summary>
@@ -2225,13 +2240,14 @@ internal sealed record DacSyncBlock(
 /// <param name="Token">The type's metadata token.</param>
 /// <param name="Attributes">The type's attributes as its metadata gives them.</param>
 /// <param name="ContainsPointers">Whether instances hold references the garbage collector follows.</param>
+/// <param name="HasOwnStatics">Before .NET 9, whether its static fields are apart from those of its module, as a generic type's are.</param>
 /// <param name="InstanceFields">How many instance fields, those of base types included; null when the library does not say.</param>
 /// <param name="StaticFields">How many static fields it declares; null when the library does not say.</param>
 /// <param name="ThreadStaticFields">How many thread-static fields it declares; null when the library does not say.</param>
 /// <param name="FirstField">The record of the first field it declares; those of the others follow, the static ones last. 0 when the library does not say.</param>
 internal sealed record DacMethodTable(
     ulong Module, ulong Class, ulong Parent, int Interfaces, int Methods, int VtableSlots, int Virtuals, uint BaseSize, uint ComponentSize, uint Token,
-    uint Attributes, bool ContainsPointers, int? InstanceFields, int? StaticFields, int? ThreadStaticFields, ulong FirstField);
+    uint Attributes, bool ContainsPointers, bool HasOwnStatics, int? InstanceFields, int? StaticFields, int? ThreadStaticFields, ulong FirstField);
 
 /// <summary>One slot of a method table, as SOS's <c>dumpmt -md</c> lists it.</summary>
 /// <param name="Slot">Its number; null for a method added by edit and continue, which has none.</param>

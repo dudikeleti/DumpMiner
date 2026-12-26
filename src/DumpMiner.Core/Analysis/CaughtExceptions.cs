@@ -66,7 +66,7 @@ internal static class CaughtExceptions
         // that called the method which now throws, handles another one.
         ClrStackFrame? above = null;
         string? missing = null;
-        foreach (ClrStackFrame frame in ThreadWalk.Frames(thread, includeContext: true).TakeWhile(FramesAbove(exception)))
+        foreach (ClrStackFrame frame in ThreadWalk.Frames(thread, includeContext: true).TakeWhile(FramesAbove(session, exception)))
         {
             ulong ip = ThreadWalk.CodeAddress(frame, above);
             above = frame;
@@ -142,10 +142,11 @@ internal static class CaughtExceptions
     /// later), as on Windows, where dispatch calls into the runtime to write the dump. A thread running a catch block has
     /// the handler's frames above them.
     /// </summary>
+    /// <param name="session">The open dump, for the IL of a catch block; null when only its runtime is known.</param>
     /// <param name="frames">The thread's innermost frames.</param>
     /// <param name="exception">The exception that the thread is throwing.</param>
     /// <param name="again">Whether an earlier throw raised it first, as when a catch block throws it again: its trace then starts elsewhere.</param>
-    public static bool IsAtThrow(IReadOnlyList<ClrStackFrame> frames, ClrException? exception, out bool again)
+    public static bool IsAtThrow(DumpSession? session, IReadOnlyList<ClrStackFrame> frames, ClrException? exception, out bool again)
     {
         again = false;
         bool dispatching = false;
@@ -154,7 +155,7 @@ internal static class CaughtExceptions
             ClrStackFrame frame = frames[i];
             if (frame.Kind == ClrStackFrameKind.Runtime)
             {
-                if (Raises(frame, frames.Skip(i + 1).FirstOrDefault(static f => !IsStub(f)), exception, dispatching))
+                if (Raises(session, frame, frames.Skip(i + 1).FirstOrDefault(static f => !IsStub(f)), exception, dispatching))
                 {
                     again = frame.FrameName is not (PrestubFrame or HeapGraph.NativeCallFrame)
                         && frames.Skip(i + 1).FirstOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod)?.Method is { } raising
@@ -177,14 +178,14 @@ internal static class CaughtExceptions
     }
 
     /// <summary>Whether a frame, taken innermost first, stands above every frame that raises an exception.</summary>
-    private static Func<ClrStackFrame, bool> FramesAbove(ClrException exception)
+    private static Func<ClrStackFrame, bool> FramesAbove(DumpSession session, ClrException exception)
     {
         ClrStackFrame? pending = null;
         bool dispatching = false;
         return frame =>
         {
             // Whether a helper's frame raises shows only in the frame that called it.
-            if (pending is not null && Raises(pending, frame, exception, dispatching))
+            if (pending is not null && Raises(session, pending, frame, exception, dispatching))
             {
                 return false;
             }
@@ -216,11 +217,11 @@ internal static class CaughtExceptions
     /// the runtime looks for the library of a P/Invoke at the first call: those exceptions leave the frame of a call to
     /// native code innermost.
     /// </summary>
-    private static bool Raises(ClrStackFrame frame, ClrStackFrame? caller, ClrException? exception, bool dispatching) => frame.FrameName switch
+    private static bool Raises(DumpSession? session, ClrStackFrame frame, ClrStackFrame? caller, ClrException? exception, bool dispatching) => frame.FrameName switch
     {
         { } name when name.EndsWith("ExceptionFrame", StringComparison.Ordinal) => true,
         "DynamicHelperFrame" => dispatching || RaisedBy(caller, exception),
-        { } name when name.StartsWith("HelperMethodFrame", StringComparison.Ordinal) => RaisedBy(caller, exception),
+        { } name when name.StartsWith(HeapGraph.HelperFrame, StringComparison.Ordinal) => RaisedBy(caller, exception) || RaisedAgainBy(session, caller, exception),
         PrestubFrame => Prepared(frame, exception) && RaisedBy(caller, exception) || RaisedByCall(caller, exception),
         HeapGraph.NativeCallFrame => RaisedByCall(caller, exception),
         _ => false,
@@ -234,6 +235,31 @@ internal static class CaughtExceptions
     /// frames of this one.
     /// </summary>
     private static bool RaisedBy(ClrStackFrame? caller, ClrException? exception) => PassedThrough(caller, exception).Any();
+
+    /// <summary>
+    /// Whether the frame that called the helper is a catch block that throws the exception again, which its trace does not
+    /// record: the trace goes on past the method that caught the exception, where it ended until then, or, when nothing
+    /// called that method, the block's code calls the helper for a <c>throw;</c>.
+    /// </summary>
+    private static bool RaisedAgainBy(DumpSession? session, ClrStackFrame? caller, ClrException? exception)
+    {
+        if (caller is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } || exception is null)
+        {
+            return false;
+        }
+
+        ClrStackFrame[] trace = [.. exception.EnumerateExceptionStackTrace()];
+        int caught = Array.FindLastIndex(trace, f => f.Method?.MethodDesc == method.MethodDesc && f.StackPointer > caller.StackPointer);
+        if (caught < 0)
+        {
+            return false;
+        }
+
+        return trace.Skip(caught + 1).Any(f => f.StackPointer > trace[caught].StackPointer)
+            || session is not null && MethodBodyReader.Read(session, method).IL is { } il
+                && StackReport.IlOffset(method, caller.InstructionPointer - 1, session).Offset is { } offset
+                && il.Instructions.FirstOrDefault(i => i.Offset == offset)?.OpCode == "rethrow";
+    }
 
     /// <summary>
     /// Whether the exception was raised in the very call that the caller makes now. A method that caught an exception, and

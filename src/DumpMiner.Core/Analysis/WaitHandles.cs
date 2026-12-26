@@ -182,7 +182,7 @@ internal static class WaitHandles
                 {
                     foreach (ClrAppDomain domain in domains)
                     {
-                        if (field.IsInitialized(domain) && field.ReadObject(domain) is { IsValid: true } value && IsOf(value, handle))
+                        if (field.ObjectIn(domain) is { IsValid: true } value && IsOf(value, handle))
                         {
                             return value.Type;
                         }

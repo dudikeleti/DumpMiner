@@ -58,17 +58,17 @@ internal sealed class CrashStack
         IReadOnlyList<DacFrame> live = thread is null ? [] : session.Dac?.Frames(thread.OSThreadId) ?? [];
         int at = live.Index().Where(f => f.Item.StackPointer == first.StackPointer && f.Item.InstructionPointer - first.InstructionPointer <= 1)
             .Select(static f => f.Index).DefaultIfEmpty(-1).First();
-        string? runtimeFrame = at < 0 || live[at].RuntimeFrame == 0 ? null
-            : ThreadWalk.Frames(thread!).FirstOrDefault(f => f.Kind == ClrStackFrameKind.Runtime && f.StackPointer == live[at].RuntimeFrame)?.FrameName;
+        ClrStackFrame[] walked = at < 0 || live[at].RuntimeFrame == 0 ? [] : [.. ThreadWalk.Frames(thread!, includeContext: true)];
+        int above = Array.FindIndex(walked, f => f.Kind == ClrStackFrameKind.Runtime && f.StackPointer == live[at].RuntimeFrame);
+        string? runtimeFrame = above < 0 ? null : walked[above].FrameName;
 
-        // The exception keeps the address of the instruction that was refused; of a call, an address inside the call.
         NativeCode? native = NativeCode.At(session, runtime, thrower.Type.Module, first.InstructionPointer + 1, returns: true);
-        bool exact = native is { IsWhole: true } ? native.IndexOf(first.InstructionPointer) >= 0
-            : runtimeFrame is not null ? runtimeFrame == ThreadWalk.FaultFrameName && live[at].InstructionPointer == first.InstructionPointer
-            // Of a part of the code, only that a call ends there can be seen.
-            : native is not null && !(native.IndexBefore(first.InstructionPointer + 1) is >= 0 and var before && native.IsCall(before));
+        ulong? refused = runtimeFrame == ThreadWalk.FaultFrameName && above + 1 < walked.Length && ThreadWalk.CodeAddress(walked[above + 1], walked[above]) == live[at].InstructionPointer
+            ? live[at].InstructionPointer
+            : Refused(first.InstructionPointer, native, runtimeFrame);
+        bool exact = refused is not null;
         CrashStop stop = exact ? CrashStop.Fault
-            : runtimeFrame is null || runtimeFrame == ThrowRegisters.FrameName || runtimeFrame.StartsWith("HelperMethodFrame", StringComparison.Ordinal) ? CrashStop.Throw
+            : runtimeFrame is null || runtimeFrame == ThrowRegisters.FrameName || runtimeFrame.StartsWith(HeapGraph.HelperFrame, StringComparison.Ordinal) ? CrashStop.Throw
             : CrashStop.FaultInCall;
 
         List<CrashFrame> frames = [];
@@ -92,12 +92,35 @@ internal sealed class CrashStack
                 bool faulted = frames.Count == 0 && exact;
                 if (frame.Method is { } method)
                 {
-                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? frame.InstructionPointer : frame.InstructionPointer + 1, faulted, null, faulted));
+                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? refused!.Value : frame.InstructionPointer + 1, faulted, null, faulted));
                 }
             }
         }
 
         return new CrashStack(frames, stop);
+    }
+
+    /// <summary>
+    /// The instruction that was refused, by the address that the exception kept; null when that is inside a call. Since
+    /// .NET 9 it is where the instruction starts, and before that the byte ahead of it, as it is of the end of a call.
+    /// </summary>
+    private static ulong? Refused(ulong kept, NativeCode? native, string? runtimeFrame)
+    {
+        // Of a part of the code, only that a call ends there can be seen, and the frame on the stack tells more.
+        if (native is null || (!native.IsWhole && runtimeFrame is not null))
+        {
+            return null;
+        }
+
+        // What takes one byte, such as the one that widens a number ahead of its division, is never refused for a value.
+        bool startsNext = native.IndexOf(kept + 1) >= 0;
+        if (native.IndexOf(kept) is >= 0 and var index && !(startsNext && native.Instructions[index].Length == 1))
+        {
+            return kept;
+        }
+
+        bool endsCall = native.IndexBefore(kept + 1) is >= 0 and var before && native.IsCall(before);
+        return endsCall || (native.IsWhole && !startsNext) ? null : startsNext ? kept + 1 : kept;
     }
 
     /// <summary>

@@ -582,7 +582,7 @@
                       ]
                     },
                     "managedThreadId": {
-                      "description": "The managed ID of the thread of a thread-static field's value; null for a static field.",
+                      "description": "The managed ID of the thread of a thread-static field's value; null for a static field, and when the field was not read.",
                       "type": [
                         "integer",
                         "null"
@@ -596,14 +596,14 @@
                       ]
                     },
                     "initialized": {
-                      "description": "Whether the runtime ran the type's static constructor in the domain; null for a thread-static field.",
+                      "description": "Whether the runtime ran the type's static constructor in the domain; null for a thread-static field, and when the field was not read, which a note of the report explains.",
                       "type": [
                         "boolean",
                         "null"
                       ]
                     },
                     "location": {
-                      "description": "Where the value is; null when the runtime has not made room for it.",
+                      "description": "Where the value is; null when the runtime has not made room for it, and when the field was not read.",
                       "type": [
                         "string",
                         "null"

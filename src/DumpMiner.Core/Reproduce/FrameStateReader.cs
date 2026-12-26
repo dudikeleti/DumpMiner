@@ -403,7 +403,7 @@ internal sealed class FrameStateReader
                     continue;
                 }
 
-                foreach (ClrStaticField field in type.StaticFields)
+                foreach (ClrStaticField field in StaticStorage.Of(_runtime).IsKnown(type) ? type.StaticFields : [])
                 {
                     if (field.Name is not { } name || !field.IsInitialized(domain))
                     {

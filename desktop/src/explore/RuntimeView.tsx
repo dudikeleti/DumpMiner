@@ -362,7 +362,7 @@ function TypePart({ type, notes, pointerSize }: { type: RuntimeType; notes: read
 /** A static field's value in words, or as a link to the object it references. */
 function Value({ value }: { value: StaticValue }) {
     if (value.location === null) {
-        return <span className="mute">no room yet: the runtime makes it when the type is first used</span>;
+        return <span className="mute">{value.initialized === null ? 'not read' : 'no room yet: the runtime makes it when the type is first used'}</span>;
     }
 
     switch (value.kind) {

@@ -66,6 +66,7 @@ internal static class ClrHttp
 
     // What waits in a pool for a connection: an array of requests, each with the completion source of its wait.
     private const string RequestQueueItems = $"System.Net.Http.RequestQueue<{ConnectionType}>+QueueItem[]";
+    private const string PoolQueueItems = $"{PoolType}+RequestQueue<{ConnectionType}>+QueueItem[]";
     private const string WaitForConnection = $"System.Threading.Tasks.Task<{ConnectionType}>";
 
     private const string ManagerType = "System.Net.Http.HttpConnectionPoolManager";
@@ -311,7 +312,7 @@ internal static class ClrHttp
     /// <summary>The tasks of the requests that wait in a pool for an HTTP/1.1 connection.</summary>
     public static IEnumerable<ulong> WaitsForConnection(ClrObject pool)
     {
-        foreach (ClrObject queue in pool.EnumerateReferences(carefully: true).Where(static r => r.Type?.DisplayName == RequestQueueItems))
+        foreach (ClrObject queue in pool.EnumerateReferences(carefully: true).Where(static r => r.Type?.DisplayName is RequestQueueItems or PoolQueueItems))
         {
             foreach (ClrObject waiter in queue.EnumerateReferences(carefully: true))
             {

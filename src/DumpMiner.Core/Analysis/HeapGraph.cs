@@ -63,6 +63,9 @@ internal sealed class HeapGraph
     // The runtime frame of a method that called native code. It reports no references: the method's own frame does.
     internal const string NativeCallFrame = "InlinedCallFrame";
 
+    /// <summary>How the names of the frames start that the runtime's own code leaves where compiled code called it; none from .NET 10 on.</summary>
+    internal const string HelperFrame = "HelperMethodFrame";
+
     // More than native code of the runtime ever protects for a thread, or in one place: a longer chain is damaged.
     private const int MaxProtectingFrames = 1024;
 
@@ -582,7 +585,7 @@ internal sealed class HeapGraph
                         yield return root;
                     }
 
-                    if (firstDomain && type.ThreadStaticFields.Any(HoldsObject))
+                    if (firstDomain && type.ThreadStaticFields.Any(StaticStorage.HoldsObject))
                     {
                         threadStatics.Types.Add(type.MethodTable);
                         threadStatics.Definitions.Add((module.Address, type.MetadataToken));
@@ -605,7 +608,7 @@ internal sealed class HeapGraph
             cancellationToken.ThrowIfCancellationRequested();
             foreach ((string name, ClrThreadStaticField field, ulong loaderAllocator) in threadStaticFields)
             {
-                if (field.IsInitialized(thread) && field.ReadObject(thread) is { IsValid: true } value)
+                if (field.ObjectOn(thread) is { IsValid: true } value)
                 {
                     yield return new StaticRoot(new HeapRoot(RootKind.ThreadStatic, name, value.Address), field.GetAddress(thread), loaderAllocator);
                 }
@@ -616,7 +619,7 @@ internal sealed class HeapGraph
         {
             foreach (ClrStaticField field in type.StaticFields)
             {
-                if (field.IsObjectReference && field.IsInitialized(domain) && field.ReadObject(domain) is { IsValid: true } value)
+                if (field.IsObjectReference && field.ObjectIn(domain) is { IsValid: true } value)
                 {
                     yield return new StaticRoot(new HeapRoot(RootKind.StaticField, QualifiedName(type, field), value.Address), field.GetAddress(domain), loaderAllocator);
                 }
@@ -684,7 +687,7 @@ internal sealed class HeapGraph
                 foreach (ClrThread thread in threads)
                 {
                     ThrowIfCancellationDue();
-                    if (field.IsInitialized(thread) && field.ReadObject(thread) is { IsValid: true } value && field.GetAddress(thread) is var slot &&
+                    if (field.ObjectOn(thread) is { IsValid: true } value && field.GetAddress(thread) is var slot &&
                         !_threadStaticSlots.Contains(slot) && !InReachedObject(slot))
                     {
                         AddThreadStaticRoot(new HeapRoot(RootKind.ThreadStatic, QualifiedName(type, field), value.Address), slot, pending);
@@ -793,13 +796,13 @@ internal sealed class HeapGraph
         (ClrThread thread, ulong slot, ClrObject value) = stored;
         foreach ((string name, ClrThreadStaticField field) in _threadStatics!.Structs)
         {
-            if (field.IsInitialized(thread) && field.GetAddress(thread) == slot)
+            if (field.AddressOn(thread) == slot)
             {
                 return name;
             }
         }
 
-        return value.Type is { } type && type.ThreadStaticFields.FirstOrDefault(f => f.IsInitialized(thread) && f.GetAddress(thread) == slot) is { } own
+        return value.Type is { } type && type.ThreadStaticFields.FirstOrDefault(f => f.AddressOn(thread) == slot) is { } own
             ? QualifiedName(type, own)
             : null;
     }
@@ -1424,15 +1427,16 @@ internal sealed class HeapGraph
     /// The words with which the stack of a thread refers to objects, when they are known: any other word there that holds
     /// the address of an object is left from earlier work. They are known of a thread that waits in native code which a
     /// managed method called: it is in preemptive mode, all its frames of the runtime are those of such calls, its walk
-    /// comes to the end of the stack, and no exception is in flight on it. The runtime then reports the references of each
+    /// comes to the end of the stack, and no exception is in flight on it. Up to .NET 8 the waits of the core library, such as
+    /// that of <c>Monitor.Enter</c>, are code of the runtime itself, whose frame reports the objects that it was given. The runtime then reports the references of each
     /// frame, but of one whose GC information the dump lacks, which <see cref="FrameReferences"/> reads itself. Its native
     /// code protects <paramref name="protectedObjects"/> for the thread, null when the dump lacks a part of their chain. Null
     /// for any other thread, and for a dump whose code <paramref name="session"/> cannot read, as one of .NET Framework.
     /// </summary>
     private HashSet<ulong>? KnownReferences(ClrThread thread, ClrStackFrame[] frames, DumpSession? session, IReadOnlyList<ulong>? protectedObjects) =>
         session?.Dac is not null && thread.GCMode == GCMode.Preemptive && thread.LastThrown is null && protectedObjects is not null &&
-        frames is [{ FrameName: NativeCallFrame }, ..] &&
-        frames.All(static frame => frame.Kind != ClrStackFrameKind.Runtime || frame.FrameName is NativeCallFrame or ThreadStartFrame) &&
+        frames is [{ FrameName: { } waits }, ..] && (waits == NativeCallFrame || waits.StartsWith(HelperFrame, StringComparison.Ordinal)) &&
+        frames.Skip(1).All(static frame => frame.Kind != ClrStackFrameKind.Runtime || frame.FrameName is NativeCallFrame or ThreadStartFrame) &&
         (frames[^1].FrameName == ThreadStartFrame || EntryPointFrame(thread, frames) is not null)
             ? WithoutLeftovers(FrameReferences.Of(thread, session).Concat(protectedObjects.Select(static address => (address, StackPointer: 0UL, Reported: true))))
             : null;
@@ -1836,8 +1840,6 @@ internal sealed class HeapGraph
         _lastShape = shape;
         return shape;
     }
-
-    private static bool HoldsObject(ClrThreadStaticField field) => field.IsObjectReference || field.ElementType == ClrElementType.Struct;
 
     // A struct's thread-static value is a box in the slot.
     private static IEnumerable<(string Name, ClrThreadStaticField Field)> StructFields(ClrType type) =>
