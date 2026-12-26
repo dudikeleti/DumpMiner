@@ -17,7 +17,8 @@ internal sealed record SignalField(string Field, string GivenBy);
 
 /// <summary>
 /// Tells from the program's IL which methods give the signal that a thread waits for. An event does not record who sets it,
-/// but the code that does names its field. Code that neither the dump nor its files have tells nothing.
+/// but the code that does names its field. Code that neither the dump nor its files have tells nothing, and <see cref="MissingFile"/>
+/// names its file.
 /// </summary>
 internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
 {
@@ -36,6 +37,9 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     private static readonly HashSet<string> Endings = new(StringComparer.Ordinal) { "Dispose", "DisposeAsync", "Finalize", "Close", "Stop", "StopAsync" };
 
     private readonly CodeReader _code = new(session, runtime);
+
+    /// <summary>The file with a method's code, when neither the dump nor this machine has it; null otherwise.</summary>
+    public string? MissingFile(ClrMethod method) => _code.Lacks(method) ? CodeTarget.FileName(method.Type.Module) : null;
 
     /// <summary>What a method waits on, when all its waits are on one field, and whether none has a timeout; null otherwise.</summary>
     public (CodeMember Field, bool ForGood)? WaitedOn(ClrMethod method)

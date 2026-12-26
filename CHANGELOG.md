@@ -430,6 +430,15 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   Of an object that no root reaches there, `roots`, `referrers`, `object --retained` and the
   desktop app said that it is garbage; they now say that it is not known (`live` null), and
   `async` no longer says that a call waits forever.
+- A dump that lost only the threads' stacks, as a Linux core does first when a copy of it
+  stopped early: where their memory is missing, `analyze` ruled out deadlocks and other
+  problems that the whole dump shows, and where it reads as zeros, the engine crashed. The
+  checks now say that they cannot decide (`dump-damaged`), and `stack` says that the
+  thread's stack is lost (`stack-not-in-dump`).
+- DM0010 ruled out an async hang when calls wait for a lock that nothing holds and neither
+  the dump nor this machine has the code that would show whether it is a lock. It now says
+  that it cannot decide, and which file is missing (`image-not-found`). A finding of DM0001
+  says when it lacks the code that would show whether a catch block already runs.
 - A dump did not open when it lacked the page in which the runtime keeps the record of its
   first assembly, also when it lacked a part of its heap besides.
 - On .NET 11, DM0013 named the P/Invoke method itself as the code that called into

@@ -13,8 +13,7 @@ namespace DumpMiner.Rules;
 
 /// <summary>
 /// Tells from the program's IL whether a field gets another object after the first one, as one of two generations of a
-/// cache does: a collection in such a field does not hold everything that was ever added. Code that neither the dump nor
-/// its files have tells nothing.
+/// cache does: a collection in such a field does not hold everything that was ever added.
 /// </summary>
 internal sealed class ReplacedFields(DumpSession session, ClrRuntime runtime)
 {
@@ -24,14 +23,23 @@ internal sealed class ReplacedFields(DumpSession session, ClrRuntime runtime)
     /// A method that puts another object in a field, as a method subject names it; null when none does. A constructor or a
     /// method that it calls, a property's setter, and code that fills the field only when it is null give it its first object.
     /// </summary>
-    public string? ReplacedBy(ClrType declaring, string field)
+    /// <param name="declaring">The type with the field.</param>
+    /// <param name="field">The field.</param>
+    /// <param name="missing">The type's file, when neither the dump nor this machine has its code, so that no method can be found; null otherwise.</param>
+    public string? ReplacedBy(ClrType declaring, string field, out string? missing)
     {
-        if (_code.Reader(declaring.Module) is not { } reader || !TokenLookup.Has(reader, declaring.MetadataToken))
+        missing = null;
+        MetadataReader? reader = _code.Reader(declaring.Module);
+        ILMethod[] methods = reader is not null && TokenLookup.Has(reader, declaring.MetadataToken)
+            ? [.. MethodsOf(declaring.Module, reader, (TypeDefinitionHandle)MetadataTokens.EntityHandle(declaring.MetadataToken))]
+            : [];
+        if (methods.Length == 0)
         {
+            // Something puts the first object in the field, so there is code.
+            missing = CodeReader.IsOfProgram(declaring.Module) ? CodeTarget.FileName(declaring.Module) : null;
             return null;
         }
 
-        ILMethod[] methods = [.. MethodsOf(declaring.Module, reader, (TypeDefinitionHandle)MetadataTokens.EntityHandle(declaring.MetadataToken))];
         HashSet<int> starting = [];
         foreach (ILMethod constructor in methods.Where(static m => m.Member.Name is ".ctor" or ".cctor"))
         {

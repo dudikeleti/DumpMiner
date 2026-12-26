@@ -70,59 +70,102 @@ internal sealed class TimerLeakRule : IRule
         HeapDominators dominators = context.Dominators;
         ReferenceGraph graph = dominators.Graph;
         var roles = new AsyncRoles(heap, graph);
-        (IReadOnlyList<TimedCall> calls, IReadOnlySet<int> loopCalls, int timers) = TimedCalls.Find(context, queues, roles, cancellationToken);
-
-        // The methods called take the place of the events: an object that several timers call is one leak.
-        List<string> methods = [];
-        List<TimedCallKind> kinds = [];
-        Dictionary<string, int> numbers = new(StringComparer.Ordinal);
-        List<Subscription> subscriptions = [];
-        foreach ((Subscription subscription, _) in EventSubscribers.Read(heap, dominators, calls.Select(static (c, i) => (i, c.Handler)), MinObjects, cancellationToken))
-        {
-            TimedCall call = calls[subscription.Event];
-            if (graph.Type(subscription.Subscriber) is not { DisplayName: { } name } type || name.StartsWith(WeakReference, StringComparison.Ordinal) || ClrClosures.IsClosure(type) ||
-                call.MethodOn(graph.Address(subscription.Subscriber)) is not { } method)
-            {
-                continue;
-            }
-
-            if (!numbers.TryGetValue(method, out int number))
-            {
-                numbers.Add(method, number = methods.Count);
-                methods.Add(method);
-                kinds.Add(call.Kind);
-            }
-
-            subscriptions.Add(subscription with { Event = number });
-        }
-
-        IReadOnlyList<EventLeak> leaks = subscriptions.Count < MinObjects ? [] : EventRetention.Find(
-            graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, Role, subscriptions, MinObjects, MaxFindings, cancellationToken);
-        string[] gapIds = StackGapEvidence(context, heap);
+        TimedCallsFound found = TimedCalls.Find(context, queues, roles, cancellationToken);
+        LeaksByMethod leaks = Leaks(found.Repeated);
+        string[] gapIds = [.. NotChecked(context, Leaks(found.Undecided).Found.Sum(static l => l.Subscribers.Count), found.Missing, out string? notChecked), .. StackGapEvidence(context, heap)];
         Finding[] others =
         [
             .. (DroppedWorkers.Find(context, roles, gapIds, cancellationToken) is { } workers ? [workers] : Enumerable.Empty<Finding>())
                 .Concat(DroppedTimeOuts.Find(context, queues, roles, MinObjects, gapIds, cancellationToken))
-                .Take(MaxFindings - leaks.Count),
+                .Take(MaxFindings - leaks.Found.Count),
         ];
-        if (leaks.Count + others.Length == 0)
+        if (leaks.Found.Count + others.Length == 0)
         {
-            string message = (queues.Count, timers) switch
+            if (notChecked is not null)
+            {
+                return new Inconclusive(OutcomeReason.ImageNotFound, queues.Complete ? notChecked : $"{notChecked} {Incomplete}") { EvidenceIds = gapIds };
+            }
+
+            string message = (queues.Count, found.Timers) switch
             {
                 (0, 0) => "No timer is running.",
                 (var running, 0) => $"{Count(running)} {(running == 1 ? "timer is" : "timers are")} running, and none is a periodic timer that the program holds.",
-                _ => $"No periodic timers alone keep {Count(MinObjects)} objects of one type alive that nothing in use references and whose timers nothing in use can stop; {Count(timers)} periodic {(timers == 1 ? "timer" : "timers")} checked.",
+                _ => $"No periodic timers alone keep {Count(MinObjects)} objects of one type alive that nothing in use references and whose timers nothing in use can stop; {Count(found.Timers)} periodic {(found.Timers == 1 ? "timer" : "timers")} checked.",
             };
             return new RuledOut(queues.Complete ? message : $"{message} {Incomplete}") { EvidenceIds = gapIds };
         }
 
-        ILookup<(int, int), ulong> queueOf = calls.ToLookup(static c => (c.Handler.List, c.Handler.Item), static c => c.Queue);
+        ILookup<(int, int), ulong> queueOf = found.Repeated.Calls.ToLookup(static c => (c.Handler.List, c.Handler.Item), static c => c.Queue);
         using var holders = new HeapHolders(heap, dominators, cancellationToken);
-        return new Detected([.. leaks.Select(l => Report(context, heap, graph, holders, l, methods, kinds, queueOf, queues.Complete, gapIds)), .. others]);
+        return new Detected([.. leaks.Found.Select(l => Report(context, heap, graph, holders, l, leaks.Methods, leaks.Kinds, queueOf, queues.Complete, gapIds)), .. others]);
 
-        // An object leads to its own loop, which is not a call that it has to resume.
-        AsyncRole Role(int node) => loopCalls.Contains(node) ? AsyncRole.None : roles.Of(node);
+        // The methods called take the place of the events: an object that several timers call is one leak.
+        LeaksByMethod Leaks(TimedCallList timed)
+        {
+            List<string> methods = [];
+            List<TimedCallKind> kinds = [];
+            Dictionary<string, int> numbers = new(StringComparer.Ordinal);
+            List<Subscription> subscriptions = [];
+            foreach ((Subscription subscription, _) in EventSubscribers.Read(heap, dominators, timed.Calls.Select(static (c, i) => (i, c.Handler)), MinObjects, cancellationToken))
+            {
+                TimedCall call = timed.Calls[subscription.Event];
+                if (graph.Type(subscription.Subscriber) is not { DisplayName: { } name } type || name.StartsWith(WeakReference, StringComparison.Ordinal) || ClrClosures.IsClosure(type) ||
+                    call.MethodOn(graph.Address(subscription.Subscriber)) is not { } method)
+                {
+                    continue;
+                }
+
+                if (!numbers.TryGetValue(method, out int number))
+                {
+                    numbers.Add(method, number = methods.Count);
+                    methods.Add(method);
+                    kinds.Add(call.Kind);
+                }
+
+                subscriptions.Add(subscription with { Event = number });
+            }
+
+            return new LeaksByMethod(
+                subscriptions.Count < MinObjects ? [] : EventRetention.Find(graph.Graph, dominators.Index, graph.Size, graph.TypeNumber, Role, subscriptions, MinObjects, MaxFindings, cancellationToken),
+                methods,
+                kinds);
+
+            // An object leads to its own loop, which is not a call that it has to resume.
+            AsyncRole Role(int node) => timed.Loops.Contains(node) ? AsyncRole.None : roles.Of(node);
+        }
     }
+
+    /// <summary>
+    /// The objects that only timers which fire once keep alive, when neither the dump nor this machine has the code that
+    /// would show whether they do it again: as a sentence for a message, null when there are none, and as evidence.
+    /// </summary>
+    private static string[] NotChecked(RuleContext context, int objects, IReadOnlyCollection<string> missing, out string? sentence)
+    {
+        if (objects == 0)
+        {
+            sentence = null;
+            return [];
+        }
+
+        string held = $"{Count(objects)} objects that nothing in use references stay alive only because timers that fire once will call them or resume their methods";
+        string why = $"neither the dump nor this machine has the code of {RuleSupport.List([.. missing])}, which would show whether that goes on and on";
+        sentence = $"{held}, but {why}.";
+        return
+        [
+            context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{held}, and are not reported: {why}",
+                Name = "timers-not-checked",
+                Value = objects,
+                Unit = CounterUnit.Count,
+            }),
+        ];
+    }
+
+    /// <param name="Found">The leaks, whose events are numbers of methods.</param>
+    /// <param name="Methods">The methods that the timers call.</param>
+    /// <param name="Kinds">What makes the calls of each method come again.</param>
+    private sealed record LeaksByMethod(IReadOnlyList<EventLeak> Found, List<string> Methods, List<TimedCallKind> Kinds);
 
     private static Finding Report(
         RuleContext context, HeapGraph heap, ReferenceGraph graph, HeapHolders holders, EventLeak leak, List<string> methods, List<TimedCallKind> kinds,

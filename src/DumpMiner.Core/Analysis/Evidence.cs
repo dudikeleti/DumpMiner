@@ -87,6 +87,12 @@ public sealed record ExceptionEvidence : Evidence
     /// does not show the thread in one.
     /// </summary>
     public FinallyRun? RunsFinally { get; init; }
+
+    /// <summary>
+    /// The file with the code that would show whether the thread runs a catch block or a finally block for the exception,
+    /// when neither the dump nor this machine has it; null when it was read, or when no frame stands where it would matter.
+    /// </summary>
+    internal string? HandlerFile { get; init; }
 }
 
 /// <summary>

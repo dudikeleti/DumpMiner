@@ -30,7 +30,7 @@ internal static class FrameReferences
     public static IEnumerable<(ulong Address, ulong StackPointer, bool Reported)> Of(ClrThread thread, DumpSession? session)
     {
         List<(ulong Address, ulong StackPointer, bool Reported)> references = [];
-        foreach (ClrStackRoot root in thread.EnumerateStackRoots())
+        foreach (ClrStackRoot root in ThreadWalk.Roots(thread))
         {
             if (root.StackFrame is { } frame)
             {

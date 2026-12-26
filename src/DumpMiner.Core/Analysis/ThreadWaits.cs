@@ -83,6 +83,7 @@ internal sealed class ThreadWaits
     private readonly Dictionary<int, ClrThread> _byManagedId = [];
     private readonly Dictionary<ulong, ClrThread> _byAddress = [];
     private readonly Dictionary<ulong, List<ThreadWait>> _waits = [];
+    private readonly List<(ClrThread Thread, string File)> _signalsNotRead = [];
 
     /// <param name="runtime">The runtime.</param>
     /// <param name="session">The open dump, whose code tells whether a wait has a timeout; null when a test has none.</param>
@@ -153,6 +154,12 @@ internal sealed class ThreadWaits
 
     /// <summary>Every wait of a thread for another, by thread ID of the one that waits.</summary>
     public IEnumerable<ThreadWait> All => _waits.Values.SelectMany(static w => w).OrderBy(static w => w.Waiter.ManagedThreadId);
+
+    /// <summary>
+    /// The threads that others wait for and that wait for a signal themselves, whose code neither the dump nor this machine
+    /// has, so whether one of the others gives the signal is not known, each with the file that has the code.
+    /// </summary>
+    public IReadOnlyList<(ClrThread Thread, string File)> SignalsNotRead => _signalsNotRead;
 
     /// <summary>The waits of a thread for other threads.</summary>
     public IReadOnlyList<ThreadWait> Of(ClrThread thread) => _waits.GetValueOrDefault(thread.Address) ?? [];
@@ -298,8 +305,18 @@ internal sealed class ThreadWaits
         {
             cancellationToken.ThrowIfCancellationRequested();
             code ??= new SignalCode(_session, _runtime);
-            if (_waits.ContainsKey(activity.Thread.Address) || code.WaitedOn(activity.Caller!) is not var (field, forGood))
+            if (_waits.ContainsKey(activity.Thread.Address))
             {
+                continue;
+            }
+
+            if (code.WaitedOn(activity.Caller!) is not var (field, forGood))
+            {
+                if (code.MissingFile(activity.Caller!) is { } file)
+                {
+                    _signalsNotRead.Add((activity.Thread, file));
+                }
+
                 continue;
             }
 

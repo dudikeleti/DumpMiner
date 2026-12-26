@@ -32,7 +32,9 @@ internal sealed class BlockedFinalizerRule : IRule
     {
         if (context.Stacks.Activities.FirstOrDefault(a => a.Thread.IsFinalizer) is not { } finalizer)
         {
-            return new NotApplicable("The dump has no live finalizer thread.");
+            // A damaged dump can have lost it; the rule then does not rule its problem out.
+            const string none = "The dump has no live finalizer thread.";
+            return context.Stacks.LostThreads > 0 ? new RuledOut(none) : new NotApplicable(none);
         }
 
         Subject finalizerThread = Subject.Thread(finalizer.Thread.ManagedThreadId);

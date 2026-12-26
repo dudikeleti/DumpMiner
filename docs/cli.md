@@ -472,7 +472,9 @@ and [DM0005](rules/DM0005.md) and [DM0011](rules/DM0011.md) then say that they d
 not see what the thread runs.
 
 For a thread the dump holds no registers for, the report lists no frames and `rootsNote` is
-`no-thread-context`. When the runtime's walk finds no .NET frame, `rootsNote` is
+`no-thread-context`. For a thread whose stack a damaged dump lost, because its memory is
+missing or reads as zeros, it is `stack-not-in-dump`, and only the native frame at which the
+thread stopped is listed. When the runtime's walk finds no .NET frame, `rootsNote` is
 `no-frames`: the thread runs no managed code, or it stopped in native code that
 the walk cannot get past, as a thread that overflowed its stack can on Windows.
 For a stack overflow, `analyze` then reads the methods that recursed from return

@@ -1320,6 +1320,10 @@
           "description": "The dump holds no registers for the thread, so its stack cannot be walked: the report lists neither frames nor roots."
         },
         {
+          "const": "stack-not-in-dump",
+          "description": "The dump is damaged and lost the thread's stack: its memory is not in the dump, or reads as zeros, as in a file that was copied in part. The report lists neither .NET frames nor roots, though the thread may have both."
+        },
+        {
           "const": "no-frames",
           "description": "The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack (DM0013). A thread that throws, whose walk shows frames of the runtime but no .NET method, gets this note too."
         },

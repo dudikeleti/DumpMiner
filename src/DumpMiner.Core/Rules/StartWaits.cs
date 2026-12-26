@@ -8,6 +8,24 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
 
+/// <summary>What the search for applications that wait for themselves to start found.</summary>
+/// <param name="Found">The waits.</param>
+/// <param name="Undecided">The lifetimes of the hosts that a callback waits for whose code neither the dump nor this machine has.</param>
+/// <param name="Missing">The program's files with that code.</param>
+internal sealed record StartWaits(List<StartWait> Found, List<ClrObject> Undecided, IReadOnlyCollection<string> Missing)
+{
+    /// <summary>
+    /// Of the tasks of a <c>TaskCompletionSource</c> that calls await, those that the start of such a host waits for: when
+    /// the callback is what completes one, the application waits for itself.
+    /// </summary>
+    public List<ClrObject> NotChecked(RuleContext context, IEnumerable<ClrObject> tasks)
+    {
+        HashSet<ulong> found = [.. Found.Select(static w => w.Task.Address)];
+        return Undecided.Count == 0 ? [] :
+            [.. tasks.Where(t => !found.Contains(t.Address) && Undecided.Exists(l => StartWait.ToTheStart(context, t, l) is { Calls.Count: > 0 }))];
+    }
+}
+
 /// <summary>
 /// An application that waits for itself to start: a hosted service awaits <c>ApplicationStarted</c> in its
 /// <c>StartAsync</c>, and the host signals that only once every <c>StartAsync</c> has returned. Found from the callbacks of
@@ -33,10 +51,12 @@ internal sealed record StartWait(
     public static readonly CompositeFormat Itself =
         CompositeFormat.Parse("{0} keeps the application from starting: it awaits ApplicationStarted, which the host signals only once the call has returned.");
 
-    /// <summary>The waits for <c>ApplicationStarted</c> that the start of the same host waits for.</summary>
-    public static List<StartWait> Find(RuleContext context, CancellationToken cancellationToken)
+    /// <summary>Looks for the waits for <c>ApplicationStarted</c> that the start of the same host waits for.</summary>
+    public static StartWaits Find(RuleContext context, CancellationToken cancellationToken)
     {
         List<StartWait> waits = [];
+        List<ClrObject> undecided = [];
+        SortedSet<string> missing = new(StringComparer.OrdinalIgnoreCase);
         CompletedSources? completed = null;
         foreach (ClrObject lifetime in context.Instances.Of(InstanceKind.HostLifetime).Where(l => context.Heap.IsLive(l.Address)))
         {
@@ -45,7 +65,7 @@ internal sealed record StartWait(
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 bool ofToken = state.IsValid && state.Type is { } type && ClrTasks.IsTask(type);
-                foreach ((ClrObject task, ulong of) in ofToken ? [(state, 0UL)] : CompletedBy(callback, state))
+                foreach ((ClrObject task, ulong of) in ofToken ? [(state, 0UL)] : CompletedBy(lifetime, callback, state))
                 {
                     if (seen.Add(task.Address) && ClrTasks.State(task) is { } flags && (flags & ClrTasks.Completed) == 0 && ToTheStart(context, task, lifetime) is ({ Count: > 0 } calls, var waiting, var another))
                     {
@@ -57,9 +77,9 @@ internal sealed record StartWait(
             }
         }
 
-        return waits;
+        return new StartWaits(waits, undecided, missing);
 
-        List<(ClrObject Task, ulong Source)> CompletedBy(ClrObject callback, ClrObject state)
+        List<(ClrObject Task, ulong Source)> CompletedBy(ClrObject lifetime, ClrObject callback, ClrObject state)
         {
             if (context.Session is not { } session)
             {
@@ -68,7 +88,14 @@ internal sealed record StartWait(
 
             completed ??= new CompletedSources(session, context.Runtime);
             List<(ClrObject, ulong)> tasks = [];
-            foreach (ulong source in completed.By(callback, state))
+            (IReadOnlySet<ulong> sources, IReadOnlySet<string> notRead) = completed.By(callback, state);
+            if (notRead.Count > 0 && !undecided.Contains(lifetime))
+            {
+                undecided.Add(lifetime);
+            }
+
+            missing.UnionWith(notRead);
+            foreach (ulong source in sources)
             {
                 if (context.Runtime.Heap.GetObject(source).TryReadObjectField("_task", out ClrObject task) && task.IsValid)
                 {
@@ -166,7 +193,7 @@ internal sealed record StartWait(
     /// the innermost first, what waits for the task up to there, and whether another task than each of those between can
     /// let the start go on; null when the start does not wait for the task.
     /// </summary>
-    private static (List<(AsyncHangRule.Call, ClrObject)> Calls, HashSet<ulong> Waiting, bool Another)? ToTheStart(RuleContext context, ClrObject task, ClrObject lifetime)
+    internal static (List<(AsyncHangRule.Call, ClrObject)> Calls, HashSet<ulong> Waiting, bool Another)? ToTheStart(RuleContext context, ClrObject task, ClrObject lifetime)
     {
         ValueTaskWaits valueTasks = context.ValueTaskWaits;
         Dictionary<ulong, ClrObject> from = new() { [task.Address] = default };

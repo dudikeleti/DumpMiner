@@ -27,10 +27,13 @@ namespace DumpMiner.Dumps;
 /// <item>
 /// A thread that throws an exception gets the registers of the code that threw it from <paramref name="throws"/>.
 /// </item>
+/// <item>
+/// A thread in <paramref name="lostStacks"/>, whose stack the dump lost (see <see cref="LostStacks"/>), is not walked at all.
+/// </item>
 /// </list>
 /// </summary>
 /// <remarks><paramref name="dump"/> is its owner's to dispose.</remarks>
-internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<uint, X64Registers> managedCallers, ThrowRegisters? throws = null) : IDataReader, IThreadReader, IDumpInfoProvider, IMemoryRegionReader
+internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<uint, X64Registers> managedCallers, ThrowRegisters? throws = null, IReadOnlySet<uint>? lostStacks = null) : IDataReader, IThreadReader, IDumpInfoProvider, IMemoryRegionReader
 {
     /// <summary>Gets the dump's own reader, which gives each thread the registers the dump saved for it.</summary>
     public IDataReader Dump => dump;
@@ -40,6 +43,9 @@ internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<ui
     /// for a thread whose own registers are used.
     /// </summary>
     public X64Registers? ManagedCaller(uint osThreadId) => managedCallers.GetValueOrDefault(osThreadId);
+
+    /// <summary>Whether the dump lost the thread's stack, so that nothing is known of it but the registers.</summary>
+    public bool LacksStack(uint osThreadId) => lostStacks?.Contains(osThreadId) == true;
 
     public string DisplayName => dump.DisplayName;
 

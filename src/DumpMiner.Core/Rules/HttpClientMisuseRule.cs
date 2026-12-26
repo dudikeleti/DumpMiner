@@ -187,10 +187,11 @@ internal sealed class HttpClientMisuseRule : IRule
         }
 
         Dictionary<int, Dictionary<string, HashSet<ulong>>> methods = RunningMethods(context, groupsOf, cancellationToken);
-        List<string> caveatIds = [.. StackGapEvidence(context, heap)];
+        // The clients whose key is lost come with evidence of their own.
+        List<string> caveatIds = reported.Count > 0 ? [.. StackGapEvidence(context, heap)] : [];
 
         // A handler that cannot be read is missed, and a rotated one whose record cannot be read is counted as dropped.
-        if (unreadable.Total > 0)
+        if (reported.Count > 0 && unreadable.Total > 0)
         {
             caveatIds.Add(context.AddEvidence(new CounterEvidence
             {

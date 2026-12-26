@@ -314,7 +314,8 @@ already knows.
 | `no-runtime` | No .NET runtime in the dump could be opened. |
 | `heap-not-in-dump` | The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide. |
 | `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
-| `dump-damaged` | The dump opened, but part of what it should hold is lost: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or the names of types or methods. A file that was copied in part, or whose disk had an error, is like this. `message` says what is lost. Copying the file again from where it was written can help. |
+| `dump-damaged` | The dump opened, but part of what it should hold is lost: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, the memory of their stacks, or the names of types or methods. A file that was copied in part, or whose disk had an error, is like this. `message` says what is lost. Copying the file again from where it was written can help. |
+| `image-not-found` | On `inconclusive`: neither the dump nor this machine has the code of a file of the program, which the rule reads to tell a problem from what is no problem; `message` names the file. `--program` names the folder with the program's files. DM0003, DM0004, DM0005, DM0010, DM0015, DM0016 and DM0105 can give it. |
 | `memory-map-not-in-dump` | The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump that includes the heap can decide. |
 | `memory-not-in-dump` | The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide. |
 | `runtime-not-supported` | On `inconclusive`: the rule does not read this runtime's data, such as .NET Framework's thread pool, so it did not look for its problem; `message` says what it does not read. Another dump of the same process cannot decide. DM0007, DM0010 and DM0106 give it on .NET Framework. |
@@ -357,6 +358,11 @@ Each rule that walks the heap then gives `dump-damaged`, and so do the reports t
 count its objects, such as `types` and `retained`. One loss has no trace: where a
 reference reads as null although it was not, as in a static field, nothing shows that
 an object was there, and what only it held is missing from the live objects.
+
+The memory of the threads' stacks can be lost while the heap is whole: a Linux core has
+them after the heap, so they are the first to read as zeros when a copy stopped early.
+What only a stack held then looks like garbage, and what a thread ran or waited for is
+not known, so the rules that read stacks give `dump-damaged` too.
 
 ## Verdict
 

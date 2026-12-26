@@ -21,24 +21,44 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class ProgramFilesTests
 {
-    // The scenarios whose analysis reads the program's own code: which call releases a lock, and what a thread sleeps in.
-    private static readonly string[] Scenarios = ["async-lock-leak", "async-hang", "sleeping-pool", "unhandled-exception"];
+    // The scenarios whose analysis reads the program's own code, such as which call releases a lock and what a thread sleeps
+    // in, each with a rule that cannot say the same without that code; null where a dump of Linux alone tells enough.
+    private static readonly Dictionary<string, string?> Scenarios = new()
+    {
+        ["async-hang"] = null,
+        ["async-lock-leak"] = "DM0010",
+        ["sleeping-pool"] = null,
+        ["host-start-wait"] = "DM0010",
+        ["unhandled-exception"] = "DM0016",
+        ["dictionary-cache"] = "DM0101",
+        ["replaced-tables"] = "DM0101",
+        ["repeating-work-in-use"] = "DM0105",
+        ["timer-leak-kinds"] = "DM0105",
+        ["timer-leak-loops"] = "DM0105",
+        ["assemblies-loaded-again"] = "DM0201",
+    };
+
+    // The same where the dump lacks the program's IL too, as a heap dump of Windows does. A dump of Linux holds that of the
+    // methods that the program ran.
+    private static readonly Dictionary<string, string[]> ScenariosWithoutCode = new()
+    {
+        ["unhandled-exception"] = ["DM0001", "DM0002", "DM0015", "DM0016"],
+        ["exceptions-being-handled"] = ["DM0001"],
+        ["deadlock-through-signals"] = ["DM0003"],
+        ["signals-in-progress"] = ["DM0003"],
+        ["semaphore-lock-contention"] = ["DM0004"],
+        ["semaphore-workers"] = ["DM0004"],
+        ["finalizer-asleep"] = ["DM0005"],
+        ["async-lock-leak"] = ["DM0010"],
+        ["async-static-gate"] = ["DM0010"],
+        ["async-waits"] = ["DM0010"],
+    };
 
     private static readonly JsonSerializerOptions Readable = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
-    public static TheoryData<string> Cases
-    {
-        get
-        {
-            var data = new TheoryData<string>();
-            foreach (string id in Scenarios.SelectMany(CorpusCase.IdsOf).DefaultIfEmpty(CorpusCase.NoCorpus))
-            {
-                data.Add(id);
-            }
+    public static TheoryData<string> Cases => [.. Scenarios.Keys.SelectMany(CorpusCase.IdsOf).DefaultIfEmpty(CorpusCase.NoCorpus)];
 
-            return data;
-        }
-    }
+    public static TheoryData<string> CasesWithoutCode => [.. ScenariosWithoutCode.Keys.SelectMany(CorpusCase.IdsOf).DefaultIfEmpty(CorpusCase.NoCorpus)];
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -51,10 +71,12 @@ public sealed class ProgramFilesTests
 
         using var moved = new MovedDump(corpusCase.DumpPath);
         string application = corpusCase.ProgramFile;
-        ProgramFiles without = Assert.IsType<ProgramFiles>(Analyze(corpusCase, moved.Path).Dump!.ProgramFiles);
-        Assert.Equal((null, filesHere.Modules), (without.Folder, without.Modules));
-        Assert.Contains(FromFile(application, otherBuild: false), without.NotFound);
-        Assert.Equal(without.Modules - without.Readable, without.NotFound.Sum(static f => f.Count));
+        AnalysisReport without = Analyze(corpusCase, moved.Path);
+        ProgramFiles notHere = Assert.IsType<ProgramFiles>(without.Dump!.ProgramFiles);
+        Assert.Equal((null, filesHere.Modules), (notHere.Folder, notHere.Modules));
+        Assert.Contains(FromFile(application, otherBuild: false), notHere.NotFound);
+        Assert.Equal(notHere.Modules - notHere.Readable, notHere.NotFound.Sum(static f => f.Count));
+        Assert.Superset(new[] { Scenarios[corpusCase.Scenario] }.OfType<string>().ToHashSet(), SaidOtherwise(here, without, application));
 
         string folder = ProgramFolder(corpusCase);
         AnalysisReport with = Analyze(corpusCase, moved.Path, folder);
@@ -62,6 +84,16 @@ public sealed class ProgramFilesTests
         Assert.Equal(filesHere with { Folder = folder, NotFound = with.Dump!.ProgramFiles!.NotFound }, with.Dump.ProgramFiles);
         Assert.Empty(with.Dump.ProgramFiles.NotFound);
         Assert.Equal(Comparable(here), Comparable(with));
+    }
+
+    [Theory]
+    [MemberData(nameof(CasesWithoutCode))]
+    public void What_only_the_programs_code_shows_is_not_ruled_out_without_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var without = new DumpWithoutCode(corpusCase);
+
+        Assert.Superset(ScenariosWithoutCode[corpusCase.Scenario].ToHashSet(), SaidOtherwise(Analyze(corpusCase, corpusCase.DumpPath), Analyze(corpusCase, without.Path), corpusCase.ProgramFile));
     }
 
     [Fact]
@@ -191,6 +223,45 @@ public sealed class ProgramFilesTests
         {
             Directory.Delete(cache, recursive: true);
         }
+    }
+
+    // The rules that do not say the same without the program's files. Each names the file whose code it lacks: where it now
+    // decides nothing, where it reports what it did not report before, and where it reports less than before.
+    private static HashSet<string> SaidOtherwise(AnalysisReport here, AnalysisReport without, string application)
+    {
+        HashSet<string> rules = [];
+        foreach ((RuleRun before, RuleRun after) in here.Rules.Zip(without.Rules))
+        {
+            string[] saidBefore = [.. here.Findings.Where(f => f.RuleId == before.RuleId).Select(f => Said(here, f))];
+            Finding[] findings = [.. without.Findings.Where(f => f.RuleId == before.RuleId)];
+            if (before.Outcome == after.Outcome && saidBefore.SequenceEqual(findings.Select(f => Said(without, f))))
+            {
+                continue;
+            }
+
+            rules.Add(after.RuleId);
+            if (findings.Length == 0)
+            {
+                Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound), (after.Outcome, after.ReasonCode));
+                AssertNames(after.Message);
+            }
+
+            Assert.All(
+                findings.Where(f => findings.Length < saidBefore.Length || !saidBefore.Contains(Said(without, f))),
+                f => AssertNames(Said(without, f)));
+        }
+
+        return rules;
+
+        void AssertNames(string? text)
+        {
+            Assert.Contains("either the dump nor this machine has the code of ", text, StringComparison.Ordinal);
+            Assert.Contains(application, text, StringComparison.Ordinal);
+        }
+
+        static string Said(AnalysisReport report, Finding finding) => string.Join(
+            Environment.NewLine,
+            [finding.Message.Text, finding.Doubt, .. finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<CounterEvidence>().Select(static c => c.Title)]);
     }
 
     private static ProgramFileNotFound FromFile(string name, bool otherBuild) => new(name, otherBuild) { LoadedFromMemory = false, Count = 1 };

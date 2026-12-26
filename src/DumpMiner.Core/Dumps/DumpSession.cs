@@ -551,14 +551,18 @@ public sealed partial class DumpSession : IDisposable
 
     /// <summary>
     /// The dump opened once more, where the runtime's library would walk the stack of a thread of <paramref name="runtime"/>
-    /// with the wrong registers (see <see cref="WalkContextReader"/>); null when it walks each with the right ones.
+    /// with the wrong registers, or would walk one that the dump lost (see <see cref="WalkContextReader"/>); null when it walks
+    /// each as it should.
     /// </summary>
     internal static DataTarget? WithWalkContexts(
         ClrRuntime runtime, DataTarget target, DataTargetOptions options, Func<NativeModuleSet> openModules, CancellationToken cancellationToken)
     {
-        IReadOnlyDictionary<uint, X64Registers> managedCallers = ManagedCallers.Find(runtime, openModules, cancellationToken);
-        ThrowRegisters? throws = ThrowRegisters.Find(runtime, cancellationToken);
-        return managedCallers.Count > 0 || throws is not null || LacksRegisters(runtime) ? MachOThreadStates.WithWalkContexts(target, managedCallers, throws, options) : null;
+        IReadOnlySet<uint> lostStacks = LostStacks.Find(runtime);
+        IReadOnlyDictionary<uint, X64Registers> managedCallers = ManagedCallers.Find(runtime, lostStacks, openModules, cancellationToken);
+        ThrowRegisters? throws = ThrowRegisters.Find(runtime, lostStacks, cancellationToken);
+        return managedCallers.Count > 0 || throws is not null || lostStacks.Count > 0 || LacksRegisters(runtime)
+            ? MachOThreadStates.WithWalkContexts(target, managedCallers, throws, lostStacks, options)
+            : null;
     }
 
     /// <summary>

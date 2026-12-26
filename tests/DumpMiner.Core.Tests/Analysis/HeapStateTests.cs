@@ -29,7 +29,7 @@ public sealed class HeapStateTests
     [Fact]
     public void A_heap_with_a_lost_part_holds_only_what_needs_no_heap()
     {
-        var damaged = new HeapState(1, true) { Damage = new HeapDamage(0x3000, 0) };
+        var damaged = new HeapState(1, true) { Damage = new HeapDamage(0x3000, 0, 0) };
 
         Assert.Equal((null, OutcomeReason.DumpDamaged, OutcomeReason.DumpDamaged), (damaged.Shortfall(HeapAccess.None), damaged.Shortfall(HeapAccess.Objects), damaged.Shortfall(HeapAccess.Contents)));
         Assert.Equal(damaged.Damage.ToString(), damaged.Explain(OutcomeReason.DumpDamaged));
@@ -39,5 +39,5 @@ public sealed class HeapStateTests
 
     [Fact]
     public void What_the_dump_never_held_goes_before_what_it_lost() =>
-        Assert.Equal(OutcomeReason.HeapNotInDump, new HeapState(0.5, false) { Damage = new HeapDamage(0x3000, 0) }.Shortfall(HeapAccess.Objects));
+        Assert.Equal(OutcomeReason.HeapNotInDump, new HeapState(0.5, false) { Damage = new HeapDamage(0x3000, 0, 0) }.Shortfall(HeapAccess.Objects));
 }

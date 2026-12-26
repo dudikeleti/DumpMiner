@@ -76,8 +76,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         List<HeapCollection> appendOnly = [.. nothingRemoved.Where(c => !InChangeTracker(heap, c))];
         List<Finding> unmatched = WithoutMatches(context, heap, threshold, cancellationToken, out HashSet<ulong> named);
         List<Growth> growing = appendOnly.Count == 0 ? [] : [.. Growing(context, heap, appendOnly, threshold, cancellationToken).Where(g => !named.Contains(g.Collection.Address))];
-        List<Replaced> replaced = Replaced.In(context, heap, growing);
-        growing.RemoveAll(g => replaced.Exists(r => r.Growth == g));
+        (List<Replaced> replaced, growing) = Replaced.Part(context, heap, growing);
 
         if (growing.Count == 0 && unmatched.Count == 0)
         {
@@ -378,7 +377,8 @@ internal sealed class AppendOnlyCollectionRule : IRule
             ],
             messageFormat: format,
             doubt: DoubtGivenStackGaps(
-                "One dump cannot show whether the collection is meant to keep everything, as a table filled once at startup is, or how fast it grows.",
+                "One dump cannot show whether the collection is meant to keep everything, as a table filled once at startup is, or how fast it grows."
+                    + (growth.Missing is { } file ? $" Neither the dump nor this machine has the code of {file}, which would show whether the program puts another collection in its place from time to time." : ""),
                 heap.UnscannedStacks));
     }
 
@@ -402,33 +402,41 @@ internal sealed class AppendOnlyCollectionRule : IRule
     /// <param name="Collection">A collection nothing was ever removed from.</param>
     /// <param name="Bytes">What it keeps alive, alone or with <paramref name="CoHolders"/>.</param>
     /// <param name="CoHolders">The other collections that hold its items too, the one that keeps the most alive alone first; empty when it keeps them alive alone.</param>
-    private sealed record Growth(HeapCollection Collection, long Bytes, IReadOnlyList<HeapCollection> CoHolders);
+    /// <param name="Missing">The file whose code would show whether the program puts another collection in its place, when neither the dump nor this machine has it.</param>
+    private sealed record Growth(HeapCollection Collection, long Bytes, IReadOnlyList<HeapCollection> CoHolders, string? Missing = null);
 
     /// <summary>A large collection that nothing was removed from, in a field that gets another one from time to time.</summary>
     private sealed record Replaced(Growth Growth, string Name, string Method)
     {
-        public static List<Replaced> In(RuleContext context, HeapGraph heap, List<Growth> growing)
+        /// <summary>Parts such collections from the others, and notes on these the file whose code would tell, where it is missing.</summary>
+        public static (List<Replaced> Replaced, List<Growth> Others) Part(RuleContext context, HeapGraph heap, List<Growth> growing)
         {
             if (growing.Count == 0 || context.Session is not { } session)
             {
-                return [];
+                return ([], growing);
             }
 
             var fields = new ReplacedFields(session, context.Runtime);
             List<Replaced> replaced = [];
+            List<Growth> others = [];
             foreach (Growth growth in growing)
             {
                 HeapCollection collection = growth.Collection;
                 (ClrType Type, ClrField Field)? held = collection.Referrer == 0
                     ? collection.Root.IsField ? heap.StaticFieldOf(collection.Root.Name) : null
                     : heap.FieldTo(collection.Referrer, collection.Address) is { ContainingType: { } type } field ? (type, field) : null;
-                if (held is { Field.Name: { } name } && ProgramPlace.IsProgramField($"{held.Value.Type.DisplayName}.{name}") && fields.ReplacedBy(held.Value.Type, name) is { } method)
+                string? missing = null;
+                if (held is { Field.Name: { } name } && ProgramPlace.IsProgramField($"{held.Value.Type.DisplayName}.{name}") && fields.ReplacedBy(held.Value.Type, name, out missing) is { } method)
                 {
                     replaced.Add(new Replaced(growth, Describe(heap, collection).Name, method));
                 }
+                else
+                {
+                    others.Add(growth with { Missing = missing });
+                }
             }
 
-            return replaced;
+            return (replaced, others);
         }
     }
 

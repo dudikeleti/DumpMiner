@@ -25,7 +25,7 @@ internal static class MachOThreadStates
     private const int MaxCommandBytes = 64 * 1024 * 1024;
 
     /// <summary>The threads whose registers each data target was opened without.</summary>
-    private static readonly ConditionalWeakTable<DataTarget, IReadOnlySet<uint>> HiddenThreads = [];
+    internal static readonly ConditionalWeakTable<DataTarget, IReadOnlySet<uint>> HiddenThreads = [];
 
     /// <summary>
     /// Opens a dump, hiding from ClrMD the thread states of a macOS core that it cannot key apart when none of them holds
@@ -48,12 +48,13 @@ internal static class MachOThreadStates
     /// <summary>
     /// Opens the dump of <paramref name="target"/> once more, so that the runtime's data access library finds no registers
     /// for a thread that has none, and those of <paramref name="managedCallers"/> and <paramref name="throws"/> for their
-    /// threads (see <see cref="WalkContextReader"/>). It reads through <paramref name="target"/>, which has to stay open. Its heap is
+    /// threads, and so that no thread of <paramref name="lostStacks"/> is walked (see <see cref="WalkContextReader"/>). It reads through <paramref name="target"/>, which has to stay open. Its heap is
     /// walked about a third slower, without ClrMD's memory-mapped reader.
     /// </summary>
-    public static DataTarget WithWalkContexts(DataTarget target, IReadOnlyDictionary<uint, X64Registers> managedCallers, ThrowRegisters? throws, DataTargetOptions options)
+    public static DataTarget WithWalkContexts(
+        DataTarget target, IReadOnlyDictionary<uint, X64Registers> managedCallers, ThrowRegisters? throws, IReadOnlySet<uint> lostStacks, DataTargetOptions options)
     {
-        var walked = new DataTarget(new WalkContextReader(target.DataReader, managedCallers, throws), options);
+        var walked = new DataTarget(new WalkContextReader(target.DataReader, managedCallers, throws, lostStacks), options);
         if (HiddenThreads.TryGetValue(target, out IReadOnlySet<uint>? threads))
         {
             HiddenThreads.Add(walked, threads);

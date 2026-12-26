@@ -61,7 +61,7 @@ internal sealed class LockTable
     private readonly Dictionary<ulong, ContendedLock> _waitedBy = [];
 
     internal LockTable(ClrRuntime runtime, IEnumerable<ThreadActivity> activities, CancellationToken cancellationToken)
-        : this(runtime, activities, static thread => thread.EnumerateStackRoots(), cancellationToken)
+        : this(runtime, activities, static thread => ThreadWalk.Roots(thread), cancellationToken)
     {
     }
 

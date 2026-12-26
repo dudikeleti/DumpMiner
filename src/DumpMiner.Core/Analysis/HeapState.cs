@@ -39,7 +39,7 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     /// </summary>
     public const string FullDumpInstruction = "take a full dump: dotnet-dump collect --type Full -p <pid>, or on Windows procdump -ma <pid> or Task Manager's Create dump file";
 
-    /// <summary>What is lost of a heap that the dump lists in full; null when nothing is, or when the heap was not walked.</summary>
+    /// <summary>What is lost of a heap that the dump lists in full, and of the stacks that hold its objects; null when nothing is, or when the heap was not walked.</summary>
     internal HeapDamage? Damage { get; init; }
 
     /// <summary>The heap state of <paramref name="runtime"/>.</summary>
@@ -57,7 +57,7 @@ public sealed record HeapState(double? Coverage, bool? Walkable)
     public bool Holds(HeapAccess access) => access switch
     {
         HeapAccess.None => true,
-        HeapAccess.Objects => Walkable == true && Damage is not { LostBytes: > 0 },
+        HeapAccess.Objects => Walkable == true && Damage is null,
         HeapAccess.Contents => Holds(HeapAccess.Objects) && Coverage == 1,
         _ => throw new ArgumentOutOfRangeException(nameof(access), access, null),
     };

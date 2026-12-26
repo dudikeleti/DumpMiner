@@ -40,7 +40,7 @@ internal sealed class MissingValueRule : IRule
             .OfType<Missed>()];
         if (missed.Count == 0 || context.Session is not { } session)
         {
-            return new RuledOut("No thread was throwing an exception for a null or a zero that a field of an object or an element of an array or a list held.");
+            return RuleSupport.ValuesNotSearched(context) ?? (RuleResult)new RuledOut("No thread was throwing an exception for a null or a zero that a field of an object or an element of an array or a list held.");
         }
 
         if (context.HeapShortfall(HeapAccess.Objects) is { } shortfall)
@@ -107,7 +107,7 @@ internal sealed class MissingValueRule : IRule
                 }
             }
 
-            return findings.Count > 0 ? new Detected(findings) : new RuledOut("No other object of the type, and no other element, is there to compare with.");
+            return findings.Count > 0 ? new Detected(findings) : RuleSupport.ValuesNotSearched(context) ?? (RuleResult)new RuledOut("No other object of the type, and no other element, is there to compare with.");
         }
         finally
         {

@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -19,9 +20,9 @@ internal static class CaughtExceptions
     /// the runtime runs those once it has found the catch block that takes the exception. Both null when the exception is
     /// marked unhandled, when the thread raises it, for the first time or again, when no frame stands in such a handler,
     /// and when the frames' IL offsets or the methods' clauses cannot be read, as for code whose IL-to-native map the dump
-    /// lacks.
+    /// lacks. Where neither the dump nor this machine has the clauses, also the file that does.
     /// </summary>
-    public static (CaughtBy? CaughtBy, FinallyRun? RunsFinally) Find(DumpSession session, IReadOnlyDictionary<ulong, DispatchedException>? dispatched, ClrThread thread, ExceptionDetail detail, SourceLines sources)
+    public static (CaughtBy? CaughtBy, FinallyRun? RunsFinally, string? MissingFile) Find(DumpSession session, IReadOnlyDictionary<ulong, DispatchedException>? dispatched, ClrThread thread, ExceptionDetail detail, SourceLines sources)
     {
         if (dispatched?.GetValueOrDefault(thread.Address) is { Unhandled: true }
             || thread.LastThrown is not { Type: { } type } exception
@@ -58,15 +59,21 @@ internal static class CaughtExceptions
         // The handler of an exception runs on top of the frames that raised it, so a frame below them, as the catch block
         // that called the method which now throws, handles another one.
         ClrStackFrame? above = null;
+        string? missing = null;
         foreach (ClrStackFrame frame in ThreadWalk.Frames(thread, includeContext: true).TakeWhile(FramesAbove(exception)))
         {
             ulong ip = ThreadWalk.CodeAddress(frame, above);
             above = frame;
             if (frame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method }
                 || !passedThrough.TryGetValue(method.MethodDesc, out int? thrownAt) || thrownAt is not { } through
-                || StackReport.IlOffset(method, ip, session).Offset is not { } offset
-                || MethodBodyReader.Read(session, method).IL is not { } il)
+                || StackReport.IlOffset(method, ip, session).Offset is not { } offset)
             {
+                continue;
+            }
+
+            if (MethodBodyReader.Read(session, method).IL is not { } il)
+            {
+                missing ??= CodeReader.IsOfProgram(method.Type.Module) ? CodeTarget.FileName(method.Type.Module) : null;
                 continue;
             }
 
@@ -98,7 +105,7 @@ internal static class CaughtExceptions
                     RunsAt = offset,
                     Source = source,
                     SourceNote = note,
-                }, null);
+                }, null, null);
             }
 
             // The trace of an exception ends in the method that catches it.
@@ -116,11 +123,11 @@ internal static class CaughtExceptions
                     RunsAt = offset,
                     Source = source,
                     SourceNote = note,
-                })
+                }, null)
                 : default;
         }
 
-        return default;
+        return (null, null, missing);
     }
 
     /// <summary>

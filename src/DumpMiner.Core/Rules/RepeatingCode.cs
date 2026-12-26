@@ -13,7 +13,7 @@ namespace DumpMiner.Rules;
 
 /// <summary>
 /// Tells from the program's IL whether what runs after a timer that fires once goes on and on: a callback that starts its
-/// timer again, or an async method that awaits in a loop. Code that neither the dump nor its files have tells nothing.
+/// timer again, or an async method that awaits in a loop.
 /// </summary>
 internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
 {
@@ -26,24 +26,34 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
     private const string State = "<>1__state";
 
     private readonly CodeReader _code = new(session, runtime);
-    private readonly Dictionary<(ulong Method, string Fields), bool> _starts = [];
-    private readonly Dictionary<(ulong Machine, int State), bool> _loops = [];
+    private readonly SortedSet<string> _missing = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<(ulong Method, string Fields), bool?> _starts = [];
+    private readonly Dictionary<(ulong Machine, int State), bool?> _loops = [];
 
-    /// <summary>Whether a method starts a timer again that it finds in one of some fields or gets as an argument, itself or in a method of its class that it calls.</summary>
-    public bool StartsAgain(ClrMethod callback, IReadOnlySet<string> fields)
+    /// <summary>The program's files with the code that would have told, and that neither the dump nor this machine has.</summary>
+    public IReadOnlyCollection<string> Missing => _missing;
+
+    /// <summary>
+    /// Whether a method starts a timer again that it finds in one of some fields or gets as an argument, itself or in a
+    /// method of its class that it calls; null when neither the dump nor this machine has its code.
+    /// </summary>
+    public bool? StartsAgain(ClrMethod callback, IReadOnlySet<string> fields)
     {
         var key = (callback.MethodDesc, string.Join('|', fields.Order(StringComparer.Ordinal)));
-        if (!_starts.TryGetValue(key, out bool starts))
+        if (!_starts.TryGetValue(key, out bool? starts))
         {
-            starts = _code.Method(callback) is { } method && StartsAgain(method, fields, MaxCalls, []);
+            starts = _code.Method(callback) is { } method ? StartsAgain(method, fields, MaxCalls, []) : _code.Lacks(callback) ? NotKnown(callback.Type.Module) : false;
             _starts.Add(key, starts);
         }
 
         return starts;
     }
 
-    /// <summary>Whether a call of an async method waits at an await that the method comes to again when it goes on.</summary>
-    public bool WaitsInLoop(ClrObject call)
+    /// <summary>
+    /// Whether a call of an async method waits at an await that the method comes to again when it goes on; null when
+    /// neither the dump nor this machine has its code.
+    /// </summary>
+    public bool? WaitsInLoop(ClrObject call)
     {
         if (ClrTasks.StateMachineIn(call) is not { } machine || machine.Type.GetFieldByName(State) is not { ElementType: ClrElementType.Int32 } field ||
             field.Read<int>(machine.Address, machine.Interior) is not (>= 0 and var state))
@@ -51,13 +61,20 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
             return false;
         }
 
-        if (!_loops.TryGetValue((machine.Type.MethodTable, state), out bool loops))
+        if (!_loops.TryGetValue((machine.Type.MethodTable, state), out bool? loops))
         {
-            loops = MoveNext(machine.Type.Module, machine.Type.MetadataToken) is { } method && ILFlow.Of(_code, method) is { } flow && IsInLoop(flow, state);
+            loops = MoveNext(machine.Type.Module, machine.Type.MetadataToken) is { } method ? ILFlow.Of(_code, method) is { } flow && IsInLoop(flow, state)
+                : CodeReader.IsOfProgram(machine.Type.Module) ? NotKnown(machine.Type.Module) : false;
             _loops.Add((machine.Type.MethodTable, state), loops);
         }
 
         return loops;
+    }
+
+    private bool? NotKnown(ClrModule module)
+    {
+        _missing.Add(CodeTarget.FileName(module));
+        return null;
     }
 
     private static bool IsInLoop(ILFlow flow, int state)

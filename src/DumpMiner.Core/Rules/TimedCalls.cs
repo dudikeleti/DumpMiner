@@ -37,6 +37,18 @@ internal readonly record struct TimedCall(ListedHandler Handler, string? Method,
         Method ?? (ClrDelegates.IsDelegate(Handler.Called.Type!) ? TimedCalls.MethodOn(Handler.Called, subscriber, depth: 0) : null);
 }
 
+/// <summary>Calls of timers, with the async calls that wait for nothing but such a timer.</summary>
+/// <param name="Calls">What the timers call.</param>
+/// <param name="Loops">The async calls among it and those that await them, as nodes of the reference graph.</param>
+internal sealed record TimedCallList(List<TimedCall> Calls, HashSet<int> Loops);
+
+/// <summary>What <see cref="TimedCalls.Find"/> found.</summary>
+/// <param name="Repeated">What the timers call again and again.</param>
+/// <param name="Undecided">What timers that fire once call, or resume, whose code would show whether it starts them again or loops, but is missing.</param>
+/// <param name="Missing">The files of the program with that code, which neither the dump nor this machine has.</param>
+/// <param name="Timers">How many of the periodic timers run until something stops them.</param>
+internal sealed record TimedCallsFound(TimedCallList Repeated, TimedCallList Undecided, IReadOnlyCollection<string> Missing, int Timers);
+
 /// <summary>
 /// Reads what timers call again and again: the periodic ones of the runtime's queues, whichever class of .NET or of Rx the
 /// program made them with, those that fire once but whose method starts them again or waits in a loop, and those of a
@@ -65,8 +77,8 @@ internal sealed class TimedCalls
     private readonly ReferenceGraph _graph;
     private readonly AsyncRoles _roles;
     private readonly RepeatingCode? _code;
-    private readonly List<TimedCall> _calls = [];
-    private readonly HashSet<int> _loopCalls = [];
+    private readonly TimedCallList _repeated = new([], []);
+    private readonly TimedCallList _undecided = new([], []);
 
     private TimedCalls(RuleContext context, AsyncRoles roles)
     {
@@ -78,15 +90,12 @@ internal sealed class TimedCalls
         _code = context.Session is { } session ? new RepeatingCode(session, context.Runtime) : null;
     }
 
-    /// <summary>
-    /// What the timers call again and again, the calls of the loops, which wait for nothing but their timer, and how many of
-    /// the periodic timers run until something stops them.
-    /// </summary>
+    /// <summary>Reads what the timers call.</summary>
     /// <param name="context">The dump.</param>
     /// <param name="queues">The timers of the runtime.</param>
     /// <param name="roles">What the heap's objects have to do with async calls.</param>
     /// <param name="cancellationToken">Cancels the reading.</param>
-    public static (IReadOnlyList<TimedCall> Calls, IReadOnlySet<int> LoopCalls, int Timers) Find(RuleContext context, TimerQueues queues, AsyncRoles roles, CancellationToken cancellationToken)
+    public static TimedCallsFound Find(RuleContext context, TimerQueues queues, AsyncRoles roles, CancellationToken cancellationToken)
     {
         var calls = new TimedCalls(context, roles);
         int timers = 0;
@@ -104,7 +113,8 @@ internal sealed class TimedCalls
             }
         }
 
-        return (calls._calls, calls._loopCalls, timers + calls.AddDispatcherTimers(cancellationToken) + calls.AddFormsTimers(cancellationToken));
+        timers += calls.AddDispatcherTimers(cancellationToken) + calls.AddFormsTimers(cancellationToken);
+        return new TimedCallsFound(calls._repeated, calls._undecided, calls._code?.Missing ?? [], timers);
     }
 
     /// <inheritdoc cref="TimedCall.MethodOn"/>
@@ -158,7 +168,7 @@ internal sealed class TimedCalls
             // Its callback leads to it, and it to what it calls, so the callback stands for each of its handlers.
             foreach (ClrObject handler in ClrTimers.ElapsedHandlers(timersTimer))
             {
-                AddDelegate(list, callback, handler, state: default, [_graph.NodeOf(timersTimer.Address)], timer.QueueObject.Address);
+                AddDelegate(_repeated, list, callback, handler, state: default, [_graph.NodeOf(timersTimer.Address)], timer.QueueObject.Address);
             }
 
             return true;
@@ -183,7 +193,7 @@ internal sealed class TimedCalls
             }
         }
 
-        AddDelegate(list, callback, timer.Callback, timer.State, endedBy, timer.QueueObject.Address);
+        AddDelegate(_repeated, list, callback, timer.Callback, timer.State, endedBy, timer.QueueObject.Address);
         return true;
     }
 
@@ -205,19 +215,27 @@ internal sealed class TimedCalls
         {
             foreach (ClrObject handler in ClrTimers.ElapsedHandlers(timersTimer))
             {
-                if (StartsAgain(handler, state: default, timersTimer.Address))
+                if (ListFor(StartsAgain(handler, state: default, timersTimer.Address)) is { } calls)
                 {
-                    AddDelegate(list, callback, handler, state: default, [_graph.NodeOf(timersTimer.Address)], timer.QueueObject.Address, TimedCallKind.StartedAgain);
+                    AddDelegate(calls, list, callback, handler, state: default, [_graph.NodeOf(timersTimer.Address)], timer.QueueObject.Address, TimedCallKind.StartedAgain);
                 }
             }
         }
-        else if (holders.TryGetValue(timer.Timer.Address, out ClrObject holder) && _heap.IsLive(holder.Address) && StartsAgain(timer.Callback, timer.State, holder.Address))
+        else if (holders.TryGetValue(timer.Timer.Address, out ClrObject holder) && _heap.IsLive(holder.Address) &&
+            ListFor(StartsAgain(timer.Callback, timer.State, holder.Address)) is { } calls)
         {
-            AddDelegate(list, callback, timer.Callback, timer.State, [_graph.NodeOf(holder.Address)], timer.QueueObject.Address, TimedCallKind.StartedAgain);
+            AddDelegate(calls, list, callback, timer.Callback, timer.State, [_graph.NodeOf(holder.Address)], timer.QueueObject.Address, TimedCallKind.StartedAgain);
         }
     }
 
-    private bool StartsAgain(ClrObject @delegate, ClrObject state, ulong timer)
+    private TimedCallList? ListFor(bool? repeats) => repeats switch
+    {
+        true => _repeated,
+        null => _undecided,
+        false => null,
+    };
+
+    private bool? StartsAgain(ClrObject @delegate, ClrObject state, ulong timer)
     {
         if (ClrDelegates.Method(@delegate) is not { } method || !ClrTasks.IsProgramMethod(ClrMapping.MethodName(method)))
         {
@@ -257,37 +275,37 @@ internal sealed class TimedCalls
 
     // A static method, and a lambda that captures nothing, which runs on a cached instance of its compiler-generated class,
     // work on the state that the timer passes them.
-    private void AddDelegate(int list, int item, ClrObject @delegate, ClrObject state, int[] endedBy, ulong queue, TimedCallKind kind = TimedCallKind.Periodic)
+    private void AddDelegate(TimedCallList calls, int list, int item, ClrObject @delegate, ClrObject state, int[] endedBy, ulong queue, TimedCallKind kind = TimedCallKind.Periodic)
     {
         ClrObject? target = ClrDelegates.Target(@delegate);
         if (target is { Type.DisplayName: { } name } && !name.EndsWith("+<>c", StringComparison.Ordinal))
         {
             if (name.StartsWith(Rx, StringComparison.Ordinal))
             {
-                AddThroughRx(list, item, _graph.NodeOf(target.Value.Address), endedBy, queue);
+                AddThroughRx(calls, list, item, _graph.NodeOf(target.Value.Address), endedBy, queue);
             }
             else
             {
-                _calls.Add(new TimedCall(new ListedHandler(list, item, @delegate, WitnessOf(_graph.NodeOf(@delegate.Address), item), endedBy), Method: null, kind, queue));
+                calls.Calls.Add(new TimedCall(new ListedHandler(list, item, @delegate, WitnessOf(_graph.NodeOf(@delegate.Address), item), endedBy), Method: null, kind, queue));
             }
         }
         else if (state is { IsValid: true, Type: { DisplayName: { } stateName } stateType } && _graph.NodeOf(state.Address) is >= 0 and var stateNode)
         {
             if (stateName.StartsWith(Rx, StringComparison.Ordinal))
             {
-                AddThroughRx(list, stateNode, stateNode, endedBy, queue);
+                AddThroughRx(calls, list, stateNode, stateNode, endedBy, queue);
             }
             else
             {
                 string? method = ClrDelegates.IsDelegate(stateType) ? null : NameOf(@delegate);
-                _calls.Add(new TimedCall(new ListedHandler(list, stateNode, state, stateNode, endedBy), method, kind, queue));
+                calls.Calls.Add(new TimedCall(new ListedHandler(list, stateNode, state, stateNode, endedBy), method, kind, queue));
             }
         }
     }
 
     // The program's delegates that a timer of Rx leads to through the operators of its query. An operator that something
     // else references too is part of another query as well.
-    private void AddThroughRx(int list, int item, int start, int[] endedBy, ulong queue)
+    private void AddThroughRx(TimedCallList calls, int list, int item, int start, int[] endedBy, ulong queue)
     {
         if (start < 0)
         {
@@ -324,7 +342,7 @@ internal sealed class TimedCalls
                     }
                     else if (ClrTasks.IsProgramMethod(targetName) && !targetName.EndsWith("+<>c", StringComparison.Ordinal))
                     {
-                        _calls.Add(new TimedCall(new ListedHandler(list, item, @delegate, childWitness, endedBy), Method: null, TimedCallKind.Periodic, queue));
+                        calls.Calls.Add(new TimedCall(new ListedHandler(list, item, @delegate, childWitness, endedBy), Method: null, TimedCallKind.Periodic, queue));
                     }
                 }
             }
@@ -341,7 +359,7 @@ internal sealed class TimedCalls
 
         List<int> endedBy = state.TryReadObjectField("_owner", out ClrObject periodicTimer) && _graph.NodeOf(periodicTimer.Address) is >= 0 and var owner ? [owner] : [];
         (ClrObject Object, string Method)? outermost = null;
-        bool loops = kind == TimedCallKind.Loop;
+        bool? loops = kind == TimedCallKind.Loop;
         for (int i = 0; i < MaxCalls; i++)
         {
             endedBy.Add(_graph.NodeOf(call.Address));
@@ -353,7 +371,7 @@ internal sealed class TimedCalls
             if (ClrTasks.AsyncMethod(name) is { } method)
             {
                 outermost = ClrTasks.IsProgramMethod(method) && ObjectOf(call) is { } runsOn ? (runsOn, method) : null;
-                loops = loops || _code!.WaitsInLoop(call);
+                loops = loops == true ? true : loops | _code!.WaitsInLoop(call);
             }
 
             ClrObject[] waiting = [.. AsyncSnapshot.Continuations(call).Take(2)];
@@ -370,10 +388,10 @@ internal sealed class TimedCalls
             call = only;
         }
 
-        if (loops && outermost is { } loop)
+        if (outermost is { } loop && ListFor(loops) is { } calls)
         {
-            _loopCalls.UnionWith(endedBy);
-            _calls.Add(new TimedCall(new ListedHandler(list, item, loop.Object, WitnessOf(_graph.NodeOf(loop.Object.Address), item), endedBy), loop.Method, kind, queue));
+            calls.Loops.UnionWith(endedBy);
+            calls.Calls.Add(new TimedCall(new ListedHandler(list, item, loop.Object, WitnessOf(_graph.NodeOf(loop.Object.Address), item), endedBy), loop.Method, kind, queue));
         }
     }
 
@@ -484,7 +502,7 @@ internal sealed class TimedCalls
         {
             foreach (ClrObject handler in ClrDelegates.Invocations(tick, layout))
             {
-                AddDelegate(list, item, handler, state: default, [timer], queue);
+                AddDelegate(_repeated, list, item, handler, state: default, [timer], queue);
             }
         }
     }

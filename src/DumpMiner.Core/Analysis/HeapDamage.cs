@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using DumpMiner.Dumps;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
@@ -14,13 +15,15 @@ namespace DumpMiner.Analysis;
 internal readonly record struct UnreadStretch(ulong Start, ulong End, GCSegmentKind Kind);
 
 /// <summary>
-/// What is lost of a heap whose bytes the dump lists in full, as in a file that was copied in part and reads as zeros from
-/// there on. Such a dump opens, and a walk of its heap goes on past the lost part, so without this the objects that only a
-/// lost object holds look like garbage, and those that a lost object shares look like a leak.
+/// What is lost of a heap whose bytes the dump lists in full, or of the stacks that hold its objects, as in a file that was
+/// copied in part and reads as zeros from there on. Such a dump opens, and a walk of its heap goes on past the lost part, so
+/// without this the objects that only a lost object or stack holds look like garbage, and those that one shares look like a
+/// leak.
 /// </summary>
 /// <param name="LostBytes">The bytes of the heap in which no object can be read although objects were there.</param>
+/// <param name="LostStacks">The managed threads whose stacks are lost, or that the dump no longer lists.</param>
 /// <param name="UnnamedObjects">The objects whose type the dump gives no name, so no check knows them.</param>
-internal sealed record HeapDamage(long LostBytes, long UnnamedObjects)
+internal sealed record HeapDamage(long LostBytes, int LostStacks, long UnnamedObjects)
 {
     /// <summary>
     /// A smaller stretch does not count: it is an object that was overwritten in the process, whose references are few, and not
@@ -34,18 +37,14 @@ internal sealed record HeapDamage(long LostBytes, long UnnamedObjects)
     /// <summary>What a walk of the heap found lost; null when it found nothing lost.</summary>
     /// <param name="heap">The heap.</param>
     /// <param name="walk">The walk.</param>
+    /// <param name="lostStacks">The managed threads whose stacks are lost, as <see cref="StacksLost"/> counts them.</param>
     /// <param name="graph">The live objects, asked for only where the walk alone cannot tell.</param>
-    public static HeapDamage? Of(ClrHeap heap, HeapInstances walk, Func<HeapGraph> graph)
+    public static HeapDamage? Of(ClrHeap heap, HeapInstances walk, int lostStacks, Func<HeapGraph> graph)
     {
-        if (walk.Unread.Count == 0)
-        {
-            return walk.UnnamedObjects == 0 ? null : new HeapDamage(0, walk.UnnamedObjects);
-        }
-
-        MemoryRange[] contexts = [.. heap.EnumerateAllocationContexts().OrderBy(static c => c.Start)];
+        MemoryRange[] contexts = walk.Unread.Count == 0 ? [] : [.. heap.EnumerateAllocationContexts().OrderBy(static c => c.Start)];
         ulong[]? handles = null;
         long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, IsReferredTo));
-        return lost == 0 && walk.UnnamedObjects == 0 ? null : new HeapDamage(lost, walk.UnnamedObjects);
+        return lost == 0 && lostStacks == 0 && walk.UnnamedObjects == 0 ? null : new HeapDamage(lost, lostStacks, walk.UnnamedObjects);
 
         bool IsReferredTo(ulong start, ulong end)
         {
@@ -64,9 +63,15 @@ internal sealed record HeapDamage(long LostBytes, long UnnamedObjects)
         }
     }
 
+    /// <summary>
+    /// How many managed threads of <paramref name="runtime"/> a damaged dump lost the stacks of: it lacks the stack's memory
+    /// (see <see cref="Dumps.LostStacks"/>), or no longer lists the thread, which <paramref name="dac"/> tells.
+    /// </summary>
+    public static int StacksLost(ClrRuntime runtime, DacProcess? dac) => runtime.Threads.Count(ThreadWalk.IsLost) + (dac?.LostThreads(runtime) ?? 0);
+
     /// <summary>Why a list of objects that <paramref name="walk"/> found is too short; null when nothing of the heap is lost.</summary>
     public static OutcomeReason? Shortfall(ClrHeap heap, HeapInstances walk, HeapGraph graph) =>
-        Of(heap, walk, () => graph) is null ? null : OutcomeReason.DumpDamaged;
+        Of(heap, walk, graph.LostStacks, () => graph) is null ? null : OutcomeReason.DumpDamaged;
 
     /// <summary>
     /// The lost bytes of a stretch. A dump of a running process can catch a thread between taking the memory of an object and
@@ -96,6 +101,7 @@ internal sealed record HeapDamage(long LostBytes, long UnnamedObjects)
     /// <summary>What is lost, as a clause that fits after "because".</summary>
     public override string ToString() => LostBytes > 0
         ? $"the dump is damaged: in {HeapFindings.Bytes(LostBytes)} of its heap no object can be read, as when a file was copied in part, so a heap walk misses objects"
+        : LostStacks > 0 ? $"the dump is damaged: it lacks the stacks of {RuleSupport.Count(LostStacks, "thread", "threads")}, so an object that only they hold looks like garbage"
         : UnnamedObjects == 1 ? "the dump is damaged: it gives no name for the type of 1 object, so a check that looks for a type can miss it"
         : string.Create(CultureInfo.InvariantCulture, $"the dump is damaged: it gives no name for the types of {UnnamedObjects:N0} objects, so a check that looks for a type can miss them");
 }

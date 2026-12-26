@@ -108,9 +108,10 @@ internal sealed record ThreadActivity(
     /// Whether the thread runs managed code, or native code that managed code called, that its stack does not show. A thread
     /// that waits lets the garbage collector run; one in cooperative mode does not, since it works with references. The
     /// runtime's walk misses its code when it stopped in native code that was called without a frame of the runtime, and
-    /// <see cref="Native.ManagedCallers"/> finds it on x64 Windows and Linux only.
+    /// <see cref="Native.ManagedCallers"/> finds it on x64 Windows and Linux only. Not told of a thread whose stack a damaged
+    /// dump lost.
     /// </summary>
-    public bool RunsUnseenCode => Thread.GCMode == GCMode.Cooperative && !Frames.Any(static f => f.Method is not null);
+    public bool RunsUnseenCode => Thread.GCMode == GCMode.Cooperative && !Frames.Any(static f => f.Method is not null) && !ThreadWalk.IsLost(Thread);
 
     /// <summary>What must happen before the thread goes on.</summary>
     public WaitTarget WaitsFor { get; private init; }
@@ -155,7 +156,7 @@ internal sealed record ThreadActivity(
             frames.TryAdd(Frames[i].StackPointer, i);
         }
 
-        foreach (ClrStackRoot root in Thread.EnumerateStackRoots())
+        foreach (ClrStackRoot root in ThreadWalk.Roots(Thread))
         {
             if (root.StackFrame is { } frame && frames.TryGetValue(frame.StackPointer, out int index) && root.Object is { IsValid: true } obj)
             {

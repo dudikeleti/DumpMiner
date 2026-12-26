@@ -44,8 +44,9 @@ internal sealed class ThrowRegisters
     /// frame is not laid out as in .NET 10, or the runtime's library reads them itself.
     /// </summary>
     /// <param name="runtime">The runtime.</param>
+    /// <param name="lostStacks">The threads whose stacks the dump lost.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
-    public static ThrowRegisters? Find(ClrRuntime runtime, CancellationToken cancellationToken)
+    public static ThrowRegisters? Find(ClrRuntime runtime, IReadOnlySet<uint> lostStacks, CancellationToken cancellationToken)
     {
         // Of an unknown version, the frame is read this way too, which is right for .NET 11 as well.
         if (ObjectHeaders.MajorVersion(DumpSession.ProductVersion(runtime.ClrInfo.ModuleInfo.FileName), runtime.ClrInfo.Version) is >= FirstMajorVersionThatReadsThem and < int.MaxValue)
@@ -57,7 +58,7 @@ internal sealed class ThrowRegisters
         int[] slots = SavedRegisters(dump);
         Dictionary<ulong, int> frames = [];
         List<ulong> values = [];
-        foreach (ClrThread thread in slots.Length == 0 ? [] : runtime.Threads.Where(static t => t is { IsAlive: true, CurrentException: not null }))
+        foreach (ClrThread thread in slots.Length == 0 ? [] : runtime.Threads.Where(t => t is { IsAlive: true, CurrentException: not null } && !lostStacks.Contains(t.OSThreadId)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             foreach (ClrStackFrame frame in ThreadWalk.Frames(thread).Where(static f => f is { Kind: ClrStackFrameKind.Runtime, FrameName: FrameName }))

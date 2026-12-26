@@ -187,7 +187,7 @@ internal sealed class UnhandledExceptionRule : IRule
                 .. RuleSupport.MissingArgument(value, exceptionId),
             ],
             subjects: subjects,
-            evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()],
+            evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>(), .. RuleSupport.ValueNotSearched(context, exception.Exception)],
             messageFormat: RuleSupport.WithMissing(format, value),
             doubt: confidence == Confidence.High ? null
                 // The sentence already says that no handler had run.

@@ -28,6 +28,27 @@ public sealed class DamagedMemoryTests
     /// <summary>A collection ran right before the dump, so the threads have taken little memory since.</summary>
     public static TheoryData<string> CollectedHeaps => Cases("finalizer-touched-cache");
 
+    // What is told from the stacks: a deadlock, a journal that only a variable of Main holds, subscribers that a thread still
+    // works with, and calls that a thread is about to complete.
+    private static readonly string[] ToldFromStacks = ["deadlock", "journal-in-main", "event-subscribers-in-use", "async-waits"];
+
+    /// <summary>Each case that is told from the stacks, once without them and once with zeros in their place.</summary>
+    public static TheoryData<string, bool> WhatStacksTell
+    {
+        get
+        {
+            var data = new TheoryData<string, bool>();
+            string[] ids = [.. ToldFromStacks.SelectMany(CorpusCase.IdsOf)];
+            foreach (string id in ids is [] ? [CorpusCase.NoCorpus] : ids)
+            {
+                data.Add(id, false);
+                data.Add(id, true);
+            }
+
+            return data;
+        }
+    }
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     private static TheoryData<string> Cases(string scenario) => CorpusCase.IdsOf(scenario).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
@@ -56,7 +77,7 @@ public sealed class DamagedMemoryTests
         RuleRun[] heap = [.. report.Rules.Where(static r => r.Cost == RuleCost.Heap && r.ReasonCode != OutcomeReason.RuntimeNotSupported)];
         Assert.Contains(heap, static r => r.RuleId == "DM0100");
         Assert.All(heap, static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (r.RuleId, r.Outcome, r.ReasonCode)));
-        Assert.Contains(" because part of the dump is damaged. ", report.Verdict.Text, StringComparison.Ordinal);
+        Assert.Contains("part of the dump is damaged", report.Verdict.Text, StringComparison.Ordinal);
         Assert.Contains("copy the dump file again", report.Verdict.Text, StringComparison.Ordinal);
     }
 
@@ -221,6 +242,92 @@ public sealed class DamagedMemoryTests
         RuleRun exceptions = Assert.Single(report.Rules, static r => r.RuleId == "DM0001");
         Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (exceptions.Outcome, exceptions.ReasonCode));
         Assert.Matches(string.Create(CultureInfo.InvariantCulture, $"the dump is damaged: it lacks [1-{threads}] of the managed threads that the runtime counts"), exceptions.Message);
+    }
+
+    /// <summary>
+    /// A thread whose stack is lost looks like one that runs no managed code, waits for nothing and holds nothing. No check
+    /// decides from that, no object that only such a stack can hold is called a leak or garbage, and the runtime's library,
+    /// which crashes on a stack of zeros, does not get to walk it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(WhatStacksTell))]
+    public void Nothing_is_told_from_threads_whose_stacks_are_lost(string id, bool zeros)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        Assert.SkipUnless(zeros || OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End)[] stacks;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            stacks = [.. StacksOf(dump.Runtime)];
+        }
+
+        OnDamaged(corpusCase, Damage, copy =>
+        {
+            AnalysisReport report = Assert.IsType<AnalysisCompleted>(
+                AnalysisRunner.CreateDefault().Run(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report;
+            Assert.Equal((AnalysisStatus.Partial, VerdictKind.Inconclusive), (report.Status, report.Verdict.Kind));
+            Assert.Empty(report.Findings);
+            Assert.All(
+                report.Rules.Where(static r => r.ReasonCode != OutcomeReason.RuntimeNotSupported),
+                static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (r.RuleId, r.Outcome, r.ReasonCode)));
+
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            ClrThread[] threads = [.. session.Runtime!.Threads.Where(ThreadWalk.IsLost)];
+            Assert.NotEmpty(threads);
+            Assert.All(threads, thread =>
+            {
+                StackReport stack = StackReport.Read(session, thread.ManagedThreadId, new StackOptions(), Cancellation);
+                Assert.Equal(StackRootsNote.StackNotInDump, stack.RootsNote);
+                Assert.All(stack.Frames!.Items, static f => Assert.Equal((FrameKind.Native, 0), (f.Kind, f.Index)));
+            });
+            TypeReport types = TypeReport.Read(session, new TypeOptions(), Cancellation);
+            Assert.Equal((AnalysisStatus.Partial, OutcomeReason.DumpDamaged), (types.Status, types.ReasonCode));
+            return true;
+        });
+
+        void Damage(string copy)
+        {
+            if (!zeros)
+            {
+                DumpMemory.Hide(copy, stacks);
+                return;
+            }
+
+            foreach ((ulong start, ulong end) in stacks)
+            {
+                DumpMemory.Zero(copy, start, end);
+            }
+        }
+    }
+
+    // From the page of each stack pointer up to where the stack starts: as Windows records it, or where x64 Linux keeps the
+    // thread's own data. The main thread's stack has no such end, and what lies above it is no memory of the runtime.
+    private static IEnumerable<(ulong Start, ulong End)> StacksOf(ClrRuntime runtime)
+    {
+        const ulong MostUsed = 16 * PageSize;
+        IDataReader reader = runtime.DataTarget.DataReader;
+        foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
+        {
+            if (ThreadRegisters.Pointers(reader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not var (_, stackPointer))
+            {
+                continue;
+            }
+
+            ulong start = PagesOf(stackPointer, stackPointer).Start;
+            ulong last = thread.StackBase > stackPointer ? thread.StackBase : HeapGraph.FindThreadControlBlock(reader, stackPointer);
+            last = last == 0 ? start + MostUsed : PagesOf(last, last).End;
+            ulong end = start;
+            while (end < last && reader.Read(end, new byte[PageSize]) == (int)PageSize)
+            {
+                end += PageSize;
+            }
+
+            if (end > start)
+            {
+                yield return (start, end);
+            }
+        }
     }
 
     /// <summary>

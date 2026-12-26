@@ -69,8 +69,9 @@ public sealed class ThreadStacks
 
         LostThreads = dac?.LostThreads(runtime) ?? 0;
         LostExceptions = activities.Count(static a => a.Thread.LostItsException);
-        LostStacks = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows ? 0 : activities.Count(static a =>
-            a.Frames.Any(static f => f.FrameName == HeapGraph.NativeCallFrame) && !a.Frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod));
+        bool isWindows = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows;
+        LostStacks = activities.Count(a => ThreadWalk.IsLost(a.Thread) || (!isWindows
+            && a.Frames.Any(static f => f.FrameName == HeapGraph.NativeCallFrame) && !a.Frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod)));
         UnnamedMethods = activities.SelectMany(static a => a.Frames).Select(static f => f.Method).OfType<ClrMethod>()
             .Where(static m => !ClrMapping.IsNamed(m)).Select(static m => m.MethodDesc).Distinct().Count();
         Groups = ordered;
@@ -84,9 +85,9 @@ public sealed class ThreadStacks
     internal int LostExceptions { get; }
 
     /// <summary>
-    /// The threads that called native code from managed code, as the runtime marked on their stacks, and on which no managed
-    /// method is found: a damaged dump lacks what the runtime keeps to find the method of a code address. Not told on Windows,
-    /// where a whole heap dump can lack that of some methods.
+    /// The threads whose stack a damaged dump lost, and those that called native code from managed code, as the runtime marked
+    /// on their stacks, and on which no managed method is found: the dump then lacks what the runtime keeps to find the method
+    /// of a code address. The latter is not told on Windows, where a whole heap dump can lack that of some methods.
     /// </summary>
     internal int LostStacks { get; }
 

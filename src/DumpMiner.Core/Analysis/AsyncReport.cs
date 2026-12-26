@@ -758,7 +758,7 @@ public sealed class AsyncSnapshot
         ulong[] waits = [.. leaves.Values.Where(static l => LeafKind(l) == AsyncFrameKind.BlockingWait).Select(static l => l.Address)];
         Dictionary<ulong, ClrThread> waiters = waits.Length > 0 ? Waiters(runtime, waits, cancellationToken) : [];
         List<string> notes = [];
-        HeapDamage? damage = HeapDamage.Of(runtime.Heap, instances, () => graph);
+        HeapDamage? damage = HeapDamage.Of(runtime.Heap, instances, graph.LostStacks, () => graph);
         AsyncWaitVerdicts? verdicts = Verdicts(session, dump, runtime, graph, instances, damage, runtimeAsync, notes, cancellationToken);
         var frames = new Dictionary<ulong, AsyncFrame>();
         AsyncFrame FrameOf(ulong address, int depth, bool repeated = false)
@@ -1043,7 +1043,7 @@ public sealed class AsyncSnapshot
                 continue;
             }
 
-            foreach (ClrStackRoot root in thread.EnumerateStackRoots())
+            foreach (ClrStackRoot root in ThreadWalk.Roots(thread))
             {
                 if (wanted.Contains(root.Object.Address))
                 {

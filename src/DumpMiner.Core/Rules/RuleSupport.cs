@@ -116,6 +116,41 @@ internal static class RuleSupport
             .Select(static e => (e, e.Exception.FaultingValue!));
 
     /// <summary>
+    /// Evidence that what was null or zero for an exception was not looked for, as neither the dump nor this machine has the
+    /// code that would show it; none when it was.
+    /// </summary>
+    public static string[] ValueNotSearched(RuleContext context, ExceptionDetail exception) => context.MissingFileOf(exception) is not { } file ? [] :
+    [
+        context.AddEvidence(new CounterEvidence
+        {
+            Title = $"What was {(exception.Type == "System.DivideByZeroException" ? "zero" : "null")} was not looked for: neither the dump nor this machine has the code of {file}, which would show it",
+            Name = "values-not-looked-for",
+            Value = 1,
+            Unit = CounterUnit.Count,
+        }),
+    ];
+
+    /// <summary>
+    /// What to say when threads throw exceptions for a null or a zero and nothing was found out about it, as neither the
+    /// dump nor this machine has the code that would show which value it was; null when there is no such exception.
+    /// </summary>
+    public static Inconclusive? ValuesNotSearched(RuleContext context)
+    {
+        (ClrThread Thread, string File)[] throwing =
+        [
+            .. context.Runtime.Threads
+                .Where(t => t.IsAlive && !context.EndedByFatalError(t))
+                .Select(t => (Thread: t, File: context.ExceptionOf(t) is { } exception ? context.MissingFileOf(exception.Exception) : null))
+                .Where(static t => t.File is not null)
+                .Select(static t => (t.Thread, t.File!)),
+        ];
+        return throwing.Length == 0 ? null : new Inconclusive(
+            OutcomeReason.ImageNotFound,
+            (throwing is [var only] ? $"Thread {Id(only.Thread)} throws an exception for a null or a zero" : $"{Count(throwing.Length, "thread", "threads")} throw exceptions for a null or a zero")
+            + $", but neither the dump nor this machine has the code of {List([.. throwing.Select(static t => t.File).Distinct()])}, which would show which value it was.");
+    }
+
+    /// <summary>
     /// Whether a frame's method, named as <see cref="ClrMapping.MethodName"/> names it, is the program's: outside .NET's
     /// namespaces and modules, which also hold methods outside those namespaces, such as System.Net.Sockets' Interop+Sys.
     /// A method the dump cannot name, its type or its own name being "?", may be anyone's, and stacks that differ only in

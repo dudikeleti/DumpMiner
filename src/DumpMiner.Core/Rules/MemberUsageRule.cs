@@ -40,7 +40,7 @@ internal sealed class MemberUsageRule : IRule
             .Select(m => context.OriginOf(m.Value) is { } origin ? new Missed(m.Exception, m.Value.Missing, origin) : null)
             .OfType<Missed>()];
         List<Finding> findings = [];
-        Inconclusive? undecided = null;
+        Inconclusive? undecided = RuleSupport.ValuesNotSearched(context);
         while (missed is [var first, ..])
         {
             cancellationToken.ThrowIfCancellationRequested();

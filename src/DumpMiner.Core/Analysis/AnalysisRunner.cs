@@ -250,7 +250,7 @@ public sealed class AnalysisRunner
                     { EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
                 RuledOut ruledOut => (AnalysisRecorder.Entry(descriptor, RuleOutcome.RuledOut, ruledOut.Reason, exactMessage: ruledOut.ExactReason) with { Notable = ruledOut.Notable, EvidenceIds = ruledOut.EvidenceIds, Subjects = ruledOut.Subjects }, []),
                 NotApplicable notApplicable => (AnalysisRecorder.Entry(descriptor, RuleOutcome.NotApplicable, notApplicable.Reason), []),
-                Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code, inconclusive.ExactReason), []),
+                Inconclusive inconclusive => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Inconclusive, inconclusive.Reason, inconclusive.Code, inconclusive.ExactReason) with { EvidenceIds = inconclusive.EvidenceIds }, []),
                 _ => throw new UnreachableException("The validator rejects any other result."),
             };
 

@@ -29,6 +29,12 @@ public sealed class StackScanTests
 
     public static TheoryData<string> SharedCases => CorpusCase.IdsOf("live-calls").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
 
+    /// <summary>Cases of a check that has several kinds of findings, some of which say nothing of the threads.</summary>
+    public static TheoryData<string> FoundOnHeap =>
+        FoundOnHeapScenarios.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+
+    private static readonly string[] FoundOnHeapScenarios = ["async-circles", "host-start-wait", "http-client-per-request", "http-clients-lost-keys", "dropped-workers"];
+
     /// <summary>
     /// Whether the dump saved the thread's registers outside its stack: on Linux the runtime handles the SIGSEGV of a
     /// stack overflow or of a fault in native code on the thread's alternate signal stack, a small mapping of its own,
@@ -457,6 +463,47 @@ public sealed class StackScanTests
 
         static bool LacksRegisters(DumpSession session) =>
             session.Runtime!.Threads.Any(t => t is { IsAlive: true, OSThreadId: not 0 } && StackPointer(session.Target.DataReader, t.OSThreadId) is null);
+    }
+
+    // Such a thread lived, and what it held is not known, as on macOS where the core has zeros for its registers. The rules say
+    // so where it bears on what they found, and find it all the same. The finalizer thread waits for work, so it holds nothing.
+    [Theory]
+    [MemberData(nameof(FoundOnHeap))]
+    public void What_is_found_on_the_heap_is_found_where_the_references_of_a_thread_are_not_known(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        var corpusCase = CorpusCase.Load(id);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            string[] expected;
+            uint thread;
+            using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken))
+            {
+                expected = Outcomes(session);
+                thread = session.Runtime!.Threads.Single(static t => t.IsFinalizer).OSThreadId;
+            }
+
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.HideThread(copy, thread);
+            using var hidden = DumpSession.Open(copy, corpusCase.OpenOptions, cancellationToken);
+            MachOThreadStates.HiddenThreads.Add(hidden.Runtime!.DataTarget, new HashSet<uint> { thread });
+            Assert.Single(new HeapGraph(hidden.Runtime, cancellationToken, session: hidden).UnscannedThreads);
+            Assert.Equal(expected, Outcomes(hidden));
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+
+        string[] Outcomes(DumpSession session)
+        {
+            using var state = new AnalysisState(session.Summary, session.Runtime!, cancellationToken) { Session = session };
+            AnalysisReport report = AnalysisRunner.CreateDefault().Execute(session.Summary, state, new AnalysisOptions(), started: 0, openMs: 0, cancellationToken)
+                .Select(static u => u.Value).OfType<AnalysisCompleted>().Single().Report;
+            return [.. report.Rules.Where(static r => r.Cost == RuleCost.Heap).Select(static r => $"{r.RuleId} {r.Outcome} {r.FindingIds.Count} {r.ReasonCode}")];
+        }
     }
 
     // A thread that crashed in native code on Linux wrote its dump from its signal stack, and one whose stack overflowed

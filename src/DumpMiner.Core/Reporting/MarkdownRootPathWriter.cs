@@ -97,6 +97,7 @@ public static class MarkdownRootPathWriter
             {
                 StackRootsNote.ExceptionDispatch => "Which frames hold it was not read: the thread is throwing an exception, and this runtime's data access library crashes the process that reads them for such a thread.",
                 StackRootsNote.NoThreadContext => "Which frames hold it was not read: the dump holds no registers for this thread.",
+                StackRootsNote.StackNotInDump => "Which frames hold it was not read: the dump is damaged and does not hold this thread's stack.",
                 _ => $"Which frames hold it was not read: {Words(note)}.",
             });
             return;

@@ -182,7 +182,7 @@ internal sealed class RepeatedAssemblyRule : IRule
             }
         }
 
-        List<AssemblyLoadCall> calls = AssemblyLoadCall.Find(
+        (List<AssemblyLoadCall> calls, IReadOnlyList<string> missing) = AssemblyLoadCall.Find(
             code,
             context.Runtime,
             writer is not null ? AssemblyLoadKind.Serializer : copies.Path is not null ? AssemblyLoadKind.Context : generated ? AssemblyLoadKind.Builder : AssemblyLoadKind.Bytes,
@@ -217,6 +217,18 @@ internal sealed class RepeatedAssemblyRule : IRule
             }
 
             arguments.Add(new MessageArgument { Text = calls.Count == 1 ? first.Method : RuleSupport.Count(calls.Count, "method", "methods"), EvidenceId = callsId });
+        }
+
+        if (missing.Count > 0)
+        {
+            string[] files = [.. missing.Take(MaxNamed), .. missing.Count > MaxNamed ? [RuleSupport.Count(missing.Count - MaxNamed, "other file", "other files")] : (ReadOnlySpan<string>)[]];
+            evidenceIds.Add(context.AddEvidence(new CounterEvidence
+            {
+                Title = $"Neither the dump nor this machine has the code of {RuleSupport.List(files)}, so it was not searched for what {(writer is null ? "loads" : "generates")} such an assembly",
+                Name = "files-not-searched",
+                Value = missing.Count,
+                Unit = CounterUnit.Count,
+            }));
         }
 
         return context.CreateFinding(

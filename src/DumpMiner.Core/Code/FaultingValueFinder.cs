@@ -60,6 +60,12 @@ internal sealed class FaultingValueFinder
     /// <summary>The value the failing instruction used, traced back through the native code; null when it was not read.</summary>
     public NativeValue? Native { get; private set; }
 
+    /// <summary>
+    /// The file with the code of the first method of the program that failed, or passed the value on, when neither the dump
+    /// nor this machine has that code, so it was not searched; null when it was, or when the exception tells of no value.
+    /// </summary>
+    public string? MissingFile { get; private set; }
+
     public CrashStack Stack => _stack;
 
     public ExpressionReader Reader => _expressions;
@@ -96,6 +102,12 @@ internal sealed class FaultingValueFinder
             default:
                 finder.Unwrapped();
                 break;
+        }
+
+        if (finder.Found is null && (finder._refused || type is "System.NullReferenceException" or "System.DivideByZeroException")
+            && stack.Frames.FirstOrDefault(static f => CodeReader.IsOfProgram(f.Method.Type.Module)) is { Method: var failed } && code.Lacks(failed))
+        {
+            finder.MissingFile = CodeTarget.FileName(failed.Type.Module);
         }
 
         return finder;

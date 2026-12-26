@@ -49,6 +49,12 @@ internal static class ThreadRegisters
     }
 
     /// <summary>
+    /// Which of the registers that <see cref="Read"/> gave leads to the frame of the method the thread runs, in code that keeps
+    /// one: its return address is right above.
+    /// </summary>
+    public static ulong FramePointer(Architecture architecture, ulong[] registers) => registers[architecture == Architecture.Arm64 ? 29 : 6];
+
+    /// <summary>
     /// The instruction and stack pointers of a thread: where it runs; null when the dump holds no context for the thread,
     /// or for an architecture other than x64, Arm64 and x86.
     /// </summary>

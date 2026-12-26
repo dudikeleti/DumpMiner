@@ -214,7 +214,7 @@ internal sealed class HeapGraph
         {
             if (!_soughtDamage)
             {
-                _damage = HeapDamage.Of(_heap, HeapInstances.KeepingNone(_heap, _cancellationToken), () => this);
+                _damage = HeapDamage.Of(_heap, HeapInstances.KeepingNone(_heap, _cancellationToken), LostStacks, () => this);
                 _soughtDamage = true;
             }
 
@@ -246,7 +246,7 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
-    /// Live threads whose registers or stack the dump does not hold, or that run on another stack than their own from
+    /// Live threads whose registers or stack (see <see cref="LostStacks"/>) the dump does not hold, or that run on another stack than their own from
     /// where the way back to it was not found. Their references are not all counted: an object only they hold is missed,
     /// and an object they share can look owned by its other referrer.
     /// </summary>
@@ -254,6 +254,9 @@ internal sealed class HeapGraph
 
     /// <summary>How many threads' references are not all counted: <see cref="UnscannedThreads"/>, and the managed threads that a damaged dump does not list.</summary>
     internal int UnscannedStacks => _unscannedThreads.Count + _lostThreads;
+
+    /// <summary>How many of <see cref="UnscannedStacks"/> a damaged dump lost, as <see cref="HeapDamage.StacksLost"/> counts them.</summary>
+    internal int LostStacks => _unscannedThreads.Count(ThreadWalk.IsLost) + _lostThreads;
 
     /// <summary>The thread of each stack root scanned, by the root's name.</summary>
     internal IReadOnlyDictionary<string, ClrThread> StackThreads => _stackThreads;
@@ -1188,6 +1191,12 @@ internal sealed class HeapGraph
                 continue;
             }
 
+            if (ThreadWalk.IsLost(thread))
+            {
+                _unscannedThreads.Add(thread);
+                continue;
+            }
+
             if (ThreadRegisters.Read(_reader, thread.OSThreadId, context) is not var (stackPointer, registers))
             {
                 if (osThreads?.Contains(thread.OSThreadId) != false || MachOThreadStates.HidRegisters(runtime.DataTarget, thread.OSThreadId))
@@ -1249,7 +1258,7 @@ internal sealed class HeapGraph
                 _stackThreads.TryAdd(rootName, thread);
                 referenced.Clear();
                 HashSet<ulong>? known = listed ? KnownReferences(thread, frames, session, ProtectedObjects(thread, descriptor)) : null;
-                var reported = new Lazy<HashSet<ulong>>(() => [.. thread.EnumerateStackRoots().Select(static r => r.Object.Address)]);
+                var reported = new Lazy<HashSet<ulong>>(() => [.. ThreadWalk.Roots(thread).Select(static r => r.Object.Address)]);
                 foreach (ulong register in registers)
                 {
                     AddStackWord(register, rootName, ofMain, reported, known, pending, referenced);
@@ -1377,7 +1386,7 @@ internal sealed class HeapGraph
     private (ulong StackPointer, ulong[] Objects)? ReadUnlisted(ClrThread thread)
     {
         ClrStackRoot[] roots = thread.LastThrown is null
-            ? [.. thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, _heap, _reader))]
+            ? [.. ThreadWalk.Roots(thread).Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, _heap, _reader))]
             : [];
         return roots.Length == 0
             ? null

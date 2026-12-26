@@ -18,8 +18,10 @@ internal static class SemaphoreLocks
     /// <param name="runtime">The runtime.</param>
     /// <param name="activities">What each live thread does.</param>
     /// <param name="minWaiters">The fewest threads.</param>
+    /// <param name="notRead">How many threads queue for each semaphore that would be one if the code said so, which neither the dump nor this machine has, and the file with it.</param>
     /// <param name="cancellationToken">Stops the reading.</param>
-    public static List<WaitHandleQueue> Read(DumpSession session, ClrRuntime runtime, IReadOnlyList<ThreadActivity> activities, int minWaiters, CancellationToken cancellationToken)
+    public static List<WaitHandleQueue> Read(
+        DumpSession session, ClrRuntime runtime, IReadOnlyList<ThreadActivity> activities, int minWaiters, out List<(int Waiters, string File)> notRead, CancellationToken cancellationToken)
     {
         Dictionary<ulong, (ClrObject Semaphore, List<ThreadActivity> Waiters)> queues = [];
         foreach (ThreadActivity activity in activities)
@@ -36,6 +38,7 @@ internal static class SemaphoreLocks
             }
         }
 
+        notRead = [];
         List<WaitHandleQueue> locks = [];
         SignalCode? code = null;
         foreach ((ClrObject semaphore, List<ThreadActivity> waiters) in queues.Values.Where(q => q.Waiters.Count >= minWaiters).OrderByDescending(static q => q.Waiters.Count))
@@ -46,18 +49,23 @@ internal static class SemaphoreLocks
                 continue;
             }
 
-            code ??= new SignalCode(session, runtime);
-            if (!waiters.Select(static w => w.Caller!).DistinctBy(static m => m.MethodDesc).All(code.TakesTurns))
+            // A semaphore that is made without a highest count does not say how many it lets in, so one thread has to be seen there.
+            waiters.Sort(static (a, b) => a.Thread.ManagedThreadId.CompareTo(b.Thread.ManagedThreadId));
+            ThreadActivity? lead = WaitHandles.LeadOf(activities, waiters);
+            if (lead is null && SemaphoreWaiters.MaxCount(semaphore) != 1)
             {
                 continue;
             }
 
-            // A semaphore that is made without a highest count does not say how many it lets in, so one thread has to be seen there.
-            waiters.Sort(static (a, b) => a.Thread.ManagedThreadId.CompareTo(b.Thread.ManagedThreadId));
-            ThreadActivity? lead = WaitHandles.LeadOf(activities, waiters);
-            if (lead is not null || SemaphoreWaiters.MaxCount(semaphore) == 1)
+            code ??= new SignalCode(session, runtime);
+            ClrMethod[] others = [.. waiters.Select(static w => w.Caller!).DistinctBy(static m => m.MethodDesc).Where(m => !code.TakesTurns(m))];
+            if (others.Length == 0)
             {
                 locks.Add(new WaitHandleQueue(SemaphoreWaiters.SemaphoreType, IsMutex: true, waiters, Owner: null, lead));
+            }
+            else if (others.Select(code.MissingFile).ToList() is var files && files.TrueForAll(static f => f is not null))
+            {
+                notRead.Add((waiters.Count, files[0]!));
             }
         }
 

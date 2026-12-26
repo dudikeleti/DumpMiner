@@ -18,9 +18,15 @@ internal static class ThreadWalk
     // CONTEXT_EXCEPTION_ACTIVE, the same for every architecture.
     private const uint ExceptionActive = 0x0800_0000;
 
+    /// <summary>Whether a damaged dump lost the stack of <paramref name="thread"/> (see <see cref="LostStacks"/>), so that it has neither frames nor roots.</summary>
+    public static bool IsLost(ClrThread thread) => thread.Runtime.DataTarget.DataReader is WalkContextReader walk && walk.LacksStack(thread.OSThreadId);
+
+    /// <summary>What the runtime reports that <paramref name="thread"/> references from its stack and registers; nothing where the dump lost the stack.</summary>
+    public static IEnumerable<ClrStackRoot> Roots(ClrThread thread) => IsLost(thread) ? [] : thread.EnumerateStackRoots();
+
     /// <summary>
     /// The frames the runtime's walk lists for <paramref name="thread"/>, innermost first; none where it finds none, as on a
-    /// thread that runs only native code. For such a thread ClrMD gives one, from a buffer that nothing was written to: what
+    /// thread that runs only native code, and where the dump lost the stack. For such a thread ClrMD gives one, from a buffer that nothing was written to: what
     /// was read last into that memory, such as the outermost frame of the thread walked before, <c>Main</c> among them. A
     /// walk starts in managed code only where the thread's registers stand (or those of its <see cref="ManagedCallers"/>), and
     /// otherwise at a frame of the runtime.
@@ -30,6 +36,11 @@ internal static class ThreadWalk
     /// <param name="maxFrames">The most frames to read; null for ClrMD's own limit.</param>
     public static IEnumerable<ClrStackFrame> Frames(ClrThread thread, bool includeContext = false, int? maxFrames = null)
     {
+        if (IsLost(thread))
+        {
+            return [];
+        }
+
         IEnumerable<ClrStackFrame> frames = maxFrames is { } most ? thread.EnumerateStackTrace(includeContext, most) : thread.EnumerateStackTrace(includeContext);
         return frames.Take(2).ToArray() is [{ Kind: ClrStackFrameKind.ManagedMethod } only] && !IsWhereItStarts(thread, only) ? [] : frames;
     }

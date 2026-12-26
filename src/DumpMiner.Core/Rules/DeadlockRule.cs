@@ -47,9 +47,12 @@ internal sealed class DeadlockRule : IRule
         IReadOnlyList<IReadOnlyList<ThreadWait>> circles = context.Waits.Circles;
         if (locks.Deadlocks.Count == 0 && circles.Count == 0)
         {
-            return RuleOut(context, locks);
+            RuledOut none = RuleOut(context, locks);
+            string[] ids = SignalsNotRead(context, out string notRead);
+            return ids.Length == 0 ? none : new Inconclusive(OutcomeReason.ImageNotFound, none.Reason + notRead) { EvidenceIds = [.. none.EvidenceIds, .. ids] };
         }
 
+        string[] signalIds = SignalsNotRead(context, out _);
         List<Finding> findings = [];
         foreach (Deadlock deadlock in locks.Deadlocks)
         {
@@ -79,20 +82,20 @@ internal sealed class DeadlockRule : IRule
                     new MessageArgument { Text = RuleSupport.List(types), EvidenceId = tableId },
                 ],
                 subjects: subjects,
-                evidenceIds: [tableId, .. context.AddStacksOf(deadlock.Threads)]));
+                evidenceIds: [tableId, .. context.AddStacksOf(deadlock.Threads), .. signalIds]));
         }
 
         foreach (IReadOnlyList<ThreadWait> circle in circles)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            findings.Add(Report(context, circle));
+            findings.Add(Report(context, circle, signalIds));
         }
 
         return new Detected(findings);
     }
 
     /// <summary>A cycle that passes through a wait for something other than a monitor or a <c>Lock</c>.</summary>
-    private static Finding Report(RuleContext context, IReadOnlyList<ThreadWait> circle)
+    private static Finding Report(RuleContext context, IReadOnlyList<ThreadWait> circle, string[] signalIds)
     {
         ClrThread[] waiters = [.. circle.Select(static w => w.Waiter)];
         string threads = RuleSupport.List([.. waiters.Select(RuleSupport.Id)]);
@@ -128,7 +131,7 @@ internal sealed class DeadlockRule : IRule
                 .. types.Select(Subject.Type),
                 .. context.CallerSubjects(waiters).Concat(signals.SelectMany(static s => new[] { Subject.Method(s.GivenBy), Subject.Field(s.Field) })).Distinct(),
             ],
-            evidenceIds: [.. tableId is null ? Array.Empty<string>() : [tableId], .. stackIds, .. chainIds],
+            evidenceIds: [.. tableId is null ? Array.Empty<string>() : [tableId], .. stackIds, .. chainIds, .. signalIds],
             messageFormat: forGood ? Circle : CircleUnlessEnded,
             doubt: signals.Length > 0 ? "Who gives a signal is read from the code that names its field; code that has the event in another way could give it too."
                 : forGood ? null
@@ -167,6 +170,36 @@ internal sealed class DeadlockRule : IRule
             Steps = steps,
             Signature = OwnerSignature.Compute(root, steps),
         };
+    }
+
+    /// <summary>
+    /// The threads that wait for a signal and that others wait for, but whose code neither the dump nor this machine has,
+    /// so whether they are in a deadlock is not known: as a sentence for a message and as evidence.
+    /// </summary>
+    private static string[] SignalsNotRead(RuleContext context, out string sentence)
+    {
+        IReadOnlyList<(ClrThread Thread, string File)> signals = context.Waits.SignalsNotRead;
+        if (signals.Count == 0)
+        {
+            sentence = "";
+            return [];
+        }
+
+        bool one = signals.Count == 1;
+        string threads = $"{(one ? "Thread" : "Threads")} {RuleSupport.List([.. signals.Select(static s => RuleSupport.Id(s.Thread))])} {(one ? "waits for a signal" : "wait for signals")}";
+        string why = $"neither the dump nor this machine has the code of {RuleSupport.List([.. signals.Select(static s => s.File).Distinct()])}, "
+            + $"which would show whether only a thread that waits for {(one ? "it" : "one of them")} can give {(one ? "the signal" : "its signal")}";
+        sentence = $" {threads}, but {why}.";
+        return
+        [
+            context.AddEvidence(new CounterEvidence
+            {
+                Title = $"{threads}, and a deadlock through {(one ? "it" : "them")} is not reported: {why}",
+                Name = "signals-not-checked",
+                Value = signals.Count,
+                Unit = CounterUnit.Count,
+            }),
+        ];
     }
 
     private static RuledOut RuleOut(RuleContext context, LockTable locks)

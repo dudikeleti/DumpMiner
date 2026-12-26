@@ -16,6 +16,7 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
     private readonly CodeReader _code = new(session, runtime);
     private readonly Dictionary<FaultingValue, MissingPlace> _places = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<FaultingValue, MissingOrigin> _origins = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<string, string> _missingFiles = new(StringComparer.Ordinal);
 
     /// <summary>The value that was missing where an exception was thrown; null when the exception tells of none, or the dump does not show which.</summary>
     /// <param name="exception">The exception.</param>
@@ -24,8 +25,14 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
     {
         try
         {
-            if (FaultingValueFinder.Search(session, runtime, _code, exception, thread)?.Describe(sources) is not (var value, var place, var origin))
+            FaultingValueFinder? finder = FaultingValueFinder.Search(session, runtime, _code, exception, thread);
+            if (finder?.Describe(sources) is not (var value, var place, var origin))
             {
+                if (finder?.MissingFile is { } file)
+                {
+                    _missingFiles.TryAdd(Hex.Address(exception.Address), file);
+                }
+
                 return null;
             }
 
@@ -54,6 +61,9 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
 
     /// <summary>The field that a value that <see cref="Of"/> gave came from, or the method that returned it; null for any other place.</summary>
     public MissingOrigin? OriginOf(FaultingValue value) => _origins.GetValueOrDefault(value);
+
+    /// <summary>The file with the code that would show the value of an exception, by its address, for which <see cref="Of"/> gave none; null when no code was missing.</summary>
+    public string? MissingFileOf(string exception) => _missingFiles.GetValueOrDefault(exception);
 
     /// <summary>What the code of the dump does with a member; null when that cannot be read.</summary>
     /// <param name="member">The member, as <see cref="OriginOf"/> gave it.</param>

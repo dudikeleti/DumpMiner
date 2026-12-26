@@ -62,7 +62,8 @@ public sealed record NotApplicable(string Reason);
 /// <summary>
 /// The dump lacks the data the rule needs to decide, or the rule does not read this runtime's data. A rule creates it
 /// only for what the dump is known to lack, as <see cref="RuleContext.HeapShortfall"/> and the memory map's shortfall
-/// report it, so what it says is missing always matches the dump, or with <see cref="RuleContext.RuntimeNotSupported"/>.
+/// report it, or for code that it could not read, so what it says is missing always matches the dump, or with
+/// <see cref="RuleContext.RuntimeNotSupported"/>.
 /// </summary>
 public sealed record Inconclusive
 {
@@ -80,4 +81,7 @@ public sealed record Inconclusive
 
     /// <summary><see cref="Reason"/> with each size it states to the byte, as SOS prints sizes; null when it states none.</summary>
     public string? ExactReason { get; init; }
+
+    /// <summary>Evidence of what was examined, and of what was not decided.</summary>
+    public IReadOnlyList<string> EvidenceIds { get; init; } = [];
 }

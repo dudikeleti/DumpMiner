@@ -37,20 +37,32 @@ internal sealed record AssemblyLoadCall(string Method, string Module, string Cal
 
     /// <summary>
     /// The methods of the program's own modules that make such a call, module by module; when some of them name
-    /// <paramref name="type"/> too, as <c>typeof</c> does, only those.
+    /// <paramref name="type"/> too, as <c>typeof</c> does, only those. And the files of modules that were not searched, as
+    /// neither the dump nor this machine has their code.
     /// </summary>
-    public static List<AssemblyLoadCall> Find(CodeReader code, ClrRuntime runtime, AssemblyLoadKind kind, string? type, CancellationToken cancellationToken)
+    public static (List<AssemblyLoadCall> Calls, IReadOnlyList<string> Missing) Find(CodeReader code, ClrRuntime runtime, AssemblyLoadKind kind, string? type, CancellationToken cancellationToken)
     {
         List<(AssemblyLoadCall Call, bool NamesType)> found = [];
+        SortedSet<string> missing = new(StringComparer.OrdinalIgnoreCase);
         HashSet<string> seen = [];
         foreach (ClrModule module in runtime.EnumerateModules().Where(static m => !m.IsDynamic && MemberScan.IsProgram(m)).DistinctBy(static m => m.Address))
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (code.Reader(module) is not { } reader)
+            {
+                missing.Add(CodeTarget.FileName(module));
+                continue;
+            }
 
             // Many copies of one assembly have the same code.
-            if (code.Reader(module) is not { } reader || Calls(reader, module, kind) is not { Count: > 0 } calls || !seen.Add($"{CodeTarget.FileName(module)} {reader.GetGuid(reader.GetModuleDefinition().Mvid)}")
-                || code.Sources(module).Image() is not (var image, _))
+            if (Calls(reader, module, kind) is not { Count: > 0 } calls || !seen.Add($"{CodeTarget.FileName(module)} {reader.GetGuid(reader.GetModuleDefinition().Mvid)}"))
             {
+                continue;
+            }
+
+            if (code.Sources(module).Image() is not (var image, _))
+            {
+                missing.Add(CodeTarget.FileName(module));
                 continue;
             }
 
@@ -80,7 +92,7 @@ internal sealed record AssemblyLoadCall(string Method, string Module, string Cal
             }
         }
 
-        return [.. found.Where(c => c.NamesType || !found.Exists(static f => f.NamesType)).Select(static c => c.Call).Distinct()];
+        return ([.. found.Where(c => c.NamesType || !found.Exists(static f => f.NamesType)).Select(static c => c.Call).Distinct()], [.. missing]);
     }
 
     // The tokens by which a module's code names a type.

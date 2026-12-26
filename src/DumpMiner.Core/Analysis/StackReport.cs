@@ -862,6 +862,12 @@ public enum StackRootsNote
     NoThreadContext,
 
     /// <summary>
+    /// The dump is damaged and lost the thread's stack: its memory is not in the dump, or reads as zeros, as in a file that
+    /// was copied in part. The report lists neither .NET frames nor roots, though the thread may have both.
+    /// </summary>
+    StackNotInDump,
+
+    /// <summary>
     /// The runtime's walk from the registers the dump saved for the thread found no .NET frame, so the report lists no
     /// .NET frame and no roots: the thread runs no managed code, or it stopped in native code that the walk cannot get
     /// past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods
@@ -964,13 +970,14 @@ internal sealed record StackWalk(
         // ClrMD names no dynamic method, such as the code of a compiled regular expression; the runtime's library does.
         ClrStackFrame[] frames = [.. walked.Take(ClrMapping.MaxStackDepth).Where(f => ClrMapping.Frame(f) is not null || StackReport.DynamicMethodAt(session.Dac, f) is not null)];
         StackRootsNote? rootsNote = !hasRegisters ? StackRootsNote.NoThreadContext
+            : ThreadWalk.IsLost(thread) ? StackRootsNote.StackNotInDump
             : frames.Length == 0 ? StackRootsNote.NoFrames
             : StackReport.DispatchesException(session, runtime, frames) ? StackRootsNote.ExceptionDispatch
             : HeapGraph.HoldsNoReferences(thread, frames, HeapGraph.ProtectedObjectsOffset(runtime)) ? StackRootsNote.NoManagedCode
             : thread.LastThrown is not null && !frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod) ? StackRootsNote.NoFrames
             : null;
         ILookup<(ulong, ulong), ClrStackRoot>? roots = rootsNote is null
-            ? thread.EnumerateStackRoots()
+            ? ThreadWalk.Roots(thread)
                 .Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, runtime.Heap, memory))
                 .ToLookup(r => (r.StackFrame!.StackPointer, r.StackFrame.InstructionPointer))
             : null;

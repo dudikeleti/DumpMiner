@@ -495,7 +495,7 @@ internal sealed class HighCpuRule : IRule
                 return null;
             }
 
-            ClrObject runner = activity.Thread.EnumerateStackRoots().Select(static r => r.Object)
+            ClrObject runner = ThreadWalk.Roots(activity.Thread).Select(static r => r.Object)
                 .FirstOrDefault(static o => o is { IsValid: true, Type: { } type } && ClrMapping.DerivesFrom(type, RegexRunner));
             if (!runner.IsValid || !runner.TryReadField("_checkTimeout", out bool timesOut) || timesOut ||
                 !runner.TryReadField("runtextbeg", out int start) || !runner.TryReadField("runtextend", out int end) || end < start)

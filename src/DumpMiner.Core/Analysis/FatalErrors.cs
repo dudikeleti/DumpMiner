@@ -460,7 +460,7 @@ internal static class FatalErrors
     private static string? FailFastMessage(ClrThread thread)
     {
         ClrObject? pinned = null;
-        foreach (ClrStackRoot root in thread.EnumerateStackRoots())
+        foreach (ClrStackRoot root in ThreadWalk.Roots(thread))
         {
             if (root is not { IsPinned: true, StackFrame.Method: { } method } || !IsFailFast(method) || root.Object is not { IsValid: true, Type.IsString: true } text)
             {
@@ -485,7 +485,7 @@ internal static class FatalErrors
     /// </summary>
     private static string? FailFastException(ClrThread thread)
     {
-        ClrObject[] given = [.. thread.EnumerateStackRoots()
+        ClrObject[] given = [.. ThreadWalk.Roots(thread)
             .Where(static r => r is { StackFrame.Method: { } method, Object: { IsValid: true, IsException: true } } && IsFailFast(method))
             .Select(static r => r.Object)
             .DistinctBy(static o => o.Address)];

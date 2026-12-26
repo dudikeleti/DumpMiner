@@ -388,6 +388,11 @@ internal sealed unsafe class DacProcess : IDisposable
             return null;
         }
 
+        if (_reader is WalkContextReader reader && reader.LacksStack(osThreadId))
+        {
+            return [];
+        }
+
         lock (_lock)
         {
             List<DacFrame>? frames = Walk(osThreadId, last);

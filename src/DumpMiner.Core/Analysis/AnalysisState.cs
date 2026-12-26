@@ -70,7 +70,7 @@ internal sealed class AnalysisState : IDisposable
         _heap = new(() => shared?.Heap(cancellationToken) ?? new HeapGraph(runtime, cancellationToken, session: Session), LazyThreadSafetyMode.None);
         _instances = new(() => new HeapInstances(runtime.Heap, pastFailures: true, cancellationToken), LazyThreadSafetyMode.None);
         _walkedHeapState = new(
-            () => Session is not null && HeapState.Walkable == true ? HeapState with { Damage = HeapDamage.Of(runtime.Heap, Instances, () => Heap) } : HeapState,
+            () => Session is not null && HeapState.Walkable == true ? HeapState with { Damage = HeapDamage.Of(runtime.Heap, Instances, HeapDamage.StacksLost(runtime, Session.Dac), () => Heap) } : HeapState,
             LazyThreadSafetyMode.None);
         _runtimeAsync = new(() => new RuntimeAsyncCalls(runtime, Session), LazyThreadSafetyMode.None);
         _valueTaskWaits = new(
@@ -174,7 +174,7 @@ internal sealed class AnalysisState : IDisposable
 
         ExceptionDetail detail = Describe(exception, thread);
         ThreadRef threadRef = ClrMapping.Thread(thread);
-        (CaughtBy? caughtBy, FinallyRun? runsFinally) = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : default;
+        (CaughtBy? caughtBy, FinallyRun? runsFinally, string? handlerFile) = Session is { } session ? CaughtExceptions.Find(session, Dispatched, thread, detail, Sources(session)) : default;
         evidence = new ExceptionEvidence
         {
             Title = string.Create(CultureInfo.InvariantCulture, $"{detail.Type} on thread {threadRef.ManagedThreadId}"),
@@ -182,6 +182,7 @@ internal sealed class AnalysisState : IDisposable
             Exception = detail,
             CaughtBy = caughtBy,
             RunsFinally = runsFinally,
+            HandlerFile = handlerFile,
         };
         _exceptions.Add(thread.Address, evidence);
         return evidence;
@@ -195,6 +196,9 @@ internal sealed class AnalysisState : IDisposable
 
     /// <summary>Where on the heap the null or the zero of an exception came from; null when it is no field of an object and no element, or the dump does not show which.</summary>
     public MissingPlace? PlaceOf(FaultingValue value) => _faultingValues?.PlaceOf(value);
+
+    /// <summary>The file with the code that would show what was null or zero for an exception, when neither the dump nor this machine has it; null otherwise.</summary>
+    public string? MissingFileOf(ExceptionDetail exception) => exception is { FaultingValue: null, Address: { } address } ? _faultingValues?.MissingFileOf(address) : null;
 
     /// <summary>The field that the null or the zero of an exception came from, or the method that returned it; null for any other place.</summary>
     public MissingOrigin? OriginOf(FaultingValue value) => _faultingValues?.OriginOf(value);

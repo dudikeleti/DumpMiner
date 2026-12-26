@@ -119,9 +119,10 @@ internal sealed class LockContentionRule : IRule
             findings.Add(queue.Owner is null ? ReportWithoutOwner(context, queue, waiters, "nor, for one with a name, whether a thread of another process holds it") : Report(context, queue.Type!, queue.Owner, waiters, tableId: null));
         }
 
+        List<(int Waiters, string File)> notRead = [];
         if (context.Session is { } session)
         {
-            foreach (WaitHandleQueue queue in SemaphoreLocks.Read(session, context.Runtime, [.. context.Stacks.Activities.Where(a => !inCircle.Contains(a.Thread.Address))], MinWaiters, cancellationToken))
+            foreach (WaitHandleQueue queue in SemaphoreLocks.Read(session, context.Runtime, [.. context.Stacks.Activities.Where(a => !inCircle.Contains(a.Thread.Address))], MinWaiters, out notRead, cancellationToken))
             {
                 findings.Add(ReportWithoutOwner(context, queue, [.. queue.Waiters.Select(static w => w.Thread)], "nor whether an async call holds it, which has no thread while it awaits"));
             }
@@ -136,6 +137,13 @@ internal sealed class LockContentionRule : IRule
         string unnamed = queues.Find(static q => q.Type is null) is { } other
             ? $" {RuleSupport.Count(other.Waiters.Count, "thread", "threads")} wait for one wait handle, and nothing that was read shows whether it is a Mutex or an event."
             : "";
+
+        if (notRead is [var (count, file), ..])
+        {
+            return new Inconclusive(
+                OutcomeReason.ImageNotFound,
+                $"{RuleSupport.Count(count, "thread", "threads")} wait for one SemaphoreSlim, but neither the dump nor this machine has the code of {file}, which would show whether it is used as a lock.{unnamed}");
+        }
 
         int most = locks.Locks.Where(l => l.Owner is not null && !deadlocked.Contains(l)).Select(l => l.Waiters.Count).Concat(written.Select(static g => g.Count())).DefaultIfEmpty(0).Max();
         if (most > 0)

@@ -123,9 +123,9 @@ internal sealed class ExceptionInFlightRule : IRule
                 .. RuleSupport.MissingArgument(detail.FaultingValue, exceptionId),
             ],
             subjects: [.. new[] { Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower }.OfType<Subject>().Concat(handledIn).Distinct()],
-            evidenceIds: stackId is null ? [exceptionId] : [exceptionId, stackId],
+            evidenceIds: [exceptionId, .. stackId is null ? Array.Empty<string>() : [stackId], .. RuleSupport.ValueNotSearched(context, detail)],
             messageFormat: RuleSupport.WithMissing(format, detail.FaultingValue),
-            doubt: handledIn is [] ? "One dump cannot show whether the exception was about to be caught." : null);
+            doubt: handledIn is [] ? Doubt([exception], "exception was") : null);
     }
 
     /// <summary>
@@ -170,10 +170,15 @@ internal sealed class ExceptionInFlightRule : IRule
                 .. RuleSupport.MissingArgument(value, exceptionIds[0]),
             ],
             subjects: [.. throwing.Select(t => Subject.Thread(t.Thread.ManagedThreadId)), .. new[] { Subject.Type(detail.Type), thrower }.Concat(handledIn).Distinct()],
-            evidenceIds: [threadsId, .. exceptionIds, .. stackIds],
+            evidenceIds: [threadsId, .. exceptionIds, .. stackIds, .. RuleSupport.ValueNotSearched(context, detail)],
             messageFormat: RuleSupport.WithMissing(format, value),
-            doubt: handledIn is [] ? "One dump cannot show whether the exceptions were about to be caught." : null);
+            doubt: handledIn is [] ? Doubt(throwing.Select(static t => t.Exception), "exceptions were") : null);
     }
+
+    private static string Doubt(IEnumerable<ExceptionEvidence> exceptions, string subject) =>
+        exceptions.Select(static e => e.HandlerFile).OfType<string>().Distinct().ToArray() is [_, ..] files
+            ? $"Neither the dump nor this machine has the code of {RuleSupport.List(files)}, which would show whether a catch block already runs for the {subject.Split(' ')[0]}."
+            : $"One dump cannot show whether the {subject} about to be caught.";
 
     private static string RuntimesOwn(List<ClrThread> threads) => threads is [var only]
         ? $"the exception that thread {RuleSupport.Id(only)} holds is"

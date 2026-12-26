@@ -9,8 +9,7 @@ namespace DumpMiner.Code;
 
 /// <summary>
 /// Which <c>TaskCompletionSource</c> objects a callback that has not run yet will complete: its IL, and that of the methods
-/// of the program that it calls, read with the objects that its delegate holds. Code that neither the dump nor its files
-/// have completes nothing here.
+/// of the program that it calls, read with the objects that its delegate holds.
 /// </summary>
 internal sealed class CompletedSources(DumpSession session, ClrRuntime runtime)
 {
@@ -21,13 +20,17 @@ internal sealed class CompletedSources(DumpSession session, ClrRuntime runtime)
 
     private readonly CodeReader _code = new(session, runtime);
 
-    /// <summary>The sources, by address, that running <paramref name="callback"/> with <paramref name="argument"/> completes, whichever way its code takes.</summary>
-    public IReadOnlySet<ulong> By(ClrObject callback, ClrObject argument)
+    /// <summary>
+    /// The sources, by address, that running <paramref name="callback"/> with <paramref name="argument"/> completes, whichever
+    /// way its code takes, and the program's files with code of it that neither the dump nor this machine has.
+    /// </summary>
+    public (IReadOnlySet<ulong> Completed, IReadOnlySet<string> Missing) By(ClrObject callback, ClrObject argument)
     {
         HashSet<ulong> completed = [];
+        HashSet<string> missing = [];
         if (callback.Type is not { } type || ClrDelegates.Layout(type) is not { } layout)
         {
-            return completed;
+            return (completed, missing);
         }
 
         foreach (ClrObject one in ClrDelegates.Invocations(callback, layout))
@@ -54,9 +57,13 @@ internal sealed class CompletedSources(DumpSession session, ClrRuntime runtime)
                     // What was found until then is right.
                 }
             }
+            else if (_code.Lacks(method))
+            {
+                missing.Add(CodeTarget.FileName(method.Type.Module));
+            }
         }
 
-        return completed;
+        return (completed, missing);
     }
 
     private static void Add(CodeScope scope, ExpressionReader reader, HashSet<ulong> completed)

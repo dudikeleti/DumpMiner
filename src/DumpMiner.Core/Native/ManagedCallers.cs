@@ -25,9 +25,10 @@ internal static class ManagedCallers
     /// system ID, for each thread whose walk misses that code; found from the native code's unwind information.
     /// </summary>
     /// <param name="runtime">The runtime.</param>
+    /// <param name="lostStacks">The threads whose stacks the dump lost.</param>
     /// <param name="openModules">Opens the dump's modules, only when a thread needs them.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
-    public static IReadOnlyDictionary<uint, X64Registers> Find(ClrRuntime runtime, Func<NativeModuleSet> openModules, CancellationToken cancellationToken)
+    public static IReadOnlyDictionary<uint, X64Registers> Find(ClrRuntime runtime, IReadOnlySet<uint> lostStacks, Func<NativeModuleSet> openModules, CancellationToken cancellationToken)
     {
         IDataReader memory = runtime.DataTarget.DataReader;
         if (!NativeStack.Supports(memory))
@@ -38,7 +39,7 @@ internal static class ManagedCallers
         // Such native code runs in cooperative mode, as managed code does.
         byte[] context = new byte[ThreadRegisters.ContextSize];
         ClrThread[] inNativeCode = [.. runtime.Threads.Where(t =>
-            t is { IsAlive: true, OSThreadId: not 0, GCMode: GCMode.Cooperative }
+            t is { IsAlive: true, OSThreadId: not 0, GCMode: GCMode.Cooperative } && !lostStacks.Contains(t.OSThreadId)
             && ThreadRegisters.Pointers(memory, t.OSThreadId, context) is var (instruction, _) && !ClrCode.IsCompiledCode(runtime, instruction))];
         if (inNativeCode.Length == 0)
         {
