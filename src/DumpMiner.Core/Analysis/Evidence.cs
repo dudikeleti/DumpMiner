@@ -222,8 +222,49 @@ public sealed record ExceptionDetail
     /// </summary>
     public FaultingValue? FaultingValue { get; init; }
 
+    /// <summary>
+    /// The part of its stack that it has as text, which comes before <see cref="Frames"/>; null when there is none. .NET 11
+    /// keeps all of the stack of a static constructor's exception there, since it throws that one again each time the type
+    /// is used.
+    /// </summary>
+    public KeptStackText? KeptStack { get; init; }
+
     /// <summary>The inner exception; null when there is none. A chain is cut after 8 inner exceptions.</summary>
     public ExceptionDetail? InnerException { get; init; }
+
+    /// <summary>
+    /// How many exceptions an <c>AggregateException</c> holds when it is more than one; <see cref="InnerException"/> is the
+    /// first of them. Null otherwise.
+    /// </summary>
+    public int? InnerExceptionCount { get; init; }
+
+    /// <summary>This exception and those inside it, the innermost last.</summary>
+    internal IEnumerable<ExceptionDetail> Chain()
+    {
+        for (ExceptionDetail? exception = this; exception is not null; exception = exception.InnerException)
+        {
+            yield return exception;
+        }
+    }
+}
+
+/// <summary>A stack that .NET kept as text in the exception object, when the exception was thrown again or came from another process.</summary>
+public sealed record KeptStackText
+{
+    /// <summary>Its lines, as <c>Exception.StackTrace</c> has them, innermost frame first; at most the innermost 256.</summary>
+    public required IReadOnlyList<string> Lines { get; init; }
+
+    /// <summary>The number of lines of the whole text.</summary>
+    public required int LineCount { get; init; }
+
+    /// <summary>True when the text was too long to be read whole: it has more lines than <see cref="LineCount"/>.</summary>
+    public required bool LineCountIsLowerBound { get; init; }
+
+    /// <summary>
+    /// The method that threw, as the text names it: the innermost one outside the .NET core library, or the innermost one
+    /// when all are in it. Null when no line names a method.
+    /// </summary>
+    public required string? ThrownIn { get; init; }
 }
 
 /// <summary>Locks, who owns them and who waits for them.</summary>

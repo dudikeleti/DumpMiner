@@ -54,7 +54,7 @@ public sealed partial class AnalysisTests
             [
                 .. finding.Subjects.Where(s => s.Kind is SubjectKind.Type or SubjectKind.Method or SubjectKind.Field or SubjectKind.Module).Select(s => s.Id),
                 .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<FatalErrorEvidence>().SelectMany(e => (string?[])[e.FaultLocation?.Function, e.Fault?.Call?.Function]).OfType<string>(),
-                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ExceptionEvidence>().Select(e => e.Exception.FaultingValue?.Expression).OfType<string>(),
+                .. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ExceptionEvidence>().SelectMany(e => e.Exception.Chain()).Select(e => e.FaultingValue?.Expression).OfType<string>(),
             ];
             foreach (Match name in finding.Message.Arguments.SelectMany(a => DottedName().Matches(a.Text)))
             {

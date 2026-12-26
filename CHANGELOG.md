@@ -205,6 +205,16 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 
 ### Changed
 
+- DM0001 and DM0002 say what an exception that wraps another one comes down to: "caused by
+  System.FormatException thrown in Shop.Settings.Read". Before, the sentence of a static
+  constructor that failed or of a failed `Task.WaitAll` named only the
+  `TypeInitializationException` or the `AggregateException`, and the reason stood in the
+  evidence. What was null or zero for the inner exception is in the sentence too.
+- An exception shows the part of its stack that .NET keeps as text, in every report and in
+  the desktop app (`keptStack`). .NET 11 keeps the whole stack of a static constructor's
+  exception so, and it was shown with no stack at all. An `AggregateException` says how many
+  exceptions it holds (`innerExceptionCount`), and `exceptions` names the method of the kept
+  text (`keptThrowSite`).
 - The JSON documents are at `schemaVersion` 1.3, which only adds to 1.2; the
   schemas of 1.2 stay as 2.2.0 released them, in `schemas/1.2/`. The documents of
   `eval` are at 0.3.
@@ -234,6 +244,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   `throw;` and that then ended the process, on .NET 10 and earlier. It said the same of a
   catch block that called the method that throws now, as a retry does. DM0002 said "before
   any handler ran" of such an exception in a dump that records no crash.
+- DM0002 said "no thread is stopped at the throw" of a process that ended by an exception
+  that the runtime itself raised in a call, for a DLL or an assembly that is not there, a
+  cast that cannot be done or a static constructor that threw, on .NET 10 and earlier on
+  Windows and macOS, whose dumps record no crash.
 - DM0200 and `dumpminer memory` counted a file that the program or a library maps as
   native memory, in a dump that .NET wrote on Linux or macOS: such a dump names only
   the files of the modules. A process that read a large file through a

@@ -1226,7 +1226,7 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
     return chain.map((ex, i) => (
         <div key={`${ex.address}-${String(i)}`} className="box">
             <h3>
-                {i > 0 && 'Inner exception: '}
+                {i > 0 && innerLabel(chain[i - 1]?.innerExceptionCount)}
                 <ObjectLink address={ex.address}>
                     <TypeName type={ex.type} />
                 </ObjectLink>
@@ -1241,9 +1241,38 @@ function ExceptionChain({ exception }: { exception: ExceptionInfo }) {
                     </>
                 )}
             </p>
-            <Frames frames={ex.frames} total={ex.frameCount} lowerBound={ex.frameCountIsLowerBound} />
+            <ExceptionStack exception={ex} />
         </div>
     ));
+}
+
+const innerLabel = (of: number | null | undefined): string => (of == null ? 'Inner exception: ' : `Inner exception, the first of ${count(of)}: `);
+
+/** The stack an exception was thrown through: the part that .NET kept as text, then the frames of the last throw. */
+export function ExceptionStack({ exception }: { exception: Omit<ExceptionInfo, 'innerException'> }) {
+    const kept = exception.keptStack;
+    const frames = <Frames frames={exception.frames} total={exception.frameCount} lowerBound={exception.frameCountIsLowerBound} />;
+    if (kept == null) {
+        return frames;
+    }
+
+    const more = kept.lineCount - kept.lines.length;
+    return (
+        <>
+            <p className="small mute">
+                {exception.frameCount === 0 ? 'Its stack' : 'Where it was thrown first'}, as text, which .NET keeps when it throws an exception again:
+            </p>
+            <pre className="text" tabIndex={0}>
+                {[...kept.lines, ...(more > 0 || kept.lineCountIsLowerBound ? [`… ${more > 0 ? `${count(more)} ` : ''}more lines`] : [])].join('\n')}
+            </pre>
+            {exception.frameCount > 0 && (
+                <>
+                    <p className="small mute">Then it was thrown again here:</p>
+                    {frames}
+                </>
+            )}
+        </>
+    );
 }
 
 /** A stack, top first, with the program's own frames marked and the runs of other frames, .NET's or native, folded. */

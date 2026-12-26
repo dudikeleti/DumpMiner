@@ -149,6 +149,41 @@ describe('a caught exception', () => {
     });
 });
 
+describe('an exception that holds others', () => {
+    const { exception, thread } = evidence('E6') as Extract<Evidence, { kind: 'exception' }>;
+    const inner = exception.innerException;
+    const kept = inner?.keptStack;
+    if (inner == null || kept == null) {
+        throw new Error('The golden report changed: the exception has no inner one with a kept stack.');
+    }
+
+    const shown = (of: Partial<typeof exception>): string =>
+        textOf(renderToStaticMarkup(<EvidenceBody evidence={{ kind: 'exception', title: '', thread, exception: { ...exception, ...of } } as Evidence} />));
+
+    it('says how many there are when it holds more than the one it shows', () => {
+        expect(shown({ innerExceptionCount: 3 })).toContain('Inner exception, the first of 3: ');
+        expect(shown({ innerExceptionCount: null })).toContain('Inner exception: ');
+    });
+
+    it('shows a stack that .NET kept as text, and the frames when it was thrown again', () => {
+        const once = shown({ innerException: { ...inner, frames: [], frameCount: 0 } });
+        expect(once).toContain('Its stack, as text, which .NET keeps when it throws an exception again:');
+        expect(once).toContain(kept.lines.join('\n'));
+        expect(once).not.toContain('Then it was thrown again here');
+
+        const again = shown({ innerException: { ...inner, frames: exception.frames, frameCount: exception.frameCount } });
+        expect(again).toContain('Where it was thrown first, as text');
+        expect(again.indexOf('Then it was thrown again here:')).toBeGreaterThan(again.indexOf(kept.lines[0] ?? '?'));
+    });
+
+    it('says that lines are left out of a kept stack, and how many when that is known', () => {
+        const cut = (of: Partial<typeof kept>): string => shown({ innerException: { ...inner, keptStack: { ...kept, ...of } } });
+        expect(cut({ lineCount: kept.lines.length + 1200 })).toContain('… 1,200 more lines');
+        expect(cut({ lineCount: kept.lines.length, lineCountIsLowerBound: true })).toContain('… more lines');
+        expect(cut({ lineCount: kept.lines.length, lineCountIsLowerBound: false })).not.toContain('more lines');
+    });
+});
+
 describe('what was null or zero', () => {
     afterEach(() => setExpert(false));
     const exception = evidence('E6') as Extract<Evidence, { kind: 'exception' }>;

@@ -140,10 +140,12 @@ public static class MarkdownReportWriter
                     writer.WriteLine(string.Create(Invariant, $"The thread runs the finally block in {Escape(run.Method)}, before the catch block in {Escape(run.CatchMethod)}: the exception passed through IL_{run.PassedAt:x4}, inside the try block from IL_{run.TryOffset:x4} up to IL_{run.TryOffset + run.TryLength:x4}, and the thread runs IL_{run.RunsAt:x4}, inside the finally block from IL_{run.HandlerOffset:x4} up to IL_{run.HandlerOffset + run.HandlerLength:x4}{(run.Source is { } at ? $", {Escape(at.File)}:{at.Line}" : "")}."));
                 }
 
+                string inner = "";
                 for (ExceptionDetail? detail = exception.Exception; detail is not null; detail = detail.InnerException)
                 {
                     string header = string.Create(Invariant, $"{detail.Type}: {detail.Message ?? "(no message)"} (HRESULT 0x{detail.HResult:x8})");
-                    WriteStack(detail.Frames, detail.FrameCount, detail.FrameCountIsLowerBound, detail == exception.Exception ? header : $"Inner: {header}", writer);
+                    WriteException(detail, detail == exception.Exception ? header : $"{inner}{header}", writer);
+                    inner = Inner(detail);
                     if (detail.FaultingValue is { } missing)
                     {
                         FaultingValueText.Write(missing, writer);
@@ -303,13 +305,49 @@ public static class MarkdownReportWriter
     internal static void WriteStack(IReadOnlyList<Frame> frames, int frameCount, bool lowerBound, string? header, TextWriter writer)
     {
         List<string> lines = header is null ? [] : [header];
-        lines.AddRange(frames.Select(f => f.Kind == FrameKind.Managed ? $"   at {f.Name} ({f.Module ?? "?"})" : $"   [{f.Name}]"));
-        if (frameCount > frames.Count || lowerBound)
+        lines.AddRange(StackLines(frames, frameCount, lowerBound));
+        WriteCode(lines, writer);
+    }
+
+    private static IEnumerable<string> StackLines(IReadOnlyList<Frame> frames, int frameCount, bool lowerBound)
+    {
+        foreach (Frame frame in frames)
         {
-            lines.Add(string.Create(Invariant, $"   ... {(lowerBound ? "at least " : "")}{frameCount - frames.Count} more frames"));
+            yield return frame.Kind == FrameKind.Managed ? $"   at {frame.Name} ({frame.Module ?? "?"})" : $"   [{frame.Name}]";
         }
 
+        if (frameCount > frames.Count || lowerBound)
+        {
+            yield return string.Create(Invariant, $"   ... {(lowerBound ? "at least " : "")}{frameCount - frames.Count} more frames");
+        }
+    }
+
+    /// <summary>What stands before the exception inside <paramref name="exception"/>.</summary>
+    internal static string Inner(ExceptionDetail exception) =>
+        exception.InnerExceptionCount is { } count ? string.Create(Invariant, $"Inner, the first of {count:N0}: ") : "Inner: ";
+
+    /// <summary>Writes an exception's stack under <paramref name="header"/>: the part that .NET kept as text, then the frames.</summary>
+    internal static void WriteException(ExceptionDetail exception, string header, TextWriter writer)
+    {
+        if (exception.KeptStack is not { } kept)
+        {
+            WriteStack(exception.Frames, exception.FrameCount, exception.FrameCountIsLowerBound, header, writer);
+            return;
+        }
+
+        List<string> lines = [header, .. kept.Lines.Select(static line => $"   {line}")];
+        if (kept.LineCount > kept.Lines.Count || kept.LineCountIsLowerBound)
+        {
+            lines.Add(kept.LineCount == kept.Lines.Count ? "   ... more lines"
+                : string.Create(Invariant, $"   ... {(kept.LineCountIsLowerBound ? "at least " : "")}{kept.LineCount - kept.Lines.Count:N0} more lines"));
+        }
+
+        lines.AddRange(StackLines(exception.Frames, exception.FrameCount, exception.FrameCountIsLowerBound));
         WriteCode(lines, writer);
+        writer.WriteLine();
+        writer.WriteLine(exception.FrameCount == 0
+            ? "The dump has this stack as text, which .NET keeps when it throws an exception again."
+            : string.Create(Invariant, $"The first {kept.LineCount:N0} {(kept.LineCount == 1 ? "line is" : "lines are")} text, which .NET keeps when it throws an exception again."));
     }
 
     // Why the instruction faulted, then the instruction and the registers as a debugger shows them.

@@ -12,7 +12,7 @@ import type {
     RootPathReport,
     StackRootSlot,
 } from '../host/protocol';
-import { EXCEPTION_FRAME_ADDRESSES, Frames, GcRootSos, PathSignature, Sos } from '../report/Evidence';
+import { EXCEPTION_FRAME_ADDRESSES, ExceptionStack, GcRootSos, PathSignature, Sos } from '../report/Evidence';
 import { bytes, count, hresult, plural, rootKind, rootName } from '../report/format';
 import { MissingValue } from '../report/MissingValue';
 import { TypeName, useNames } from '../report/names';
@@ -1221,18 +1221,24 @@ function ExceptionPart({ exception }: { exception: ObjectException }) {
             <p>{exception.message === null ? <span className="mute">No message, or the dump does not hold it.</span> : `“${exception.message}”`}</p>
             {exception.faultingValue != null && <MissingValue value={exception.faultingValue} />}
             <p className="small mute">HRESULT {hresult(exception.hResult)}</p>
-            {exception.frames.length === 0 ? (
+            {exception.frames.length === 0 && exception.keptStack == null ? (
                 <p>It was never thrown, or the dump does not hold the stack it was thrown through.</p>
             ) : (
                 <>
                     <h4>Where it was thrown</h4>
-                    <Frames frames={exception.frames} total={exception.frameCount} lowerBound={exception.frameCountIsLowerBound} />
-                    {expert && <p className="small mute">{EXCEPTION_FRAME_ADDRESSES}</p>}
+                    <ExceptionStack exception={exception} />
+                    {expert && exception.frames.length > 0 && <p className="small mute">{EXCEPTION_FRAME_ADDRESSES}</p>}
                 </>
             )}
             {inner.length > 0 && (
                 <>
                     <h4>The exceptions inside it</h4>
+                    {exception.innerExceptionCount != null && (
+                        <p>
+                            It holds {count(exception.innerExceptionCount)} exceptions. Here is the first, with those inside it; the fields of this object lead
+                            to the others.
+                        </p>
+                    )}
                     <ol className="plain inner-exceptions">
                         {inner.map((ex) => (
                             <li key={ex.address}>

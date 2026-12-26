@@ -101,6 +101,12 @@ public sealed record ExceptionEntry
     /// <summary>Number of frames of the stack it was thrown through; 0 when it was never thrown.</summary>
     public required int FrameCount { get; init; }
 
+    /// <summary>
+    /// The method that threw it first, by the part of its stack that it has as text: .NET 11 keeps the stack of a static
+    /// constructor's exception so. Null when there is no such text; <c>dumpminer object</c> shows it whole.
+    /// </summary>
+    public string? KeptThrowSite { get; init; }
+
     /// <summary>The address of its inner exception; null when it has none.</summary>
     public required string? InnerException { get; init; }
 }
@@ -262,6 +268,7 @@ public sealed class HeapExceptions
             Thread = thread,
             ThrowSite = throwSite,
             FrameCount = frames,
+            KeptThrowSite = KeptStacks.Read(exception)?.ThrownIn,
             InnerException = exception.Inner is { } inner ? Hex.Address(inner.Address) : null,
         };
     }

@@ -42,6 +42,24 @@ public sealed class McpRedactorTests
         Assert.Equal("x\"O(I.dll", module.Name);
     }
 
+    // The text is the program's to set, so a line that is no frame can say anything, as a message can.
+    [Theory]
+    [InlineData(false, false, 3, new[] { "at Shop.Quotas.Read(String path) in Quotas.cs:line 12", "(message withheld)", "at Shop.Quotas..cctor()" })]
+    [InlineData(true, false, 3, new[] { "at Shop.Quotas.Read(String path) in /src/Quotas.cs:line 12", "(message withheld)", "at Shop.Quotas..cctor()" })]
+    [InlineData(false, true, 2, new[] { "at Shop.Quotas.Read(String path) in Quotas.cs:line 12", "Quota of jane@example.com" })]
+    public void A_stack_that_an_exception_has_as_text_is_sent_without_what_is_no_frame_and_without_folders(bool includePaths, bool includeMessages, int maxFrames, string[] expected)
+    {
+        ExceptionDetail kept = Exception.Exception with
+        {
+            KeptStack = new KeptStackText { Lines = ["at Shop.Quotas.Read(String path) in /src/Quotas.cs:line 12", "Quota of jane@example.com", "at Shop.Quotas..cctor()"], LineCount = 3, LineCountIsLowerBound = false, ThrownIn = "Shop.Quotas.Read" },
+        };
+
+        KeptStackText sent = new McpRedactor(includePaths, includeMessages).Exception(kept, maxFrames).KeptStack!;
+
+        Assert.Equal((3, "Shop.Quotas.Read"), (sent.LineCount, sent.ThrownIn));
+        Assert.Equal(expected, sent.Lines);
+    }
+
     [Theory]
     [InlineData(false, "Ledger.cs")]
     [InlineData(true, "/src/Shop/Ledger.cs")]

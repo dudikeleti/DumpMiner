@@ -58,6 +58,35 @@ public sealed class GroundingContextTests
     }
 
     [Fact]
+    public void An_inner_exceptions_kept_stack_is_sent_without_folders_and_without_what_is_no_frame()
+    {
+        AnalysisReport sample = SampleReport.Create();
+        var thrown = (ExceptionEvidence)sample.Evidence["E6"];
+        ExceptionDetail inner = thrown.Exception.InnerException!;
+        AnalysisReport report = sample with
+        {
+            Evidence = new Dictionary<string, Evidence>(sample.Evidence)
+            {
+                ["E6"] = thrown with { Exception = thrown.Exception with { InnerException = inner with { KeptStack = inner.KeptStack! with { Lines = [.. inner.KeptStack.Lines, "Quota of jane@example.com"], LineCount = 4 } } } },
+            },
+        };
+
+        GroundingContext withheld = GroundingContext.Build(report, All);
+        GroundingContext included = GroundingContext.Build(report, All with { IncludeExceptionMessages = true, IncludePaths = true });
+
+        JsonNode exception = JsonNode.Parse(withheld.Json)!["evidence"]!["E6"]!["exception"]!;
+        Assert.Equal(3, (int?)exception["innerExceptionCount"]);
+        JsonNode sent = exception["innerException"]!["keptStack"]!;
+        Assert.Equal((4, false), ((int?)sent["lineCount"], (bool?)sent["lineCountIsLowerBound"]));
+        Assert.Equal(
+            ["at System.GC.AllocateUninitializedArray[T](Int32 length, Boolean pinned)", "at Shop.Quotas.Read(String path) in Quotas.cs:line 12", "at Shop.Quotas..cctor()", "(message withheld)"],
+            sent["lines"]!.AsArray().Select(static l => (string?)l));
+        Assert.Equal(3, withheld.WithheldExceptionMessages);
+        Assert.Contains("Quota of jane@example.com", included.Json, StringComparison.Ordinal);
+        Assert.DoesNotContain("src\\\\Shop", included.Json, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void What_was_null_is_sent_without_the_programs_strings_and_folders()
     {
         JsonNode sent = JsonNode.Parse(GroundingContext.Build(SampleReport.WithMissingValue(), All with { IncludeExceptionMessages = true, IncludePaths = true }).Json)!;
@@ -314,8 +343,8 @@ public sealed class GroundingContextTests
             "cxxException", "doubt", "dump", "duringGarbageCollection", "effect", "error", "evidence", "evidenceIds", "exception", "exceptionCode", "explanation",
             "expression", "failFast", "fault", "faultAccess", "faultAddress", "faultingValue", "faultLocation", "field", "file", "fileVersion", "findingIds", "findings",
             "frameCount", "frameCountIsLowerBound", "frames", "from", "function", "generation", "generations", "guardCheckedTarget", "heapCount", "heapFailure", "holder",
-            "hResult", "id", "inConstructor", "innerException", "inRuntime", "instruction", "instructionAddress", "isArgument", "isServerGC", "items", "kind", "length",
-            "limits", "line", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "member", "message", "messageWithheld",
+            "hResult", "id", "inConstructor", "innerException", "innerExceptionCount", "inRuntime", "instruction", "instructionAddress", "isArgument", "isServerGC", "items", "keptStack", "kind", "length",
+            "limits", "line", "lineCount", "lineCountIsLowerBound", "lines", "links", "location", "lockObject", "locks", "managedHeapBytes", "managedThreadId", "member", "message", "messageWithheld",
             "method", "missing", "module", "modulesNotRead", "name", "nativeMethod", "notChecked", "notFollowed", "noTraits", "offset", "operationName", "origin", "os",
             "osThreadId", "outcome", "owner", "parameter", "parameters", "parentSpanId", "pointerOrigin", "problem", "problems", "property", "protection", "reasonCode",
             "recordedIn", "recursion", "recursionSource", "register", "registers", "relation", "returnAddresses", "role", "root", "ruleId", "rules", "runsFinally", "runtimes", "sets",

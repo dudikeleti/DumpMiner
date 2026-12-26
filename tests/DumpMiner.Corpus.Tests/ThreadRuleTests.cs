@@ -601,6 +601,33 @@ public sealed class ThreadRuleTests
         Assert.Contains(AnalysisSubject.Method(corpusCase.Facts["throwingMethod"]!.GetValue<string>()), crash.Subjects);
     }
 
+    public static TheoryData<string> WrappedCrashes => [.. CorpusCase.IdsOf("static-constructor-crash"), .. CorpusCase.IdsOf("failed-tasks-crash")];
+
+    /// <summary>The exception that ends the process only says that another one happened, so both rules go on to that one.</summary>
+    [Theory]
+    [MemberData(nameof(WrappedCrashes))]
+    public void A_crash_on_an_exception_with_an_inner_one_names_what_happened_first(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        JsonNode cause = corpusCase.Facts["cause"]!;
+        string type = cause["exceptionType"]!.GetValue<string>(), method = cause["throwingMethod"]!.GetValue<string>();
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0001", "DM0002" } }, TestContext.Current.CancellationToken);
+
+        foreach (string rule in new[] { "DM0001", "DM0002" })
+        {
+            Finding finding = Assert.Single(report.Findings, f => f.RuleId == rule);
+            string missing = corpusCase.Facts["field"] is null ? "." : ": invoice.Payer was null.";
+            Assert.EndsWith($", caused by {type} thrown in {method}{missing}", finding.Message.Text, StringComparison.Ordinal);
+            Assert.Contains(AnalysisSubject.Type(type), finding.Subjects);
+            ExceptionDetail exception = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>()).Exception;
+            Assert.Equal(corpusCase.Facts["innerExceptions"]?.GetValue<int>(), exception.InnerExceptionCount);
+            ExceptionDetail inner = exception.InnerException!;
+            Assert.Equal((type, null), (inner.Type, inner.InnerException));
+            Assert.Contains(method, inner.KeptStack is { } kept ? [kept.ThrownIn!] : inner.Frames.Select(static f => f.Name));
+        }
+    }
+
     // Only Linux dumps carry a crash record, so the stack path that Windows and macOS rely on is run on every OS.
     [Theory]
     [MemberData(nameof(Cases))]
@@ -631,7 +658,8 @@ public sealed class ThreadRuleTests
         {
             Assert.Equal(
                 again ? "Thread {0} was stopped where it threw {1} again, first thrown in {2}, before another handler ran."
-                    : "Thread {0} was stopped where it threw {1} in {2}, before any handler ran.",
+                    : corpusCase.Facts["cause"] is null ? "Thread {0} was stopped where it threw {1} in {2}, before any handler ran."
+                    : "Thread {0} was stopped where it threw {1} in {2}, before any handler ran, caused by {3}.",
                 finding.Message.Template);
             Assert.Equal("The dump does not record a crash, so a handler may still have caught the exception.", finding.Doubt);
         });

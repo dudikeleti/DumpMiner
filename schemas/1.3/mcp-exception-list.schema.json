@@ -289,6 +289,13 @@
             "description": "Number of frames of the stack it was thrown through; 0 when it was never thrown.",
             "type": "integer"
           },
+          "keptThrowSite": {
+            "description": "The method that threw it first, by the part of its stack that it has as text: .NET 11 keeps the stack of a static constructor's exception so. Null when there is no such text; dumpminer object shows it whole.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "innerException": {
             "description": "The address of its inner exception; null when it has none.",
             "type": [
@@ -307,6 +314,7 @@
           "thread",
           "throwSite",
           "frameCount",
+          "keptThrowSite",
           "innerException"
         ]
       }

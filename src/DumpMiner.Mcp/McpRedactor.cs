@@ -524,8 +524,17 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
             Message = message,
             Frames = Frames(exception.Frames, maxFrames),
             FaultingValue = exception.FaultingValue is { } value ? Value(value) : null,
+            KeptStack = exception.KeptStack is { } kept ? Kept(kept, maxFrames) : null,
             InnerException = exception.InnerException is { } inner ? Exception(inner, maxFrames) : null,
         };
+    }
+
+    private KeptStackText Kept(KeptStackText stack, int maxFrames)
+    {
+        KeptStackText kept = includeExceptionMessages ? stack : Redaction.FramesOnly(stack);
+        _exceptionMessages += ReferenceEquals(kept, stack) ? 0 : 1;
+        kept = includePaths ? kept : Redaction.WithFileNames(kept);
+        return kept.Lines.Count > maxFrames ? kept with { Lines = [.. kept.Lines.Take(maxFrames)] } : kept;
     }
 
     private FaultingValue Value(FaultingValue value)

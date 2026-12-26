@@ -286,10 +286,55 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "missing-library-crash":
+            case "missing-library-text-crash":
+            case "wrong-cast-crash":
+            case "missing-assembly-crash":
             case "unhandled-exception":
                 {
                     var thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
                     AssertException(thread.CurrentException, facts);
+                    break;
+                }
+
+            case "static-constructor-crash":
+            case "failed-tasks-crash":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    ClrException? cause = AssertException(thread.CurrentException, facts).Inner;
+                    Assert.Equal(facts["cause"]!["exceptionType"]!.GetValue<string>(), cause?.Type.DisplayName);
+                    ClrObject inner = dump.Runtime.Heap.GetObject(cause!.Address);
+                    string method = facts["cause"]!["throwingMethod"]!.GetValue<string>();
+                    if (cause.StackTrace.Length == 0)
+                    {
+                        string? kept = inner.ReadStringField("_remoteStackTraceString", maxLength: 16_384);
+                        Assert.Equal(facts["cause"]!["stackTrace"]!.GetValue<string>().Trim(), kept?.Trim());
+                        Assert.Contains($"at {method}(", kept, StringComparison.Ordinal);
+                    }
+                    else
+                    {
+                        Assert.Contains(method, OpenDump.Frames(cause.StackTrace));
+                    }
+
+                    if (facts["innerExceptions"]?.GetValue<int>() is { } several)
+                    {
+                        ClrArray failures = dump.Runtime.Heap.GetObject(thread.CurrentException!.Address).ReadObjectField("_innerExceptions").AsArray();
+                        Assert.Equal((several, cause.Address), (failures.Length, failures.GetObjectValue(0).Address));
+                    }
+
+                    break;
+                }
+
+            case "logged-exceptions":
+                {
+                    // ExceptionStackTests compares the stacks with what the program saw.
+                    ClrObject[] exceptions = [.. dump.Runtime.Heap.EnumerateObjects().Where(static o => o.IsException)];
+                    foreach (JsonNode? logged in facts["exceptions"]!.AsArray())
+                    {
+                        string? innerType = logged!["inner"]?["type"]!.GetValue<string>();
+                        Assert.Single(exceptions, o => o.Type!.DisplayName == logged["type"]!.GetValue<string>() && o.AsException()?.Inner?.Type.DisplayName == innerType && (logged["stackTrace"] is null) == (o.AsException()!.StackTrace.Length == 0));
+                    }
+
                     break;
                 }
 

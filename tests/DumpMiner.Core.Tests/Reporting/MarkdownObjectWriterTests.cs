@@ -4,6 +4,7 @@
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Reporting;
+using DumpMiner.Tests.Analysis;
 using HeapObject = DumpMiner.Analysis.HeapObject;
 
 namespace DumpMiner.Tests.Reporting;
@@ -158,6 +159,35 @@ public sealed class MarkdownObjectWriterTests
         string markdown = Write(Report(new HeapObject("0x20", "System.OutOfMemoryException", 128, ObjectGeneration.Frozen)) with { Exception = exception });
 
         Assert.Contains("System.OutOfMemoryException: (no message) (HRESULT 0x8007000e), never thrown or its stack was cleared", markdown, StringComparison.Ordinal);
+    }
+
+    // .NET keeps the stack of a static constructor's exception as text only.
+    [Fact]
+    public void An_exception_whose_stack_is_text_shows_that_text()
+    {
+        ExceptionDetail exception = ((ExceptionEvidence)SampleReport.Create().Evidence["E6"]).Exception.InnerException!;
+
+        string markdown = Write(Report(new HeapObject("0x7f6000", exception.Type, 128, ObjectGeneration.Gen0)) with { Exception = exception });
+
+        Assert.DoesNotContain("never thrown", markdown, StringComparison.Ordinal);
+        Assert.Contains(
+            """
+            System.OutOfMemoryException: (no message) (HRESULT 0x8007000e)
+               at System.GC.AllocateUninitializedArray[T](Int32 length, Boolean pinned)
+               at Shop.Quotas.Read(String path) in C:\src\Shop\Quotas.cs:line 12
+               at Shop.Quotas..cctor()
+            ```
+
+            The dump has this stack as text, which .NET keeps when it throws an exception again.
+            """.ReplaceLineEndings(),
+            markdown.ReplaceLineEndings(),
+            StringComparison.Ordinal);
+
+        string thrownAgain = Write(Report(new HeapObject("0x7f6000", exception.Type, 128, ObjectGeneration.Gen0)) with
+        {
+            Exception = exception with { Frames = [new Frame { Kind = FrameKind.Managed, Name = "Shop.Quotas.Limit", Module = "Shop.dll", InstructionPointer = "0x7f0010" }], FrameCount = 1 },
+        });
+        Assert.Contains("   at Shop.Quotas..cctor()\n   at Shop.Quotas.Limit (Shop.dll)\n```\n\nThe first 3 lines are text, which .NET keeps when it throws an exception again.", thrownAgain.ReplaceLineEndings("\n"), StringComparison.Ordinal);
     }
 
     [Fact]

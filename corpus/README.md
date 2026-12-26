@@ -19,6 +19,11 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `rethrown-exception` | `ForecastPublisher.Publish` throws a `StationException` on the `Publisher` thread; the catch block of `ForecastPublisher.Run` writes how far it came and throws it again, and nothing else catches it | crash dump written by the runtime |
 | `imported-order-crash` | `NullReferenceException` in `Greeting.For`, which reads the name of the customer of an order that has none; three of the program's 420 orders have none, and all three were imported, as were five of the others: a [crash program](#programs-with-many-objects), compiled as a release build | crash dump written by the runtime |
 | `tea-shop` | `NullReferenceException` in `ReceiptMailer.Send` of [`TeaShop`](TeaShop), a program of its own that knows nothing of DumpMiner; its nightly run mails the receipts of 4,000 orders, of which 26 came from a marketplace, whose import sets no customer. The .NET 10 dump is the one that [releases have to practise on](../docs/practice.md) | crash dump written by the runtime |
+| `static-constructor-crash` | `TypeInitializationException` thrown in `TollBooth.Charge` on the `TollCollector` thread, because the static constructor of `TollTable` failed when the booth opened: `TollTable.Read` had thrown a `FormatException` on a price that is no number. .NET 11 keeps the stack of that one only as text | crash dump written by the runtime |
+| `failed-tasks-crash` | `AggregateException` of three failed tasks, thrown in `InvoiceImport.Run` on the `Importer` thread; the first is a `NullReferenceException` in `InvoiceImport.Label`, which reads the name of an invoice's payer, null in one invoice of 241 | crash dump written by the runtime |
+| `missing-library-crash`, `missing-library-text-crash` | `DllNotFoundException` that the runtime raises in a call of `PriceEngine` to a native library that is not there; the second passes a string, so the runtime looks for the library while it prepares the code that converts the text | crash dump written by the runtime |
+| `wrong-cast-crash` | `InvalidCastException` that the runtime raises in `PriceEngine.Limit`, which unboxes a string as an `int` | crash dump written by the runtime |
+| `missing-assembly-crash` | `FileNotFoundException` that the runtime raises in `PriceEngine.LoadPlugin`, which loads an assembly that is not there | crash dump written by the runtime |
 | `async-void-crash` | `InvalidOperationException` thrown in the `async void` handler `ShipmentNotifier.OnShipped` and rethrown on a thread-pool thread, whose stack does not show the handler | crash dump written by the runtime |
 | `stack-overflow` | Linux and Windows only: on the `MenuBuilder` thread, `Breadcrumbs.Trail` and `Breadcrumbs.Prefix` call each other until the stack runs out, because a category was moved under its own child | crash dump written by the runtime |
 | `fail-fast` | Linux and Windows only: on the `LedgerPoster` thread, `LedgerBook.Post` calls `Environment.FailFast` with a message and an `InvalidDataException`, because a journal batch is out of balance | crash dump written by the runtime |
@@ -86,6 +91,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `finalizer-short-call` | trap: the same with a method marked `[SuppressGCTransition]`, which leaves no frame on the stack, so the runtime's own walk finds no managed code on the finalizer thread, as on an idle one | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `exceptions-being-handled` | trap: two threads wait in a catch block with a filter, `when (e.Transient)`, until they ask a weather station again, and one waits in the `Dispose` of a `using` statement that runs before the catch block around it; on a fourth, `MapDownload.Fetch` called itself from its catch block and failed again, and the filter of its caller looks at that exception | live |
+| `logged-exceptions` | trap: a log keeps exceptions that were caught long ago: the failure of a static constructor, an `AggregateException` of three failed tasks, one that was thrown again with its stack, one that carries the stack of a service in another language, and one that nothing threw; the facts are what each exception says of itself in the program | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
 | `own-threads-on-work` | trap: four conveyor belts, a thread each, block on the task of a `TaskCompletionSource` until the hall opens, two sorting tables, a thread each, wait in `Task.WaitAll` for work they gave to the pool, and three lanes of the returns desk, a thread each, block on their async loops from start to end | live |
 | `pool-consumers` | trap: 6 consumers hold pool threads in `NetworkStream.Read` in `StockEventConsumers.Consume`, and `LinkHealth.Poll` sleeps on another between checks, but the program raised the pool's minimum, short errands left pool threads idle, and nothing is queued | live |
@@ -200,8 +206,8 @@ Traps look like a problem to a careless rule but are not one: `busy-lock`,
 `lock-held-over-task`, `mixed-waits-in-progress` and `signals-in-progress` are not
 a deadlock, `bounded-cache`, `matching-keys`, `queues-with-limit` and
 `replaced-tables` are not memory growth, `slow-finalizer`,
-`finalizer-native-sleep` and `finalizer-short-call` are not a blocked finalizer, `handled-exception` and
-`exceptions-being-handled` are not a crash, `awaiting-requests` and
+`finalizer-native-sleep` and `finalizer-short-call` are not a blocked finalizer, `handled-exception`,
+`exceptions-being-handled` and `logged-exceptions` are not a crash, `awaiting-requests` and
 `own-threads-on-work` are not sync over async, `pool-consumers` is not
 thread-pool starvation, `subscribed-widgets`, `event-subscribers-in-use`,
 `subscriptions-in-use` and `event-streams-read` are not leaks, `batch-in-progress` and `live-calls` are
@@ -351,7 +357,7 @@ suspends the methods itself (runtime async): `net11.0-runtime-async`, which ever
 build of the generator for .NET 11 also makes
 ([`RuntimeAsync.props`](RuntimeAsync.props)). The program and its labels are the
 same, so what DumpMiner finds in both must be too. On Windows, `deadlock`, `deadlock-three-way`,
-`loh-fragmentation` and `loh-compacted` also run on .NET Framework 4.8
+`loh-fragmentation`, `loh-compacted` and `logged-exceptions` also run on .NET Framework 4.8
 (`net48`). The UI scenarios run only on Windows: on .NET Framework 4.8 and on
 the generator's Windows builds (`net10.0-windows`, `net11.0-windows` and
 `net11.0-windows-runtime-async`), which every OS compiles but which host nothing

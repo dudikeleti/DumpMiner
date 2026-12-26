@@ -566,6 +566,19 @@ internal sealed class GroundingContext : IGrounding
             node["frames"] = Frames(exception.Frames);
             node["frameCount"] = exception.FrameCount;
             node["frameCountIsLowerBound"] = exception.FrameCountIsLowerBound;
+            if (exception.KeptStack is { } stack)
+            {
+                KeptStackText kept = includeExceptionMessages ? stack : Redaction.FramesOnly(stack);
+                WithheldMessages += ReferenceEquals(kept, stack) ? 0 : 1;
+                OmittedFrames += Math.Max(0, kept.Lines.Count - FramesPerStack);
+                node["keptStack"] = new JsonObject
+                {
+                    ["lines"] = new JsonArray([.. Redaction.WithFileNames(kept).Lines.Take(FramesPerStack).Select(static line => JsonValue.Create(line))]),
+                    ["lineCount"] = kept.LineCount,
+                    ["lineCountIsLowerBound"] = kept.LineCountIsLowerBound,
+                };
+            }
+
             if (exception.FaultingValue is { } value)
             {
                 JsonObject missing = Node(Redaction.WithoutStringLiterals(value));
@@ -579,6 +592,7 @@ internal sealed class GroundingContext : IGrounding
 
             if (exception.InnerException is { } inner)
             {
+                node["innerExceptionCount"] = exception.InnerExceptionCount;
                 node["innerException"] = Exception(inner);
             }
 

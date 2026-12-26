@@ -37,7 +37,7 @@ internal sealed class UnhandledExceptionRule : IRule
             + "confidence. When the dump records no crash, as on macOS and in the crash dumps the runtime writes on "
             + "Windows, a thread stopped at the throw of its exception is reported with medium confidence.",
         MessageFormat = Ended,
-        OtherMessageFormats = [WrittenFor, StoppedAtThrow, StoppedAtThrowAgain, .. RuleSupport.EachWithMissing(Ended, WrittenFor, StoppedAtThrow, StoppedAtThrowAgain)],
+        OtherMessageFormats = [WrittenFor, StoppedAtThrow, StoppedAtThrowAgain, .. RuleSupport.EachWithReason(Ended, WrittenFor, StoppedAtThrow, StoppedAtThrowAgain)],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -173,8 +173,10 @@ internal sealed class UnhandledExceptionRule : IRule
             subjects.Add(thrower);
         }
 
+        var reason = Reason.Of(exception.Exception);
+        subjects.AddRange(reason.Subjects.Except(subjects));
+
         CompositeFormat format = confidence == Confidence.High ? Ended : crashId is not null ? WrittenFor : again ? StoppedAtThrowAgain : StoppedAtThrow;
-        FaultingValue? value = exception.Exception.FaultingValue;
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Critical,
@@ -184,11 +186,11 @@ internal sealed class UnhandledExceptionRule : IRule
                 new MessageArgument { Text = RuleSupport.Id(thread), EvidenceId = crashId ?? stackId ?? exceptionId },
                 new MessageArgument { Text = exception.Exception.Type, EvidenceId = exceptionId },
                 new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
-                .. RuleSupport.MissingArgument(value, exceptionId),
+                .. RuleSupport.ReasonArguments(reason, exceptionId),
             ],
             subjects: subjects,
             evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>(), .. RuleSupport.ValueNotSearched(context, exception.Exception)],
-            messageFormat: RuleSupport.WithMissing(format, value),
+            messageFormat: RuleSupport.WithReason(format, reason),
             doubt: confidence == Confidence.High ? null
                 // The sentence already says that no handler had run.
                 : crashId is null ? "The dump does not record a crash, so a handler may still have caught the exception."

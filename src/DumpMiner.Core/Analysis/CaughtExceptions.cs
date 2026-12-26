@@ -13,6 +13,12 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal static class CaughtExceptions
 {
+    // The frame of the runtime where it prepares a method for its first call.
+    private const string PrestubFrame = "PrestubMethodFrame";
+
+    // The most bytes of code that load the arguments of a call to native code.
+    private const int MaxCallSetup = 64;
+
     /// <summary>
     /// The catch clause whose handler the thread runs for the exception it throws, which the dump then shows caught: a
     /// frame of a method the exception passed through stands in the handler of a catch clause for the exception's type
@@ -148,9 +154,9 @@ internal static class CaughtExceptions
             ClrStackFrame frame = frames[i];
             if (frame.Kind == ClrStackFrameKind.Runtime)
             {
-                if (Raises(frame, frames.ElementAtOrDefault(i + 1), exception, dispatching))
+                if (Raises(frame, frames.Skip(i + 1).FirstOrDefault(static f => !IsStub(f)), exception, dispatching))
                 {
-                    again = frame.FrameName != "PrestubMethodFrame"
+                    again = frame.FrameName is not (PrestubFrame or HeapGraph.NativeCallFrame)
                         && frames.Skip(i + 1).FirstOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod)?.Method is { } raising
                         && exception?.EnumerateExceptionStackTrace().FirstOrDefault()?.Method is { } first
                         && first.MethodDesc != raising.MethodDesc;
@@ -183,13 +189,21 @@ internal static class CaughtExceptions
                 return false;
             }
 
-            pending = frame.Kind == ClrStackFrameKind.Runtime ? frame : null;
-            dispatching = frame.Kind == ClrStackFrameKind.Runtime ? dispatching : IsDispatch(frame);
+            if (pending is null || !IsStub(frame))
+            {
+                pending = frame.Kind == ClrStackFrameKind.Runtime ? frame : null;
+                dispatching = frame.Kind == ClrStackFrameKind.Runtime ? dispatching : IsDispatch(frame);
+            }
+
             return true;
         };
     }
 
     private static bool IsDispatch(ClrStackFrame frame) => frame.Method is { Type.DisplayName: "System.Runtime.EH" } method && ClrMapping.IsCoreLibrary(method);
+
+    // A stub that marshals the arguments of a P/Invoke stands between the runtime's frame and the method that called it, and
+    // the trace of an exception leaves it out.
+    private static bool IsStub(ClrStackFrame frame) => frame.Method is { } method && FatalErrors.IsStub(method.Type.DisplayName, method.Name);
 
     /// <summary>
     /// Whether the runtime raises an exception from a frame of its own. An exception that a runtime helper raises, such as
@@ -197,14 +211,18 @@ internal static class CaughtExceptions
     /// helper's frame is the innermost one. Before .NET 9, and on .NET Framework, the runtime dispatches every exception
     /// from a helper, so a <c>throw</c> leaves the frame of the throw helper innermost. What preparing a method fails with,
     /// such as the <c>InvalidProgramException</c> of IL the JIT rejects, is raised from the prestub's frame, and the
-    /// exception's trace starts at the method that frame prepares.
+    /// exception's trace starts at the method that frame prepares, or at its caller when that method is a P/Invoke. The core
+    /// library calls the runtime as native code for a cast that fails, a static constructor and an assembly to load, and
+    /// the runtime looks for the library of a P/Invoke at the first call: those exceptions leave the frame of a call to
+    /// native code innermost.
     /// </summary>
     private static bool Raises(ClrStackFrame frame, ClrStackFrame? caller, ClrException? exception, bool dispatching) => frame.FrameName switch
     {
         { } name when name.EndsWith("ExceptionFrame", StringComparison.Ordinal) => true,
         "DynamicHelperFrame" => dispatching || RaisedBy(caller, exception),
         { } name when name.StartsWith("HelperMethodFrame", StringComparison.Ordinal) => RaisedBy(caller, exception),
-        "PrestubMethodFrame" => Prepared(frame, exception) && RaisedBy(caller, exception),
+        PrestubFrame => Prepared(frame, exception) && RaisedBy(caller, exception) || RaisedByCall(caller, exception),
+        HeapGraph.NativeCallFrame => RaisedByCall(caller, exception),
         _ => false,
     };
 
@@ -215,11 +233,26 @@ internal static class CaughtExceptions
     /// exception that <c>ExceptionDispatchInfo</c> throws again keeps the frames of its first throw ahead of the
     /// frames of this one.
     /// </summary>
-    private static bool RaisedBy(ClrStackFrame? caller, ClrException? exception) =>
-        caller is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } &&
-        exception is not null &&
-        exception.EnumerateExceptionStackTrace().Any(f =>
-            f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer && f.Method?.MethodDesc == method.MethodDesc);
+    private static bool RaisedBy(ClrStackFrame? caller, ClrException? exception) => PassedThrough(caller, exception).Any();
+
+    /// <summary>
+    /// Whether the exception was raised in the very call that the caller makes now. A method that caught an exception, and
+    /// then calls native code from the same frame, makes another call.
+    /// </summary>
+    private static bool RaisedByCall(ClrStackFrame? caller, ClrException? exception) => PassedThrough(caller, exception).Any(f =>
+    {
+        // The trace has the return address, or an address inside the call. Precompiled code of the core library announces
+        // a call to native code before it loads the arguments, and the frame has the address of that.
+        long ahead = (long)(f.InstructionPointer - caller!.InstructionPointer);
+        return ahead is >= -4 and <= 0
+            || ahead is > 0 and <= MaxCallSetup && caller.Method is { CompilationType: MethodCompilationType.Ngen } method && ClrMapping.IsCoreLibrary(method);
+    });
+
+    /// <summary>The exception's frames that are the caller's: of the same method, at the same stack address.</summary>
+    private static IEnumerable<ClrStackFrame> PassedThrough(ClrStackFrame? caller, ClrException? exception) =>
+        caller is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } && exception is not null
+            ? exception.EnumerateExceptionStackTrace().Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer && f.Method?.MethodDesc == method.MethodDesc)
+            : [];
 
     /// <summary>Whether the exception's trace starts at the method that the prestub's frame prepares.</summary>
     private static bool Prepared(ClrStackFrame prestub, ClrException? exception) =>

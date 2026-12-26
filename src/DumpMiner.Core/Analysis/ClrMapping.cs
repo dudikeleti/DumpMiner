@@ -100,6 +100,8 @@ internal static class ClrMapping
             FrameCount = stack.FrameCount,
             FrameCountIsLowerBound = stack.FrameCountIsLowerBound,
             FaultingValue = valueOf?.Invoke(exception),
+            KeptStack = KeptStacks.Read(exception),
+            InnerExceptionCount = KeptStacks.InnerExceptions(exception) is > 1 and var count ? count : null,
             InnerException = exception.Inner is { } inner && depth < MaxInnerExceptionDepth ? Exception(inner, dac, valueOf, depth + 1) : null,
         };
     }

@@ -196,7 +196,7 @@ internal static class FatalErrors
 
         // Managed code that a C++ exception passes through sees it as an SEHException.
         bool runtimesOwn = IsRuntimesOwn(exception?.Exception);
-        if (exception is not null && !runtimesOwn && !EndedByAnother(crash, activity.Frames) && !(crash is not null && IsCxx(crash) && exception.Exception.Type == SehExceptionType))
+        if (exception is not null && !runtimesOwn && !EndedByAnother(crash, activity) && !(crash is not null && IsCxx(crash) && exception.Exception.Type == SehExceptionType))
         {
             return null;
         }
@@ -218,11 +218,14 @@ internal static class FatalErrors
     /// Whether the signal that ended the process is not the one of the exception that the thread holds, as when native code
     /// crashes in a catch block. An exception that no code caught ends the process with SIGABRT, from the runtime's own
     /// dispatch of it. So another signal is of another error, and so is a SIGABRT inside a call to native code, unless the
-    /// runtime's dispatch made the call.
+    /// runtime's dispatch made the call, or the runtime raised the exception in it, as for a P/Invoke whose library is missing.
     /// </summary>
-    private static bool EndedByAnother(CrashRecord? crash, IReadOnlyList<ClrStackFrame> frames) =>
+    private static bool EndedByAnother(CrashRecord? crash, ThreadActivity activity) =>
         crash is { Kind: CrashRecordKind.Signal } && IsCrash(crash)
-        && (crash.Code != SigAbrt || NativeMethod(frames) is not null && Caller(frames, FatalErrorKind.NativeCrash) is not { Type.DisplayName: "System.Runtime.EH" });
+        && (crash.Code != SigAbrt
+            || NativeMethod(activity.Frames) is not null
+                && Caller(activity.Frames, FatalErrorKind.NativeCrash) is not { Type.DisplayName: "System.Runtime.EH" }
+                && !CaughtExceptions.IsAtThrow(activity.Frames, activity.Thread.LastThrown, out _));
 
     /// <summary>
     /// Whether the thread's innermost frame is a managed method that has a name. A walk that starts in the runtime's own

@@ -357,6 +357,7 @@
           ],
           "setSince": false
         },
+        "keptStack": null,
         "innerException": {
           "address": "0x7f6000",
           "type": "System.OutOfMemoryException",
@@ -366,8 +367,20 @@
           "frameCount": 0,
           "frameCountIsLowerBound": false,
           "faultingValue": null,
-          "innerException": null
-        }
+          "keptStack": {
+            "lines": [
+              "at System.GC.AllocateUninitializedArray[T](Int32 length, Boolean pinned)",
+              "at Shop.Quotas.Read(String path) in C:\\src\\Shop\\Quotas.cs:line 12",
+              "at Shop.Quotas..cctor()"
+            ],
+            "lineCount": 3,
+            "lineCountIsLowerBound": false,
+            "thrownIn": "Shop.Quotas.Read"
+          },
+          "innerException": null,
+          "innerExceptionCount": null
+        },
+        "innerExceptionCount": 3
       },
       "caughtBy": null,
       "runsFinally": null

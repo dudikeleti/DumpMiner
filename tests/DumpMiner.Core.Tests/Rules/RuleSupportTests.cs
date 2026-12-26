@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Rules;
+using DumpMiner.Tests.Analysis;
 
 namespace DumpMiner.Tests.Rules;
 
@@ -68,24 +69,55 @@ public sealed class RuleSupportTests
     }
 
     [Theory]
-    [InlineData(MissingValue.Null, "Thread 4 threw E: order.Customer was null.")]
-    [InlineData(MissingValue.Zero, "Thread 4 threw E: order.Customer was zero.")]
-    public void A_sentence_goes_on_to_say_what_was_missing_when_that_is_known(MissingValue missing, string expected)
+    [InlineData(MissingValue.Null, false, "Thread 4 threw E: order.Customer was null.")]
+    [InlineData(MissingValue.Zero, false, "Thread 4 threw E: order.Customer was zero.")]
+    [InlineData(null, true, "Thread 4 threw E, caused by System.IO.IOException thrown in Shop.Disk.Write.")]
+    [InlineData(MissingValue.Null, true, "Thread 4 threw E, caused by System.IO.IOException thrown in Shop.Disk.Write: order.Customer was null.")]
+    [InlineData(null, false, "Thread 4 threw E.")]
+    public void A_sentence_goes_on_to_say_what_the_exception_comes_down_to(MissingValue? missing, bool caused, string expected)
     {
         CompositeFormat known = CompositeFormat.Parse("Thread {0} threw {1}.");
-        var value = new FaultingValue { Missing = missing, Expression = "order.Customer", Method = "Shop.Invoice.Print", Sources = [], Basis = [FaultingValueBasis.Read], SetSince = false };
+        FaultingValue? value = missing is { } what ? Value(what) : null;
+        var reason = new Reason(caused ? "System.IO.IOException thrown in Shop.Disk.Write" : null, value, []);
 
-        CompositeFormat said = RuleSupport.WithMissing(known, value);
+        CompositeFormat said = RuleSupport.WithReason(known, reason);
 
-        MessageArgument argument = Assert.Single(RuleSupport.MissingArgument(value, "exception-1"));
-        Assert.Equal("exception-1", argument.EvidenceId);
-        Assert.Equal(expected, string.Format(CultureInfo.InvariantCulture, said, "4", "E", argument.Text));
+        MessageArgument[] arguments = RuleSupport.ReasonArguments(reason, "exception-1");
+        Assert.All(arguments, static a => Assert.Equal("exception-1", a.EvidenceId));
+        Assert.Equal(expected, string.Format(CultureInfo.InvariantCulture, said, ["4", "E", .. arguments.Select(static a => a.Text)]));
         // A rule declares every template that it can use.
-        Assert.Contains(said.Format, RuleSupport.EachWithMissing(known).Select(static f => f.Format));
-
-        Assert.Same(known, RuleSupport.WithMissing(known, null));
-        Assert.Empty(RuleSupport.MissingArgument(null, "exception-1"));
+        Assert.Contains(said.Format, RuleSupport.EachWithReason(known).Append(known).Select(static f => f.Format));
     }
+
+    [Fact]
+    public void An_exception_comes_down_to_the_innermost_one_that_it_holds()
+    {
+        ExceptionDetail innermost = Exception(Frame(FrameKind.Managed, "Shop.Orders+<Load>d__4.MoveNext", "Shop.dll")) with { Type = "System.NullReferenceException", FaultingValue = Value(MissingValue.Null) };
+        ExceptionDetail wrapped = Exception() with { InnerException = Exception() with { InnerException = innermost } };
+
+        var reason = Reason.Of(wrapped);
+
+        Assert.Equal("System.NullReferenceException thrown in Shop.Orders.Load", reason.Cause);
+        Assert.Equal("order.Customer", reason.Value?.Expression);
+        Assert.Equal([Subject.Type("System.NullReferenceException"), Subject.Method("Shop.Orders.Load")], reason.Subjects);
+        Assert.Equal((null, innermost.FaultingValue), (Reason.Of(innermost).Cause, Reason.Of(innermost).Value));
+        Assert.Empty(Reason.Of(innermost).Subjects);
+    }
+
+    [Fact]
+    public void A_cause_whose_stack_is_text_is_told_with_the_method_that_the_text_names()
+    {
+        ExceptionDetail kept = Exception() with { Type = "System.OutOfMemoryException", KeptStack = SampleReport.KeptStack };
+
+        var reason = Reason.Of(Exception() with { InnerException = kept });
+
+        Assert.Equal("System.OutOfMemoryException thrown in Shop.Quotas.Read", reason.Cause);
+        Assert.Equal([Subject.Type("System.OutOfMemoryException"), Subject.Method("Shop.Quotas.Read")], reason.Subjects);
+        Assert.Equal("System.OutOfMemoryException", Reason.Of(Exception() with { InnerException = kept with { KeptStack = null } }).Cause);
+    }
+
+    private static FaultingValue Value(MissingValue missing) =>
+        new() { Missing = missing, Expression = "order.Customer", Method = "Shop.Invoice.Print", Sources = [], Basis = [FaultingValueBasis.Read], SetSince = false };
 
     private static Frame Frame(FrameKind kind, string name, string? module) => new() { Kind = kind, Name = name, Module = module, InstructionPointer = "0x0" };
 

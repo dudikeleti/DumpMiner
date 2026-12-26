@@ -860,6 +860,43 @@
                       "setSince"
                     ]
                   },
+                  "keptStack": {
+                    "description": "The part of its stack that it has as text, which comes before Frames; null when there is none. .NET 11 keeps all of the stack of a static constructor's exception there, since it throws that one again each time the type is used.",
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "lines": {
+                        "description": "Its lines, as Exception.StackTrace has them, innermost frame first; at most the innermost 256.",
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "lineCount": {
+                        "description": "The number of lines of the whole text.",
+                        "type": "integer"
+                      },
+                      "lineCountIsLowerBound": {
+                        "description": "True when the text was too long to be read whole: it has more lines than LineCount.",
+                        "type": "boolean"
+                      },
+                      "thrownIn": {
+                        "description": "The method that threw, as the text names it: the innermost one outside the .NET core library, or the innermost one when all are in it. Null when no line names a method.",
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "lines",
+                      "lineCount",
+                      "lineCountIsLowerBound",
+                      "thrownIn"
+                    ]
+                  },
                   "innerException": {
                     "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
                     "type": [
@@ -902,9 +939,20 @@
                         "description": "The value that was null or zero where the exception was thrown, and where it came from; null when the exception is not about one, or the dump does not show which it was.",
                         "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/faultingValue"
                       },
+                      "keptStack": {
+                        "description": "The part of its stack that it has as text, which comes before Frames; null when there is none. .NET 11 keeps all of the stack of a static constructor's exception there, since it throws that one again each time the type is used.",
+                        "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/keptStack"
+                      },
                       "innerException": {
                         "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
                         "$ref": "#/properties/evidence/additionalProperties/anyOf/1/properties/exception/properties/innerException"
+                      },
+                      "innerExceptionCount": {
+                        "description": "How many exceptions an AggregateException holds when it is more than one; InnerException is the first of them. Null otherwise.",
+                        "type": [
+                          "integer",
+                          "null"
+                        ]
                       }
                     },
                     "required": [
@@ -916,7 +964,16 @@
                       "frameCount",
                       "frameCountIsLowerBound",
                       "faultingValue",
-                      "innerException"
+                      "keptStack",
+                      "innerException",
+                      "innerExceptionCount"
+                    ]
+                  },
+                  "innerExceptionCount": {
+                    "description": "How many exceptions an AggregateException holds when it is more than one; InnerException is the first of them. Null otherwise.",
+                    "type": [
+                      "integer",
+                      "null"
                     ]
                   }
                 },
@@ -929,7 +986,9 @@
                   "frameCount",
                   "frameCountIsLowerBound",
                   "faultingValue",
-                  "innerException"
+                  "keptStack",
+                  "innerException",
+                  "innerExceptionCount"
                 ]
               },
               "caughtBy": {

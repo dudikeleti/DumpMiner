@@ -2115,6 +2115,36 @@ describe('HeapView', () => {
         expect(textOf(render(<HeapView place={{ kind: 'exceptions', skip: 0 }} />))).toContain('System.NullReferenceException11');
     });
 
+    it('names the method that threw an exception first when .NET kept that stack as text', async () => {
+        const listed = structuredClone(goldenExceptions);
+        const [thrown, atStart] = listed.exceptions.items as unknown as Parameters<typeof exceptionsSummary>[0];
+        Object.assign(thrown ?? {}, { keptThrowSite: 'Shop.Tariffs.Read' });
+        Object.assign(atStart ?? {}, { keptThrowSite: 'Shop.Quotas.Read', type: 'System.FormatException' });
+        const { text } = await explorer([ask.exceptions(0)], { ...GOLDEN, exceptions: listed });
+        const shown = text(<HeapView place={{ kind: 'exceptions', skip: 0 }} />);
+        expect(shown).toContain('Tariffs.Read, then again in OrderService.Apply');
+        expect(shown).toContain('Quotas.Read');
+        expect(shown).not.toContain('never thrown');
+        // It was thrown, so it is not one that the runtime made at start.
+        expect(exceptionsSummary(listed.exceptions.items as unknown as Parameters<typeof exceptionsSummary>[0], true)).toContain(
+            '1 was thrown before the dump',
+        );
+    });
+
+    it('shows the kept stack of an exception object and how many exceptions it holds', async () => {
+        const thrown = (goldenAnalysis.evidence.E6 as unknown as { exception: NonNullable<ObjectReport['exception']> }).exception;
+        const object = {
+            ...structuredClone(goldenObject),
+            exception: { ...thrown, frames: [], frameCount: 0, keptStack: thrown.innerException?.keptStack, innerExceptionCount: 3 },
+        };
+        const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
+        const shown = text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
+        expect(shown).toContain('Where it was thrownIts stack, as text');
+        expect(shown).toContain(thrown.innerException?.keptStack?.lines[0]);
+        expect(shown).not.toContain('It was never thrown');
+        expect(shown).toContain('It holds 3 exceptions. Here is the first');
+    });
+
     it('sums up the exceptions: being thrown, thrown before, and the ones the runtime made at start', () => {
         const items = structuredClone(goldenExceptions.exceptions.items) as unknown as Parameters<typeof exceptionsSummary>[0];
         const atStart = items.find((i) => i.thread === null);

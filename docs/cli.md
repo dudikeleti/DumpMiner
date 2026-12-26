@@ -1291,7 +1291,9 @@ counted by type, then one page of them, those threads are throwing first, then
 live ones, then garbage ones, each by address. Each comes with its type,
 message, HRESULT, the thread throwing it, its throw site (the innermost frame of
 the stack it was thrown through), the number of frames of that stack, and the
-address of its inner exception; `object` shows one whole. The runtime allocates
+address of its inner exception; `object` shows one whole. `keptThrowSite` names
+the method that threw it first when .NET keeps that part of the stack as text, as
+.NET 11 does for the exception of a static constructor. The runtime allocates
 an `OutOfMemoryException`, a `StackOverflowException` and an
 `ExecutionEngineException` when it starts, so that it can throw them when it
 cannot allocate: every dump lists them, live and never thrown. The first call
@@ -1597,7 +1599,9 @@ metadata token (`0x02...`; none for an array), its header, and
   `not-located` when the runtime does not say where the elements start;
 - for a string, its text;
 - for an exception, also its type, message, HRESULT, the stack it was thrown
-  through and its inner exceptions. An exception that was never thrown, such as
+  through, with the part of it that .NET keeps as text, and its inner exceptions,
+  of an `AggregateException` the first and how many there are. An exception that was
+  never thrown, such as
   the three the runtime preallocates, has no stack;
 - for a delegate, also the methods it calls, in the order it calls them (a
   multicast delegate, such as an event with several subscribers, calls one per

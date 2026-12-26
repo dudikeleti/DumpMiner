@@ -67,13 +67,15 @@ public static class MarkdownObjectWriter
 
         if (report.Exception is { } exception)
         {
+            string inner = "";
             for (ExceptionDetail? detail = exception; detail is not null; detail = detail.InnerException)
             {
                 string line = string.Create(Invariant, $"{detail.Type}: {detail.Message ?? "(no message)"} (HRESULT 0x{detail.HResult:x8})");
-                string header = detail == exception
-                    ? (detail.FrameCount == 0 ? $"{line}, never thrown or its stack was cleared" : line)
-                    : $"Inner: {line}";
-                MarkdownReportWriter.WriteStack(detail.Frames, detail.FrameCount, detail.FrameCountIsLowerBound, header, writer);
+                string header = detail != exception ? $"{inner}{line}"
+                    : detail is { FrameCount: 0, KeptStack: null } ? $"{line}, never thrown or its stack was cleared"
+                    : line;
+                MarkdownReportWriter.WriteException(detail, header, writer);
+                inner = MarkdownReportWriter.Inner(detail);
                 if (detail.FaultingValue is { } missing)
                 {
                     FaultingValueText.Write(missing, writer);

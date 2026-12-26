@@ -59,7 +59,7 @@ public sealed class MarkdownReportWriterTests
         Assert.Contains("._items -> System.Byte[] at 0x7f4000", markdown, StringComparison.Ordinal);
         Assert.Contains("retained-bytes: 67,108,864 bytes", markdown, StringComparison.Ordinal);
         Assert.Contains("| large object heap | 67,108,864 |", markdown, StringComparison.Ordinal);
-        Assert.Contains("Inner: System.OutOfMemoryException: (no message) (HRESULT 0x8007000e)", markdown, StringComparison.Ordinal);
+        Assert.Contains("Inner, the first of 3: System.OutOfMemoryException: (no message) (HRESULT 0x8007000e)", markdown, StringComparison.Ordinal);
         Assert.Contains("Span 00f067aa0ba902b7, parent span a3ce929d0e0e4736, operation Microsoft.AspNetCore.Hosting.HttpRequestIn, started 2026-12-07 05:16:51.1079672 UTC, on thread 4 (OS 0x4d2).", markdown, StringComparison.Ordinal);
     }
 

@@ -42,22 +42,42 @@ internal static class RuleSupport
         [.. threads.Select(context.AddStackOf).OfType<string>().Distinct(StringComparer.Ordinal)];
 
     /// <summary>
-    /// The message template, going on to say what was null or zero when <paramref name="value"/> is known. It then takes one
-    /// argument more, last, which <see cref="MissingArgument"/> gives.
+    /// The template <paramref name="format"/> with what the exception comes down to at its end: the exception that caused
+    /// it, when it holds one, and what was null or zero, when that is known. It has an argument more for each, last, which
+    /// <see cref="ReasonArguments"/> gives.
     /// </summary>
-    public static CompositeFormat WithMissing(CompositeFormat format, FaultingValue? value) => value is null ? format : WithMissing(format, value.Missing);
+    public static CompositeFormat WithReason(CompositeFormat format, Reason reason) => WithReason(format, reason.Cause is not null, reason.Value?.Missing);
 
-    /// <summary>Every template that <see cref="WithMissing(CompositeFormat, FaultingValue?)"/> can make of these.</summary>
-    public static IEnumerable<CompositeFormat> EachWithMissing(params IEnumerable<CompositeFormat> formats) =>
-        formats.SelectMany(static f => new[] { WithMissing(f, MissingValue.Null), WithMissing(f, MissingValue.Zero) });
+    /// <summary>Every template that <see cref="WithReason(CompositeFormat, Reason)"/> can make of these, but the templates themselves.</summary>
+    public static IEnumerable<CompositeFormat> EachWithReason(params IEnumerable<CompositeFormat> formats) =>
+        formats.SelectMany(static f => (CompositeFormat[])
+        [
+            WithReason(f, caused: false, MissingValue.Null),
+            WithReason(f, caused: false, MissingValue.Zero),
+            WithReason(f, caused: true, missing: null),
+            WithReason(f, caused: true, MissingValue.Null),
+            WithReason(f, caused: true, MissingValue.Zero),
+        ]);
 
-    /// <summary>The expression that was null or zero, for the last argument of its template; empty when it is not known.</summary>
-    public static MessageArgument[] MissingArgument(FaultingValue? value, string evidenceId) =>
-        value is null ? [] : [new MessageArgument { Text = value.Expression, EvidenceId = evidenceId }];
+    /// <summary>The last arguments of a template that <see cref="WithReason(CompositeFormat, Reason)"/> made.</summary>
+    public static MessageArgument[] ReasonArguments(Reason reason, string evidenceId) =>
+    [
+        .. reason.Cause is { } cause ? [new MessageArgument { Text = cause, EvidenceId = evidenceId }] : Array.Empty<MessageArgument>(),
+        .. reason.Value is { } value ? [new MessageArgument { Text = value.Expression, EvidenceId = evidenceId }] : Array.Empty<MessageArgument>(),
+    ];
 
-    private static CompositeFormat WithMissing(CompositeFormat format, MissingValue missing) => CompositeFormat.Parse(string.Create(
-        CultureInfo.InvariantCulture,
-        $"{format.Format.TrimEnd('.')}: {{{format.MinimumArgumentCount}}} was {(missing == MissingValue.Zero ? "zero" : "null")}."));
+    private static CompositeFormat WithReason(CompositeFormat format, bool caused, MissingValue? missing)
+    {
+        if (!caused && missing is null)
+        {
+            return format;
+        }
+
+        int next = format.MinimumArgumentCount;
+        string cause = caused ? string.Create(CultureInfo.InvariantCulture, $", caused by {{{next++}}}") : "";
+        string value = missing is { } what ? string.Create(CultureInfo.InvariantCulture, $": {{{next}}} was {(what == MissingValue.Zero ? "zero" : "null")}") : "";
+        return CompositeFormat.Parse($"{format.Format.TrimEnd('.')}{cause}{value}.");
+    }
 
     /// <summary>
     /// The frame that threw: the first managed frame outside the core library, so that a throw helper such as
@@ -118,18 +138,19 @@ internal static class RuleSupport
             .Where(t => t.IsAlive && !context.EndedByFatalError(t))
             .Select(context.ExceptionOf)
             .OfType<ExceptionEvidence>()
-            .Where(static e => e.Exception.FaultingValue is not null)
-            .Select(static e => (e, e.Exception.FaultingValue!));
+            .Select(static e => (Exception: e, Reason.Of(e.Exception).Value))
+            .Where(static e => e.Value is not null)
+            .Select(static e => (e.Exception, e.Value!));
 
     /// <summary>
     /// Evidence that what was null or zero for an exception was not looked for, as neither the dump nor this machine has the
     /// code that would show it; none when it was.
     /// </summary>
-    public static string[] ValueNotSearched(RuleContext context, ExceptionDetail exception) => context.MissingFileOf(exception) is not { } file ? [] :
+    public static string[] ValueNotSearched(RuleContext context, ExceptionDetail exception) => context.MissingFileOf(exception.Chain().Last()) is not { } file ? [] :
     [
         context.AddEvidence(new CounterEvidence
         {
-            Title = $"What was {(exception.Type == "System.DivideByZeroException" ? "zero" : "null")} was not looked for: neither the dump nor this machine has the code of {file}, which would show it",
+            Title = $"What was {(exception.Chain().Last().Type == "System.DivideByZeroException" ? "zero" : "null")} was not looked for: neither the dump nor this machine has the code of {file}, which would show it",
             Name = "values-not-looked-for",
             Value = 1,
             Unit = CounterUnit.Count,
@@ -146,7 +167,7 @@ internal static class RuleSupport
         [
             .. context.Runtime.Threads
                 .Where(t => t.IsAlive && !context.EndedByFatalError(t))
-                .Select(t => (Thread: t, File: context.ExceptionOf(t) is { } exception ? context.MissingFileOf(exception.Exception) : null))
+                .Select(t => (Thread: t, File: context.ExceptionOf(t) is { } exception ? context.MissingFileOf(exception.Exception.Chain().Last()) : null))
                 .Where(static t => t.File is not null)
                 .Select(static t => (t.Thread, t.File!)),
         ];

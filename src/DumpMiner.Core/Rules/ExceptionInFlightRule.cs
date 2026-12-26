@@ -28,7 +28,7 @@ internal sealed class ExceptionInFlightRule : IRule
         OtherMessageFormats =
         [
             SeveralThreads, Caught, SeveralCaught, InFinally, SeveralInFinally,
-            .. RuleSupport.EachWithMissing(OneThread, SeveralThreads, Caught, SeveralCaught, InFinally, SeveralInFinally),
+            .. RuleSupport.EachWithReason(OneThread, SeveralThreads, Caught, SeveralCaught, InFinally, SeveralInFinally),
         ],
     };
 
@@ -109,6 +109,7 @@ internal sealed class ExceptionInFlightRule : IRule
         string? stackId = context.AddStackOf(thread);
         Subject? thrower = RuleSupport.ThrowingFrame(detail) is { } frame ? Subject.Method(frame.Name) : null;
         Subject[] handledIn = HandledIn(exception);
+        var reason = Reason.Of(detail);
         CompositeFormat format = handledIn.Length switch { 0 => OneThread, 1 => Caught, _ => InFinally };
         return context.CreateFinding(
             handledIn is [] ? FindingRole.Cause : FindingRole.Info,
@@ -120,11 +121,11 @@ internal sealed class ExceptionInFlightRule : IRule
                 new MessageArgument { Text = detail.Type, EvidenceId = exceptionId },
                 new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
                 .. handledIn.Select(m => new MessageArgument { Text = m.Id, EvidenceId = exceptionId }),
-                .. RuleSupport.MissingArgument(detail.FaultingValue, exceptionId),
+                .. RuleSupport.ReasonArguments(reason, exceptionId),
             ],
-            subjects: [.. new[] { Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower }.OfType<Subject>().Concat(handledIn).Distinct()],
+            subjects: [.. new[] { Subject.Thread(thread.ManagedThreadId), Subject.Type(detail.Type), thrower }.OfType<Subject>().Concat(handledIn).Concat(reason.Subjects).Distinct()],
             evidenceIds: [exceptionId, .. stackId is null ? Array.Empty<string>() : [stackId], .. RuleSupport.ValueNotSearched(context, detail)],
-            messageFormat: RuleSupport.WithMissing(format, detail.FaultingValue),
+            messageFormat: RuleSupport.WithReason(format, reason),
             doubt: handledIn is [] ? Doubt([exception], "exception was") : null);
     }
 
@@ -152,10 +153,14 @@ internal sealed class ExceptionInFlightRule : IRule
         List<string> exceptionIds = [.. throwing.Select(t => context.AddEvidence(t.Exception))];
         List<string> stackIds = context.AddStacksOf(throwing.Select(t => t.Thread));
 
-        // What was missing is one thing to say only when it was the same on every thread.
-        FaultingValue? value = throwing.TrueForAll(t => t.Exception.Exception.FaultingValue is { } own && detail.FaultingValue is { } first && (own.Expression, own.Missing) == (first.Expression, first.Missing))
-            ? detail.FaultingValue
-            : null;
+        // What the exceptions come down to is one thing to say only when it was the same on every thread.
+        Reason[] reasons = [.. throwing.Select(static t => Reason.Of(t.Exception.Exception))];
+        Reason reason = reasons[0] with
+        {
+            Cause = Array.TrueForAll(reasons, r => r.Cause == reasons[0].Cause) ? reasons[0].Cause : null,
+            Value = Array.TrueForAll(reasons, r => (r.Cause, r.Value?.Expression, r.Value?.Missing) == (reasons[0].Cause, reasons[0].Value?.Expression, reasons[0].Value?.Missing)) ? reasons[0].Value : null,
+            Subjects = [.. reasons.SelectMany(static r => r.Subjects)],
+        };
         CompositeFormat format = handledIn.Length switch { 0 => SeveralThreads, 1 => SeveralCaught, _ => SeveralInFinally };
         return context.CreateFinding(
             handledIn is [] ? FindingRole.Cause : FindingRole.Info,
@@ -167,11 +172,11 @@ internal sealed class ExceptionInFlightRule : IRule
                 new MessageArgument { Text = detail.Type, EvidenceId = exceptionIds[0] },
                 new MessageArgument { Text = thrower.Id, EvidenceId = exceptionIds[0] },
                 .. handledIn.Select(m => new MessageArgument { Text = m.Id, EvidenceId = exceptionIds[0] }),
-                .. RuleSupport.MissingArgument(value, exceptionIds[0]),
+                .. RuleSupport.ReasonArguments(reason, exceptionIds[0]),
             ],
-            subjects: [.. throwing.Select(t => Subject.Thread(t.Thread.ManagedThreadId)), .. new[] { Subject.Type(detail.Type), thrower }.Concat(handledIn).Distinct()],
+            subjects: [.. throwing.Select(t => Subject.Thread(t.Thread.ManagedThreadId)), .. new[] { Subject.Type(detail.Type), thrower }.Concat(handledIn).Concat(reason.Subjects).Distinct()],
             evidenceIds: [threadsId, .. exceptionIds, .. stackIds, .. RuleSupport.ValueNotSearched(context, detail)],
-            messageFormat: RuleSupport.WithMissing(format, value),
+            messageFormat: RuleSupport.WithReason(format, reason),
             doubt: handledIn is [] ? Doubt(throwing.Select(static t => t.Exception), "exceptions were") : null);
     }
 

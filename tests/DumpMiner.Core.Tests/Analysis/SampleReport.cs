@@ -15,6 +15,20 @@ internal static class SampleReport
     private static readonly ThreadRef Worker = new() { ManagedThreadId = 4, OSThreadId = 1234 };
     private static readonly ThreadRef Other = new() { ManagedThreadId = 5, OSThreadId = 1235 };
 
+    /// <summary>The stack of a static constructor's exception, as .NET keeps it.</summary>
+    public static KeptStackText KeptStack { get; } = new()
+    {
+        Lines =
+        [
+            "at System.GC.AllocateUninitializedArray[T](Int32 length, Boolean pinned)",
+            @"at Shop.Quotas.Read(String path) in C:\src\Shop\Quotas.cs:line 12",
+            "at Shop.Quotas..cctor()",
+        ],
+        LineCount = 3,
+        LineCountIsLowerBound = false,
+        ThrownIn = "Shop.Quotas.Read",
+    };
+
     private static readonly Frame[] Stack =
     [
         new() { Kind = FrameKind.Runtime, Name = "HelperMethodFrame", InstructionPointer = "0x0" },
@@ -132,7 +146,8 @@ internal static class SampleReport
                         Basis = [FaultingValueBasis.Read, FaultingValueBasis.Instruction],
                         SetSince = false,
                     },
-                    InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false },
+                    InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false, KeptStack = KeptStack },
+                    InnerExceptionCount = 3,
                 },
             },
             ["E7"] = new ActivityEvidence

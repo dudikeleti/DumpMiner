@@ -284,6 +284,7 @@ ExceptionDetail.address                  dump-name
 ExceptionDetail.frameCount               generated
 ExceptionDetail.frameCountIsLowerBound   generated
 ExceptionDetail.hResult                  dump-name
+ExceptionDetail.innerExceptionCount      generated
 ExceptionDetail.message                  dump-text
 ExceptionDetail.type                     dump-name
 ExceptionEntry.address                   dump-name
@@ -291,6 +292,7 @@ ExceptionEntry.frameCount                dump-name
 ExceptionEntry.generation                generated
 ExceptionEntry.hResult                   dump-name
 ExceptionEntry.innerException            dump-name
+ExceptionEntry.keptThrowSite             dump-name
 ExceptionEntry.live                      generated
 ExceptionEntry.message                   dump-text        # withheld unless --include-exception-messages
 ExceptionEntry.type                      dump-name
@@ -597,6 +599,10 @@ ImageSignature.held                      generated
 ImageSignature.tableSize                 dump-name
 ImportedModule.functions                 generated
 ImportedModule.name                      dump-name
+KeptStackText.lineCount                  generated
+KeptStackText.lineCountIsLowerBound      generated
+KeptStackText.lines                      dump-text        # a line that is a frame is sent, with the name of its source file; any other text is withheld
+KeptStackText.thrownIn                   dump-name
 LayoutPart.count                         dump-name
 LayoutPart.field                         dump-name
 LayoutPart.kind                          generated
