@@ -33,8 +33,12 @@ internal sealed class LargeRetentionRule : IRule
             + "information, not a diagnosis. Memory that a memory-leak or memory-growth finding already names by the "
             + "field that holds it is not reported again: the check cites that finding instead. At most 5 findings, "
             + "largest first. When no such root holds that much, but more than half of the live heap is held from threads' "
-            + "stacks or by several roots together, the check says what holds it, without a finding.",
+            + "stacks or by several roots together, the check says what holds it, without a finding. Memory of that size that nothing "
+            + "uses is a finding with medium confidence and names its cause: a collection that has room for at least 8 times what it "
+            + "holds, a value of an AsyncLocal that work still carries which an earlier operation started, an exception kept in a "
+            + "field, or one part of a document whose parent leads to the rest.",
         MessageFormat = CompositeFormat.Parse("{0} keeps {1} alive, {2} of the live heap, through {3}; the type with the most bytes is {4}."),
+        OtherMessageFormats = NeedlessRetention.Formats,
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -55,6 +59,7 @@ internal sealed class LargeRetentionRule : IRule
             }
         }
 
+        HashSet<string> named = context.PriorFindings.Where(static f => f.Problem is MemoryLeak or MemoryGrowth).SelectMany(static f => f.Subjects).Select(static s => s.Id).ToHashSet(StringComparer.Ordinal);
         HeapDominators dominators = context.Dominators;
         ReferenceGraph graph = dominators.Graph;
         List<RootRetention> large = [];
@@ -83,7 +88,8 @@ internal sealed class LargeRetentionRule : IRule
         }
 
         large.AddRange(threadStatics.Values.Where(r => r.Bytes >= threshold));
-        List<Finding> findings = [];
+        List<(int Node, Finding Finding)> needless = NeedlessRetention.Find(context, threshold, named, cancellationToken);
+        List<Finding> findings = [.. needless.Select(static n => n.Finding)];
         List<string> notes = [];
         List<string> exactNotes = [];
         List<string> cited = [];
@@ -101,7 +107,7 @@ internal sealed class LargeRetentionRule : IRule
                     cited.Add(findingId);
                 }
             }
-            else if (findings.Count < MaxFindings)
+            else if (findings.Count < MaxFindings && !needless.Any(n => IsMostOf(dominators, n.Node, node)))
             {
                 findings.Add(Report(context, heap, dominators, nodes, root, bytes, holder));
             }
@@ -159,6 +165,18 @@ internal sealed class LargeRetentionRule : IRule
         return $"Most of the live heap, {size(holding.Bytes)} of {size(liveBytes)}, is {what}{below}{where}.";
     }
 
+    // Whether a finding on one holder already says what most of a root's memory is.
+    private static bool IsMostOf(HeapDominators dominators, int holder, int rootNode)
+    {
+        int node = holder;
+        while (dominators.Graph.IsObject(node))
+        {
+            node = dominators.Index.Dominator(node);
+        }
+
+        return node == rootNode && dominators.Retained(holder) * 100 >= dominators.Retained(rootNode) * HolderPercent;
+    }
+
     // Descends the dominator tree from the root's object, through the field that holds most of the root's memory, down
     // to the first collection, array or delegate, or to where the memory splits between several children.
     private static Holder FindHolder(HeapGraph heap, HeapDominators dominators, int rootNode, long rootBytes)
@@ -170,7 +188,8 @@ internal sealed class LargeRetentionRule : IRule
         bool rootIsContainer = graph.Type(current) is { } rootType && heap.IsContainer(rootType);
         for (int depth = 0; depth < MaxDescent; depth++)
         {
-            if (graph.Type(current) is not { ContainsPointers: true } type || heap.IsContainer(type))
+            // The parts of a StringBuilder are a chain of others, whose fields say nothing to a reader.
+            if (graph.Type(current) is not { ContainsPointers: true } type || heap.IsContainer(type) || type.DisplayName == "System.Text.StringBuilder")
             {
                 break;
             }
@@ -198,7 +217,7 @@ internal sealed class LargeRetentionRule : IRule
     }
 
     // The type with the most bytes among the objects the roots alone keep alive.
-    private static ClrType? DominantType(HeapDominators dominators, IReadOnlyList<int> rootNodes)
+    internal static ClrType? DominantType(HeapDominators dominators, IReadOnlyList<int> rootNodes)
     {
         ReferenceGraph graph = dominators.Graph;
         long[] bytes = new long[graph.Types.Count];

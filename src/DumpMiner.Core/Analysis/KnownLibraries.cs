@@ -29,6 +29,7 @@ internal static class KnownLibraries
         "System.IO.MemoryMappedFiles.dll",
         "System.IO.Pipes.dll",
         "System.Linq.dll",
+        "System.Memory.dll",
         "System.Net.Http.dll",
         "System.Net.NameResolution.dll",
         "System.Net.Primitives.dll",
