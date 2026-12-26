@@ -150,12 +150,7 @@ public sealed class FaultingValueTests
             }
         }
 
-        if (corpusCase.RuntimeMajorVersion < 9)
-        {
-            away.AddRange(MapsOfLaterCode(session));
-        }
-
-        return away;
+        return [.. away, .. MapsOfLaterCode(session)];
     }
 
     // The maps from machine code to IL that .NET 8 leaves out of a heap dump on Windows: it writes that of a method's first code only.
@@ -165,7 +160,7 @@ public sealed class FaultingValueTests
         foreach (ClrStackFrame frame in session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t)))
         {
             // The runtime's record of the code is right before it, and starts with where the map is.
-            if (frame.Method is { } method && session.Dac is { } dac && dac.CodeHeaderAt(frame.InstructionPointer) is { Start: var start } && dac.CodeVersions(method.MethodDesc) is [{ Start: var first }, ..] && start != first
+            if (frame.Method is { } method && CorpusCase.LaterCode(session, frame.InstructionPointer, method.MethodDesc) is { } start
                 && memory.ReadPointer(memory.ReadPointer(start - 8)) is var map and not 0)
             {
                 yield return (map, map + 8);
