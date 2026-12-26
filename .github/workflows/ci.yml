@@ -372,12 +372,11 @@ jobs:
   # The corpus tests are split in two jobs, the dumps' own tests and the tests of the tools and the desktop host, so that
   # neither waits for the other.
   corpus-tests:
-    name: Corpus tests (${{ matrix.os }}${{ matrix.part && format(', part {0}', matrix.part) || '' }})
+    name: Corpus tests (${{ matrix.os }}, part ${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # The corpus takes about 15 minutes to build and generate, and the tests the better part of an hour, twice that on
-    # macOS. So macOS runs them in three parts.
+    # In one part, the corpus takes about 15 minutes to build and generate, and the tests over an hour, twice that on macOS.
     timeout-minutes: 110
     env:
       CORPUS_PART: ${{ matrix.part }}
@@ -386,7 +385,13 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
+            part: 1/2
+          - os: ubuntu-latest
+            part: 2/2
           - os: windows-latest
+            part: 1/2
+          - os: windows-latest
+            part: 2/2
           - os: macos-latest
             part: 1/3
           - os: macos-latest
