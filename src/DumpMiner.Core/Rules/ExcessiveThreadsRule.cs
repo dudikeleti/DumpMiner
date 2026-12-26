@@ -12,7 +12,8 @@ namespace DumpMiner.Rules;
 
 /// <summary>DM0008: many threads outside the thread pool run one method of the program or of a library.</summary>
 /// <param name="minThreads">How many threads of one method make a finding; a lower bar than the pool's holds for the pool too.</param>
-internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule.MinThreads) : IRule
+/// <param name="maxFindings">The most findings; tests raise it to see every method that starts many threads.</param>
+internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule.MinThreads, int maxFindings = HeapFindings.MaxFindings) : IRule
 {
     // A fixed pool of one or two dedicated workers per core stays below this on a machine of up to 48 cores, and so does a
     // thread for each of some tens of devices or consumers, which costs little; a thread for each connection or item of
@@ -26,9 +27,10 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
     private const int NotableThreads = 50;
 
     // Stacks cited for the threads of one method.
-    private const int MaxStacks = 3;
+    internal const int MaxStacks = 3;
 
     private readonly int _minThreads = minThreads >= 2 ? minThreads : throw new ArgumentOutOfRangeException(nameof(minThreads));
+    private readonly int _maxFindings = maxFindings >= 1 ? maxFindings : throw new ArgumentOutOfRangeException(nameof(maxFindings));
 
     private readonly int _minPoolThreads = Math.Min(minThreads, MinPoolThreads);
 
@@ -45,13 +47,14 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             + "the operating system schedules it, so their number follows the load instead of the machine, and most of "
             + "them wait. The method is the outermost one of the program on the stack; where a library runs the threads "
             + "with no method of the program on them, as Rx does for observers on the task pool, the outermost one of "
-            + $"the library. Thread-pool threads are not counted. One finding per method, at most {MaxFindings} findings, "
+            + $"the library. Thread-pool threads are not counted. One finding per method, at most {maxFindings} findings, "
             + $"most threads first. Also reports {Math.Min(minThreads, MinPoolThreads)} or more threads of the thread pool that one method of the program "
             + "blocks at the same time, asleep, waiting for a signal or in synchronous I/O, when no other finding is about "
             + "that method: a parallel loop without a limit over calls that block, with the pool's minimum raised, starts a "
-            + "thread for each call.",
+            + $"thread for each call. When the dump holds the heap, {ThreadsOfDroppedObjects.MinThreads} threads of a library are enough if each works "
+            + "for an object of the library that has to be disposed and that nothing but the thread references any more.",
         MessageFormat = CompositeFormat.Parse("{0} outside the thread pool run {1} with the same stack."),
-        OtherMessageFormats = [OneMethod, PoolThreads],
+        OtherMessageFormats = [OneMethod, PoolThreads, ThreadsOfDroppedObjects.Message],
     };
 
     private static readonly CompositeFormat OneMethod = CompositeFormat.Parse("{0} outside the thread pool run {1}.");
@@ -61,7 +64,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
         // The threads of each method, by their stacks, the thread pool's and the runtime's own left out.
-        Dictionary<string, List<ThreadGroupEvidence>> stacks = new(StringComparer.Ordinal);
+        Dictionary<string, List<(ThreadActivity Thread, ThreadGroupEvidence Group)>> stacks = new(StringComparer.Ordinal);
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -76,20 +79,37 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
                 stacks.Add(method, threads = []);
             }
 
-            threads.Add(group);
+            threads.Add((activity, group));
         }
 
         List<Started> started = [.. stacks
             .Select(static s => new Started(s.Key, s.Value.Count, [.. s.Value
-                .CountBy<ThreadGroupEvidence, ThreadGroupEvidence>(static g => g, ReferenceEqualityComparer.Instance)
+                .CountBy<(ThreadActivity, ThreadGroupEvidence Group), ThreadGroupEvidence>(static t => t.Group, ReferenceEqualityComparer.Instance)
                 .OrderByDescending(static g => g.Value)
                 .Select(static g => g.Key)]))
             .OrderByDescending(static s => s.Threads)
             .ThenBy(static s => s.Method, StringComparer.Ordinal)];
-        var many = started.Where(s => s.Threads >= _minThreads).Take(MaxFindings).ToList();
-        List<Finding> pool = [.. BlockedPoolThreads(context).Take(MaxFindings - many.Count).Select(g => ReportPool(context, g.Key, [.. g]))];
-        if (many.Count == 0 && pool.Count == 0)
+        var many = started.Where(s => s.Threads >= _minThreads).Take(_maxFindings).ToList();
+        List<Finding> pool = [.. BlockedPoolThreads(context).Take(_maxFindings - many.Count).Select(g => ReportPool(context, g.Key, [.. g]))];
+        OutcomeReason? heapShortfall = context.HeapState.Shortfall(HeapAccess.Objects);
+        IEnumerable<(Started Started, ClrModule Library)> ofLibraries = started
+            .Where(s => s.Threads >= ThreadsOfDroppedObjects.MinThreads && s.Threads < _minThreads)
+            .Select(s => (s, Library: ThreadsOfDroppedObjects.LibraryOf(context, s.Method, stacks[s.Method][0].Thread)))
+            .Where(static s => s.Library is not null)!;
+        List<Finding> dropped = heapShortfall is not null ? [] : [.. ofLibraries
+            .Select(s => ThreadsOfDroppedObjects.Find(context, s.Library, s.Started.Method, [.. stacks[s.Started.Method].Select(static t => t.Thread)], s.Started.Stacks, cancellationToken))
+            .OfType<Finding>()
+            .Take(_maxFindings - many.Count - pool.Count)];
+        if (many.Count == 0 && pool.Count == 0 && dropped.Count == 0)
         {
+            if (heapShortfall is { } code && ofLibraries.Select(static s => s.Started).FirstOrDefault() is { } notChecked)
+            {
+                return new Inconclusive(
+                    code,
+                    $"{Count(notChecked.Threads)} threads outside the thread pool run {notChecked.Method}, a method of a library. "
+                        + $"Whether anything but the threads still references what they work for was not checked, because {context.HeapState.Explain(code)}.");
+            }
+
             if (started.Count == 0)
             {
                 return new RuledOut("No thread outside the thread pool runs a method of the program or of a library.");
@@ -113,7 +133,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             };
         }
 
-        return new Detected([.. pool, .. many.Select(s => Report(context, s))]);
+        return new Detected([.. pool, .. many.Select(s => Report(context, s)), .. dropped]);
     }
 
     /// <summary>
