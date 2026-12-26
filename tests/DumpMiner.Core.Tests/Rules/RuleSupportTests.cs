@@ -102,6 +102,9 @@ public sealed class RuleSupportTests
         Assert.Equal([Subject.Type("System.NullReferenceException"), Subject.Method("Shop.Orders.Load")], reason.Subjects);
         Assert.Equal((null, innermost.FaultingValue), (Reason.Of(innermost).Cause, Reason.Of(innermost).Value));
         Assert.Empty(Reason.Of(innermost).Subjects);
+        Assert.Equal(
+            "3 exceptions, the first System.NullReferenceException thrown in Shop.Orders.Load",
+            Reason.Of(Exception() with { InnerException = innermost, InnerExceptionCount = 3 }).Cause);
     }
 
     [Fact]

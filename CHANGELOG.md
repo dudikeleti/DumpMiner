@@ -246,7 +246,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   System.FormatException thrown in Shop.Settings.Read". Before, the sentence of a static
   constructor that failed or of a failed `Task.WaitAll` named only the
   `TypeInitializationException` or the `AggregateException`, and the reason stood in the
-  evidence. What was null or zero for the inner exception is in the sentence too.
+  evidence. What was null or zero for the inner exception is in the sentence too, and how
+  many exceptions there are: "caused by 3 exceptions, the first ...".
 - An exception shows the part of its stack that .NET keeps as text, in every report and in
   the desktop app (`keptStack`). .NET 11 keeps the whole stack of a static constructor's
   exception so, and it was shown with no stack at all. An `AggregateException` says how many
