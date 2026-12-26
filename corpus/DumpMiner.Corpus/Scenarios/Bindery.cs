@@ -99,6 +99,81 @@ internal sealed class StitchingMachine
     public void SwitchOff() => _stopped.Set();
 }
 
+/// <summary>Books to pack for the one thread that does it.</summary>
+internal sealed class PackingDesk
+{
+    private readonly Queue<string> _books = [];
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Take()
+    {
+        lock (_books)
+        {
+            while (_books.Count == 0)
+            {
+                Monitor.Wait(_books);
+            }
+
+            return _books.Dequeue();
+        }
+    }
+
+    /// <summary>Waits for the packer to end and only then puts what it waits for.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Close(Thread packer)
+    {
+        packer.Join();
+        Put("the last book");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private void Put(string book)
+    {
+        lock (_books)
+        {
+            _books.Enqueue(book);
+            Monitor.Pulse(_books);
+        }
+    }
+}
+
+/// <summary>A <see cref="PackingDesk"/> that others can put something on too.</summary>
+internal sealed class MailDesk
+{
+    private readonly Queue<string> _letters = [];
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Take()
+    {
+        lock (_letters)
+        {
+            while (_letters.Count == 0)
+            {
+                Monitor.Wait(_letters);
+            }
+
+            return _letters.Dequeue();
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Close(Thread packer)
+    {
+        packer.Join();
+        Put("the last letter");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Put(string letter)
+    {
+        lock (_letters)
+        {
+            _letters.Enqueue(letter);
+            Monitor.Pulse(_letters);
+        }
+    }
+}
+
 /// <summary>The jobs of the day.</summary>
 internal sealed class JobBook
 {

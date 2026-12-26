@@ -12,15 +12,17 @@ internal sealed class DedicatedWorkersScenario : Scenario
     private const int Workers = 72;
     private const int PollersPerDevice = 20;
     private const int PoolWaits = 8;
+    private const int Schedulers = 25;
 
     public override string Name => "dedicated-workers";
 
-    public override string Title => "A fixed pool of 72 dedicated workers, 60 device pollers and 8 waiting pool threads (trap)";
+    public override string Title => "A fixed pool of 72 dedicated workers, 60 device pollers, 25 schedulers of a library and 8 waiting pool threads (trap)";
 
     public override string Description =>
         "PrintQueue keeps a fixed pool of 72 dedicated threads that take print jobs from one BlockingCollection, and 60 " +
         "threads poll the workshop's devices, 20 each for scales, scanners and label printers, in a method for each. " +
-        "8 thread-pool threads wait in Inspections.Inspect with one stack. 132 threads outside " +
+        "Each of 25 machines runs its steps on an EventLoopScheduler of Rx, which has a thread of its own and which the machine " +
+        "keeps, to dispose it in the end. 8 thread-pool threads wait in Inspections.Inspect with one stack. 157 threads outside " +
         "the thread pool wait, but no more than 72 share a stack, and the workers' number does not follow the load, so " +
         "an excessive-threads finding is a false positive.";
 
@@ -35,8 +37,9 @@ internal sealed class DedicatedWorkersScenario : Scenario
         PrintQueue.Start(Workers);
         Devices.Start(PollersPerDevice);
         Inspections.Start(PoolWaits);
+        Machines.Start(Schedulers);
         ScenarioContext.WaitUntil(
-            () => PrintQueue.Waiting == Workers && Devices.Waiting == 3 * PollersPerDevice && Inspections.Waiting == PoolWaits &&
+            () => Machines.Started == Schedulers && PrintQueue.Waiting == Workers && Devices.Waiting == 3 * PollersPerDevice && Inspections.Waiting == PoolWaits &&
                 PrintQueue.Threads.Concat(Devices.Threads).Concat(Inspections.Threads).All(t => (t.ThreadState & ThreadState.WaitSleepJoin) != 0),
             "every worker, poller and inspection waits");
 
@@ -49,6 +52,7 @@ internal sealed class DedicatedWorkersScenario : Scenario
                 "DumpMiner.Corpus.Scenarios.Workshop.Devices.PollScale",
                 "DumpMiner.Corpus.Scenarios.Workshop.Devices.PollScanner",
                 "DumpMiner.Corpus.Scenarios.Workshop.Devices.PollLabelPrinter"),
+            ["schedulers"] = Schedulers,
             ["inspections"] = PoolWaits,
             ["inspectionMethod"] = "DumpMiner.Corpus.Scenarios.Workshop.Inspections.Inspect",
         };

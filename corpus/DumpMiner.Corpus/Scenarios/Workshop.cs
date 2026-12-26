@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Concurrent;
+using System.Reactive.Concurrency;
 using System.Runtime.CompilerServices;
 
 namespace DumpMiner.Corpus.Scenarios.Workshop;
@@ -117,5 +118,25 @@ internal static class Inspections
         Inspecting.Enqueue(Thread.CurrentThread);
         Interlocked.Increment(ref _waiting);
         PartsArrived.Wait();
+    }
+}
+
+/// <summary>Machines whose steps run on a thread that Rx starts for each.</summary>
+internal static class Machines
+{
+    private static readonly List<EventLoopScheduler> Steps = [];
+    private static int _started;
+
+    /// <summary>The machines whose first step ran.</summary>
+    public static int Started => Volatile.Read(ref _started);
+
+    public static void Start(int machines)
+    {
+        for (int i = 0; i < machines; i++)
+        {
+            var steps = new EventLoopScheduler();
+            Steps.Add(steps);
+            steps.Schedule(static () => Interlocked.Increment(ref _started));
+        }
     }
 }

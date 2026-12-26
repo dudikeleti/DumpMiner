@@ -47,6 +47,77 @@ internal sealed class CarrierLabels
 /// A lane of the returns desk: a thread of its own that runs the async loop of the lane from start to end, so that the
 /// program can start, name and join the lane as one thing.
 /// </summary>
+/// <summary>The customs forms of the parcels that leave the country.</summary>
+internal sealed class CustomsForms
+{
+    private readonly TaskCompletionSource<string> _answer = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _requests;
+
+    /// <summary>The forms that were asked for.</summary>
+    public int Requests => Volatile.Read(ref _requests);
+
+    /// <summary>Fills in a form for one parcel after another.</summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public void Fill()
+    {
+        for (int parcel = 1; ; parcel++)
+        {
+            GC.KeepAlive(Fetch(parcel));
+        }
+    }
+
+    // The defect of CarrierLabels.Request, in the helper that this method leaves the waiting to.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Fetch(int parcel) => Blocking.Run(() => FetchAsync(parcel));
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public async Task<string> FetchAsync(int parcel)
+    {
+        Interlocked.Increment(ref _requests);
+        string form = await _answer.Task.ConfigureAwait(false);
+        return $"{form}-{parcel}";
+    }
+}
+
+/// <summary>What many programs have to call an async method from one that is not.</summary>
+internal static class Blocking
+{
+    private static readonly TaskFactory Factory = new(CancellationToken.None, TaskCreationOptions.DenyChildAttach, TaskContinuationOptions.None, TaskScheduler.Default);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static T Run<T>(Func<Task<T>> call) => Factory.StartNew(call).Unwrap().GetAwaiter().GetResult();
+}
+
+/// <summary>The lines of the lists of what each lorry brings.</summary>
+internal sealed class Manifests
+{
+    private readonly TaskCompletionSource<string> _next = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private int _loading;
+
+    /// <summary>The lists that wait for their second line.</summary>
+    public int Loading => Volatile.Read(ref _loading);
+
+    // The defect: the async stream is read by a loop that is not, which blocks a thread of the pool between two lines.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int Load(int lorry)
+    {
+        int parcels = 0;
+        foreach (string line in LinesAsync(lorry).ToBlockingEnumerable())
+        {
+            parcels += line.Length;
+        }
+
+        return parcels;
+    }
+
+    private async IAsyncEnumerable<string> LinesAsync(int lorry)
+    {
+        yield return $"lorry {lorry}";
+        Interlocked.Increment(ref _loading);
+        yield return await _next.Task.ConfigureAwait(false);
+    }
+}
+
 internal sealed class ReturnsLane
 {
     // Nothing is returned today.

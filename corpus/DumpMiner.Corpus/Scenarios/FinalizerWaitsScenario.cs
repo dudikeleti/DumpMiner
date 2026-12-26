@@ -16,6 +16,8 @@ internal static class FinalizerWaitsScenario
 
     public static Scenario NativeLock { get; } = new WaitsForNativeLock();
 
+    public static Scenario SocketAnswer { get; } = new AwaitsAnswer();
+
     public static Scenario NativeSleep { get; } = new SleepsInNativeCode<SensorHandle>(
         "finalizer-native-sleep",
         "Slow finalizer in native code, not blocked (trap)",
@@ -103,6 +105,52 @@ internal static class FinalizerWaitsScenario
             }
 
             return true;
+        }
+    }
+
+    private sealed class AwaitsAnswer : Scenario
+    {
+        private const string Gauge = "DumpMiner.Corpus.Scenarios.Weather.RainGauge";
+
+        public override string Name => "finalizer-socket-answer";
+
+        public override string Title => "Finalizer thread waits for an answer from the network";
+
+        public override string Description =>
+            "The finalizer of a RainGauge tells the gauge that nobody needs it any more and reads its answer from the socket, " +
+            "without a time limit. The gauge keeps the connection open and never answers, so the finalizer thread stays in " +
+            "Socket.Receive. 2,000 more objects wait in the finalization queue.";
+
+        public override string Problem => "blocked-finalizer";
+
+        public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => [new(Problem, [Subject.Method($"{Gauge}.Finalize")])];
+
+        public override IReadOnlyList<ExpectedFinding> Tolerated(JsonObject facts) =>
+            [new("finalizer-backlog", [Subject.Type(typeof(ReadingChart).FullName!)])];
+
+        public override JsonObject Arrange(ScenarioContext context)
+        {
+            CreateGauge();
+            GC.Collect();
+            if (!RainGauge.Goodbye.Wait(TimeSpan.FromSeconds(30)))
+            {
+                throw new TimeoutException("No finalizer of a gauge ran within 30 s.");
+            }
+
+            CreateGarbage<ReadingChart>();
+            GC.Collect();
+            GC.Collect();
+
+            // From the event into the call that waits, which native code makes: no state of a thread tells when it is there.
+            Thread.Sleep(500);
+            return new JsonObject
+            {
+                ["finalizer"] = $"{Gauge}.Finalize",
+                ["queuedAtLeast"] = Queued,
+            };
+
+            [MethodImpl(MethodImplOptions.NoInlining)]
+            static void CreateGauge() => _ = new RainGauge();
         }
     }
 
