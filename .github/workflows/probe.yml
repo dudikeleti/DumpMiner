@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [look]
+        what: [corpus, crashes]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -87,8 +87,8 @@ jobs:
       - name: Measure
         if: matrix.what == 'crashes' && !cancelled()
         shell: bash
-        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" > "$RUNNER_TEMP/eval.md"; grep -E "^\|" "$RUNNER_TEMP/eval.md" | head -60 | cut -c1-200
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" --format json > "$RUNNER_TEMP/eval.json" || true; jq -r -f probe/sums.jq "$RUNNER_TEMP/eval.json"
       - name: Measure the corpus
         if: matrix.what == 'corpus' && !cancelled()
         shell: bash
-        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/corpus" > "$RUNNER_TEMP/eval.md"; cut -c1-300 "$RUNNER_TEMP/eval.md" | head -250
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/corpus" --format json > "$RUNNER_TEMP/eval.json" || true; jq -r -f probe/sums.jq "$RUNNER_TEMP/eval.json"
