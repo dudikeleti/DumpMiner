@@ -18,7 +18,7 @@ public sealed class MemberUsageReportTests
     private const string Orders = "DumpMiner.CrashPrograms.OrderContacts.";
     private const string Contact = Programs + "OrderContacts.Order.Contact";
 
-    public static TheoryData<string> Cases => CorpusCase.IdsOf("imported-order-crash").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    public static TheoryData<string> Cases => [.. CorpusCase.IdsOf("imported-order-crash")];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 

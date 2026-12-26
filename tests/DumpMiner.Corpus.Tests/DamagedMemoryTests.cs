@@ -38,8 +38,7 @@ public sealed class DamagedMemoryTests
         get
         {
             var data = new TheoryData<string, bool>();
-            string[] ids = [.. ToldFromStacks.SelectMany(CorpusCase.IdsOf)];
-            foreach (string id in ids is [] ? [CorpusCase.NoCorpus] : ids)
+            foreach (string id in ToldFromStacks.SelectMany(CorpusCase.IdsOf))
             {
                 data.Add(id, false);
                 data.Add(id, true);
@@ -51,7 +50,7 @@ public sealed class DamagedMemoryTests
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    private static TheoryData<string> Cases(string scenario) => CorpusCase.IdsOf(scenario).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    private static TheoryData<string> Cases(string scenario) => [.. CorpusCase.IdsOf(scenario)];
 
     /// <summary>
     /// 1,000 lines are in a static list, and the objects that color them listen to a static event as well. Without the pages of

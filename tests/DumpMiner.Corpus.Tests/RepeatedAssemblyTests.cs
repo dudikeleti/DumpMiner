@@ -23,7 +23,7 @@ public sealed class RepeatedAssemblyTests
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    private static TheoryData<string> Cases(params string[] scenarios) => scenarios.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    private static TheoryData<string> Cases(params string[] scenarios) => [.. scenarios.SelectMany(CorpusCase.IdsOf)];
 
     /// <summary>
     /// The runtime has weak handles to the types and statics of each assembly that it can unload. They keep nothing alive:

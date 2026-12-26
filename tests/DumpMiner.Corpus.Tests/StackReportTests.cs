@@ -20,7 +20,7 @@ public sealed class StackReportTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
-    public static TheoryData<string> DeadlockCases => CorpusCase.IdsOf("deadlock").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    public static TheoryData<string> DeadlockCases => [.. CorpusCase.IdsOf("deadlock")];
 
     [Theory]
     [MemberData(nameof(Cases))]

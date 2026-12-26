@@ -33,7 +33,7 @@ public sealed class ReproduceToolTests
     [InlineData(true)]
     public async Task The_tool_returns_what_reproduce_returns_with_exception_messages_withheld_unless_included(bool includeMessages)
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == Case) ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump(Case);
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
             ["--allow-reproduce", "--offline", .. includeMessages ? ["--include-exception-messages"] : Array.Empty<string>()]);
         string handle = (await Call(server, "open_dump", new { path = dump })).GetProperty("handle").GetString()!;
@@ -59,7 +59,7 @@ public sealed class ReproduceToolTests
     [Fact]
     public async Task A_folder_that_is_not_a_full_path_is_refused()
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == Case) ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump(Case);
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--allow-reproduce", "--offline"]);
         string handle = (await Call(server, "open_dump", new { path = dump })).GetProperty("handle").GetString()!;
 

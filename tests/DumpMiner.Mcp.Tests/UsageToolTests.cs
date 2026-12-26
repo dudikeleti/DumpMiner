@@ -87,5 +87,5 @@ public sealed class UsageToolTests
     private static IEnumerable<string> Methods(JsonElement places) => places.GetProperty("items").EnumerateArray().Select(static p => p.GetProperty("method").GetString()!);
 
     private static string Dump() =>
-        CorpusToolTests.CorpusDumps().SingleOrDefault(static d => Path.GetFileName(Path.GetDirectoryName(d)) == Case) ?? throw CorpusToolTests.SkipNoCorpus();
+        CorpusFolder.Dump(Case);
 }

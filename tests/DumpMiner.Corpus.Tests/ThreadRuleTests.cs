@@ -1396,6 +1396,7 @@ public sealed class ThreadRuleTests
         // Otherwise the theory above checks nothing. How many calling frames qualify depends on the runtime and OS.
         int leftOut = CorpusCase.Ids().Select(row => CorpusCase.Load(row.Data)).Where(c => c.Facts.ContainsKey("lockType")).Sum(LeaveOutThreadsWithLocklessCallerRoots);
 
+        Assert.SkipWhen(leftOut == 0 && !CorpusFolder.IsWhole, "No case in this part of the corpus has one.");
         Assert.NotEqual(0, leftOut);
     }
 

@@ -29,8 +29,7 @@ public sealed class HeapDominatorTests
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     /// <summary>Cases with an expected or tolerated label of a problem that something retains memory.</summary>
-    public static TheoryData<string> RetentionCases => [.. CorpusCase.Ids().Select(row => row.Data)
-        .Where(id => id == CorpusCase.NoCorpus || Labels(CorpusCase.Load(id)).Any())];
+    public static TheoryData<string> RetentionCases => CorpusCase.Ids(static c => Labels(c).Any());
 
     [Theory]
     [MemberData(nameof(Cases))]

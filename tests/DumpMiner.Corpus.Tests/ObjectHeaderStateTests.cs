@@ -15,29 +15,12 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class ObjectHeaderStateTests
 {
-    private const string Scenario = "object-headers";
-
-    public static TheoryData<string> Cases()
-    {
-        var data = new TheoryData<string>();
-        foreach (string id in CorpusCase.IdsOf(Scenario))
-        {
-            data.Add(id);
-        }
-
-        if (data.Count == 0)
-        {
-            data.Add(Scenario);
-        }
-
-        return data;
-    }
+    public static TheoryData<string> Cases => [.. CorpusCase.IdsOf("object-headers")];
 
     [Theory]
     [MemberData(nameof(Cases))]
     public void Each_header_holds_what_the_scenario_put_there(string id)
     {
-        Assert.SkipWhen(id == Scenario, $"No {Scenario} case: set {CorpusCase.EnvironmentVariable} to a corpus that has one.");
         var corpusCase = CorpusCase.Load(id);
         JsonObject facts = corpusCase.Facts;
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);

@@ -20,8 +20,8 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>One generated corpus case: a dump and its labels.</summary>
 public sealed class CorpusCase
 {
-    public const string EnvironmentVariable = "DUMPMINER_CORPUS";
-    public const string NoCorpus = "(no corpus)";
+    public const string EnvironmentVariable = CorpusFolder.Variable;
+    public const string NoCorpus = CorpusFolder.NoCase;
     public const string NoVariants = "(no dump variants)";
     public const string NoCrashes = "(no crash programs)";
 
@@ -97,55 +97,42 @@ public sealed class CorpusCase
             v["type"]!.GetValue<string>())),
     ];
 
-    public static string? CorpusDirectory => Environment.GetEnvironmentVariable(EnvironmentVariable) is { Length: > 0 } path ? path : null;
+    public static string? CorpusDirectory => CorpusFolder.Root;
 
     /// <summary>Case IDs for xUnit theories; a single placeholder when no corpus is configured, so the theory is skipped rather than empty.</summary>
-    public static TheoryData<string> Ids()
-    {
-        var data = new TheoryData<string>();
-        if (CorpusDirectory is not { } root)
-        {
-            data.Add(NoCorpus);
-            return data;
-        }
+    public static TheoryData<string> Ids() => CorpusFolder.Rows(CaseIds());
 
-        foreach (string id in CaseIds(root))
-        {
-            data.Add(id);
-        }
+    /// <summary>The same for the cases that <paramref name="apply"/> chooses.</summary>
+    public static TheoryData<string> Ids(Func<CorpusCase, bool> apply) => CorpusFolder.Rows(CaseIds().Where(id => apply(Load(id))));
 
-        return data;
-    }
-
-    /// <summary>The IDs of one scenario's cases, one for each framework it ran on; none without a corpus.</summary>
-    public static IEnumerable<string> IdsOf(string scenario) =>
-        CorpusDirectory is { } root ? CaseIds(root).Where(id => id.StartsWith(scenario + ".", StringComparison.Ordinal)) : [];
+    /// <summary>The IDs of one scenario's cases, one for each framework it ran on; its name alone when there are none, whose test is then skipped.</summary>
+    public static IReadOnlyList<string> IdsOf(string scenario) => CorpusFolder.CasesOf(scenario, LabelledCorpus.LabelsFileName);
 
     /// <summary>The IDs of the cases whose program .NET 11's runtime async ran; a single placeholder when no corpus is configured.</summary>
     public static TheoryData<string> RuntimeAsyncIds() =>
-        CorpusDirectory is { } root ? [.. CaseIds(root).Where(static id => id.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal))] : [NoCorpus];
+        CorpusFolder.Rows(CaseIds().Where(static id => id.EndsWith(RuntimeAsyncSuffix, StringComparison.Ordinal)));
 
     /// <summary>The IDs of the cases of crash programs, which are generated on demand; a single placeholder when there are none.</summary>
     /// <param name="scenarios">How the names of their scenarios start.</param>
     public static TheoryData<string> CrashIds(string scenarios = "") =>
-        CorpusDirectory is { } root ? OrNoCrashes(CaseIds(root).Where(id => id.StartsWith(scenarios, StringComparison.Ordinal)).Select(Load).Where(static c => c.HasCrashes).Select(static c => c.Id)) : [NoCorpus];
+        CorpusDirectory is not null ? OrNoCrashes(CaseIds().Where(id => id.StartsWith(scenarios, StringComparison.Ordinal)).Select(Load).Where(static c => c.HasCrashes).Select(static c => c.Id)) : [NoCorpus];
 
     /// <summary>IDs of the form <c>case/file</c> for every dump variant of these cases; a single placeholder when there are none.</summary>
-    public static TheoryData<string> CrashVariantIds() => CorpusDirectory is { } root
-        ? OrNoCrashes(CaseIds(root).Select(Load).Where(static c => c.HasCrashes).SelectMany(static c => c.Variants, static (c, v) => $"{c.Id}/{Path.GetFileName(v.Path)}"))
+    public static TheoryData<string> CrashVariantIds() => CorpusDirectory is not null
+        ? OrNoCrashes(CaseIds().Select(Load).Where(static c => c.HasCrashes).SelectMany(static c => c.Variants, static (c, v) => $"{c.Id}/{Path.GetFileName(v.Path)}"))
         : [NoCorpus];
 
     /// <summary>IDs of the form <c>case/file</c> for every dump variant; a single placeholder when there are none.</summary>
     public static TheoryData<string> VariantIds()
     {
         var data = new TheoryData<string>();
-        if (CorpusDirectory is not { } root)
+        if (CorpusDirectory is null)
         {
             data.Add(NoCorpus);
             return data;
         }
 
-        foreach (string id in CaseIds(root))
+        foreach (string id in CaseIds())
         {
             foreach (var variant in Load(id).Variants)
             {
@@ -180,15 +167,8 @@ public sealed class CorpusCase
             Assert.Skip("No case in the corpus is of crash programs: generate the scenarios crash-programs-*.");
         }
 
-        if (id == NoCorpus || CorpusDirectory is not { } root)
-        {
-            Assert.Skip($"No corpus: set {EnvironmentVariable} to a folder created by 'DumpMiner.Corpus generate'.");
-            throw new InvalidOperationException("unreachable");
-        }
-
-        string directory = Path.Combine(root, id);
-        string path = Path.Combine(directory, LabelledCorpus.LabelsFileName);
-        return new CorpusCase(directory, JsonNode.Parse(File.ReadAllText(path))!.AsObject(), LabelledCorpus.ReadLabels(path));
+        string path = CorpusFolder.File(id, LabelledCorpus.LabelsFileName);
+        return new CorpusCase(Path.GetDirectoryName(path)!, JsonNode.Parse(File.ReadAllText(path))!.AsObject(), LabelledCorpus.ReadLabels(path));
     }
 
     /// <summary>Opens the dump's single runtime with a DAC verified by build identity.</summary>
@@ -207,10 +187,7 @@ public sealed class CorpusCase
 
     private static TheoryData<string> OrNoCrashes(IEnumerable<string> ids) => ids.ToList() is [_, ..] some ? [.. some] : [NoCrashes];
 
-    private static IEnumerable<string> CaseIds(string root) =>
-        System.IO.Directory.EnumerateFiles(root, LabelledCorpus.LabelsFileName, SearchOption.AllDirectories)
-            .Order(StringComparer.Ordinal)
-            .Select(labels => Path.GetFileName(Path.GetDirectoryName(labels)!));
+    private static IEnumerable<string> CaseIds() => CorpusFolder.Cases(LabelledCorpus.LabelsFileName);
 
     /// <summary>
     /// Whether a rule could not decide because it needs native frames, which DumpMiner does not read on macOS: DM0005 when the

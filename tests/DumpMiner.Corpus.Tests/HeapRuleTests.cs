@@ -19,8 +19,7 @@ public sealed class HeapRuleTests
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     /// <summary>Cases whose scenario keeps values that only a thread's thread-static storage holds.</summary>
-    public static TheoryData<string> ThreadStorageCases => [.. CorpusCase.Ids().Select(row => row.Data)
-        .Where(id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey("threadStaticValues"))];
+    public static TheoryData<string> ThreadStorageCases => CorpusCase.Ids(static c => c.Facts.ContainsKey("threadStaticValues"));
 
     [Theory]
     [MemberData(nameof(Cases))]

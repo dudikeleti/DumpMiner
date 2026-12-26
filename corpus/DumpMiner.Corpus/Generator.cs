@@ -22,6 +22,9 @@ internal static class Generator
     public const string SeriesLabelsFileName = "series.json";
     public const string AfterFixDumpFileName = "after-fix.dmp";
 
+    /// <summary>In the folder of the corpus: which part of it the folder holds, the cases of the other parts, and the scenarios of none.</summary>
+    public const string PartFileName = "corpus.json";
+
     /// <summary>Beside the dump of a program: the program's own files.</summary>
     public const string ProgramDirectoryName = "program";
     private const int SchemaVersion = 2;
@@ -37,6 +40,7 @@ internal static class Generator
         DirectoryInfo output,
         DirectoryInfo? scratch,
         string[] scenarioNames,
+        CorpusPart? part,
         string[] frameworks,
         double heapGigabytes,
         TimeSpan timeout,
@@ -50,7 +54,8 @@ internal static class Generator
         }
 
         // A case is a scenario or a series; scenarios come first.
-        var cases = new List<(string Name, Scenario? Scenario, Series? Series)>();
+        part ??= CorpusPart.Whole;
+        var cases = new List<(string Name, Scenario? Scenario, Series? Series, bool Elsewhere)>();
         IEnumerable<string> names = scenarioNames.Length > 0
             ? scenarioNames
             : ScenarioCatalog.All.Where(s => !s.OnDemand).Select(s => s.Name).Concat(SeriesCatalog.All.Select(s => s.Name));
@@ -64,7 +69,7 @@ internal static class Generator
                 return 2;
             }
 
-            cases.Add((name, scenario, series));
+            cases.Add((name, scenario, series, !part.Has(cases.Count)));
         }
 
         cases.Sort(static (a, b) => (a.Scenario is null).CompareTo(b.Scenario is null));
@@ -80,6 +85,8 @@ internal static class Generator
         output.Create();
         int failures = 0;
         HashSet<string> generated = new(StringComparer.Ordinal);
+        List<string> elsewhere = [];
+        HashSet<string> run = new(StringComparer.Ordinal);
         foreach (string framework in selected)
         {
             var host = available[framework];
@@ -95,7 +102,7 @@ internal static class Generator
                 continue;
             }
 
-            foreach (var (name, scenario, series) in cases)
+            foreach (var (name, scenario, series, isElsewhere) in cases)
             {
                 string caseId = $"{name}.{framework}";
                 if (!hosted.Contains(name))
@@ -105,6 +112,13 @@ internal static class Generator
                         log.WriteLine($"skip  {caseId,-36} the {framework} build does not run it");
                     }
 
+                    continue;
+                }
+
+                run.Add(name);
+                if (isElsewhere)
+                {
+                    elsewhere.Add(caseId);
                     continue;
                 }
 
@@ -123,7 +137,7 @@ internal static class Generator
                     // The large heaps, made only on demand, are full of data: a second copy would only take room.
                     if (scratch is not null || (!OperatingSystem.IsWindows() && scenario is not { OnDemand: true }))
                     {
-                        Array.ForEach(dumps.GetFiles("*.dmp"), dump => SparseFile.CopyWithoutZeros(dump.FullName, Path.Combine(directory.FullName, dump.Name)));
+                        System.Array.ForEach(dumps.GetFiles("*.dmp"), dump => SparseFile.CopyWithoutZeros(dump.FullName, Path.Combine(directory.FullName, dump.Name)));
                     }
 
                     long size = directory.EnumerateFiles("*.dmp").Sum(f => f.Length);
@@ -151,8 +165,25 @@ internal static class Generator
             error.WriteLine($"FAIL  {name}: no build for {string.Join(", ", selected)} runs it here.");
         }
 
+        // Tells a test why a case is not here. A corpus of chosen scenarios or frameworks is no part.
+        if (scenarioNames.Length == 0 && frameworks.Length == 0)
+        {
+            var labels = new JsonObject
+            {
+                ["part"] = part.Index,
+                ["parts"] = part.Count,
+                ["elsewhere"] = Array(elsewhere),
+
+                // Made only on demand, or run by no build on this system.
+                ["absent"] = Array(ScenarioCatalog.All.Select(s => s.Name).Concat(SeriesCatalog.All.Select(s => s.Name)).Except(run)),
+            };
+            File.WriteAllText(Path.Combine(output.FullName, PartFileName), labels.ToJsonString(Indented) + Environment.NewLine);
+        }
+
         return failures == 0 ? 0 : 1;
     }
+
+    private static JsonArray Array(IEnumerable<string> names) => new([.. names.Select(name => JsonValue.Create(name))]);
 
     private static DirectoryInfo NewDirectory(DirectoryInfo parent, string name)
     {

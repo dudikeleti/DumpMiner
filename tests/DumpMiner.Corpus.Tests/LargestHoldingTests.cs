@@ -21,7 +21,7 @@ public sealed class LargestHoldingTests
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    private static TheoryData<string> Cases(string scenario) => CorpusCase.IdsOf(scenario).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    private static TheoryData<string> Cases(string scenario) => [.. CorpusCase.IdsOf(scenario)];
 
     [Theory]
     [MemberData(nameof(SharedCases))]

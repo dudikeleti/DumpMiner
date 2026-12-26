@@ -14,7 +14,7 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class LackingBasicTypesTests
 {
-    public static TheoryData<string> Cases => [.. CorpusCase.CorpusDirectory is null ? [CorpusCase.NoCorpus] : CorpusCase.IdsOf("report-in-progress")];
+    public static TheoryData<string> Cases => [.. CorpusCase.IdsOf("report-in-progress")];
 
     [Theory]
     [MemberData(nameof(Cases))]

@@ -33,6 +33,20 @@ var scenarioOption = new Option<string[]>("--scenario")
     Description = "Scenarios and series to generate (default: all but the on-demand scenarios).",
     AllowMultipleArgumentsPerToken = true,
 };
+var partOption = new Option<CorpusPart?>("--part")
+{
+    Description = "One part of the scenarios and series, k/n: every n-th from the k-th on. The n parts together are all of them.",
+    CustomParser = static result =>
+    {
+        if (CorpusPart.TryParse(result.Tokens[0].Value) is { } part)
+        {
+            return part;
+        }
+
+        result.AddError($"--part is \"{result.Tokens[0].Value}\", not k/n with 1 <= k <= n.");
+        return null;
+    },
+};
 var frameworkOption = new Option<string[]>("--framework")
 {
     Description = "Target frameworks to run the scenarios on (default: every framework this tool was built for).",
@@ -47,12 +61,20 @@ var timeoutOption = new Option<int>("--timeout") { Description = "Seconds to wai
 
 var generate = new Command("generate", "Run scenarios, dump them and write labels.")
 {
-    outOption, scratchOption, scenarioOption, frameworkOption, heapOption, timeoutOption,
+    outOption, scratchOption, scenarioOption, partOption, frameworkOption, heapOption, timeoutOption,
 };
+generate.Validators.Add(result =>
+{
+    if (result.GetResult(scenarioOption) is not null && result.GetResult(partOption) is not null)
+    {
+        result.AddError("--part takes a part of the whole corpus, so it goes without --scenario.");
+    }
+});
 generate.SetAction(parse => Generator.Run(
     parse.GetRequiredValue(outOption),
     parse.GetValue(scratchOption),
     parse.GetValue(scenarioOption) ?? [],
+    parse.GetValue(partOption),
     parse.GetValue(frameworkOption) ?? [],
     parse.GetValue(heapOption),
     TimeSpan.FromSeconds(parse.GetValue(timeoutOption)),

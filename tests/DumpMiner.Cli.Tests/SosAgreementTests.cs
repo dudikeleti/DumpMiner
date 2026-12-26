@@ -50,24 +50,7 @@ public sealed partial class SosAgreementTests
     // dumparray for this many elements of each array of structs.
     private const int StructElements = 4;
 
-    public static TheoryData<string> Cases()
-    {
-        var data = new TheoryData<string>();
-        if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
-        {
-            foreach (string dump in CorpusPart.Of(Directory.EnumerateFiles(root, "dump.dmp", SearchOption.AllDirectories).Order(StringComparer.Ordinal)))
-            {
-                data.Add(Path.GetFileName(Path.GetDirectoryName(dump))!);
-            }
-        }
-
-        if (data.Count == 0)
-        {
-            data.Add("(no corpus)");
-        }
-
-        return data;
-    }
+    public static TheoryData<string> Cases() => CorpusFolder.Rows(CorpusFolder.Cases());
 
     [Theory]
     [MemberData(nameof(Cases))]

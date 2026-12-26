@@ -25,13 +25,13 @@ public sealed class StackScanTests
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
-    public static TheoryData<string> Deadlocks => [.. CorpusCase.CorpusDirectory is null ? [CorpusCase.NoCorpus] : CorpusCase.IdsOf("deadlock")];
+    public static TheoryData<string> Deadlocks => [.. CorpusCase.IdsOf("deadlock")];
 
-    public static TheoryData<string> SharedCases => CorpusCase.IdsOf("live-calls").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    public static TheoryData<string> SharedCases => [.. CorpusCase.IdsOf("live-calls")];
 
     /// <summary>Cases of a check that has several kinds of findings, some of which say nothing of the threads.</summary>
     public static TheoryData<string> FoundOnHeap =>
-        FoundOnHeapScenarios.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+        [.. FoundOnHeapScenarios.SelectMany(CorpusCase.IdsOf)];
 
     private static readonly string[] FoundOnHeapScenarios = ["async-circles", "host-start-wait", "http-client-per-request", "http-clients-lost-keys", "dropped-workers"];
 

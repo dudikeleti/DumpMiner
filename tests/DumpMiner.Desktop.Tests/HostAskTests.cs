@@ -22,7 +22,7 @@ public sealed class HostAskTests(HostFixture fixture) : IClassFixture<HostFixtur
     [Fact]
     public async Task A_preview_opens_with_the_report_the_page_shows_and_the_place_and_is_what_the_command_line_tool_would_send()
     {
-        string dump = HostCorpusTests.Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         HostProcess host = fixture.Host;
         (string handle, JsonElement report) = await OpenAndAnalyzeAsync(host, dump);
         string address = (await host.ResultAsync("locks", new { handle })).GetProperty("locks").GetProperty("items")[0].GetProperty("lockObject").GetProperty("address").GetString()!;
@@ -42,7 +42,7 @@ public sealed class HostAskTests(HostFixture fixture) : IClassFixture<HostFixtur
     [Fact]
     public async Task A_question_is_answered_with_its_steps_as_they_happen_and_continues_as_a_conversation()
     {
-        string dump = HostCorpusTests.Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         await using HostProcess host = HostProcess.Start(HostProtocolTests.NoAIEnvironment);
         (string handle, JsonElement report) = await OpenAndAnalyzeAsync(host, dump);
         string lead = report.GetProperty("verdict").GetProperty("findingIds")[0].GetString()!;
@@ -87,7 +87,7 @@ public sealed class HostAskTests(HostFixture fixture) : IClassFixture<HostFixtur
     [Fact]
     public async Task A_conversation_continues_only_with_its_own_terms_and_ends_with_the_dump()
     {
-        string dump = HostCorpusTests.Dump("idle.net11.0");
+        string dump = CorpusFolder.Dump("idle.net11.0");
         await using HostProcess host = HostProcess.Start(HostProtocolTests.NoAIEnvironment);
         (string handle, _) = await OpenAndAnalyzeAsync(host, dump);
         string answer = """{"answer":{"text":"The results cannot tell.","citations":["O1"],"cannotTell":true},"statements":[],"nextCapture":[]}""";
@@ -113,7 +113,7 @@ public sealed class HostAskTests(HostFixture fixture) : IClassFixture<HostFixtur
     [InlineData("""{"question":"Why?","endpoint":"https://example.com/v1"}""", "not to example.com")]
     public async Task A_question_the_host_cannot_ask_is_refused_with_why(string parameters, string message)
     {
-        string dump = HostCorpusTests.Dump("idle.net11.0");
+        string dump = CorpusFolder.Dump("idle.net11.0");
         HostProcess host = fixture.Host;
         (string handle, _) = await OpenAndAnalyzeAsync(host, dump);
         var given = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(parameters)!;
@@ -125,7 +125,7 @@ public sealed class HostAskTests(HostFixture fixture) : IClassFixture<HostFixtur
     [Fact]
     public async Task One_question_about_a_dump_at_a_time_and_stopping_it_stops_waiting_for_the_model()
     {
-        string dump = HostCorpusTests.Dump("idle.net11.0");
+        string dump = CorpusFolder.Dump("idle.net11.0");
         await using HostProcess host = HostProcess.Start(HostProtocolTests.NoAIEnvironment);
         (string handle, _) = await OpenAndAnalyzeAsync(host, dump);
 

@@ -96,7 +96,7 @@ public sealed partial class AnalysisTests
     [Fact]
     public void The_report_says_which_files_the_rules_looked_for()
     {
-        var corpusCase = CorpusCase.Load(CorpusCase.Ids().First().Data);
+        var corpusCase = CorpusCase.Load("deadlock.net11.0");
         string cache = Directory.CreateTempSubdirectory("dumpminer-analysis-").FullName;
         try
         {

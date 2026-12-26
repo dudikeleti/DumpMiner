@@ -407,7 +407,9 @@ dotnet run --project corpus/DumpMiner.Corpus -c Release -f net11.0 --no-build --
 ```
 
 Options: `--scenario <name>...` and `--framework <tfm>...` select a subset
-(`--scenario` also takes series); `list` prints the scenarios and the series. On
+(`--scenario` also takes series); `list` prints the scenarios and the series.
+`--part k/n`, such as `--part 1/2`, generates every n-th of them from the k-th on;
+the n parts together are the whole corpus. On
 Linux a full run writes about 380 files: a heap dump of each case, a minidump of
 each live one (about 8 MB; 17 to 22 MB for the ASP.NET Core and Entity Framework
 Core apps) and 38 series dumps. They hold 96 GB, but take about a third of that
@@ -571,6 +573,13 @@ DUMPMINER_CORPUS=artifacts/corpus dotnet test --project tests/DumpMiner.Corpus.T
 
 Without `DUMPMINER_CORPUS` the checks are reported as skipped.
 
+CI splits the longer jobs into parts, and each generates only its part of the
+corpus. Its tests are those of the dumps it has. `corpus.json`, which the generator
+writes beside the cases, names the cases of the other parts: a test that reads one
+of those is skipped, and runs in the job that has it. A test that reads a case which
+no part has fails, and so does one that reads two cases which no part has together,
+because no job would run it. Cases of one scenario are always in the same part.
+
 ## Measuring accuracy
 
 `dumpminer eval` analyses every case and scores the findings against the labels:
@@ -583,7 +592,8 @@ dotnet run --project src/DumpMiner.Cli -c Release -- eval artifacts/corpus
 ```
 
 CI runs it on the corpus it generates on each OS; the tables are in the job
-summary and in the `rule-accuracy-<os>` artifact. On series cases, `eval` runs
+summary and in the `rule-accuracy-<os>` artifact. On macOS each half of the corpus
+has tables of its own. On series cases, `eval` runs
 `diff` and reports whether the labelled growth was found and whether a trap
 showed any.
 

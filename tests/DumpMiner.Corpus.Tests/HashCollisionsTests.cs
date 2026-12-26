@@ -23,7 +23,7 @@ public sealed class HashCollisionsTests
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
-    private static TheoryData<string> Cases(params string[] scenarios) => scenarios.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    private static TheoryData<string> Cases(params string[] scenarios) => [.. scenarios.SelectMany(CorpusCase.IdsOf)];
 
     // A thread that looks up all the time can also stop between two look-ups.
     private static bool IsIn(ClrThread thread, string method)

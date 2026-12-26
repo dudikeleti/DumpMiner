@@ -39,7 +39,7 @@ public sealed class ValueComparisonTests
 
     public static TheoryData<string> Variants => CorpusCase.CrashVariantIds();
 
-    public static TheoryData<string> HealthyCases => Healthy.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    public static TheoryData<string> HealthyCases => [.. Healthy.SelectMany(CorpusCase.IdsOf)];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 

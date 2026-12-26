@@ -33,29 +33,8 @@ public sealed partial class SosAgreementTests
     // in Monitor.Wait, holding a hash code).
     public static TheoryData<string> SyncBlockCases() => Cases([.. HeapScenarios, "object-headers"]);
 
-    private static TheoryData<string> Cases(string[] scenarios)
-    {
-        var data = new TheoryData<string>();
-        if (Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && Directory.Exists(root))
-        {
-            IEnumerable<string> cases =
-                from scenario in scenarios
-                from runtime in (string[])["net10.0", "net11.0"]
-                where File.Exists(Path.Combine(root, $"{scenario}.{runtime}", "dump.dmp"))
-                select $"{scenario}.{runtime}";
-            foreach (string id in CorpusPart.Of(cases))
-            {
-                data.Add(id);
-            }
-        }
-
-        if (data.Count == 0)
-        {
-            data.Add("(no corpus)");
-        }
-
-        return data;
-    }
+    private static TheoryData<string> Cases(string[] scenarios) => CorpusFolder.Rows(
+        CorpusFolder.Cases().Intersect(from scenario in scenarios from runtime in (string[])["net10.0", "net11.0"] select $"{scenario}.{runtime}"));
 
     [Theory]
     [MemberData(nameof(HeapCases))]

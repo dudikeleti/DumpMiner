@@ -15,13 +15,11 @@ public sealed class FrameReferencesTests
 {
     private static readonly string[] Scenarios = ["journal-in-main", "colliding-hash-methods", "colliding-struct-keys"];
 
-    public static TheoryData<string, bool> ReportedCases => Scenarios.SelectMany(CorpusCase.IdsOf).ToList() is [_, ..] ids
-        ? [.. ids.Select(static id => (id, true)), .. ids.Select(static id => (id, false))]
-        : new() { { CorpusCase.NoCorpus, true } };
+    public static TheoryData<string, bool> ReportedCases => [.. from id in Scenarios.SelectMany(CorpusCase.IdsOf) from choice in (bool[])[true, false] select (id, choice)];
 
-    public static TheoryData<string> LookUpCases => CorpusCase.IdsOf("colliding-struct-keys").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    public static TheoryData<string> LookUpCases => [.. CorpusCase.IdsOf("colliding-struct-keys")];
 
-    public static TheoryData<string> SharedCases => CorpusCase.IdsOf("live-calls").ToList() is [_, ..] ids ? [.. ids] : [CorpusCase.NoCorpus];
+    public static TheoryData<string> SharedCases => [.. CorpusCase.IdsOf("live-calls")];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 

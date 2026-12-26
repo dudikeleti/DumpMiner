@@ -18,8 +18,7 @@ public sealed class WhatIfTests
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     /// <summary>Cases with a retention label whose holder is a field.</summary>
-    public static TheoryData<string> HeldCases => [.. CorpusCase.Ids().Select(row => row.Data)
-        .Where(id => id == CorpusCase.NoCorpus || Held(CorpusCase.Load(id)).Any())];
+    public static TheoryData<string> HeldCases => CorpusCase.Ids(static c => Held(c).Any());
 
     [Theory]
     [MemberData(nameof(Cases))]

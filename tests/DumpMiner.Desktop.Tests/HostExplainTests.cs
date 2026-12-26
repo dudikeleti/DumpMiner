@@ -26,7 +26,7 @@ public sealed class HostExplainTests(HostFixture fixture) : IClassFixture<HostFi
     [Fact]
     public async Task Preview_sends_nothing_and_is_what_the_command_line_tool_would_send()
     {
-        string dump = HostCorpusTests.Dump("deadlock.net11.0");
+        string dump = CorpusFolder.Dump("deadlock.net11.0");
         HostProcess host = fixture.Host;
         (string handle, JsonElement report) = await OpenAndAnalyzeAsync(host, dump);
 
@@ -44,7 +44,7 @@ public sealed class HostExplainTests(HostFixture fixture) : IClassFixture<HostFi
     [Fact]
     public async Task A_model_on_this_machine_gets_the_report_and_its_statements_are_checked()
     {
-        string dump = HostCorpusTests.Dump("event-handler-leak.net11.0");
+        string dump = CorpusFolder.Dump("event-handler-leak.net11.0");
         HostProcess host = fixture.Host;
         (string handle, JsonElement report) = await OpenAndAnalyzeAsync(host, dump);
         string lead = report.GetProperty("verdict").GetProperty("findingIds")[0].GetString()!;
@@ -74,7 +74,7 @@ public sealed class HostExplainTests(HostFixture fixture) : IClassFixture<HostFi
     [Fact]
     public async Task Explain_needs_the_dumps_analysis_and_ends_with_its_close()
     {
-        string dump = HostCorpusTests.Dump("busy-lock.net11.0");
+        string dump = CorpusFolder.Dump("busy-lock.net11.0");
         HostProcess host = fixture.Host;
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
 
@@ -91,7 +91,7 @@ public sealed class HostExplainTests(HostFixture fixture) : IClassFixture<HostFi
     [Fact]
     public async Task A_stopped_analysis_is_the_one_explained()
     {
-        string dump = HostCorpusTests.Dump("finalizer-lock-wait.net11.0");
+        string dump = CorpusFolder.Dump("finalizer-lock-wait.net11.0");
         string firstRule = AnalysisRunner.CreateDefault().Rules.First().Id;
         await using HostProcess host = HostProcess.Start(new Dictionary<string, string?>(HostProtocolTests.NoAIEnvironment) { [EngineProtocol.HangOnVariable] = firstRule });
         string handle = (await host.ResultAsync("open", new { path = dump })).GetProperty("handle").GetString()!;
@@ -115,7 +115,7 @@ public sealed class HostExplainTests(HostFixture fixture) : IClassFixture<HostFi
     [Fact]
     public async Task Stopping_the_request_stops_waiting_for_the_model()
     {
-        string dump = HostCorpusTests.Dump("idle.net11.0");
+        string dump = CorpusFolder.Dump("idle.net11.0");
         HostProcess host = fixture.Host;
         (string handle, _) = await OpenAndAnalyzeAsync(host, dump);
 
