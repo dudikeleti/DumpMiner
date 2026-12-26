@@ -34,6 +34,8 @@ Console.WriteLine($"runtime {rt.ClrInfo.Version} threads {rt.Threads.Length}");
 var heaps = rt.EnumerateClrNativeHeaps().ToArray();
 foreach (var g in heaps.GroupBy(h => h.Kind)) Console.WriteLine($"heaps {g.Key}: {g.Count()} {string.Join(" ", g.Take(4).Select(h => $"{h.MemoryRange.Start:x}-{h.MemoryRange.End:x}"))}");
 foreach (var m in rt.EnumerateJitManagers()) Console.WriteLine($"jit {m.Kind} {m.Address:x} dac: {string.Join(" ", (s.Dac?.CodeHeaps(m.Address) ?? []).Select(h => $"{(h.Host ? "host" : "loader")} {h.Start:x}+{h.Size:x}"))} | clrmd: {string.Join(" ", m.EnumerateNativeHeaps().Select(h => $"{h.Kind} {h.MemoryRange.Start:x}-{h.MemoryRange.End:x}"))}");
+foreach (var a in new ThreadStacks(rt, s.Dac, default).Activities.Where(a => a.Thread.IsFinalizer))
+    Console.WriteLine($"activity frames {string.Join(" < ", a.Frames.Select(f => f.Method?.Name ?? "-"))} blocking={a.Blocking} waits={a.WaitsFor} caller={a.Caller?.Name} unseen={a.RunsUnseenCode} code={string.Join(" ", ThreadWalk.Frames(a.Thread).Select(f => { var h = s.Dac?.CodeHeaderAt(f.InstructionPointer); var b = new byte[16]; return $"{f.InstructionPointer:x}:start={h?.Start:x} size={h?.Size} prolog={(h is null ? 0 : mem.Read(h.Start, b))}:{Convert.ToHexString(b)} real={mem.ReadPointer((h?.Start ?? 8) - 8):x}"; }))}");
 foreach (var t in rt.Threads.Where(t => t.IsAlive && (t.IsFinalizer || args.Length > 1)))
 {
     Console.WriteLine($"thread {t.OSThreadId:x} managed {t.ManagedThreadId} {t.GCMode} {t.State} frames {string.Join(" < ", ThreadWalk.Frames(t).Take(8).Select(f => f.Method?.Name ?? f.FrameName ?? "?"))}");
