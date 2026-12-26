@@ -363,7 +363,8 @@ public sealed class ObjectReportTests
         }
 
         Assert.Empty(different);
-        Assert.True(byDefinition > 0 || session.Runtime.ClrInfo.Flavor == ClrFlavor.Desktop, $"No struct field of {id} is described by a generic definition.");
+        // .NET Framework's libraries and those of .NET 8 have fewer of them, and a small program none.
+        Assert.True(byDefinition > 0 || corpusCase.IsNetFramework || corpusCase.RuntimeMajorVersion < 9, $"No struct field of {id} is described by a generic definition.");
 
         void Compare(ClrType exact, ClrType given)
         {

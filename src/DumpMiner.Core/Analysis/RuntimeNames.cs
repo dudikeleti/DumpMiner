@@ -17,6 +17,37 @@ internal static class RuntimeNames
     public static string Method(string signature) =>
         Type(signature.AsSpan(0, signature.IndexOf('(', StringComparison.Ordinal) is >= 0 and var open ? open : signature.Length));
 
+    /// <summary>
+    /// Whether ClrMD lost its place in the name of a generic type, as it does at an argument that is an array of a type made
+    /// with an array: a <c>Table&lt;Pool&lt;Item[]&gt;[], Order&gt;</c> becomes <c>Table&lt;Pool&lt;Item[]&gt;[], Shop&gt;Order, Shop</c>.
+    /// What it leaves behind has a comma outside all brackets, where no name has one.
+    /// </summary>
+    public static bool IsMisread(string name)
+    {
+        if (!name.Contains(',', StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        int depth = 0;
+        foreach (char character in name)
+        {
+            switch (character)
+            {
+                case '<' or '[':
+                    depth++;
+                    break;
+                case '>' or ']':
+                    depth--;
+                    break;
+                case ',' when depth == 0:
+                    return true;
+            }
+        }
+
+        return false;
+    }
+
     private static string Type(ReadOnlySpan<char> name)
     {
         var text = new StringBuilder(name.Length);

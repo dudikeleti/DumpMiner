@@ -280,7 +280,7 @@ public sealed class AsyncHangRuleTests
 
     // The type of what a call awaits, by the kind of wait: a task, or a source of a ValueTask, of a channel or the program's.
     private static string Awaited(string waits) => waits == "value-task-source"
-        ? @"^(System\.Threading\.Channels\.\w+AsyncOperation(<.+>)?|DumpMiner\.Corpus\.Scenarios\.Feeds\.Acknowledgement)$"
+        ? @"^(System\.Threading\.Channels\.\w*AsyncOperation(<.+>)?|DumpMiner\.Corpus\.Scenarios\.Feeds\.Acknowledgement)$"
         : @"^System\.Threading\.(Tasks\.Task(<.+>)?|SemaphoreSlim\+TaskNode)$";
 
     // The calls are listed by address, at most the first 100, each by the object that holds it and what it awaits.

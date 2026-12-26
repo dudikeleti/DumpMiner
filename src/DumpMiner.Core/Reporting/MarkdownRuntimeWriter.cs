@@ -256,7 +256,7 @@ public static class MarkdownRuntimeWriter
 
             foreach (StaticValue value in field.Values)
             {
-                string where = value.ManagedThreadId is { } thread ? string.Create(Invariant, $"thread {thread}") : $"domain {value.Domain}";
+                string where = value.ManagedThreadId is { } thread ? string.Create(Invariant, $"thread {thread}") : value.Domain is { } domain ? $"domain {domain}" : "each thread";
                 writer.WriteLine($"| {Escape(field.Name)} | {Escape(field.Type ?? (value.Kind == ObjectValueKind.Reference ? "reference" : "unknown"))} | {where} | {Escape(Text(value))} |");
             }
         }
@@ -264,6 +264,7 @@ public static class MarkdownRuntimeWriter
 
     private static string Text(StaticValue value) => value switch
     {
+        { NotRead: true } => "not read",
         { Location: null } => "no storage yet",
         { Kind: ObjectValueKind.Reference, Address: null } => "null",
         { Kind: ObjectValueKind.Reference } => $"{value.Address} ({value.ObjectType})",

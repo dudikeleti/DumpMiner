@@ -61,7 +61,7 @@ internal static class NativeDisassembler
                 return (null, $"The method's native code at {Hex.Address(start)} is larger than {MaxRegionBytes:N0} bytes; it is not disassembled.");
             }
 
-            (byte[]? code, ModuleFileSource? regionSource) = ReadCode(session, runtime, method.Type.Module, sources, start, (int)size);
+            (byte[]? code, ModuleFileSource? regionSource) = ReadCode(session, runtime, ref sources, start, (int)size);
             if (code is null)
             {
                 return (null, $"The dump lacks the method's native code at {Hex.Address(start)}, and {(sources.FileNote.Length > 0 ? sources.FileNote : "the code is not in a module's file.")}");
@@ -92,10 +92,18 @@ internal static class NativeDisassembler
     }
 
     /// <summary>
-    /// Reads code from the dump; code compiled ahead of time is in its module's image, which a Windows heap dump lacks,
+    /// Reads code from the dump; code compiled ahead of time is in a module's image, which a Windows heap dump lacks,
     /// so that code is read from the same build of the module's file instead.
     /// </summary>
-    internal static (byte[]? Code, ModuleFileSource? Source) ReadCode(DumpSession session, ClrRuntime runtime, ClrModule module, ModuleSources sources, ulong start, int size)
+    /// <param name="session">The open dump.</param>
+    /// <param name="runtime">The runtime.</param>
+    /// <param name="sources">
+    /// The method's module. It becomes the module whose image holds the code, which can be another one: a generic method is
+    /// compiled into the image of the module that uses it, and so is the stub that resumes an async method.
+    /// </param>
+    /// <param name="start">The address of the code.</param>
+    /// <param name="size">The size of the code.</param>
+    internal static (byte[]? Code, ModuleFileSource? Source) ReadCode(DumpSession session, ClrRuntime runtime, ref ModuleSources sources, ulong start, int size)
     {
         byte[] code = new byte[size];
         if (runtime.DataTarget.DataReader.Read(start, code) == size)
@@ -103,7 +111,13 @@ internal static class NativeDisassembler
             return (code, ModuleFileSource.Dump);
         }
 
-        if (module.ImageBase == 0 || start < module.ImageBase || start + (ulong)size > module.ImageBase + module.Size || sources.NativeFile() is not { } file)
+        if (!Holds(sources.Module) && runtime.EnumerateModules().FirstOrDefault(Holds) is { } holder)
+        {
+            sources = new ModuleSources(session, holder);
+        }
+
+        ClrModule module = sources.Module;
+        if (!Holds(module) || sources.NativeFile() is not { } file)
         {
             return (null, null);
         }
@@ -118,6 +132,8 @@ internal static class NativeDisassembler
         {
             return (null, null);
         }
+
+        bool Holds(ClrModule image) => image.ImageBase != 0 && start >= image.ImageBase && start + (ulong)size <= image.ImageBase + image.Size;
     }
 
     /// <summary>

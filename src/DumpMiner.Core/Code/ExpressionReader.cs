@@ -296,7 +296,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// <summary>Where a static field is; null when the runtime has not made it, and for a field of each thread its own.</summary>
     public ulong? AddressOf(CodeMember field)
     {
-        if (field is not { IsField: true, IsStatic: true, Definition: (_, _, var handle) } || code.DeclaringType(field) is not { } type)
+        if (field is not { IsField: true, IsStatic: true, Definition: (_, _, var handle) } || code.DeclaringType(field) is not { } type || !StaticStorage.Of(runtime).IsKnown(type))
         {
             return null;
         }

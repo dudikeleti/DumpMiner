@@ -4,13 +4,14 @@
   <PropertyGroup>
     <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
     <TargetFramework />
-    <TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+    <TargetFrameworks>net11.0;net10.0;net8.0</TargetFrameworks>
     <RootNamespace>DumpMiner.PracticeDump</RootNamespace>
     <Description>What a correct analysis says of a dump of TeaShop, the practice dump's program.</Description>
     <IsPackable>false</IsPackable>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <Import Project="../OlderRuntime.props" />
   <Import Project="../RuntimeAsync.props" />
 
   <ItemGroup>

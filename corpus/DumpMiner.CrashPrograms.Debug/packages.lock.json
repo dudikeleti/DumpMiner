@@ -10,6 +10,11 @@
       "dumpminer.crashcontract": {
         "type": "Project"
       }
+    },
+    "net8.0": {
+      "dumpminer.crashcontract": {
+        "type": "Project"
+      }
     }
   }
 }

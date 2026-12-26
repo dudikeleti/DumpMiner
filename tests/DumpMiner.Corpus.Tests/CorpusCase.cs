@@ -295,6 +295,9 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
         return lookup.Dac?.Path is { } dac ? clr.CreateRuntime(dac, ignoreMismatch: true) : clr.CreateRuntime();
     }
 
+    // Before .NET 10 the runtime's library ends the process that asks it for some of what ClrMD does (see MethodTableCheck).
+    private readonly FieldRecords? _guard = runtimeMajorVersion < 10 && !OperatingSystem.IsWindows() ? FieldRecords.Read(runtime) : null;
+
     public ClrRuntime Runtime { get; } = runtime;
 
     public int RuntimeMajorVersion { get; } = runtimeMajorVersion;
@@ -308,6 +311,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
 
     public void Dispose()
     {
+        _guard?.Dispose();
         Runtime.Dispose();
         walked?.Dispose();
         target.Dispose();
@@ -498,7 +502,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
             {
                 waits.Add(new LockWait(owner, obj.Address, LockMechanism.SyncBlock));
             }
-            else if (obj.Type?.DisplayName == "System.Threading.Lock" && LockOwner(obj) is { } lockOwner && lockOwner != thread.ManagedThreadId)
+            else if (RuntimeMajorVersion >= 9 && obj.Type?.DisplayName == "System.Threading.Lock" && LockOwner(obj) is { } lockOwner && lockOwner != thread.ManagedThreadId)
             {
                 waits.Add(new LockWait(lockOwner, obj.Address, LockMechanism.Lock));
             }

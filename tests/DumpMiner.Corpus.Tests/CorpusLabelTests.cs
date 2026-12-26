@@ -379,10 +379,11 @@ public sealed class CorpusLabelTests
                     Assert.Equal("System.ExecutionEngineException", error?.Type.DisplayName);
                     Assert.Equal(facts["innerExceptionType"]!.GetValue<string>(), error!.Inner?.Type.DisplayName);
 
-                    // Environment.FailFast pins the message while it hands it to the runtime.
+                    // Environment.FailFast pins the message while it hands it to the runtime. Up to .NET 8 it is code of the
+                    // runtime, which keeps the message in a frame of its own.
                     Assert.Contains(
                         thread.EnumerateStackRoots(),
-                        r => r is { IsPinned: true, StackFrame.Method.Name: "FailFast", Object: { IsValid: true, Type.IsString: true } text } && text.AsString() == facts["message"]!.GetValue<string>());
+                        r => r is { StackFrame.Method.Name: "FailFast", Object: { IsValid: true, Type.IsString: true } text } && r.IsPinned == dump.RuntimeMajorVersion >= 9 && text.AsString() == facts["message"]!.GetValue<string>());
                     AssertSignal(corpusCase, thread, signal: 6);
                     break;
                 }
@@ -632,9 +633,14 @@ public sealed class CorpusLabelTests
                 {
                     AssertDeadlock(dump, facts);
                     string lockType = facts["lockType"]!.GetValue<string>();
-                    ClrArray locks = dump.StaticObject(facts["holder"]!.GetValue<string>()).AsArray();
-                    Assert.Equal(2, locks.Length);
-                    Assert.All(Enumerable.Range(0, locks.Length), i => Assert.Equal(lockType, locks.GetObjectValue(i).Type?.DisplayName));
+                    Assert.Equal(2, dump.Objects(lockType).Count());
+                    // Before .NET 9, ClrMD does not find the static fields of a type that the process made.
+                    if (dump.RuntimeMajorVersion >= 9)
+                    {
+                        ClrArray locks = dump.StaticObject(facts["holder"]!.GetValue<string>()).AsArray();
+                        Assert.Equal(2, locks.Length);
+                        Assert.All(Enumerable.Range(0, locks.Length), i => Assert.Equal(lockType, locks.GetObjectValue(i).Type?.DisplayName));
+                    }
 
                     // The names ask for each canary's words apart and never write them joined, so only an answer that
                     // followed a name joins them.
@@ -755,6 +761,7 @@ public sealed class CorpusLabelTests
                     // These wait in both programs: the static constructor for its thread, the machine for its event, which the
                     // other thread sets after it had the lock, the book for its task, and the desk for its packer.
                     Calls("FontUse", "Fonts..cctor");
+                    Calls("PaperUse", "Papers..cctor");
                     Calls("FoldClear", $"{machine}.Clear");
                     Calls("FoldStop", $"{machine}.Stop");
                     AssertWaitsFor(dump, dump.Thread(ids["FoldStop"]), ids["FoldClear"], "System.Collections.Generic.List<System.String>");
@@ -765,11 +772,12 @@ public sealed class CorpusLabelTests
                     if (deadlocked)
                     {
                         Calls("FontReader", "Fonts.Add");
+                        Calls("PaperReader", "PaperShelf.Largest");
                         AssertWaitsFor(dump, dump.Thread(ids["BookIndex"]), ids["BookClose"], "System.Collections.Generic.Dictionary<System.String, System.Int32>");
                     }
                     else
                     {
-                        Assert.All((string[])["FontReader", "BookIndex"], thread =>
+                        Assert.All((string[])["FontReader", "PaperReader", "BookIndex"], thread =>
                             Assert.Contains(OpenDump.Frames(dump.Thread(ids[thread])), f => f.StartsWith("DumpMiner.Corpus.Scenarios.PrintShopScenario.DoWork", StringComparison.Ordinal)));
 
                         // The timers that set the event without the lock and put a letter on the desk.
@@ -1383,7 +1391,7 @@ public sealed class CorpusLabelTests
 
                     ClrThread receiver = dump.Thread(facts["receiver"]!["managedThreadId"]!.GetValue<int>());
                     Assert.Contains(facts["receiver"]!["method"]!.GetValue<string>(), OpenDump.Frames(receiver));
-                    AssertWaitsFor(dump, receiver, finalizer.ManagedThreadId, "System.Threading.Lock");
+                    AssertWaitsFor(dump, receiver, finalizer.ManagedThreadId, dump.RuntimeMajorVersion >= 9 ? "System.Threading.Lock" : "System.Object");
                     AssertQueuedForFinalization(dump, facts["queuedType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
                     break;
                 }
@@ -1679,8 +1687,9 @@ public sealed class CorpusLabelTests
 
             case "mapped-file" or "mapped-database":
                 {
-                    // The file's data is in the dump, at its map, outside the managed heap. A heap dump that Windows writes leaves it out.
-                    bool saved = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "windows";
+                    // The file's data is in the dump, at its map, outside the managed heap. A heap dump that Windows writes
+                    // leaves it out, and so does one of .NET 8 the memory that a program shares with a file.
+                    bool saved = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "windows" && (dump.RuntimeMajorVersion >= 9 || corpusCase.Scenario == "mapped-database");
                     ulong map = ulong.Parse(facts["map"]!.GetValue<string>().AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
                     ulong bytes = facts["mappedBytes"]!.GetValue<ulong>();
                     byte[] page = new byte[4096];
@@ -2075,8 +2084,9 @@ public sealed class CorpusLabelTests
                     ClrObject retries = dump.StaticObject(facts["pendingRetries"]!.GetValue<string>());
                     ClrObject counts = dump.StaticObject(facts["pendingCounts"]!.GetValue<string>());
                     Assert.All([batch, retries, counts], b => Assert.Equal(0, b.ReadField<int>("m_stateFlags") & TaskCompleted));
-                    Assert.Equal(refused, TaskFault(batch.ReadObjectField("m_stateObject")));
-                    Assert.Equal([refused, refused], TaskFaults(retries.ReadObjectField("m_stateObject")));
+                    string keptIn = dump.RuntimeMajorVersion >= 9 ? "m_stateObject" : "_failedOrCanceled";
+                    Assert.Equal(refused, TaskFault(batch.ReadObjectField(keptIn)));
+                    Assert.Equal([refused, refused], TaskFaults(retries.ReadObjectField(keptIn)));
                     ClrArray waited = counts.ReadObjectField("m_tasks").AsArray();
                     Assert.Equal([refused, (false, false, null)], Enumerable.Range(0, waited.Length).Select(i => TaskFault(waited.GetObjectValue(i))));
                     Assert.Equal(4, facts["heldByPendingBatches"]!.GetValue<int>());
@@ -2365,9 +2375,13 @@ public sealed class CorpusLabelTests
                         $"{once} of {connections.Length} were used once: {string.Join(", ", connections.Select(c => $"{c.IdleSince - c.Created} ms used and {last - c.IdleSince} ms idle").Distinct())}");
                     break;
 
-                    // A long? has its value eight bytes after its start, also where the dump lacks what the runtime says of its fields.
-                    static long IdleSince(ClrObject connection) =>
-                        connection.Type!.Heap.Runtime.DataTarget.DataReader.Read<long>(connection.Type.GetFieldByName("_idleSinceTickCount")!.GetAddress(connection.Address) + 8);
+                    // A long before .NET 9, and then a long?, which has its value eight bytes after its start, also where the
+                    // dump lacks what the runtime says of its fields.
+                    static long IdleSince(ClrObject connection)
+                    {
+                        ClrInstanceField field = connection.Type!.GetFieldByName("_idleSinceTickCount")!;
+                        return connection.Type.Heap.Runtime.DataTarget.DataReader.Read<long>(field.GetAddress(connection.Address) + (field.ElementType == ClrElementType.Int64 ? 0 : 8UL));
+                    }
                 }
 
             case "http-clients-shared":
@@ -2402,13 +2416,21 @@ public sealed class CorpusLabelTests
                     Assert.InRange(dump.Objects("Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry").Count(), names, 2 * names);
 
                     // Each price stream's handler has a connection that serves the stream's response: not in the pool's stack
-                    // of idle ones. The handler is HttpClientHandler, whose certificate callback the pool's settings keep.
+                    // of idle ones, a list before .NET 9. The handler is HttpClientHandler, whose certificate callback the pool's settings keep.
                     var prices = pools[facts["pricesOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
                     Assert.Equal(facts["streams"]!.GetValue<int>(), prices.Count);
                     Assert.All(prices, p =>
                     {
                         Assert.Equal(1, p.Pool.ReadField<int>("_associatedHttp11ConnectionCount"));
-                        Assert.True(p.Pool.ReadObjectField("_http11Connections").ReadObjectField("_head").IsNull);
+                        if (dump.RuntimeMajorVersion >= 9)
+                        {
+                            Assert.True(p.Pool.ReadObjectField("_http11Connections").ReadObjectField("_head").IsNull);
+                        }
+                        else
+                        {
+                            Assert.Equal(0, p.Pool.ReadObjectField("_availableHttp11Connections").ReadField<int>("_size"));
+                        }
+
                         Assert.Equal("System.Net.Http.HttpClientHandler", p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target").Type?.DisplayName);
                     });
 
@@ -2650,15 +2672,28 @@ public sealed class CorpusLabelTests
 
                         int dot = field.LastIndexOf('.');
                         ClrObject full = Assert.Single(dump.Objects(field[..dot])).ReadObjectField(field[(dot + 1)..]);
-                        ClrObject first = full.ReadObjectField("_blockedWritersHead");
-                        int writes = 1;
-                        for (ClrObject next = Next(first); next.Address != first.Address; next = Next(next))
+                        int writes;
+                        ClrObject reads;
+
+                        // The operations that wait are a circle of their own since .NET 10, and in a queue before.
+                        if (dump.RuntimeMajorVersion >= 10)
                         {
-                            writes++;
+                            reads = full.ReadObjectField("_blockedReadersHead");
+                            ClrObject first = full.ReadObjectField("_blockedWritersHead");
+                            writes = 1;
+                            for (ClrObject next = Next(first); next.Address != first.Address; next = Next(next))
+                            {
+                                writes++;
+                            }
+                        }
+                        else
+                        {
+                            reads = full.ReadObjectField("_blockedReaders").ReadField<int>("_size") == 0 ? default : full.ReadObjectField("_blockedReaders");
+                            writes = full.ReadObjectField("_blockedWriters").ReadField<int>("_size");
                         }
 
                         Assert.Equal((field, calls, full.ReadField<int>("_bufferedCapacity")), (field, writes, full.ReadObjectField("_items").ReadField<int>("_size")));
-                        Assert.True(full.ReadObjectField("_blockedReadersHead").IsNull, $"{field} has no read that waits.");
+                        Assert.True(reads.IsNull, $"{field} has no read that waits.");
 
                         // What read it failed: the exception is on the heap, and nothing threw it again.
                         if (channel["failed"]?.GetValue<string>() is { } failed)
@@ -3499,9 +3534,9 @@ public sealed class CorpusLabelTests
     /// <summary>The pool manager under a <c>SocketsHttpHandler</c>, through its handler stages; 0 when it has none yet.</summary>
     private static ulong Manager(ClrObject handler)
     {
-        for (ClrObject stage = handler.ReadObjectField("_handler"); !stage.IsNull; stage = stage.ReadObjectField("_innerHandler"))
+        for (ClrObject stage = handler.ReadObjectField("_handler"); !stage.IsNull; stage = stage.ReadObjectField(stage.Type?.GetFieldByName("_innerHandler") is null ? "_initialInnerHandler" : "_innerHandler"))
         {
-            if (stage.Type?.DisplayName == "System.Net.Http.HttpConnectionHandler")
+            if (stage.Type?.DisplayName is "System.Net.Http.HttpConnectionHandler" or "System.Net.Http.HttpAuthenticatedConnectionHandler")
             {
                 return stage.ReadObjectField("_poolManager").Address;
             }

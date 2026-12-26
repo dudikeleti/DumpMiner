@@ -10,7 +10,7 @@
     <OutputType>Exe</OutputType>
     <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
     <TargetFramework />
-    <TargetFrameworks>net11.0;net10.0;net11.0-windows;net10.0-windows;net48</TargetFrameworks>
+    <TargetFrameworks>net11.0;net10.0;net8.0;net11.0-windows;net10.0-windows;net48</TargetFrameworks>
     <!-- Every operating system builds the Windows targets, so that restore and the lock file are the same everywhere. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RootNamespace>DumpMiner.Corpus</RootNamespace>
@@ -23,6 +23,7 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <Import Project="../OlderRuntime.props" />
   <Import Project="../RuntimeAsync.props" />
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
@@ -64,6 +65,11 @@
     <ProjectReference Include="../DumpMiner.CrashPrograms/DumpMiner.CrashPrograms.csproj" />
     <ProjectReference Include="../DumpMiner.CrashPrograms.Debug/DumpMiner.CrashPrograms.Debug.csproj" />
     <ProjectReference Include="../DumpMiner.PracticeDump/DumpMiner.PracticeDump.csproj" />
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <!-- These scenarios write an assembly to a file or a stream, which the runtime can since .NET 9. -->
+    <Compile Remove="Scenarios/PasswordHashingScenario.cs;Scenarios/SignIns.cs;Scenarios/RepeatedAssembliesScenario.cs;Scenarios/Tariffs.cs" />
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">

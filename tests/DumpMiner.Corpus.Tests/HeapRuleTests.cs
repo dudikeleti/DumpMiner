@@ -201,8 +201,9 @@ public sealed class HeapRuleTests
                       from field in type.ThreadStaticFields
                       where field.IsObjectReference || field.ElementType == ClrElementType.Struct
                       from thread in runtime.Threads
-                      where thread.IsAlive && field.IsInitialized(thread)
-                      let slot = field.GetAddress(thread)
+                      where thread.IsAlive
+                      let slot = field.AddressOn(thread)
+                      where slot != 0
                       let value = field.IsObjectReference ? field.ReadObject(thread) : runtime.Heap.GetObject(runtime.DataTarget.DataReader.ReadPointer(slot))
                       where value.IsValid && (field.IsObjectReference || value.Type?.MethodTable == field.Type?.MethodTable)
                       select (Field: $"{type.DisplayName}.{field.Name}", value.Address, Slot: slot)).ToList();

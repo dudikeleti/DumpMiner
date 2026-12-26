@@ -1,0 +1,12 @@
+<Project>
+
+  <!--
+    .NET 8 is out of support, and many of the programs that people take dumps of still run on it. This build hosts the
+    scenarios whose code compiles there; the generator uses it only when its framework is named.
+  -->
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <LangVersion>latest</LangVersion>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
+  </PropertyGroup>
+
+</Project>

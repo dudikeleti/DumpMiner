@@ -274,7 +274,8 @@ internal static class NeedlessRetention
 
         private Finding? OfPart(int node, ClrObject part, long bytes)
         {
-            if (reported.Contains(part.Type!.DisplayName!) || Around(node, part) * 100 < bytes * AroundPercent || !IsInParent(part) || Holders.KeptPlace(part.Address) is not (var chain, { } place) || !IsNew(place.Subject))
+            if (reported.Contains(part.Type!.DisplayName!) || Around(node, part) * 100 < bytes * AroundPercent || !IsInParent(part) || Holders.KeptPlace(part.Address) is not (var chain, { } place) ||
+                IsInDocument(chain) || !IsNew(place.Subject))
             {
                 return null;
             }
@@ -298,6 +299,11 @@ internal static class NeedlessRetention
         // A document leads back to its parts. An object made for each step, such as a scope, only knows the one before it.
         private bool IsInParent(ClrObject part) =>
             ParentOf(part.Type!)!.ReadObject(part.Address, interior: false) is { IsValid: true } parent && _heap.FindPath(parent.Address, part.Address) is not null;
+
+        // The place holds another part, which leads to this one: what holds this one as well, such as a slot of a stack that
+        // its method is done with, is what makes the parts after it look like its own.
+        private bool IsInDocument(RootChain chain) =>
+            chain.Path.SkipLast(1).Select(a => _heap.GetObject(a).Type).OfType<ClrType>().DistinctBy(static t => t.MethodTable).Any(static t => KindOfType(t) == Kind.Part);
 
         // The bytes of the parts that only this one keeps alive and that are not in it: its parent, the parts next to it.
         private long Around(int node, ClrObject part) =>

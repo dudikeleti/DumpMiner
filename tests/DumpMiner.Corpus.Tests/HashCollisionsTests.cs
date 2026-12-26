@@ -116,7 +116,14 @@ public sealed class HashCollisionsTests
 
         Assert.Equal(new HashSpread(stops, stops / perStreet, perStreet), HashSpread.Read(tables.ReadObjectField("_stops"), Cancellation));
         Assert.Equal(new HashSpread(keys["_vans"]!.GetValue<int>(), 1, keys["_vans"]!.GetValue<int>()), HashSpread.Read(tables.ReadObjectField("_vans"), Cancellation));
-        Assert.All(["_parcels", "_shifts", "_shelves", "_weights"], field => Assert.InRange(HashSpread.Read(tables.ReadObjectField(field), Cancellation)!.Value.Sharing, 1, 1.01));
+        Assert.All(["_parcels", "_shifts", "_weights"], field => Assert.InRange(HashSpread.Read(tables.ReadObjectField(field), Cancellation)!.Value.Sharing, 1, 1.01));
+
+        // The code that .NET gives a struct that has none of its own: up to .NET 8 the bits of its two numbers, one over the
+        // other, are all of it.
+        int shelves = keys["_shelves"]!.GetValue<int>();
+        double sharing = corpusCase.RuntimeMajorVersion >= 9 ? 1
+            : Enumerable.Range(0, shelves).CountBy(static i => (i / 100) ^ (i % 100)).Sum(static c => (double)c.Value * c.Value) / shelves;
+        Assert.InRange(HashSpread.Read(tables.ReadObjectField("_shelves"), Cancellation)!.Value.Sharing, sharing, sharing * 1.01);
         Assert.Null(HashSpread.Read(tables, Cancellation));
     }
 

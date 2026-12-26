@@ -405,7 +405,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         foreach (ClrThread thread in runtime.Threads)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (thread.IsAlive && field.IsInitialized(thread) && field.ReadObject(thread) is { IsValid: true } state &&
+            if (thread.IsAlive && field.ObjectOn(thread) is { IsValid: true } state &&
                 state.TryReadObjectField("workStealingQueue", out ClrObject queue) && queue.IsValid)
             {
                 owners.TryAdd(queue.Address, thread);

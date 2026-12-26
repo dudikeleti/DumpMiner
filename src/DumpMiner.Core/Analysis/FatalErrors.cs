@@ -225,7 +225,7 @@ internal static class FatalErrors
         && (crash.Code != SigAbrt
             || NativeMethod(activity.Frames) is not null
                 && Caller(activity.Frames, FatalErrorKind.NativeCrash) is not { Type.DisplayName: "System.Runtime.EH" }
-                && !CaughtExceptions.IsAtThrow(activity.Frames, activity.Thread.LastThrown, out _));
+                && !CaughtExceptions.IsAtThrow(session: null, activity.Frames, activity.Thread.LastThrown, out _));
 
     /// <summary>
     /// Whether the thread's innermost frame is a managed method that has a name. A walk that starts in the runtime's own
@@ -263,19 +263,15 @@ internal static class FatalErrors
     {
         foreach (ClrStackFrame frame in frames)
         {
-            if (frame.Kind != ClrStackFrameKind.ManagedMethod)
-            {
-                continue;
-            }
-
-            if (frame.Method is not { } method || !ClrMapping.IsCoreLibrary(method))
-            {
-                return false;
-            }
-
-            if (IsFailFast(method))
+            // Up to .NET 8 the method is code of the runtime itself, whose frame has its name.
+            if (frame.Method is { } method && IsFailFast(method))
             {
                 return true;
+            }
+
+            if (frame.Kind == ClrStackFrameKind.ManagedMethod && (frame.Method is not { } other || !ClrMapping.IsCoreLibrary(other)))
+            {
+                return false;
             }
         }
 
@@ -457,15 +453,15 @@ internal static class FatalErrors
 
     /// <summary>
     /// The message given to <c>Environment.FailFast</c>: the string that a frame of <c>Environment.FailFast</c> pins
-    /// while it passes the text to the runtime. Null when no frame pins exactly one string, as when the caller gave no
-    /// message, or the dump does not hold the string.
+    /// while it passes the text to the runtime, or, up to .NET 8, that the runtime's own frame for it keeps. Null when no
+    /// frame has exactly one string, as when the caller gave no message, or the dump does not hold the string.
     /// </summary>
     private static string? FailFastMessage(ClrThread thread)
     {
         ClrObject? pinned = null;
         foreach (ClrStackRoot root in ThreadWalk.Roots(thread))
         {
-            if (root is not { IsPinned: true, StackFrame.Method: { } method } || !IsFailFast(method) || root.Object is not { IsValid: true, Type.IsString: true } text)
+            if (root is not { StackFrame: { Method: { } method } frame } || !(root.IsPinned || frame.Kind == ClrStackFrameKind.Runtime) || !IsFailFast(method) || root.Object is not { IsValid: true, Type.IsString: true } text)
             {
                 continue;
             }

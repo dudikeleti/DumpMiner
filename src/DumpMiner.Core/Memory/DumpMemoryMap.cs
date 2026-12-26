@@ -96,6 +96,8 @@ internal sealed class DumpMemoryMap
     /// <summary>Offset of fs_base in a 64-bit x64 elf_prstatus: pr_reg starts at 112, and fs_base is its 22nd register.</summary>
     private const int StatusThreadPointer = 112 + (21 * 8);
 
+    // What the runtime names the memory that it maps twice, once to run and once to write.
+    private const string DoubleMapped = "/memfd:doublemapper";
     private const int MaxIndexBytes = 256 * 1024 * 1024;
     private const ulong DefaultPageSize = 0x1000;
     private const ulong MachOArm64PageSize = 0x4000;
@@ -481,7 +483,11 @@ internal sealed class DumpMemoryMap
         // A kernel-written core also lists the reserved (no access) mappings, such as the gaps a shared library leaves
         // between its segments, which are file mappings too. The rest of a file mapping is committed and backed by
         // the file; a loaded segment outside every file mapping is private memory.
-        AddressRanges reserved = AddressRanges.From(loads.Where(static l => !l.Accessible).Select(static l => l.Range));
+        // The runtime reserves more of the memory that it maps twice, for its code, than it uses, and up to .NET 8
+        // createdump lists all of that as file mappings: no file holds what it did not write of them.
+        AddressRanges reserved = whole
+            ? AddressRanges.From(files.Where(static f => f.Name.StartsWith(DoubleMapped, StringComparison.Ordinal)).Select(static f => f.Range)).Subtract(AddressRanges.From(loads.Select(static l => l.Range)))
+            : AddressRanges.From(loads.Where(static l => !l.Accessible).Select(static l => l.Range));
         AddressRanges mapped = AddressRanges.From(files.Select(static f => f.Range)).Subtract(reserved);
         var regions = new List<MapRegion>();
         int cursor = 0;

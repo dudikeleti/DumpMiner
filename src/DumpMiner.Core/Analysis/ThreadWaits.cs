@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
 using Microsoft.Diagnostics.Runtime;
@@ -114,7 +115,7 @@ internal sealed class ThreadWaits
         }
 
         List<(ThreadActivity Activity, ClrObject Lock, bool Writes)> slim = [];
-        List<(ThreadActivity Activity, ClrType User)> uninitialized = [];
+        List<(ThreadActivity Activity, ClrMethod User, bool Waits)> uninitialized = [];
         foreach (ThreadActivity activity in activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -130,9 +131,9 @@ internal sealed class ThreadWaits
             {
                 AddJoin(activity);
             }
-            else if (UserOfUninitialized(activity) is { } user)
+            else if (UserOfUninitialized(activity) is var (user, waits))
             {
-                uninitialized.Add((activity, user));
+                uninitialized.Add((activity, user, waits));
             }
             else
             {
@@ -268,22 +269,30 @@ internal sealed class ThreadWaits
     }
 
     /// <summary>
-    /// The type of the method that uses a type whose static constructor has not ended, where the thread waits in the
-    /// runtime for that: null when it does not. From .NET 9 on the runtime waits in a method of its own.
+    /// The method that may use a type whose static constructor has not ended, and whether the thread is known to wait in the
+    /// runtime for that; null when it does not. From .NET 9 on the runtime waits in a method of its own. Before, compiled
+    /// code calls a helper of the runtime, which no frame names, and which can be another one.
     /// </summary>
-    private static ClrType? UserOfUninitialized(ThreadActivity activity)
+    private static (ClrMethod Method, bool Waits)? UserOfUninitialized(ThreadActivity activity)
     {
+        if (activity.Frames is [{ Kind: ClrStackFrameKind.Runtime, FrameName: HeapGraph.HelperFrame, Method: null }, { Kind: ClrStackFrameKind.ManagedMethod, Method: { } calling }, ..])
+        {
+            return (calling, false);
+        }
+
         ClrMethod[] methods = [.. activity.Frames.Select(static f => f.Method).OfType<ClrMethod>()];
         return methods is [{ Type.Name: "System.Runtime.CompilerServices.InitHelpers" }, ..]
-            ? methods.FirstOrDefault(static m => m.Type.Name?.StartsWith("System.Runtime.CompilerServices.", StringComparison.Ordinal) == false)?.Type
-            : null;
+            && methods.FirstOrDefault(static m => m.Type.Name?.StartsWith("System.Runtime.CompilerServices.", StringComparison.Ordinal) == false) is { } user
+                ? (user, true)
+                : null;
     }
 
     /// <summary>
     /// Who runs the static constructor that each of these threads waits for: a thread whose stack holds the constructor. Of
-    /// several, the one that initializes the type whose own method waits.
+    /// several, the one that initializes the type that the waiting method uses. So does a thread that is not known to wait:
+    /// a method cannot have used the type while another thread initializes it.
     /// </summary>
-    private void AddStaticConstructors(List<(ThreadActivity Activity, ClrType User)> waiting, IReadOnlyList<ThreadActivity> activities)
+    private void AddStaticConstructors(List<(ThreadActivity Activity, ClrMethod User, bool Waits)> waiting, IReadOnlyList<ThreadActivity> activities)
     {
         if (waiting.Count == 0)
         {
@@ -292,14 +301,23 @@ internal sealed class ThreadWaits
 
         (ClrThread Thread, ClrType Type)[] running =
             [.. activities.SelectMany(static a => a.Frames.Select(static f => f.Method).OfType<ClrMethod>().Where(static m => m.Name == ".cctor").Select(m => (a.Thread, m.Type)))];
-        foreach ((ThreadActivity activity, ClrType user) in waiting)
+        CodeReader? code = null;
+        foreach ((ThreadActivity activity, ClrMethod user, bool waits) in waiting)
         {
             (ClrThread Thread, ClrType Type)[] others = [.. running.Where(r => r.Thread.Address != activity.Thread.Address)];
-            if ((others.Length == 1 ? others : [.. others.Where(r => r.Type.MethodTable == user.MethodTable || r.Type.Name == user.Name)]) is [var (thread, type)])
+            if ((waits && others.Length == 1 ? others : [.. others.Where(r => Uses(user, r.Type))]) is [var (thread, type)])
             {
                 Add(new(activity.Thread, thread, WaitKind.StaticConstructor, Object: null, ForGood: true) { Initialized = type });
             }
         }
+
+        // Its own methods wait before they run, and any other where it reads or writes a static field of the type.
+        bool Uses(ClrMethod method, ClrType type) =>
+            method.Type.MethodTable == type.MethodTable
+            || method.Type.Name is { } name && name == type.Name
+            || _session is not null && (code ??= new CodeReader(_session, _runtime)).Method(method) is { } il
+                && il.Operations.Any(o => o.Code?.Name is "ldsfld" or "ldsflda" or "stsfld"
+                    && code.Member(il, (int)o.Operand) is { } field && code.DeclaringType(field)?.MethodTable == type.MethodTable);
     }
 
     /// <summary>
@@ -363,12 +381,7 @@ internal sealed class ThreadWaits
         {
             foreach (ClrThread thread in activities.Select(static a => a.Thread))
             {
-                if (!field.IsInitialized(thread))
-                {
-                    continue;
-                }
-
-                ClrObject count = field.ReadObject(thread);
+                ClrObject count = field.ObjectOn(thread);
                 for (int i = 0; i < 64 && count is { IsNull: false, IsValid: true }; i++)
                 {
                     if (count.TryReadField("readercount", out int reads) && reads > 0 && count.TryReadField("lockID", out long id))

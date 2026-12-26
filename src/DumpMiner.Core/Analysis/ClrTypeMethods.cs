@@ -18,7 +18,7 @@ internal static class ClrTypeMethods
         /// </summary>
         public string? DisplayName =>
             type.Name is not { } name ? MetadataNames.Of(type)
-            : name.Contains("<T1", StringComparison.Ordinal) || name.Contains('`') ? MetadataNames.Of(type) ?? name
+            : name.Contains("<T1", StringComparison.Ordinal) || name.Contains('`') || RuntimeNames.IsMisread(name) ? MetadataNames.Of(type) ?? name
             : name.Contains("<*>", StringComparison.Ordinal) && type.IsArray ? name.Replace("<*>", "[*]", StringComparison.Ordinal)
             : name;
 

@@ -18,9 +18,12 @@ namespace DumpMiner.Dumps;
 /// </para>
 /// The runtime's own record of a field says all but the field's name and its declared type
 /// (<see cref="FieldRecordLayout"/>), so ClrMD gets the field from there.
+/// <para>What ClrMD asks the library about a method table goes through here as well, for <see cref="MethodTableCheck"/>.</para>
 /// </summary>
 internal sealed unsafe class FieldRecords : IDisposable
 {
+    private const int GetMethodTableData = 37;
+    private const int GetMethodTableFieldData = 39;
     private const int GetFieldDescData = 42;
 
     // ISOSDacInterface: the three methods of IUnknown and 88 of its own.
@@ -28,7 +31,7 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
-    private const int Done = 0, Failed = unchecked((int)0x80004005);
+    private const int Done = 0, Failed = unchecked((int)0x80004005), InvalidArgument = unchecked((int)0x80070057);
 
     private static readonly ConcurrentDictionary<nint, FieldRecords> OfLibraries = [];
 
@@ -80,11 +83,27 @@ internal sealed unsafe class FieldRecords : IDisposable
         nint* copy = (nint*)NativeMemory.Alloc(Methods, (nuint)sizeof(nint));
         Of(original).CopyTo(new Span<nint>(copy, Methods));
         copy[GetFieldDescData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.FieldDescData*, int>)&Describe;
+        if (!OperatingSystem.IsWindows())
+        {
+            copy[GetMethodTableData] = (nint)(delegate* unmanaged<nint, ulong, void*, int>)&DescribeTable;
+            copy[GetMethodTableFieldData] = (nint)(delegate* unmanaged<nint, ulong, void*, int>)&CountFields;
+        }
+
         return (nint)copy;
     }
 
-    private static bool IsOf(nint original, nint copy) =>
-        Of(original)[..GetFieldDescData].SequenceEqual(Of(copy)[..GetFieldDescData]) && Of(original)[(GetFieldDescData + 1)..].SequenceEqual(Of(copy)[(GetFieldDescData + 1)..]);
+    private static bool IsOf(nint original, nint copy)
+    {
+        for (int i = 0; i < Methods; i++)
+        {
+            if (i is not (GetMethodTableData or GetMethodTableFieldData or GetFieldDescData) && Of(original)[i] != Of(copy)[i])
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     private static ReadOnlySpan<nint> Of(nint table) => new((void*)table, Methods);
 
@@ -98,6 +117,31 @@ internal sealed unsafe class FieldRecords : IDisposable
         : null;
 
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));
+
+    [UnmanagedCallersOnly]
+    private static int DescribeTable(nint library, ulong methodTable, void* data) =>
+        AskOfTable(GetMethodTableData, library, methodTable, data, MethodTableCheck.IsPossible);
+
+    [UnmanagedCallersOnly]
+    private static int CountFields(nint library, ulong methodTable, void* data) =>
+        AskOfTable(GetMethodTableFieldData, library, methodTable, data, static (memory, table) => !MethodTableCheck.IsWithoutClass(memory, table) && MethodTableCheck.IsPossible(memory, table));
+
+    private static int AskOfTable(int method, nint library, ulong methodTable, void* data, Func<IDataReader, ulong, bool> check)
+    {
+        try
+        {
+            if (OfLibraries.TryGetValue(library, out FieldRecords? records) && !check(records._memory, methodTable))
+            {
+                return InvalidArgument;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return Failed;
+        }
+
+        return ((delegate* unmanaged<nint, ulong, void*, int>)(*(nint**)library)[method])(library, methodTable, data);
+    }
 
     [UnmanagedCallersOnly]
     private static int Describe(nint library, ulong field, DacProcess.FieldDescData* data)

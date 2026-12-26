@@ -488,7 +488,7 @@ internal sealed record ThreadActivity(
     private static FrameDescription Describe(ClrStackFrame frame) =>
         frame.Method is { } method
             ? new FrameDescription(
-                StripGenericArguments(method.Type.DisplayName ?? "?"),
+                StripGenericArguments(ClrMapping.DeclaringType(method) ?? "?"),
                 CalledMethod(method.Name) ?? "?",
                 ClrMapping.IsCoreLibrary(method),
                 WaitsForContext: method.Name == "Wait" && ClrMapping.DerivesFrom(method.Type, "System.Threading.SynchronizationContext"),

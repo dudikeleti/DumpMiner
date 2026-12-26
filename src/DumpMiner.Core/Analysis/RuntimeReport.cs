@@ -188,6 +188,13 @@ public sealed record RuntimeReport
             Layout = MethodTableLayouts.Read(runtime, type, version),
             Struct = new StructShapes(session, objects).OfType(type),
         };
+        if (runtimeType.Statics.Concat(runtimeType.ThreadStatics).Any(static f => f.Values.Any(static v => v.NotRead)))
+        {
+            notes.Add(StaticStorage.Of(runtime).IsKnown(type)
+                ? "The thread-static fields are not read: before .NET 9 the runtime's data access library cannot be asked for those of a module that keeps no object in one, or whose file is missing."
+                : "The static fields are not read: before .NET 9 the runtime keeps those of a generic type, and of a type made while the process ran, in a place that DumpMiner does not look up.");
+        }
+
         if (runtimeType.ThreadStatics.Any(static f => f.Values.Count >= MaxThreads))
         {
             notes.Add(string.Create(CultureInfo.InvariantCulture, $"A thread-static field lists its values on the first {MaxThreads} threads that have one."));
@@ -447,15 +454,16 @@ public sealed record RuntimeReport
         public StaticField Static(ClrStaticField field)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            bool known = StaticStorage.Of(runtime).IsKnown(field.ContainingType);
             List<StaticValue> values = [];
             ClrType? structType = null;
             foreach (ClrAppDomain domain in runtime.AppDomains)
             {
-                ulong at = field.GetAddress(domain);
+                ulong at = known ? field.GetAddress(domain) : 0;
                 values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } && at != 0 ? field.ReadStruct(domain).Address : 0, ref structType) with
                 {
                     Domain = Hex.Address(domain.Address),
-                    Initialized = field.IsInitialized(domain),
+                    Initialized = known ? field.IsInitialized(domain) : null,
                 });
             }
 
@@ -467,6 +475,11 @@ public sealed record RuntimeReport
             cancellationToken.ThrowIfCancellationRequested();
             List<StaticValue> values = [];
             ClrType? structType = null;
+            if (!StaticStorage.Of(runtime).IsKnown(field))
+            {
+                return Field(field, structType, [Read(field, 0, 0, ref structType)]);
+            }
+
             foreach (ClrThread thread in runtime.Threads)
             {
                 ulong at = field.GetAddress(thread);
@@ -838,16 +851,23 @@ public sealed record StaticValue
     /// <summary>The application domain of a static field's value; null for a thread-static field.</summary>
     public required string? Domain { get; init; }
 
-    /// <summary>The managed ID of the thread of a thread-static field's value; null for a static field.</summary>
+    /// <summary>The managed ID of the thread of a thread-static field's value; null for a static field, and when the field was not read.</summary>
     public required int? ManagedThreadId { get; init; }
 
     /// <summary>The operating system's ID of that thread; null for a static field.</summary>
     public required uint? OSThreadId { get; init; }
 
-    /// <summary>Whether the runtime ran the type's static constructor in the domain; null for a thread-static field.</summary>
+    /// <summary>
+    /// Whether the runtime ran the type's static constructor in the domain; null for a thread-static field, and when the field was
+    /// not read, which a note of the report explains.
+    /// </summary>
     public required bool? Initialized { get; init; }
 
-    /// <summary>Where the value is; null when the runtime has not made room for it.</summary>
+    /// <summary>Whether the field was not looked at, so that no location does not say that it has none.</summary>
+    [JsonIgnore]
+    internal bool NotRead => Location is null && Initialized is null;
+
+    /// <summary>Where the value is; null when the runtime has not made room for it, and when the field was not read.</summary>
     public required string? Location { get; init; }
 
     /// <summary>What the field holds.</summary>

@@ -69,10 +69,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   when its registration is disposed, and says what each thread of the cycle waits
   for. So `Task.WaitAll` under a lock that the tasks need is a deadlock in the
   report, where it was lock contention before. It also follows a thread that waits for a
-  static constructor that another one runs, on .NET 9 and later, and a task that waits
-  for its child tasks. A deadlock through an event or a semaphore is found when the
-  program's code shows that only a thread of the cycle can give the signal, with medium
-  confidence ([DM0003](docs/rules/DM0003.md)).
+  static constructor that another one runs, and a task that waits for its child tasks.
+  A deadlock through an event or a semaphore is found when the program's code shows that
+  only a thread of the cycle can give the signal, with medium confidence
+  ([DM0003](docs/rules/DM0003.md)).
 - DM0100 finds leaks through subscriptions that are not events: callbacks registered
   with a cancellation token and never disposed, linked cancellation token sources
   among them, observers of an Rx subject, recipients of the MVVM Toolkit's
@@ -609,6 +609,31 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
   or a handler without `leave`, and no longer reports a method that works as broken
   because its local variables' signature, or a method it calls, was added too.
+- DM0106 reads the HTTP handlers of .NET 6 to 8. On .NET 6 and 7 it failed or
+  missed most dropped handlers. On .NET 8 it missed the ones that only idle
+  connections kept, and counted a handler as dropped while a response was still
+  read from it.
+- On Linux, a dump of .NET 8 or an earlier runtime could end the engine that reads it, so
+  most rules said nothing: always when the program uses Entity Framework Core and a rule
+  read its thread-static fields, and now and then in any other program. The runtime's data access
+  library follows null pointers there: for the thread-static fields of a module that keeps
+  no object in one, for the heap's free space, and for some addresses that are no objects.
+  It is no longer asked for these.
+- On .NET 8 and earlier, `runtime` could show the value of another type's field for a
+  static field of a generic type, or of a type made while the program ran. The runtime
+  keeps those elsewhere, so they are now shown as not read, and a note says why.
+- In dumps of .NET 8 and earlier, DM0013 called `Environment.FailFast` a crash in native
+  code, without its message, and DM0001 took an exception for a handled one while the catch
+  block that threw it again with `throw;` still ran. The runtime of these versions does both
+  in code of its own, which leaves other frames on the stack.
+- On Linux, `memory` counted all that .NET 8 and earlier reserve for compiled code as
+  committed, up to 750 KiB more than was in use.
+- In a Windows heap dump, `disasm` and `method` lacked the machine code of a generic method,
+  or of the stub that resumes an async method on .NET 11, when it was compiled ahead of time
+  into the file of another module.
+- A generic type with an array of another generic type among its arguments could be shown
+  with a part of its name twice, as in `Table<Pool<Item[]>[], Shop>Order, Shop`. ClrMD loses
+  its place in such a name, so it is read from the metadata now.
 
 ## [2.2.0] - 2026-12-23
 
