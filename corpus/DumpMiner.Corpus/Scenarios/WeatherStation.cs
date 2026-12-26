@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Net;
 using System.Net.Sockets;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -209,6 +210,43 @@ internal sealed partial class ProbeHandle : IDriverHandle
     [SuppressGCTransition]
     [LibraryImport("kernel32", EntryPoint = "Sleep")]
     private static partial void SleepWindows(uint milliseconds);
+}
+
+/// <summary>A rain gauge that is reached over the network and is told when nobody needs it any more.</summary>
+internal sealed class RainGauge
+{
+    private static readonly Lazy<TcpListener> Gauges = new(static () =>
+    {
+        var gauges = new TcpListener(IPAddress.Loopback, 0);
+        gauges.Start();
+        return gauges;
+    });
+
+    private static readonly List<Socket> Accepted = [];
+    private readonly Socket _socket = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+
+    public RainGauge()
+    {
+        _socket.Connect((IPEndPoint)Gauges.Value.LocalEndpoint);
+        Accepted.Add(Gauges.Value.AcceptSocket());
+
+        // The socket's own finalizer must not run before this object's.
+        GC.SuppressFinalize(_socket);
+        GC.SuppressFinalize(_socket.SafeHandle);
+    }
+
+    // The defect: a gauge that went out of order never answers, and nothing limits the wait.
+    ~RainGauge()
+    {
+        _socket.Send("OFF\n"u8);
+        Goodbye.Set();
+        var answer = new byte[16];
+        _socket.Receive(answer);
+        _socket.Dispose();
+    }
+
+    /// <summary>A finalizer told its gauge, and is about to wait for the answer.</summary>
+    public static ManualResetEventSlim Goodbye { get; } = new();
 }
 
 /// <summary>A chart of readings; it has a finalizer, so it waits for the finalizer thread.</summary>

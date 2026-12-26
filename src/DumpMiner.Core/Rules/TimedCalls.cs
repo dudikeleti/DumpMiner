@@ -47,7 +47,16 @@ internal sealed record TimedCallList(List<TimedCall> Calls, HashSet<int> Loops);
 /// <param name="Undecided">What timers that fire once call, or resume, whose code would show whether it starts them again or loops, but is missing.</param>
 /// <param name="Missing">The files of the program with that code, which neither the dump nor this machine has.</param>
 /// <param name="Timers">How many of the periodic timers run until something stops them.</param>
-internal sealed record TimedCallsFound(TimedCallList Repeated, TimedCallList Undecided, IReadOnlyCollection<string> Missing, int Timers);
+/// <param name="Abandoned">The calls that wait for the next time in a loop although the client whose request they serve has gone.</param>
+/// <param name="AbandonedNotChecked">How many more requests without a client wait for a delay, in code of <c>Missing</c> that would show whether it loops.</param>
+internal sealed record TimedCallsFound(TimedCallList Repeated, TimedCallList Undecided, IReadOnlyCollection<string> Missing, int Timers, IReadOnlyList<AbandonedRequest> Abandoned, int AbandonedNotChecked);
+
+/// <summary>A request whose client has gone, which the program still works on in a loop.</summary>
+/// <param name="Request">The web server's object for the connection or stream.</param>
+/// <param name="Call">The call that loops.</param>
+/// <param name="Method">Its method.</param>
+/// <param name="IsDelay">Whether it awaits a delay, rather than a periodic timer.</param>
+internal readonly record struct AbandonedRequest(ClrObject Request, ClrObject Call, string Method, bool IsDelay);
 
 /// <summary>
 /// Reads what timers call again and again: the periodic ones of the runtime's queues, whichever class of .NET or of Rx the
@@ -79,6 +88,8 @@ internal sealed class TimedCalls
     private readonly RepeatingCode? _code;
     private readonly TimedCallList _repeated = new([], []);
     private readonly TimedCallList _undecided = new([], []);
+    private readonly List<AbandonedRequest> _abandoned = [];
+    private readonly HashSet<ulong> _abandonedNotChecked = [];
 
     private TimedCalls(RuleContext context, AsyncRoles roles)
     {
@@ -114,7 +125,7 @@ internal sealed class TimedCalls
         }
 
         timers += calls.AddDispatcherTimers(cancellationToken) + calls.AddFormsTimers(cancellationToken);
-        return new TimedCallsFound(calls._repeated, calls._undecided, calls._code?.Missing ?? [], timers);
+        return new TimedCallsFound(calls._repeated, calls._undecided, calls._code?.Missing ?? [], timers, calls._abandoned, calls._abandonedNotChecked.Count);
     }
 
     /// <inheritdoc cref="TimedCall.MethodOn"/>
@@ -360,6 +371,8 @@ internal sealed class TimedCalls
         List<int> endedBy = state.TryReadObjectField("_owner", out ClrObject periodicTimer) && _graph.NodeOf(periodicTimer.Address) is >= 0 and var owner ? [owner] : [];
         (ClrObject[] Objects, ClrObject Call, string Method)? outermost = null;
         bool? loops = kind == TimedCallKind.Loop;
+        (ClrObject Call, string Method)? looping = null;
+        bool notTold = false;
         for (int i = 0; i < MaxCalls; i++)
         {
             endedBy.Add(_graph.NodeOf(call.Address));
@@ -370,8 +383,32 @@ internal sealed class TimedCalls
 
             if (ClrTasks.AsyncMethod(name) is { } method)
             {
-                outermost = ClrTasks.IsProgramMethod(method) && ObjectsOf(call) is { Length: > 0 } runsOn ? (runsOn, call, method) : null;
-                loops = loops == true ? true : loops | _code!.WaitsInLoop(call);
+                bool isOfProgram = ClrTasks.IsProgramMethod(method);
+                outermost = isOfProgram && ObjectsOf(call) is { Length: > 0 } runsOn ? (runsOn, call, method) : null;
+                loops = Loops(_code!.WaitsInLoop(call));
+                looping ??= loops == true && isOfProgram ? (call, method) : null;
+
+                // The web server awaits what serves a request, however the program came to it.
+                if ((looping is not null || notTold) && ClrWebServer.RequestOf(call) is { } request)
+                {
+                    AddIfAbandoned(request);
+                    return;
+                }
+            }
+            else if (call.Type is { } type && ClrTasks.IsRuntimeAsyncTask(type))
+            {
+                // Such a call keeps each of its methods, without a name for what the method runs on.
+                outermost = null;
+                foreach (SuspendedMethod suspended in _context.RuntimeAsync.Of(call)?.Methods ?? [])
+                {
+                    loops = Loops(_code!.WaitsInLoop(suspended));
+                    looping ??= loops == true && suspended is { IsAsync: true, Name: { } suspendedName } && ClrTasks.IsProgramMethod(suspendedName) ? (suspended.Continuation, suspendedName) : null;
+                    if ((looping is not null || notTold) && ClrWebServer.RequestOf(suspended) is { } request)
+                    {
+                        AddIfAbandoned(request);
+                        return;
+                    }
+                }
             }
 
             ClrObject[] waiting = [.. AsyncSnapshot.Continuations(call).Take(2)];
@@ -380,7 +417,17 @@ internal sealed class TimedCalls
                 break;
             }
 
-            if (waiting is not [{ Type: { } waitingType } only] || !ClrTasks.IsTask(waitingType) || _graph.NodeOf(only.Address) < 0)
+            if (waiting is not [var only])
+            {
+                return;
+            }
+
+            if (only.Type?.DisplayName == ClrTasks.RuntimeAsyncTaskContinuation && only.TryReadObjectField("RuntimeAsyncTask", out ClrObject resumed) && resumed.IsValid)
+            {
+                only = resumed;
+            }
+
+            if (only.Type is not { } waitingType || !ClrTasks.IsTask(waitingType) || _graph.NodeOf(only.Address) < 0)
             {
                 return;
             }
@@ -392,6 +439,29 @@ internal sealed class TimedCalls
         {
             calls.Loops.UnionWith(endedBy);
             calls.Calls.AddRange(loop.Objects.Select(o => new TimedCall(new ListedHandler(list, item, o, WitnessOf(_graph.NodeOf(o.Address), item), endedBy), loop.Method, kind, queue)));
+        }
+
+        bool? Loops(bool? waitsInLoop)
+        {
+            notTold |= waitsInLoop is null;
+            return loops == true ? true : loops | waitsInLoop;
+        }
+
+        void AddIfAbandoned(ClrObject request)
+        {
+            if (!ClrWebServer.HasClientGone(request))
+            {
+                return;
+            }
+
+            if (looping is { } endless)
+            {
+                _abandoned.Add(new AbandonedRequest(request, endless.Call, endless.Method, kind == TimedCallKind.DelayLoop));
+            }
+            else
+            {
+                _abandonedNotChecked.Add(request.Address);
+            }
         }
     }
 
@@ -410,9 +480,11 @@ internal sealed class TimedCalls
 
                 switch (_roles.Of(child))
                 {
-                    case AsyncRole.Call:
+                    // A runtime-async call is its task, which what waits for the signal leads to: the other objects each keep one
+                    // of its methods.
+                    case AsyncRole.Call when _graph.Type(child) is { } type && !ClrTasks.IsRuntimeAsyncContinuation(type):
                         return _heap.GetObject(_graph.Address(child));
-                    case AsyncRole.Link when links.Count < MaxLinks:
+                    case AsyncRole.Call or AsyncRole.Link when links.Count < MaxLinks && (_roles.Of(child) == AsyncRole.Link || _graph.Type(child)?.DisplayName == ClrTasks.RuntimeAsyncTaskContinuation):
                         links.Add(child);
                         break;
                 }

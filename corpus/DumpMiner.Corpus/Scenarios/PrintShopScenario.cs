@@ -17,6 +17,7 @@ internal sealed class PrintShopScenario : Scenario
     private static readonly TimeSpan Work = TimeSpan.FromMinutes(30);
 
     private static System.Threading.Timer? s_switch;
+    private static System.Threading.Timer? s_mail;
 
     private readonly bool _deadlocked;
     private readonly bool _bindery;
@@ -52,10 +53,11 @@ internal sealed class PrintShopScenario : Scenario
     public static PrintShopScenario DeadlockedInBindery { get; } = new(
         "deadlock-through-signals",
         "Deadlocks through a static constructor, an event and a child task",
-        "Three circles in the print shop's bindery. FontUse runs the static constructor of Fonts, which joins FontReader, which calls " +
+        "Four circles in the print shop's bindery. FontUse runs the static constructor of Fonts, which joins FontReader, which calls " +
         "a method of Fonts and so waits for the static constructor to end. FoldClear holds the lock of a FoldingMachine's sheets and waits " +
         "for the event _stopped, which only Stop sets, and FoldStop waits in Stop for that lock. BookClose holds the jobs' lock " +
-        "and waits for a task that has ended but for its child, which waits for the lock on the thread BookIndex.",
+        "and waits for a task that has ended but for its child, which waits for the lock on the thread BookIndex. DeskClose joins DeskPack, " +
+        "which waits for a book on a PackingDesk, and puts the last one there only after that.",
         deadlocked: true,
         bindery: true);
 
@@ -63,7 +65,8 @@ internal sealed class PrintShopScenario : Scenario
         "signals-in-progress",
         "The waits of deadlock-through-signals, which something else ends (trap)",
         "The threads of deadlock-through-signals wait in the same calls, but FontReader and BookIndex work for half an hour and need " +
-        "nothing that is held, and a timer stops the machine, a StitchingMachine, with SwitchOff, which sets the event without the lock. " +
+        "nothing that is held, a timer stops the machine, a StitchingMachine, with SwitchOff, which sets the event without the lock, and " +
+        "another timer puts a letter on the desk, a MailDesk. " +
         "A deadlock finding is a false positive.",
         deadlocked: false,
         bindery: true);
@@ -116,7 +119,8 @@ internal sealed class PrintShopScenario : Scenario
         ReadFonts();
         ClearMachine();
         CloseBook();
-        return [["FontUse", "FontReader"], ["FoldClear", "FoldStop"], ["BookClose", "BookIndex"]];
+        CloseDesk();
+        return [["FontUse", "FontReader"], ["FoldClear", "FoldStop"], ["BookClose", "BookIndex"], ["DeskClose", "DeskPack"]];
     }
 
     private JsonNode Circle(string[] threads) => new JsonObject
@@ -341,6 +345,30 @@ internal sealed class PrintShopScenario : Scenario
             TaskScheduler.Default)));
         indexing.Wait();
         WaitUntilBlocked(close);
+    }
+
+    private void CloseDesk()
+    {
+        var packing = new PackingDesk();
+        var mail = new MailDesk();
+        Thread pack = Run("DeskPack", () => _ = _deadlocked ? packing.Take() : mail.Take());
+        Thread close = Run("DeskClose", () =>
+        {
+            if (_deadlocked)
+            {
+                packing.Close(pack);
+            }
+            else
+            {
+                mail.Close(pack);
+            }
+        });
+        if (!_deadlocked)
+        {
+            s_mail = new System.Threading.Timer(static desk => ((MailDesk)desk!).Put("the evening mail"), mail, Work, Timeout.InfiniteTimeSpan);
+        }
+
+        WaitUntilBlocked(pack, close);
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

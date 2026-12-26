@@ -68,10 +68,11 @@ internal sealed class HttpClientMisuseRule : IRule
             + "to that origin still in use, and names the program's async methods whose running calls, or the "
             + "System.Net.Http calls they await, hold two or more different ones of them. It also "
             + $"reports a table that keeps {MinHandlers} or more handlers to one origin, but whose keys never match, so that no "
-            + "look-up finds the client made before: half of them or more have the same content as another one. .NET Framework, "
+            + "look-up finds the client made before: half of them or more have the same content as another one, and handlers in use "
+            + "of which nearly all opened a connection, used it for a moment and left it idle since, as those of finished work do. .NET Framework, "
             + "whose HttpClient pools connections in another way, is not checked, so the problem is not ruled out there.",
         MessageFormat = CompositeFormat.Parse("{0} HttpClient handlers, each with its own connection pool to {1}, were dropped: a handler made for each use, whose connections no other request reuses."),
-        OtherMessageFormats = [Channels, LostClients.Message],
+        OtherMessageFormats = [Channels, LostClients.Message, UsedOnceClients.Message, UsedOnceClients.ChannelsMessage],
     };
 
     private static readonly CompositeFormat Channels =
@@ -162,7 +163,7 @@ internal sealed class HttpClientMisuseRule : IRule
             .ToList();
         var reported = ranked.TakeWhile(static g => g.Value.Dropped.Count >= MinHandlers).Take(MaxFindings).ToList();
         var unreadable = new Unreadable(found.Unreadable + uncounted, stages.Unreadable, handlers.Values.Count(static h => h.State == State.Unreadable), rotated.Unreadable);
-        List<Finding> lost =
+        List<Finding> kept =
         [
             .. LostClients.Find(
                 context,
@@ -170,7 +171,17 @@ internal sealed class HttpClientMisuseRule : IRule
                 MinHandlers,
                 cancellationToken).Take(MaxFindings - reported.Count),
         ];
-        if (reported.Count + lost.Count == 0)
+
+        // An origin whose dropped handlers are reported, or whose clients a table loses, has its cause.
+        HashSet<string> named = [.. reported.Select(static g => g.Origin)];
+        if (kept.Count == 0)
+        {
+            kept.AddRange(UsedOnceClients.Find(
+                context, found.Pools, groups.Where(g => !named.Contains(g.Key.Origin)).Select(static g => (g.Key.Origin, g.Key.OfChannels, g.Value.InUse)), stages, cancellationToken)
+                .Take(MaxFindings - reported.Count));
+        }
+
+        if (reported.Count + kept.Count == 0)
         {
             string notFound = NotFound(ranked.Count == 0 ? null : (ranked[0].Origin, ranked[0].Value.Dropped.Count), handlers.Values, unreadable);
             return ManyInUse(context, groups.Select(static g => (g.Key.Origin, g.Value.InUse)), stages, cancellationToken) is var (many, place)
@@ -207,7 +218,7 @@ internal sealed class HttpClientMisuseRule : IRule
         string? doubt = DoubtGivenStackGaps(
             unreadable.Total > 0 ? $"{unreadable} could not be read, so a count may miss handlers, or include rotated ones." : null,
             heap.UnscannedStacks);
-        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.OfChannels, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt)), .. lost]);
+        return new Detected([.. reported.Select((g, i) => Report(context, g.Origin, g.Identity, g.OfChannels, g.Value, methods.GetValueOrDefault(i), caveatIds, confidence, doubt)), .. kept]);
     }
 
     // A client for each of many users, or one that finished work still keeps: the dump does not tell which, but each has

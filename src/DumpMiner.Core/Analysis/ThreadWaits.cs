@@ -68,6 +68,7 @@ internal sealed class ThreadWaits
 
     private const string Slim = "System.Threading.ReaderWriterLockSlim";
     private const uint WaitingWriters = 0x40000000;
+    private const uint SlimReadersMask = 0x0FFFFFFF;
 
     // The methods of a task that run its work, and those of an async call, which is a task too, that resume it.
     private static readonly HashSet<string> RunningMethods = new(StringComparer.Ordinal)
@@ -84,6 +85,7 @@ internal sealed class ThreadWaits
     private readonly Dictionary<ulong, ClrThread> _byAddress = [];
     private readonly Dictionary<ulong, List<ThreadWait>> _waits = [];
     private readonly List<(ClrThread Thread, string File)> _signalsNotRead = [];
+    private readonly Dictionary<ulong, (ClrObject Lock, List<ClrThread> Waiters)> _passing = [];
 
     /// <param name="runtime">The runtime.</param>
     /// <param name="session">The open dump, whose code tells whether a wait has a timeout; null when a test has none.</param>
@@ -177,6 +179,12 @@ internal sealed class ThreadWaits
         }
     }
 
+    /// <summary>
+    /// The <c>ReaderWriterLockSlim</c> objects that nobody holds though threads wait for them, each with those: one thread has
+    /// just left it, and the next one has not entered it yet.
+    /// </summary>
+    public IEnumerable<(ClrObject Lock, IReadOnlyList<ClrThread> Waiters)> PassingSlimLocks => _passing.Values.Select(static p => (p.Lock, (IReadOnlyList<ClrThread>)p.Waiters));
+
     /// <summary>The <c>ReaderWriterLockSlim</c> that a thread waits to enter, and whether as a writer, which needs every reader gone.</summary>
     private static (ClrObject Lock, bool Writes)? SlimLockOf(ThreadActivity activity)
     {
@@ -220,7 +228,13 @@ internal sealed class ThreadWaits
                 continue;
             }
 
-            if (writes || Entered(activity, "TryEnterUpgradeableReadLockCore"))
+            bool upgrades = Entered(activity, "TryEnterUpgradeableReadLockCore");
+            if (writer <= 0 && upgrader <= 0 && (writes ? owners & SlimReadersMask : owners & WaitingWriters) == 0)
+            {
+                (_passing.TryGetValue(slim.Address, out var free) ? free : _passing[slim.Address] = (slim, [])).Waiters.Add(activity.Thread);
+            }
+
+            if (writes || upgrades)
             {
                 if (_byManagedId.TryGetValue(upgrader, out ClrThread? upgradeable))
                 {

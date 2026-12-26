@@ -253,6 +253,44 @@ internal static class ClrHttp
     }
 
     /// <summary>
+    /// When the first of a pool's idle connections was opened and when one of them last ended a request, in milliseconds
+    /// of the clock that <c>Environment.TickCount64</c> reads; null when it has none, or they don't say.
+    /// </summary>
+    public static (long Opened, long LastUsed)? IdleTimes(ClrObject pool)
+    {
+        (long Opened, long LastUsed)? times = null;
+        foreach (ClrObject connection in IdleConnections(pool))
+        {
+            if (!connection.TryReadField("_creationTickCount", out long opened) || IdleSince(connection) is not { } lastUsed)
+            {
+                return null;
+            }
+
+            times = times is var (first, last) ? (Math.Min(first, opened), Math.Max(last, lastUsed)) : (opened, lastUsed);
+        }
+
+        return times;
+
+        // A long? since .NET 9, a long before.
+        static long? IdleSince(ClrObject connection)
+        {
+            if (connection.Type?.GetFieldByName("_idleSinceTickCount") is not { } field)
+            {
+                return null;
+            }
+
+            if (field.ElementType == ClrElementType.Int64)
+            {
+                return connection.TryReadField("_idleSinceTickCount", out long ticks) ? ticks : null;
+            }
+
+            return field.IsValueType && connection.ReadValueTypeField(field) is var value && value.Type?.GetFieldByName("value") is not null && value.ReadField<bool>("hasValue")
+                ? value.ReadField<long>("value")
+                : null;
+        }
+    }
+
+    /// <summary>
     /// How many HTTP/1.1 connections a pool has when that is as many as its handler allows and each of them serves a
     /// request, so that the next request waits for one; null when it is not so, or the counts cannot be read.
     /// </summary>
@@ -359,6 +397,12 @@ internal static class ClrHttp
 
         return new RotatedHandlers(managers, unreadable);
     }
+
+    /// <summary>
+    /// Whether a table is the one in which <c>IHttpClientFactory</c> keeps the handler of each named client: a program
+    /// that asks for a new name each time gets a new handler each time.
+    /// </summary>
+    public static bool IsOfClientFactory(ClrObject table) => table.Type?.DisplayName?.Contains("ActiveHandlerTrackingEntry", StringComparison.Ordinal) == true;
 
     /// <summary>
     /// The pool manager under an <c>HttpClient</c> or a handler, following the handlers each wraps; null when the chain

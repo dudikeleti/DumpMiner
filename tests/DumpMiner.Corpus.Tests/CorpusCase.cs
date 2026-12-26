@@ -543,7 +543,7 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     {
         var (type, member) = SplitMember(fieldId);
         ClrType clrType = Type(type) ?? throw new InvalidOperationException($"Type {type} is not in the dump.");
-        return clrType.GetStaticFieldByName(member) ?? throw new InvalidOperationException($"{type} has no static field {member}.");
+        return clrType.GetStaticFieldByName(member) ?? clrType.GetStaticFieldByName($"<{member}>k__BackingField") ?? throw new InvalidOperationException($"{type} has no static field {member}.");
     }
 
     /// <summary>

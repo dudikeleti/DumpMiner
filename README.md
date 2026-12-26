@@ -362,6 +362,11 @@ report what the command-line tool reports on every dump.
 including with the rules of each case's problem held out
 ([details](docs/investigate.md#measuring-investigations)).
 
+The corpus shows that the rules find the forms of a problem they were written
+for, not how many others there are. That was measured for 2.3.0 on programs that
+no rule was developed on, and the rules missed 26 of 68 problems: see
+[what the rules miss](docs/rules/README.md#what-the-rules-miss).
+
 ## Documentation
 
 | | |

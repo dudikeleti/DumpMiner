@@ -518,7 +518,10 @@ internal sealed record ThreadActivity(
             !parameters.Contains("CancellationToken", StringComparison.Ordinal);
     }
 
-    private static bool IsTaskWait(string type, string method) => TaskWaits.TryGetValue(type, out var methods) && methods.Contains(method);
+    // ToBlockingEnumerable is an iterator, into which the compiler can inline the wait of the class made for it. Its name,
+    // <ToBlockingEnumerable>d__3<T>, has lost what looks like type arguments.
+    private static bool IsTaskWait(string type, string method) => (TaskWaits.TryGetValue(type, out var methods) && methods.Contains(method)) ||
+        (method == "MoveNext" && type.StartsWith("System.Threading.Tasks.TaskAsyncEnumerableExtensions+d__", StringComparison.Ordinal));
 
     private static Blocking BlockingOf(string type, string method) => (type, method) switch
     {
@@ -586,6 +589,7 @@ internal sealed record ThreadActivity(
         ["System.Threading.Tasks.Task"] = FrozenSet.Create(
             "Wait", "WaitAll", "WaitAny", "InternalWait", "InternalWaitCore", "SpinThenBlockingWait", "WaitAllCore",
             "WaitAllBlockingCore", "WaitAnyCore", "GetResultCore", "get_Result"),
+        ["System.Threading.Tasks.TaskAsyncEnumerableExtensions+ManualResetEventWithAwaiterSupport"] = FrozenSet.Create("Wait"), // ToBlockingEnumerable
         ["System.Runtime.CompilerServices.TaskAwaiter"] = AwaiterMethods,
         ["System.Runtime.CompilerServices.ConfiguredTaskAwaitable+ConfiguredTaskAwaiter"] = AwaiterMethods,
         ["System.Runtime.CompilerServices.ValueTaskAwaiter"] = AwaiterMethods,

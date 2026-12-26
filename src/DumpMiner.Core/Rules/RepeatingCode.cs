@@ -28,7 +28,7 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
     private readonly CodeReader _code = new(session, runtime);
     private readonly SortedSet<string> _missing = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<(ulong Method, string Fields), bool?> _starts = [];
-    private readonly Dictionary<(ulong Machine, int State), bool?> _loops = [];
+    private readonly Dictionary<(ulong Method, int Await), bool?> _loops = [];
 
     /// <summary>The program's files with the code that would have told, and that neither the dump nor this machine has.</summary>
     public IReadOnlyCollection<string> Missing => _missing;
@@ -76,6 +76,24 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
             loops = MoveNext(machine.Type.Module, machine.Type.MetadataToken) is { } method ? ILFlow.Of(_code, method) is { } flow && IsInLoop(flow, state)
                 : CodeReader.IsOfProgram(machine.Type.Module) ? NotKnown(machine.Type.Module) : false;
             _loops.Add((machine.Type.MethodTable, state), loops);
+        }
+
+        return loops;
+    }
+
+    /// <summary>The same for a method of the program that runtime async suspended.</summary>
+    public bool? WaitsInLoop(SuspendedMethod suspended)
+    {
+        if (suspended is not { Method: { } method, IlOffset: { } offset } || !CodeReader.IsOfProgram(method.Type.Module))
+        {
+            return false;
+        }
+
+        if (!_loops.TryGetValue((method.MethodDesc, offset), out bool? loops))
+        {
+            loops = _code.Method(method) is not { } read ? _code.Lacks(method) ? NotKnown(method.Type.Module) : false
+                : ILFlow.Of(_code, read) is { } flow && Enumerable.Range(0, read.Operations.Count).LastOrDefault(i => read.Operations[i].Offset <= offset, -1) is >= 0 and var at && flow.Reaches(at, at);
+            _loops.Add((method.MethodDesc, offset), loops);
         }
 
         return loops;

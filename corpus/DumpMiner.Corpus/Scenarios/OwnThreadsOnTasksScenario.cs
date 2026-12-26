@@ -10,6 +10,8 @@ namespace DumpMiner.Corpus.Scenarios;
 internal sealed class OwnThreadsOnTasksScenario(string name, string title, string description, string problem, Func<JsonObject> arrange) : Scenario
 {
     private const int Stations = 5;
+    private const int Clerks = 3;
+    private const int Lorries = 2;
     private const int Belts = 4;
     private const int Tables = 2;
     private const int Lanes = 3;
@@ -21,10 +23,13 @@ internal sealed class OwnThreadsOnTasksScenario(string name, string title, strin
 
     public static OwnThreadsOnTasksScenario AsyncCalls { get; } = new(
         "own-threads-on-async",
-        "Five threads of the program's own, blocked on async calls",
+        "Eight threads of the program's own and two of the pool, blocked on async calls",
         "Five packing stations run on a thread each, which the program started. Each asks for a label with " +
         "CarrierLabels.Request, which blocks on RequestAsync(...).GetAwaiter().GetResult(), and the carrier does not answer: " +
-        "all five stand still. No thread of the pool is blocked, so the pool does not starve.",
+        "all five stand still. Three clerks fill in customs forms on a thread each, with CustomsForms.Fetch, which waits for " +
+        "FetchAsync in a helper, Blocking.Run. Two threads of the pool read the lists of two lorries in Manifests.Load, a loop " +
+        "over ToBlockingEnumerable, which blocks until the async stream gives the next line. Nothing is queued to the pool, so " +
+        "it does not starve.",
         "sync-over-async",
         ArrangeStations);
 
@@ -51,21 +56,37 @@ internal sealed class OwnThreadsOnTasksScenario(string name, string title, strin
     public override bool HasAsyncMethods => true;
 
     public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
-        facts["blockingMethod"] is { } method ? [new ExpectedFinding(Problem, [Subject.Method(method.GetValue<string>())])] : [];
+        facts["blocking"] is not JsonArray blocking ? [] : [.. blocking.Append(facts["poolBlocking"]).Select(b => new ExpectedFinding(Problem, [Subject.Method(b!["method"]!.GetValue<string>())]))];
 
     public override JsonObject Arrange(ScenarioContext context) => _arrange();
 
     private static JsonObject ArrangeStations()
     {
         var labels = new CarrierLabels();
-        List<Thread> threads = Start("Packing station", Stations, new PackingStation(labels).Pack);
-        ScenarioContext.WaitUntil(() => labels.Requests == Stations && threads.All(Waits), "every station waits for a label");
+        var forms = new CustomsForms();
+        var manifests = new Manifests();
+        List<Thread> stations = Start("Packing station", Stations, new PackingStation(labels).Pack);
+        List<Thread> clerks = Start("Customs clerk", Clerks, forms.Fill);
+        for (int lorry = 1; lorry <= Lorries; lorry++)
+        {
+            int number = lorry;
+            _ = Task.Run(() => manifests.Load(number));
+        }
+
+        ScenarioContext.WaitUntil(
+            () => labels.Requests == Stations && forms.Requests == Clerks && manifests.Loading == Lorries && stations.Concat(clerks).All(Waits),
+            "every station waits for a label, every clerk for a form and every list for its next line");
+        ScenarioContext.WaitUntilPoolIsQuiet();
         return new JsonObject
         {
-            ["blockingMethod"] = Namespace + "CarrierLabels.Request",
-            ["asyncForm"] = Namespace + "CarrierLabels.RequestAsync",
-            ["ownThreads"] = Ids(threads),
+            ["blocking"] = new JsonArray(
+                Blocked("CarrierLabels.Request", "CarrierLabels.RequestAsync", stations),
+                Blocked("CustomsForms.Fetch", "CustomsForms.FetchAsync", clerks)),
+            ["poolBlocking"] = new JsonObject { ["method"] = Namespace + "Manifests.Load", ["threads"] = Lorries },
         };
+
+        static JsonObject Blocked(string method, string asyncForm, List<Thread> threads) =>
+            new() { ["method"] = Namespace + method, ["asyncForm"] = Namespace + asyncForm, ["ownThreads"] = Ids(threads) };
     }
 
     private static JsonObject ArrangeBeltsAndTables()

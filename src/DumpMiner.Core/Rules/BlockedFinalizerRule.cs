@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
+using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
 using Microsoft.Diagnostics.Runtime;
@@ -24,7 +26,8 @@ internal sealed class BlockedFinalizerRule : IRule
             + "thread, in managed code or in native code that it called. The runtime runs all finalizers on that one "
             + "thread, so while it waits no other finalizer runs, and every object queued for finalization stays in "
             + "memory with everything it references. A finalizer that calls Thread.Sleep with no timeout, as its code "
-            + "shows, is reported too; one that is only slow, such as one that sleeps for a while, is not.",
+            + "shows, is reported too, and so is one that waits for the other side of a network connection or a pipe to "
+            + "answer with no timeout that the dump shows; one that is only slow, such as one that sleeps for a while, is not.",
         MessageFormat = CompositeFormat.Parse("The finalizer thread is blocked in {0}, waiting for {1}, so no other finalizer can run."),
     };
 
@@ -67,10 +70,14 @@ internal sealed class BlockedFinalizerRule : IRule
             return RuleSupport.UnseenCode(context, "The finalizer thread runs", "whether it is blocked, which blocks every other finalizer,");
         }
 
-        if (sleep is not { ForGood: true } && native is null && (!(finalizer.IsBlocked || looks) || finalizer.Caller is null))
+        PeerWait? peer = PeerWait.Of(finalizer);
+        if (sleep is not { ForGood: true } && native is null && peer is null or { TimeoutMs: > 0 } && (!(finalizer.IsBlocked || looks) || finalizer.Caller is null))
         {
             string reason = finalizer switch
             {
+                { Caller: { } waiting } when peer is { TimeoutMs: { } timeout } => string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"The finalizer thread is running {ClrMapping.MethodName(waiting)}, which waits for {peer.WaitsFor}, not blocked: the socket's timeout of {timeout:N0} ms ends the wait."),
                 { Caller: { } running, Blocking: Blocking.Sleep } when sleep is not null =>
                     $"The finalizer thread is running {ClrMapping.MethodName(running)}, which sleeps, not blocked: nowhere does its code pass Thread.Sleep the infinite timeout as a constant.",
                 { Caller: { } running } => $"The finalizer thread is running {ClrMapping.MethodName(running)}{(finalizer.Blocking == Blocking.Sleep ? ", which sleeps" : "")}, not blocked.",
@@ -86,20 +93,23 @@ internal sealed class BlockedFinalizerRule : IRule
         List<string> evidenceIds = [stackId];
         (string waitsFor, string waitEvidenceId, ClrThread? waitedFor) = native is not null
             ? NativeWaitOf(context, finalizer, native, subjects, evidenceIds)
-            : WaitOf(context, finalizer, sleep, stackId, subjects, evidenceIds);
+            : peer is not null
+                ? (peer.WaitsFor, stackId, null)
+                : WaitOf(context, finalizer, sleep, stackId, subjects, evidenceIds);
         AddWaitersFor(context, finalizer.Thread, subjects, evidenceIds);
 
         Finding finding = context.CreateFinding(
             FindingRole.Cause,
             Severity.High,
-            Confidence.High,
+            peer is null ? Confidence.High : Confidence.Medium,
             arguments:
             [
                 new MessageArgument { Text = finalizerName, EvidenceId = stackId },
                 new MessageArgument { Text = waitsFor, EvidenceId = waitEvidenceId },
             ],
             subjects: subjects,
-            evidenceIds: evidenceIds);
+            evidenceIds: evidenceIds,
+            doubt: peer?.Doubt);
 
         // A deadlock that holds what the finalizer waits for is why the finalizer is blocked.
         Subject? owner = waitedFor is null ? null : Subject.Thread(waitedFor.ManagedThreadId);
@@ -278,5 +288,53 @@ internal sealed class BlockedFinalizerRule : IRule
         }
 
         return false;
+    }
+
+    /// <summary>A wait for the other side of a network connection or a pipe. Only that side, or a timeout, ends it.</summary>
+    /// <param name="WaitsFor">What the wait is for, as the message says it.</param>
+    /// <param name="TimeoutMs">The timeout that ends it; null when there is none, or the dump does not show it.</param>
+    /// <param name="Doubt">Why the finding is not certain.</param>
+    private sealed record PeerWait(string WaitsFor, int? TimeoutMs, string Doubt)
+    {
+        private const string Socket = "System.Net.Sockets.Socket";
+
+        private static readonly FrozenDictionary<(string Type, string Method), string> Calls = new Dictionary<(string, string), string>
+        {
+            [(Socket, "Receive")] = "the other side of a network connection to answer",
+            [(Socket, "ReceiveFrom")] = "a network message to arrive",
+            [(Socket, "ReceiveMessageFrom")] = "a network message to arrive",
+            [(Socket, "Accept")] = "another program to connect",
+            [("System.IO.Pipes.PipeStream", "ReadCore")] = "the other side of a pipe to answer",
+            [("System.IO.Pipes.PipeStream", "Read")] = "the other side of a pipe to answer",
+            [("System.IO.Pipes.PipeStream", "ReadByte")] = "the other side of a pipe to answer",
+            [("System.IO.Pipes.NamedPipeServerStream", "WaitForConnection")] = "another program to connect to a pipe",
+        }.ToFrozenDictionary();
+
+        /// <summary>The wait of a finalizer's synchronous call; null when it does not wait for another side.</summary>
+        public static PeerWait? Of(ThreadActivity finalizer)
+        {
+            // HttpClient ends a synchronous call of its own accord.
+            if (finalizer is not { WaitsFor: WaitTarget.Io, Caller: not null } || finalizer.Frames.Any(static f => f.Method?.Type.Name == "System.Net.Http.HttpMessageInvoker"))
+            {
+                return null;
+            }
+
+            string? waitsFor = finalizer.Frames
+                .Take(finalizer.CallerIndex)
+                .Select(static f => f.Method is { Name: { } name, Type.Name: { } type } ? Calls.GetValueOrDefault((type, name)) : null)
+                .FirstOrDefault(static c => c is not null);
+            if (waitsFor is null)
+            {
+                return null;
+            }
+
+            // Outside Windows .NET itself keeps a socket's timeout; Windows keeps it in the operating system, out of the dump.
+            const string open = "One dump cannot show how long the other side takes";
+            int? timeout = finalizer.CalledObject(Socket) is { } socket && socket.TryReadObjectField("_handle", out ClrObject handle)
+                && handle.TryReadField("_receiveTimeout", out int read) ? read : null;
+            return timeout is null && waitsFor.Contains("network", StringComparison.Ordinal)
+                ? new PeerWait(waitsFor, null, $"{open}, and this one does not show whether the socket has a timeout that ends the wait.")
+                : new PeerWait(waitsFor, timeout > 0 ? timeout : null, $"{open}.");
+        }
     }
 }

@@ -50,11 +50,13 @@ internal sealed class TimerLeakRule : IRule
             + "and the timers of a WPF, Avalonia or Windows Forms user interface. It also reports at least 100 "
             + "CancellationTokenSource objects that were dropped without Dispose before their time-out went off, when they keep "
             + "at least 16 MiB and 10% of the live heap alive until then, and at least 20 objects of one type that only their own "
-            + "threads still work on while the program keeps others of that type. An object that anything in "
+            + "threads still work on while the program keeps others of that type, 100 that only timers which fire once and are set for a "
+            + "minute or longer still keep while the program keeps a few others, and at least 50 web requests without a client that a loop with a "
+            + "delay still serves. An object that anything in "
             + "use references does not count, nor does one whose timer something in use can still stop, or that an async call "
             + "waits for. A lambda stands for the object it runs for. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("{0} objects that nothing in use references stay alive only because periodic timers that call {1} hold them."),
-        OtherMessageFormats = [ByStartingAgain, ByLoop, ByDelayLoop, DroppedTimeOuts.Message, DroppedTimeOuts.MessageWithCallback, DroppedWorkers.Message],
+        OtherMessageFormats = [ByStartingAgain, ByLoop, ByDelayLoop, DroppedTimeOuts.Message, DroppedTimeOuts.MessageWithCallback, OutlivedTimers.Message, AbandonedRequests.Message, DroppedWorkers.Message],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -73,12 +75,17 @@ internal sealed class TimerLeakRule : IRule
         var roles = new AsyncRoles(heap, graph);
         TimedCallsFound found = TimedCalls.Find(context, queues, roles, cancellationToken);
         LeaksByMethod leaks = Leaks(found.Repeated);
-        string[] gapIds = [.. NotChecked(context, Leaks(found.Undecided).Found.Sum(static l => l.Subscribers.Count), found.Missing, out string? notChecked), .. StackGapEvidence(context, heap)];
+        string[] gapIds = [.. NotChecked(context, Leaks(found.Undecided).Found.Sum(static l => l.Subscribers.Count), found, out string? notChecked), .. StackGapEvidence(context, heap)];
+        Finding[] timeOuts = [.. DroppedTimeOuts.Find(context, queues, roles, MinObjects, gapIds, cancellationToken)];
         Finding[] others =
         [
-            .. (DroppedWorkers.Find(context, roles, gapIds, cancellationToken) is { } workers ? [workers] : Enumerable.Empty<Finding>())
-                .Concat(DroppedTimeOuts.Find(context, queues, roles, MinObjects, gapIds, cancellationToken))
-                .Take(MaxFindings - leaks.Found.Count),
+            .. new[]
+            {
+                DroppedWorkers.Find(context, roles, gapIds, cancellationToken),
+
+                // A time-out that is reported for the memory it keeps would be found again by what it works on.
+                timeOuts.Length == 0 ? OutlivedTimers.Find(context, queues, roles, MinObjects, gapIds, cancellationToken) : null,
+            }.OfType<Finding>().Concat(AbandonedRequests.Find(context, found.Abandoned, gapIds)).Concat(timeOuts).Take(MaxFindings - leaks.Found.Count),
         ];
         if (leaks.Found.Count + others.Length == 0)
         {
@@ -137,29 +144,30 @@ internal sealed class TimerLeakRule : IRule
     }
 
     /// <summary>
-    /// The objects that only timers which fire once keep alive, when neither the dump nor this machine has the code that
-    /// would show whether they do it again: as a sentence for a message, null when there are none, and as evidence.
+    /// The objects that only timers which fire once keep alive, and the requests without a client that wait for one, when
+    /// neither the dump nor this machine has the code that would show whether they do it again: as a sentence for a
+    /// message, null when there are none, and as evidence.
     /// </summary>
-    private static string[] NotChecked(RuleContext context, int objects, IReadOnlyCollection<string> missing, out string? sentence)
+    private static string[] NotChecked(RuleContext context, int objects, TimedCallsFound found, out string? sentence)
     {
-        if (objects == 0)
-        {
-            sentence = null;
-            return [];
-        }
-
-        string held = $"{Count(objects)} objects that nothing in use references stay alive only because timers that fire once will call them or resume their methods";
-        string why = $"neither the dump nor this machine has the code of {RuleSupport.List([.. missing])}, which would show whether that goes on and on";
-        sentence = $"{held}, but {why}.";
+        int requests = found.AbandonedNotChecked >= AbandonedRequests.MinRequests ? found.AbandonedNotChecked : 0;
+        string why = $"neither the dump nor this machine has the code of {RuleSupport.List([.. found.Missing])}, which would show whether that goes on and on";
+        (string Name, int Value, string Held)[] waiting =
+        [
+            ("timers-not-checked", objects, $"{Count(objects)} objects that nothing in use references stay alive only because timers that fire once will call them or resume their methods"),
+            ("requests-not-checked", requests, $"{Count(requests)} web requests whose clients have gone wait for a timer that fires once"),
+        ];
+        waiting = [.. waiting.Where(static w => w.Value > 0)];
+        sentence = waiting.Length == 0 ? null : string.Join(" ", waiting.Select(w => $"{w.Held}, but {why}."));
         return
         [
-            context.AddEvidence(new CounterEvidence
+            .. waiting.Select(w => context.AddEvidence(new CounterEvidence
             {
-                Title = $"{held}, and are not reported: {why}",
-                Name = "timers-not-checked",
-                Value = objects,
+                Title = $"{w.Held}, and are not reported: {why}",
+                Name = w.Name,
+                Value = w.Value,
                 Unit = CounterUnit.Count,
-            }),
+            })),
         ];
     }
 

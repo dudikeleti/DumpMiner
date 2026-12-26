@@ -92,6 +92,53 @@ internal sealed class ILFlow
         return false;
     }
 
+    /// <summary>
+    /// Whether control can come to <paramref name="to"/> from the start of the method without passing <paramref name="at"/>.
+    /// An operation in a catch block counts as one that it can come to, and no other effect of an exception is followed.
+    /// </summary>
+    public bool ComesBefore(int to, int at)
+    {
+        if (at == 0)
+        {
+            return false;
+        }
+
+        if (Method.Regions.Any(r => r.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter && Method.Operations[to].Offset is var offset && offset >= r.HandlerOffset && offset < r.HandlerOffset + r.HandlerLength))
+        {
+            return true;
+        }
+
+        Dictionary<int, List<int>> afterFinally = AfterFinally();
+        HashSet<int> seen = [0];
+        Stack<int> open = new([0]);
+        while (open.TryPop(out int from))
+        {
+            if (from == to)
+            {
+                return true;
+            }
+
+            foreach (int after in Next(from))
+            {
+                if (after != at && seen.Add(after))
+                {
+                    open.Push(after);
+                }
+            }
+        }
+
+        return false;
+
+        // What leaves a protected region runs its finally block first.
+        IEnumerable<int> Next(int index)
+        {
+            ILOperation operation = Method.Operations[index];
+            return operation.Code == OpCodes.Endfinally ? afterFinally.Where(a => a.Value.Contains(index)).Select(static a => a.Key)
+                : operation.Code == OpCodes.Leave || operation.Code == OpCodes.Leave_S ? [Method.IndexOf(Leaves(operation).Select(static r => r.HandlerOffset).FirstOrDefault(operation.Targets[0]))]
+                : After(index);
+        }
+    }
+
     /// <summary>Whether control gets to an operation only when a value was found to be null.</summary>
     public bool RunsWhenNull(int index, ILExpression value) =>
         Conditions(index).Where(c => ILExpression.Same(c.Value, value)).Select(static c => !c.IsSet).FirstOrDefault();
@@ -520,15 +567,13 @@ internal sealed class ILFlow
     private Dictionary<int, List<int>> AfterFinally()
     {
         Dictionary<int, List<int>> from = [];
-        ExceptionRegion[] regions = [.. Method.Regions.Where(static r => r.Kind == ExceptionRegionKind.Finally)];
-        foreach (ILOperation leave in regions.Length == 0 ? [] : Method.Operations.Where(static o => o.Code == OpCodes.Leave || o.Code == OpCodes.Leave_S))
+        foreach (ILOperation leave in Method.Operations.Where(static o => o.Code == OpCodes.Leave || o.Code == OpCodes.Leave_S))
         {
-            int target = leave.Targets[0];
-            int[] next = [.. regions.Where(r => IsIn(leave.Offset, r) && !IsIn(target, r)).Select(static r => r.HandlerOffset), target];
-            for (int i = 0; i < next.Length - 1; i++)
+            ExceptionRegion[] left = [.. Leaves(leave)];
+            for (int i = 0; i < left.Length; i++)
             {
-                ExceptionRegion block = Array.Find(regions, r => r.HandlerOffset == next[i]);
-                int to = Method.IndexOf(next[i + 1]);
+                ExceptionRegion block = left[i];
+                int to = Method.IndexOf(i + 1 < left.Length ? left[i + 1].HandlerOffset : leave.Targets[0]);
                 if (!from.TryGetValue(to, out List<int>? ends))
                 {
                     from.Add(to, ends = []);
@@ -540,6 +585,12 @@ internal sealed class ILFlow
         }
 
         return from;
+    }
+
+    // The regions whose finally blocks run when the code leaves them here, from the innermost to the outermost.
+    private IEnumerable<ExceptionRegion> Leaves(ILOperation leave)
+    {
+        return Method.Regions.Where(r => r.Kind == ExceptionRegionKind.Finally && IsIn(leave.Offset, r) && !IsIn(leave.Targets[0], r));
 
         static bool IsIn(int offset, ExceptionRegion region) => offset >= region.TryOffset && offset < region.TryOffset + region.TryLength;
     }

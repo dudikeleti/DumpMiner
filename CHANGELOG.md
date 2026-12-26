@@ -87,7 +87,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   threads that wait for a `System.Threading.Lock` so busy that the dump caught it
   between two owners, threads that wait for a `Mutex`, with a name or without
   one, and threads that wait for a `SemaphoreSlim` that the program uses as a lock. It
-  reported none of them, and said of the last two that no thread waits for a lock.
+  reported none of them, and said of the last two that no thread waits for a lock. The
+  writer of a `ReaderWriterLockSlim` can be a thread in upgradeable mode, and the dump can
+  catch that lock too between two owners ([DM0004](docs/rules/DM0004.md)).
 - DM0105 finds leaks through more than periodic timers of `System.Threading` and
   `System.Timers`: timers of `TimeProvider` and of Rx, `DispatcherTimer` of WPF and
   Avalonia, `System.Windows.Forms.Timer`, timers that fire once and whose method
@@ -100,6 +102,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   disposed, when they keep much memory alive until it goes off, and objects that the
   program dropped while the threads they started still work on them, when it keeps others
   of their type ([DM0105](docs/rules/DM0105.md)).
+- DM0105 also finds objects that the program is done with and that only a timer which goes off
+  later still keeps, such as the time limits of orders that were paid long ago, and web
+  requests whose clients have left while a loop with a delay still serves them
+  ([DM0105](docs/rules/DM0105.md#requests-whose-clients-have-gone)).
 - DM0110, a new rule: many items that wait in a queue without a limit, such as an
   unbounded channel, a dataflow block without a `BoundedCapacity` or a
   `BlockingCollection` without a capacity, and keep much of the heap alive. DM0101 does
@@ -108,14 +114,30 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - DM0100 also finds channels that a table of the program still fills though nothing reads
   them any more, such as those of browsers that listened to a stream of events and left
   ([DM0100](docs/rules/DM0100.md#channels-whose-readers-have-left)).
+- DM0100 finds leaks of few objects per event: it counts the handlers of an event that many
+  objects have together, and 10 subscribers are enough when they hold much of the heap. It
+  also finds objects that only a `GCHandle` keeps alive, which nothing freed
+  ([DM0100](docs/rules/DM0100.md#objects-behind-gc-handles)).
 - DM0101 also finds large tables whose entries no look-up finds again, since their keys
   are compared by reference: a class without `Equals`, or a record with an array in it,
   that is made anew for each request. It reads the keys and says how many different
   contents they have. It covers `ConcurrentDictionary`, and tables that entries are
   removed from. `PriorityQueue` and the sorted collections are now looked at too
   ([DM0101](docs/rules/DM0101.md#entries-that-no-look-up-finds-again)).
+- DM0101 also finds what only grows and is no collection: a chain of objects that each keep
+  the one before them, a `StringBuilder` that is only appended to, and a table of
+  `TaskCompletionSource` objects that nobody completed and nothing awaits
+  ([DM0101](docs/rules/DM0101.md#structures-without-a-count-of-changes)).
+- DM0102 says why memory that a root keeps is not needed, as a cause and no longer as a note,
+  in four cases: a collection that was emptied and kept its arrays, an `AsyncLocal` value in
+  the execution context of a timer or a loop, an exception kept in a field, and one element
+  whose parent leads to its whole document
+  ([DM0102](docs/rules/DM0102.md#memory-that-nothing-uses)).
 - DM0106 finds a table that keeps `HttpClient`s to use them again but never does, for
   the same reason ([DM0106](docs/rules/DM0106.md#clients-in-a-table-whose-keys-never-match)).
+- DM0106 also finds an `HttpClient` for each use when nothing dropped them, as when finished
+  jobs keep them: each opened a connection, used it for a moment and left it idle since
+  ([DM0106](docs/rules/DM0106.md#clients-that-were-used-once)).
 - What a variable of `Main` holds counts as kept by the program, as what a static field
   holds does: DM0100, DM0101, DM0106 and DM0110 took it for work in progress and left it
   out.
@@ -148,22 +170,31 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   names what keeps the responses. It also finds calls and threads that wait for a process
   to end whose redirected output nothing reads, with low confidence
   ([DM0010](docs/rules/DM0010.md)).
+- DM0010 finds calls that wait behind an item that no linked Dataflow block takes, and calls
+  that wait for an answer while the question is still in a `StreamWriter` that nothing
+  flushed ([DM0010](docs/rules/DM0010.md)).
 - DM0005 finds two waits of the finalizer thread that do not look like one: for a
   lock inside a native library, such as the one SQLite holds for a connection
   while a query runs, and for a socket that it closes and another thread still
-  uses. On Linux with glibc it names the thread that holds the native lock. It
+  uses. It also reports a finalizer that waits for another program's answer on a socket or
+  a pipe. On Linux with glibc it names the thread that holds the native lock. It
   also names the thread that a finalizer joins or whose task it waits for, the
   threads that wait for a lock the finalizer holds, and the type of an object
   that inherits its finalizer ([DM0005](docs/rules/DM0005.md)).
 - DM0006 also finds two or more threads that the program started itself and that a
   method blocks until its own async form completes, such as a `Dispose` that waits for
-  `DisposeAsync`. Threads that are there to wait, as the main thread of a console app
+  `DisposeAsync`, also when a helper of the program does the waiting. A loop over
+  `ToBlockingEnumerable` counts as a blocked thread too. Threads that are there to wait, as the main thread of a console app
   or one that runs an async loop, are still not reported
   ([DM0006](docs/rules/DM0006.md)).
 - DM0008 also finds 50 or more threads of the thread pool that one method blocks at
   the same time, such as a `Parallel.ForEach` without a limit over synchronous HTTP
   calls with the pool's minimum raised. It names the call and the method that holds
   the loop ([DM0008](docs/rules/DM0008.md)).
+- DM0008 also finds 20 or more threads of a library's objects that the program forgot to
+  dispose, such as an `EventLoopScheduler` of Rx for each call: only the thread still knows
+  its object, so nothing can end it
+  ([DM0008](docs/rules/DM0008.md#threads-of-objects-that-were-dropped)).
 - DM0011 also finds threads that work in native code: in .NET's compression and
   cryptography, in the allocation of objects, and in the socket calls of async methods,
   where a loop that ignores a closed connection spends its time. A thread that the runtime
@@ -227,6 +258,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   such as a snapshot that a timer builds again or one of a cache's two generations. It
   reads the program's code now, and says that the collection starts again
   ([DM0101](docs/rules/DM0101.md#collections-that-are-replaced)).
+- DM0101 reported the list behind a collection expression for a read-only interface, such as
+  `IReadOnlyList<T>`, to which nothing can be added.
 - Memory that a static field of a generic class holds, such as `Cache<Order>.Items`, was
   shown as held by a handle to an `Object[]`, on .NET 9 and later. The findings and the
   graphs name the field.

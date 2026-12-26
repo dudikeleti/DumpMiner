@@ -24,7 +24,7 @@ internal sealed class LockContentionRule : IRule
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.Objects,
         Description =
-            "Reports a Monitor, a System.Threading.Lock, a Mutex, a SemaphoreSlim that the program uses as a lock or, on .NET, a ReaderWriterLockSlim that a thread holds to write, "
+            "Reports a Monitor, a System.Threading.Lock, a Mutex, a SemaphoreSlim that the program uses as a lock or, on .NET, a ReaderWriterLockSlim that a thread holds to write or in upgradeable mode, which only one thread at a time can have, "
             + "that three or more threads wait for at once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows "
             + "one moment, so the finding has medium confidence: a second dump a few seconds later with the same owner "
             + "and waiters confirms it. When the owner itself waits for a task, a signal or another thread, the finding says "
@@ -96,20 +96,27 @@ internal sealed class LockContentionRule : IRule
             findings.Add(Report(context, contended.LockObject.Type, contended.Owner, contended.Waiters, tableId));
         }
 
-        // A reader-writer lock is busy when a writer holds it: readers do not keep each other out.
+        // A reader-writer lock is busy when a writer holds it, or a reader that can upgrade: other readers do not keep each
+        // other out.
         HashSet<ulong> inCircle = [.. context.Waits.Circles.SelectMany(static c => c).Select(static w => w.Waiter.Address)];
-        List<IGrouping<ulong, ThreadWait>> written =
+        List<IGrouping<ulong, ThreadWait>> exclusive =
         [
             .. context.Waits.All
                 .Where(w => w is { Kind: WaitKind.ReaderWriterLock, Object: { } slim } && !inCircle.Contains(w.On.Address) &&
-                    slim.TryReadField("_writeLockOwnerId", out int writer) && writer == w.On.ManagedThreadId)
+                    slim.TryReadField("_writeLockOwnerId", out int writer) && slim.TryReadField("_upgradeLockOwnerId", out int upgrader) &&
+                    (w.On.ManagedThreadId == writer || w.On.ManagedThreadId == upgrader))
                 .GroupBy(static w => w.Object!.Value.Address),
         ];
-        foreach (IGrouping<ulong, ThreadWait> busy in written.Where(static g => g.Count() >= MinWaiters))
+        foreach (IGrouping<ulong, ThreadWait> busy in exclusive.Where(static g => g.Count() >= MinWaiters))
         {
             cancellationToken.ThrowIfCancellationRequested();
             ThreadWait first = busy.First();
             findings.Add(Report(context, first.Object!.Value.Type?.DisplayName ?? "?", first.On, [.. busy.Select(static w => w.Waiter)], tableId: null));
+        }
+
+        foreach ((ClrObject slim, IReadOnlyList<ClrThread> waiters) in context.Waits.PassingSlimLocks.Where(static p => p.Waiters.Count >= MinWaiters))
+        {
+            findings.Add(Report(context, slim.Type?.DisplayName ?? "?", owner: null, waiters, tableId: null));
         }
 
         List<WaitHandleQueue> queues = WaitHandles.Read(context.Runtime, context.Stacks.Activities, MinWaiters, cancellationToken);
@@ -145,7 +152,7 @@ internal sealed class LockContentionRule : IRule
                 $"{RuleSupport.Count(count, "thread", "threads")} wait for one SemaphoreSlim, but neither the dump nor this machine has the code of {file}, which would show whether it is used as a lock.{unnamed}");
         }
 
-        int most = locks.Locks.Where(l => l.Owner is not null && !deadlocked.Contains(l)).Select(l => l.Waiters.Count).Concat(written.Select(static g => g.Count())).DefaultIfEmpty(0).Max();
+        int most = locks.Locks.Where(l => l.Owner is not null && !deadlocked.Contains(l)).Select(l => l.Waiters.Count).Concat(exclusive.Select(static g => g.Count())).DefaultIfEmpty(0).Max();
         if (most > 0)
         {
             return new RuledOut($"No lock held by a live thread outside a deadlock has {MinWaiters} or more waiting threads; the most any has is {most}.{unnamed}");
@@ -154,14 +161,14 @@ internal sealed class LockContentionRule : IRule
         // Every identified waiter, if any, is in a deadlock or waits for a lock without a live owner: say which, so that
         // the reason does not read as denying a deadlock that DM0003 reports.
         bool inDeadlock = deadlocked.Count > 0;
-        bool ownerless = locks.Locks.Any(l => l.Owner is null);
+        bool ownerless = locks.Locks.Any(l => l.Owner is null) || context.Waits.PassingSlimLocks.Any();
         string reason = (inDeadlock, ownerless) switch
         {
             (true, false) => "Every thread that waits for a lock is in a deadlock, which is reported as a deadlock, not as contention.",
             (true, true) => "Every thread that waits for a lock is in a deadlock or waits for a lock that no live thread holds.",
             (false, true) => "Every thread that waits for a lock waits for one that no live thread holds.",
             (false, false) when context.Waits.All.Any(static w => w.Kind is WaitKind.ReaderWriterLock or WaitKind.WaitingWriter) =>
-                "Every thread that waits for a lock waits for a ReaderWriterLockSlim that no writer holds, or is in a deadlock.",
+                "Every thread that waits for a lock waits for a ReaderWriterLockSlim that only readers hold, or is in a deadlock.",
             (false, false) => locks.UnknownWaiters.Count == 0 ? "No thread waits for a lock." : "No thread waits for a lock that could be identified.",
         };
         return new RuledOut(reason + RuleSupport.UnidentifiedLockWaits(locks, more: inDeadlock || ownerless) + unnamed);

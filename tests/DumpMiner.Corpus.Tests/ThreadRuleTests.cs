@@ -211,8 +211,8 @@ public sealed class ThreadRuleTests
             string outcome = ends ? "none of them can continue unless a wait times out or is canceled" : "none of them can continue";
             Finding finding = Assert.Single(findings, f => f.Message.Text == $"Threads {list} wait for each other in a cycle, so {outcome}: {string.Join("; ", waits)}.");
 
-            // The event that FoldClear waits for does not record who sets it: the code does.
-            bool sure = !ends && circle.All(static t => t.Name != "FoldClear");
+            // What FoldClear and DeskPack wait for does not record who gives it: the code does.
+            bool sure = !ends && circle.All(static t => t.Name is not ("FoldClear" or "DeskPack"));
             Assert.Equal(sure ? Confidence.High : Confidence.Medium, finding.Confidence);
             Assert.Equal(sure, finding.Doubt is null);
             List<Evidence> evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
@@ -235,9 +235,10 @@ public sealed class ThreadRuleTests
             "ListPrint" or "StockCount" => $"a task that thread {on} runs",
             "ListCover" => $"a ReaderWriterLockSlim that lets thread {on} write first",
             "StockCounter" or "BookIndex" => $"the lock on System.Collections.Generic.Dictionary<System.String, System.Int32> that thread {on} holds",
-            "FontUse" => $"thread {on} to end",
+            "FontUse" or "DeskClose" => $"thread {on} to end",
             "FontReader" => $"the static constructor of DumpMiner.Corpus.Scenarios.PrintShop.Fonts, which thread {on} runs",
             "FoldClear" => $"the signal of DumpMiner.Corpus.Scenarios.PrintShop.FoldingMachine._stopped, which only DumpMiner.Corpus.Scenarios.PrintShop.FoldingMachine.Stop gives, on thread {on}",
+            "DeskPack" => $"the signal of DumpMiner.Corpus.Scenarios.PrintShop.PackingDesk._books, which only DumpMiner.Corpus.Scenarios.PrintShop.PackingDesk.Put gives, on thread {on}",
             "FoldStop" => $"the lock on System.Collections.Generic.List<System.String> that thread {on} holds",
             "BookClose" => $"a task that is not done before a child task that thread {on} runs",
             _ => throw new ArgumentOutOfRangeException(nameof(waiter), waiter, null),
@@ -256,12 +257,14 @@ public sealed class ThreadRuleTests
 
         AnalysisReport report = Analyze(corpusCase);
 
-        int owner = corpusCase.Facts["owner"]!["managedThreadId"]!.GetValue<int>();
+        // One is held to write; the other in upgradeable mode, in which no second thread can enter it.
+        static string Contention(int waiters, JsonNode owner) => string.Create(
+            CultureInfo.InvariantCulture,
+            $"{waiters} threads wait for the lock on System.Threading.ReaderWriterLockSlim, held by thread {owner["managedThreadId"]!.GetValue<int>()}. The dump shows no deadlock: that thread waits for no other, so they continue once it releases the lock.");
+
+        Assert.Equal([Contention(8, corpusCase.Facts["owner"]!), Contention(5, corpusCase.Facts["upgradeable"]!["owner"]!)], report.Findings.Select(static f => f.Message.Text));
         Assert.Equal(
-            string.Create(CultureInfo.InvariantCulture, $"8 threads wait for the lock on System.Threading.ReaderWriterLockSlim, held by thread {owner}. The dump shows no deadlock: that thread waits for no other, so they continue once it releases the lock."),
-            Assert.Single(report.Findings).Message.Text);
-        Assert.Equal(
-            "8 threads wait for another thread, but following each wait to the thread it is for never comes back to the same thread.",
+            "13 threads wait for another thread, but following each wait to the thread it is for never comes back to the same thread.",
             report.Rules.Single(r => r.RuleId == "DM0003").Message);
     }
 
@@ -1279,9 +1282,10 @@ public sealed class ThreadRuleTests
     public void A_thread_blocked_on_a_task_refers_to_the_task_and_its_waiter_from_its_stack(string id)
     {
         // The deadlock search starts from these tasks; on every runtime and OS the stack must show them once the wait
-        // has begun. Task.Wait spins first, before it registers its waiter.
+        // has begun. Task.Wait spins first, before it registers its waiter. ToBlockingEnumerable, which blocks the pool's
+        // threads in one scenario, registers none.
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Problem != "sync-over-async")
+        if (corpusCase.Problem != "sync-over-async" || corpusCase.Facts["poolBlocking"] is not null)
         {
             return;
         }
@@ -1586,7 +1590,7 @@ public sealed class ThreadRuleTests
 
     /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread or threads the program started.</summary>
     private static bool BlocksPoolThreads(CorpusCase corpusCase) =>
-        corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null && corpusCase.Facts["ownThreads"] is null;
+        corpusCase.Problem == "sync-over-async" && corpusCase.Facts["uiThread"] is null && corpusCase.Facts["ownThreads"] is null && corpusCase.Facts["poolBlocking"] is null;
 
     /// <summary>The counters a finding cites, by name.</summary>
     private static Dictionary<string, double> Counters(AnalysisReport report, Finding finding) =>

@@ -131,6 +131,15 @@ internal sealed class HeapHolders : IDisposable
     }
 
     /// <summary>
+    /// How the program keeps the object at <paramref name="address"/> longer than one method runs, and where; null when only
+    /// the variables of running methods hold it.
+    /// </summary>
+    public (RootChain Chain, ProgramPlace? Place)? KeptPlace(ulong address) =>
+        ChainTo(address) is { } chain && ProgramPlace.On(_heap, chain) is var place && (!chain.Root.IsPassing || place is { Subject.Kind: SubjectKind.Field })
+            ? (chain, place)
+            : null;
+
+    /// <summary>
     /// The place of the program nearest to the object at <paramref name="address"/>, on any way that leads to it, for an
     /// object that <see cref="ChainTo"/> has no use for: one of a tree or list whose objects all reference each other, or one
     /// that a stale slot of a stack references too. Null when only libraries lead to it.

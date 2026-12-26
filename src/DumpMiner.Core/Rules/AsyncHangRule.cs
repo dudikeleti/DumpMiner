@@ -111,7 +111,15 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         Problem = "async-hang",
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
-        Libraries = ["Microsoft.AspNetCore.dll", "Microsoft.AspNetCore.Routing.dll", "Microsoft.Extensions.DependencyInjection.dll", "Microsoft.Extensions.Hosting.dll", "System.Reactive.dll"],
+        Libraries =
+        [
+            "Microsoft.AspNetCore.dll",
+            "Microsoft.AspNetCore.Routing.dll",
+            "Microsoft.AspNetCore.Server.Kestrel.Core.dll",
+            "Microsoft.Extensions.DependencyInjection.dll",
+            "Microsoft.Extensions.Hosting.dll",
+            "System.Reactive.dll",
+        ],
         Description =
             "Reports async methods of the program whose calls wait forever: each awaits, directly or through the "
             + "calls it awaits, a task that nothing but hung calls can reach, so no code can complete it. Such a task is "
@@ -139,7 +147,9 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             + "that the handler allows to one server is held by a response that no pending call, thread or timer that can still run "
             + "references, directly or through a few objects: only reading or disposing it gives the connection back. Calls and threads "
             + "that wait for a process to end are reported with low confidence when the program redirected the output of the process and "
-            + "never asked for it: a process that fills the pipe stops until something reads it. A call that the host of a hosted service waits for before it signals ApplicationStarted, and that itself "
+            + "never asked for it: a process that fills the pipe stops until something reads it. Calls that wait for a Dataflow block "
+            + "whose first item every linked block declined, and calls that read an answer while the question is still in a StreamWriter that "
+            + "nothing flushed, are reported with medium confidence. A call that the host of a hosted service waits for before it signals ApplicationStarted, and that itself "
             + "awaits a task which a callback of ApplicationStarted completes, or a Task.Delay with that token, keeps the application from "
             + "starting: with high confidence when nothing but the signal completes the task, else with medium. One finding per method and kind of task "
             + $"it waits for, at most {MaxFindings} findings.",
@@ -152,7 +162,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
             HeldConnections.Calls, HeldConnections.OneCall, HeldConnections.TimedCalls, HeldConnections.OneTimedCall,
             UnreadChildren.ManyCalls, UnreadChildren.OneCall, UnreadChildren.ManyThreads, UnreadChildren.OneThread,
             AsyncCircle.EachOther, AsyncCircle.EachOtherAndMore, AsyncCircle.Itself, AsyncCircle.ItselfAndMore, AsyncCircle.Themselves, AsyncCircle.ThemselvesAndMore,
-            StartWait.Of, StartWait.Itself,
+            StartWait.Of, StartWait.Itself, EndlessWaits.ManyBehindItem, EndlessWaits.OneBehindItem, EndlessWaits.ManyUnsent, EndlessWaits.OneUnsent,
         ],
     };
 
@@ -191,7 +201,8 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         List<List<AsyncCircle>> circleGroups = AsyncCircle.Groups(circles);
         StartWaits starts = StartWait.Find(context, cancellationToken);
         List<List<StartWait>> startGroups = StartWait.Groups(starts.Found);
-        if (waits.Count == 0 && circleGroups.Count == 0 && startGroups.Count == 0 && UnreadChildren.Find(context, NoWaits).Count == 0)
+        List<Func<string[], Finding>> endless = EndlessWaits.Find(context, budget, () => references.Holders, cancellationToken);
+        if (waits.Count == 0 && endless.Count == 0 && circleGroups.Count == 0 && startGroups.Count == 0 && UnreadChildren.Find(context, NoWaits).Count == 0)
         {
             string calls = pastLimit > 0 ? "No async call that the rule followed" : "No async call of the program";
             return new RuledOut($"{calls} awaits a task that waits for its completion source, a semaphore or to be started, or the source of a ValueTask.{notFollowed}")
@@ -212,6 +223,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         // What may still end, after what cannot: each gets the evidence of what the dump leaves open.
         List<Func<string[], Finding>> open =
         [
+            .. endless,
             .. LockGroups(found.Unheld).Select(g => (Func<string[], Finding>)(ids => ReportUnheldLock(context, heap, marking, g, ids, cancellationToken))),
             .. UnreadChannel.Groups(found.Unread).Select(g => (Func<string[], Finding>)(ids => UnreadChannel.Report(context, g, ids, links))),
             .. HeldConnections.Groups(found.Connections).Select(g => (Func<string[], Finding>)(ids => HeldConnections.Report(context, g, references.Holders, ids))),
