@@ -203,9 +203,9 @@ public sealed class StackReportTests
                     {
                         Assert.InRange(held, start, start + dump.Heap.GetObject(start).Size - 1);
                     }
-                    else
+                    else if (held != start)
                     {
-                        Assert.Equal(start, held);
+                        Assert.Fail($"Slot {slot} ({root.Register}) of frame {i} ({frame.Name}) of thread {thread.ManagedThreadId} holds {Hex.Address(held)}, not {target}. In the dump: {DumpMemory.Copies(corpusCase.DumpPath, address)}");
                     }
                 }
             }

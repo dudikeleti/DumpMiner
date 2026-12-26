@@ -31,6 +31,19 @@ internal static class DumpMemory
         file.Write(bytes);
     }
 
+    /// <summary>
+    /// What each range of a minidump that has an address holds there, to tell what a dump says from what is read of it. A dump
+    /// of a process that ran on while it was written can have two versions of one place.
+    /// </summary>
+    public static string Copies(string path, ulong address)
+    {
+        using FileStream file = File.OpenRead(path);
+        return IsMinidump(file)
+            ? string.Join(", ", MinidumpRanges(file).Where(r => Holds(r, address)).ToList()
+                .Select(r => $"0x{BinaryPrimitives.ReadUInt64LittleEndian(Read(file, r.Offset + (long)(address - r.Start), sizeof(ulong))):x} in {r.Size:N0} bytes from 0x{r.Start:x}"))
+            : "no minidump";
+    }
+
     /// <summary>Lets a part of the process's memory read as zeros, as the parts of a file that a copy left out do.</summary>
     public static void Zero(string path, ulong start, ulong end)
     {
@@ -220,7 +233,12 @@ internal static class DumpMemory
         }
     }
 
-    private static long? MinidumpOffset(FileStream file, ulong address)
+    private static long? MinidumpOffset(FileStream file, ulong address) =>
+        MinidumpRanges(file).Where(r => Holds(r, address)).Select(r => (long?)(r.Offset + (long)(address - r.Start))).FirstOrDefault();
+
+    private static bool Holds((ulong Start, ulong Size, long Offset) range, ulong address) => address >= range.Start && address + sizeof(ulong) <= range.Start + range.Size;
+
+    private static IEnumerable<(ulong Start, ulong Size, long Offset)> MinidumpRanges(FileStream file)
     {
         foreach ((uint type, long offset) in Streams(file))
         {
@@ -228,18 +246,13 @@ internal static class DumpMemory
             {
                 byte[] header = Read(file, offset, 16);
                 ulong ranges = BinaryPrimitives.ReadUInt64LittleEndian(header);
-                ulong data = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(8));
+                long data = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(8));
                 for (ulong r = 0; r < ranges; r++)
                 {
                     byte[] range = Read(file, offset + 16 + ((long)r * 16), 16);
-                    ulong start = BinaryPrimitives.ReadUInt64LittleEndian(range);
                     ulong size = BinaryPrimitives.ReadUInt64LittleEndian(range.AsSpan(8));
-                    if (address >= start && address + sizeof(ulong) <= start + size)
-                    {
-                        return (long)(data + (address - start));
-                    }
-
-                    data += size;
+                    yield return (BinaryPrimitives.ReadUInt64LittleEndian(range), size, data);
+                    data += (long)size;
                 }
             }
             else if (type == MemoryList)
@@ -248,16 +261,9 @@ internal static class DumpMemory
                 for (uint r = 0; r < ranges; r++)
                 {
                     byte[] range = Read(file, offset + sizeof(uint) + (r * 16L), 16);
-                    ulong start = BinaryPrimitives.ReadUInt64LittleEndian(range);
-                    uint size = BinaryPrimitives.ReadUInt32LittleEndian(range.AsSpan(8));
-                    if (address >= start && address + sizeof(ulong) <= start + size)
-                    {
-                        return BinaryPrimitives.ReadUInt32LittleEndian(range.AsSpan(12)) + (long)(address - start);
-                    }
+                    yield return (BinaryPrimitives.ReadUInt64LittleEndian(range), BinaryPrimitives.ReadUInt32LittleEndian(range.AsSpan(8)), BinaryPrimitives.ReadUInt32LittleEndian(range.AsSpan(12)));
                 }
             }
         }
-
-        return null;
     }
 }

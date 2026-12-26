@@ -534,6 +534,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   can still let them go on, the verdict said only that no known problem was found. It now
   adds which method's calls wait, how many there are, and for what
   ([DM0010](docs/rules/DM0010.md#many-calls-whose-wait-can-end)).
+- In a Windows minidump, a method of an assembly that the program loaded from memory was
+  shown without its type, as `?.Stretch`, and was not taken for the program's own. Such a
+  dump has the whole name of each method on its stacks, which is now shown.
 - `method` showed `0x00000000` for the exception that the precompiled wrapper of an async
   method catches on .NET 11, where the runtime keeps no token for it. It is
   `System.Exception`.

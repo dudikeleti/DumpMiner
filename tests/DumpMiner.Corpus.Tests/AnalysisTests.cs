@@ -283,15 +283,6 @@ public sealed partial class AnalysisTests
         var (mini, miniTraces) = Results(runner, variant.Path, corpusCase.OpenOptions);
         Assert.Subset(fullTraces, miniTraces);
 
-        // A minidump of Windows lacks the metadata of an assembly that the program loaded from memory, so DM0011 names only
-        // the program's method that called it there.
-        if (OperatingSystem.IsWindows() && corpusCase.Scenario == "password-hashing")
-        {
-            string library = $"{SubjectKind.Method}:{corpusCase.Facts["groups"]!.AsArray().Single(static g => g!["caller"] is not null)!["method"]!.GetValue<string>()}, ";
-            Assert.Contains(library, full["DM0011"].Findings, StringComparison.Ordinal);
-            full["DM0011"] = full["DM0011"] with { Findings = full["DM0011"].Findings.Replace(library, "", StringComparison.Ordinal) };
-        }
-
         Assert.All(runner.Rules, rule =>
         {
             Assert.NotEqual(RuleOutcome.Failed, full[rule.Id].Outcome);

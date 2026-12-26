@@ -48,6 +48,7 @@ internal sealed class HttpClientMisuseRule : IRule
         Problem = "http-client-misuse",
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["Microsoft.Extensions.Http.dll"],
         Description =
             $"Reports an origin to which {MinHandlers} or more HttpClient handlers that the program dropped each have a "
             + "connection pool of their own: the sign of a new HttpClient, or a new handler, for each use. A handler's "

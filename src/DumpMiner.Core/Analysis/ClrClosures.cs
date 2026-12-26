@@ -22,6 +22,12 @@ internal static class ClrClosures
         ? type.DisplayName is { } name && name.IndexOf(ClosureClass, StringComparison.Ordinal) is >= 0 and var at && !name.AsSpan(at + ClosureClass.Length).TrimStart("0123456789_").StartsWith('+')
         : MetadataNames.LambdaClassOf(type) == LambdaClass.Capturing;
 
+    /// <summary>
+    /// Whether an object that a lambda or a frame of one refers to is such a class too, one with the variables of a block around
+    /// the lambda's. No method runs on those, so without its name a private class for values looks the same.
+    /// </summary>
+    public static bool HoldsVariables(ClrType type) => IsClosure(type) || (MetadataNames.MissingFileOf(type) is not null && MetadataNames.LambdaClassOf(type) == LambdaClass.Variables);
+
     /// <summary>Whether the type is the class of the lambdas that capture nothing, whose one object they all share.</summary>
     public static bool IsShared(ClrType type) => MetadataNames.MissingFileOf(type) is null
         ? type.DisplayName is { } name && (name.EndsWith(SharedClass, StringComparison.Ordinal)
@@ -30,7 +36,7 @@ internal static class ClrClosures
 
     /// <summary>Whether the compiler made the type of a method that has no name: for lambdas, or for the calls of an async method.</summary>
     public static bool IsMadeForUnnamed(ClrMethod method) => MetadataNames.MissingFileOf(method) is not null
-        && (MetadataNames.LambdaClassOf(method.Type) != LambdaClass.None || IsStateMachine(method.Type));
+        && (MetadataNames.LambdaClassOf(method.Type) is LambdaClass.Capturing or LambdaClass.Shared || IsStateMachine(method.Type));
 
     /// <summary>Whether objects of a type run an async method or an async iterator.</summary>
     public static bool IsStateMachine(ClrType type) => MetadataNames.Implements(type, "System.Runtime.CompilerServices.IAsyncStateMachine");

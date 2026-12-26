@@ -39,6 +39,7 @@ internal sealed class TimerLeakRule : IRule
         Problem = "timer-leak",
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["System.Reactive.dll"],
         Description =
             "Reports at least 100 objects of one type that would be garbage if timers did not call them again and again: objects "
             + "that started a timer and were dropped without stopping it. The runtime's timer queue references every timer "

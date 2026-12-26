@@ -24,6 +24,7 @@ internal sealed class EventSubscriberLeakRule : IRule
         Problem = MemoryLeak,
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["System.Reactive.dll"],
         Description =
             "Reports at least 100 objects of one type that would be garbage if what they subscribed to did not call "
             + "them. That is the shape of a missing unsubscribe, such as closed windows or finished requests that still "

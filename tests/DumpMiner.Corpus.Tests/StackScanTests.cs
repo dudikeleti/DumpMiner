@@ -369,9 +369,11 @@ public sealed class StackScanTests
         foreach (ClrThread thread in session.Runtime!.Threads.Where(static t => t.IsAlive))
         {
             // The runtime of .NET Framework also reports values that are no object's address, such as 1.
-            HashSet<ulong> held = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior && r.Object.IsValid).Select(static r => r.Object.Address)];
-            Assert.Subset(counted[HeapGraph.StackRootName(thread.ManagedThreadId)].ToHashSet(), held);
-            references += held.Count;
+            ClrStackRoot[] held = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior && r.Object.IsValid)];
+            HashSet<ulong> found = [.. counted[HeapGraph.StackRootName(thread.ManagedThreadId)]];
+            Assert.All(held.Where(r => !found.Contains(r.Object.Address)), r => Assert.Fail(
+                $"{r.Object} of {r.StackFrame} is not found, in slot {r.Address:x} ({r.RegisterName} {r.RegisterOffset}). In the dump: {DumpMemory.Copies(corpusCase.DumpPath, r.Address)}"));
+            references += held.Length;
         }
 
         Assert.SkipWhen(references == 0, "The runtime reports no object on any stack.");

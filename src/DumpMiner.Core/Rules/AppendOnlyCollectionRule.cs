@@ -27,6 +27,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         Problem = MemoryGrowth,
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["Microsoft.EntityFrameworkCore.dll"],
         Description =
             "Reports a List, Dictionary, HashSet, Queue, Stack, LinkedList, PriorityQueue or sorted collection that keeps a "
             + "large part of the live heap alive (at least 16 MiB and 10%) and that nothing was ever removed from: its "

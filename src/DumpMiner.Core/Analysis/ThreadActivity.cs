@@ -139,7 +139,7 @@ internal sealed record ThreadActivity(
 
         string[] bodies =
         [
-            .. Roots().Where(r => r.Index == CallerIndex).Select(static r => r.Object).Where(static o => ClrClosures.IsClosure(o.Type!)).DistinctBy(static o => o.Address)
+            .. Roots().Where(r => r.Index == CallerIndex).Select(static r => r.Object).Where(static o => ClrClosures.HoldsVariables(o.Type!)).DistinctBy(static o => o.Address)
                 .SelectMany(static o => o.Type!.Fields.Where(static f => f.IsObjectReference).Select(f => f.ReadObject(o.Address, interior: false)))
                 .Where(static d => d is { IsValid: true, Type: { } type } && ClrDelegates.IsDelegate(type))
                 .Select(static d => ClrDelegates.Method(d)).OfType<ClrMethod>().Select(ClrMapping.MethodName).Where(ClrTasks.IsProgramMethod).Distinct(StringComparer.Ordinal),

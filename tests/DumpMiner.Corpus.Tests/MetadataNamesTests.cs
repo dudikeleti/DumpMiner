@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -44,13 +46,16 @@ public sealed class MetadataNamesTests
         ];
         ILookup<LambdaClass, ClrType> byName = types.ToLookup(static t => ClrClosures.IsClosure(t) ? LambdaClass.Capturing : ClrClosures.IsShared(t) ? LambdaClass.Shared : LambdaClass.None);
 
-        Assert.All(byName[LambdaClass.Capturing], static t => Assert.Equal(LambdaClass.Capturing, MetadataNames.LambdaClassOf(t)));
+        // The class of an outer block has the variables that an inner lambda uses, and only a constructor.
+        var metadata = new TokenLookup(session, session.Runtime);
+        bool HasLambdas(ClrType type) => metadata.Reader(type.Module!)!.GetTypeDefinition((TypeDefinitionHandle)MetadataTokens.EntityHandle(type.MetadataToken)).GetMethods().Count > 1;
+        Assert.All(byName[LambdaClass.Capturing], t => Assert.Equal(HasLambdas(t) ? LambdaClass.Capturing : LambdaClass.Variables, MetadataNames.LambdaClassOf(t)));
         Assert.All(byName[LambdaClass.Shared], static t => Assert.Equal(LambdaClass.Shared, MetadataNames.LambdaClassOf(t)));
         Assert.NotEmpty(byName[LambdaClass.Capturing]);
         Assert.NotEmpty(byName[LambdaClass.Shared]);
 
-        // A program can write a class that looks the same, as System.Uri+MoreInfo does.
-        string[] taken = [.. byName[LambdaClass.None].Where(static t => MetadataNames.LambdaClassOf(t) != LambdaClass.None).Select(static t => t.Name!)];
-        Assert.True(taken.Length * 500 <= types.Length, $"{taken.Length} of {types.Length} types are taken for a class of lambdas: {string.Join(", ", taken)}");
+        // A program can write a class with methods that looks the same, as System.Uri+UriInfo does.
+        string[] taken = [.. byName[LambdaClass.None].Where(static t => MetadataNames.LambdaClassOf(t) is LambdaClass.Capturing or LambdaClass.Shared).Select(static t => t.Name!)];
+        Assert.True(taken.Length * 1000 <= types.Length, $"{taken.Length} of {types.Length} types are taken for a class of lambdas: {string.Join(", ", taken)}");
     }
 }

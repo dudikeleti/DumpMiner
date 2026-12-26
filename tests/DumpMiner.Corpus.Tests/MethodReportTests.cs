@@ -315,9 +315,15 @@ public sealed class MethodReportTests
         bool decodable = session.Target.DataReader.Architecture is Architecture.X64 or Architecture.X86;
 
         int decoded = 0;
+        List<string> notDecoded = [];
         foreach (ClrMethod method in methods)
         {
             MethodReport report = MethodReport.Read(session, method.MethodDesc);
+            if (report.Disassembly is null)
+            {
+                notDecoded.Add($"{ClrMapping.MethodName(method)}: {report.CodeNote} {report.DisassemblyNote}");
+            }
+
             if (report.Code.Count == 0)
             {
                 // A transition frame's method can have no code of its own; codeNote says why.
@@ -364,7 +370,7 @@ public sealed class MethodReportTests
             Assert.All(report.ILToNative.Where(static e => e.Start != e.End), e => Assert.Contains(e.Start, starts));
         }
 
-        Assert.True(!decodable || decoded > 0, "No method on the stacks was disassembled.");
+        Assert.True(!decodable || decoded > 0, $"No method on the stacks was disassembled:\n{string.Join('\n', notDecoded)}");
     }
 
     [Theory]

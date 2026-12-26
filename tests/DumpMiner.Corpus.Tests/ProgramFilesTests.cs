@@ -59,7 +59,10 @@ public sealed class ProgramFilesTests
         var corpusCase = CorpusCase.Load(id);
         AnalysisReport here = Analyze(corpusCase, corpusCase.DumpPath);
         ProgramFiles filesHere = Assert.IsType<ProgramFiles>(here.Dump!.ProgramFiles);
-        Assert.Equal((null, filesHere.Modules), (filesHere.Folder, filesHere.Readable));
+
+        // An assembly that the program loaded from memory is in no folder, and a heap dump of Windows lacks its code.
+        Assert.All(filesHere.NotFound, static f => Assert.True(f.LoadedFromMemory == true && OperatingSystem.IsWindows(), f.Name));
+        Assert.Equal((null, filesHere.Modules), (filesHere.Folder, filesHere.Readable + filesHere.NotFound.Sum(static f => f.Count)));
 
         using var moved = new MovedDump(corpusCase.DumpPath);
         string application = corpusCase.ProgramFile;
@@ -80,7 +83,7 @@ public sealed class ProgramFilesTests
         AnalysisReport with = Analyze(corpusCase, moved.Path, folder);
 
         Assert.Equal(filesHere with { Folder = folder, NotFound = with.Dump!.ProgramFiles!.NotFound }, with.Dump.ProgramFiles);
-        Assert.Empty(with.Dump.ProgramFiles.NotFound);
+        Assert.Equal(filesHere.NotFound, with.Dump.ProgramFiles.NotFound);
         Assert.Equal(Comparable(here), Comparable(with));
     }
 
@@ -111,6 +114,9 @@ public sealed class ProgramFilesTests
             int found = here.Findings.Count(f => f.RuleId == before.RuleId);
             Finding[] findings = [.. there.Findings.Where(f => f.RuleId == before.RuleId)];
             string what = $"{before.RuleId} was {before.Outcome} with {found} findings and is {after.Outcome} ({after.ReasonCode}) with {findings.Length}: {after.Message}";
+
+            // The corpus's own program parses its command line with it, so it is on a stack; no check looks for its names.
+            Assert.DoesNotContain("System.CommandLine.dll", after.Message ?? "", StringComparison.Ordinal);
             if (findings.Length == 0)
             {
                 Assert.True(after.Outcome == before.Outcome || (after.Outcome, after.ReasonCode) is (RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound), what);

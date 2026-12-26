@@ -32,8 +32,11 @@ internal static class ClrMapping
     /// </summary>
     public static bool IsNamed(ClrMethod method) => method.Name != NoName;
 
-    /// <summary>A method's type and name, or, where the dump lacks its name, what tells it from every other method: <c>Shop.dll!0x060004a2</c>.</summary>
-    public static string MethodName(ClrMethod method) =>
+    /// <summary>
+    /// A method's type and name, or, where the dump lacks its name, what tells it from every other method: <c>Shop.dll!0x060004a2</c>.
+    /// A minidump of Windows without the metadata of a module still has the whole name of each method on its stacks.
+    /// </summary>
+    public static string MethodName(ClrMethod method) => IsNamed(method) && method.Type.Name is null && method.Signature is { } signature ? RuntimeNames.Method(signature) :
         (IsNamed(method) ? method.Name ?? "?" : MetadataNames.Of(method)) is { } name
             ? $"{method.Type.DisplayName ?? "?"}.{name}"
             : $"{FileName(method.Type.Module.Name) ?? "?"}!0x{method.MetadataToken:x8}";

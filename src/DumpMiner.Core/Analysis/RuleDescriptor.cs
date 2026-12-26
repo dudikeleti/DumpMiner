@@ -35,6 +35,13 @@ public sealed partial record RuleDescriptor
     /// </summary>
     public required HeapAccess HeapAccess { get; init; }
 
+    /// <summary>
+    /// The files of libraries whose types or methods the rule looks for by name, besides those of .NET that every rule reads
+    /// (<see cref="KnownLibraries"/>). Where the dump and this machine lack one that the process used, the rule cannot rule
+    /// its problem out.
+    /// </summary>
+    internal IReadOnlyList<string> Libraries { get; init; } = [];
+
     /// <summary>What the rule detects and when it can be wrong, in one paragraph.</summary>
     public required string Description { get; init; }
 

@@ -212,7 +212,7 @@ internal sealed class EventSubscribers
                 }
             }
 
-            if (!ClrClosures.IsClosure(held.Value.Object.Type!))
+            if (!ClrClosures.HoldsVariables(held.Value.Object.Type!))
             {
                 closure.Others.Add(new Captured(held.Value.Node, held.Value.Witness));
             }

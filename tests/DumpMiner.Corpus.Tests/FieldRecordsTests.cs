@@ -37,7 +37,10 @@ public sealed class FieldRecordsTests
         ClrType[] statics = [.. with.Values.Where(static t => t.StaticFields.Length > 0)];
         Assert.NotEmpty(statics);
         Assert.All(statics, type => Assert.Equal(Values(type, type, domains), Values(type, unnamed[type.MethodTable], others)));
-        Assert.Equal(Roots(whole), Roots(lacking));
+
+        HashSet<string> here = Roots(whole);
+        HashSet<string> there = Roots(lacking);
+        Assert.True(here.SetEquals(there), $"Only with the program's files: {string.Join(", ", here.Except(there).Take(10))}. Only without: {string.Join(", ", there.Except(here).Take(10))}.");
     }
 
     /// <summary>
@@ -100,6 +103,7 @@ public sealed class FieldRecordsTests
     ];
 
     // What keeps the heap alive, by the kind of each root and its object.
-    private static string[] Roots(DumpSession session) =>
-        [.. new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session).Roots.Select(static r => $"{r.Kind} {r.Object:x}").Order(StringComparer.Ordinal)];
+    // A static field goes by its name, which a computer without the files does not have.
+    private static HashSet<string> Roots(DumpSession session) =>
+        [.. new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session).Roots.Select(static r => $"{r.Kind}{(r.Kind == RootKind.Stack ? $" of {r.Name}" : "")} {r.Object:x}")];
 }

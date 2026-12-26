@@ -1234,7 +1234,7 @@ internal sealed class HeapGraph
         Dictionary<ClrThread, ClrStackFrame[]> frameLists = stacks.ToDictionary(static s => s.Thread, static s => s.Listed ? ThreadWalk.Frames(s.Thread, maxFrames: ClrMapping.MaxStackDepth).ToArray() : []);
 
         // What the program's Main holds is followed before the other stacks, so that whatever it leads to is known by it.
-        (ClrThread? main, ClrStackFrame? entryPoint) = stacks.Select(s => (s.Thread, Frame: EntryPointFrame(frameLists[s.Thread]))).FirstOrDefault(static s => s.Frame is not null);
+        (ClrThread? main, ClrStackFrame? entryPoint) = stacks.Select(s => (s.Thread, Frame: EntryPointFrame(s.Thread, frameLists[s.Thread]))).FirstOrDefault(static s => s.Frame is not null);
         bool mainOnlyWaits = main is not null && !RunsMoreThanMain(frameLists[main], entryPoint!);
         if (main is not null && !mainOnlyWaits)
         {
@@ -1338,9 +1338,10 @@ internal sealed class HeapGraph
     }
 
     // The frame of the program's entry point, which starts the main thread's stack; from .NET 11 on a method of the runtime
-    // calls it. The compiler's <Main>, which waits for an async Main, counts as well.
-    private static ClrStackFrame? EntryPointFrame(ClrStackFrame[] frames) =>
-        frames.Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null)
+    // calls it. The compiler's <Main>, which waits for an async Main, counts as well. The finalizer thread, in the background,
+    // can start in a method of the program too, one whose name the dump can lack.
+    private static ClrStackFrame? EntryPointFrame(ClrThread thread, ClrStackFrame[] frames) => thread.State.HasFlag(ClrThreadState.TS_Background) ? null
+        : frames.Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null)
             .Reverse()
             .SkipWhile(static f => f.Method is { Name: "CallEntryPoint", Type.Name: "System.Environment" })
             .FirstOrDefault() is { Method: { } method } outermost && ThreadTable.IsEntryPointName(ClrMapping.MethodName(method)) ? outermost : null;
@@ -1429,7 +1430,7 @@ internal sealed class HeapGraph
         session?.Dac is not null && thread.GCMode == GCMode.Preemptive && thread.LastThrown is null && protectedObjects is not null &&
         frames is [{ FrameName: NativeCallFrame }, ..] &&
         frames.All(static frame => frame.Kind != ClrStackFrameKind.Runtime || frame.FrameName is NativeCallFrame or ThreadStartFrame) &&
-        (frames[^1].FrameName == ThreadStartFrame || EntryPointFrame(frames) is not null)
+        (frames[^1].FrameName == ThreadStartFrame || EntryPointFrame(thread, frames) is not null)
             ? WithoutLeftovers(FrameReferences.Of(thread, session).Concat(protectedObjects.Select(static address => (address, StackPointer: 0UL, Reported: true))))
             : null;
 

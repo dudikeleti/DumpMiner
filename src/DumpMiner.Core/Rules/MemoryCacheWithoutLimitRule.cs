@@ -35,6 +35,7 @@ internal sealed class MemoryCacheWithoutLimitRule : IRule
         Problem = MemoryGrowth,
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["Microsoft.Extensions.Caching.Memory.dll", "System.Runtime.Caching.dll"],
         Description =
             "Reports a MemoryCache, the IMemoryCache that AddMemoryCache registers, whose options set no SizeLimit and "
             + "whose entries keep at least 16 MiB and 10% of the live heap alive. Without a size limit only expiration and "

@@ -116,7 +116,8 @@ public sealed class MemberUsageReportTests
     {
         MemberUsage usage = Assert.Single(Read(id, "System.Private.CoreLib.dll!System.Collections.Generic.List<T>.Count").Members!);
 
-        Assert.True(usage.CountReaders > 500, $"Only {usage.CountReaders} methods call it.");
+        // .NET's own code has fewer of them on Windows.
+        Assert.True(usage.CountReaders > 400, $"Only {usage.CountReaders} methods call it.");
         Assert.DoesNotContain("System.Collections.Generic.List<T>.FindAll", usage.NotFollowed);
         Assert.True(usage.NotFollowed.Count * 25 < usage.CountReaders, $"{usage.NotFollowed.Count} of {usage.CountReaders} are not searched: {string.Join(", ", usage.NotFollowed)}");
     }

@@ -111,6 +111,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         Problem = "async-hang",
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["Microsoft.AspNetCore.dll", "Microsoft.AspNetCore.Routing.dll", "Microsoft.Extensions.DependencyInjection.dll", "Microsoft.Extensions.Hosting.dll", "System.Reactive.dll"],
         Description =
             "Reports async methods of the program whose calls wait forever: each awaits, directly or through the "
             + "calls it awaits, a task that nothing but hung calls can reach, so no code can complete it. Such a task is "

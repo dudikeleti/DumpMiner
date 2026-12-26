@@ -32,6 +32,7 @@ internal sealed class QueueBacklogRule : IRule
         Problem = MemoryGrowth,
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["Microsoft.Extensions.ObjectPool.dll"],
         Description =
             "Reports a queue that one part of the program fills and another empties, that has no limit on its length, and "
             + "whose waiting items keep a large part of the live heap alive (at least 1,000 items, 16 MiB and 10%): they come "

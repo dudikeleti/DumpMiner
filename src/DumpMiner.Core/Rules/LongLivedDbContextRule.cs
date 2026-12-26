@@ -41,6 +41,7 @@ internal sealed class LongLivedDbContextRule : IRule
         Problem = MemoryGrowth,
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        Libraries = ["Microsoft.EntityFrameworkCore.dll", "Microsoft.Extensions.DependencyInjection.dll"],
         Description =
             "Reports an Entity Framework Core DbContext that lives as long as the app and whose change tracker keeps at "
             + "least 16 MiB and 10% of the live heap alive. A context lives as long as the app when the root scope of the "

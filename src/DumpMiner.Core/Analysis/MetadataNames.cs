@@ -21,12 +21,22 @@ internal sealed class MetadataNames
 {
     private static readonly ConditionalWeakTable<ClrRuntime, MetadataNames> OfRuntimes = [];
 
-    // A method table starts with numbers (methodtable.h), and pointers follow: the fifth is that of the dictionaries, and the
-    // sixth that of the interfaces.
+    // A method table starts with numbers (methodtable.h), and pointers follow: the fifth is that of a generic type's
+    // dictionaries, or the handle of an array's elements, and the sixth that of the interfaces.
     private const ulong InterfaceCountAt = 14, PointersAt = 16;
+    private const int MadeWithAt = 4, InterfacesAt = 5;
+
+    // The bits of a handle: one for the address of a handle, and one for a type with a description in place of a method table.
+    private const ulong Indirect = 1, Described = 2;
+
+    // The virtual methods of System.Object, which the count of a type's methods has too.
+    private const int MethodsOfObject = 4;
 
     // More than any type has: other numbers are not those of a generic type.
     private const int MaxTypes = 64;
+
+    // More arrays of arrays than a program has: damaged memory can go round in a circle.
+    private const int MaxArrays = 16;
 
     private readonly nint _library;
     private readonly Lazy<FieldRecordLayout?> _layout;
@@ -86,7 +96,7 @@ internal sealed class MetadataNames
         ClrRuntime runtime = type.Heap.Runtime;
         IDataReader memory = runtime.DataTarget.DataReader;
         ulong pointer = (ulong)memory.PointerSize;
-        return memory.Read(type.MethodTable + InterfaceCountAt, out ushort count) && memory.ReadPointer(type.MethodTable + PointersAt + (5 * pointer), out ulong map)
+        return memory.Read(type.MethodTable + InterfaceCountAt, out ushort count) && ReadPointerAt(type, InterfacesAt) is { } map
             && Enumerable.Range(0, count).Any(i => memory.ReadPointer(map + ((ulong)i * pointer), out ulong implemented)
                 && runtime.GetTypeByMethodTable(implemented)?.DisplayName?.StartsWith(prefix, StringComparison.Ordinal) == true);
     }
@@ -99,10 +109,11 @@ internal sealed class MetadataNames
             && _layout.Value is { } layout && DacProcess.MethodTableAt(_library, type.MethodTable) is { Interfaces: 0, FirstField: not 0, InstanceFields: { } fields, StaticFields: { } statics } table
             && ((TypeAttributes)table.Attributes & ~Serializable) == OfLambdas
             && layout.ArePublic(type.Heap.Runtime.DataTarget.DataReader, table.FirstField, fields + statics)
-            ? (fields, statics) switch
+            ? (fields, statics, HasMethods: table.Methods > MethodsOfObject + 1) switch
             {
-                ( > 0, 0) => LambdaClass.Capturing,
-                (0, > 0) => LambdaClass.Shared,
+                ( > 0, 0, true) => LambdaClass.Capturing,
+                ( > 0, 0, false) => LambdaClass.Variables,
+                (0, > 0, _) => LambdaClass.Shared,
                 _ => LambdaClass.None,
             }
             : LambdaClass.None;
@@ -126,14 +137,15 @@ internal sealed class MetadataNames
         {
             // Past the header, an array holds the length and the lower bound of each dimension, unless it is a plain one.
             int dimensions = type.ElementType == ClrElementType.SZArray ? 0 : (type.StaticSize - (3 * type.Heap.Runtime.DataTarget.DataReader.PointerSize)) / 8;
-            return $"{type.ComponentType?.DisplayName ?? "?"}[{(dimensions == 1 ? "*" : new string(',', Math.Max(0, dimensions - 1)))}]";
+            string element = (ReadPointerAt(type, MadeWithAt) is { } made ? NameOfHandle(type.Heap.Runtime, made) : null) ?? type.ComponentType?.DisplayName ?? "?";
+            return $"{element}[{(dimensions == 1 ? "*" : new string(',', Math.Max(0, dimensions - 1)))}]";
         }
 
-        ClrType?[] arguments = MadeWith(type);
+        string?[] arguments = MadeWith(type);
         if (Reader(type.Module) is not { } reader)
         {
             // Without the metadata, nothing else tells whether the type is generic.
-            string made = arguments.Length == 0 || arguments.Contains(null) ? "" : $"<{string.Join(", ", arguments.Select(static a => a!.DisplayName ?? "?"))}>";
+            string made = arguments.Length == 0 || arguments.Contains(null) ? "" : $"<{string.Join(", ", arguments)}>";
             return (type.MetadataToken & 0xffffff) == 0 ? null : $"{CodeTarget.FileName(type.Module)}!0x{type.MetadataToken:x8}{made}";
         }
 
@@ -143,20 +155,19 @@ internal sealed class MetadataNames
         }
 
         int parameters = reader.GetTypeDefinition((TypeDefinitionHandle)handle).GetGenericParameters().Count;
-        return CodeMember.TypeName(reader, (TypeDefinitionHandle)handle, [.. Enumerable.Range(0, parameters).Select(i => (parameters == arguments.Length ? arguments[i] : null)?.DisplayName ?? "?")]);
+        return CodeMember.TypeName(reader, (TypeDefinitionHandle)handle, [.. Enumerable.Range(0, parameters).Select(i => (parameters == arguments.Length ? arguments[i] : null) ?? "?")]);
     }
 
     /// <summary>
-    /// The types that a generic one is made with, from its method table (methodtable.h): its last dictionary starts with them,
-    /// and two numbers right before the dictionaries say how many of each there are. Null for one that is no class or struct,
-    /// such as a pointer.
+    /// The names of the types that a generic one is made with, from its method table (methodtable.h): its last dictionary starts
+    /// with them, and two numbers right before the dictionaries say how many of each there are.
     /// </summary>
-    private static ClrType?[] MadeWith(ClrType type)
+    private static string?[] MadeWith(ClrType type)
     {
         ClrRuntime runtime = type.Heap.Runtime;
         IDataReader memory = runtime.DataTarget.DataReader;
         ulong size = (ulong)memory.PointerSize;
-        if (!memory.ReadPointer(type.MethodTable + PointersAt + (4 * size), out ulong dictionaries)
+        if (ReadPointerAt(type, MadeWithAt) is not { } dictionaries
             || dictionaries < size
             || !memory.Read(dictionaries - 4, out ushort count) || !memory.Read(dictionaries - 2, out ushort types)
             || count is 0 or > MaxTypes || types is 0 or > MaxTypes
@@ -165,7 +176,44 @@ internal sealed class MetadataNames
             return [];
         }
 
-        return [.. Enumerable.Range(0, types).Select(i => memory.ReadPointer(last + ((ulong)i * size), out ulong handle) && handle != 0 && (handle & 2) == 0 ? runtime.GetTypeByMethodTable(handle) : null)];
+        return [.. Enumerable.Range(0, types).Select(i => memory.ReadPointer(last + ((ulong)i * size), out ulong handle) ? NameOfHandle(runtime, handle) : null)];
+    }
+
+    /// <summary>
+    /// The name of the type that a handle of the runtime stands for (typehandle.h), "?" for one without a name. Null for one that
+    /// is no class or struct, such as a pointer.
+    /// </summary>
+    private static string? NameOfHandle(ClrRuntime runtime, ulong handle)
+    {
+        IDataReader memory = runtime.DataTarget.DataReader;
+        for (int arrays = 0; arrays < MaxArrays; arrays++)
+        {
+            // In the native images of .NET Framework, one for a type of another library is the address of where that type's is.
+            if ((handle & Indirect) != 0 && !memory.ReadPointer(handle - Indirect, out handle))
+            {
+                return null;
+            }
+
+            if ((handle & Described) == 0)
+            {
+                return handle != 0 && runtime.GetTypeByMethodTable(handle) is { } type ? (type.DisplayName ?? "?") + string.Concat(Enumerable.Repeat("[]", arrays)) : null;
+            }
+
+            // Only .NET Framework describes an array so (typedesc.h): what it is, its method table, and the handle of its elements.
+            ulong described = handle - Described;
+            if (!memory.Read(described, out byte kind) || (ClrElementType)kind != ClrElementType.SZArray || !memory.ReadPointer(described + (2 * (ulong)memory.PointerSize), out handle))
+            {
+                return null;
+            }
+        }
+
+        return null;
+    }
+
+    private static ulong? ReadPointerAt(ClrType type, int number)
+    {
+        IDataReader memory = type.Heap.Runtime.DataTarget.DataReader;
+        return memory.ReadPointer(type.MethodTable + PointersAt + ((ulong)number * (ulong)memory.PointerSize), out ulong pointer) ? pointer : null;
     }
 
     private MetadataReader? Reader(ClrModule module)
@@ -185,6 +233,12 @@ internal enum LambdaClass
 
     /// <summary>One object of it is made each time a lambda is, and holds what the lambda captured.</summary>
     Capturing,
+
+    /// <summary>
+    /// It has no method but its constructor: it holds the variables of a block around that of a lambda, or it is a class for
+    /// values that the program wrote. Nothing but its name tells the two apart.
+    /// </summary>
+    Variables,
 
     /// <summary>It has the lambdas that capture nothing, and one object in a static field.</summary>
     Shared,

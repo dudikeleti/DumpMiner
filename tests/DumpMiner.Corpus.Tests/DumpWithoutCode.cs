@@ -22,7 +22,9 @@ internal sealed class DumpWithoutCode : IDisposable
         List<(ulong Start, ulong End)> code = [];
         using (OpenDump dump = corpusCase.Open())
         {
-            foreach (ClrModule module in dump.Runtime.EnumerateModules().Where(static m => OperatingSystem.IsLinux() && CodeReader.IsOfProgram(m) && m.ImageBase != 0 && m.MetadataLength != 0))
+            // The folder of the program holds libraries too, some of them .NET's own: a computer without it lacks them as well.
+            foreach (ClrModule module in dump.Runtime.EnumerateModules().Where(m => OperatingSystem.IsLinux() && m.ImageBase != 0 && m.MetadataLength != 0
+                && (withNames ? CodeReader.IsOfProgram(m) : MovedDump.IsMoved(m.Name))))
             {
                 if (!withNames)
                 {
