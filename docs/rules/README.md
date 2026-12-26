@@ -56,8 +56,8 @@ How many was measured for 2.3.0 with 96 small programs, written for this and not
 used to develop any rule: 68 with one problem each and 28 with none. On their
 .NET 10 dumps the rules
 
-- named the problem and its place in 24 programs;
-- reported it as another problem, or with other names, in 18;
+- named the problem and its place in 25 programs;
+- reported it as another problem, or with other names, in 17;
 - missed it in 26, most of all async calls that never complete (8 of 8) and
   memory that grows (7 of 10);
 - reported a cause in 3 of the 28 programs without a problem. A mistake of the
