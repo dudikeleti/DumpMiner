@@ -86,6 +86,10 @@ and this project adheres to
   checks an indirect call, on Windows 11 24H2, Windows Server 2025 and later: they
   keep the check in a page that belongs to no module. It now shows the caller, and
   all the frames after it.
+- DM0106 reads the HTTP handlers of .NET 6 to 8. On .NET 6 and 7 it failed or
+  missed most dropped handlers. On .NET 8 it missed the ones that only idle
+  connections kept, and counted a handler as dropped while a response was still
+  read from it.
 
 ## [2.2.0] - 2026-12-23
 

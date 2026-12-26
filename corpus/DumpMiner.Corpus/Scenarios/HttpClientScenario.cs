@@ -51,6 +51,8 @@ internal sealed class HttpClientScenario : Scenario
     /// <summary>The details of the audit events still being sent, which never become known.</summary>
     private static readonly TaskCompletionSource<string> PendingDetails = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+    private static readonly List<object> EarlierLayouts = [];
+
     private readonly Mode _mode;
 
     private HttpClientScenario(string name, string title, string description, Mode mode)
@@ -125,7 +127,8 @@ internal sealed class HttpClientScenario : Scenario
         "its tenant, with credentials, a client certificate, a certificate context or a certificate selection of its " +
         "own, and ReportUploader a new HttpClient for each of 19 uploads there, fewer than a finding needs; the " +
         "service is down and refuses them all. No origin has 20 dropped handlers that connect the same way and could " +
-        "have shared connections, so an http-client-misuse finding is a false positive.",
+        "have shared connections, so an http-client-misuse finding is a false positive. A list also keeps objects " +
+        "with the fields of the connection pools of .NET 6 to 8 and of the handler settings of .NET 6 and 7.",
         Mode.Shared);
 
     public override string Name { get; }
@@ -368,6 +371,13 @@ internal sealed class HttpClientScenario : Scenario
         string?[] billed = Task.WhenAll(tenants.Select(tenant => TenantBilling.GetInvoicesAsync(invoices, tenant))).GetAwaiter().GetResult();
         bool[] uploaded = Task.WhenAll(Enumerable.Range(0, Uploads).Select(i => ReportUploader.UploadAsync(invoices, string.Create(CultureInfo.InvariantCulture, $"daily-{i}")))).GetAwaiter().GetResult();
         ScenarioContext.WaitUntil(() => catalog.Held == SharedHeld && inventory.Held == SharedHeld, "every held request reached its server");
+        EarlierLayouts.AddRange(
+        [
+            new EarlierPool("Serving", connections: 2, idle: 1),
+            new EarlierPool("Idle", connections: 1, idle: 1),
+            new EarlierPool("Unknown", http3: new object()),
+            new EarlierSettings(TenantBilling.Certificate("earlier")),
+        ]);
 
         // The shipping client's two collections and the factory's one.
         ExpectCollections(collections, 3);
