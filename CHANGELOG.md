@@ -519,6 +519,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   memory that is only reserved. It was then missing from `memory`'s total and from its code.
   The runtime's dump writer gives such a page the access of the page before it, which can be
   one that is not in use.
+- A process with hundreds of threads in exceptions gave a model more than it reads:
+  `explain` sent 700,000 characters, and MCP's `analyze_dump` returned 370,000. Of such a
+  report both now give the most important findings and say how many more there are.
+  `get_finding` and `get_evidence` return the others by ID, and `explain --finding` explains
+  them ([what is sent](docs/ai.md#what-is-sent), [tools](docs/mcp.md)). Reports of a usual
+  length are given whole, as before.
 - `method` showed `0x00000000` for the exception that the precompiled wrapper of an async
   method catches on .NET 11, where the runtime keeps no token for it. It is
   `System.Exception`.

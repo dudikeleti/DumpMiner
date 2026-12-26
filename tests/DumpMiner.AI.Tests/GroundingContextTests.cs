@@ -235,6 +235,58 @@ public sealed class GroundingContextTests
         Assert.All(ids, id => Assert.Equal((12, sent), (evidence[id]!["count"]!.GetValue<int>(), evidence[id]!["calls"]!.AsArray().Count)));
     }
 
+    // A process in which hundreds of threads fail at once, each at another place, gives a finding for each: more than a model reads.
+    [Fact]
+    public void Of_a_report_too_long_for_a_model_the_most_important_findings_are_sent()
+    {
+        AnalysisReport report = SampleReport.WithManyThrown(findings: 300, threadsEach: 1);
+        Finding last = report.Findings[^1];
+        report = report with { Findings = [.. report.Findings.SkipLast(1).Select(static f => f with { Severity = Severity.Medium }), last] };
+
+        GroundingContext context = GroundingContext.Build(report, All);
+
+        JsonNode sent = JsonNode.Parse(context.Json)!;
+        string[] findings = [.. sent["findings"]!.AsArray().Select(static f => f!["id"]!.GetValue<string>())];
+        Assert.InRange(context.Json.Length, GroundingContext.MaxCharacters * 9 / 10, GroundingContext.MaxCharacters);
+        Assert.Equal([last.Id, .. report.Findings.Take(findings.Length - 1).Select(static f => f.Id)], findings);
+        Assert.All(report.Findings, f => Assert.Equal(findings.Contains(f.Id), context.Contains(f.Id)));
+        Assert.All(report.Findings, f => Assert.Equal(findings.Contains(f.Id), context.Contains(f.EvidenceIds[0])));
+        Assert.Equal((300 - findings.Length, 300 - findings.Length), (context.OmittedFindings, context.OmittedEvidence));
+        JsonNode rule = Assert.Single(sent["rules"]!.AsArray())!;
+        Assert.Equal((findings.Length, 300 - findings.Length), (rule["findingIds"]!.AsArray().Count, rule["findingsLeftOut"]!.GetValue<int>()));
+
+        // The messages of the exceptions that were left out were not sent either.
+        Assert.Equal(300, context.WithheldExceptionMessages);
+    }
+
+    [Fact]
+    public void Of_a_finding_with_hundreds_of_threads_the_first_few_are_sent()
+    {
+        AnalysisReport report = SampleReport.WithManyThrown(findings: 1, threadsEach: 400);
+
+        GroundingContext context = GroundingContext.Build(report, All);
+
+        JsonNode finding = Assert.Single(JsonNode.Parse(context.Json)!["findings"]!.AsArray())!;
+        const int Sent = ReportExcerpt.Alike;
+        Assert.InRange(context.Json.Length, 1, GroundingContext.MaxCharacters);
+        Assert.Equal(report.Findings[0].EvidenceIds.Take(Sent), finding["evidenceIds"]!.AsArray().Select(static id => id!.GetValue<string>()));
+        Assert.Equal((400 - Sent, 400 - Sent), (finding["evidenceLeftOut"]!.GetValue<int>(), finding["subjectsLeftOut"]!.GetValue<int>()));
+        Assert.Equal((0, 400 - Sent), (context.OmittedFindings, context.OmittedEvidence));
+        Assert.False(context.Contains(report.Findings[0].EvidenceIds[Sent]));
+    }
+
+    [Fact]
+    public void Another_finding_of_a_long_report_can_be_asked_for()
+    {
+        AnalysisReport report = SampleReport.WithManyThrown(findings: 300, threadsEach: 1);
+
+        GroundingContext context = GroundingContext.Build(report, All with { FindingIds = ["F299"] });
+
+        Assert.True(context.Contains("F299"));
+        Assert.Equal((0, 0), (context.OmittedFindings, context.OmittedEvidence));
+        Assert.DoesNotContain("LeftOut", context.Json, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void A_hung_call_is_sent_with_the_name_of_the_file_it_waits_in_and_the_line_never_with_the_path_the_PDB_records()
     {

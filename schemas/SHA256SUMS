@@ -245,7 +245,7 @@ be125db8b0a5d9314b4c0bdd5477cb89bec26120dbcca63e2fde2ee8bcddee59  1.3/analysis-r
 8a4a2632138c0f1cfb3ab6a8b63d17889efb021294aa2471eef4b31e0b59fe1f  1.3/dump-info.schema.json
 02d19273c584629a2114687d03b15ccf8c67522a54f9ffa215fe53f0b90f0717  1.3/error-report.schema.json
 c96ea0df7d3f9ce6876b0ffa6f4fd48aa7d53bd2374a606872c172ecc1adc086  1.3/exception-list-report.schema.json
-4cd01ed36a4df69e5ca1758ebeb69384b91f2c673650f2f071a88da3528450bf  1.3/explanation.schema.json
+e73af1c6ea029e67ab59f159fee2497e561b5e0d0815684649764a3fae580c1e  1.3/explanation.schema.json
 ac56b99e760a59bc9c6f4497d3dd4dcaec9e192408c1c27d05a124b3a202051c  1.3/field-list-report.schema.json
 8f2cb1f107ceb31d42d9160a8a1ac23dd3b8fed510a22a3d2f87b4340cf69a58  1.3/finalizer-queue-report.schema.json
 ee446494b809a8767bbe66bc21089ecd858bbaae8526aa3abbe3290457648c95  1.3/handle-report.schema.json
@@ -254,7 +254,7 @@ d3016698a9e3de046698dea11ac030fa363bf1d6406d2a8e01bfdc08ac72b8ae  1.3/heap-query
 a6dc578c92e5f52fd54e57aa64fcbcde3b4e007219ce486ed58fb546cc977afe  1.3/heap-verification-report.schema.json
 4896135a3351aee2345fd7175850b5fe02fe88486b3f51dd36401bd92702aa78  1.3/investigation.schema.json
 91334d56c40f24f1cdbf6f03809cbdb6bfbef15ae4e06717cee2b69fe1e910c4  1.3/lock-report.schema.json
-27e363e3379dc4e84b45d7c0013bac12fa06734117da088365c9186b35daa8a8  1.3/mcp-analysis-overview.schema.json
+b9fbff88f53f2e7f25cf9e4c229448776fad2f92cc546ee8bd6416c6aa46d583  1.3/mcp-analysis-overview.schema.json
 5b7af94042510722681d1ebef26bb158051293bfe54a0ff47542e07401a0457e  1.3/mcp-async-list.schema.json
 b8503e225e18944fccb8e012f152e65077beb8cb6f15fc24491e083b426c072f  1.3/mcp-closed-dump.schema.json
 82e114a9e54784fc7e2868b05611054f4436c4b11c3058c3fd7e66eecd79d9a8  1.3/mcp-decompile-view.schema.json
@@ -264,7 +264,7 @@ d7d20f2007ace37e367cd48bcd41ecfebd45b0699be2b7d1c0563daba0fa985a  1.3/mcp-eviden
 949c45d6800e3890709e7f261123e7f2a972db9bd2cc0246298eeab6b72d5e98  1.3/mcp-extracted-modules.schema.json
 8ed656b32f3b22be6674243d89479c0f75d31c1f6ff6ee77485513e8f5020c7f  1.3/mcp-field-list.schema.json
 8baffa603f951337fe9d4afd800e4283e6b7eff62220434a077ffa3d9f49c4dc  1.3/mcp-finalizer-queue.schema.json
-e77889847468724ebadfe42fec43d428ebcccafe698c467d9c63dde3bcc36468  1.3/mcp-finding-detail.schema.json
+ddde569878f80c1694b0292e808b590bd09fe3d45367bbb788028d053e38db0f  1.3/mcp-finding-detail.schema.json
 062b88a20fe4ee791b23cd0b20c6fc6a25b28d64ca843299a145cc7ca553ce7d  1.3/mcp-handle-list.schema.json
 7e92f980732278c73ec70ca7fea13339c307d64c2fd8a02c7cd94e9c23672cb5  1.3/mcp-heap-query.schema.json
 2d7ae95d854151fe652972ad54e8f80ed761702ed37d167cdd8a8653cc35c813  1.3/mcp-heap-verification.schema.json

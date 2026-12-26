@@ -93,11 +93,7 @@ internal static class VerdictBuilder
                 : new Verdict { Kind = VerdictKind.NoFindings, Text = $"No known problem was found. {tally} Only the problems the checks look for were checked, so this does not show that the process is healthy.{scope}", FindingIds = [] };
         }
 
-        Finding best = findings
-            .OrderBy(f => f.Role)
-            .ThenByDescending(f => f.Confidence)
-            .ThenByDescending(f => f.Severity)
-            .First();
+        Finding best = ReportExcerpt.MostImportantFirst(findings).First();
         // Another rule's finding about exactly the lead's subjects, such as one exception seen by two rules, is the same
         // problem: counting it would send the reader looking for a second one. So would a fact about what another finding found.
         string others = findings.Count(f => f != best && !SameSubjects(f, best) && !IsFactAboutAnother(f, findings)) switch

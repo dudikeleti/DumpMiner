@@ -4675,6 +4675,10 @@
         ]
       }
     },
+    "evidenceLeftOut": {
+      "description": "Evidence that evidence leaves out because the finding cites more than a model reads at once: the first of each kind are given. The finding's evidenceIds have the IDs of all, which get_evidence takes.",
+      "type": "integer"
+    },
     "links": {
       "description": "Cause-and-effect links from or to the finding.",
       "type": "array",
@@ -4777,6 +4781,7 @@
     "finding",
     "rule",
     "evidence",
+    "evidenceLeftOut",
     "links",
     "redactions",
     "next"

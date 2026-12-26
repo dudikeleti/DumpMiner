@@ -111,6 +111,14 @@ public static class MarkdownExplanationWriter
             writer.WriteLine($"- Left out: {Count(sent.OmittedFrames, "stack frame")}; only the innermost frames of each stack are sent.");
         }
 
+        if (sent.OmittedFindings + sent.OmittedEvidence > 0)
+        {
+            string evidence = $"{Count(sent.OmittedEvidence, "piece")} of evidence";
+            writer.WriteLine(sent.OmittedFindings > 0
+                ? $"- Left out: {Count(sent.OmittedFindings, "finding")} and {evidence}, because the report is too long for a model. The most important findings are sent; to explain others, name them with `--finding`."
+                : $"- Left out: {evidence}, because the report is too long for a model. The first of each kind is sent.");
+        }
+
         if (explanation.Status != ExplanationStatus.NotSent)
         {
             writer.WriteLine("- The JSON form of this explanation holds the exact messages.");

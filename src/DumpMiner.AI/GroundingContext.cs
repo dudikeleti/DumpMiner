@@ -41,6 +41,12 @@ internal sealed class GroundingContext : IGrounding
     /// </summary>
     internal const int CallsInAll = 25;
 
+    /// <summary>
+    /// The most characters of a report sent: more than most dumps give, 10,000 to 30,000, and what a model that runs on a
+    /// computer without a large GPU still reads. Of a report that is longer, the most important findings are sent.
+    /// </summary>
+    internal const int MaxCharacters = 36_000;
+
     // The content goes to a model, not into HTML, so "<", ">" and "+" in type names stay readable and cheap.
     private static readonly JsonSerializerOptions Compact = new(AnalysisJsonContext.Default.Options)
     {
@@ -70,13 +76,13 @@ internal sealed class GroundingContext : IGrounding
 
     private readonly FrozenDictionary<string, Item> _items;
 
-    private GroundingContext(JsonObject root, FrozenDictionary<string, Item> items, int withheldExceptionMessages, int omittedFrames, HiddenNames hidden)
+    private GroundingContext(JsonObject root, FrozenDictionary<string, Item> items, Projection projection, HiddenNames hidden)
     {
         Json = root.ToJsonString(Compact);
         Given.Collect(root);
         _items = items;
-        WithheldExceptionMessages = withheldExceptionMessages;
-        OmittedFrames = omittedFrames;
+        WithheldExceptionMessages = projection.WithheldMessages;
+        OmittedFrames = projection.OmittedFrames;
         Hidden = hidden;
     }
 
@@ -87,10 +93,16 @@ internal sealed class GroundingContext : IGrounding
     public string Json { get; }
 
     /// <summary>Exception messages that were in the report but not sent.</summary>
-    public int WithheldExceptionMessages { get; }
+    public int WithheldExceptionMessages { get; private set; }
 
     /// <summary>Stack frames left out by <see cref="FramesPerStack"/>.</summary>
     public int OmittedFrames { get; }
+
+    /// <summary>Findings left out of a report that is longer than <see cref="MaxCharacters"/>.</summary>
+    public int OmittedFindings { get; private set; }
+
+    /// <summary>Pieces of evidence left out of a report that is longer than <see cref="MaxCharacters"/>.</summary>
+    public int OmittedEvidence { get; private set; }
 
     /// <summary>The names written as sentences that the content shows as placeholders.</summary>
     public HiddenNames Hidden { get; }
@@ -139,29 +151,56 @@ internal sealed class GroundingContext : IGrounding
             throw new ArgumentException($"The report has no finding {unknown}.", nameof(request));
         }
 
+        Finding[] asked = [.. report.Findings.Where(f => request.FindingIds.Count == 0 || request.FindingIds.Contains(f.Id))];
+        GroundingContext whole = Build(report, request, asked, asked.Length, int.MaxValue);
+        if (whole.Json.Length <= MaxCharacters)
+        {
+            return whole;
+        }
+
+        asked = [.. ReportExcerpt.MostImportantFirst(asked)];
+        GroundingContext sent = ReportExcerpt.Longest(asked.Length, most => Build(report, request, asked, most, ReportExcerpt.Alike), static c => c.Json.Length <= MaxCharacters);
+        sent.OmittedFindings = asked.Count(f => !sent.Contains(f.Id));
+        sent.OmittedEvidence = whole._items.Keys.Except(sent._items.Keys).Count(report.Evidence.ContainsKey);
+
+        // The messages of what was left out were not sent either.
+        sent.WithheldExceptionMessages = whole.WithheldExceptionMessages;
+        return sent;
+    }
+
+    // The first of the findings asked for, each with the first few of its subjects and its evidence that are alike.
+    private static GroundingContext Build(AnalysisReport report, ExplanationRequest request, Finding[] asked, int most, int alike)
+    {
         var projection = new Projection(request.IncludeExceptionMessages);
-        HashSet<string> focus = [.. request.FindingIds];
-        Finding[] findings = [.. report.Findings.Where(f => focus.Count == 0 || focus.Contains(f.Id)).Select(f => projection.Finding(f, report))];
-        HashSet<string> sentFindings = [.. findings.Select(f => f.Id)];
+        Finding[] findings = [.. asked.Take(most).Select(f => projection.Finding(f, report))];
+        HashSet<string> askedFindings = [.. asked.Select(static f => f.Id)];
+        HashSet<string> sentFindings = [.. findings.Select(static f => f.Id)];
         var items = new Dictionary<string, Item>(StringComparer.Ordinal);
 
         var findingNodes = new JsonArray();
         foreach (Finding finding in findings)
         {
-            JsonObject node = Node(finding);
+            string[] evidence = ReportExcerpt.FirstEvidence(report, finding.EvidenceIds, alike);
+            Subject[] subjects = ReportExcerpt.FirstOfEachKind(finding.Subjects, static s => s.Kind, alike);
+            JsonObject node = Node(finding with { EvidenceIds = evidence, Subjects = subjects });
             node["message"] = finding.Message.Text;
+            SayLeftOut(node, "evidenceLeftOut", finding.EvidenceIds.Count - evidence.Length);
+            SayLeftOut(node, "subjectsLeftOut", finding.Subjects.Count - subjects.Length);
             findingNodes.Add(node);
-            items[finding.Id] = new Item(node, [.. finding.EvidenceIds, .. finding.Message.Arguments.Select(a => a.EvidenceId).OfType<string>()]);
+            items[finding.Id] = new Item(node, [.. evidence, .. finding.Message.Arguments.Select(a => a.EvidenceId).OfType<string>()]);
         }
 
         var ruleNodes = new JsonArray();
         foreach (RuleRun run in report.Rules)
         {
-            string[] findingIds = [.. run.FindingIds.Where(sentFindings.Contains)];
-            if (focus.Count > 0 && findingIds.Length == 0 && run.FindingIds.Count > 0)
+            int found = run.FindingIds.Count(askedFindings.Contains);
+            if (request.FindingIds.Count > 0 && found == 0 && run.FindingIds.Count > 0)
             {
                 continue;
             }
+
+            string[] findingIds = [.. run.FindingIds.Where(sentFindings.Contains)];
+            string[] evidence = ReportExcerpt.FirstEvidence(report, run.EvidenceIds, alike);
 
             var node = new JsonObject
             {
@@ -171,7 +210,7 @@ internal sealed class GroundingContext : IGrounding
                 ["outcome"] = Value(run.Outcome),
                 ["message"] = projection.RuleMessage(run),
                 ["findingIds"] = new JsonArray([.. findingIds.Select(id => JsonValue.Create(id))]),
-                ["evidenceIds"] = new JsonArray([.. run.EvidenceIds.Select(id => JsonValue.Create(id))]),
+                ["evidenceIds"] = new JsonArray([.. evidence.Select(id => JsonValue.Create(id))]),
                 ["subjects"] = Value(run.Subjects),
             };
             if (run.ReasonCode is { } reason)
@@ -179,8 +218,10 @@ internal sealed class GroundingContext : IGrounding
                 node["reasonCode"] = Value(reason);
             }
 
+            SayLeftOut(node, "findingsLeftOut", found - findingIds.Length);
+            SayLeftOut(node, "evidenceLeftOut", run.EvidenceIds.Count - evidence.Length);
             ruleNodes.Add(node);
-            items[run.RuleId] = new Item(node, [.. findingIds, .. run.EvidenceIds]);
+            items[run.RuleId] = new Item(node, [.. findingIds, .. evidence]);
         }
 
         var evidenceNodes = new JsonObject();
@@ -215,7 +256,15 @@ internal sealed class GroundingContext : IGrounding
         // In place, so that the items a statement cites hold what the model was shown.
         var hidden = new HiddenNames();
         hidden.HideIn(root);
-        return new GroundingContext(root, items.ToFrozenDictionary(StringComparer.Ordinal), projection.WithheldMessages, projection.OmittedFrames, hidden);
+        return new GroundingContext(root, items.ToFrozenDictionary(StringComparer.Ordinal), projection, hidden);
+    }
+
+    private static void SayLeftOut(JsonObject node, string property, int count)
+    {
+        if (count > 0)
+        {
+            node[property] = count;
+        }
     }
 
     /// <summary>

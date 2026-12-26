@@ -30,7 +30,9 @@
     ],
     "characters": 6774,
     "withheldExceptionMessages": 2,
-    "omittedFrames": 0
+    "omittedFrames": 0,
+    "omittedFindings": 0,
+    "omittedEvidence": 0
   },
   "statements": [
     {

@@ -295,41 +295,78 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         AnalysisReport report = arguments is { Rules: null, MaxCost: RuleCost.Heap } && _hostReports?.Invoke(arguments.Handle) is { } shown
             ? shown
             : await AnalyzeAsync(arguments.Handle, new AnalyzeRequest { Rules = arguments.Rules, MaxCost = arguments.MaxCost }, call, cancellationToken).ConfigureAwait(false);
-        var redactor = Redactor();
-        var evidence = new OrderedDictionary<string, EvidenceSummary>(StringComparer.Ordinal);
-        foreach ((string id, Evidence item) in report.Evidence)
+        ToolResult whole = Overview(report, arguments.Handle, [.. report.Findings], report.Evidence);
+        if (IsReadAtOnce(whole))
         {
-            evidence.Add(id, new EvidenceSummary { Kind = KindOf(item), Title = item.Title });
+            return whole;
+        }
+
+        Finding[] findings = [.. ReportExcerpt.MostImportantFirst(report.Findings)];
+        return ReportExcerpt.Longest(
+            findings.Length,
+            most =>
+            {
+                Finding[] given = [.. findings.Take(most)];
+                HashSet<string> cited =
+                [
+                    .. given.SelectMany(f => ReportExcerpt.FirstEvidence(report, f.EvidenceIds).Concat(f.Message.Arguments.Select(static a => a.EvidenceId).OfType<string>())),
+                    .. report.Rules.SelectMany(r => ReportExcerpt.FirstEvidence(report, r.EvidenceIds)),
+                ];
+                return Overview(report, arguments.Handle, given, report.Evidence.Where(e => cited.Contains(e.Key)));
+            },
+            IsReadAtOnce);
+    }
+
+    // Clients give a model no more than about 25,000 tokens of a result, some 60,000 characters of JSON.
+    private const int MostReadAtOnce = 50_000;
+
+    private static bool IsReadAtOnce(ToolResult result) => result.Text.Length <= MostReadAtOnce;
+
+    private ToolResult Overview(AnalysisReport report, string handle, Finding[] findings, IEnumerable<KeyValuePair<string, Evidence>> evidence)
+    {
+        var redactor = Redactor();
+        var listed = new OrderedDictionary<string, EvidenceSummary>(StringComparer.Ordinal);
+        foreach ((string id, Evidence item) in evidence)
+        {
+            listed.Add(id, new EvidenceSummary { Kind = KindOf(item), Title = item.Title });
         }
 
         var document = new AnalysisOverview
         {
             SchemaVersion = report.SchemaVersion,
-            Handle = arguments.Handle,
+            Handle = handle,
             Status = report.Status,
             Verdict = redactor.Verdict(report),
-            Findings = [.. report.Findings.Select(f => redactor.Finding(f, report))],
+            Findings = [.. findings.Select(f => redactor.Finding(f, report))],
+            FindingsLeftOut = report.Findings.Count - findings.Length,
             Links = report.Links,
             Rules = [.. report.Rules.Select(redactor.Rule)],
-            Evidence = evidence,
+            Evidence = listed,
+            EvidenceLeftOut = report.Evidence.Count - listed.Count,
             Redactions = redactor.Redactions,
             Next = report.Verdict.FindingIds.Count > 0
-                ? [.. report.Verdict.FindingIds.Take(3).Select(id => Next("get_finding", arguments.Handle, $"See the evidence behind {id} before explaining it.", ("findingId", id)))]
+                ? [.. report.Verdict.FindingIds.Take(3).Select(id => Next("get_finding", handle, $"See the evidence behind {id} before explaining it.", ("findingId", id)))]
                 : report.Verdict.Kind is VerdictKind.NotAnalyzed
                     ? []
-                    : [Next("list_threads", arguments.Handle, "No finding explains the dump: see what every thread was doing.")],
+                    : [Next("list_threads", handle, "No finding explains the dump: see what every thread was doing.")],
         };
         return Success(document, McpJsonContext.Default.AnalysisOverview, redactor);
     }
 
     private async Task<ToolResult> GetFindingAsync(GetFindingArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxFrames = arguments.MaxFrames;
         AnalysisReport report = await LatestReportAsync(arguments.Handle, call, cancellationToken).ConfigureAwait(false);
         Finding finding = report.Findings.FirstOrDefault(f => string.Equals(f.Id, arguments.FindingId, StringComparison.OrdinalIgnoreCase))
             ?? throw Unknown("finding", arguments.FindingId, report.Findings.Select(f => f.Id));
-        var redactor = Redactor();
         string[] cited = [.. finding.EvidenceIds.Concat(finding.Message.Arguments.Select(a => a.EvidenceId).OfType<string>()).Distinct(StringComparer.Ordinal)];
+        ToolResult whole = Detail(report, finding, cited, cited.Length, arguments);
+        return IsReadAtOnce(whole) ? whole : ReportExcerpt.Longest(cited.Length, alike => Detail(report, finding, cited, alike, arguments), IsReadAtOnce);
+    }
+
+    private ToolResult Detail(AnalysisReport report, Finding finding, string[] cited, int alike, GetFindingArguments arguments)
+    {
+        string[] given = ReportExcerpt.FirstEvidence(report, cited, alike);
+        var redactor = Redactor();
         CausalLink[] links = [.. report.Links.Where(l => l.From == finding.Id || l.To == finding.Id)];
         var document = new FindingDetail
         {
@@ -337,7 +374,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Handle = arguments.Handle,
             Finding = redactor.Finding(finding, report),
             Rule = redactor.Rule(report.Rules.First(r => r.RuleId == finding.RuleId)),
-            Evidence = Evidence(report, cited, maxFrames, redactor),
+            Evidence = Evidence(report, given, arguments.MaxFrames, redactor),
+            EvidenceLeftOut = cited.Length - given.Length,
             Links = links,
             Redactions = redactor.Redactions,
             Next =

@@ -417,4 +417,31 @@ internal static class SampleReport
             EvidenceIds = evidenceIds ?? [],
             Subjects = subjects ?? [],
         };
+
+    /// <summary>
+    /// A report of <paramref name="findings"/> findings, each of <paramref name="threadsEach"/> threads that threw an exception,
+    /// with an exception as the evidence for each thread.
+    /// </summary>
+    public static AnalysisReport WithManyThrown(int findings, int threadsEach)
+    {
+        AnalysisReport sample = Create();
+        Evidence thrown = sample.Evidence["E6"];
+        Finding[] all =
+        [
+            .. Enumerable.Range(0, findings).Select(i => sample.Findings[0] with
+            {
+                Id = $"F{i + 1}",
+                Message = new FindingMessage { Text = $"Threads were throwing in place {i}.", Template = $"Threads were throwing in place {i}.", Arguments = [] },
+                Subjects = [.. Enumerable.Range(0, threadsEach).Select(t => Subject.Thread((i * threadsEach) + t + 1))],
+                EvidenceIds = [.. Enumerable.Range(0, threadsEach).Select(t => $"E{(i * threadsEach) + t + 1}")],
+            }),
+        ];
+        return sample with
+        {
+            Findings = all,
+            Links = [],
+            Evidence = all.SelectMany(static f => f.EvidenceIds).ToDictionary(static id => id, _ => thrown),
+            Rules = [sample.Rules[0] with { FindingIds = [.. all.Select(static f => f.Id)], EvidenceIds = [] }],
+        };
+    }
 }

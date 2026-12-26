@@ -62,8 +62,17 @@ public sealed record AnalysisOverview
     /// <summary>One-sentence conclusion built from the findings by fixed templates, never by a model.</summary>
     public required Verdict Verdict { get; init; }
 
-    /// <summary>Problems and facts the rules found, in the order the rules ran.</summary>
+    /// <summary>
+    /// Problems and facts the rules found, in the order the rules ran; with <see cref="FindingsLeftOut"/>, the most
+    /// important ones, the most important first.
+    /// </summary>
     public required IReadOnlyList<Finding> Findings { get; init; }
+
+    /// <summary>
+    /// Findings that <c>findings</c> leaves out because there are more than a model reads at once. The
+    /// <c>findingIds</c> of the rules have the IDs of all, which <c>get_finding</c> takes.
+    /// </summary>
+    public int FindingsLeftOut { get; init; }
 
     /// <summary>Cause-and-effect links between findings.</summary>
     public required IReadOnlyList<CausalLink> Links { get; init; }
@@ -73,6 +82,12 @@ public sealed record AnalysisOverview
 
     /// <summary>The evidence that findings and rules cite, by ID, without its content.</summary>
     public required IReadOnlyDictionary<string, EvidenceSummary> Evidence { get; init; }
+
+    /// <summary>
+    /// Evidence that <c>evidence</c> leaves out of a report that is longer than a model reads at once: that of the
+    /// findings left out, and all but the first few of a kind that one finding cites. <c>get_evidence</c> takes its IDs.
+    /// </summary>
+    public int EvidenceLeftOut { get; init; }
 
     /// <summary>What was left out of this result to protect personal data.</summary>
     public required Redactions Redactions { get; init; }
@@ -108,6 +123,12 @@ public sealed record FindingDetail
 
     /// <summary>The evidence the finding and its message cite, by ID.</summary>
     public required IReadOnlyDictionary<string, Evidence> Evidence { get; init; }
+
+    /// <summary>
+    /// Evidence that <c>evidence</c> leaves out because the finding cites more than a model reads at once: the first of
+    /// each kind are given. The finding's <c>evidenceIds</c> have the IDs of all, which <c>get_evidence</c> takes.
+    /// </summary>
+    public int EvidenceLeftOut { get; init; }
 
     /// <summary>Cause-and-effect links from or to the finding.</summary>
     public required IReadOnlyList<CausalLink> Links { get; init; }

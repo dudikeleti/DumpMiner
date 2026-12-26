@@ -164,13 +164,23 @@
         "omittedFrames": {
           "description": "Stack frames left out because only the innermost frames of each stack are sent.",
           "type": "integer"
+        },
+        "omittedFindings": {
+          "description": "Findings left out because the report is too long for a model; the most important ones are sent.",
+          "type": "integer"
+        },
+        "omittedEvidence": {
+          "description": "Pieces of evidence left out because the report is too long for a model: those of the findings left out, and all but the first few of the same kind that a finding sent rests on.",
+          "type": "integer"
         }
       },
       "required": [
         "messages",
         "characters",
         "withheldExceptionMessages",
-        "omittedFrames"
+        "omittedFrames",
+        "omittedFindings",
+        "omittedEvidence"
       ]
     },
     "statements": {

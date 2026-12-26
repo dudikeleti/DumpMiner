@@ -111,6 +111,7 @@
       ]
     }
   ],
+  "findingsLeftOut": 0,
   "links": [
     {
       "from": "F2",
@@ -285,6 +286,7 @@
       "title": "2 calls of Shop.Checkout.PayAsync that wait forever for the task of a TaskCompletionSource that nothing but hung calls can reach"
     }
   },
+  "evidenceLeftOut": 0,
   "redactions": {
     "paths": true,
     "exceptionMessages": 1,
