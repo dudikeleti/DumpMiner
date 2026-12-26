@@ -146,6 +146,25 @@ public sealed class HttpRuleTests
         Assert.Equal(2 * facts["gatewayNames"]!.GetValue<int>(), Count("rotated"));
     }
 
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Pools_and_settings_of_earlier_runtimes_are_read(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "http-clients-shared")
+        {
+            return;
+        }
+
+        using OpenDump dump = corpusCase.Open();
+        ClrObject[] pools = [.. dump.Objects("DumpMiner.Corpus.Scenarios.Integrations.EarlierPool")];
+        Assert.NotEmpty(pools);
+        Assert.All(pools, static pool => Assert.Equal(pool.ReadObjectField("Use").AsString(), ClrHttp.Use(pool)?.ToString()));
+
+        ClrObject settings = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Integrations.EarlierSettings"));
+        Assert.Equal($"certificates {settings.ReadObjectField("Certificate").Address:x}", ClrHttp.Identity(settings));
+    }
+
     private static void AssertBetween(double actual, double low, double high, string what, string? report) =>
         Assert.True(actual >= low && actual <= high, string.Create(CultureInfo.InvariantCulture, $"{what}: {actual} is not in [{low}, {high}]. {report}"));
 

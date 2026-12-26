@@ -138,8 +138,14 @@ internal static class ClrHttp
         }
 
         if (!ClrMapping.TryReadReference(ssl, "<LocalCertificateSelectionCallback>k__BackingField", out ClrObject selector) ||
-            !ClrMapping.TryReadReference(ssl, "<ClientCertificates>k__BackingField", out ClrObject certificates) ||
-            !ClrMapping.TryReadReference(ssl, "<ClientCertificateContext>k__BackingField", out ClrObject context))
+            !ClrMapping.TryReadReference(ssl, "<ClientCertificates>k__BackingField", out ClrObject certificates))
+        {
+            return null;
+        }
+
+        // .NET 8 added the certificate context and _allowTlsResume, so options with neither are of an earlier runtime.
+        if (!ClrMapping.TryReadReference(ssl, "<ClientCertificateContext>k__BackingField", out ClrObject context) &&
+            ssl.Type?.GetFieldByName("_allowTlsResume") is not null)
         {
             return null;
         }
@@ -186,22 +192,21 @@ internal static class ClrHttp
             : null;
 
     /// <summary>
-    /// What a pool's connections do. A pool counts its HTTP/1.1 connections, and keeps the idle ones in a stack: the
-    /// others serve a request, which they do until its response has been read. Null when the pool does not have the
-    /// counts of .NET 10 and 11.
+    /// What a pool's connections do. A pool counts its HTTP/1.1 connections, and keeps the idle ones apart: the others
+    /// serve a request, which they do until its response has been read. Null when the pool does not have the counts of
+    /// .NET 6 and later.
     /// </summary>
     public static ConnectionUse? Use(ClrObject pool)
     {
         if (!pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) || !pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) ||
             !pool.TryReadField("_associatedHttp2ConnectionCount", out int http2) || !pool.TryReadField("_pendingHttp2Connection", out bool pendingHttp2) ||
-            !pool.TryReadField("_associatedHttp3ConnectionCount", out int http3) || !pool.TryReadField("_pendingHttp3Connection", out bool pendingHttp3) ||
-            !pool.TryReadObjectField("_http11Connections", out ClrObject idle) || !idle.IsValid || StackCount(idle, connections) is not { } idleCount)
+            UsesHttp3(pool) is not { } http3 || IdleCount(pool, connections) is not { } idle)
         {
             return null;
         }
 
-        return pending > 0 || connections > idleCount ? ConnectionUse.Serving
-            : http2 > 0 || pendingHttp2 || http3 > 0 || pendingHttp3 ? ConnectionUse.Unknown
+        return pending > 0 || connections > idle ? ConnectionUse.Serving
+            : http2 > 0 || pendingHttp2 || http3 ? ConnectionUse.Unknown
             : connections > 0 ? ConnectionUse.Idle
             : ConnectionUse.None;
     }
@@ -351,6 +356,17 @@ internal static class ClrHttp
 
     private static ulong Pointer(ClrObject obj, string field) =>
         obj.Type?.GetFieldByName(field) is { } pointer ? obj.Type.Heap.Runtime.DataTarget.DataReader.ReadPointer(pointer.GetAddress(obj.Address)) : 0;
+
+    // .NET 9 changed how a pool keeps its HTTP/3 and its idle HTTP/1.1 connections; the second read of each is of an earlier pool.
+    private static bool? UsesHttp3(ClrObject pool) =>
+        pool.TryReadField("_associatedHttp3ConnectionCount", out int count) && pool.TryReadField("_pendingHttp3Connection", out bool pending) ? count > 0 || pending
+            : ClrMapping.TryReadReference(pool, "_http3Connection", out ClrObject connection) ? connection.IsValid
+            : null;
+
+    private static int? IdleCount(ClrObject pool, int connections) =>
+        pool.TryReadObjectField("_http11Connections", out ClrObject stack) && stack.IsValid ? StackCount(stack, connections)
+            : pool.TryReadObjectField("_availableHttp11Connections", out ClrObject list) && list.IsValid && list.TryReadField("_size", out int size) ? size
+            : null;
 
     // A ConcurrentStack is a linked list of nodes; null when it cannot be read or holds more than max items.
     private static int? StackCount(ClrObject stack, int max)
