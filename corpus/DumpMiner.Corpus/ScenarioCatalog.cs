@@ -197,6 +197,8 @@ internal static class ScenarioCatalog
         new AssembliesInUseScenario(),
         HotLoopScenario.Endless,
         HotLoopScenario.InProgress,
+        CalledByDelegateScenario.BusyWait,
+        CalledByDelegateScenario.TimedQueries,
         new ClockPollingScenario(),
         RegexScenario.Backtracking,
         RegexScenario.BacktrackingCompiled,

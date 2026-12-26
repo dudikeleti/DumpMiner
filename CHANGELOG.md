@@ -409,6 +409,13 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   ([`stack`](docs/cli.md#stack-dump---thread-id)). The same goes for a thread that a dump
   stopped in a stub of the runtime, such as the one that a call to an interface's method
   goes through.
+- DM0011 named a step that all work goes through as what kept a processor busy: in a web
+  application under load, a middleware that only calls the next one was on the stack of
+  each request, so three requests at work of their own were reported as three threads in
+  that middleware. A method that only passes a thread on, through a delegate that it calls
+  once, now does not count, and the rule looks further out. Nor do two endpoints of a web
+  application count as one method any more because lambdas of one method hold both
+  ([DM0011](docs/rules/DM0011.md#what-it-finds)).
 - In a dump of Linux, `whatis` said of objects and of other memory that they were in the
   image of an assembly that lies before them. The runtime maps an assembly as its file is,
   and DumpMiner took it for as large as one that is laid out by its sections. In 182 of 234

@@ -32,7 +32,6 @@ internal sealed class HighCpuRule : IRule
     /// <summary>How long a thread must have lived for its share of CPU time to count: a thread that just started has a share of almost anything.</summary>
     internal static readonly TimeSpan MinLifetime = TimeSpan.FromSeconds(10);
 
-    private const string RegexNamespace = "System.Text.RegularExpressions.";
     private const string RegexRunner = "System.Text.RegularExpressions.RegexRunner";
     private const string SocketsNamespace = "System.Net.Sockets.";
 
@@ -69,7 +68,8 @@ internal sealed class HighCpuRule : IRule
             + "the stack of each waits, sleeps or takes a lock, and its innermost frame is managed code, or native code that "
             + "only works, such as .NET's compression and cryptography or a socket call that never blocks. A loop that never "
             + "ends, a spin and a regular expression that backtracks look so, and each such thread keeps a processor busy. The "
-            + "threads are grouped by the innermost method of the program on their stacks, which names the finding. When that "
+            + "threads are grouped by the innermost method of the program on their stacks, which names the finding; a method "
+            + "that only passed the thread on, through a delegate that it calls once, does not count. When the method "
             + "is a library's, the finding also names the method that called the library. When the heap shows that they run a "
             + "regular expression match without a timeout, the finding says so; when they are thread-pool threads, it cites "
             + "the work waiting in the pool's queues and the CPU use the pool measured. One thread alone is reported only when "
@@ -82,34 +82,37 @@ internal sealed class HighCpuRule : IRule
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
-        Dictionary<string, List<ThreadActivity>> running = new(StringComparer.Ordinal);
+        var busy = new BusyMethods(context.Session, context.Runtime);
+        Dictionary<ProgramCode, List<ThreadActivity>> running = [];
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (HotFrame(activity) is { } frame)
+            if (WaitsForNothing(activity) && busy.CodeOf(activity) is { } code)
             {
-                string method = SourceName.Of(frame.Method);
-                if (!running.TryGetValue(method, out List<ThreadActivity>? threads))
+                if (!running.TryGetValue(code, out List<ThreadActivity>? threads))
                 {
-                    running.Add(method, threads = []);
+                    running.Add(code, threads = []);
                 }
 
                 threads.Add(activity);
             }
         }
 
-        JoinCallers(running);
+        JoinCallers(running, busy);
         IReadOnlyDictionary<uint, ThreadCpuTime> times = context.MemoryMap?.ThreadTimes ?? ReadOnlyDictionary<uint, ThreadCpuTime>.Empty;
         List<Finding> findings = [];
-        foreach (var (method, threads) in running.Where(static g => g.Value.Count >= MinThreads).OrderByDescending(static g => g.Value.Count).ThenBy(static g => g.Key, StringComparer.Ordinal).Take(MaxFindings))
+        foreach (var (method, threads) in running
+            .Where(static g => g.Value.Count >= MinThreads)
+            .GroupBy(static g => g.Key.Method, static (method, g) => (Method: method, Threads: g.SelectMany(static c => c.Value).ToList()))
+            .OrderByDescending(static g => g.Threads.Count).ThenBy(static g => g.Method, StringComparer.Ordinal).Take(MaxFindings))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            findings.Add(ReportGroup(context, method, threads, times));
+            findings.Add(ReportGroup(context, method, threads, times, busy));
         }
 
         List<(string Method, ThreadActivity Thread)> alone = [.. running
             .Where(static g => g.Value.Count < MinThreads)
-            .SelectMany(static g => g.Value.Select(a => (Method: g.Key, Thread: a)))
+            .SelectMany(static g => g.Value.Select(a => (g.Key.Method, Thread: a)))
             .OrderBy(static t => t.Thread.Thread.ManagedThreadId)];
         foreach (var (method, activity) in alone)
         {
@@ -145,9 +148,10 @@ internal sealed class HighCpuRule : IRule
             shown.Add(string.Create(CultureInfo.InvariantCulture, $"{alone.Count - shown.Count} more"));
         }
 
+        string own = alone.Select(static t => t.Method).Distinct().Count() == alone.Count ? "a method of its own" : "a method or a lambda of its own";
         string which = alone.Count == 1
             ? $"Only {shown[0]} runs code of the program and waits for nothing"
-            : string.Create(CultureInfo.InvariantCulture, $"{alone.Count} threads run code of the program and wait for nothing, each in a method of its own: {RuleSupport.List(shown)}");
+            : string.Create(CultureInfo.InvariantCulture, $"{alone.Count} threads run code of the program and wait for nothing, each in {own}: {RuleSupport.List(shown)}");
         string or = times.Count == 0 ? "the CPU time of a thread that runs alone, which the dump does not record"
             : context.Dump.CapturedAt is null || alone.Any(t => times.GetValueOrDefault(t.Thread.Thread.OSThreadId).Started is null)
                 ? "when a thread that runs alone started, which the dump does not record"
@@ -169,25 +173,20 @@ internal sealed class HighCpuRule : IRule
     }
 
     /// <summary>
-    /// Moves each thread that is alone in its method to the threads that run a method which called it: threads in one loop
-    /// can be caught in the loop itself and in what it calls.
+    /// Moves each thread that is alone in its code to the threads that run code which called it: threads in one loop can be
+    /// caught in the loop itself and in what it calls.
     /// </summary>
-    private static void JoinCallers(Dictionary<string, List<ThreadActivity>> running)
+    private static void JoinCallers(Dictionary<ProgramCode, List<ThreadActivity>> running, BusyMethods busy)
     {
-        foreach (string method in running.Where(static g => g.Value.Count == 1).Select(static g => g.Key).Order(StringComparer.Ordinal).ToArray())
+        foreach (ProgramCode code in running.Where(static g => g.Value.Count == 1).Select(static g => g.Key).OrderBy(static c => c.Method, StringComparer.Ordinal).ThenBy(static c => c.Lambda, StringComparer.Ordinal).ToArray())
         {
-            if (running[method] is [var alone] && ProgramMethods(alone).Select(SourceName.Of).FirstOrDefault(m => m != method && running.ContainsKey(m)) is { } caller)
+            if (running[code] is [var alone] && busy.Of(alone).Select(static m => ProgramCode.Of(m.Method)).FirstOrDefault(c => c != code && running.ContainsKey(c)) is { Method: not null } caller)
             {
                 running[caller].Add(alone);
-                running.Remove(method);
+                running.Remove(code);
             }
         }
     }
-
-    private static bool IsProgram(ClrMethod method) => RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), ClrMapping.FileName(method.Type.Module.Name));
-
-    /// <summary>The methods of the program on a thread's stack, innermost first.</summary>
-    private static IEnumerable<ClrMethod> ProgramMethods(ThreadActivity activity) => activity.Frames.Select(static f => f.Method).OfType<ClrMethod>().Where(IsProgram);
 
     /// <summary>
     /// The innermost method on the stacks of all threads that is outside the module of <paramref name="method"/>, which all of
@@ -196,16 +195,16 @@ internal sealed class HighCpuRule : IRule
     /// </summary>
     private static string? CallerOfLibrary(RuleContext context, string method, List<ThreadActivity> threads)
     {
-        ClrModule? library = ProgramMethods(threads[0]).FirstOrDefault(m => SourceName.Of(m) == method)?.Type.Module;
-        ClrModule? program = context.Stacks.Activities.Select(static a => ProgramMethods(a).LastOrDefault())
+        ClrModule? library = BusyMethods.OfProgram(threads[0]).FirstOrDefault(m => SourceName.Of(m.Method) == method).Method?.Type.Module;
+        ClrModule? program = context.Stacks.Activities.Select(static a => BusyMethods.OfProgram(a).LastOrDefault().Method)
             .FirstOrDefault(static m => m?.Name is { } name && ThreadTable.IsEntryPointName(name))?.Type.Module;
         if (library is null || program is null || library.Address == program.Address)
         {
             return null;
         }
 
-        HashSet<string>[] others = [.. threads.Skip(1).Select(static t => ProgramMethods(t).Select(SourceName.Of).ToHashSet(StringComparer.Ordinal))];
-        return ProgramMethods(threads[0]).Where(m => m.Type.Module.Address != library.Address).Select(SourceName.Of).FirstOrDefault(m => others.All(o => o.Contains(m)));
+        HashSet<string>[] others = [.. threads.Skip(1).Select(static t => BusyMethods.OfProgram(t).Select(static m => SourceName.Of(m.Method)).ToHashSet(StringComparer.Ordinal))];
+        return BusyMethods.OfProgram(threads[0]).Where(m => m.Method.Type.Module.Address != library.Address).Select(static m => SourceName.Of(m.Method)).FirstOrDefault(m => others.All(o => o.Contains(m)));
     }
 
     /// <summary>
@@ -224,7 +223,7 @@ internal sealed class HighCpuRule : IRule
 
         return innermost.Kind == ClrStackFrameKind.ManagedMethod
             || innermost.FrameName is { } frame && RuntimeWorkFrames.Contains(frame)
-            || OnlyWorks(frames.SkipWhile(static f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is null).Select(static f => f.Method).TakeWhile(static m => m is not null && !IsProgram(m))
+            || OnlyWorks(frames.SkipWhile(static f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is null).Select(static f => f.Method).TakeWhile(static m => m is not null && !BusyMethods.IsProgram(m))
                 .Select(static m => (m!.Type.DisplayName ?? "?", m.Name ?? "?")));
     }
 
@@ -265,28 +264,6 @@ internal sealed class HighCpuRule : IRule
     }
 
     /// <summary>
-    /// The innermost frame of the program on a thread that <see cref="WaitsForNothing"/>, with its index among the thread's
-    /// innermost frames; null for any other thread, and for one whose innermost frames hold no method of the program.
-    /// </summary>
-    internal static (ClrMethod Method, int Index)? HotFrame(ThreadActivity activity)
-    {
-        if (!WaitsForNothing(activity))
-        {
-            return null;
-        }
-
-        for (int i = 0; i < activity.Frames.Count; i++)
-        {
-            if (activity.Frames[i].Method is { } method && IsProgram(method))
-            {
-                return (method, i);
-            }
-        }
-
-        return null;
-    }
-
-    /// <summary>
     /// The share of its life, in percent, that a thread spent on a processor, at most 100: null when the dump does not
     /// record when it started or when the dump was written, or when the thread lived less than <see cref="MinLifetime"/>.
     /// </summary>
@@ -295,10 +272,10 @@ internal sealed class HighCpuRule : IRule
             ? (int)Math.Min(100, Math.Floor(time.Used / lifetime * 100))
             : null;
 
-    private static Finding ReportGroup(RuleContext context, string method, List<ThreadActivity> threads, IReadOnlyDictionary<uint, ThreadCpuTime> times)
+    private static Finding ReportGroup(RuleContext context, string method, List<ThreadActivity> threads, IReadOnlyDictionary<uint, ThreadCpuTime> times, BusyMethods busy)
     {
         List<string> stackIds = context.AddStacksOf(threads.Select(static a => a.Thread));
-        int? longestInput = RegexInput(context, threads);
+        int? longestInput = RegexInput(context, threads, busy);
         string countId = context.AddEvidence(new CounterEvidence
         {
             Title = longestInput is null
@@ -479,7 +456,7 @@ internal sealed class HighCpuRule : IRule
     /// thread's frames reference; null unless every thread runs a match, between its innermost frame and the program's,
     /// whose runner the heap holds, and no match has a timeout.
     /// </summary>
-    private static int? RegexInput(RuleContext context, List<ThreadActivity> threads)
+    private static int? RegexInput(RuleContext context, List<ThreadActivity> threads, BusyMethods busy)
     {
         if (context.HeapState.Shortfall(HeapAccess.Objects) is not null)
         {
@@ -489,8 +466,7 @@ internal sealed class HighCpuRule : IRule
         int longest = 0;
         foreach (ThreadActivity activity in threads)
         {
-            int programFrame = HotFrame(activity)!.Value.Index;
-            if (!activity.Frames.Take(programFrame).Any(static f => f.Method?.Type.DisplayName?.StartsWith(RegexNamespace, StringComparison.Ordinal) == true))
+            if (!BusyMethods.MatchesRegex(activity, busy.Of(activity).First().Index))
             {
                 return null;
             }

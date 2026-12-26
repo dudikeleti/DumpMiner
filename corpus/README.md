@@ -190,6 +190,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `assemblies-in-use` | trap: the service keeps a serializer for each of 150 grid operators and the compiled price formula of each of 120 contracts, and has just checked 130 tariff files in load contexts that nothing holds any more, which the next garbage collections unload | live |
 | `hot-loop` | three `Repricer` threads run `PriceSolver.Converge`, whose estimates swing between two prices and never come within the tolerance, so each spins on a processor for as long as the process lives | live |
 | `report-in-progress` | trap: one thread adds up a quarter's ledger in `QuarterlyReport.TotalLedger` and another computes an archive's checksum in `QuarterlyReport.ChecksumArchive`; both run, but each computation ends after minutes, and no method runs on two threads | live |
+| `busy-wait` | three couriers wait for an order in `Waiting.Until`, which calls `Enumerable.Any` on the empty queue through a delegate, again and again without a pause, so each spins on a processor until an order comes | live |
+| `timed-queries-in-progress` | trap: `QueryLog.Timed` calls each query of a report through a delegate and notes how long it took; one thread is in `Enumerable.Max` over the readings of an archive and another in `Enumerable.Min`, both started by lambdas of one method, and both end after some time | live |
 | `clock-polling` | the metronomes of three rehearsal rooms wait for the next beat in `Metronome.KeepTime` by reading the clock in a loop, each on a thread of its own; the runtime leaves no frame on the stack before it calls the clock function, so its own walk of a thread that is in there finds no managed code; Linux and Windows only | live |
 | `regex-backtracking` | four requests on a thread pool limited to four threads check listing titles, long runs of letters that end with `!`, in `ListingValidator.HasValidTitle` with an interpreted `^(\w+\s?)*$` and no match timeout: the nested quantifiers make the engine try exponentially many ways to split the letters, and three more requests wait in the pool's queue | live |
 | `regex-backtracking-compiled` | the same with `RegexOptions.Compiled`, whose code the runtime makes at run time, so the innermost frames have no method the dump can name | live |
@@ -244,8 +246,8 @@ whose keys share a few hash codes, `aspnetcore-slow-dependency` is not sync over
 async, `efcore-import-in-progress`, `efcore-units-of-work`,
 `memory-cache-size-limit` and `runtime-caching-expiring` are not memory growth
 or a leak, `assemblies-in-use` loads no assembly that it does not need, and
-`report-in-progress`, `regex-scan` and `native-waits` do not keep processors
-busy without end. A rule that fires on them is wrong, and the evaluation counts
+`report-in-progress`, `timed-queries-in-progress`, `regex-scan` and `native-waits` do
+not keep processors busy without end. A rule that fires on them is wrong, and the evaluation counts
 it as a false positive.
 
 The `profiler-rewritten-il` scenarios run with the corpus profiler, a CLR

@@ -1774,6 +1774,23 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "busy-wait" or "timed-queries-in-progress":
+                {
+                    // Each thread is in the method that calls .NET's code through a delegate, or in what it calls.
+                    bool endless = corpusCase.Scenario == "busy-wait";
+                    string method = facts[endless ? "hotMethod" : "step"]!.GetValue<string>();
+                    ClrThread[] threads = [.. facts[endless ? "hotThreads" : "queryThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(endless ? 3 : 2, threads.Length);
+                    Assert.All(threads, t => Assert.Contains(method, OpenDump.Frames(t)));
+                    AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>($"{method[..method.LastIndexOf('.')]}._running"));
+                    if (!endless)
+                    {
+                        Assert.All(threads, t => Assert.StartsWith("System.Linq.Enumerable.M", OpenDump.Frames(t).TakeWhile(f => f != method).Last(), StringComparison.Ordinal));
+                    }
+
+                    break;
+                }
+
             case "clock-polling":
                 {
                     // A thread stopped in the operating system's clock function still shows the method that reads the clock.

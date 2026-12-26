@@ -38,6 +38,10 @@ internal sealed record CodeMember
     /// <summary>Whether the type that declares it is an array, whose methods the runtime makes.</summary>
     public bool OfArray { get; init; }
 
+    /// <summary>Whether it is the method that calls what a delegate stands for, which the runtime writes: no file has its code.</summary>
+    public bool CallsDelegate => Name == "Invoke" && !OfStruct && Definition is (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
+        && (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.CodeTypeMask) == MethodImplAttributes.Runtime;
+
     /// <summary>Where it is defined; null when the dump lacks that module, and for a method of an array.</summary>
     public (ClrModule Module, MetadataReader Reader, EntityHandle Handle)? Definition { get; init; }
 

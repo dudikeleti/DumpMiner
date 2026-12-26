@@ -35,6 +35,42 @@ internal static class SourceName
         return $"{type}.{written ?? method}";
     }
 
+    /// <summary>
+    /// The lambda or the local function of <see cref="Of(ClrMethod)"/> that holds the code of a method, as the compiler
+    /// numbers them, such as <c>b__0_1</c>. Null when the code is the method's own.
+    /// </summary>
+    public static string? Lambda(ClrMethod method) => ClrMapping.IsNamed(method) ? Lambda(method.Type.DisplayName ?? "?", method.Name ?? "?") : null;
+
+    /// <inheritdoc cref="Lambda(ClrMethod)"/>
+    /// <param name="type">The full name of the type that declares the method.</param>
+    /// <param name="method">The method's name.</param>
+    public static string? Lambda(string type, string method)
+    {
+        string? lambda = LambdaIn(method);
+        while (lambda is null && type.LastIndexOf('+') is > 0 and var nested && type[nested + 1] == '<')
+        {
+            lambda = LambdaIn(type[(nested + 1)..]);
+            type = type[..nested];
+        }
+
+        return lambda;
+    }
+
+    private static string? LambdaIn(string name)
+    {
+        while (name.StartsWith('<') && End(name) is > 1 and var end)
+        {
+            if (name.AsSpan(end + 1) is ['b' or 'g', '_', '_', ..])
+            {
+                return name[(end + 1)..];
+            }
+
+            name = name[1..end];
+        }
+
+        return null;
+    }
+
     // <Main>b__0, <Main>g__Local|0_1, <Main>d__3, and of a lambda that is itself such a method, <<Main>b__0>d.
     private static string? WrittenIn(string name)
     {

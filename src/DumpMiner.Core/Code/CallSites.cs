@@ -109,10 +109,6 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         || (call.ByObject && call.Method.IsVirtual && call.Method.Name == frame.Method.Name && frame.Flow?.Method.Member.Parameters.Length == call.Method.Parameters.Length)
         || IsThroughDelegate(call, frame);
 
-    private static bool IsThroughDelegate(ILCall call, CrashFrame frame) => call is { ByObject: true, Method: { Name: "Invoke", OfStruct: false } } && !call.Method.Is(frame.Method)
-        && frame.Flow?.Method.Member is { } member && call.Method.Parameters.Length == member.Parameters.Length && IsDelegate(call.Method);
-
-    // A delegate's methods are the runtime's to write: they have no code of their own.
-    private static bool IsDelegate(CodeMember method) => method.Definition is (_, { } reader, { Kind: System.Reflection.Metadata.HandleKind.MethodDefinition } handle)
-        && (reader.GetMethodDefinition((System.Reflection.Metadata.MethodDefinitionHandle)handle).ImplAttributes & System.Reflection.MethodImplAttributes.Runtime) != 0;
+    private static bool IsThroughDelegate(ILCall call, CrashFrame frame) => call is { ByObject: true, Method.CallsDelegate: true } && !call.Method.Is(frame.Method)
+        && frame.Flow?.Method.Member is { } member && call.Method.Parameters.Length == member.Parameters.Length;
 }

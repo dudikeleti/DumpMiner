@@ -6,7 +6,10 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
+using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using DumpMiner.Rules;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -58,7 +61,7 @@ public sealed class HighCpuRuleTests
     public void Threads_that_spin_in_one_method_are_counted_and_their_stack_shown(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Scenario is not ("hot-loop" or "clock-polling"))
+        if (corpusCase.Scenario is not ("hot-loop" or "clock-polling" or "busy-wait"))
         {
             return;
         }
@@ -75,14 +78,18 @@ public sealed class HighCpuRuleTests
 
         // Dedicated threads: the finding cites no thread pool, and CPU time only where the dump records it.
         Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
-        ThreadGroupEvidence stack = Assert.Single(evidence.OfType<ThreadGroupEvidence>());
-        Assert.Same(stack, report.Evidence[finding.Message.Arguments[1].EvidenceId!]);
-        Assert.Equal(threads, stack.Threads.Select(static t => t.ManagedThreadId).Order());
-        Assert.Equal(method, corpusCase.Scenario == "hot-loop" ? stack.Frames[0].Name : stack.Frames.First(static f => f.Name.StartsWith("DumpMiner", StringComparison.Ordinal)).Name);
+        ThreadGroupEvidence[] stacks = [.. evidence.OfType<ThreadGroupEvidence>()];
+        ThreadRef[] shown = [.. stacks.SelectMany(static s => s.Threads)];
+        Assert.Same(stacks[0], report.Evidence[finding.Message.Arguments[1].EvidenceId!]);
+        Assert.Equal(threads, shown.Select(static t => t.ManagedThreadId).Order());
+        Assert.All(stacks, s => Assert.Equal(method, corpusCase.Scenario == "hot-loop" ? s.Frames[0].Name : s.Frames.First(static f => f.Name.StartsWith("DumpMiner", StringComparison.Ordinal)).Name));
+
+        // Only what the loop calls differs between the stacks of the threads that wait for an order.
+        Assert.True(corpusCase.Scenario == "busy-wait" || stacks.Length == 1);
         CounterEvidence count = Assert.IsType<CounterEvidence>(evidence[0]);
         Assert.Equal(("running-threads", (double)threads.Length), (count.Name, count.Value));
         Assert.Same(count, report.Evidence[finding.Message.Arguments[0].EvidenceId!]);
-        var (counters, confidence) = Cpu(report, Times(corpusCase.DumpPath), stack.Threads);
+        var (counters, confidence) = Cpu(report, Times(corpusCase.DumpPath), shown);
         Assert.Equal(OperatingSystem.IsWindows(), counters.Count > 0);
         Assert.Equal(counters, evidence.OfType<CounterEvidence>().Skip(1).Select(static c => (c.Name, c.Value)));
         Assert.Equal((FindingRole.Cause, Severity.Medium, confidence), (finding.Role, finding.Severity, finding.Confidence));
@@ -204,6 +211,32 @@ public sealed class HighCpuRuleTests
                 _ => string.Create(CultureInfo.InvariantCulture, $"{alone.Count} threads run code of the program and wait for nothing, each in a method of its own: {listed}. {NeedsTwo}{or}."),
             },
             run.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_at_work_of_their_own_below_a_step_that_all_work_goes_through_are_not_reported_for_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "timed-queries-in-progress")
+        {
+            return;
+        }
+
+        // Both are in .NET's code, which the step called. The scenario's method started each with a lambda of its own.
+        string step = corpusCase.Facts["step"]!.GetValue<string>();
+        int[] threads = [.. corpusCase.Facts["queryThreads"]!.AsArray().Select(static t => t!.GetValue<int>()).Order()];
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            ThreadActivity[] running = [.. new ThreadStacks(session.Runtime!, session.Dac, TestContext.Current.CancellationToken).Activities.Where(HighCpuRule.WaitsForNothing)];
+            Assert.Equal(threads, running.Select(static a => a.Thread.ManagedThreadId).Order());
+            Assert.All(running, a => Assert.Equal(step, SourceName.Of(BusyMethods.OfProgram(a).First().Method)));
+        }
+
+        RuleRun run = Assert.Single(Analyze(corpusCase.DumpPath, corpusCase).Rules);
+        Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+        string listed = string.Join(" and ", threads.Select(static t => string.Create(CultureInfo.InvariantCulture, $"thread {t} in DumpMiner.Corpus.Scenarios.CalledByDelegateScenario.Arrange")));
+        Assert.StartsWith($"2 threads run code of the program and wait for nothing, each in a method or a lambda of its own: {listed}. ", run.Message, StringComparison.Ordinal);
     }
 
     [Theory]
