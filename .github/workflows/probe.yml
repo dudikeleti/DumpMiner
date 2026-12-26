@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [framework, repeat]
+        what: [repeat]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -29,21 +29,14 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore --configuration Release
-      - name: Dumps of .NET Framework
-        if: matrix.what == 'framework'
-        env:
-          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-        run: |
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$env:DUMPMINER_CORPUS" --framework net48
-          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release -- --filter-class "*.FieldRecordsTests" --filter-class "*.StackReportTests" --filter-class "*.ProgramFilesTests" --filter-class "*.MethodReportTests"
       - name: The same programs again and again
         if: matrix.what == 'repeat'
         run: |
           for ($i = 1; $i -le 25; $i++) {
             $env:DUMPMINER_CORPUS = "$env:RUNNER_TEMP/r$i"
             dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out $env:DUMPMINER_CORPUS --scenario large-hash-tables colliding-struct-keys finalizer-short-call --framework net10.0 net11.0 | Out-Null
-            $lines = & tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/DumpMiner.Corpus.Tests.exe --filter-class "*.StackReportTests" --filter-class "*.StackScanTests" --filter-class "*.MethodReportTests" --filter-class "*.FieldRecordsTests"
-            "Round $i"
+            $lines = & tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/DumpMiner.Corpus.Tests.exe --no-ansi --no-progress --filter-class "*.StackReportTests" --filter-class "*.StackScanTests" --filter-class "*.MethodReportTests" --filter-class "*.FieldRecordsTests"
+            "Round $i, $($lines.Count) lines"
             $lines | Select-String -Pattern '^failed' -Context 0, 14 | ForEach-Object { $_.ToString() }
             $lines | Select-String -Pattern '^\s+(total|failed|succeeded):' | ForEach-Object { $_.ToString() }
             Remove-Item -Recurse -Force $env:DUMPMINER_CORPUS
