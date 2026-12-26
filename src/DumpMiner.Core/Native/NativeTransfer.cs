@@ -146,13 +146,7 @@ internal sealed record NativeTransfer(Instruction Instruction, ulong? Slot, X64R
                 return (instruction.NearBranch64, null);
             case OpKind.Register:
                 return (registers.ValueOf(instruction.Op0Register), null);
-            case OpKind.Memory when instruction.TryGetVirtualAddress(0, 0, out ulong slot, (Register register, int _, int _, out ulong value) =>
-            {
-                // The base of every segment but fs and gs is 0 in 64-bit code.
-                ulong? known = register is Register.ES or Register.CS or Register.SS or Register.DS ? 0 : registers.ValueOf(register);
-                value = known ?? 0;
-                return known is not null;
-            }):
+            case OpKind.Memory when instruction.TryGetVirtualAddress(0, 0, out ulong slot, registers.TryGetOperand):
                 return (new StackMemory(memory).TryReadPointer(slot, out ulong address) ? address
                     : modules.Find(slot) is { } module ? ExportTable.FindLinkedElfFunction(module, slot)
                     : null, slot);

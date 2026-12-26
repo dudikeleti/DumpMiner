@@ -68,7 +68,7 @@ internal static class CaughtExceptions
         string? missing = null;
         foreach (ClrStackFrame frame in ThreadWalk.Frames(thread, includeContext: true).TakeWhile(FramesAbove(session, exception)))
         {
-            ulong ip = ThreadWalk.CodeAddress(frame, above);
+            ulong ip = ThreadWalk.CodeAddress(frame, above, session.Dac);
             above = frame;
             if (frame is not { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method }
                 || !passedThrough.TryGetValue(method.MethodDesc, out int? thrownAt) || thrownAt is not { } through

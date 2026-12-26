@@ -5,6 +5,7 @@ using System.Buffers;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -89,6 +90,40 @@ public sealed class ThreadWalkTests
         Assert.True(inRegisters > 0 || corpusCase is not { Architecture: "x64", Scenario: "crash-programs-hot" }, "No frame refers to an object through a register.");
     }
 
+    // Before .NET 9, the runtime on Windows does not keep whether a method's own instruction was refused or a helper's. All
+    // others do, and there the code and the registers must tell the same.
+    [Theory]
+    [MemberData(nameof(AllCrashes))]
+    public void The_code_and_the_registers_tell_whose_instruction_was_refused(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Only the code of x64 is read.");
+        Assert.SkipWhen(OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion < 9, "The runtime does not keep it.");
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        int own = 0;
+        List<string> unknown = [];
+        foreach (ClrThread thread in session.Runtime!.Threads.Where(static t => t.IsAlive))
+        {
+            ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread, includeContext: true)];
+            for (int i = 1; i < frames.Length; i++)
+            {
+                if (frames[i - 1].FrameName == ThreadWalk.FaultFrameName && frames[i].Kind == ClrStackFrameKind.ManagedMethod)
+                {
+                    bool? told = RefusedInstruction.IsOwn(frames[i], X64Registers.From(MemoryMarshal.Read<AMD64Context>(frames[i].Context)), session.Dac);
+                    own += told == true ? 1 : 0;
+                    if (told is null)
+                    {
+                        unknown.Add($"{frames[i].Method?.Name} at {frames[i].InstructionPointer:x}");
+                    }
+
+                    Assert.True(told is null || told == ThreadWalk.Faulted(frames[i], session.Dac), $"Thread {thread.ManagedThreadId}, {frames[i].Method?.Signature} at {frames[i].InstructionPointer:x}: read as {told}.");
+                }
+            }
+        }
+
+        Assert.True(unknown.Count <= own / 20, $"It cannot be told of {string.Join(", ", unknown)}, and can of {own}.");
+    }
+
     // The exception keeps where each method was: the instruction that was refused, or a place inside the call that did not
     // return. The walk gives where that call returns to instead, so the two are the same only for the former, and the code
     // before that can belong to another statement. Before .NET 9 the exception keeps the byte before the former too.
@@ -114,7 +149,7 @@ public sealed class ThreadWalkTests
 
             crashes++;
             bool ofFault = frames[at - 1].FrameName == ThreadWalk.FaultFrameName;
-            ulong read = ThreadWalk.CodeAddress(frames[at], frames[at - 1]);
+            ulong read = ThreadWalk.CodeAddress(frames[at], frames[at - 1], session.Dac);
             bool ofInstruction = ofFault && read == frames[at].InstructionPointer;
             refused += ofInstruction ? 1 : 0;
             inHelper += ofFault && !ofInstruction ? 1 : 0;

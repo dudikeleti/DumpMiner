@@ -53,21 +53,41 @@ internal static class ThreadWalk
     /// </summary>
     /// <param name="frame">The frame, walked with its registers.</param>
     /// <param name="above">The frame that the walk lists before it; null when it is the innermost.</param>
-    public static ulong CodeAddress(ClrStackFrame frame, ClrStackFrame? above)
+    /// <param name="dac">The runtime's data access library; null when it is not at hand.</param>
+    public static ulong CodeAddress(ClrStackFrame frame, ClrStackFrame? above, DacProcess? dac)
     {
         bool returnsHere = above is null
             ? frame.Thread is { } thread && thread.Runtime.DataTarget.DataReader is WalkContextReader walk && walk.ManagedCaller(thread.OSThreadId) is { RipIsExact: false }
-            : !(above.FrameName == FaultFrameName && Faulted(frame));
+            : !(above.FrameName == FaultFrameName && Faulted(frame, dac) == true);
         return returnsHere ? frame.InstructionPointer - 1 : frame.InstructionPointer;
     }
 
-    // Below the frame of a fault. A helper that the method called, such as the write barrier, can be what was refused: the
-    // runtime then has the method stand after that call, and clears the flag that says that its own instruction failed.
-    private static bool Faulted(ClrStackFrame frame)
+    /// <summary>
+    /// Whether the processor refused the instruction that a frame stands at; false when it refused one of a helper that the
+    /// method called right before it, such as the write barrier, and null when that cannot be told.
+    /// </summary>
+    /// <param name="frame">A frame right below one of the runtime named <see cref="FaultFrameName"/>, walked with its registers.</param>
+    /// <param name="dac">The runtime's data access library; null when it is not at hand.</param>
+    public static bool? Faulted(ClrStackFrame frame, DacProcess? dac)
     {
         ReadOnlySpan<byte> context = frame.Context;
-        int flags = frame.Thread?.Runtime.DataTarget.DataReader.Architecture == Architecture.X64 ? (int)Marshal.OffsetOf<AMD64Context>(nameof(AMD64Context.ContextFlags)) : 0;
-        return context.Length >= flags + sizeof(uint) && (BinaryPrimitives.ReadUInt32LittleEndian(context[flags..]) & ExceptionActive) != 0;
+        if (frame.Thread?.Runtime is not { DataTarget.DataReader: { } memory, ClrInfo: var clr })
+        {
+            return false;
+        }
+
+        // For a helper, the runtime has the method stand after the call, and clears the flag.
+        bool x64 = memory.Architecture == Architecture.X64;
+        int flags = x64 ? (int)Marshal.OffsetOf<AMD64Context>(nameof(AMD64Context.ContextFlags)) : 0;
+        if (context.Length >= flags + sizeof(uint) && (BinaryPrimitives.ReadUInt32LittleEndian(context[flags..]) & ExceptionActive) != 0)
+        {
+            return true;
+        }
+
+        // Before .NET 9, the runtime on Windows never has the flag.
+        return x64 && memory.TargetPlatform == OSPlatform.Windows && clr.Version.Major is > 0 and < 9 && context.Length >= Marshal.SizeOf<AMD64Context>()
+            ? RefusedInstruction.IsOwn(frame, X64Registers.From(MemoryMarshal.Read<AMD64Context>(context)), dac)
+            : false;
     }
 
     // Where the registers cannot be read, as those of an architecture that DumpMiner does not know, the frame is taken as given.

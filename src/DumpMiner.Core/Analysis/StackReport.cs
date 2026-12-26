@@ -277,7 +277,7 @@ public sealed record StackReport
     private static ThreadFrame Describe(int index, ClrStackFrame? above, ClrStackFrame frame, IEnumerable<ClrStackRoot>? roots, SourceLines sources, DumpSession session)
     {
         DacProcess? dac = session.Dac;
-        ulong at = ThreadWalk.CodeAddress(frame, above);
+        ulong at = ThreadWalk.CodeAddress(frame, above, dac);
         if (DynamicMethodAt(dac, frame) is { } dynamic)
         {
             return DynamicMethodFrame(index, frame, at, dynamic, roots, dac!);

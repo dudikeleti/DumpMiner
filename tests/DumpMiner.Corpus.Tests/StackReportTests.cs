@@ -232,7 +232,7 @@ public sealed class StackReportTests
                 // Before .NET 9 it keeps the one before it, as it does for a call: there the thread's registers tell.
                 bool refused = walked > 0 && items[walked - 1].Name == ThreadWalk.FaultFrameName
                     && (corpusCase.RuntimeMajorVersion < 9
-                        ? ThreadWalk.CodeAddress(frames[walked], frames[walked - 1]) == Address(frame.InstructionPointer)
+                        ? ThreadWalk.CodeAddress(frames[walked], frames[walked - 1], session.Dac) == Address(frame.InstructionPointer)
                         : thread.CurrentException?.StackTrace is [var kept, ..] && (kept.StackPointer, kept.InstructionPointer) == (Address(frame.StackPointer), Address(frame.InstructionPointer)));
                 ulong at = Address(frame.InstructionPointer) - (refused || (walked == 0 && Address(frame.StackPointer) == registers.StackPointer) ? 0UL : 1UL);
                 // The wrapper of an async method runs none of its IL, so a map to IL is to other IL.
