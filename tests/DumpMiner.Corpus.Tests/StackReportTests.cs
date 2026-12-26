@@ -244,6 +244,13 @@ public sealed class StackReportTests
                     return;
                 }
 
+                // Whatever the dump keeps of a stub's map, its IL is in no file.
+                if (method.Name?.StartsWith("IL_STUB", StringComparison.Ordinal) == true)
+                {
+                    Assert.Equal((null, IlOffsetNote.NoMap, null, SourceNote.NoIlOffset), (frame.IlOffset, frame.IlOffsetNote, frame.Source, frame.SourceNote));
+                    return;
+                }
+
                 // Where ClrMD's map of the method's current native code holds the instruction, it gives the same offset.
                 if (method.ILOffsetMap.FirstOrDefault(e => e.StartAddress <= at && at < e.EndAddress) is { StartAddress: not 0 } entry)
                 {

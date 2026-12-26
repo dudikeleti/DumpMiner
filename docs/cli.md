@@ -391,8 +391,8 @@ its row, `thread` null, `threadNote` `no-runtime-thread`, and its native frames.
   the instruction it returns to. Below a `FaultingExceptionFrame` it is the one that
   the processor refused, such as the read through a null reference, where SOS takes
   the one before it, which can be another statement's. An instruction in the
-  method's prolog or epilog, or one the runtime maps to no IL, has no offset and
-  `ilOffsetNote` says which.
+  method's prolog or epilog, in a stub that .NET makes, or one the runtime maps to
+  no IL, has no offset and `ilOffsetNote` says which.
   Where the library has no map for the instruction, as for the precompiled
   marshalling code of some platform calls, the map of the method's current native
   code is read, as ClrMD offers it; when that has none, `ilOffsetNote` is

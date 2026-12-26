@@ -441,6 +441,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   says when it lacks the code that would show whether a catch block already runs.
 - A dump did not open when it lacked the page in which the runtime keeps the record of its
   first assembly, also when it lacked a part of its heap besides.
+- `stack` said of a stub that .NET makes, such as the one that resumes an async method on
+  .NET 11, that the thread is in the method's prolog, or that its map could not be read.
+  It now says that no IL belongs to the instruction (`no-map`).
 - On .NET 11, DM0013 named the P/Invoke method itself as the code that called into
   native code. It now names the method that called it, and the P/Invoke beside it, as on
   .NET 10.

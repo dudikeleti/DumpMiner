@@ -442,12 +442,18 @@ public sealed record StackReport
     // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still
     // runs another version, such as tier-0 code or code compiled to replace a long-running loop, lies outside; it is
     // read when the runtime's library cannot be asked. An entry's end is where the next one starts. The wrapper of an
-    // async method, when precompiled, has a map too, to offsets in IL that is not the method's.
+    // async method, when precompiled, has a map too, to offsets in IL that is not the method's. A stub's own IL is in no
+    // file, and what the runtime keeps of its map says nothing of the place, such as that a call is in the prolog.
     internal static (int? Offset, IlOffsetNote? Note) IlOffset(ClrMethod method, ulong ip, DumpSession? session)
     {
         if (session?.AsyncMethods?.IsWrapper(method.MethodDesc) == true)
         {
             return (null, IlOffsetNote.AsyncWrapper);
+        }
+
+        if (FatalErrors.IsStub(method.Type.DisplayName, method.Name))
+        {
+            return (null, IlOffsetNote.NoMap);
         }
 
         if (session?.Dac?.IlOffset(ip) is { } found)
