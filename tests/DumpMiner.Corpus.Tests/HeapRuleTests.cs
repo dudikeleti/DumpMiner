@@ -325,6 +325,34 @@ public sealed class HeapRuleTests
             Assert.Matches($"^{Regex.Escape(root)} keeps [0-9.,]+ \\S+ alive by itself{Regex.Escape(through)}, which {leak.Id} already reports\\.$", note);
         }
 
+        if (Has("leaks", "bytesOfEachAtLeast"))
+        {
+            Assert.Equal(facts["leaks"]!.AsArray().Count, report.Findings.Count(static f => f.RuleId == "DM0100"));
+            foreach (JsonNode? leak in facts["leaks"]!.AsArray())
+            {
+                Finding finding = Single("DM0100", leak!["type"]!.GetValue<string>());
+                long leaked = leak["leaked"]!.GetValue<long>();
+                long handlers = leak["handlersInEachEvent"]!.GetValue<long>();
+                string[] events = [.. leak["events"]!.AsArray().Select(static e => e!.GetValue<string>())];
+
+                // Stale addresses on a stack, as above.
+                long fewest = leaked - 20;
+                Assert.InRange(Counter(finding, "subscribers-referenced-only-by-event"), fewest, leaked);
+                Assert.True(Counter(finding, "retained-bytes") >= fewest * Fact("bytesOfEachAtLeast"));
+                Assert.All(events, e => Assert.Contains(e, finding.Message.Text, StringComparison.Ordinal));
+
+                CounterEvidence[] shares = [.. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Where(static c => c.Name == "handlers-of-event")];
+                Assert.Equal(events.Length > 1 ? events.Length : 0, shares.Length);
+                Assert.All(shares, s => Assert.InRange(s.Value, fewest * handlers, leaked * handlers));
+
+                // Each event has a path from its root to a subscriber, through its own field.
+                ObjectPathEvidence[] paths = [.. finding.EvidenceIds.Select(id => report.Evidence[id]).OfType<ObjectPathEvidence>()];
+                Assert.Equal(events.Length, paths.Length);
+                Assert.All(events, e => Assert.Single(paths, p => p.Root.Name == e || p.Steps[1].Field == OpenDump.SplitMember(e).Member));
+                Assert.All(paths, p => Assert.Equal(leak["type"]!.GetValue<string>(), p.Steps[^1].Type));
+            }
+        }
+
         if (Has("retainedBy", "minimumCount", "arrayBytes"))
         {
             Finding growth = Single("DM0101", facts["retainedBy"]!.GetValue<string>());

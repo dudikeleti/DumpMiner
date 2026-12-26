@@ -66,6 +66,19 @@ and this project adheres to
 
 ### Fixed
 
+- DM0100 found an event leak only when a single handler was all that referenced each
+  leaked object. It said "ruled out" of objects that listened to two events, that
+  subscribed twice, that kept their handler in a field, or whose own children point
+  back at them, as a window's controls do. It now looks for objects that would be
+  garbage if the events did not call them, names every event that holds them, and
+  counts all the memory that goes with them
+  ([DM0100](docs/rules/DM0100.md)). Its message says "kept alive only by" instead of
+  "referenced only by".
+- DM0100 reported a leak where objects in use had subscribed with lambdas: it took the
+  object that the compiler makes for a lambda's captured variables for the subscriber.
+  The lambda now stands for the object it runs for, and a real leak through lambdas
+  names that object's type. Lambdas that an async call waits for, such as one that
+  completes a `TaskCompletionSource` at the next event, were reported too.
 - `stack`, `get_stack` and the desktop app showed neither arguments nor locals of
   a frame with an `int`, a `bool` or another number among them, when the dump was a
   heap dump that .NET 10 wrote on Windows. Such a dump lacks the runtime's table of
@@ -139,6 +152,11 @@ and this project adheres to
   had the property's name, and `usages` finds it by that name. The name in the metadata
   stays in `storedName` and in the app's Expert view.
 - Sizes read `1 byte` and `1.0 MiB`, no longer `1 bytes` and `1024.0 KiB`.
+- `stack` said of a thread that stopped in the runtime's write barrier, the code
+  that stores a reference in an object, that nothing is known about its caller. It
+  now says that managed code called it, which .NET's own walk of the thread does
+  not list. Code of a dynamic method, such as a compiled regular expression's, is
+  taken for managed code there too, and no longer for native code.
 - In a Linux dump of a crash in native code, or of a stack overflow, what only the stack
   of the crashed thread holds counted as garbage: `roots` said that a collection would free
   it, and it was missing from the live heap. The runtime handles such a crash on another
