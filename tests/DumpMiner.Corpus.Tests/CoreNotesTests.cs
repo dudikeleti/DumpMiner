@@ -27,7 +27,7 @@ public sealed class CoreNotesTests
         }
 
         // ClrMD's reader that maps no memory takes only what is memory for it.
-        using DataTarget plain = DataTarget.LoadDump(corpusCase.DumpPath, new DataTargetOptions { UseLockFreeMemoryMapReader = false });
+        using DataTarget plain = MachOThreadStates.LoadDump(corpusCase.DumpPath, new DataTargetOptions { UseLockFreeMemoryMapReader = false });
         byte[] expected = new byte[PageSize], actual = new byte[PageSize];
         foreach (ulong start in session.Runtime.Heap.Segments.Select(static s => s.Start).Concat(plain.EnumerateModules().Select(static m => m.ImageBase)))
         {
