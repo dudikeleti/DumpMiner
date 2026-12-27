@@ -218,7 +218,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             made = [sure];
         }
 
-        return made is [(var operation, var call) one] && Expression(call, called, argument) is { } expression && (Match(caller, called, one, argument) >= Agreement.Fits || !MayComeFromHidden(caller, called))
+        return made is [(var operation, var call) one] && Expression(call, called, argument) is { } expression && (Match(caller, called, one, argument) >= Agreement.Fits || !MayComeFromHidden(caller, called, operation))
             ? new PassedValue(operation.Place(expression), at, Native(caller, called, call, argument))
             : null;
     }
@@ -233,9 +233,22 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     private Agreement Match(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made, int argument) =>
         Native(caller, called, made.Call, argument) is { } native && Expression(made.Call, called, argument) is { } expression ? origins.Match(made.Operation.Place(expression), native) : Agreement.Unknown;
 
-    // Whether the call that a frame stopped at can be of a method that the compiler put into the frame's, and that is not read.
-    private bool MayComeFromHidden(CrashFrame caller, CrashFrame called) => caller is { IsOptimized: true, Stopped: (var start, var end) } && InStatement(caller, called) is []
-        && StatementOperations.MayHide([.. (Method(caller) ?? []).Where(o => Within(o).Last().Index is var at && ((at >= start && at < end) || MayStopAt(caller, called, at)))], expressions);
+    // Whether a method that is not read, whose code the compiler put into the caller's, can have made the call that a frame
+    // stopped at, and not the one that is known: one that runs neither for that call nor with what it returned.
+    private bool MayComeFromHidden(CrashFrame caller, CrashFrame called, ScopedOperation made)
+    {
+        ScopedOperation[] known = [.. Within(made).Reverse()];
+        return caller is { IsOptimized: true, Stopped: (var start, var end) } && InStatement(caller, called) is []
+            && StatementOperations.MayHide([.. (Method(caller) ?? []).Where(o => MayStop([.. Within(o).Reverse()]))], expressions);
+
+        bool MayStop(ScopedOperation[] within) => within[0].Index is var at && ((at >= start && at < end) || MayStopAt(caller, called, at)) && !IsAfter(within);
+
+        bool IsAfter(ScopedOperation[] within)
+        {
+            int same = within.Zip(known).TakeWhile(static p => p.First.Index == p.Second.Index).Count();
+            return same == known.Length || (same == known.Length - 1 && same < within.Length && within[same] is var next && next.Scope.Flow.CallAt(next.Index)?.NeedsCall(made.Index) == true);
+        }
+    }
 
     private static NativeValue? Native(CrashFrame caller, CrashFrame called, ILCall call, int argument)
     {
