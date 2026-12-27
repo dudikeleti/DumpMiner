@@ -1,6 +1,6 @@
 # gen10.py <seed> <count> <out> <keys>: statements in which more than one value is null: some that the code allows to be, then the
 # one that throws, then some that it would have thrown for later
-import json, os, random, sys
+import json, os, random, re, sys
 here = os.path.dirname(os.path.abspath(__file__))
 seed, N, out, keys = int(sys.argv[1]), int(sys.argv[2]), sys.argv[3], sys.argv[4]
 src = open(os.path.join(here, 'gen2.py'), encoding='utf-8').read()
@@ -181,7 +181,7 @@ def method(i):
     elif form == 6 and before:
         e, (p, t) = before[0]
         if p in wrong: wrong.append('y')
-        st = f'var y = {p}; string t = {" + ".join([chr(34) * 2] + b[1:] + [e.replace(p, "y")])}; string u = "" + {" + ".join([use] + a)}; return t + u + (y == null);'
+        st = f'var y = {p}; string t = {" + ".join([chr(34) * 2] + b[1:] + [re.sub(r'(?<![\w."])' + re.escape(p) + r'(?![\w"])', 'y', e)])}; string u = "" + {" + ".join([use] + a)}; return t + u + (y == null);'
     elif form == 7:
         st = f'string t = "s"; for (int i = 0; i < 2; i++) {{ t += {body}; }} return t;'
     else:
