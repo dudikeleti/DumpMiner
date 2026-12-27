@@ -249,10 +249,17 @@ internal static class ClrHttp
     {
         if (pool.TryReadField("_associatedConnectionCount", out int associated))
         {
-            // .NET 5 counts HTTP/1.1 connections from before they are open, and keeps no count of the others.
-            return ListCount(pool, "_idleConnections") is { } waiting && ClrMapping.TryReadReference(pool, "_http2Connections", out ClrObject others) && UsesHttp3(pool) is { } quic
-                ? associated > waiting ? ConnectionUse.Serving : others.IsValid || quic ? ConnectionUse.Unknown : associated > 0 ? ConnectionUse.Idle : ConnectionUse.None
-                : null;
+            // .NET 5 counts HTTP/1.1 connections from before they are open, and keeps the HTTP/2 ones in an array without a count.
+            if (ListCount(pool, "_idleConnections") is not { } waiting || !ClrMapping.TryReadReference(pool, "_http2Connections", out ClrObject others) ||
+                UsesHttp3(pool) is not { } quic || EarlierHttp2Use(others) is not { } othersUse)
+            {
+                return null;
+            }
+
+            return associated > waiting || othersUse == ConnectionUse.Serving ? ConnectionUse.Serving
+                : quic ? ConnectionUse.Unknown
+                : associated > 0 ? ConnectionUse.Idle
+                : othersUse;
         }
 
         if (!pool.TryReadField("_associatedHttp11ConnectionCount", out int connections) || !pool.TryReadField("_pendingHttp11ConnectionCount", out int pending) ||
@@ -507,6 +514,37 @@ internal static class ClrHttp
 
     private static ulong Pointer(ClrObject obj, string field) =>
         obj.Type?.GetFieldByName(field) is { } pointer ? obj.Type.Heap.Runtime.DataTarget.DataReader.ReadPointer(pointer.GetAddress(obj.Address)) : 0;
+
+    // An HTTP/2 connection of .NET 5 has no count of its requests, only the table of their streams.
+    private static ConnectionUse? EarlierHttp2Use(ClrObject connections)
+    {
+        if (!connections.IsValid)
+        {
+            return ConnectionUse.None;
+        }
+
+        if (!connections.IsArray)
+        {
+            return null;
+        }
+
+        ClrArray array = connections.AsArray();
+        for (int i = 0; i < array.Length; i++)
+        {
+            if (!array.GetObjectValue(i).TryReadObjectField("_httpStreams", out ClrObject streams) || !streams.IsValid ||
+                !streams.TryReadField("_count", out int used) || !streams.TryReadField("_freeCount", out int free))
+            {
+                return null;
+            }
+
+            if (used > free)
+            {
+                return ConnectionUse.Serving;
+            }
+        }
+
+        return array.Length > 0 ? ConnectionUse.Idle : ConnectionUse.None;
+    }
 
     private static ConnectionUse Http2Use(ClrObject pool, int connections)
     {
