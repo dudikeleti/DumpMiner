@@ -63,7 +63,7 @@ internal sealed record CodeMember
 
     /// <summary>The property that a getter reads or a backing field stands behind; null for any other member.</summary>
     public string? PropertyName =>
-        IsField ? Name.StartsWith('<') && Name.EndsWith(">k__BackingField", StringComparison.Ordinal) ? Name[1..^">k__BackingField".Length] : null
+        IsField ? HeapGraph.PropertyOf(Name)
         : Name.StartsWith("get_", StringComparison.Ordinal) ? Name["get_".Length..]
         : Name.LastIndexOf(".get_", StringComparison.Ordinal) is > 0 and var explicitly ? Name[(explicitly + ".get_".Length)..]
         : null;

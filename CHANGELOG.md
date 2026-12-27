@@ -576,6 +576,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   compiler gives it, `<name>P`. It is now `name` everywhere, as a property's field already
   had the property's name, and `usages` finds it by that name. The name in the metadata
   stays in `storedName` and in the app's Expert view.
+- The field of an F# record or property was shown by the name the compiler gives it,
+  `Customer@`. It is now `Customer`, as a C# property's field, in every report and query.
 - Sizes read `1 byte` and `1.0 MiB`, no longer `1 bytes` and `1024.0 KiB`.
 - In a Linux dump of a crash in native code, or of a stack overflow, what only the stack
   of the crashed thread holds counted as garbage: `roots` said that a collection would free

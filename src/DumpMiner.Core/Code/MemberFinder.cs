@@ -119,7 +119,7 @@ internal static class MemberFinder
     public static List<CodeMember> Find(CodeReader code, ClrModule module, MetadataReader reader, TypeDefinitionHandle type, string name)
     {
         TypeDefinition definition = reader.GetTypeDefinition(type);
-        foreach (string field in (ReadOnlySpan<string>)[name, $"<{name}>k__BackingField", $"<{name}>P"])
+        foreach (string field in HeapGraph.StoredFieldNames(name))
         {
             foreach (FieldDefinitionHandle handle in definition.GetFields())
             {

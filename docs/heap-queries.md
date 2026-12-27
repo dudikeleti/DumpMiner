@@ -126,10 +126,11 @@ query; it belongs to who asks (`--top` and `--skip`).
 ### Fields
 
 A field is named as the program names it: `Status`, also when the compiler
-stores it as `<Status>k__BackingField`. A dot goes on into a struct that the
-object holds or an object that it references: `Customer.Address.City`. A null on
-the way makes the value null. When a type hides a field of its base type, the
-name means the field as seen from `from.type`.
+stores it as `<Status>k__BackingField`, or as `Status@` in F#. A dot goes on into
+a struct that the object holds or an object that it references:
+`Customer.Address.City`. A null on the way makes the value null. When a type
+hides a field of its base type, the name means the field as seen from
+`from.type`.
 
 A name with `()` is computed from the object, or from the one a field
 references. A number or another value that a field holds in the object itself is

@@ -331,7 +331,7 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
                 return;
             }
 
-            HashSet<string> names = new(StringComparer.Ordinal) { name, $"<{name}>k__BackingField", $"<{name}>P", $"get_{name}", $"set_{name}" };
+            HashSet<string> names = new(HeapGraph.StoredFieldNames(name), StringComparer.Ordinal) { $"get_{name}", $"set_{name}" };
             foreach (ILMethod method in owner.Naming(names, m => Id(m) == id))
             {
                 Read(method, argument: -1, calls: 0);

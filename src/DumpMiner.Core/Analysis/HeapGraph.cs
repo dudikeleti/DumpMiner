@@ -551,16 +551,28 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
-    /// A field that the compiler made for something the source names has that name: the property of a backing field,
-    /// <c>&lt;Name&gt;k__BackingField</c>, and the parameter of a primary constructor that the type's members use,
-    /// <c>&lt;name&gt;P</c>.
+    /// A field that the compiler made for something the source names has that name: the property of a backing field, and
+    /// the parameter of a primary constructor that the type's members use, <c>&lt;name&gt;P</c>.
     /// </summary>
-    internal static string FieldName(string name) => name switch
+    internal static string FieldName(string name) => PropertyOf(name) ?? name switch
     {
-        ['<', .. var rest] when rest.IndexOf(">k__BackingField", StringComparison.Ordinal) is var end and > 0 => rest[..end],
         ['<', .. { Length: > 0 } parameter, '>', 'P'] when !parameter.Contains('>') => parameter,
         _ => name,
     };
+
+    /// <summary>
+    /// The property that a field keeps the value of: <c>&lt;Name&gt;k__BackingField</c> as the C# compiler writes it,
+    /// <c>Name@</c> as F#'s does. Null for a field that the source declares.
+    /// </summary>
+    internal static string? PropertyOf(string field) => field switch
+    {
+        ['<', .. var rest] when rest.IndexOf(">k__BackingField", StringComparison.Ordinal) is var end and > 0 => rest[..end],
+        [.. { Length: > 0 } property, '@'] => property,
+        _ => null,
+    };
+
+    /// <summary>The names in metadata of a field that <see cref="FieldName(string)"/> gives this name.</summary>
+    internal static string[] StoredFieldNames(string name) => [name, $"<{name}>k__BackingField", $"<{name}>P", $"{name}@"];
 
     /// <summary>A field's name, or its metadata token when neither the dump nor this machine has the metadata that names it.</summary>
     internal static string FieldName(ClrField field) => field.Name is { } name ? FieldName(name) : $"0x{field.Token:x8}";

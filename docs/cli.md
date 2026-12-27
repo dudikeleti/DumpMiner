@@ -1576,9 +1576,9 @@ metadata token (`0x02...`; none for an array), its header, and
   of a generic type), and, for a property's backing field and for a parameter
   of a primary constructor, which are named after the property and the parameter,
   the name as metadata stores it (`storedName`, such as
-  `<Balance>k__BackingField` or `<name>P`, as `dumpobj` prints it): a number,
-  Boolean, character, enum or pointer as its value (an enum also by its member's
-  name), a reference as the address and type of the object it references, and a
+  `<Balance>k__BackingField`, `Balance@` in F#, or `<name>P`, as `dumpobj`
+  prints it): a number, Boolean, character, enum or pointer as its value (an
+  enum also by its member's name), a reference as the address and type of the object it references, and a
   struct held inline as its own fields, `field.inner`, through three structs
   held in one another. `structs` lists each field that holds such a struct,
   outermost first: its name, `storedName`, offset and token as for a field, the
