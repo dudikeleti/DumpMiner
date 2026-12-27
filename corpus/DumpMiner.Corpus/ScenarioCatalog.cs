@@ -114,6 +114,8 @@ internal static class ScenarioCatalog
         GrowingStructuresScenario.Limited,
         NeedlessRetentionScenario.InUse,
         new ReplacedTablesScenario(),
+        NeverEmptiedScenario.Growing,
+        NeverEmptiedScenario.Emptied,
         new BatchInProgressScenario(),
         TaskFailuresScenario.Unobserved,
         TaskFailuresScenario.ObservedFailures,

@@ -37,7 +37,9 @@ internal sealed class AppendOnlyCollectionRule : IRule
             + "have the same content as another one, so they are compared by reference, or a key equals only itself and "
             + "nothing but the table still references it. Three more structures of that size only grow: 10,000 or more objects that "
             + "each reference the one before them, a StringBuilder that is only appended to, and, whatever its size, a table with 1,000 or more "
-            + "TaskCompletionSource objects that nobody completed and whose tasks nothing awaits. A collection in a field that a "
+            + "TaskCompletionSource objects that nobody completed and whose tasks nothing awaits. A collection that does not count its "
+            + "changes, such as a ConcurrentDictionary, an immutable collection or a DataTable, is reported at that size when the program's IL has "
+            + "code that adds to it from time to time and none that takes anything out of it, or none that anything calls. A collection in a field that a "
             + "method gives another one from time to time, as a cache of two generations does, starts again each time and is "
             + "only mentioned. When other collections hold the same items, as the index and the list of a "
             + "least-recently-used cache do, neither keeps them alive alone: the finding then names them and counts what "
@@ -49,7 +51,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             + "Medium confidence: a collection whose keys are limited, such as one entry per customer, stops growing on "
             + "its own, and a single dump cannot show how fast it grows. At most 5 findings, largest first.",
         MessageFormat = CompositeFormat.Parse("Nothing was ever removed from {0}: it holds all {1} items added to it, most often {2}, and keeps at least {3} alive."),
-        OtherMessageFormats = [WithCoHolder, WithCoHolders, WithEqualKeys, WithLostKeys, GrowingStructures.Chain, GrowingStructures.Chains, GrowingStructures.Text, GrowingStructures.Unanswered],
+        OtherMessageFormats = [WithCoHolder, WithCoHolders, WithEqualKeys, WithLostKeys, GrowingStructures.Chain, GrowingStructures.Chains, GrowingStructures.Text, GrowingStructures.Unanswered, NothingTakenOut.ByAnyCode, NothingTakenOut.ByUnusedCode],
     };
 
     /// <summary>For a collection whose items another collection also holds, so that neither keeps them alive alone.</summary>
@@ -82,6 +84,9 @@ internal sealed class AppendOnlyCollectionRule : IRule
         unmatched.AddRange(GrowingStructures.Find(context, threshold, named, cancellationToken).Take(MaxFindings - unmatched.Count));
         List<Growth> growing = appendOnly.Count == 0 ? [] : [.. Growing(context, heap, appendOnly, threshold, cancellationToken).Where(g => !named.Contains(g.Collection.Address))];
         (List<Replaced> replaced, growing) = Replaced.Part(context, heap, growing);
+        HashSet<ulong> known = [.. named, .. growing.Select(static g => g.Collection.Address), .. growing.SelectMany(static g => g.CoHolders).Select(static c => c.Address), .. replaced.Select(static r => r.Growth.Collection.Address)];
+        (List<Finding> kept, string[] missingFiles, int notRead) = NothingTakenOut.Find(context, threshold, known, MaxFindings - unmatched.Count, cancellationToken);
+        unmatched.AddRange(kept);
         string? notTold = null;
         if (growing.Select(g => IsReadOnly(heap, g.Collection, out string? file) ? null : file).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } files)
         {
@@ -90,6 +95,12 @@ internal sealed class AppendOnlyCollectionRule : IRule
             int left = all - growing.Count;
             notTold = $"Nothing was ever removed from {(left == 1 ? "a collection that keeps" : $"{Count(left)} collections that each keep")} at least {Bytes(threshold)} alive, but neither the dump nor this machine has the code of "
                 + $"{RuleSupport.List(files)}, whose names would show whether anything can be added to {(left == 1 ? "it" : "them")}.";
+        }
+
+        if (notRead > 0)
+        {
+            notTold = (notTold is null ? "" : $"{notTold} ") + $"{(notRead == 1 ? "A collection that does not count its changes keeps" : $"{Count(notRead)} collections that do not count their changes each keep")} at least {Bytes(threshold)} alive, "
+                + $"but neither the dump nor this machine has the code of {RuleSupport.List(missingFiles)}, which would show whether anything is taken out of {(notRead == 1 ? "it" : "them")}.";
         }
 
         if (growing.Count == 0 && unmatched.Count == 0)
