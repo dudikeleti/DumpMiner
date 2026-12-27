@@ -9,6 +9,12 @@ using static DumpMiner.Rules.HeapFindings;
 
 namespace DumpMiner.Rules;
 
+/// <summary>A large collection, and why it is not one that only grows.</summary>
+/// <param name="Name">The place that holds it.</param>
+/// <param name="Bytes">The bytes that it keeps alive.</param>
+/// <param name="Reason">Why, as the end of a sentence on the collection.</param>
+internal sealed record NotGrowing(string Name, long Bytes, string Reason);
+
 /// <summary>
 /// Large collections from which no code of the program takes anything out, whether or not they count their changes: a
 /// concurrent dictionary or an immutable list doesn't, so its items say nothing on the ones that left.
@@ -30,18 +36,18 @@ internal static class NothingTakenOut
 
     /// <summary>
     /// The findings on them, the ones that keep the most memory alive first, and the files whose code would tell of others,
-    /// where neither the dump nor this machine has it, with the number of those.
+    /// where neither the dump nor this machine has it, with the number of those. Last the largest one that does not only grow.
     /// </summary>
     /// <param name="context">The dump.</param>
     /// <param name="threshold">The fewest bytes that a collection keeps alive.</param>
     /// <param name="named">The collections that a finding names already, or that are known to start again.</param>
     /// <param name="maxFindings">The most findings to return.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
-    public static (List<Finding> Findings, string[] MissingFiles, int NotTold) Find(RuleContext context, long threshold, HashSet<ulong> named, int maxFindings, CancellationToken cancellationToken)
+    public static (List<Finding> Findings, string[] MissingFiles, int NotTold, NotGrowing? Largest) Find(RuleContext context, long threshold, HashSet<ulong> named, int maxFindings, CancellationToken cancellationToken)
     {
         if (context.Session is not { } session || maxFindings <= 0)
         {
-            return ([], [], 0);
+            return ([], [], 0, null);
         }
 
         HeapGraph heap = context.Heap;
@@ -64,7 +70,7 @@ internal static class NothingTakenOut
 
         if (large.Count == 0)
         {
-            return ([], [], 0);
+            return ([], [], 0, null);
         }
 
         using var holders = new HeapHolders(heap, dominators, cancellationToken);
@@ -73,6 +79,7 @@ internal static class NothingTakenOut
         List<Finding> findings = [];
         List<string> missing = [];
         int notTold = 0;
+        NotGrowing? largest = null;
         foreach ((int node, long bytes) in large.OrderByDescending(static l => l.Bytes).Take(MaxCandidates))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -93,13 +100,17 @@ internal static class NothingTakenOut
                     notTold++;
                 }
             }
-            else if (code.Of(held.Select(static h => h.Field).Distinct(StringComparer.Ordinal)) is { } use && (use.AddsWithin || IsLargeByItems(context, address)) && !LivesShort(heap, chain, code, heap.TypeOf(address)))
+            else if (code.Of(held.Select(static h => h.Field).Distinct(StringComparer.Ordinal), out string? reason) is { } use && (use.AddsWithin || IsLargeByItems(context, address)) && !LivesShort(heap, chain, code, heap.TypeOf(address)))
             {
                 findings.Add(Report(context, heap, address, bytes, place, chain, use));
             }
+            else if (!counted.Contains(address))
+            {
+                largest ??= new NotGrowing(place.Name, bytes, reason ?? (IsLargeByItems(context, address) ? "it goes with the object that has it, which the program replaces or lets go of" : "it holds only a few items, which are large"));
+            }
         }
 
-        return (findings, [.. missing.Distinct(StringComparer.OrdinalIgnoreCase)], notTold);
+        return (findings, [.. missing.Distinct(StringComparer.OrdinalIgnoreCase)], notTold, largest);
     }
 
     /// <summary>Whether objects of a type are collections of .NET that keep what is added to them, not a part of one.</summary>

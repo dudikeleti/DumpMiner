@@ -64,7 +64,8 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
     /// adds one from time to time.
     /// </summary>
     /// <param name="fields">All fields of the program that hold the collection, as <c>Namespace.Type.Field</c>.</param>
-    public ItemUse? Of(IEnumerable<string> fields)
+    /// <param name="reason">Where the answer is null, why, as the end of a sentence on the collection.</param>
+    public ItemUse? Of(IEnumerable<string> fields, out string? reason)
     {
         var search = new Search(this);
         foreach (string field in fields)
@@ -72,7 +73,8 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
             search.Follow(field);
         }
 
-        return search.Result();
+        reason = search.Reason();
+        return reason is null ? search.Result() : null;
     }
 
     /// <summary>Whether code puts another object in a field from time to time, or takes items out of the collection it holds.</summary>
@@ -283,6 +285,8 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
         private readonly HashSet<string> _sources = new(StringComparer.Ordinal);
         private readonly HashSet<(ulong Module, int Method, int Argument)> _arguments = [];
         private readonly HashSet<string> _added = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _filling = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _counting = new(StringComparer.Ordinal);
         private readonly List<ILMethod> _taking = [];
         private bool _addsWithin;
         private bool _isReplaced;
@@ -302,8 +306,19 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
 
         public bool IsRenewed => _isReplaced || _taking.Count > 0;
 
-        public ItemUse? Result() => _isLost || _isReplaced || _added.Count == 0 || !_taking.TrueForAll(m => owner.IsUnused(m)) ? null
-            : new ItemUse([.. _added.Order(StringComparer.Ordinal)], [.. _taking.Select(NameOf).Distinct().Order(StringComparer.Ordinal)], _addsWithin);
+        public ItemUse Result() => new([.. _added.Order(StringComparer.Ordinal)], [.. _taking.Select(NameOf).Distinct().Order(StringComparer.Ordinal)], _addsWithin);
+
+        /// <summary>Why the collection does not only grow, or why this can't tell; null when nothing speaks against it.</summary>
+        public string? Reason() =>
+            First(_taking.Where(m => !owner.IsUnused(m)).Select(NameOf)) is { } taking ? $"{taking} takes items out of it"
+            : _isReplaced ? "the program puts another collection in its place"
+            : _isLost ? "it goes on to code that this check does not follow"
+            : _added.Count > 0 ? null
+            : First(_counting) is { } counting ? $"{counting} looks at the number of items before it adds one"
+            : First(_filling) is { } filling ? $"{filling} fills it in one go"
+            : "no code that adds to it was found";
+
+        private static string? First(IEnumerable<string> methods) => methods.Order(StringComparer.Ordinal).FirstOrDefault();
 
         /// <summary>Reads all code that names a field, property or method that gives the collection.</summary>
         public void Follow(string source)
@@ -475,10 +490,11 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
             {
                 _taking.Add(flow.Method);
             }
-            else if (IsAny(name, Adding) && AddsFromTimeToTime(flow, at) && !flow.Conditions(at).Any(c => Counts(flow, at, c.Value, argument, 0)))
+            else if (IsAny(name, Adding))
             {
-                _added.Add(NameOf(flow.Method));
-                _addsWithin |= part == Part.Inner;
+                HashSet<string> adding = !AddsFromTimeToTime(flow, at) ? _filling : flow.Conditions(at).Any(c => Counts(flow, at, c.Value, argument, 0)) ? _counting : _added;
+                adding.Add(NameOf(flow.Method));
+                _addsWithin |= adding == _added && part == Part.Inner;
             }
         }
 

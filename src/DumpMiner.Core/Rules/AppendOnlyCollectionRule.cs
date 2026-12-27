@@ -85,7 +85,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
         List<Growth> growing = appendOnly.Count == 0 ? [] : [.. Growing(context, heap, appendOnly, threshold, cancellationToken).Where(g => !named.Contains(g.Collection.Address))];
         (List<Replaced> replaced, growing) = Replaced.Part(context, heap, growing);
         HashSet<ulong> known = [.. named, .. growing.Select(static g => g.Collection.Address), .. growing.SelectMany(static g => g.CoHolders).Select(static c => c.Address), .. replaced.Select(static r => r.Growth.Collection.Address)];
-        (List<Finding> kept, string[] missingFiles, int notRead) = NothingTakenOut.Find(context, threshold, known, MaxFindings - unmatched.Count, cancellationToken);
+        (List<Finding> kept, string[] missingFiles, int notRead, NotGrowing? other) = NothingTakenOut.Find(context, threshold, known, MaxFindings - unmatched.Count, cancellationToken);
         unmatched.AddRange(kept);
         string? notTold = null;
         if (growing.Select(g => IsReadOnly(heap, g.Collection, out string? file) ? null : file).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray() is { Length: > 0 } files)
@@ -117,14 +117,17 @@ internal sealed class AppendOnlyCollectionRule : IRule
                 return new RuledOut(StartsAgain(Bytes)) { ExactReason = StartsAgain(ExactBytes), Notable = StartsAgain(Bytes), Subjects = [Subject.Field(again.Name), Subject.Method(again.Method)] };
             }
 
-            string TooSmall(Func<long, string> size) => string.Create(
-                CultureInfo.InvariantCulture,
-                $"{Count(appendOnly.Count)} {(appendOnly.Count == 1 ? "collection" : "collections")} never had an item removed, but none keeps {size(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes, size: size)}).");
-            return appendOnly.Count == 0
-                ? new RuledOut(nothingRemoved.Count == 0
-                    ? string.Create(CultureInfo.InvariantCulture, $"Every collection with {HeapGraph.MinContainerItems} or more items has a modification counter different from its item count{(unchanged.Count > 0 ? " or is the read-only list of a collection expression" : null)}.")
-                    : string.Create(CultureInfo.InvariantCulture, $"The only {(nothingRemoved.Count == 1 ? "collection" : $"{Count(nothingRemoved.Count)} collections")} that never had an item removed {(nothingRemoved.Count == 1 ? "is a map" : "are maps")} of Entity Framework Core's change tracker, which DM0108 checks through the context."))
-                : new RuledOut(TooSmall(Bytes)) { ExactReason = TooSmall(ExactBytes) };
+            string NoneGrows(Func<long, string> size)
+            {
+                string counted = appendOnly.Count > 0
+                    ? $"{Count(appendOnly.Count)} {(appendOnly.Count == 1 ? "collection" : "collections")} never had an item removed, but none keeps {size(threshold)} alive, alone or with the other collections that hold its items ({SignificantBytesReason(heap.LiveBytes, size: size)})."
+                    : nothingRemoved.Count > 0
+                    ? $"The only {(nothingRemoved.Count == 1 ? "collection" : $"{Count(nothingRemoved.Count)} collections")} that never had an item removed {(nothingRemoved.Count == 1 ? "is a map" : "are maps")} of Entity Framework Core's change tracker, which DM0108 checks through the context."
+                    : $"Every collection with {Count(HeapGraph.MinContainerItems)} or more items that counts its changes has a modification counter different from its item count{(unchanged.Count > 0 ? " or is the read-only list of a collection expression" : null)}.";
+                return other is null ? counted : $"{counted} {other.Name} keeps {size(other.Bytes)} alive, but {other.Reason}.";
+            }
+
+            return new RuledOut(NoneGrows(Bytes)) { ExactReason = NoneGrows(ExactBytes) };
         }
 
         // A collection that a larger finding names as holding the same items is not reported again, nor one that a leak
