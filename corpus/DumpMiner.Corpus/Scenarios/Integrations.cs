@@ -499,7 +499,7 @@ internal sealed class EarlierSslOptions
 
     public X509CertificateCollection? ClientCertificates { get; init; }
 
-    public static EarlierSslOptions With(X509Certificate2 certificate) => new() { ClientCertificates = [certificate] };
+    public static EarlierSslOptions With(X509Certificate2 certificate) => new() { ClientCertificates = new X509CertificateCollection((X509Certificate[])[certificate]) };
 }
 
 /// <summary>Uploads a report to the billing service, with a new HttpClient each time: the defect, but done only a few times.</summary>
