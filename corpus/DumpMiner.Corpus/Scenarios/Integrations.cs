@@ -488,7 +488,7 @@ internal sealed class EarlierSettings(X509Certificate2 certificate)
 {
     public readonly X509Certificate2 Certificate = certificate;
     public readonly ICredentials? _credentials;
-    public readonly EarlierSslOptions _sslOptions = new() { ClientCertificates = [certificate] };
+    public readonly EarlierSslOptions _sslOptions = EarlierSslOptions.With(certificate);
 }
 
 #pragma warning restore CS0649
@@ -498,6 +498,8 @@ internal sealed class EarlierSslOptions
     public LocalCertificateSelectionCallback? LocalCertificateSelectionCallback { get; init; }
 
     public X509CertificateCollection? ClientCertificates { get; init; }
+
+    public static EarlierSslOptions With(X509Certificate2 certificate) => new() { ClientCertificates = [certificate] };
 }
 
 /// <summary>Uploads a report to the billing service, with a new HttpClient each time: the defect, but done only a few times.</summary>
