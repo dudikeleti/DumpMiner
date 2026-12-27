@@ -22,6 +22,7 @@ internal sealed class CrashFrame
     private readonly Lazy<NativeFlow?> _nativeFlow;
     private readonly Lazy<(int Start, int End)?> _statement;
     private readonly Lazy<(int Start, int End)?> _stopped;
+    private readonly Lazy<HashSet<int>> _mapped;
     private readonly Lazy<bool> _optimized;
     private readonly Lazy<bool> _lacksMap;
 
@@ -47,6 +48,7 @@ internal sealed class CrashFrame
         _nativeFlow = new(() => Follow(allRegisters), LazyThreadSafetyMode.None);
         _statement = new(FindStatement, LazyThreadSafetyMode.None);
         _stopped = new(FindStopped, LazyThreadSafetyMode.None);
+        _mapped = new(FindMapped, LazyThreadSafetyMode.None);
         _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
         _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
     }
@@ -90,6 +92,25 @@ internal sealed class CrashFrame
     /// next where the runtime's map gives their machine code to the statement before (<see cref="ILFlow.OpenBranch"/>).
     /// </summary>
     public (int Start, int End)? Stopped => _stopped.Value;
+
+    /// <summary>
+    /// Whether the machine code of an operation outside the statement that the frame stopped in can look like a part of it all
+    /// the same. The JIT maps only the first of what it makes of a statement. When it optimizes it can find that this does
+    /// nothing, such as the call of a getter, and then the map has nothing of the statement: the code seems to be of whatever
+    /// machine code comes before it. What a statement computes for a variable can also become a part of the one after it.
+    /// </summary>
+    public bool IsLeftOut(int operation)
+    {
+        if (!IsOptimized || Flow is not { } flow)
+        {
+            return false;
+        }
+
+        int before = _mapped.Value.Where(o => o <= operation).DefaultIfEmpty(-1).Max();
+        return flow.IsOfOpenStatement(operation)
+            || before < flow.BlockStart(operation)
+            || (flow.IsStored(operation) && _mapped.Value.Where(o => o > operation).DefaultIfEmpty(-1).Min() == Statement?.Start);
+    }
 
     /// <summary>
     /// Whether the dump has the method's IL, but not which of it the machine code is of. .NET 8 writes that to a heap dump on
@@ -217,31 +238,32 @@ internal sealed class CrashFrame
     // The runtime's map gives where the native code of some IL offsets starts, at least of each statement's first.
     private (int, int)? FindStatement()
     {
-        if (Flow is not { Method: var method } || _session.Dac is not { } dac)
+        if (Flow is not { Method: var method } || _session.Dac?.IlOffset(Kept) is not { } offset || IsWrapper)
         {
             return null;
         }
 
         int all = method.Operations.Count;
-        if (dac.IlOffset(Kept) is not { } offset || IsWrapper)
-        {
-            return null;
-        }
 
         if (offset < 0)
         {
             return (0, all);
         }
 
-        int next = MappedOffsets(dac).Where(o => o > offset && !Suspends(method.IndexOf(o))).DefaultIfEmpty(int.MaxValue).Min();
         int start = Math.Max(method.IndexOf(offset), 0);
-        int end = next == int.MaxValue ? all : Math.Max(method.IndexOf(next), start + 1);
+        int end = _mapped.Value.Where(o => o > start).DefaultIfEmpty(all).Min();
 
         // The map can give a call an entry of its own, after the check that its object is not null.
         return (start, end < all && method.Operations[end].Code is { FlowControl: System.Reflection.Emit.FlowControl.Call } ? end + 1 : end);
+    }
+
+    // The operations that the runtime's map has machine code of, by position.
+    private HashSet<int> FindMapped()
+    {
+        return Flow is { Method: var method } && _session.Dac is { } dac ? [.. MappedOffsets(dac).Select(method.IndexOf).Where(i => i >= 0 && !Suspends(i))] : [];
 
         // The code that suspends the method, at the end of its native code, has entries too: each in the middle of a statement.
-        bool Suspends(int operation) => operation >= 0 && TakesContinuation
+        bool Suspends(int operation) => TakesContinuation
             && Flow.CallAt(operation) is { Method: { Type: "System.Runtime.CompilerServices.AsyncHelpers", Name: var name } } && name.Contains("Await", StringComparison.Ordinal);
     }
 
