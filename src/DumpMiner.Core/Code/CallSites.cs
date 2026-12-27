@@ -218,9 +218,10 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             made = [sure];
         }
 
-        return made is [(var operation, var call) one] && Expression(call, called, argument) is { } expression && (Match(caller, called, one, argument) >= Agreement.Fits || !MayComeFromHidden(caller, called, operation))
-            ? new PassedValue(operation.Place(expression), at, Native(caller, called, call, argument))
-            : null;
+        return made is [(var operation, var call) one] && Expression(call, called, argument) is { } expression && Match(caller, called, one, argument) is var match
+            && (match == Agreement.Agrees || (!MayRunAnother(caller, one) && (match == Agreement.Fits || !MayComeFromHidden(caller, called, operation))))
+                ? new PassedValue(operation.Place(expression), at, Native(caller, called, call, argument))
+                : null;
     }
 
     private static List<(ScopedOperation Operation, ILCall Call)> CallsTo(CrashFrame called, IReadOnlyList<ScopedOperation> operations) =>
@@ -232,6 +233,11 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
 
     private Agreement Match(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made, int argument) =>
         Native(caller, called, made.Call, argument) is { } native && Expression(made.Call, called, argument) is { } expression ? origins.Match(made.Operation.Place(expression), native) : Agreement.Unknown;
+
+    // Whether the object of a call can have a method that is not known, whose code the compiler put into the caller's: that one
+    // can have called the method that the call seems to reach, and with something else.
+    private bool MayRunAnother(CrashFrame caller, (ScopedOperation Operation, ILCall Call) made) => caller.IsOptimized && made.Call.ByObject
+        && (made.Call.Method.CallsDelegate || expressions.MayOverride(made.Call.Method)) && expressions.Enter(made.Operation.Scope, made.Call) is null;
 
     // Whether a method that is not read, whose code the compiler put into the caller's, can have made the call that a frame
     // stopped at, and not the one that is known: one that runs neither for that call nor with what it returned.

@@ -1,5 +1,6 @@
 using DumpMiner.Analysis; using DumpMiner.Code; using DumpMiner.Dumps; using DumpMiner.Native; using Microsoft.Diagnostics.Runtime;
 static string V(NativeValue v) => v is null ? "-" : $"{v.Kind}(now={v.Now:x} reg={v.Register} at={v.At} disp={v.Displacement:x} base={V(v.Base)}{(v.Choices.IsDefaultOrEmpty ? "" : " choices=" + string.Join("|", v.Choices.Select(V)))})";
+static string E(ILExpression e) => e switch { ILField f => $"{(f.Target is { } t ? E(t) : "static")}.{f.Field.Name}", ILCall c => $"{c.Method.Name}({string.Join(",", c.Arguments.Select(E))})", ILLocal l => $"loc{l.Index}", ILArgument a => $"arg{a.Index}", ILElement m => $"{E(m.Array)}[]", _ => e.GetType().Name };
 foreach (string path in args)
 {
     string mode = Path.GetFileName(Path.GetDirectoryName(path));
@@ -10,7 +11,7 @@ foreach (string path in args)
     foreach (var th in rt.Threads.Where(t => t.IsAlive))
     {
         if (th.CurrentException is not { } ex) continue;
-        if (Environment.GetEnvironmentVariable("ONLY") is { } only && !(ex.StackTrace.Any(q => $"{q.Method?.Type.Name}.{q.Method?.Name}".EndsWith(only)))) continue;
+        if (Environment.GetEnvironmentVariable("ONLY") is { } only && !(ex.StackTrace.Any(q => $"{q.Method?.Type.Name}.{q.Method?.Name}" is var full && (full.EndsWith(only) || full.Contains($"<{only}>"))))) continue;
         var fr = ThreadWalk.Frames(th, true).ToArray();
         string shape = fr.FirstOrDefault(f => f.Method?.Type.Name is { } t && t.Contains(".Shapes.") && t.Contains("Shapes+") )?.Method?.Name is { } l
             ? fr.TakeWhile(f => !(f.Method?.Type.Name is { } t && t.Contains("CrashHold"))|| f == fr[0]).LastOrDefault(f => f.Method?.Type.Name?.Contains(".Shapes.") == true)?.Method?.Name ?? l : "?";
@@ -42,6 +43,6 @@ foreach (string path in args)
             if (f.Live?.Registers is { } g) Console.WriteLine("      " + string.Join(" ", Enumerable.Range(0, 16).Select(r => g.TryGet(r, out ulong v) ? $"{((Iced.Intel.Register)((int)Iced.Intel.Register.RAX + r)).ToString().ToLowerInvariant()}={v:x}" : "")));
             if (f.NativeFlow is { } nf && n == 0) { try { Console.WriteLine($"      near={(nf.NearNull() is var (p0, d0) ? V(p0) + "+" + d0 : "none")} zero={V(nf.ZeroDivisor())} passed={string.Join(",", nf.Passed.Select(p => $"{p.Key}:{p.Value:x}"))}"); } catch (Exception e) { Console.WriteLine("      flow " + e.Message); } }
         }
-        foreach (var c in finder.Candidates.Take(8)) Console.WriteLine($"   candidate {c.Place.Expression.GetType().Name} frame={c.Frame} shape={c.Shape} origin={c.Origin} missing={c.Missing} by={c.By?.Code}");
+        foreach (var c in finder.Candidates.Take(8)) Console.WriteLine($"   candidate {E(c.Place.Expression)} by={c.By?.Index} frame={c.Frame} shape={c.Shape} origin={c.Origin} missing={c.Missing} by={c.By?.Code}");
     }
 }

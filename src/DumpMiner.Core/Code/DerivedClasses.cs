@@ -8,18 +8,23 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
 
-/// <summary>Finds the classes of a dump's program that derive from one of its classes.</summary>
+/// <summary>Finds the classes of a dump's program that derive from one of its classes or implement one of its interfaces.</summary>
 /// <param name="runtime">The runtime.</param>
 /// <param name="code">Opens the modules' metadata.</param>
 internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
 {
-    // The classes that a class which is not read derives from.
+    // The classes that a class which is not read derives from, and the names of the interfaces that it implements.
     private readonly HashSet<(ulong Module, int Token)> _ofUnread = [];
+    private readonly HashSet<string> _unreadInterfaces = new(StringComparer.Ordinal);
+
+    // The classes and interfaces that the program's classes have above them, and the names of the methods that they can override.
+    private readonly HashSet<(ulong Module, int Token)> _above = [];
+    private readonly HashSet<string> _overridden = new(StringComparer.Ordinal);
     private ILookup<(ulong Module, int Token), (ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type)>? _derived;
 
     /// <summary>
-    /// A class and all that derive from it, whether or not the program made an object of them; none when not all of them are
-    /// known, and for a class of .NET that any class could derive from.
+    /// A class or an interface and all that derive from it or implement it, whether or not the program made an object of them;
+    /// none when not all of them are known, and for a type of .NET that any class could derive from.
     /// </summary>
     public IReadOnlyList<(ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type)> With(ClrModule module, MetadataReader reader, TypeDefinitionHandle type)
     {
@@ -34,6 +39,11 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
         }
 
         _derived ??= Find();
+        if (_unreadInterfaces.Contains(MemberScan.Definition(CodeMember.TypeName(reader, type))))
+        {
+            return [];
+        }
+
         List<(ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type)> found = [(module, reader, type)];
         HashSet<(ulong, int)> seen = [Key(module, type)];
         for (int i = 0; i < found.Count; i++)
@@ -50,6 +60,19 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
         return found;
     }
 
+    /// <summary>Whether a class of the program can have a method of its own that runs when code calls this one by an object.</summary>
+    public bool MayOverride(CodeMember called)
+    {
+        _derived ??= Find();
+        return _ofUnread.Count > 0 || called.Definition is not (var module, var reader, { Kind: HandleKind.MethodDefinition } method)
+            || (_overridden.Contains(called.Name) && _above.Contains(Key(module, reader.GetMethodDefinition((MethodDefinitionHandle)method).GetDeclaringType())));
+    }
+
+    /// <summary>The name of a method that a class says to implement.</summary>
+    public static StringHandle NameOf(MetadataReader reader, EntityHandle method) => method.Kind == HandleKind.MethodDefinition
+        ? reader.GetMethodDefinition((MethodDefinitionHandle)method).Name
+        : reader.GetMemberReference((MemberReferenceHandle)method).Name;
+
     private ILookup<(ulong Module, int Token), (ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type)> Find()
     {
         List<((ulong Module, int Token) Base, (ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type) Derived)> found = [];
@@ -59,7 +82,13 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
             {
                 foreach ((ulong methodTable, _) in module.EnumerateTypeDefToMethodTableMap())
                 {
-                    if (runtime.GetTypeByMethodTable(methodTable)?.BaseType is { } above)
+                    if (runtime.GetTypeByMethodTable(methodTable) is not { } unread)
+                    {
+                        continue;
+                    }
+
+                    _unreadInterfaces.UnionWith(unread.EnumerateInterfaces().Select(static i => MemberScan.Definition(i.Name ?? string.Empty)));
+                    if (unread.BaseType is { } above)
                     {
                         _ofUnread.Add((above.Module.Address, above.MetadataToken));
                     }
@@ -71,26 +100,49 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
             Dictionary<EntityHandle, (ulong, int)?> known = [];
             foreach (TypeDefinitionHandle handle in reader.TypeDefinitions)
             {
-                EntityHandle above = reader.GetTypeDefinition(handle).BaseType;
-                if (above.IsNil)
+                TypeDefinition type = reader.GetTypeDefinition(handle);
+                foreach (EntityHandle above in Above(reader, type))
                 {
-                    continue;
+                    if (!known.TryGetValue(above, out (ulong, int)? key))
+                    {
+                        key = AddAbove(module, reader, above);
+                        known.Add(above, key);
+                    }
+
+                    if (key is { } of)
+                    {
+                        found.Add((of, (module, reader, handle)));
+                    }
                 }
 
-                if (!known.TryGetValue(above, out (ulong, int)? key))
-                {
-                    key = code.Definition(module, reader, above) is (var defining, _, var definition) ? Key(defining, definition) : null;
-                    known.Add(above, key);
-                }
-
-                if (key is { } of)
-                {
-                    found.Add((of, (module, reader, handle)));
-                }
+                _overridden.UnionWith(type.GetMethods().Select(reader.GetMethodDefinition).Where(static m => (m.Attributes & MethodAttributes.Virtual) != 0).Select(static m => m.Name)
+                    .Concat(type.GetMethodImplementations().Select(m => NameOf(reader, reader.GetMethodImplementation(m).MethodDeclaration))).Select(reader.GetString));
             }
         }
 
         return found.ToLookup(static f => f.Base, static f => f.Derived);
+    }
+
+    private static IEnumerable<EntityHandle> Above(MetadataReader reader, TypeDefinition type) =>
+        type.GetInterfaceImplementations().Select(i => reader.GetInterfaceImplementation(i).Interface).Prepend(type.BaseType).Where(static t => !t.IsNil);
+
+    // Remembers a type that one of the program's has above it, with all that it has above it itself.
+    private (ulong Module, int Token)? AddAbove(ClrModule module, MetadataReader reader, EntityHandle type)
+    {
+        if (code.Definition(module, reader, type) is not (var defining, var definitions, var definition))
+        {
+            return null;
+        }
+
+        if (_above.Add(Key(defining, definition)))
+        {
+            foreach (EntityHandle above in Above(definitions, definitions.GetTypeDefinition(definition)))
+            {
+                AddAbove(defining, definitions, above);
+            }
+        }
+
+        return Key(defining, definition);
     }
 
     private static (ulong Module, int Token) Key(ClrModule module, TypeDefinitionHandle type) => (module.Address, MetadataTokens.GetToken(type));

@@ -219,8 +219,9 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
             : null;
 
     /// <summary>
-    /// The method that an object runs when code calls <paramref name="called"/> through it and declares it as a class whose
-    /// objects all run the same one, also those of the classes that derive from it; null when they do not, and when that is not known.
+    /// The method that an object runs when code calls <paramref name="called"/> through it and declares it as a class or an
+    /// interface whose objects all run the same one, also those of the classes that derive from it or implement it; null when
+    /// they do not, and when that is not known.
     /// </summary>
     public CodeMember? Override(CodeMember called, DeclaredType type)
     {
@@ -238,10 +239,11 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         var key = (called, module.Address, declared);
         if (!_overrides.TryGetValue(key, out CodeMember? only))
         {
-            foreach ((ClrModule at, MetadataReader definitions, TypeDefinitionHandle of) in (_derived ??= new DerivedClasses(runtime, this)).With(module, defining, declared)
+            foreach ((ClrModule at, MetadataReader definitions, TypeDefinitionHandle of) in Derived.With(module, defining, declared)
                 .Where(static t => (t.Reader.GetTypeDefinition(t.Type).Attributes & TypeAttributes.Abstract) == 0))
             {
-                if (Override(called, at, definitions, of) is not { } found || only?.Is(found) == false)
+                // A struct is in an object of its own when code calls it by an interface.
+                if (Override(called, at, definitions, of) is not { OfStruct: false } found || only?.Is(found) == false)
                 {
                     only = null;
                     break;
@@ -256,13 +258,51 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         return only;
     }
 
+    /// <summary>Whether a class of the program can have a method of its own that runs when code calls this one by an object.</summary>
+    public bool MayOverride(CodeMember called) => Derived.MayOverride(called);
+
+    /// <summary>Whether values of a type run no code of the program: strings, numbers, and the structs of .NET that are not generic.</summary>
+    public bool IsOfFramework(DeclaredType type) => type.Kind switch
+    {
+        ClrElementType.String => true,
+        ClrElementType.Struct => type is { Token: not 0, Arguments.IsEmpty: true } && _lookup.Reader(type.Module) is { } reader
+            && Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is (var module, _, _) && !IsOfProgram(module),
+        _ => type.Kind.IsPrimitive,
+    };
+
+    /// <summary>Whether the runtime loaded a type of its own library, by its name in the metadata; true when that is not known.</summary>
+    public bool IsLoaded(string space, string name)
+    {
+        ClrModule library = runtime.BaseClassLibrary;
+        if (_lookup.Reader(library) is not { } reader)
+        {
+            return true;
+        }
+
+        TypeDefinitionHandle type = reader.TypeDefinitions.FirstOrDefault(t => reader.GetTypeDefinition(t) is var definition
+            && reader.StringComparer.Equals(definition.Name, name) && reader.StringComparer.Equals(definition.Namespace, space));
+        return !type.IsNil && Loaded(library, type) is not null;
+    }
+
+    private DerivedClasses Derived => _derived ??= new DerivedClasses(runtime, this);
+
     private CodeMember? Override(CodeMember called, ClrModule module, MetadataReader reader, TypeDefinitionHandle type)
     {
         for (int steps = 0; steps < MaxBaseTypes; steps++)
         {
-            MethodDefinitionHandle[] found = [.. reader.GetTypeDefinition(type).GetMethods()
-                .Where(m => reader.StringComparer.Equals(reader.GetMethodDefinition(m).Name, called.Name)
-                    && (reader.GetMethodDefinition(m).Attributes & (MethodAttributes.Virtual | MethodAttributes.Abstract)) == MethodAttributes.Virtual)];
+            // What a class says to implement a method comes before what has the method's name.
+            TypeDefinition definition = reader.GetTypeDefinition(type);
+            MethodDefinitionHandle[] found = [.. definition.GetMethodImplementations().Select(reader.GetMethodImplementation)
+                .Where(m => m.MethodBody.Kind == HandleKind.MethodDefinition && reader.StringComparer.Equals(DerivedClasses.NameOf(reader, m.MethodDeclaration), called.Name)
+                    && Member(module, reader, (MethodDefinitionHandle)m.MethodBody, m.MethodDeclaration)?.Is(called) == true)
+                .Select(static m => (MethodDefinitionHandle)m.MethodBody)];
+            if (found.Length == 0)
+            {
+                found = [.. definition.GetMethods()
+                    .Where(m => reader.StringComparer.Equals(reader.GetMethodDefinition(m).Name, called.Name)
+                        && (reader.GetMethodDefinition(m).Attributes & (MethodAttributes.Virtual | MethodAttributes.Abstract)) == MethodAttributes.Virtual)];
+            }
+
             foreach (MethodDefinitionHandle handle in found)
             {
                 if (Member(module, reader, handle, handle) is { } member && member.Parameters.Length == called.Parameters.Length)

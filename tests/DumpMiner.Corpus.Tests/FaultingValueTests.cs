@@ -183,6 +183,16 @@ public sealed class FaultingValueTests
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         bool[] nativeCode = OperatingSystem.IsLinux() ? [true, false] : [true];
         string[] paths = [corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)];
+        List<(ulong Start, ulong End)> away = [];
+        if (OperatingSystem.IsLinux())
+        {
+            // A dump has some of the program's code in it too, and these methods are so many and so small that it has all of
+            // theirs. A minidump does not tell where, and it is of the same process.
+            using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            away = CorpusCase.IntermediateCodeAwayFromFrames(session);
+            Assert.NotEmpty(away);
+        }
+
         foreach ((string path, bool withNativeCode) in paths.SelectMany(p => nativeCode.Select(n => (p, n))))
         {
             string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
@@ -191,10 +201,6 @@ public sealed class FaultingValueTests
                 File.Copy(path, copy);
                 if (OperatingSystem.IsLinux())
                 {
-                    // A dump has some of the program's code in it too, and these methods are so many and so small that it has all of theirs.
-                    using DumpSession session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-                    List<(ulong Start, ulong End)> away = CorpusCase.IntermediateCodeAwayFromFrames(session);
-                    Assert.NotEmpty(away);
                     DumpMemory.Hide(copy, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)]);
                 }
 

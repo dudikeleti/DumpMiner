@@ -59,6 +59,10 @@ internal sealed record CodeMember
     public bool IsIntrinsic => !IsField && (Type is "System.Threading.Volatile" or "System.Threading.Interlocked" or "System.Runtime.CompilerServices.Unsafe"
         || (Name == "get_Item" && Type is "System.Span<T>" or "System.ReadOnlySpan<T>"));
 
+    /// <summary>Whether it compares two values by an object that knows how, or by one of the two.</summary>
+    public bool IsComparison => Type is "System.Collections.Generic.IEqualityComparer<T>" or "System.Collections.Generic.EqualityComparer<T>"
+        or "System.Collections.Generic.IComparer<T>" or "System.Collections.Generic.Comparer<T>" or "System.IEquatable<T>" or "System.IComparable<T>";
+
     /// <summary>Whether the compiler may put the code of the method into its callers.</summary>
     public bool MayInline => Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
         || (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.NoInlining) == 0;

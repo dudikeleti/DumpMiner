@@ -148,6 +148,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return Match(place.With(given), value, depth + 1);
             case ILCall { Method: { Name: "Await", Type: AsyncHelpers }, Arguments: [var awaited] } when value.Kind == NativeValueKind.Returned && ReturnsResult(value.Target) != false:
                 return Awaited(place.With(awaited), value, depth);
+            case ILCall { Method: { Name: "Await", Type: AsyncHelpers } } when IsGotBack(place.Scope, value):
+                return Gap;
             case ILCall { Method.IsPlainRead: true, Arguments: [var reference] } given:
                 // The compiler can write the read in place of the call also where it does not optimize, and it can leave the call.
                 return Best([Through(place.With(reference), value, depth), value.Kind == NativeValueKind.Returned ? Call(place, given, value, depth) : Agreement.Contradicts]);
@@ -273,8 +275,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // What a method that the runtime suspends still needs after an await, it gets back from an object that the runtime kept it
     // in: that it was read from there does not contradict what the code had put into it.
     private Agreement OrGotBack(Agreement found, CodeScope scope, int? from, int to, NativeValue value) =>
-        found == Agreement.Contradicts && scope is { Caller: null, Frame: { TakesContinuation: true } frame } && value is { Kind: NativeValueKind.Loaded, Index: null, Base: var kept }
-            && (kept is null or { Kind: NativeValueKind.Unknown } || IsContinuation(scope, kept)) && frame.CanWait(from, to) ? Gap : found;
+        found == Agreement.Contradicts && IsGotBack(scope, value) && scope.Frame.CanWait(from, to) ? Gap : found;
+
+    // Whether a value can come from the object that the runtime kept what a method still needs in, and what it had waited for.
+    private static bool IsGotBack(CodeScope scope, NativeValue value) => scope is { Caller: null, Frame.TakesContinuation: true }
+        && value is { Kind: NativeValueKind.Loaded, Index: null, Base: var kept } && (kept is null or { Kind: NativeValueKind.Unknown } || IsContinuation(scope, kept));
 
     // Whether a value is what the runtime gives a method to go on from. The caller passes it after where the method is to put
     // a struct that it returns.

@@ -33,6 +33,10 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
 
+    // Whether an object may compare by a delegate, which the program's code can have made.
+    private readonly Lazy<bool> _makesComparisons = new(() => code.IsLoaded("System.Collections.Generic", "DelegateEqualityComparer`1")
+        || code.IsLoaded("System.Collections.Generic", "ComparisonComparer`1"));
+
     // Whether a pass that made a place simpler ended before it was done.
     private bool _isCut;
 
@@ -564,8 +568,35 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
         var target = new CodePlace(caller, call.Arguments[0]);
         return Read(target, caller.Depth).Object is { } address && TypeAt(address) is { } type ? code.Override(call.Method, type)
-            : DeclaredTypeOf(target) is { } declared ? code.Override(call.Method, declared)
+            : DeclaredTypeOf(target) is { } declared ? code.Override(call.Method, Named(declared, caller))
             : null;
+    }
+
+    /// <summary>Whether a call by an object may run a method that a class of the program has of its own.</summary>
+    public bool MayOverride(CodeMember called) => called.IsVirtual && code.MayOverride(called);
+
+    /// <summary>
+    /// Whether a call compares strings or numbers by .NET's own code, which works whatever the values are: no class of the
+    /// program has a comparison of its own, and no comparison was made of a method of the program.
+    /// </summary>
+    public bool IsComparisonOfFramework(CodeScope scope, ILCall call) => call.Method is { IsComparison: true, OfType: [_, ..] types }
+        && types.All(t => code.IsOfFramework(Named(t, scope))) && !code.MayOverride(call.Method) && !_makesComparisons.Value;
+
+    // What a type parameter stands for, where the code that called its method names that.
+    private static DeclaredType Named(DeclaredType type, CodeScope scope)
+    {
+        for (CodeScope at = scope; type is { Kind: ClrElementType.Var or ClrElementType.MVar, Parameter: { } position } && at.Caller is { } caller; at = caller)
+        {
+            if (caller.Flow.CallAt(at.CalledAt)?.Method is not { } called || !called.Is(at.Flow.Method.Member)
+                || (type.Kind == ClrElementType.Var ? called.OfType : called.OfMethod) is not { IsEmpty: false } named || position >= named.Length)
+            {
+                break;
+            }
+
+            type = named[position];
+        }
+
+        return type;
     }
 
     private DumpValue Read(CodePlace place, int depth)

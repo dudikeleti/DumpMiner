@@ -188,6 +188,13 @@ internal sealed class CrashFrame
     public bool CanWait(int? from, int to) => TakesContinuation && Flow is { } flow && Enumerable.Range(0, flow.Method.Operations.Count)
         .Any(i => IsAwait(i) && (from is not { } start || flow.Reaches(start, i)) && flow.Reaches(i, to, without: from ?? -1));
 
+    /// <summary>
+    /// Whether an operation of the statement that the frame stopped in comes before the last task that the statement waited for
+    /// until then: it ran, so that nothing was missing there. Code that is not optimized keeps the order of the IL.
+    /// </summary>
+    public bool IsBeforeWait(int operation) => !IsOptimized && Statement is (var start, var end) && operation >= start
+        && _waits.Value is > 0 and < int.MaxValue and var passed && operation < Enumerable.Range(start, end - start).Where(IsAwait).Skip(passed - 1).FirstOrDefault(-1);
+
     /// <summary>What the runtime's data access library reads an argument or a local variable as, where the frame stopped.</summary>
     public DumpValue Variable(ILExpression variable)
     {

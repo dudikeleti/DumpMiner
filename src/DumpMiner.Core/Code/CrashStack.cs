@@ -119,8 +119,8 @@ internal sealed class CrashStack
         ClrMethod? MethodAt(int index) => index < live.Count ? runtime.GetMethodByInstructionPointer(live[index].InstructionPointer - 1) : null;
 
         // Of a method that it suspends, the runtime keeps only the variables that are read after the await, but all of a debug
-        // build. It calls the method again to go on, from a stub of its own.
-        bool IsEmptied(ClrMethod method, ClrMethod? caller) => caller?.Name == "IL_STUB_AsyncResume" && !code.Compiled.BuiltForDebugging(method.Type.Module);
+        // build. It calls the method again to go on, from a stub of its own, whose name a minidump of Windows lacks.
+        bool IsEmptied(ClrMethod method, ClrMethod? caller) => caller?.Name is null or "IL_STUB_AsyncResume" && !code.Compiled.BuiltForDebugging(method.Type.Module);
     }
 
     // Whether a collection reports what the method that threw holds. The compiler makes all code of a debug build interruptible.

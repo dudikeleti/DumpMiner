@@ -313,7 +313,7 @@ internal sealed class FaultingValueFinder
                 // What the framework gets by itself is there, or it would not work.
                 if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer && !_expressions.IsOfFramework(operation.Place(pointer)))
                 {
-                    Agreement shape = IsThere(operation.Scope, operation.Index, pointer) ? Agreement.Contradicts
+                    Agreement shape = IsThere(operation.Scope, operation.Index, pointer) || (operation.Scope.Caller is null && failing.IsBeforeWait(operation.Index)) ? Agreement.Contradicts
                         : throughCall ? ThroughCall(operation, native?.Displacement)
                         : only is not null ? Agreement.Agrees
                         : native?.Displacement is { } displacement ? Shape(operation, displacement, size) : Agreement.Unknown;

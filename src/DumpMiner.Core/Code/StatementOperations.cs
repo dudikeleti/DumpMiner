@@ -78,7 +78,7 @@ internal static class StatementOperations
         // The end of a foreach disposes a struct, which has no object that decides what runs. What the framework calls with nothing
         // but its own values works.
         operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { Name: var name } called } call && (called.IsVirtual || called.CallsDelegate) && !(name == "Dispose" && call.Arguments is [ILAddress])
-            && (!byProgram || o.Scope.IsProgram) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a))));
+            && (!byProgram || o.Scope.IsProgram) && !expressions.IsComparisonOfFramework(o.Scope, call) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a))));
 
     private static bool TakesBuffer(ILFlow flow) => Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.Method.Operations[i].Code == OpCodes.Localloc
         && !(flow.Inputs(i) is [ILConstant { Value: long and <= MaxInlinedBuffer } or ILConversion { Value: ILConstant { Value: long and <= MaxInlinedBuffer } }]));

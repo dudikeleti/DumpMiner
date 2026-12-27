@@ -89,6 +89,9 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(QuantityInSpan), () => QuantityInSpan(new() { Customer = new() { Orders = { null } } }, Order.Sample(), 1), Return("System.Span<T>.get_Item").Or(Element("Customer.Orders[0]")).AsKey()),
         Null(nameof(CountInPassedRow), () => CountInPassedRow(4, new() { Nodes = new Node[2] }, new() { Nodes = [null, new()] }, 1), Element("Node.Nodes[1]").AsKey()) with { Expression = "first.Nodes[1]" },
         Null(nameof(LengthBySeenClass), () => LengthBySeenClass(new() { Host = new FrontHost() }, 1), Field("FrontHost.Sign").AsKey()),
+        Null(nameof(NameNextToClerk), () => NameNextToClerk(new Clerk(), new(), new(), 1), Field("Order.Customer").AsKey()),
+        Null(nameof(GreetedByLead), () => GreetedByLead(new(), null, 1), Argument("customer", "Aide.Greet").AsKey(), Field("Lead._host"), Argument("host")),
+        Null(nameof(GreetedByLambda), () => GreetedByLambda(new(), null, 1), Argument("customer", nameof(Greeting)).AsKey(), Captured("host"), Argument("host")),
         Null(nameof(LineOverAwait), () => LineOverAwait(WithoutSecondLine(), new() { Parent = new() { Home = new() { City = "c" } } }, 1).GetAwaiter().GetResult(), Local("line"), Element("Order.Lines[1]").AsKey()) with { HeldAtThrow = true },
         Null(nameof(OrderOfAwaited), () => OrderOfAwaited(new() { Orders = { new() { Customer = new() { Orders = { null } } } } }).GetAwaiter().GetResult(), Element("Customer.Orders[0]").AsKey()) with { HeldAtThrow = true },
         Null(nameof(NoteOverAwaits), () => NoteOverAwaits(WithoutNote(), Order.Sample(), 1).GetAwaiter().GetResult(), Local("note"), Field("Line.Note").AsKey()) with { HeldAtThrow = true },
@@ -498,6 +501,29 @@ public sealed class MixedShapes : ShapeSet
         Order last = await Later(guest.Orders[0]);
         return "" + last.Quantity + first.Quantity;
     }
+
+    // Only one class of the program has the method, so that what runs there is known although the interface does not tell.
+    [MethodImpl(OnTheStack)]
+    private static string NameNextToClerk(IClerk clerk, Order order, Customer guest, int number) => "" + clerk.Count(guest, number) + order.Customer.Name;
+
+    // The method that the line calls becomes a part of this one, and calls one like it with something else.
+    [MethodImpl(OnTheStack)]
+    private static string GreetedByLead(Customer guest, Customer host, int number)
+    {
+        IGreeter greeter = new Lead(host, new());
+        return "" + greeter.Greet(guest, number) + number;
+    }
+
+    // The same with a lambda.
+    [MethodImpl(OnTheStack)]
+    private static string GreetedByLambda(Customer guest, Customer host, int number)
+    {
+        Func<Customer, string> greet = _ => Greeting(host);
+        return "" + greet(guest) + number;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string Greeting(Customer customer) => "Hello " + customer.Level;
 
     // What a method keeps over an await is what it still needs, and the other variables have nothing after it.
     private static async Task<string> LineOverAwait(Order order, Customer guest, int number)
@@ -1288,6 +1314,34 @@ public interface IUsher
 public sealed class Usher : IUsher
 {
     public string Show(Customer keeper, Basket basket, int number) => "" + basket.Names.Count + keeper.Level + number;
+}
+
+public interface IClerk
+{
+    int Count(Customer customer, int number);
+}
+
+public sealed class Clerk : IClerk
+{
+    int IClerk.Count(Customer customer, int number) => customer.Level + number;
+}
+
+public interface IGreeter
+{
+    string Greet(Customer customer, int number);
+}
+
+public sealed class Aide : IGreeter
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Greet(Customer customer, int number) => "" + customer.Level + number;
+}
+
+public sealed class Lead(Customer host, Aide aide) : IGreeter
+{
+    private readonly Customer _host = host;
+
+    public string Greet(Customer customer, int number) => aide.Greet(_host, number);
 }
 
 public abstract class Host
