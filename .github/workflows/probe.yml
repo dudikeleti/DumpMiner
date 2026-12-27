@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-latest]
+        os: [ubuntu-24.04]
     defaults:
       run:
         shell: bash
@@ -34,7 +34,9 @@ jobs:
           path: diagnostics
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          dotnet-version: 10.0.x
+          dotnet-version: |
+            10.0.x
+            11.0.x
       - name: Build dotnet-dump from main
         working-directory: diagnostics
         run: |
@@ -42,9 +44,9 @@ jobs:
           cp -r artifacts/bin/dotnet-dump/Release/net8.0 ../main
           python3 ../probe/probe/fix.py || python ../probe/probe/fix.py
           git diff
-          sdk=dotnet; for f in .dotnet/dotnet .dotnet/dotnet.exe; do if [ -x $f ]; then sdk=$f; fi; done; echo "sdk $sdk"
-          "$sdk" build src/Tools/dotnet-dump/dotnet-dump.csproj -c Release 2>&1 | grep -E "error|rror\(s\)|-> .*(dotnet-dump|Implementation).dll" | sort -u | head -20 || true
-          cp -r artifacts/bin/dotnet-dump/Release/net8.0 ../fixed
+          dotnet build src/Microsoft.Diagnostics.DebugServices.Implementation/Microsoft.Diagnostics.DebugServices.Implementation.csproj -c Release 2>&1 | tail -4
+          cp -r ../main ../fixed
+          cp artifacts/bin/Microsoft.Diagnostics.DebugServices.Implementation/Release/net8.0/Microsoft.Diagnostics.DebugServices.Implementation.dll ../fixed/
           cksum ../main/Microsoft.Diagnostics.DebugServices.Implementation.dll ../fixed/Microsoft.Diagnostics.DebugServices.Implementation.dll
       - name: Make dumps and read them
         run: |
@@ -59,13 +61,13 @@ jobs:
               grep -qE 'Program\.(Wait|Call)' out.txt || tail -15 out.txt
             done
           }
-          for p in stack pe; do
-            cp -r probe/probe/$p $p; (cd $p && dotnet build -c Release -v q | tail -3)
+          for f in net10.0 net11.0; do
+            p=stack; rm -rf $p; cp -r probe/probe/$p $p; sed -i "s/net10.0/$f/" $p/repro.csproj; (cd $p && dotnet build -c Release -v q | tail -3)
             for k in 1 2 3 4 5 6 7 8; do
-              dotnet $p/bin/Release/net10.0/repro.dll > pid.txt & sleep 3
+              dotnet $p/bin/Release/$f/repro.dll > pid.txt & sleep 3
               tools/dotnet-dump collect -p $(tr -d '\r' < pid.txt) -o $p$k.dmp > /dev/null
               kill %% || true; wait || true
-              echo "=== $p dump $k"
+              echo "=== $p $f dump $k"
               if [ $p = stack ]; then read_all $p$k.dmp -c 'clrstack -all'
               else
                 args=(); for a in $(tools/dotnet-dump analyze $p$k.dmp -c 'dumpheap -type InvalidOperationException -short' -c exit 2>/dev/null | tr -d '\r' | grep -oE '^[0-9a-f]{12,16}$'); do args+=(-c "pe -lines $a"); done
