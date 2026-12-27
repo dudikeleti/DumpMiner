@@ -29,6 +29,33 @@ if (args is [_, "walk"])
     }
     return;
 }
+if (args is [_, "caller"])
+{
+    string Bytes(ulong a, int n) { var b = new byte[n]; int r = mem.Read(a, b); return $"{a:x} {r}/{n} {Convert.ToHexString(b, 0, Math.Max(r, 0))}"; }
+    foreach (var t in rt.Threads.Where(t => t.IsAlive && (t.IsFinalizer || t.GCMode == GCMode.Cooperative)))
+    {
+        var items = StackReport.ReadOSThread(s, t.OSThreadId, new StackOptions { Top = 0 }).Frames.Items;
+        var first = items.FirstOrDefault(f => f.Method is not null);
+        Console.WriteLine($"caller {t.OSThreadId:x} finalizer {t.IsFinalizer} first {first?.Method?.Name} note {first?.UnwindNote} frames {items.Count}");
+        if (first is null || first.UnwindNote is null) continue;
+        Console.WriteLine("  last one of the walk");
+        foreach (var f in items.Take(14)) Console.WriteLine($"  shown {f.Index} {f.Kind} {f.Method?.Name} {f.UnwindNote} {f.InstructionPointer} {f.StackPointer}");
+        var frames = ThreadWalk.Frames(t, includeContext: true).ToList();
+        Console.WriteLine($"  only {ThreadWalk.IsManagedCallerOnly(t)} library {t.EnumerateStackTrace().Count()} dac {string.Join(" | ", (s.Dac.Frames(t.OSThreadId, null) ?? []).Select(f => $"{f.InstructionPointer:x} {f.StackPointer:x} lacks {f.LacksCaller}"))}");
+        foreach (var f in frames.Take(12)) Console.WriteLine($"  frame {f.Kind} {f.InstructionPointer:x} {f.StackPointer:x} {f.Method?.Type.Name}.{f.Method?.Name ?? f.FrameName}");
+        var end = frames.Last(f => f.Method is not null); ulong ip = end.InstructionPointer, sp = end.StackPointer; var h = s.Dac.CodeHeaderAt(ip);
+        Console.WriteLine($"  last {end.Method.CompilationType} header {h} code {Bytes(ip - 16, 32)}");
+        if (h is not null) { Console.WriteLine($"  before {Bytes(h.Start - 8, 8)} real {Bytes(mem.ReadPointer(h.Start - 8), 96)}"); Console.WriteLine($"  start {Bytes(h.Start, 64)}"); Console.WriteLine($"  after {Bytes((h.Start + h.Size + 3) & ~3UL, 32)}"); }
+        for (int i = 0; i < 60; i++)
+        {
+            ulong at = sp + (ulong)i * 8; bool there = mem.ReadPointer(at, out ulong w);
+            var c = there && w > 0x10000 ? rt.GetMethodByInstructionPointer(w) : null; var g = there && w > 0x10000 ? s.Dac.CodeHeaderAt(w) : null;
+            var module = s.Target.EnumerateModules().FirstOrDefault(m => w >= m.ImageBase && w - m.ImageBase < (ulong)m.IndexFileSize);
+            Console.WriteLine($"  sp+{i * 8:x} {(there ? $"{w:x}" : "not there")} {c?.Type.Name?.Split('.').Last()}.{c?.Name} {c?.CompilationType} header {g} {Path.GetFileName(module?.FileName)} {(there && w > 0x10000 && module is null ? Bytes(w - 8, 16) : "")} {(g is not null ? "after " + Bytes((g.Start + g.Size + 3) & ~3UL, 16) : "")}");
+        }
+    }
+    return;
+}
 if (args is [_, "busy"])
 {
     string At(ulong a, int n) { var b = new byte[n]; int r = mem.Read(a, b); return $"{a:x} {r}/{n} {Convert.ToHexString(b, 0, Math.Max(r, 0))}"; }
