@@ -10,6 +10,7 @@ using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
+using System.Runtime.Loader;
 using DumpMiner.Modules;
 using FakeMemory = DumpMiner.Tests.Modules.PeImageRebuilderTests.FakeMemory;
 
@@ -262,8 +263,9 @@ public sealed class ModuleImageReaderTests
         Assert.Equal(name.Version!.ToString(), image.Assembly.Version);
         byte[]? token = name.GetPublicKeyToken();
         Assert.Equal(token is { Length: > 0 } ? Convert.ToHexStringLower(token) : null, image.Assembly.PublicKeyToken);
-        // Each of the images is loaded already; CoreLib cannot be loaded again.
-        Assembly assembly = AppDomain.CurrentDomain.GetAssemblies().Single(a => !a.IsDynamic && a.Location == path);
+        // Each of the images is loaded already; CoreLib cannot be loaded again. A test that reruns code loads the tests'
+        // own assembly once more, in a context of its own.
+        Assembly assembly = AssemblyLoadContext.Default.Assemblies.Single(a => !a.IsDynamic && a.Location == path);
         Assert.Equal(assembly.GetCustomAttribute<AssemblyFileVersionAttribute>()?.Version, image.Assembly.FileVersion);
         Assert.Equal(assembly.GetCustomAttribute<System.Runtime.Versioning.TargetFrameworkAttribute>()?.FrameworkName, image.Assembly.TargetFramework);
 
