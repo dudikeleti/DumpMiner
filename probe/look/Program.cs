@@ -37,6 +37,9 @@ if (args is [_, "busy"])
         var frames = ThreadWalk.Frames(t).ToList();
         Console.WriteLine($"busy {t.OSThreadId:x} frames {frames.Count}: {string.Join(" | ", frames.Take(12).Select(f => $"{f.InstructionPointer:x} {f.StackPointer:x} {f.Method?.Type.Name?.Split('.').Last()}.{f.Method?.Name ?? f.FrameName}"))}");
         if (frames.Count > 3) continue;
+        var regs = new byte[ThreadRegisters.ContextSize]; var walk = mem as WalkContextReader; ThreadRegisters.WalkStart(mem, t.OSThreadId, regs); var real = System.Runtime.InteropServices.MemoryMarshal.Read<AMD64Context>(regs);
+        Console.WriteLine($"  only {ThreadWalk.IsManagedCallerOnly(t)} raw rip {real.Rip:x} rsp {real.Rsp:x} managed {rt.GetMethodByInstructionPointer(real.Rip)?.Name} module {s.Target.EnumerateModules().FirstOrDefault(m => real.Rip >= m.ImageBase && real.Rip < m.ImageBase + (ulong)m.ImageSize)?.FileName} caller {walk?.ManagedCaller(t.OSThreadId)} code {At(real.Rip - 16, 32)}");
+        foreach (var f in StackReport.ReadOSThread(s, t.OSThreadId, new StackOptions()).Frames.Items.Take(6)) Console.WriteLine($"  shown {f.Index} {f.Kind} {f.Method?.Name} {f.UnwindNote} {f.InstructionPointer}");
         ulong ip = frames[^1].InstructionPointer, sp = frames[^1].StackPointer; var h = s.Dac.CodeHeaderAt(ip); var m = rt.GetMethodByInstructionPointer(ip);
         Console.WriteLine($"  last {m?.CompilationType} header {h} code {At(ip - 16, 32)}");
         if (h is not null) { Console.WriteLine($"  before {At(h.Start - 8, 8)} real {At(mem.ReadPointer(h.Start - 8), 96)}"); Console.WriteLine($"  start {At(h.Start, 64)}"); Console.WriteLine($"  after {At((h.Start + h.Size + 3) & ~3UL, 32)}"); }

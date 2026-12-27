@@ -14,13 +14,14 @@ env:
 
 jobs:
   older:
-    name: ${{ matrix.what }}
+    name: ${{ matrix.what }} ${{ matrix.part }}
     runs-on: windows-latest
     timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
         what: [look]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -38,7 +39,7 @@ jobs:
         run: |
           g() { dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/look$1" --framework $2 --scenario ${@:3}; }
           dotnet build probe/look -c Release -o "$RUNNER_TEMP/l" -v q
-          for i in $(seq 1 90); do g $i net8.0 timed-queries-in-progress > /dev/null; echo "#### busy $i"; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/look$i/timed-queries-in-progress.net8.0/dump.dmp" busy 2>&1 | tr -d '\r' | cut -c1-700; rm -r "$RUNNER_TEMP/look$i"; done
+          end=$((SECONDS+1080)); n=0; while [ $SECONDS -lt $end ]; do n=$((n+1)); g $n net8.0 timed-queries-in-progress > /dev/null; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/look$n/timed-queries-in-progress.net8.0/dump.dmp" busy > o.txt 2>&1; if grep -q "  last " o.txt || ! grep -q "^busy" o.txt; then echo "#### busy $n"; tr -d '\r' < o.txt | cut -c1-900; fi; rm -r "$RUNNER_TEMP/look$n"; done; echo "#### dumps $n"
       - name: Look at one program
         if: matrix.what == 'program'
         shell: bash
