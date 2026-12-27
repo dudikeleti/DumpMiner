@@ -75,10 +75,10 @@ internal sealed class ILFlow
     /// </summary>
     public ReadOnlySpan<bool> LiveAt(int index) => (_live ??= Live())[index];
 
-    /// <summary>Whether control can reach <paramref name="to"/> from the operation at <paramref name="from"/> without passing it again.</summary>
-    public bool Reaches(int from, int to)
+    /// <summary>Whether control can reach <paramref name="to"/> from the operation at <paramref name="from"/> without passing it again, nor <paramref name="without"/>.</summary>
+    public bool Reaches(int from, int to, int without = -1)
     {
-        HashSet<int> seen = [];
+        HashSet<int> seen = [without];
         Stack<int> open = new([to]);
         while (open.TryPop(out int at))
         {

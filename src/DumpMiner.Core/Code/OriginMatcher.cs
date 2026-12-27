@@ -51,6 +51,18 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     /// <summary>Compares an expression with a value.</summary>
     public Agreement Match(CodePlace place, NativeValue value) => Match(place, value, 0);
 
+    /// <summary>Compares the place of a struct with the address that a call got for it.</summary>
+    public Agreement MatchAddress(CodePlace place, NativeValue address)
+    {
+        bool ofObject = place.Expression is ILField { Field.OfStruct: false } or ILElement;
+        return address.Slot is { } slot
+            ? ofObject ? Agreement.Contradicts
+                : place is { Scope: { Caller: null, Frame: var frame }, Expression: ILLocal } && frame.Variable(place.Expression) is { Kind: DumpValueKind.Struct, Bits: var home } ? home == slot ? Agreement.Agrees : Agreement.Contradicts
+                : Agreement.Unknown
+            : ofObject && address.Kind == NativeValueKind.Computed ? Match(place, address with { Kind = NativeValueKind.Loaded, Now = null })
+            : Agreement.Unknown;
+    }
+
     private Agreement Match(CodePlace place, NativeValue value, int depth)
     {
         if (depth > MaxDepth || value.Kind == NativeValueKind.Unknown)
@@ -115,6 +127,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                     : Agreement.Unknown;
             case ILField { Target: null, Field: var field }:
                 return Static(place.Scope, field, value);
+            case ILField { Field.OfStruct: false }:
+                // What a method returned is not told from what it returns it from.
+                return Field(place, value, depth);
             case ILField:
                 return Field(expressions.Simplify(place), value, depth);
             case ILElement element:
@@ -349,8 +364,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return value.Kind != NativeValueKind.Loaded || (at == field && value.Base?.Now is { } now && expressions.TypeAt(now) is { } type && ExpressionReader.Declares(type, at.Field) == false) ? Agreement.Contradicts
-            : expressions.OffsetOf(place, at) is { } start ? Loaded(place.With(at.Target!), offset + start + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object)
-            : Agreement.Unknown;
+            : Loaded(place.With(at.Target!), offset + expressions.OffsetOf(place, at) + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object);
     }
 
     // The field of a struct in a local variable, whose fields the compiler may keep in registers: what was stored there.
@@ -380,6 +394,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return value.Kind == NativeValueKind.Returned && element.Indexes.Length > 1 && value.Target?.Method?.Name.EndsWith("].Get", StringComparison.Ordinal) != false ? Agreement.Agrees
                 : value.Kind is NativeValueKind.Passed or NativeValueKind.Returned ? Agreement.Contradicts
                 : Agreement.Unknown;
+        }
+
+        if (value is { Index: null, Base: { Kind: NativeValueKind.Computed, Index: not null } address })
+        {
+            // Code that is not optimized computes where the element is before it loads it.
+            value = value with { Base = address.Base, Index = address.Index, Scale = address.Scale, Displacement = address.Displacement + value.Displacement };
         }
 
         if (value.Index is null && value.Displacement < ElementsOffset && Start(value.Base) is ({ } array, >= ElementsOffset))
@@ -425,13 +445,14 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         return null;
     }
 
-    // Whether a value was loaded from a distance into the object or struct that an expression reads.
-    private Agreement Loaded(CodePlace holder, long offset, NativeValue value, int depth, LoadBase from = LoadBase.Any)
+    // Whether a value was loaded from a distance into the object or struct that an expression reads. A minidump can lack the
+    // distance; that it was loaded from another object then still shows.
+    private Agreement Loaded(CodePlace holder, long? offset, NativeValue value, int depth, LoadBase from = LoadBase.Any)
     {
         bool ofObject = from == LoadBase.Object;
         if (value.Base is not { } start || value.Index is not null)
         {
-            return value.Base is null ? Agreement.Unknown : Agreement.Contradicts;
+            return value.Base is null || (offset is null && !ofObject) ? Agreement.Unknown : Agreement.Contradicts;
         }
 
         // The compiler may have computed part of the distance before; but optimized code adds all of a field's distance from
@@ -444,6 +465,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return ofObject && IsComputed(start) ? Agreement.Contradicts
+            : offset is null ? ofObject && Holder(holder, start, depth) == Agreement.Contradicts ? Agreement.Contradicts : Agreement.Unknown
             : distance == offset ? Holder(holder, start, depth)
             : ofObject || IsDefinite(start) || (from == LoadBase.Inside && distance > offset) ? Agreement.Contradicts
             : Agreement.Unknown;

@@ -61,6 +61,9 @@ internal static class StatementOperations
         return found;
     }
 
+    /// <summary>Whether there may be more operations in the methods called than were listed.</summary>
+    public static bool MayLack(IReadOnlyList<ScopedOperation> operations) => operations.Count > MaxOperations - MaxInlinedOperations;
+
     /// <summary>
     /// Whether the native code can hold a method that is not among the operations listed of it: one that a call reaches by an
     /// object whose type the code does not tell, which the compiler can have learned while the program ran.
@@ -70,20 +73,44 @@ internal static class StatementOperations
         operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { IsVirtual: true, Name: var name } } call && !(name == "Dispose" && call.Arguments is [ILAddress])
             && expressions.Enter(o.Scope, call) is null);
 
+    // Those of the calls that come first in a statement can be more than are listed: what the statement itself does is listed
+    // whole, then what each call of it does, before what those call in turn.
     private static void Add(CodeScope scope, int start, int end, int depth, ExpressionReader expressions, List<ScopedOperation> found)
     {
-        for (int i = start; i < end && found.Count < MaxOperations; i++)
+        Dictionary<ScopedOperation, CodeScope> within = [];
+        Queue<(CodeScope Scope, int Start, int End)> open = new([(scope, start, end)]);
+        int count = end - start;
+        while (open.TryDequeue(out (CodeScope Scope, int Start, int End) at))
         {
-            if (scope.Flow.Method.Operations[i].Code is null)
+            for (int i = at.Start; i < at.End && at.Scope.Depth - scope.Depth < depth; i++)
             {
-                continue;
+                if (at.Scope.Flow.CallAt(i) is { } call && call.Method.MayInline && expressions.Enter(at.Scope, call) is { Flow.Method.Operations.Count: <= MaxInlinedOperations and var length } callee
+                    && count + length <= MaxOperations)
+                {
+                    count += length;
+                    within.Add(new ScopedOperation(at.Scope, i), callee);
+                    open.Enqueue((callee, 0, length));
+                }
             }
+        }
 
-            found.Add(new ScopedOperation(scope, i));
-            if (depth > 0 && scope.Flow.CallAt(i) is { } call && call.Method.MayInline && expressions.Enter(scope, call) is { } callee
-                && callee.Flow.Method.Operations.Count <= MaxInlinedOperations)
+        List(scope, start, end);
+
+        void List(CodeScope at, int from, int to)
+        {
+            for (int i = from; i < to; i++)
             {
-                Add(callee, 0, callee.Flow.Method.Operations.Count, depth - 1, expressions, found);
+                if (at.Flow.Method.Operations[i].Code is null)
+                {
+                    continue;
+                }
+
+                var operation = new ScopedOperation(at, i);
+                found.Add(operation);
+                if (within.TryGetValue(operation, out CodeScope? callee))
+                {
+                    List(callee, 0, callee.Flow.Method.Operations.Count);
+                }
             }
         }
     }

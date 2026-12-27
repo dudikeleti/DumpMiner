@@ -58,7 +58,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     public bool IsShared(int frame) => IsShared(stack.Frames[frame], stack[frame - 1]);
 
     private static bool IsShared(CrashFrame frame, CrashFrame? called) =>
-        called is not null && frame is { IsOptimized: true, Faulted: false } && !Returns(called) && frame.NativeFlow?.Ways() is not [_];
+        called is not null && frame is { IsOptimized: true, Faulted: false } && !Returns(called) && (frame.NativeFlow?.Ways() is not [_] || frame.IsReachedFromElsewhere);
 
     private static bool Returns(CrashFrame called) => called.Flow is { Method: var method } ? method.CanReturn : called.Method.Name?.StartsWith("Throw", StringComparison.Ordinal) != true;
 
@@ -68,14 +68,16 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     private IReadOnlyList<ScopedOperation> Stopped(CrashFrame frame, CrashFrame? called)
     {
         bool shared = IsShared(frame, called);
-        if (!shared && (!frame.LacksMap || frame.Faulted || (called is null && stack.Stop != CrashStop.Throw)))
+        bool inStatement = !shared && (!frame.LacksMap || frame.Faulted || (called is null && stack.Stop != CrashStop.Throw));
+        if (inStatement && called is null)
         {
             return Statement(frame);
         }
 
         if (!_stops.TryGetValue((frame, called), out IReadOnlyList<ScopedOperation>? found))
         {
-            found = shared ? Stops(frame, called) is [_, ..] stops ? stops : Method(frame) ?? []
+            found = inStatement ? InStatement(frame, called!) is [_, ..] made ? made : Statement(frame)
+                : shared ? Stops(frame, called) is [_, ..] stops ? stops : Method(frame) ?? []
                 : MayHide(frame) ? []
                 : Stops(frame, called);
             _stops.Add((frame, called), found);
@@ -83,6 +85,49 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
 
         return found;
     }
+
+    // The call of a statement that a frame stopped at, after the calls whose code it is in, where the machine code tells it from
+    // the others of the method called. Of instantiations that this does not tell apart, one each. Empty when it says nothing.
+    private List<ScopedOperation> InStatement(CrashFrame frame, CrashFrame called)
+    {
+        if (frame.AmongCalls is not (var position, var count))
+        {
+            return [];
+        }
+
+        IReadOnlyList<ScopedOperation> statement = Statement(frame);
+        ILookup<bool, ScopedOperation> calls = statement.Where(static o => o.Scope.Flow.CallAt(o.Index) is not null).ToLookup(o => o.Scope.Flow.CallAt(o.Index)!.Method.Is(called.Method));
+        if (calls[true].ToArray() is not [var first, ..] made)
+        {
+            return [];
+        }
+
+        // A method that ends with a call can leave the stack before it, and the one called is then not the one that the frame names.
+        if (frame.Native!.Target(frame.Stop) is { Method: not null } target ? !origins.IsMethod(target, first.Scope.Flow.CallAt(first.Index)!.Method) : calls[false].Any(o => MayEndWith(o, called)))
+        {
+            return [];
+        }
+
+        if (made.Length == count)
+        {
+            return StatementOperations.MayLack(statement) && frame.IsOptimized ? [] : [.. Within(made[position]).Reverse()];
+        }
+
+        // Each instantiation of a generic method has a token of its own in the code of a method, and a place of its own.
+        return frame.IsOptimized ? [] : [.. made.GroupBy(static o => o.Operation.Operand).Where(g => g.Count() == count).Select(g => g.ElementAt(position))];
+    }
+
+    private static IEnumerable<ScopedOperation> Within(ScopedOperation operation)
+    {
+        yield return operation;
+        for (CodeScope at = operation.Scope; at.Caller is { } caller; at = caller)
+        {
+            yield return new ScopedOperation(caller, at.CalledAt);
+        }
+    }
+
+    private bool MayEndWith(ScopedOperation operation, CrashFrame called) => expressions.Enter(operation.Scope, operation.Scope.Flow.CallAt(operation.Index)!) is not { Flow: var flow }
+        || Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.CallAt(i)?.Method.Is(called.Method) == true);
 
     private List<ScopedOperation> Stops(CrashFrame frame, CrashFrame? called)
     {
@@ -135,7 +180,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             return null;
         }
 
-        List<(ScopedOperation Operation, ILCall Call)> made = CallsTo(called, Statement(caller));
+        List<(ScopedOperation Operation, ILCall Call)> made = CallsTo(called, InStatement(caller, called) is [_, ..] told ? told : Statement(caller));
         if (made.Count == 0)
         {
             // A method that ends with a call can leave the stack before it, and the compiler of the library puts short ones into others.
