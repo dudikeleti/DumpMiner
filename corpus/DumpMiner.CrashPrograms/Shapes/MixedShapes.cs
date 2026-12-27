@@ -74,6 +74,14 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ItemOfNewList), () => ItemOfNewList(Node.Full(), 1), Element("MixedShapes.Blank()[0]").AsKey()),
         Null(nameof(CountBeforeProduct), () => CountBeforeProduct(new(), WithoutSecondLine(), new() { Lines = [new(), new()] }, 1), Element("Order.Lines[1]").AsKey()),
         Null(nameof(CountBeforeCount), () => CountBeforeCount(new(), WithoutSecondLine(), WithoutSecondLine(), 1), Element("Order.Lines[1]").AsKey()) with { Expression = "first.Lines[1]" },
+        Null(nameof(NameOfReturnedStruct), () => NameOfReturnedStruct(new() { Seat = default }, 1), Field("Seat.Guest").AsKey()),
+        Null(nameof(NoteOfNewLine), () => NoteOfNewLine(new() { Customer = new() }, new(), 1), Field("Line.Note").AsKey(), Field("Customer.Name")),
+        Null(nameof(FirstOfNewArray), () => FirstOfNewArray(new(), new() { Name = "s" }, new(), 1), ValueSource.Element("…[0]"), Field("Order.Customer").AsKey()),
+        Null(nameof(TitleOfTaken), () => TitleOfTaken(new() { Taken = Task.FromResult<Card>(new() { Owner = new() }) }, 1), Field("Card.Title").AsKey()),
+        Null(nameof(TitleOfStatic), () => { Table.Last = new() { Owner = new() }; TitleOfStatic(new(), 1); }, Field("Card.Title").AsKey()),
+        Null(nameof(NameAfterStoredText), () => NameAfterStoredText(new Customer[2], new(), 1), Field("Customer.Name").AsKey()),
+        Null(nameof(OwnerAfterStoredText), () => OwnerAfterStoredText(new Customer[2], new Table().Guest, 1), Argument("guest").AsKey(), Field("Table.Guest")),
+        Null(nameof(AddressOfNewOrOwn), () => AddressOfNewOrOwn(new() { Customer = new() }, Order.Sample(), 1), Field("Customer.Address").AsKey()),
         Null(nameof(NameNothingNeeds), () => NameNothingNeeds(Ring(), 2), Local("last"), Field("Node.Prop").AsKey()),
         Null(nameof(FieldAfterSecondItem), () => FieldAfterSecondItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
         Null(nameof(TypeOfKeptValue), () => TypeOfKeptValue(new Notebook(), 1), Field("Pouch<T>.Kept").AsKey()),
@@ -321,6 +329,81 @@ public sealed class MixedShapes : ShapeSet
     private static Order WithoutTitle() => new() { Lines = [new(), new() { Product = new() }] };
 
     private static Customer WithCountry() => new() { Name = "c", Address = new() { Street = "s", Country = new() { Code = "d" } } };
+
+    // Registers bring back a struct of two fields. A dump without the program's code does not say which call that was, and what the
+    // getter of the name returns then looks the same.
+    [MethodImpl(OnTheStack)]
+    private static int NameOfReturnedStruct(Table table, int number) => table.Seat.Guest.Name.Length + table.Seat.Number + number;
+
+    // What the code stored in the new line is still in a register, so that the compiler does not load it from there.
+    [MethodImpl(OnTheStack)]
+    private static int NoteOfNewLine(Order order, Table table, int number) =>
+        new Line { Note = order.Customer.Name, Count = number }.Note.Substring(1).Length + table.Find(number).Title.Length;
+
+    [MethodImpl(OnTheStack)]
+    private static int FirstOfNewArray(Order order, Customer spare, Table table, int number) =>
+        table.Taken.Result.Owner.Level + new[] { order.Customer, spare }[0].Level + number;
+
+    // The runtime compiles a task's code for each struct. Only the one of the cards returned the value.
+    [MethodImpl(OnTheStack)]
+    private static string TitleOfTaken(Table table, int number)
+    {
+        object taken = table.Taken.Result;
+        return "" + table.Reserved.Result.Guest.ToString() + ((Card)taken).Title.Substring(1) + number;
+    }
+
+    // The runtime keeps a static struct in an object of its own.
+    [MethodImpl(OnTheStack)]
+    private static string TitleOfStatic(Table table, int number)
+    {
+        if (number > 90)
+        {
+            return "none";
+        }
+
+        return Both(Table.Last.Title.Substring(1), "" + table.Seat.Guest.ToString() + table.Find(number).Owner.Level);
+    }
+
+    private static string Both(object first, object second) => first + "" + second;
+
+    // The code before the statement ends in a call that stores the text. The method came around it, with a register that has null
+    // where that call gets the place to store at, so that the call looks refused.
+    [MethodImpl(OnTheStack)]
+    private static int NameAfterStoredText(Customer[] guests, Customer guest, int number)
+    {
+        Customer first = guests[number];
+        if (first == null)
+        {
+            s_total++;
+        }
+        else
+        {
+            s_text = first.Level + "";
+        }
+
+        return guest.Name.Length + number;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static int OwnerAfterStoredText(Customer[] guests, Customer guest, int number)
+    {
+        Customer first = guests[number];
+        if (first == null)
+        {
+            s_total++;
+        }
+        else
+        {
+            s_text = first.Level + "";
+        }
+
+        return guest.Name.Length + number;
+    }
+
+    // The compiler puts the new customer on the stack, because nothing keeps it.
+    [MethodImpl(OnTheStack)]
+    private static int AddressOfNewOrOwn(Order first, Order second, int number) =>
+        (first.Customer ?? new Customer()).Address.Street.Length + (second.Lines[1]?.Note ?? second.Lines[1].Product.Title).Length + number;
 
     // A byte is never below zero, so that the compiler has no use for the name, and reads only as much of it as tells that there
     // is an object.
@@ -986,4 +1069,32 @@ public sealed class Till : IRack<Customer>
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Customer Take(string name) => new() { Level = name.Length };
+}
+
+public struct Seat
+{
+    public Customer Guest;
+    public int Number;
+}
+
+public struct Card
+{
+    public Customer Owner;
+    public string Title;
+}
+
+public sealed class Table
+{
+    public static Card Last { get; set; }
+
+    public Seat Seat { get; set; } = new() { Guest = new() { Name = "g" } };
+
+    public Customer Guest { get; set; }
+
+    public Task<Card> Taken { get; set; } = Task.FromResult<Card>(new() { Owner = new(), Title = "taken" });
+
+    public Task<Seat> Reserved { get; set; } = Task.FromResult<Seat>(new() { Guest = new() { Address = new() } });
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Card Find(int number) => new() { Owner = new(), Title = "card " + number };
 }

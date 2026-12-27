@@ -42,6 +42,43 @@ public sealed class RefusedInstructionTests
         }
     }
 
+    // Both can have been refused by what the registers have: the next instruction reads through one that is null, too.
+    [Theory]
+    [InlineData(8, false)]
+    [InlineData(0, true)]
+    [InlineData(1, true)]
+    [InlineData(16, true)]
+    public void A_jump_around_the_call_of_a_helper_is_told_by_what_the_helper_would_have_got(ulong first, bool expected)
+    {
+        ulong helper = Code + 0x4000;
+        (byte[] code, ulong returns) = Assembled(a =>
+        {
+            a.lea(rcx, __qword_ptr[rdi + 8]);
+            a.mov(rdx, rax);
+            a.call(helper);
+        }, a => a.mov(rcx, __qword_ptr[rdi + 8]));
+
+        Assert.Equal(expected, IsOwn(code, returns, Registers(first), helper));
+    }
+
+    // The dump has too little of the code before the call, but no helper writes where an object starts.
+    [Theory]
+    [InlineData(0, true)]
+    [InlineData(8, null)]
+    public void What_a_helper_got_is_not_told_where_the_code_that_gave_it_is_missing(ulong first, bool? expected)
+    {
+        ulong helper = Code + 0x4000;
+        (byte[] code, ulong returns) = Assembled(a =>
+        {
+            a.lea(rcx, __qword_ptr[rdi + 8]);
+            a.mov(rdx, __qword_ptr[rsi + 0x1000]);
+            a.mov(rdx, __qword_ptr[rdx + 0x1000]);
+            a.call(helper);
+        }, a => a.mov(rcx, __qword_ptr[rdi + 8]));
+
+        Assert.Equal(expected, IsOwn(code, returns, Registers(first), helper));
+    }
+
     [Fact]
     public void An_instruction_of_the_method_that_was_refused_is_told()
     {

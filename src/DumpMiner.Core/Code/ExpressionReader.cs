@@ -25,6 +25,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     // Six times the most that a search took in the code of .NET, ASP.NET Core and Entity Framework.
     private const int MaxSteps = 500_000;
 
+    // What the size of a boxed struct has besides the struct: the object's header and its type.
+    private const int ObjectOverhead = 2 * sizeof(ulong);
+
     private readonly IDataReader _memory = session.Target.DataReader;
     private readonly FieldSignatures _signatures = new(session);
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
@@ -297,6 +300,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         return (Field(holder, field.Field) ?? (field.Target is { } from ? Field(LayoutOf(place.With(from), field.Field), field.Field) : null))?.Offset;
     }
 
+    /// <summary>How many bytes the struct has that holds the field an expression reads; null when the runtime does not say.</summary>
+    public int? SizeOf(CodePlace place, ILField field) => field is { Field.OfStruct: true, Target: { } target } && LayoutOf(place.With(target), field.Field) is { StaticSize: > ObjectOverhead and var size } ? size - ObjectOverhead : null;
+
     // The type to take a field's place from when the object or struct that holds it is not read: the definition, when every
     // instantiation that can be there has its layout.
     private ClrType? LayoutOf(CodePlace holder, CodeMember field) =>
@@ -335,7 +341,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     };
 
     /// <summary>Where a static field is; null when the runtime has not made it, and for a field of each thread its own.</summary>
-    public ulong? AddressOf(CodeMember field)
+    public ulong? AddressOf(CodeMember field) => StaticField(field)?.Address;
+
+    private (ClrStaticField Field, ulong Address)? StaticField(CodeMember field)
     {
         if (field is not { IsField: true, IsStatic: true, Definition: (_, _, var handle) } || code.DeclaringType(field) is not { } type || !StaticStorage.Of(runtime).IsKnown(type))
         {
@@ -344,8 +352,13 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
         int token = MetadataTokens.GetToken(handle);
         ClrStaticField? found = type.StaticFields.FirstOrDefault(f => f.Token == token);
-        return runtime.AppDomains.Select(d => found?.GetAddress(d) ?? 0).FirstOrDefault(static a => a != 0) is not 0 and var address ? address : null;
+        return found is not null && runtime.AppDomains.Select(d => found.GetAddress(d)).FirstOrDefault(static a => a != 0) is not 0 and var address ? (found, address) : null;
     }
+
+    // The runtime keeps a static struct in an object of its own.
+    private DumpValue Static(ClrStaticField field, ulong address) => FieldSignatures.KindOf(field) is var kind && kind == ClrElementType.Struct && field.Type is not { IsEnum: true }
+        ? _memory.ReadPointer(address, out ulong holder) && holder != 0 ? Value(holder + (ulong)_memory.PointerSize, kind, TypeAt(holder) ?? StructOf(field)) : DumpValue.Unknown
+        : Value(address, kind, null);
 
     // The method and the object that a delegate was made of, when the code that made it is in sight. Of a delegate that is
     // made once and kept, one of the values is the one that makes it.
@@ -550,7 +563,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             case ILIndirect { Address: var address }:
                 return Read(place.With(address), depth + 1) is { Kind: DumpValueKind.Struct } pointed ? pointed : DumpValue.Unknown;
             case ILField { Target: null, Field: var field }:
-                return AddressOf(field) is { } at ? Value(at, field.ValueType.Kind, null) : DumpValue.Unknown;
+                return StaticField(field) is { Field: var found, Address: var at } ? Static(found, at) : DumpValue.Unknown;
             case ILField { Target: { } target, Field: var field }:
                 return Field(Read(place.With(target), depth + 1), field, place.With(target));
             case ILElement { Array: var array, Indexes: [var index] }:

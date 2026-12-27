@@ -50,7 +50,8 @@ internal static class RefusedInstruction
             return true;
         }
 
-        (List<CallTarget> calls, bool certain) = CallsBefore(memory, address, start, targets);
+        IReadOnlyList<IReadOnlyList<Instruction>> ways = Before(memory, address, start);
+        (List<CallTarget> calls, bool certain) = Calls(ways, address == start, targets);
         if (calls is [])
         {
             return true;
@@ -68,11 +69,42 @@ internal static class RefusedInstruction
 
         bool windows = memory.TargetPlatform == OSPlatform.Windows;
         (Register first, Register second) = windows ? (Register.RCX, Register.RDX) : (Register.RDI, Register.RSI);
-        bool called = calls.Exists(c => c.Helper is { } helper && Contains(helper, "ByRef") ? IsNull(registers, Register.RSI) || IsNull(registers, Register.RDI)
-            : IsNull(registers, first) || (c.Helper is { } copies && Contains(copies, "MemCpy") && IsNull(registers, second)));
-        return called && calls.Exists(static c => !IsKnown(c)) ? (!own ? false : IsLostByCalls(pointer!.Value, windows) ? true : null)
-            : called && calls.Exists(static c => Writes(c.Helper)) ? false
-            : own;
+        Register[] missing = [.. calls.SelectMany(IEnumerable<Register> (c) => c.Helper is { } helper && Contains(helper, "ByRef") ? [Register.RSI, Register.RDI]
+            : c.Helper is { } copies && Contains(copies, "MemCpy") ? [first, second]
+            : [first]).Distinct().Where(r => IsNull(registers, r))];
+        return missing is [] ? own
+            : calls.Exists(static c => !IsKnown(c)) ? (!own ? false : IsLostByCalls(pointer!.Value, windows) ? true : null)
+            : !calls.Exists(static c => Writes(c.Helper)) ? own
+            : !own ? false
+            : missing.Select(r => HasArgument(ways, r, registers)).ToArray() is var passed && Array.Exists(passed, static p => p == true) ? false
+            : Array.TrueForAll(passed, static p => p == false) ? true : null;
+    }
+
+    // Whether a register has what the code puts there for the call before an address. It has something else when the method
+    // came to the address by a jump around the call. Null when the code does not tell.
+    private static bool? HasArgument(IReadOnlyList<IReadOnlyList<Instruction>> ways, Register register, X64Registers registers)
+    {
+        ulong? value = registers.ValueOf(register);
+        var info = new InstructionInfoFactory();
+        Instruction[] sets = [.. ways.Select(w => w.LastOrDefault(i => i.Op0Kind == OpKind.Register && i.Op0Register.GetFullRegister() == register && info.GetInfo(i).Op0Access is not OpAccess.Read))
+            .Where(static i => !i.IsInvalid).DistinctBy(static i => i.IP)
+            // Bytes that are read from the middle of an instruction can give another one.
+            .Where(i => ways.All(w => w[0].IP > i.IP || w.Any(o => o.IP == i.IP)))];
+        if (sets is not [{ Op0Register: var given } set] || given != register)
+        {
+            // A helper writes at a field, and none is where its object starts.
+            return value == 0 ? false : null;
+        }
+
+        return set.Mnemonic switch
+        {
+            Mnemonic.Lea => set.TryGetVirtualAddress(operand: 1, elementIndex: 0, out ulong at, registers.TryGetOperand) ? at == value : null,
+            Mnemonic.Mov when set.Op1Kind == OpKind.Register => registers.ValueOf(set.Op1Register) is { } from ? from == value : null,
+            Mnemonic.Mov when set.Op1Kind == OpKind.Immediate64 => set.Immediate64 == value,
+            // To the address of an object, which was null then.
+            Mnemonic.Add when set.Op1Kind is OpKind.Immediate8to64 or OpKind.Immediate32to64 => (ulong)set.Immediate32to64 == value,
+            _ => null,
+        };
     }
 
     private static bool IsKnown(CallTarget target) => target is not { Method: null, Helper: null };
@@ -90,7 +122,20 @@ internal static class RefusedInstruction
     // What the call that ends at an address reaches: none when another instruction ends there, and more than one, or an unknown
     // one, where the dump has too few bytes before the address to tell. It is certain when no other instruction can end there.
     // Bytes that are read from the middle of an instruction can look like a call, but do not lead to what the runtime knows.
-    private static (List<CallTarget> Calls, bool Certain) CallsBefore(IDataReader memory, ulong address, ulong first, Func<Instruction, CallTarget?> targets)
+    private static (List<CallTarget> Calls, bool Certain) Calls(IReadOnlyList<IReadOnlyList<Instruction>> ways, bool isFirst, Func<Instruction, CallTarget?> targets)
+    {
+        if (ways is [])
+        {
+            return isFirst ? ([], true) : ([s_unknown], false);
+        }
+
+        Instruction[] before = [.. ways.Select(static w => w[^1]).DistinctBy(static i => i.IP)];
+        List<CallTarget> calls = [.. before.Where(static i => i.FlowControl is FlowControl.Call or FlowControl.IndirectCall).Select(i => targets(i) ?? s_unknown)];
+        return calls.FindAll(IsKnown) is { Count: > 0 } known ? (known, true) : (calls, calls.Count == before.Length);
+    }
+
+    // The ways to read the code before an address, as far as the dump has it and the method goes.
+    private static IReadOnlyList<IReadOnlyList<Instruction>> Before(IDataReader memory, ulong address, ulong first)
     {
         byte[] bytes = new byte[ReadBefore];
         int read = 0;
@@ -99,14 +144,7 @@ internal static class RefusedInstruction
             read++;
         }
 
-        IReadOnlyList<Instruction> before = NativeCode.EndingAt(address, bytes[^read..], fromStart: address - (ulong)read == first);
-        if (before is [] && address != first)
-        {
-            return ([s_unknown], false);
-        }
-
-        List<CallTarget> calls = [.. before.Where(static i => i.FlowControl is FlowControl.Call or FlowControl.IndirectCall).Select(i => targets(i) ?? s_unknown)];
-        return calls.FindAll(IsKnown) is { Count: > 0 } known ? (known, true) : (calls, calls.Count == before.Count);
+        return NativeCode.WaysTo(address, bytes[^read..], fromStart: address - (ulong)read == first);
     }
 
     private static Instruction? Decode(IDataReader memory, ulong address)
