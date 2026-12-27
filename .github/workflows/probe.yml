@@ -37,18 +37,8 @@ jobs:
         shell: bash
         run: |
           g() { dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/look$1" --framework $2 --scenario ${@:3}; }
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do g $i net8.0 timed-queries-in-progress; done; for i in 1 2 3 4 5 6; do g $i net8.0 memory-cache-size-limit; done; g 7 net10.0 memory-cache-size-limit
-      - name: Look
-        if: matrix.what == 'look'
-        shell: bash
-        run: |
-          set +e
           dotnet build probe/look -c Release -o "$RUNNER_TEMP/l" -v q
-          D="$RUNNER_TEMP"; look() { dotnet "$D/l/DumpMiner.Corpus.Tests.dll" "$@" 2>&1 | tr -d '\r' | cut -c1-700; }
-          for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo "#### busy $i"; look "$D/look$i/timed-queries-in-progress.net8.0/dump.dmp" busy; done
-          C="dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"; [ -f src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll ] || dotnet build src/DumpMiner.Cli -c Release -v q
-          for i in 1 2 3 4 5 6 7; do d=$(ls "$D/look$i"/memory-cache-size-limit.*/dump.dmp); echo "#### loh $i $d"; $C segments "$d" 2>/dev/null | grep -i "large" | cut -c1-250; $C analyze "$d" 2>/dev/null | grep -i "DM0104" | cut -c1-500
-            $C objects "$d" --generation large --min-bytes 85000 --top 12 2>/dev/null | grep "0x" | cut -c1-200; for r in $($C segments "$d" 2>/dev/null | grep "| large | 0x" | grep -o "0x[0-9a-f]* to" | cut -d' ' -f1); do for o in 0 1048576 9437184; do echo "region $r +$o"; $C read "$d" $(printf '0x%x' $((r + o))) --length 384 2>/dev/null | grep -E "^[0-9a-f]{16} " | head -24; done; done; done
+          for i in $(seq 1 90); do g $i net8.0 timed-queries-in-progress > /dev/null; echo "#### busy $i"; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/look$i/timed-queries-in-progress.net8.0/dump.dmp" busy 2>&1 | tr -d '\r' | cut -c1-700; rm -r "$RUNNER_TEMP/look$i"; done
       - name: Look at one program
         if: matrix.what == 'program'
         shell: bash
