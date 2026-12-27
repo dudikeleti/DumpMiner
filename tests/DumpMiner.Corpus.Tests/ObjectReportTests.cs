@@ -396,7 +396,8 @@ public sealed class ObjectReportTests
         Assert.Null(shared.Type);
         Assert.All(shared.Values, static v => Assert.Equal((ObjectValueKind.Reference, null, null), (v.Kind, v.Address, v.Fields)));
         Assert.Equal(["Elsewhere", "Own"], report.Fields!.Select(static f => f.Name).Order());
-        Assert.All(report.Fields!, static f => Assert.Equal((null, ObjectValueKind.Reference, null, null), (f.Type, f.Kind, f.Address, f.StructNote)));
+        // The native images of .NET Framework hold the method tables of all their classes, also of one that was never loaded.
+        Assert.All(report.Fields!, f => Assert.Equal((corpusCase.IsNetFramework && f.Name == "Elsewhere" ? "System.Net.Mail.Attachment" : null, ObjectValueKind.Reference, null, null), (f.Type, f.Kind, f.Address, f.StructNote)));
     }
 
     [Theory]

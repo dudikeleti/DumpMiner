@@ -339,11 +339,13 @@ public sealed partial class SosAgreementTests
                     // to the instruction, as when a heap dump of Windows lacks the map of the code that replaced a loop that
                     // runs long, SOS takes IL offset 0 and prints the method's first line; DumpMiner prints none.
                     // A method whose own instruction the processor refused stands at that instruction. SOS reads the line of
-                    // the one before it, as if the method had called, which can be another statement's or none.
-                    bool refused = Array.IndexOf(frames, frame) is > 0 and var position && frames[position - 1] is { Kind: FrameKind.Runtime, Name: "FaultingExceptionFrame" };
+                    // the one before it, as if the method had called, which can be another statement's or none. Of the first
+                    // row it reads the line of the instruction itself, also when the method called native code: the next one's.
+                    int position = Array.IndexOf(frames, frame);
+                    bool otherLine = position > 0 ? frames[position - 1] is { Kind: FrameKind.Runtime, Name: "FaultingExceptionFrame" } : read.Items[0].Kind == FrameKind.Native;
                     Match line = SourceLine().Match(site);
                     Assert.True(
-                        refused && (!line.Success || frame.Source is null || frame.Source.File == line.Groups["file"].Value) || (line.Success
+                        otherLine && (!line.Success || frame.Source is null || frame.Source.File == line.Groups["file"].Value) || (line.Success
                             ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
                                 || frame is { Source: null, IlOffset: null, Method.MethodDesc: { } md } && FirstLine(session.Runtime!.GetMethodByHandle(Address(md))) == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
                             : frame.Source is null),
