@@ -113,7 +113,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
             if (replaced is [var again, ..])
             {
                 string StartsAgain(Func<long, string> size) =>
-                    $"{again.Name} holds {Count(again.Growth.Collection.History.Count)} items and keeps {size(again.Growth.Bytes)} alive, and nothing was removed from it, but {again.Method} puts another collection in its place, so it does not only grow.";
+                    $"{again.Name} holds {Count(again.Growth.Collection.History.Count)} items and keeps {size(again.Growth.Bytes)} alive, and nothing was removed from it, but each run of {again.Method} starts a new one, so it does not only grow.";
                 return new RuledOut(StartsAgain(Bytes)) { ExactReason = StartsAgain(ExactBytes), Notable = StartsAgain(Bytes), Subjects = [Subject.Field(again.Name), Subject.Method(again.Method)] };
             }
 

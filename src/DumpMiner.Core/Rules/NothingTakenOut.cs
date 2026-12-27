@@ -100,13 +100,13 @@ internal static class NothingTakenOut
                     notTold++;
                 }
             }
-            else if (code.Of(held.Select(static h => h.Field).Distinct(StringComparer.Ordinal), out string? reason) is { } use && (use.AddsWithin || IsLargeByItems(context, address)) && !LivesShort(heap, chain, code, heap.TypeOf(address)))
+            else if (code.Of(held.Select(static h => h.Field).Distinct(StringComparer.Ordinal), out string? reason) is { } use && (use.AddsWithin || IsLargeByItems(context, address)) && EndedBy(heap, chain, code, heap.TypeOf(address)) is null)
             {
                 findings.Add(Report(context, heap, address, bytes, place, chain, use));
             }
             else if (!counted.Contains(address))
             {
-                largest ??= new NotGrowing(place.Name, bytes, reason ?? (IsLargeByItems(context, address) ? "it goes with the object that has it, which the program replaces or lets go of" : "it holds only a few items, which are large"));
+                largest ??= new NotGrowing(place.Name, bytes, reason ?? (EndedBy(heap, chain, code, heap.TypeOf(address)) is { } ending ? $"it goes with the object that has it when {ending} runs" : "it holds only a few items, which are large"));
             }
         }
 
@@ -127,17 +127,18 @@ internal static class NothingTakenOut
         Enumerable.Range(1, chain.Path.Count - 1).Any(i => ProgramPlace.Of(heap, chain.Path[i - 1], chain.Path[i]) is { Subject: { Kind: SubjectKind.Method, Id: var method } } && !ThreadTable.IsEntryPointName(method[(method.LastIndexOf('.') + 1)..]));
 
     // A collection goes with the object that has it, when code puts another one in that one's place, or takes that one out
-    // of a collection. A state that is made anew for each change keeps the immutable collections of the one before.
-    private static bool LivesShort(HeapGraph heap, RootChain chain, ItemCode code, string type)
+    // of a collection: the method that does. A state that is made anew for each change keeps the immutable collections of
+    // the one before.
+    private static string? EndedBy(HeapGraph heap, RootChain chain, ItemCode code, string type)
     {
         if (type.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
         {
-            return false;
+            return null;
         }
 
         IEnumerable<string> around = Enumerable.Range(1, chain.Path.Count - 1).SkipLast(1).Select(i => heap.FieldId(chain.Path[i - 1], chain.Path[i])).OfType<string>()
             .Concat(chain.Path.Count > 1 && chain.Root.IsField ? [chain.Root.Name] : []);
-        return around.Where(ProgramPlace.IsProgramField).Distinct(StringComparer.Ordinal).Any(code.Renews);
+        return around.Where(ProgramPlace.IsProgramField).Distinct(StringComparer.Ordinal).Select(code.RenewedBy).FirstOrDefault(static m => m is not null);
     }
 
     private static long? CountOf(RuleContext context, ulong address) =>

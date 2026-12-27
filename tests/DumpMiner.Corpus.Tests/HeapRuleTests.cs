@@ -55,7 +55,7 @@ public sealed class HeapRuleTests
             ["Lane._waiting"] = $"{Namespace}Sweeper.Sweep takes items out of it",
             ["Spool._printed"] = "it goes on to code that this check does not follow",
             ["Sample._kept"] = $"{Namespace}Sample.Offer looks at the number of items before it adds one",
-            ["NightlyBook._passages"] = "the program puts another collection in its place",
+            ["NightlyBook._passages"] = $"each run of {Namespace}NightlyBook.StartDay starts a new one",
             ["StatusPage._shown"] = $"{Namespace}StatusPage.OnReset takes items out of it",
             ["ExampleBook._examples"] = $"{Namespace}ExampleBook.Load fills it in one go",
             ["Shift._recorded"] = null,
@@ -74,7 +74,7 @@ public sealed class HeapRuleTests
         var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0101" } }, TestContext.Current.CancellationToken);
         string message = Assert.Single(report.Rules).Message!;
         Assert.Single(reasons, r => message.Contains($" {Namespace}{r.Key} keeps ", StringComparison.Ordinal)
-            && message.EndsWith($" alive, but {r.Value ?? "it goes with the object that has it, which the program replaces or lets go of"}.", StringComparison.Ordinal));
+            && message.EndsWith($" alive, but {r.Value ?? $"it goes with the object that has it when {Namespace}CarefulRoad.StartShift runs"}.", StringComparison.Ordinal));
     }
 
     [Theory]
