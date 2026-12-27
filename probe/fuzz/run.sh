@@ -3,9 +3,11 @@
 set -u; t=$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/fz; py=$(command -v python3 || command -v python); $py probe/fuzz/patch.py
 cli="dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"; h=$t.hide
 [ "$RUNNER_OS" != Linux ] || dotnet build probe/hide -c Release -o "$h" -v q 2>&1 | grep -E " error |rror\(s\)" | sort -u | head -5
-one() { # <dump of the round> <options or none> <tag>
+one() { # <dump of the round> <options or none> <tag> [nofile]
 d=$t/e_$3; mkdir -p "$d/$c"; cp "$t/c/$c/labels.json" "$d/$c/"
-if [ "$2" = none ]; then ln -s "$t/c/$c/$1.dmp" "$d/$c/dump.dmp"; else dotnet "$h/DumpMiner.Corpus.Tests.dll" "$t/c/$c/$1.dmp" "$d/$c/dump.dmp" $2 > "$d.txt" 2>&1 || tail -5 "$d.txt" | cut -c1-300; fi
+if [ "$2 ${4:-}" = "none " ]; then ln -s "$t/c/$c/$1.dmp" "$d/$c/dump.dmp"; elif [ "$2" = none ]; then cp "$t/c/$c/$1.dmp" "$d/$c/dump.dmp"
+else dotnet "$h/DumpMiner.Corpus.Tests.dll" "$t/c/$c/$1.dmp" "$d/$c/dump.dmp" $2 > "$d.txt" 2>&1 || tail -5 "$d.txt" | cut -c1-300; fi
+[ -z "${4:-}" ] || $py probe/fuzz/nofile.py "$d/$c/dump.dmp"
 $cli eval "$d" --format json > "$t/$m.$3.json" 2> "$d.err"; $py probe/fuzz/ev.py "$t/$m.$3.json" "$t/k.json" "$g $s $f $m $3" | cut -c1-600; rm -r "$d"; }
 while [ $# -ge 3 ]; do g=$1; s=$2; f=$3; shift 3; rm -rf "$t"; mkdir -p "$t"; echo "== $g $s $f $SECONDS"
 $py probe/fuzz/$g.py $s 300 corpus/DumpMiner.CrashPrograms/Shapes/FuzzShapes.cs "$t/k.json"
@@ -18,7 +20,9 @@ if [ "$RUNNER_OS" = Linux ]; then
 case $f in net8.0) w=code,later;; *) w=code;; esac
 one dump none dump > "$t/o1" & one dump.mini none dump.mini > "$t/o2" & one dump $w dump-part > "$t/o3" & wait
 one dump.mini $w mini-part > "$t/o4" & one dump.mini $w,cells,fields mini-fields > "$t/o5" & one dump.mini $w,basics mini-basics > "$t/o6" & wait
-cat "$t"/o[1-6]; for d in dump dump.mini dump-part mini-part mini-fields mini-basics; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
+one dump $w dump-nofile nofile > "$t/o7" & one dump none whole-nofile nofile > "$t/o8" & one dump.mini none mini-nofile nofile > "$t/o9" & wait
+cat "$t"/o[1-9]; for d in dump dump.mini dump-part mini-part mini-fields mini-basics dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
 for d in dump dump.mini; do [ -f "$t/c/$c/$d.dmp" ] || { echo "no $d of $m"; continue; }; mkdir -p "$t/e/$c"; cp "$t/c/$c/labels.json" "$t/e/$c/"; mv "$t/c/$c/$d.dmp" "$t/e/$c/dump.dmp"
-$cli eval "$t/e" --format json > "$t/$m.$d.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d.json" "$t/k.json" "$g $s $f $m $d" | cut -c1-600; j="$j $t/$m.$d.json"; rm -r "$t/e"; done; rm -r "$t/c"; done
+$cli eval "$t/e" --format json > "$t/$m.$d.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d.json" "$t/k.json" "$g $s $f $m $d" | cut -c1-600; j="$j $t/$m.$d.json"
+$py probe/fuzz/nofile.py "$t/e/$c/dump.dmp"; $cli eval "$t/e" --format json > "$t/$m.$d-nofile.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d-nofile.json" "$t/k.json" "$g $s $f $m $d-nofile" | cut -c1-600; j="$j $t/$m.$d-nofile.json"; rm -r "$t/e"; done; rm -r "$t/c"; done
 $py probe/fuzz/samex.py "$t/k.json" $j | cut -c1-600; done; echo "end $SECONDS"

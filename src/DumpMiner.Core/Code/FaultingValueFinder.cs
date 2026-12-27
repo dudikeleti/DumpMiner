@@ -675,6 +675,15 @@ internal sealed class FaultingValueFinder
                     && certain.Where(c => _origins.Match(c.Place, none) == Agreement.Agrees).ToList() is [var whole] ? whole
                 : null;
             _undecided = Found is null && certain.Count > 1;
+
+            // That a variable has the object which held the value does not say that no other one had it as well. The same field
+            // of an object that is not known, which the code reads before, can be what was missing.
+            if (Found is { } agreeing && possible.TakeWhile(c => !ReferenceEquals(c, agreeing)).Any(c => c.Origin == Agreement.Fits && MayBeSame(c.Place, agreeing.Place)))
+            {
+                Found = null;
+                _undecided = true;
+            }
+
             return;
         }
 
@@ -691,6 +700,13 @@ internal sealed class FaultingValueFinder
             // Only this one is needed as the instruction needed it, and only this one is as far into an object as where that got its value.
             Found = fits;
         }
+
+        bool MayBeSame(CodePlace first, CodePlace second) => _expressions.LastRead(first).Any(f => _expressions.LastRead(second).Any(s => (f, s) switch
+        {
+            (ILField one, ILField other) => one.Field.Is(other.Field),
+            (ILElement, ILElement) => true,
+            _ => false,
+        }));
 
         bool IsUnread(FaultingCandidate candidate) => _expressions.Simplify(candidate.Place) is { Expression: ILCall { Creates: false } call, Scope: var scope } && _expressions.Enter(scope, call) is null;
 

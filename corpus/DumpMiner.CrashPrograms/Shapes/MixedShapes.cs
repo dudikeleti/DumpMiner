@@ -66,6 +66,8 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(CastInEachCall), () => CastInEachCall(new Bin(), new Booklet(), "z", 1), Local("item"), Return("Bin.Take").AsKey()),
         Null(nameof(TypeAskedBeforeLoop), () => TypeAskedBeforeLoop(new Shelf(), new Pen(), "none"), Local("pen"), Return("Shelf.Seek").AsKey()),
         Null(nameof(FieldAfterFirstItem), () => FieldAfterFirstItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
+        Null(nameof(FieldBeforeSecondItem), () => FieldBeforeSecondItem(WithTwoOrders(), Order.Sample()), Field("Address.Country").AsKey()),
+        Null(nameof(NameOfOneObjectTwice), () => NameOfOneObjectTwice(new()), Field("Customer.Name").AsKey()),
         Null(nameof(NameNothingNeeds), () => NameNothingNeeds(Ring(), 2), Local("last"), Field("Node.Prop").AsKey()),
         Null(nameof(FieldAfterSecondItem), () => FieldAfterSecondItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
         Null(nameof(TypeOfKeptValue), () => TypeOfKeptValue(new Notebook(), 1), Field("Pouch<T>.Kept").AsKey()),
@@ -245,6 +247,14 @@ public sealed class MixedShapes : ShapeSet
         return number switch { 7 => name, 1 => "" + pen.Maker.Length + (stall.Main != null ? stall.Main.Title + "" : name), _ => "o" };
     }
 
+    // Two variables have the customer, and the code keeps only the one that the line uses last.
+    [MethodImpl(OnTheStack)]
+    private static string NameOfOneObjectTwice(Customer customer)
+    {
+        Customer same = customer ?? throw new ArgumentException("none");
+        return "" + string.Join(",", customer.Name.Split(',')) + same.ToString().Length;
+    }
+
     // A byte is never below zero, so that the compiler has no use for the name, and reads only as much of it as tells that there
     // is an object.
     [MethodImpl(OnTheStack)]
@@ -302,9 +312,23 @@ public sealed class MixedShapes : ShapeSet
         return "" + any.ToString() + parent.Home.Country.Code;
     }
 
+    // Here they are of one statement, and nothing but the code of the getters tells them apart.
+    [MethodImpl(OnTheStack)]
+    private static string FieldBeforeSecondItem(Customer customer, Order order)
+    {
+        s_text = "" + order.Customer.Level;
+        if (customer.Address.Street == null)
+        {
+            return "none";
+        }
+
+        Customer parent = customer.Parent;
+        return "" + customer.Level + parent.Home.Country.Code + customer.Level + order.Lines[1].Note;
+    }
+
     private static Customer WithTwoOrders()
     {
-        var customer = new Customer { Name = "c", Parent = new() { Home = new() } };
+        var customer = new Customer { Name = "c", Address = new() { Street = "s" }, Parent = new() { Home = new() } };
         customer.Orders.AddRange([new(), new()]);
         return customer;
     }

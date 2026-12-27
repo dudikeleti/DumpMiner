@@ -19,6 +19,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     // A longer method does more than give back a value it finds.
     private const int MaxGetterOperations = 64;
 
+    // Through how many variables, methods and choices a value is followed to where it was read.
+    private const int MaxReturns = 4;
+
     // Six times the most that a search took in the code of .NET, ASP.NET Core and Entity Framework.
     private const int MaxSteps = 500_000;
 
@@ -118,6 +121,25 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                 yield return new CodePlace(scope, value);
             }
         }
+    }
+
+    /// <summary>The fields and the elements of arrays that a value can have been read from last, whatever variables and methods it came through since.</summary>
+    public IEnumerable<ILExpression> LastRead(CodePlace place) => LastRead(place, 0);
+
+    private IEnumerable<ILExpression> LastRead(CodePlace place, int depth)
+    {
+        Step();
+        CodePlace from = Simplify(place);
+        return depth > MaxReturns ? [] : from.Expression switch
+        {
+            ILField or ILElement => [from.Expression],
+            ILConversion { Value: var value } => LastRead(from.With(value), depth + 1),
+            ILCast { Value: var value } => LastRead(from.With(value), depth + 1),
+            ILChoice { Values: var values } => values.SelectMany(v => LastRead(from.With(v), depth + 1)),
+            ILCall { Creates: false } call when Enter(from.Scope, call) is { } callee => Returned(callee).SelectMany(r => LastRead(r, depth + 1)),
+            ILLocal or ILArgument => Sources(from).OfType<CodePlace>().SelectMany(s => LastRead(s, depth + 1)),
+            _ => [],
+        };
     }
 
     /// <summary>
