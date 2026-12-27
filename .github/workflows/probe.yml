@@ -1,0 +1,64 @@
+name: Probe
+
+on:
+  push:
+    branches: [claude/project-thread-rskixd-probe]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  sos:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: dotnet/diagnostics
+          ref: 0efbec1d64a1f8c2e950e0b89b6e0b9b1a2b2259
+          path: diagnostics
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+      - name: Show the code
+        working-directory: diagnostics
+        run: |
+          git log -1 --format='%H %cd'
+          cat -n src/Microsoft.Diagnostics.DebugServices.Implementation/Symbols/ManagedSourceLineService.cs | sed -n 1,140p
+          cat -n src/Microsoft.Diagnostics.DebugServices/Interop/ClrData/ClrDataExtensions.cs | sed -n 1,60p
+          grep -rn "GetCodeHeaderData(" src --include=*.cs | head -12
+          grep -rn "TryGetSourceLineForReturnAddress" src --include=*.cs
+          cat global.json; ls; ls src/Tools/dotnet-dump
+      - name: Build dotnet-dump from main
+        working-directory: diagnostics
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then ./build.cmd -configuration Release -skipnative || true; else ./build.sh -configuration Release -skipnative || true; fi
+          find artifacts/bin -name 'dotnet-dump.dll' | head
+      - name: Make dumps and read them
+        run: |
+          dotnet tool install dotnet-dump --version 11.0.756701 --tool-path tools
+          mkdir repro && cp probe/probe/* repro/ && cd repro
+          dotnet build -c Release -v q
+          main=$(find ../diagnostics/artifacts/bin -path '*Release*' -name 'dotnet-dump.dll' | grep -v '/obj/' | head -1)
+          for k in 1 2 3 4 5 6; do
+            dotnet bin/Release/net10.0/repro.dll > pid.txt & sleep 4
+            ../tools/dotnet-dump collect -p $(tr -d '\r' < pid.txt) -o $k.dmp > /dev/null
+            kill %% || true; wait || true
+            echo "=== dump $k, released"; ../tools/dotnet-dump analyze $k.dmp -c 'clrstack -all' -c exit | grep 'Program.Wait' || true
+            echo "=== dump $k, main"; DOTNET_ROLL_FORWARD=LatestMajor dotnet "$main" analyze $k.dmp -c 'clrstack -all' -c exit > main.txt 2>&1 || true; grep 'Program.Wait' main.txt || tail -20 main.txt
+          done
