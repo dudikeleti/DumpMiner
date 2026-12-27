@@ -14,6 +14,7 @@ namespace DumpMiner.CrashPrograms.Shapes;
 public sealed class MixedShapes : ShapeSet
 {
     private static string s_text;
+    private static int s_total;
 
     public override IReadOnlyList<CrashShape> All { get; }
 
@@ -43,6 +44,9 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(OfListAfterNumber), () => OfListAfterNumber(new Chest(), null, "none", 1), Local("best"), Element("Chest.Best[1]").AsKey()),
         Null(nameof(OfArrayInList), () => OfArrayInList(Rows(), new Customer { Parent = new Customer { Name = "a" } }, Order.Sample(), "a"), Element("Node.Nodes[1]").AsKey()),
         Null(nameof(SoughtBeforeLoop), () => SoughtBeforeLoop(new Shelf(), new Pen(), "none"), Local("pen"), Return("Shelf.Seek").AsKey()),
+        NullArgument(nameof(CapturedNextToNumber), () => CapturedNextToNumber(new Pen { Ink = 5 }), Argument("s", "System.Text.Encoding.GetBytes").Or(Argument("s", "System.Text.UTF8Encoding.GetBytes")), Captured("maker").AsKey(), Local("maker"), Field("Pen.Maker")),
+        NullArgument(nameof(UriAfterNumber), () => UriAfterNumber(new Pen { Ink = 5 }), Argument("uriString", "System.Uri..ctor"), Field("Pen.Maker").AsKey()),
+        Null(nameof(ReturnedAfterCheck), () => ReturnedAfterCheck(new Drawer(), null, new Pen { Maker = "a" }), Return("Drawer.Kept").Or(Field("Drawer._kept")).AsKey()),
         Null(nameof(AfterFailedCheck), () => AfterFailedCheck(new Drawer { Pen = new Pen() }, new Shelf(), "none"), Local("pen").Or(Return("Shelf.Find").Or(Cast("T"))).AsKey()),
         Null(nameof(InFinallyAfterFailedCheck), () => InFinallyAfterFailedCheck(new Drawer { Pen = new Pen() }, null), Argument("pen").AsKey()),
         Null(nameof(ReturnedAfterCatch), () => ReturnedAfterCatch(new Pen()), Return("MixedShapes.SpareOf").Or(Field("Pen.Spare")).AsKey()),
@@ -154,6 +158,15 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static string OfInterfaceNextToDelegate(IRack<Pen> rack, Func<int, string> show, string name) => "" + rack.Take(name).Ink + show(1).Trim();
 
+    // The compiler puts the lambda into the method: the only call there passes a number, and the one in the lambda what it captured.
+    [MethodImpl(OnTheStack)]
+    private static string CapturedNextToNumber(Pen pen)
+    {
+        string maker = pen.Maker;
+        Func<int, string> show = ink => ink + "" + Encoding.UTF8.GetBytes(maker).Length;
+        return show(7) + pen.Ink;
+    }
+
     [MethodImpl(OnTheStack)]
     private static string AfterCheckedText(Drawer drawer)
     {
@@ -212,6 +225,22 @@ public sealed class MixedShapes : ShapeSet
         }
 
         return s_text;
+    }
+
+    // The constructor has fields of its own that are still null when it refuses the text.
+    [MethodImpl(OnTheStack)]
+    private static string UriAfterNumber(Pen pen) => $"{pen.Ink}: {new Uri(pen.Maker)}";
+
+    // The runtime's map gives the first machine code of the last statement to the one in the if, where another null is needed.
+    [MethodImpl(OnTheStack)]
+    private static string ReturnedAfterCheck(Drawer drawer, Pen first, Pen last)
+    {
+        if (drawer.Pen != null)
+        {
+            s_total += drawer.Pen.Refills.ToString().Length;
+        }
+
+        return "" + drawer.Kept().Ink + (first == null ? "none" : first.Maker.Length + "") + (last == null ? "none" : last.Maker.Length + "") + (first ?? last ?? new Pen()).Ink;
     }
 
     // Only an exception leads past the check with the null.
@@ -334,13 +363,20 @@ public sealed class Pen
     public int Ink;
     public Pen Spare;
 
+    public int Refills { get; init; }
+
     public Pen Itself() => this;
 }
 
 public sealed class Drawer
 {
+    private readonly Pen _kept;
+
     public string Label;
     public Pen Pen;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Pen Kept() => _kept;
 }
 
 public sealed class Chest

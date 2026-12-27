@@ -62,8 +62,8 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
 
     private static bool Returns(CrashFrame called) => called.Flow is { Method: var method } ? method.CanReturn : called.Method.Name?.StartsWith("Throw", StringComparison.Ordinal) != true;
 
-    /// <summary>Whether the code of a frame can hold a method that is not known from its IL.</summary>
-    public bool MayHide(CrashFrame frame) => Method(frame) is not { } method || StatementOperations.MayHide(method, expressions);
+    /// <summary>Whether the code of a frame can hold a method that is not known from its IL; optionally, only one that the program's own code calls.</summary>
+    public bool MayHide(CrashFrame frame, bool byProgram = false) => Method(frame) is not { } method || StatementOperations.MayHide(method, expressions, byProgram);
 
     private IReadOnlyList<ScopedOperation> Stopped(CrashFrame frame, CrashFrame? called)
     {
@@ -187,9 +187,10 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             made = CallsTo(called, caller.LacksMap ? Stopped(caller, called) : StatementOperations.WithCalled(caller, expressions));
         }
 
-        if (made.Count > 1)
+        if (made is not [var only] || !only.Call.Method.Is(called.Method))
         {
-            // Of several calls to the method in one statement, one that passes what the code did not is not the one.
+            // Of several calls that can be to the method, one that passes what the code did not is not the one. Neither is the
+            // only one through a delegate or an interface: the compiler can have put another method there, which calls this one.
             made = [.. made.Where(c => Passes(caller, called, c))];
         }
 
@@ -201,7 +202,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         }
 
         return made is [var (operation, call)] && Expression(call, called, argument) is { } expression
-            ? new PassedValue(operation.Place(expression), at, Native(caller, called, argument))
+            ? new PassedValue(operation.Place(expression), at, Native(caller, called, call, argument))
             : null;
     }
 
@@ -213,7 +214,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     {
         for (int i = 0; called.Flow is { Method.ArgumentCount: var count } && i < count; i++)
         {
-            if (Native(caller, called, i) is { } native && Expression(made.Call, called, i) is { } expression
+            if (Native(caller, called, made.Call, i) is { } native && Expression(made.Call, called, i) is { } expression
                 && origins.Match(made.Operation.Place(expression), native) == Agreement.Contradicts)
             {
                 return false;
@@ -223,10 +224,19 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         return true;
     }
 
-    private static NativeValue? Native(CrashFrame caller, CrashFrame called, int argument) =>
-        caller is { NativeFlow: { } flow, Stop: var stop } && called.Flow is { } method && OriginMatcher.Register(new CodeScope(called, method), argument) is { } register
-            ? flow.Register(register, stop)
-            : null;
+    private static NativeValue? Native(CrashFrame caller, CrashFrame called, ILCall call, int argument)
+    {
+        if (caller is not { NativeFlow: { } flow, Native: { } native, Stop: var stop } || called.Flow is not { } method || OriginMatcher.Register(new CodeScope(called, method), argument) is not { } register)
+        {
+            return null;
+        }
+
+        // A delegate comes before the arguments, and the runtime moves them down for a static method; not where the compiler
+        // found which method that is, and calls it itself.
+        return IsThroughDelegate(call, called) && method.Method.Member.IsStatic && native.Target(stop) is not { Method: not null }
+            ? native.Argument(argument + 1) is { } moved ? flow.Register(moved, stop) : null
+            : flow.Register(register, stop);
+    }
 
     // What a delegate is called on is the delegate: its method gets the object the delegate keeps, or none when it is static.
     private static ILExpression? Expression(ILCall call, CrashFrame called, int argument) => !IsThroughDelegate(call, called) ? call.Argument(argument)

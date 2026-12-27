@@ -226,7 +226,8 @@ public sealed class CorpusCase
     /// other code. A heap dump that .NET 8 writes on Windows has only for a method's first code which IL it is of.
     /// </summary>
     internal static ulong? LaterCode(DumpSession session, ulong address, ulong methodDesc) =>
-        session is { Dac: { } dac, Runtime.ClrInfo.Version.Major: < 9 } && dac.CodeHeaderAt(address) is { Start: var start } && dac.CodeVersions(methodDesc) is [{ Start: var first }, ..] && start != first
+        session is { Dac: { } dac, Runtime.ClrInfo: var clr } && ObjectHeaders.MajorVersion(DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version) < 9
+            && dac.CodeHeaderAt(address) is { Start: var start } && dac.CodeVersions(methodDesc) is [{ Start: var first }, ..] && start != first
             ? start
             : null;
 
