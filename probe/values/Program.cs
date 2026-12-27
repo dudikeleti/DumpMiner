@@ -38,6 +38,7 @@ foreach (string path in args)
                     Console.WriteLine($"      {(i == f.Stop ? ">" : " ")} {nat.Instructions[i].IP:x} {nat.Instructions[i]} {(t is null ? "" : $"-> {t.Method?.Name}{t.Helper} {t.Address}")}");
                 }
             }
+            if (n == 0) foreach (var (kind, list) in new[] { ("arg", f.Live?.ReadArguments), ("loc", f.Live?.ReadLocals) }) Console.WriteLine($"      {kind} " + string.Join(" | ", (list ?? []).Select(v => v is null ? "null" : $"{v.Name} {v.Flags} {(v.Bytes is null ? "-" : Convert.ToHexString(v.Bytes[..Math.Min(8, v.Bytes.Length)]))} home={v.Home:x} reg={v.InRegister}")));
             if (f.Live?.Registers is { } g) Console.WriteLine("      " + string.Join(" ", Enumerable.Range(0, 16).Select(r => g.TryGet(r, out ulong v) ? $"{((Iced.Intel.Register)((int)Iced.Intel.Register.RAX + r)).ToString().ToLowerInvariant()}={v:x}" : "")));
             if (f.NativeFlow is { } nf && n == 0) { try { Console.WriteLine($"      near={(nf.NearNull() is var (p0, d0) ? V(p0) + "+" + d0 : "none")} zero={V(nf.ZeroDivisor())} passed={string.Join(",", nf.Passed.Select(p => $"{p.Key}:{p.Value:x}"))}"); } catch (Exception e) { Console.WriteLine("      flow " + e.Message); } }
         }
