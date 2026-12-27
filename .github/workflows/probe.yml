@@ -20,8 +20,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [hot]
-        part: [1, 2]
+        include:
+          - { what: fuzz, part: 1, rounds: 'gen2 38 net10.0 gen5 59 net10.0 gen4 30 net10.0 gen3 48 net10.0 gen7 79 net10.0 gen6 66 net10.0 gen8 91 net10.0 gen 6 net10.0' }
+          - { what: fuzz, part: 2, rounds: 'gen4 34 net10.0 gen7 82 net10.0 gen2 40 net10.0 gen5 62 net10.0 gen8 94 net10.0 gen3 52 net10.0 gen 9 net10.0 gen6 68 net10.0' }
+          - { what: fuzz, part: 3, rounds: 'gen2 39 net11.0 gen4 33 net11.0 gen7 81 net11.0 gen5 61 net11.0 gen6 67 net11.0 gen8 93 net11.0 gen3 51 net11.0 gen 8 net11.0' }
+          - { what: fuzz, part: 4, rounds: 'gen4 35 net11.0 gen7 83 net11.0 gen2 41 net11.0 gen5 63 net11.0 gen8 95 net11.0 gen3 53 net11.0 gen 10 net11.0 gen6 69 net11.0' }
+          - { what: fuzz, part: 5, rounds: 'gen5 60 net8.0 gen4 32 net8.0 gen8 92 net8.0 gen7 80 net8.0 gen2 42 net8.0 gen3 50 net8.0 gen6 70 net8.0 gen 7 net8.0' }
+          - { what: crashes, part: net8.0 }
+          - { what: crashes, part: net10.0 }
+          - { what: crashes, part: net11.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -44,6 +51,10 @@ jobs:
             rm -r "$RUNNER_TEMP/h"
           done; done
           python3 probe/hot/cmp.py "$RUNNER_TEMP/j"
+      - name: Run random crashes
+        if: matrix.what == 'fuzz'
+        shell: bash
+        run: bash probe/fuzz/run.sh ${{ matrix.rounds }}
       - name: Generate what to look at
         if: matrix.what == 'look'
         shell: bash
@@ -76,18 +87,12 @@ jobs:
         if: matrix.what == 'crashes'
         run: >-
           dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
-          generate --out "${{ runner.temp }}/crashes" --framework net8.0 --scenario
+          generate --out "${{ runner.temp }}/crashes" --framework ${{ matrix.part }} ${{ matrix.part == 'net11.0' && 'net11.0-runtime-async' || '' }} --scenario
           crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
           crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot
           crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot
           crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
           crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard
-      - name: Generate the crashes of .NET 10
-        if: matrix.what == 'crashes'
-        run: >-
-          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
-          generate --out "${{ runner.temp }}/crashes" --framework net10.0 --scenario
-          crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
       - name: Test the crashes
         if: matrix.what == 'crashes' && !cancelled()
         run: >-

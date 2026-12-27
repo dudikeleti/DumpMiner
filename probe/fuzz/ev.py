@@ -1,0 +1,12 @@
+import json,sys,re
+e=json.load(open(sys.argv[1])); k=json.load(open(sys.argv[2])); n=r=s=0; bad=[]
+for c in e['cases']:
+    for x in c.get('crashes') or []:
+        m=x['program'].split('.')[-1]; key=re.search(r'"(.*)"',k[m]['key']).group(1).split('[')[0]; key={'Node.Map':'get_Item'}.get(key,key); n+=1
+        named=x.get('named') or []
+        if not named: s+=1; continue
+        g=re.sub(r'\.(\w+)$',r'.get_\1',key)
+        if any(key in q or g in q for q in named) or any(l in ' '.join(named) or 'captured '+l.split()[0] in named for l in k[m]['locals']): r+=1; continue
+        bad.append((m,x.get('expression'),named,k[m]))
+print(f"{sys.argv[3]}: {n} crashes, {r} right, {s} silent, {len(bad)} other")
+for m,x,named,kk in bad[:12]: print('  ',m,'named',x,named,'| key',kk['key'],kk['locals'],'\n      ',kk['body'].replace('\n        ','\n       '))
