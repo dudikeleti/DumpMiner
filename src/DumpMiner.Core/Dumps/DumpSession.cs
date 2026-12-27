@@ -189,12 +189,15 @@ public sealed partial class DumpSession : IDisposable
             var files = new SymbolStoreFileLocator(symbols, cancellationToken, program);
             DataTargetOptions targetOptions = CreateTargetOptions(options, files);
             DataTarget target;
+            DumpMemoryMap? map;
             ImmutableArray<ClrInfo> clrs;
             try
             {
                 target = MachOThreadStates.LoadDump(fullPath, targetOptions);
                 owned.Add(target);
                 CoreNotes.LeaveOutOfMemory(target.DataReader);
+                map = DumpMemoryMap.Read(fullPath);
+                DumpModules.LeaveOutParts(target.DataReader, map);
                 clrs = target.ClrVersions;
             }
             catch (Exception ex) when (truncation is not null && ex is not OperationCanceledException)
@@ -213,7 +216,6 @@ public sealed partial class DumpSession : IDisposable
             DumpOS os = DumpOS.From(target.DataReader.TargetPlatform);
             var locator = options.DacLocator ?? DacLocator.CreateDefault(symbols);
 
-            DumpMemoryMap? map = DumpMemoryMap.Read(fullPath);
             var runtimes = new List<RuntimeSummary>();
             ClrRuntime? kept = null;
             string? keptDac = null;

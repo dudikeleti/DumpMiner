@@ -363,6 +363,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   arguments and local variables when one of them was a number, a character or a truth
   value. Such a dump holds nothing of those types, so DumpMiner now goes by the types that
   the method declares.
+- On Linux, where the program or .NET was in a folder with a symbolic link in its path,
+  `modules` listed most assemblies twice, the second time where they are not. What a dump
+  lacks of such an assembly was then read from the wrong place of its file, which could
+  stop the analysis of a minidump.
 - The desktop app's Async calls, in the plain view, counts a call that many
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
