@@ -21,12 +21,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: resume, part: net11.0-runtime-async }
-          - { what: crashes, part: net11.0 }
-          - { what: crashes, part: net10.0, os: ubuntu-latest }
-          - { what: seen, part: 1, args: gen11 18 net11.0 debug F153 }
-          - { what: seen, part: 2, args: gen12 25 net10.0 debug F107 F156 }
-          - { what: seen, part: 3, args: gen5 239 net10.0 debug B153 F153 }
+          - { what: gens, part: net8.0 }
+          - { what: gens, part: net10.0 }
+          - { what: gens, part: net11.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -56,6 +53,16 @@ jobs:
           dotnet build probe/resume -c Release -o "$RUNNER_TEMP/l" -v q
           dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/w" --framework ${{ matrix.part }} --scenario crash-shapes-release
           for x in dump dump.mini; do echo "#### $x"; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/w/crash-shapes-release.${{ matrix.part }}/$x.dmp" LineOverAwait,OrderOfAwaited,QuantityAfterText | tr -d '\r' | cut -c1-400; done
+      - name: Look at what tells of a collection
+        if: matrix.what == 'gens'
+        shell: bash
+        run: |
+          dotnet build probe/gens -c Release -o "$RUNNER_TEMP/l" -v q
+          for g in default 400000; do echo "#### $g"; [ $g = default ] || export DOTNET_GCgen0size=$g
+            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/w" --framework ${{ matrix.part }} --scenario crash-shapes-debug unhandled-exception imported-order-crash async-void-crash | tail -3
+            for s in "$RUNNER_TEMP"/w/*; do for x in dump dump.mini; do [ -f "$s/$x.dmp" ] && dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$s/dump.dmp" "$s/$x.dmp" | tr -d '\r' | cut -c1-250; done; done
+            rm -r "$RUNNER_TEMP/w"
+          done
       - name: Run random crashes
         if: matrix.what == 'fuzz'
         shell: bash
