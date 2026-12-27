@@ -42,6 +42,12 @@ public sealed class FaultingValueTests
         ["crash-shapes-release." + Mixed] = (0.92, 0.92),
         ["crash-shapes-optimized." + Mixed] = (0.80, 0.80),
         ["crash-shapes-hot." + Mixed] = (0.70, 0.70),
+        ["crash-shapes-release-moved"] = (0.96, 0.94),
+        ["crash-shapes-optimized-moved"] = (0.92, 0.90),
+        ["crash-shapes-hot-moved"] = (0.86, 0.85),
+        ["crash-shapes-release-moved." + Mixed] = (0.90, 0.90),
+        ["crash-shapes-optimized-moved." + Mixed] = (0.76, 0.76),
+        ["crash-shapes-hot-moved." + Mixed] = (0.67, 0.67),
     };
 
     /// <summary>
@@ -60,6 +66,12 @@ public sealed class FaultingValueTests
         ["crash-shapes-release." + Mixed] = (0.60, 0.60),
         ["crash-shapes-optimized." + Mixed] = (0.45, 0.45),
         ["crash-shapes-hot." + Mixed] = (0.40, 0.40),
+        ["crash-shapes-release-moved"] = (0.93, 0.91),
+        ["crash-shapes-optimized-moved"] = (0.86, 0.84),
+        ["crash-shapes-hot-moved"] = (0.80, 0.79),
+        ["crash-shapes-release-moved." + Mixed] = (0.60, 0.60),
+        ["crash-shapes-optimized-moved." + Mixed] = (0.43, 0.43),
+        ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.38),
     };
 
     /// <summary>
@@ -74,6 +86,8 @@ public sealed class FaultingValueTests
         ["crash-usages-hot"] = (0.65, 0.60),
         ["crash-shapes-hot"] = (0.67, 0.63),
         ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
+        ["crash-shapes-hot-moved"] = (0.65, 0.61),
+        ["crash-shapes-hot-moved." + Mixed] = (0.27, 0.27),
     };
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<CrashResult>> _whole = new(StringComparer.Ordinal);
@@ -167,7 +181,9 @@ public sealed class FaultingValueTests
     {
         CorpusCase corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
-        foreach (string path in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        bool[] nativeCode = OperatingSystem.IsLinux() ? [true, false] : [true];
+        string[] paths = [corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)];
+        foreach ((string path, bool withNativeCode) in paths.SelectMany(p => nativeCode.Select(n => (p, n))))
         {
             string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
             try
@@ -175,7 +191,11 @@ public sealed class FaultingValueTests
                 File.Copy(path, copy);
                 if (OperatingSystem.IsLinux())
                 {
-                    DumpMemory.Hide(copy, AwayFromFrames(corpusCase, path, withMaps: true));
+                    // A dump has some of the program's code in it too, and these methods are so many and so small that it has all of theirs.
+                    using DumpSession session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+                    List<(ulong Start, ulong End)> away = CorpusCase.IntermediateCodeAwayFromFrames(session);
+                    Assert.NotEmpty(away);
+                    DumpMemory.Hide(copy, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)]);
                 }
 
                 foreach (string program in (string[])["DumpMiner.CrashPrograms", "DumpMiner.CrashPrograms.Debug"])
@@ -245,7 +265,8 @@ public sealed class FaultingValueTests
         foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.StartsWith($"{Mixed}.", StringComparison.Ordinal) ? $"{corpusCase.Scenario}.{Mixed}" : corpusCase.Scenario))
         {
             int count = kind.Count();
-            (double right, double origin) = Floor(kind.Key, partOfTheCode, corpusCase.RuntimeMajorVersion);
+            // A garbage collection brings what the code of a debug build holds up to date, so that it costs nothing there.
+            (double right, double origin) = Floor(kind.Key.Replace("debug-moved", "debug", StringComparison.Ordinal), partOfTheCode, corpusCase.RuntimeMajorVersion);
             string missed = string.Join("; ", kind.Where(static c => c is not { Verdict: CrashVerdict.Right, OriginFound: true }).Select(static c => Shown(c, $"{c.Verdict}: {c.Expression ?? "nothing"}")));
             Assert.True(kind.Count(static c => c.Verdict == CrashVerdict.Right) >= right * count, $"Too few of {count} named right. {missed}");
             Assert.True(kind.Count(static c => c.OriginFound) >= origin * count, $"Too few of {count} followed back. {missed}");

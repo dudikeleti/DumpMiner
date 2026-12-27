@@ -14,6 +14,15 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
         foreach (ulong stop in stops.Where(s => s - start < size)) { if (stop - Kept > from) away.Add((from, stop - Kept)); from = stop + Kept; }
         if (from < start + size) away.Add((from, start + size));
     }
+    if (o.Contains("il"))
+    {
+        HashSet<ulong> run = [.. frames.Select(static f => f.Method.MethodDesc)]; HashSet<(ulong, int)> kept = [.. frames.Where(f => f.Method.Type is not null).Select(static f => (f.Method.Type.Module.Address, f.Method.MetadataToken))]; int bodies = 0;
+        foreach (var module in rt.EnumerateModules().Where(static x => x.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))
+            foreach (var (table, _) in module.EnumerateTypeDefToMethodTableMap())
+                if (rt.GetTypeByMethodTable(table) is { } type) foreach (var method in type.Methods)
+                    if (!kept.Contains((module.Address, method.MetadataToken)) && method.GetILInfo() is { Address: not 0, Length: > 0 } il && il.Length < 100000) { away.Add((il.Address, il.Address + (ulong)il.Length)); bodies++; }
+        Console.WriteLine($"il {bodies}");
+    }
     if (o.Contains("maps")) foreach (var f in frames) if (session.Dac?.CodeHeaderAt(f.InstructionPointer)?.Start is { } start && m.ReadPointer(m.ReadPointer(start - 8)) is var map and not 0) away.Add((map, map + 8));
     if (o.Contains("later")) foreach (var f in frames) if (session.Dac?.CodeHeaderAt(f.InstructionPointer)?.Start is { } at && session.Dac.CodeVersions(f.Method.MethodDesc) is [{ Start: var firstCode }, ..] && at != firstCode && m.ReadPointer(m.ReadPointer(at - 8)) is var laterMap and not 0) away.Add((laterMap, laterMap + 8));
     if (o.Contains("basics"))

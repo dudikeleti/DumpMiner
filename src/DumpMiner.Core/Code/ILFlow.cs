@@ -51,7 +51,7 @@ internal sealed class ILFlow
     /// <summary>The call an operation makes; null for any other operation.</summary>
     public ILCall? CallAt(int index) => Method.Operations[index] is { Code: { } code } operation && !_inputs[index].IsDefault
         && (code == OpCodes.Call || code == OpCodes.Callvirt || code == OpCodes.Newobj) && _reader.Member(Method, (int)operation.Operand) is { } member
-            ? new ILCall(index, member, _inputs[index]) { Creates = code == OpCodes.Newobj, ByObject = code == OpCodes.Callvirt }
+            ? Call(index, code, member, _inputs[index])
             : null;
 
     /// <summary>The field an operation reads, writes or takes the address of; null for any other operation.</summary>
@@ -367,6 +367,11 @@ internal sealed class ILFlow
         int[] writes = [.. Enumerable.Range(0, Method.Operations.Count).Where(i => Write(i, variable).Written)];
         return variable is ILArgument ? writes is [] : variable is ILLocal && writes is [var only] && !Reaches(only, only);
     }
+
+    /// <summary>Whether the method takes the address of a variable, so that other code can write it.</summary>
+    public bool IsAddressed(ILExpression variable) => Enumerable.Range(0, Method.Operations.Count).Any(i => Method.Operations[i].Code is { } code
+        && (variable is ILLocal { Index: var local } ? Kind(code) == VariableUse.LocalAddress && Variable(i) == local
+            : variable is ILArgument { Index: var argument } && Kind(code) == VariableUse.ArgumentAddress && Variable(i) == argument));
 
     /// <summary>The value of a local variable that only one operation writes; null for any other variable.</summary>
     public ILExpression? OnlyValue(ILExpression variable) => variable is ILLocal
@@ -941,6 +946,13 @@ internal sealed class ILFlow
         }
     }
 
+    // A call by the address of a struct has a prefix that names the struct, and then no object decides which method runs.
+    private ILCall Call(int at, OpCode code, CodeMember member, ImmutableArray<ILExpression> inputs) =>
+        code == OpCodes.Callvirt && at > 0 && Method.Operations[at - 1] is { Code: { } prefix, Operand: var type } && prefix == OpCodes.Constrained
+            && _reader.OfStruct(Method, (int)type, (int)Method.Operations[at].Operand) is { } own
+                ? new(at, own, inputs)
+                : new(at, member, inputs) { Creates = code == OpCodes.Newobj, ByObject = code == OpCodes.Callvirt };
+
     private ImmutableArray<ILExpression> Pushes(int at, OpCode code, ILOperation operation, CodeMember? member, ImmutableArray<ILExpression> inputs)
     {
         if (code == OpCodes.Dup)
@@ -955,7 +967,7 @@ internal sealed class ILFlow
 
         if (code == OpCodes.Newobj)
         {
-            return [member is null ? new ILOther(at) : new ILCall(at, member, inputs) { Creates = true }];
+            return [member is null ? new ILOther(at) : Call(at, code, member, inputs)];
         }
 
         if (code == OpCodes.Call || code == OpCodes.Callvirt)
@@ -963,7 +975,7 @@ internal sealed class ILFlow
             return member is null or { ReturnsNothing: true } ? []
                 : member.OfArray && member.Name == "Get" ? [new ILElement(at, inputs[0], inputs[1..])]
                 : member.OfArray && member.Name == "Address" ? [new ILAddress(at, new ILElement(at, inputs[0], inputs[1..]))]
-                : [new ILCall(at, member, inputs) { ByObject = code == OpCodes.Callvirt }];
+                : [Call(at, code, member, inputs)];
         }
 
         if (code.StackBehaviourPush == StackBehaviour.Push0)

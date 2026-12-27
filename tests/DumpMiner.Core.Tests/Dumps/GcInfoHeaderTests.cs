@@ -38,6 +38,7 @@ public sealed class GcInfoHeaderTests
         // Version 4 records a safe point at the return address, where the code goes on: a thread can run there.
         Assert.True(header.RunningCodeStopsAtSafePoints);
         Assert.Equal([true, false, false, true], new uint[] { 0x1e, 0x1f, 0x29, 0x2a }.Select(header.ReportsRunningCodeAt));
+        Assert.False(header.IsInterruptibleAt(0x1e));
     }
 
     [Theory]
@@ -119,6 +120,7 @@ public sealed class GcInfoHeaderTests
         Assert.Equal([(0x1eu, 0xa6u), (0xb1u, 0x191u)], header.InterruptibleRanges);
         // The end of a range is the byte after it, as in the gap of an epilog between two ranges.
         Assert.Equal([false, true, true, false, false, true], new uint[] { 0x1d, 0x1e, 0xa5, 0xa6, 0xb0, 0xb1 }.Select(header.ReportsRunningCodeAt));
+        Assert.Equal([false, true, true, false, false, true], new uint[] { 0x1d, 0x1e, 0xa5, 0xa6, 0xb0, 0xb1 }.Select(header.IsInterruptibleAt));
 
         // Memory that ends inside the slot table still holds the header, yet the runtime reads the table for any frame.
         GcInfoReading cut = GcInfoHeader.Read(bits.Cut((headerBits + 7) / 8 + 1), Address, Architecture.X64, version);

@@ -11,7 +11,8 @@ namespace DumpMiner.Code;
 /// <param name="Kind">How to read the rest.</param>
 /// <param name="Bits">The object's address (0 for null), the number, or the address of the struct.</param>
 /// <param name="Type">The type of the struct; null when it is not known.</param>
-internal readonly record struct DumpValue(DumpValueKind Kind, ulong Bits, ClrType? Type = null)
+/// <param name="IsStale">Whether the struct has old addresses of the objects it refers to (<see cref="StaleObjects"/>).</param>
+internal readonly record struct DumpValue(DumpValueKind Kind, ulong Bits, ClrType? Type = null, bool IsStale = false)
 {
     public static DumpValue Unknown => default;
 

@@ -80,7 +80,7 @@ internal sealed partial class MemberPaths
                 return true;
         }
 
-        if (called is { Type: "System.Threading.Volatile", Name: "Read" })
+        if (called.IsPlainRead)
         {
             frame.Stack.Add(Load(state, inputs[0]));
             return true;

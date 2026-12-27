@@ -14,13 +14,19 @@ namespace DumpMiner.Code;
 /// <summary>Reads the IL of a dump's methods as operations, and finds the methods and fields that they name.</summary>
 internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
 {
+    // A class derives from another through at most this many: more is a cycle in damaged metadata.
+    private const int MaxBaseTypes = 64;
+
     private readonly TokenLookup _lookup = new(session, runtime);
     private readonly Dictionary<ulong, ModuleSources> _sources = [];
     private readonly Dictionary<(ulong Module, int Token), ILMethod?> _methods = [];
     private readonly Dictionary<ulong, ILMethod?> _running = [];
     private readonly Dictionary<(ulong Module, int Token, int Method), CodeMember?> _members = [];
+    private readonly Dictionary<(ulong Module, int Type, int Token, int Method), CodeMember?> _ofStructs = [];
     private readonly Dictionary<(ulong Module, int Token), ulong> _loaded = [];
     private readonly Dictionary<(ulong Module, int Token), bool> _oneLayout = [];
+    private readonly Dictionary<(CodeMember Called, ulong Module, TypeDefinitionHandle Type), CodeMember?> _overrides = [];
+    private DerivedClasses? _derived;
 
     /// <summary>Tells how the runtime compiled the methods.</summary>
     public CompiledCode Compiled { get; } = new(session);
@@ -123,7 +129,8 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         {
             try
             {
-                member = TokenLookup.Has(from.Reader, token) ? Member(from.Module, from.Reader, from.Handle, MetadataTokens.EntityHandle(token)) : null;
+                EntityHandle handle = MetadataTokens.EntityHandle(token);
+                member = TokenLookup.Has(from.Reader, token) && Member(from.Module, from.Reader, from.Handle, handle) is { } found ? WithArguments(found, from, handle) : null;
             }
             catch (BadImageFormatException)
             {
@@ -131,6 +138,22 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
             }
 
             _members.Add(key, member);
+        }
+
+        return member;
+    }
+
+    /// <summary>The method that runs when a method's IL calls <paramref name="token"/> by the address of a struct; null when <paramref name="type"/> names none, and when that is not known.</summary>
+    public CodeMember? OfStruct(ILMethod from, int type, int token)
+    {
+        var key = (from.Module.Address, type, token, from.Token);
+        if (!_ofStructs.TryGetValue(key, out CodeMember? member))
+        {
+            member = Member(from, token) is { IsVirtual: true } called && TokenLookup.Has(from.Reader, type)
+                && Definition(from.Module, from.Reader, MetadataTokens.EntityHandle(type)) is (var module, var reader, var found) && IsStruct(reader, found)
+                    ? Override(called, module, reader, found)
+                    : null;
+            _ofStructs.Add(key, member);
         }
 
         return member;
@@ -190,47 +213,75 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
     }
 
     /// <summary>The method that a type's object runs when code calls <paramref name="called"/> through it; <paramref name="called"/> itself when nothing overrides it, null when that is not known.</summary>
-    public CodeMember? Override(CodeMember called, ClrType type)
+    public CodeMember? Override(CodeMember called, ClrType type) => !called.IsVirtual ? called
+        : type.MetadataToken >> 24 == (int)HandleKind.TypeDefinition && _lookup.Reader(type.Module) is { } reader && TokenLookup.Has(reader, type.MetadataToken)
+            ? Override(called, type.Module, reader, (TypeDefinitionHandle)MetadataTokens.EntityHandle(type.MetadataToken))
+            : null;
+
+    /// <summary>
+    /// The method that an object runs when code calls <paramref name="called"/> through it and declares it as a class whose
+    /// objects all run the same one, also those of the classes that derive from it; null when they do not, and when that is not known.
+    /// </summary>
+    public CodeMember? Override(CodeMember called, DeclaredType type)
     {
-        if (!called.IsVirtual)
+        if (type.Kind == ClrElementType.String)
         {
-            return called;
+            return Override(called, runtime.Heap.StringType);
         }
 
-        for (ClrType? at = type; at is not null; at = at.BaseType)
+        if (type is not { Kind: ClrElementType.Class, Token: not 0 } || _lookup.Reader(type.Module) is not { } reader
+            || Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is not (var module, var defining, var declared))
         {
-            if (_lookup.Reader(at.Module) is not { } reader || at.MetadataToken >> 24 != (int)HandleKind.TypeDefinition || !TokenLookup.Has(reader, at.MetadataToken))
+            return null;
+        }
+
+        var key = (called, module.Address, declared);
+        if (!_overrides.TryGetValue(key, out CodeMember? only))
+        {
+            foreach ((ClrModule at, MetadataReader definitions, TypeDefinitionHandle of) in (_derived ??= new DerivedClasses(runtime, this)).With(module, defining, declared)
+                .Where(static t => (t.Reader.GetTypeDefinition(t.Type).Attributes & TypeAttributes.Abstract) == 0))
             {
-                return null;
+                if (Override(called, at, definitions, of) is not { } found || only?.Is(found) == false)
+                {
+                    only = null;
+                    break;
+                }
+
+                only = found;
             }
 
-            MethodDefinitionHandle[] found = [.. reader.GetTypeDefinition((TypeDefinitionHandle)MetadataTokens.EntityHandle(at.MetadataToken)).GetMethods()
+            _overrides.Add(key, only);
+        }
+
+        return only;
+    }
+
+    private CodeMember? Override(CodeMember called, ClrModule module, MetadataReader reader, TypeDefinitionHandle type)
+    {
+        for (int steps = 0; steps < MaxBaseTypes; steps++)
+        {
+            MethodDefinitionHandle[] found = [.. reader.GetTypeDefinition(type).GetMethods()
                 .Where(m => reader.StringComparer.Equals(reader.GetMethodDefinition(m).Name, called.Name)
                     && (reader.GetMethodDefinition(m).Attributes & (MethodAttributes.Virtual | MethodAttributes.Abstract)) == MethodAttributes.Virtual)];
             foreach (MethodDefinitionHandle handle in found)
             {
-                if (Member(at.Module, reader, handle, handle) is { } member && member.Parameters.Length == called.Parameters.Length)
+                if (Member(module, reader, handle, handle) is { } member && member.Parameters.Length == called.Parameters.Length)
                 {
                     // Overloads that take as many parameters are not told apart.
                     return found.Length == 1 ? member : null;
                 }
             }
+
+            if (Definition(module, reader, reader.GetTypeDefinition(type).BaseType) is not { } above)
+            {
+                return null;
+            }
+
+            (module, reader, type) = above;
         }
 
         return null;
     }
-
-    /// <summary>
-    /// The method that an object runs when code calls <paramref name="called"/> through it and declares it as a class that no
-    /// other derives from, which the compiler then knows too; null for any other class, and when that is not known.
-    /// </summary>
-    public CodeMember? Override(CodeMember called, DeclaredType type) => type switch
-    {
-        { Kind: ClrElementType.String } => Override(called, runtime.Heap.StringType),
-        { Kind: ClrElementType.Class, Token: not 0 } when _lookup.Reader(type.Module) is { } reader && Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is var (module, defining, found)
-            && (defining.GetTypeDefinition(found).Attributes & TypeAttributes.Sealed) != 0 && Loaded(module, found) is { } loaded => Override(called, loaded),
-        _ => null,
-    };
 
     /// <summary>The type the runtime loaded for the definition that declares a member; null when it loaded none.</summary>
     public ClrType? DeclaringType(CodeMember member)
@@ -376,6 +427,22 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
             IsVirtual = parent.Kind is not ClrElementType.Array,
             OfArray = parent.Kind == ClrElementType.Array,
         };
+    }
+
+    // The types that a token of the method's code makes a generic type and a generic method with.
+    private static CodeMember WithArguments(CodeMember member, ILMethod from, EntityHandle handle)
+    {
+        var types = new DeclaredTypes(from.Reader, from.Reader.GetMethodDefinition(from.Handle), from.Module);
+        if (handle.Kind == HandleKind.MethodSpecification)
+        {
+            MethodSpecification specification = from.Reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+            member = member with { OfMethod = specification.DecodeSignature(types, null) };
+            handle = specification.Method;
+        }
+
+        return handle.Kind == HandleKind.MemberReference && from.Reader.GetMemberReference((MemberReferenceHandle)handle).Parent is { Kind: HandleKind.TypeSpecification } parent
+            ? member with { OfType = types.GetTypeFromSpecification(from.Reader, null, (TypeSpecificationHandle)parent, 0).Arguments }
+            : member;
     }
 
     // A method or a field, by its definition.

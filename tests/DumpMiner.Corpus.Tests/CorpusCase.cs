@@ -261,6 +261,21 @@ public sealed class CorpusCase
 
         return away;
     }
+
+    /// <summary>The IL of the program's methods that no thread is in, which a dump has only by chance: where it shares a page with other memory.</summary>
+    internal static List<(ulong Start, ulong End)> IntermediateCodeAwayFromFrames(DumpSession session)
+    {
+        HashSet<(ulong, int)> running = [.. session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Select(static f => f.Method)
+            .Where(static m => m is not null).Select(static m => (m!.Type.Module.Address, m.MetadataToken))];
+        return [.. from module in session.Runtime.EnumerateModules()
+            where CodeReader.IsOfProgram(module)
+            from type in module.EnumerateTypeDefToMethodTableMap()
+            from method in session.Runtime.GetTypeByMethodTable(type.MethodTable)?.Methods ?? []
+            where !running.Contains((module.Address, method.MetadataToken))
+            let body = method.GetILInfo()
+            where body is { Address: not 0, Length: > 0 }
+            select (body.Address, body.Address + (ulong)body.Length)];
+    }
 }
 
 /// <summary>Another dump of a case's process, written right after the main one.</summary>

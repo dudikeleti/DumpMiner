@@ -37,8 +37,8 @@ internal enum Agreement
 /// <param name="expressions">Reads the expressions from the dump.</param>
 /// <param name="asyncMethods">The async methods that the runtime itself suspends; null when it has none.</param>
 /// <param name="fillsGaps">
-/// Whether what is not known counts as what fits: how far into an object a field is, which a minidump can lack, and where a
-/// method that is not read got what it returns.
+/// Whether what is not known counts as what fits: how far into an object a field is or where a static one is, which a
+/// minidump can lack, and what a method that is not read returns or stores.
 /// </param>
 internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader expressions, RuntimeAsyncMethods? asyncMethods, bool fillsGaps = false)
 {
@@ -68,7 +68,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private Agreement Gap => fillsGaps ? Agreement.Fits : Agreement.Unknown;
 
     /// <summary>Compares an expression with a value.</summary>
-    public Agreement Match(CodePlace place, NativeValue value) => Match(place, value, 0);
+    /// <param name="place">The expression.</param>
+    /// <param name="value">The value.</param>
+    /// <param name="use">The operation that needs it, in the same method; null when that is not known.</param>
+    public Agreement Match(CodePlace place, NativeValue value, int? use = null) =>
+        use is { } to ? OrGotBack(Match(place, value, 0), place.Scope, place.Expression.At, to, value) : Match(place, value, 0);
 
     /// <summary>Compares the place of a struct with the address that a call got for it.</summary>
     public Agreement MatchAddress(CodePlace place, NativeValue address)
@@ -113,6 +117,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return best > Agreement.Unknown && Array.IndexOf(found, Agreement.Contradicts) >= 0 ? Agreement.Unknown : best;
         }
 
+        if (value.Kind == NativeValueKind.Exposed && !place.Scope.Frame.IsOptimized && IsReadInPlace(place.Expression))
+        {
+            return Agreement.Contradicts;
+        }
+
         switch (place.Expression)
         {
             case ILConversion { Boxes: false, Value: var converted }:
@@ -134,27 +143,36 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                     : orNull && value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees
                     : Match(place.With(inner), value, depth + 1);
             case ILCall { Creates: true, Method: var constructor }:
-                return Created(constructor, value);
+                return Created(place.Scope, constructor, value);
             case ILCall { Arguments: [var given] } conversion when ExpressionReader.IsConversion(conversion.Method):
                 return Match(place.With(given), value, depth + 1);
             case ILCall { Method: { Name: "Await", Type: AsyncHelpers }, Arguments: [var awaited] } when value.Kind == NativeValueKind.Returned && ReturnsResult(value.Target) != false:
                 return Awaited(place.With(awaited), value, depth);
+            case ILCall { Method.IsPlainRead: true, Arguments: [var reference] } given:
+                // The compiler can write the read in place of the call also where it does not optimize, and it can leave the call.
+                return Best([Through(place.With(reference), value, depth), value.Kind == NativeValueKind.Returned ? Call(place, given, value, depth) : Agreement.Contradicts]);
             case ILCall call:
                 return Call(place, call, value, depth);
             case ILWritten { Call: var writer, Argument: var argument }:
                 return value.Kind == NativeValueKind.Exposed
                     ? IsMethod(value.Target, writer.Method) ? Agreement.Agrees : Agreement.Unknown
                     : expressions.Enter(place.Scope, writer) is { } writing ? Best(writing.Flow.StoredThrough(writer.Creates ? argument + 1 : argument).Select(s => Match(new CodePlace(writing, s), value, depth + 1)))
-                    : Agreement.Unknown;
+                    : Gap;
             case ILIndirect { Address: var address }:
-                return PointedTo(place.With(address)) is { } pointed ? Match(pointed, value, depth + 1)
-                    : value.Kind == NativeValueKind.Loaded ? Loaded(place.With(address), 0, value, depth)
-                    : Agreement.Unknown;
+                return Through(place.With(address), value, depth);
             case ILField { Target: null, Field: var field }:
                 return OrStored(Static(place.Scope, field, value), place, value, depth);
             case ILField { Field.OfStruct: false }:
                 // What a method returned is not told from what it returns it from.
                 return OrStored(Field(place, value, depth), place, value, depth);
+            case ILField when !place.Scope.Frame.IsOptimized && IsOfReturned(place.Expression):
+                return value.Kind switch
+                {
+                    NativeValueKind.Returned => InReturned(place, 0, value, depth),
+                    NativeValueKind.Loaded when value.Base is { Slot: not null } => Agreement.Unknown,
+                    NativeValueKind.Exposed => Agreement.Unknown,
+                    _ => Agreement.Contradicts,
+                };
             case ILField:
                 Agreement read = Field(expressions.Simplify(place), value, depth);
                 return OrStored(value.Kind == NativeValueKind.Returned ? Best([read, InReturned(place, 0, value, depth)]) : read, place, value, depth);
@@ -167,10 +185,23 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
     }
 
+    // Code that is not optimized reads a field of an object, or an element of an array, right where the expression needs it: only
+    // variables are in a place whose address a call can have.
+    private static bool IsReadInPlace(ILExpression expression) => expression switch
+    {
+        ILElement or ILField { Target: null } or ILField { Field.OfStruct: false } => true,
+        ILField { Target: { } target } => IsReadInPlace(target),
+        _ => false,
+    };
+
+    // A struct that a method returned comes in registers, or in the place on the stack that the call was given for it. Only code
+    // that has the method's code in it can read the struct where the method has it.
+    private static bool IsOfReturned(ILExpression expression) => expression is ILField { Field.OfStruct: true, Target: { } target } && (target is ILCall { Creates: false } || IsOfReturned(target));
+
     // Optimized code need not load what it has just stored: it goes on with the value from where that came.
     private Agreement OrStored(Agreement read, CodePlace place, NativeValue value, int depth) =>
         read != Agreement.Contradicts || !place.Scope.Frame.IsOptimized ? read
-            : _stored.Before(place) is not { } values ? Agreement.Unknown
+            : _stored.Before(place) is not { } values ? Gap
             : values.Count == 0 ? read
             : Best(values.Select(v => Match(v, value, depth + 1)));
 
@@ -192,6 +223,31 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         ? false
         : asyncMethods.TakesContinuation(Address(descriptor));
 
+    // What the code reads through a reference. A method that gave the reference back can have become a part of this one.
+    private Agreement Through(CodePlace address, NativeValue value, int depth)
+    {
+        if (PointedTo(address) is { } pointed)
+        {
+            return Match(pointed, value, depth + 1);
+        }
+
+        if (depth > MaxDepth || value.Kind != NativeValueKind.Loaded)
+        {
+            return Agreement.Unknown;
+        }
+
+        Agreement read = Loaded(address, 0, value, depth, LoadBase.Pointer);
+        return read != Agreement.Contradicts || !(address.Scope.Frame.IsOptimized || address.Expression is ILCall { Method.IsIntrinsic: true }) ? read : address.Expression switch
+        {
+            ILLocal => Best(ExpressionReader.Sources(address).Select(s => s is { } source ? Through(source, value, depth + 1) : Agreement.Contradicts)),
+            ILCall { Method.MayInline: true } call => expressions.Enter(address.Scope, call) is { } callee && ExpressionReader.Returned(callee).ToList() is [_, ..] returned
+                ? Best(returned.Select(r => Through(r, value, depth + 1)))
+                : Unread(address.Scope, call.Method),
+            ILArithmetic or ILOther => Agreement.Unknown,
+            _ => read,
+        };
+    }
+
     // The variable, field or element whose address an expression is, when it is written in the method.
     private static CodePlace? PointedTo(CodePlace address) => address.Expression switch
     {
@@ -201,13 +257,33 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         _ => null,
     };
 
-    private Agreement Variable(CodePlace place, NativeValue value, int depth) =>
-        Best(ExpressionReader.Sources(place).Select(source => source is { } written ? Match(written, value, depth + 1)
+    private Agreement Variable(CodePlace place, NativeValue value, int depth)
+    {
+        Agreement found = Best(ExpressionReader.Sources(place).Select(source => source is { } written ? OrGotBack(Match(written, value, depth + 1), written.Scope, written.Expression.At, place.Expression.At, value)
             : place.Expression is not ILArgument argument ? (value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees : Agreement.Contradicts)
-            : place.Scope.Passed(argument.Index) is { } passed ? Best([Match(passed, value, depth + 1), argument.Index == 0 ? Target(place.Scope, value, depth) : Agreement.Contradicts])
-            : place.Scope.Caller is not { } caller ? Argument(place.Scope, argument.Index, value)
-            : caller.Flow.CallAt(place.Scope.CalledAt) is { Creates: true, Method: { OfStruct: false } constructor } ? Created(constructor, value)
+            : place.Scope.Passed(argument.Index) is { } passed ? Best([OrGotBack(Match(passed, value, depth + 1), passed.Scope, passed.Expression.At, place.Scope.CalledAt, value), argument.Index == 0 ? Target(place.Scope, value, depth) : Agreement.Contradicts])
+            : place.Scope.Caller is not { } caller ? OrGotBack(Argument(place.Scope, argument.Index, value), place.Scope, null, place.Expression.At, value)
+            : caller.Flow.CallAt(place.Scope.CalledAt) is { Creates: true, Method: { OfStruct: false } constructor } ? Created(caller, constructor, value)
             : Agreement.Unknown));
+
+        // A call that has the address of the variable can have written it, or not: which of its values it has now is not told.
+        return found == Agreement.Contradicts && value.Kind == NativeValueKind.Exposed && place.Scope.Flow.IsAddressed(place.Expression) ? Agreement.Unknown : found;
+    }
+
+    // What a method that the runtime suspends still needs after an await, it gets back from an object that the runtime kept it
+    // in: that it was read from there does not contradict what the code had put into it.
+    private Agreement OrGotBack(Agreement found, CodeScope scope, int? from, int to, NativeValue value) =>
+        found == Agreement.Contradicts && scope is { Caller: null, Frame: { TakesContinuation: true } frame } && value is { Kind: NativeValueKind.Loaded, Index: null, Base: var kept }
+            && (kept is null or { Kind: NativeValueKind.Unknown } || IsContinuation(scope, kept)) && frame.CanWait(from, to) ? Gap : found;
+
+    // Whether a value is what the runtime gives a method to go on from. The caller passes it after where the method is to put
+    // a struct that it returns.
+    private static bool IsContinuation(CodeScope scope, NativeValue value)
+    {
+        CodeMember method = scope.Flow.Method.Member;
+        return value is { Kind: NativeValueKind.Passed, Register: { } register } && Generic(scope) is (var context, _) && (method.IsStatic ? 0 : 1) + (context ? 1 : 0) is var position
+            && (scope.Frame.Native?.Argument(position) == register || (method.ValueType.Arguments is [{ IsReference: false }] && scope.Frame.Native?.Argument(position + 1) == register));
+    }
 
     // The object of a method that a delegate calls is read out of the delegate, also where the code has just put it there.
     private Agreement Target(CodeScope called, NativeValue value, int depth) =>
@@ -219,7 +295,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     {
         if (value.Kind != NativeValueKind.Passed)
         {
-            return value.Kind is NativeValueKind.Loaded or NativeValueKind.Returned ? Agreement.Contradicts : Agreement.Unknown;
+            return IsFound(value) ? Agreement.Contradicts : Agreement.Unknown;
         }
 
         if (Register(scope, index) is not { } register)
@@ -230,6 +306,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         return value.Register is not { } came || came != register ? Agreement.Contradicts : Agreement.Agrees;
     }
+
+    // Whether the method got a value, or the object that it is an address in, out of memory or from a call.
+    private static bool IsFound(NativeValue value) => value is { Kind: NativeValueKind.Loaded or NativeValueKind.Returned } || (value is { Kind: NativeValueKind.Computed, Base: { } from } && IsFound(from));
 
     /// <summary>
     /// The register an argument of a method comes in, counting <c>this</c>: null when a struct, a fraction or an argument of
@@ -298,7 +377,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         // The compiler puts a short method's code into its caller, and knows some without their IL.
-        bool inlined = place.Scope.Frame.IsOptimized && call.Method.MayInline;
+        bool inlined = (place.Scope.Frame.IsOptimized && call.Method.MayInline) || call.Method.IsIntrinsic;
         if (value is { Kind: NativeValueKind.Returned, Target: null or { Method: null, Helper: null } })
         {
             // A call through a cell that the dump lacks is of one method always. Code that is not optimized makes no such call
@@ -326,9 +405,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     // A new object: the helper that makes it returns it, or the compiler gives it a place on the stack when nothing else keeps
     // it, and it is of the constructor's type.
-    private Agreement Created(CodeMember constructor, NativeValue value)
+    private Agreement Created(CodeScope scope, CodeMember constructor, NativeValue value)
     {
-        if (value is not ({ Kind: NativeValueKind.Returned } or { Slot: not null }))
+        if (value is not ({ Kind: NativeValueKind.Returned } or { Slot: not null }) || IsOfOtherMethod(scope, value))
         {
             return Agreement.Contradicts;
         }
@@ -336,6 +415,25 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         return value.Now is not { } now || expressions.TypeAt(now) is not { } type || constructor.Definition is not ({ } module, { } reader, { Kind: HandleKind.MethodDefinition } handle) ? Agreement.Unknown
             : type.Module.Address == module.Address && type.MetadataToken == MetadataTokens.GetToken(reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType()) ? Agreement.Agrees
             : Agreement.Contradicts;
+    }
+
+    // Whether a method of the program gave the value back that is not among those that make the object.
+    private bool IsOfOtherMethod(CodeScope scope, NativeValue value)
+    {
+        if (value.Target?.Method?.MethodDesc is not { } descriptor || runtime.GetMethodByHandle(Address(descriptor)) is not { } method || !CodeReader.IsOfProgram(method.Type.Module))
+        {
+            return false;
+        }
+
+        for (CodeScope? at = scope; at is not null; at = at.Caller)
+        {
+            if (at.Flow.Method.Member.Is(method))
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private Agreement Static(CodeScope scope, CodeMember field, NativeValue value)
@@ -353,7 +451,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         return Address(value) is { } from && expressions.AddressOf(field) is { } address ? from == address ? Agreement.Agrees : Agreement.Contradicts
             : !IsShared(scope.Frame) && IsOfArgument(value) ? Agreement.Contradicts
-            : Agreement.Unknown;
+            : Gap;
     }
 
     // Whether a value was read out of an object that the method was given: a static field is only found that way in code
@@ -382,6 +480,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         if (value.Kind is NativeValueKind.Exposed or NativeValueKind.Constant)
         {
             return Agreement.Unknown;
+        }
+
+        // The code can call the getter where the expression, with what it goes by left out, has the field.
+        if (value is { Kind: NativeValueKind.Returned, Displacement: 0, Target.Method.MethodDesc: { } getter } && runtime.GetMethodByHandle(Address(getter)) is { } called && expressions.GivenBackBy(called)?.Is(field.Field) == true)
+        {
+            return Agreement.Agrees;
         }
 
         // The field of a struct is inside whatever holds the struct.
@@ -467,10 +571,18 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     {
         if (value.Kind is not NativeValueKind.Loaded)
         {
-            // The runtime makes a method of each type of array with several dimensions, which reads an element.
-            return value.Kind == NativeValueKind.Returned && element.Indexes.Length > 1 && value.Target?.Method?.Name.EndsWith("].Get", StringComparison.Ordinal) != false ? Agreement.Agrees
-                : value.Kind is NativeValueKind.Passed or NativeValueKind.Returned ? Agreement.Contradicts
-                : Agreement.Unknown;
+            return value.Kind switch
+            {
+                // The runtime makes a method of each type of array with several dimensions, which reads an element. Not every dump says which method was called.
+                NativeValueKind.Returned when element.Indexes.Length > 1 => value.Target?.Method?.Name switch
+                {
+                    null => Agreement.Fits,
+                    var name when name.EndsWith("].Get", StringComparison.Ordinal) => Agreement.Agrees,
+                    _ => Agreement.Contradicts,
+                },
+                NativeValueKind.Passed or NativeValueKind.Returned => Agreement.Contradicts,
+                _ => Agreement.Unknown,
+            };
         }
 
         if (value is { Index: null, Base: { Kind: NativeValueKind.Computed, Index: not null } address })
@@ -548,7 +660,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         return ofObject && IsInside(start) ? Agreement.Contradicts
             : offset is null ? ofObject && Holder(holder, start, depth) == Agreement.Contradicts ? Agreement.Contradicts : Gap
-            : distance == offset ? Holder(holder, start, depth)
+            : distance == offset ? Holder(holder, start, depth, from == LoadBase.Pointer)
             : ofObject || IsDefinite(start) || (from == LoadBase.Inside && distance > offset) ? Agreement.Contradicts
             : Agreement.Unknown;
 
@@ -561,9 +673,10 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private static bool IsInside(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.Any(IsInside) : from is { Kind: NativeValueKind.Computed, Slot: null };
 
     // The place inside the object fits: only an object that is certainly another one contradicts it.
-    private Agreement Holder(CodePlace holder, NativeValue value, int depth)
+    private Agreement Holder(CodePlace holder, NativeValue value, int depth, bool isPointer = false)
     {
-        if (value.Now is { } now && expressions.Read(holder) is { Kind: DumpValueKind.Reference or DumpValueKind.Struct, Bits: not 0 and var address })
+        // The address of a variable that refers to an object is read as that object.
+        if (value.Now is { } now && expressions.Read(holder) is { Kind: DumpValueKind.Reference or DumpValueKind.Struct, Bits: not 0 and var address } read && !(isPointer && read.Kind == DumpValueKind.Reference))
         {
             // The program may have stored another object there since.
             return now == address || Match(holder, value, depth + 1) == Agreement.Agrees ? Agreement.Agrees : Agreement.Contradicts;
@@ -617,6 +730,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         // The object, or the struct inside it that holds what is loaded: never before the object.
         Inside,
+
+        // What points to it.
+        Pointer,
     }
 
     // An expression and a value, by identity: their contents can be as large as the method.

@@ -158,7 +158,17 @@ def stack_program(i):
 rows, ms, ks = [], [], {}
 for i in range(N):
     d = (struct_program if R.random() < .65 else stack_program)(i); wrong = []
-    b, a = [rest(wrong, None) for _ in range(R.randint(0, 2))], [rest(wrong, None) for _ in range(R.randint(0, 2))]
+
+    def other():
+        """A part that is whole: none that leads to the null of this program."""
+        while True:
+            seen = []; u = rest(seen, None)
+            hub = 'j' if 'r1.Put(' in ' '.join(d['setup']) else 'h'
+            struct = re.search(r'new (S\d)[ (]', ' '.join(x for x in d['setup'] if '.Put(' in x))
+            if (struct and (f'{hub}.' in u or 'Kept' in u) and struct.group(1) in u) or (not struct and re.search(r'\ba\.Customer|\bc\.Prop', u)): continue
+            wrong.extend(seen); return u
+
+    b, a = [other() for _ in range(R.randint(0, 2))], [other() for _ in range(R.randint(0, 2))]
     wrong = [w for w in wrong if not d['fail'] or w != d['fail']]
     # What reads the same in two places can be the null in one of them.
     if not d['fail']: wrong = [w for w in wrong if not w.startswith('a.Customer')]

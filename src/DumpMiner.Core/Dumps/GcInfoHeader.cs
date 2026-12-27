@@ -48,8 +48,15 @@ internal sealed record GcInfoHeader(uint CodeLength, uint[] SafePoints, (uint St
     /// </summary>
     /// <param name="offset">The offset in the code, the cold part counted as if it followed the hot part at once.</param>
     public bool ReportsRunningCodeAt(uint offset) =>
-        InterruptibleRanges.Any(r => offset >= r.Start && offset < r.End)
+        IsInterruptibleAt(offset)
         || (RunningCodeStopsAtSafePoints && Array.BinarySearch(SafePoints, offset) >= 0);
+
+    /// <summary>
+    /// Whether the code at <paramref name="offset"/> is in a range compiled to be interruptible. Of a frame that will not go
+    /// on, where an exception was thrown, a collection reports nothing anywhere else.
+    /// </summary>
+    /// <param name="offset">The offset in the code, the cold part counted as if it followed the hot part at once.</param>
+    public bool IsInterruptibleAt(uint offset) => InterruptibleRanges.Any(r => offset >= r.Start && offset < r.End);
 
     /// <summary>
     /// Reads the safe points and interruptible ranges of the GC information at <paramref name="address"/>, and past

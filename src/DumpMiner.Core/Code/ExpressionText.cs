@@ -68,7 +68,8 @@ internal sealed partial class ExpressionText(SourceLines sources)
 
                 string name = ILNames.Identifier(field.SourceName);
                 string? holder = target is null ? ShortName(field.Type) : place.With(target).IsThis && place.Scope.Caller is null ? null
-                    : field.OfClosure ? null : Text(place, target, depth + 1);
+                    : field.OfClosure ? null
+                    : Text(place, target, depth + 1) is not "null" and var held ? held : $"default({ShortName(field.Type)})";
                 return holder is null ? name : $"{holder}.{name}";
             case ILElement { Array: var array, Indexes: var indexes }:
                 return $"{Text(place, array, depth + 1)}[{string.Join(", ", indexes.Select(i => Text(place, i, depth + 1)))}]";

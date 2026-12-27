@@ -217,7 +217,8 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `crash-programs-debug`, `crash-programs-release`, `crash-programs-optimized`, `crash-programs-hot` | on demand: 51 small [crash programs](#crash-programs) in one process, each on a thread of its own, held where it threw; the labels say what was null or zero in each | live |
 | `crash-comparisons-debug`, `crash-comparisons-release`, `crash-comparisons-optimized`, `crash-comparisons-hot` | on demand: 31 [crash programs](#programs-with-many-objects) in which the object without the value is one of many; the labels also say how many others lack it and what those share | live |
 | `crash-usages-debug`, `crash-usages-release`, `crash-usages-optimized`, `crash-usages-hot` | on demand: 35 [crash programs](#programs-with-more-code) with more code that sets and uses what was null or zero; the labels also say what each piece of it does without a value | live |
-| `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`, `crash-shapes-hot` | on demand: 265 single statements that crash, in one process like the crash programs, with the same labels | live |
+| `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`, `crash-shapes-hot` | on demand: 282 single statements that crash, in one process like the crash programs, with the same labels | live |
+| `crash-shapes-debug-moved`, `crash-shapes-release-moved`, `crash-shapes-optimized-moved`, `crash-shapes-hot-moved` | on demand: the same with a garbage collection after each crash | live |
 | `crashed-<build>-<program>` | on demand: one crash program in a process that its exception ends, compiled as `<build>` says: `debug`, `release` or `optimized` | crash dump written by the runtime |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
 | `large-cache` | on demand: a least-recently-used cache that never evicts, an index and a linked list over the same items, in a heap of 10 GB or more | live |
@@ -308,10 +309,16 @@ Each scenario runs all the programs, compiled in one way:
 | `crash-programs-hot` | release build | optimized again with the profile of 1,200 runs of each repaired program |
 
 The scenarios `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`
-and `crash-shapes-hot`, compiled in the same ways, hold 265 single
+and `crash-shapes-hot`, compiled in the same ways, hold 282 single
 [statements](DumpMiner.CrashPrograms/Shapes) that crash, 7 of them traps: ways to
 write an access, a call, a division, a loop or an `await`, rather than programs.
 Their labels are checked against the runtime in the same tests.
+
+`crash-shapes-debug-moved`, `crash-shapes-release-moved`, `crash-shapes-optimized-moved`
+and `crash-shapes-hot-moved` run a garbage collection after each crash, as the
+other threads of a real process can before the dump is written. It moves the
+objects, and the method that crashed keeps old addresses of them in its registers
+and, where the runtime cannot stop it, on its stack.
 
 An exception filter that never answers holds each exception before anything
 catches it, so that one dump of about 150 MB shows every program as its own crash

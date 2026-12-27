@@ -29,6 +29,9 @@ internal static class StatementOperations
     // The compiler puts no longer method into its caller, and stops after a few calls into one another.
     private const int MaxInlinedOperations = 250;
     private const int MaxInlinedDepth = 4;
+
+    // It makes a variable of a buffer of up to this many bytes on the stack, and puts no method with a larger one into its caller.
+    private const int MaxInlinedBuffer = 32;
     private const int MaxOperations = 4000;
 
     /// <summary>The operations of the statement a frame stopped in, with those of the methods the compiler may have put there.</summary>
@@ -66,7 +69,7 @@ internal static class StatementOperations
 
     /// <summary>
     /// Whether the native code can hold a method that is not among the operations listed of it: one that a call reaches by an
-    /// object whose type the code does not tell, which the compiler can have learned while the program ran.
+    /// object whose type the code does not tell, or by a delegate, which the compiler can have learned while the program ran.
     /// </summary>
     /// <param name="operations">The operations.</param>
     /// <param name="expressions">Reads the methods called.</param>
@@ -74,8 +77,11 @@ internal static class StatementOperations
     public static bool MayHide(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions, bool byProgram = false) =>
         // The end of a foreach disposes a struct, which has no object that decides what runs. What the framework calls with nothing
         // but its own values works.
-        operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { IsVirtual: true, Name: var name } } call && !(name == "Dispose" && call.Arguments is [ILAddress])
+        operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { Name: var name } called } call && (called.IsVirtual || called.CallsDelegate) && !(name == "Dispose" && call.Arguments is [ILAddress])
             && (!byProgram || o.Scope.IsProgram) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a))));
+
+    private static bool TakesBuffer(ILFlow flow) => Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.Method.Operations[i].Code == OpCodes.Localloc
+        && !(flow.Inputs(i) is [ILConstant { Value: long and <= MaxInlinedBuffer } or ILConversion { Value: ILConstant { Value: long and <= MaxInlinedBuffer } }]));
 
     // Those of the calls that come first in a statement can be more than are listed: what the statement itself does is listed
     // whole, then what each call of it does, before what those call in turn.
@@ -89,7 +95,7 @@ internal static class StatementOperations
             for (int i = at.Start; i < at.End && at.Scope.Depth - scope.Depth < depth; i++)
             {
                 if (at.Scope.Flow.CallAt(i) is { } call && call.Method.MayInline && expressions.Enter(at.Scope, call) is { Flow.Method.Operations.Count: <= MaxInlinedOperations and var length } callee
-                    && count + length <= MaxOperations)
+                    && !TakesBuffer(callee.Flow) && count + length <= MaxOperations)
                 {
                     count += length;
                     within.Add(new ScopedOperation(at.Scope, i), callee);

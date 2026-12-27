@@ -296,8 +296,8 @@ internal sealed class ILNames(MetadataReader? metadata, int methodToken) : ISign
         int depth = 0;
         foreach (char c in name)
         {
-            depth += c == '<' ? 1 : c == '>' ? -1 : 0;
-            // Type arguments are apart, as in Dictionary<TKey, TValue>.
+            depth += c is '<' or '[' ? 1 : c is '>' or ']' ? -1 : 0;
+            // Type arguments are apart, as in Dictionary<TKey, TValue>, and so are the dimensions of an array, as in int[,].
             _ = IsOfName(c) || (depth > 0 && (c == ',' || (c == ' ' && written[^1] == ','))) ? written.Append(c) : written.Append(CultureInfo.InvariantCulture, $"_{(int)c:X4}");
         }
 

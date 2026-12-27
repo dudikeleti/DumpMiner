@@ -22,6 +22,16 @@ internal sealed record CodeMember
     /// <summary>The type of the field, or what the method returns.</summary>
     public required DeclaredType ValueType { get; init; }
 
+    /// <summary>The types that the code which names the member makes its generic type with; empty when that is not generic.</summary>
+    public ImmutableArray<DeclaredType> OfType { get; init; } = [];
+
+    /// <summary>The types that the code which names the method makes it with; empty when it is not generic.</summary>
+    public ImmutableArray<DeclaredType> OfMethod { get; init; } = [];
+
+    /// <summary>Its <see cref="ValueType"/>, with the type that the code names in place of a type parameter.</summary>
+    public DeclaredType NamedType => (ValueType.Kind switch { ClrElementType.Var => OfType, ClrElementType.MVar => OfMethod, _ => [] }) is { IsEmpty: false } named
+        && ValueType.Parameter is { } position && position < named.Length ? named[position] : ValueType;
+
     /// <summary>The parameters of the method, without <c>this</c>; empty for a field.</summary>
     public ImmutableArray<CodeParameter> Parameters { get; init; } = [];
 
@@ -41,6 +51,13 @@ internal sealed record CodeMember
     /// <summary>Whether it is the method that calls what a delegate stands for, which the runtime writes: no file has its code.</summary>
     public bool CallsDelegate => Name == "Invoke" && !OfStruct && Definition is (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
         && (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.CodeTypeMask) == MethodImplAttributes.Runtime;
+
+    /// <summary>Whether it only reads what the reference that it gets leads to, which the compiler writes in place of the call.</summary>
+    public bool IsPlainRead => this is { Type: "System.Threading.Volatile", Name: "Read", IsField: false };
+
+    /// <summary>Whether the compiler has code of its own for a method that gives back a value or a reference to one, and writes it in place of the call also where it does not optimize.</summary>
+    public bool IsIntrinsic => !IsField && (Type is "System.Threading.Volatile" or "System.Threading.Interlocked" or "System.Runtime.CompilerServices.Unsafe"
+        || (Name == "get_Item" && Type is "System.Span<T>" or "System.ReadOnlySpan<T>"));
 
     /// <summary>Whether the compiler may put the code of the method into its callers.</summary>
     public bool MayInline => Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)

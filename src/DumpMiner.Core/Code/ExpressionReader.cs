@@ -99,13 +99,30 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             return null;
         }
 
+        return FlowOf(body) is { } flow ? new CodeScope(caller, call.At, flow, arguments) : null;
+    }
+
+    private ILFlow? FlowOf(ILMethod body)
+    {
         if (!_flows.TryGetValue(body, out ILFlow? flow))
         {
             flow = ILFlow.Of(code, body);
             _flows.Add(body, flow);
         }
 
-        return flow is null ? null : new CodeScope(caller, call.At, flow, arguments);
+        return flow;
+    }
+
+    /// <summary>The field of its object that a method gives back, as the getter of a property does; null when it does anything else.</summary>
+    public CodeMember? GivenBackBy(ClrMethod method)
+    {
+        if (code.Method(method) is not { ArgumentCount: 1 } body || FlowOf(body) is not { Returns: [var end] } flow || !OnlyReads(flow) || flow.Inputs(end) is not [var given])
+        {
+            return null;
+        }
+
+        // Unoptimized code puts it in a variable first.
+        return (given is ILLocal && flow.Values(given, end) is [{ } only] ? only : given) is ILField { Target: ILArgument { Index: 0 }, Field: var field } ? field : null;
     }
 
     /// <summary>
@@ -250,7 +267,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         ClrType? type = holder.Object is { } address ? TypeAt(address) : holder is { Kind: DumpValueKind.Struct, Type: var given } ? given ?? LayoutOf(target, field) : null;
         ClrInstanceField? found = type?.Fields.FirstOrDefault(f => f.Name == name);
         return found is null ? DumpValue.Unknown
-            : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)found.Offset : found.GetAddress(holder.Bits), FieldSignatures.KindOf(found), StructOf(found));
+            : Value(holder.Kind == DumpValueKind.Struct ? holder.Bits + (ulong)found.Offset : found.GetAddress(holder.Bits), FieldSignatures.KindOf(found), StructOf(found), holder.IsStale);
     }
 
     /// <summary>The type that declares a member; null when the runtime does not list it.</summary>
@@ -333,8 +350,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     {
         ILLocal { Index: var slot } when slot < place.Scope.Flow.Method.Locals.Length => place.Scope.Flow.Method.Locals[slot],
         ILArgument argument => place.Scope.Flow.Method.Parameter(argument.Index)?.Type ?? (place.Scope.Passed(argument.Index) is { } passed ? DeclaredTypeOf(passed) : null),
-        ILField { Field.ValueType: var type } => type,
-        ILCall { Creates: false, Method.ValueType: var type } => type,
+        ILField { Field.NamedType: var type } => type,
+        ILCall { Creates: false, Method.NamedType: var type } => type,
+        ILElement { Array: var array } => DeclaredTypeOf(place.With(array))?.Element,
         ILAddress { Of: var of } => DeclaredTypeOf(place.With(of)),
         ILConversion { Value: var value } => DeclaredTypeOf(place.With(value)),
         _ => null,
@@ -382,18 +400,23 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
     /// <summary>
     /// Whether code of the framework got a value by itself, from its own static state and its own methods, and from nothing
-    /// that the program gave it but constants and types: such as the culture that it writes a number for.
+    /// that the program gave it but constants and types: such as the culture that it writes a number for. The object that stands
+    /// for a type always is.
     /// </summary>
     public bool IsOfFramework(CodePlace place) => IsOfFramework(place, 0);
 
     private bool IsOfFramework(CodePlace place, int depth)
     {
         Step();
+        if (place.Expression is ILCall { Method: { Name: "GetType", Type: "System.Object" } or { Name: "GetTypeFromHandle", Type: "System.Type" } })
+        {
+            return true;
+        }
+
         return depth <= MaxDepth && (place.Expression is ILConstant { Value: not null } || (place.Scope.Caller is not null && !CodeReader.IsOfProgram(place.Scope.Flow.Method.Module))) && place.Expression switch
         {
             ILConstant => true,
-            ILArgument argument => Sources(place) is [null] && place.Scope.Passed(argument.Index) is { } passed && IsOfFramework(passed, depth + 1),
-            ILLocal => Sources(place) is [_, ..] sources && sources.All(s => s is { } source && IsOfFramework(source, depth + 1)),
+            ILArgument or ILLocal => Sources(place) is [_, ..] sources && sources.All(s => (s ?? (place.Expression is ILArgument given ? place.Scope.Passed(given.Index) : null)) is { } source && IsOfFramework(source, depth + 1)),
             ILField { Target: null, Field: var field } => Declares(field),
             ILField { Target: { } target } => Is(target),
             ILCall { Method: var method, Arguments: var arguments } => Declares(method) && arguments.All(Is),
@@ -467,6 +490,11 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             return Simplify(place.With(converted), depth + 1);
         }
 
+        if (call is { Method.IsPlainRead: true, Arguments: [var reference] })
+        {
+            return Simplify(place.With(reference), depth + 1) is { Expression: ILAddress { Of: var of } } pointed ? pointed.With(of) : null;
+        }
+
         if (call.Creates || call.Method.ReturnsNothing || Enter(place.Scope, call) is not { } callee || !OnlyReads(callee.Flow))
         {
             return null;
@@ -508,7 +536,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
     // A method that never returns null, though its IL does not show it.
     private static bool AlwaysReturns(CodeMember method) => method is { Name: "GetType", Type: "System.Object" } or { Name: "GetTypeFromHandle", Type: "System.Type" }
-        or { Name: "FastAllocateString", Type: "System.String" };
+        or { Name: "FastAllocateString", Type: "System.String" }
+        or { Name: "MemberwiseClone", Type: "System.Object" } or { Name: "AllocateUninitializedClone", Type: "System.Runtime.CompilerServices.RuntimeHelpers" };
 
     /// <summary>Whether a call gives back the object that it was made by, as the methods of a builder do.</summary>
     public bool ReturnsItsObject(CodeScope scope, ILCall call)
@@ -561,7 +590,16 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                 // The address of a struct is read as the struct.
                 return Read(place.With(of), depth + 1);
             case ILIndirect { Address: var address }:
-                return Read(place.With(address), depth + 1) is { Kind: DumpValueKind.Struct } pointed ? pointed : DumpValue.Unknown;
+                DumpValue pointed = Read(place.With(address), depth + 1);
+                return place.Scope.Flow.Method.Operations[place.Expression.At].Code == OpCodes.Ldind_Ref
+                    ? pointed.Kind switch
+                    {
+                        // The address of a variable that refers to an object is read as that object.
+                        DumpValueKind.Reference or DumpValueKind.Something => pointed,
+                        DumpValueKind.Struct => Value(pointed.Bits, ClrElementType.Class, null, pointed.IsStale),
+                        _ => DumpValue.Unknown,
+                    }
+                    : pointed.Kind == DumpValueKind.Struct ? pointed : DumpValue.Unknown;
             case ILField { Target: null, Field: var field }:
                 return StaticField(field) is { Field: var found, Address: var at } ? Static(found, at) : DumpValue.Unknown;
             case ILField { Target: { } target, Field: var field }:
@@ -593,15 +631,17 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         }
     }
 
-    // A variable as the library reads it where the frame stopped; one it does not read, by the expression that wrote it.
+    // A variable as the library reads it where the frame stopped; one that it does not read, or whose object it does not
+    // tell, by the expression that wrote it.
     private DumpValue Variable(CodePlace place, int depth)
     {
-        if (place.Scope is { Caller: null, HasFrame: true } && place.Scope.Frame.Variable(place.Expression) is { Kind: not DumpValueKind.Unknown } read)
+        DumpValue read = place.Scope is { Caller: null, HasFrame: true } ? place.Scope.Frame.Variable(place.Expression) : DumpValue.Unknown;
+        if (read.Kind is not (DumpValueKind.Unknown or DumpValueKind.Something))
         {
             return read;
         }
 
-        return Sources(place) switch
+        DumpValue written = Sources(place) switch
         {
             [{ } only] => Read(only, depth + 1),
             [null] when !place.Scope.HasFrame && place is { Scope: { Caller: null } start, Expression: ILArgument first } => start.Given(first.Index) is { } given ? DumpValue.Reference(given) : DumpValue.Unknown,
@@ -612,6 +652,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                 && (place.Scope.Caller is null ? Calls?.Invoke(place.Scope.Frame, argument.Index) : place.Scope.Passed(argument.Index)) is { } passed => Read(passed, depth + 1),
             _ => DumpValue.Unknown,
         };
+        return read.Kind == DumpValueKind.Something && written.Object is null ? read : written;
     }
 
     private DumpValue Call(CodePlace place, ILCall call, int depth)
@@ -619,6 +660,11 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         if (IsConversion(call.Method) && call.Arguments is [var number])
         {
             return Read(place.With(number), depth + 1);
+        }
+
+        if (call is { Method.IsPlainRead: true, Arguments: [ILAddress { Of: var of }] })
+        {
+            return Read(place.With(of), depth + 1);
         }
 
         if (Enter(place.Scope, call) is not { } callee || !OnlyReads(callee.Flow))
@@ -652,7 +698,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         }
 
         return holder is { Kind: DumpValueKind.Struct, Bits: var at } && Field(holder.Type ?? LayoutOf(from, field), field) is { } inner
-            ? Value(at + (ulong)inner.Offset, FieldSignatures.KindOf(inner), StructOf(inner))
+            ? Value(at + (ulong)inner.Offset, FieldSignatures.KindOf(inner), StructOf(inner), holder.IsStale)
             : DumpValue.Unknown;
     }
 
@@ -670,7 +716,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     }
 
     // What memory of a type holds; for a struct, where it is.
-    private DumpValue Value(ulong address, ClrElementType kind, ClrType? type)
+    private DumpValue Value(ulong address, ClrElementType kind, ClrType? type, bool isStale = false)
     {
         if (address == 0)
         {
@@ -679,12 +725,12 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
         if (ObjectReader.IsReference(kind))
         {
-            return _memory.ReadPointer(address, out ulong reference) ? DumpValue.Reference(reference) : DumpValue.Unknown;
+            return !_memory.ReadPointer(address, out ulong reference) ? DumpValue.Unknown : reference != 0 && isStale ? DumpValue.Something : DumpValue.Reference(reference);
         }
 
         if (kind == ClrElementType.Struct)
         {
-            return new DumpValue(DumpValueKind.Struct, address, type);
+            return new DumpValue(DumpValueKind.Struct, address, type, isStale);
         }
 
         Span<byte> bytes = stackalloc byte[sizeof(ulong)];

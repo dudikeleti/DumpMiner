@@ -35,8 +35,8 @@ internal sealed class CompiledCode(DumpSession session)
         return (code, optimized);
     }
 
-    // A module whose assembly carries DebuggableAttribute with DisableOptimizations runs unoptimized code, as a Debug build does.
-    private bool BuiltForDebugging(ClrModule? module)
+    /// <summary>Whether a module's assembly carries DebuggableAttribute with DisableOptimizations, and so runs unoptimized code, as a Debug build does.</summary>
+    public bool BuiltForDebugging(ClrModule? module)
     {
         if (module is null)
         {

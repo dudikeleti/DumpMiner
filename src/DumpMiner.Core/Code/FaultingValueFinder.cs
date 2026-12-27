@@ -30,8 +30,10 @@ internal sealed class FaultingValueFinder
 {
     private const string Monitor = "System.Threading.Monitor";
 
-    // Where an array's elements start, after its length, and where a delegate keeps what it calls and the object for it.
+    // Where the elements of an array and the characters of a string start, after its length, and where a delegate keeps what it
+    // calls and the object for it.
     private const int FirstElement = 2 * sizeof(ulong);
+    private const int FirstCharacter = sizeof(ulong) + sizeof(int);
     private const int DelegateTarget = sizeof(ulong);
     private const int DelegateMethod = 3 * sizeof(ulong);
     private const int MaxCopies = 8;
@@ -655,10 +657,10 @@ internal sealed class FaultingValueFinder
     }
 
     private FaultingCandidate Weigh(ScopedOperation by, ILExpression needed, int frame, Agreement shape, NativeValue? native) =>
-        Weigh(by.Place(needed), frame, shape, native) with { By = by };
+        Weigh(by.Place(needed), frame, shape, native, by.Index) with { By = by };
 
-    private FaultingCandidate Weigh(CodePlace place, int frame, Agreement shape, NativeValue? native) =>
-        new(place, frame, shape, native is null ? Agreement.Unknown : _origins.Match(place, native), _expressions.Read(place).IsMissing(_session.Target.DataReader, _zero));
+    private FaultingCandidate Weigh(CodePlace place, int frame, Agreement shape, NativeValue? native, int? use = null) =>
+        new(place, frame, shape, native is null ? Agreement.Unknown : _origins.Match(place, native, use), _expressions.Read(place).IsMissing(_session.Target.DataReader, _zero));
 
     // Proven: the exception itself says that one of them was missing. Named: it names the parameter that they were passed as.
     private void Decide(List<FaultingCandidate> candidates, int at, bool proven, bool named = false)
@@ -708,10 +710,17 @@ internal sealed class FaultingValueFinder
         {
             Found = first;
         }
-        else if (distinct.Where(c => c.Shape == Agreement.Agrees || MayFit(c) || MayReturn(c)).ToList() is [{ Shape: Agreement.Agrees, Origin: Agreement.Fits } fits])
+        else if (Distinct(possible.Where(c => c.Shape == Agreement.Agrees || MayFit(c) || MayReturn(c))) is [{ Shape: Agreement.Agrees, Origin: Agreement.Fits } fits])
         {
             // Only this one is needed as the instruction needed it, and only this one is as far into an object as where that got its value.
             Found = fits;
+        }
+
+        if (Found is { Origin: Agreement.Fits, Missing: not true } likely && !proven && Native is not null && failing.IsOptimized && _expressions.Simplify(likely.Place) is var place
+            && StatementOperations.MayHide([.. _calls.Statement(failing).Where(o => !(o.Scope.Is(place.Scope) && place.Expression.NeedsCall(o.Index)))], _expressions))
+        {
+            // The compiler can have put a method there that the code does not name, and what only fits can be of that one.
+            Found = null;
         }
 
         // Whether the statement always gets to the first one before the others.
@@ -742,7 +751,7 @@ internal sealed class FaultingValueFinder
         NativeValue[] ways = [.. failing.NativeFlow?.Ways().Where(static w => w.Now is null or 0) ?? []];
         candidates = [.. candidates.Select(c =>
         {
-            Agreement[] found = [.. ways.Select(w => _origins.Match(c.Place, w))];
+            Agreement[] found = [.. ways.Select(w => _origins.Match(c.Place, w, c.By?.Index))];
             NativeValue[] agreeing = [.. ways.Where((_, i) => found[i] == Agreement.Agrees)];
             return c with { Origin = found.DefaultIfEmpty(Agreement.Unknown).Max(), Missing = c.Missing ?? (agreeing.Length > 0 && Array.TrueForAll(agreeing, static w => w.Now == 0) ? true : null) };
         })];
@@ -917,8 +926,9 @@ internal sealed class FaultingValueFinder
         {
             CodeMember? called = operation.Scope.Flow.CallAt(operation.Index)?.Method;
             return displacement == 0 || ReadsAt(called, displacement, size) ? Agreement.Agrees
-                : called is { Type: "System.String", Name: "get_Length" } ? Agreement.Contradicts
-                : called is null || called is { Name: "Invoke" } || called.Type is "System.String" or "System.Array" ? Agreement.Unknown
+                // A method of a string reads its length first, or its first character.
+                : called is { Type: "System.String" } ? called.Name != "get_Length" && (displacement <= FirstCharacter || called.Name == "GetPinnableReference") ? Agreement.Unknown : Agreement.Contradicts
+                : called is null or { Name: "Invoke" } or { Type: "System.Array" } ? Agreement.Unknown
                 : !operation.Scope.Frame.IsOptimized ? Agreement.Contradicts
                 : _expressions.Enter(operation.Scope, operation.Scope.Flow.CallAt(operation.Index)!) is null ? Agreement.Unknown
                 // The first field that the method called reads, when the compiler put its code here, is a candidate of its own.

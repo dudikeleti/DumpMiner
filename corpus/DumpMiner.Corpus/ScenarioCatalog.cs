@@ -230,6 +230,7 @@ internal static class ScenarioCatalog
         CrashShapesScenario.Release,
         CrashShapesScenario.Optimized,
         CrashShapesScenario.Hot,
+        .. CrashShapesScenario.Moved,
         .. CrashProgramsScenario.Compared,
         .. CrashProgramsScenario.Usages,
         new LargeHeapScenario(),
