@@ -132,8 +132,13 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     // The calls outside the statement that a frame stopped in which it can have stopped at all the same, each after the calls
     // whose code it is in.
     private IEnumerable<ScopedOperation> LeftOut(CrashFrame frame, CrashFrame called) => frame is { IsOptimized: true, Stopped: (var start, var end) }
-        ? Stops(frame, called).Where(o => Within(o).Last().Index is var at && (at < start || at >= end) && frame.IsLeftOut(at))
+        ? Stops(frame, called).Where(o => Within(o).Last().Index is var at && (at < start || at >= end) && MayStopAt(frame, called, at))
         : [];
+
+    // Whether the map can give the call at an operation to another statement. Of what the compiler takes out of a loop, only the
+    // question for an object's type calls a method that needs the object.
+    private static bool MayStopAt(CrashFrame frame, CrashFrame called, int operation) =>
+        frame.IsLeftOut(operation) || (called.Method is { Name: "GetType", Type.Name: "System.Object" } && frame.IsBeforeLoopOf(operation));
 
     private List<ScopedOperation> Stops(CrashFrame frame, CrashFrame? called)
     {
@@ -207,7 +212,13 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             made = [made[0]];
         }
 
-        return made is [var (operation, call)] && Expression(call, called, argument) is { } expression
+        // What the code passes can be sure to come from where one of them has it, and not say it of the others.
+        if (made.Count > 1 && made.Where(c => Match(caller, called, c, argument) == Agreement.Agrees).ToList() is [var sure])
+        {
+            made = [sure];
+        }
+
+        return made is [(var operation, var call) one] && Expression(call, called, argument) is { } expression && (Match(caller, called, one, argument) >= Agreement.Fits || !MayComeFromHidden(caller, called))
             ? new PassedValue(operation.Place(expression), at, Native(caller, called, call, argument))
             : null;
     }
@@ -216,19 +227,15 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         [.. Calls(operations).Where(c => IsCallTo(c.Call, called)).DistinctBy(static c => (c.Operation.Scope, c.Call.At))];
 
     // Whether everything the caller's native code left in the registers of the call can be what the IL's call passes.
-    private bool Passes(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made)
-    {
-        for (int i = 0; called.Flow is { Method.ArgumentCount: var count } && i < count; i++)
-        {
-            if (Native(caller, called, made.Call, i) is { } native && Expression(made.Call, called, i) is { } expression
-                && origins.Match(made.Operation.Place(expression), native) == Agreement.Contradicts)
-            {
-                return false;
-            }
-        }
+    private bool Passes(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made) =>
+        called.Flow is not { Method.ArgumentCount: var count } || Enumerable.Range(0, count).All(i => Match(caller, called, made, i) != Agreement.Contradicts);
 
-        return true;
-    }
+    private Agreement Match(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made, int argument) =>
+        Native(caller, called, made.Call, argument) is { } native && Expression(made.Call, called, argument) is { } expression ? origins.Match(made.Operation.Place(expression), native) : Agreement.Unknown;
+
+    // Whether the call that a frame stopped at can be of a method that the compiler put into the frame's, and that is not read.
+    private bool MayComeFromHidden(CrashFrame caller, CrashFrame called) => caller is { IsOptimized: true, Stopped: (var start, var end) } && InStatement(caller, called) is []
+        && StatementOperations.MayHide([.. (Method(caller) ?? []).Where(o => Within(o).Last().Index is var at && ((at >= start && at < end) || MayStopAt(caller, called, at)))], expressions);
 
     private static NativeValue? Native(CrashFrame caller, CrashFrame called, ILCall call, int argument)
     {

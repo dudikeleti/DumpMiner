@@ -34,7 +34,7 @@ def case(i):
      15:(A,f'int at = Array.FindIndex(_all, item => item?.Id == id); return at < 0 ? null : _all[at];')}[f]
     store=f'public sealed class {S}\n{{\n    '+'\n    '.join(pads+[body[0]])+f'\n    {ni(.6)}public {I} {mn}(string id)\n    {{\n        {body[1]}\n    }}\n    public {I} Known {{ get; }} = new() {{ {", ".join(t+" = "+chr(34)+"kn"+chr(34) for t in tx)} }};\n}}'
     call=R.choice([f'store.{mn}(id)']*3+['Short(store, id)']); aux=''
-    if call.startswith('Short'): aux=f'\n    {ni()}private static {I} Short({S} store, string id) => store.{mn}({R.choice(["id","id + id","id.Trim()"])});'
+    if call.startswith('Short'): aux=f'\n    {ni()}private static {I} Short({S} store, string id) => store.{mn}({R.choice(["id","id" if f==7 else "id + id","id.Trim()"])});'
     def usage(v): return R.choice([f'{v}.{R.choice(tx)}']*4+[f'{v}.{R.choice(nu)}',f'{v}.Show()',f'{v}.Half()',f'{v}.{R.choice(tx)}.Length',f'{v}.Id',f'{v}.ToString()'])
     def fine(): return R.choice(['id','"at "','", "','id.Length',f'store.Known.{R.choice(tx)}',f'store.Known.{R.choice(nu)}','k','G.Text','store.Known.Show()'])
     u=usage(call); g=R.randrange(14); loc=[]

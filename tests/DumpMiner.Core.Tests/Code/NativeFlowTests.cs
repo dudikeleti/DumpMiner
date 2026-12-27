@@ -41,6 +41,47 @@ public sealed class NativeFlowTests
         Assert.Equal((NativeValueKind.Passed, Rdi, Order), (pointer.Base!.Kind, pointer.Base.Register, pointer.Base.Now));
     }
 
+    [Theory]
+    [InlineData("a reference", 8)]
+    [InlineData("a length", 4)]
+    [InlineData("a character", 2)]
+    [InlineData("a comparison with a number", 1)]
+    [InlineData("a test for null", 0)]
+    [InlineData("a call", 0)]
+    [InlineData("an address", 0)]
+    public void An_instruction_tells_how_many_bytes_it_uses(string of, int bytes)
+    {
+        NativeFlow flow = Stopped(a =>
+        {
+            switch (of)
+            {
+                case "a reference":
+                    a.mov(rax, __[rdi + 8]);
+                    break;
+                case "a length":
+                    a.mov(eax, __[rdi + 8]);
+                    break;
+                case "a character":
+                    a.movzx(eax, __word_ptr[rdi + 0xc]);
+                    break;
+                case "a comparison with a number":
+                    a.cmp(__byte_ptr[rdi + 8], 1);
+                    break;
+                case "a test for null":
+                    a.cmp(__[rdi], edi);
+                    break;
+                case "a call":
+                    a.call(__qword_ptr[rax + 0x20]);
+                    break;
+                default:
+                    a.lea(rax, __[rdi + 8]);
+                    break;
+            }
+        });
+
+        Assert.Equal(bytes, flow.AccessSize);
+    }
+
     [Fact]
     public void An_argument_that_only_the_stack_still_holds_is_found_there()
     {

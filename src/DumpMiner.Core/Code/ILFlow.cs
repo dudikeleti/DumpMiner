@@ -25,6 +25,7 @@ internal sealed class ILFlow
     private readonly bool[] _leaves;
     private readonly List<int>[] _before;
     private int[]? _meetings;
+    private (int Branch, int After, ILExpression Value, bool IsSet)[]? _tests;
     private int[]? _returns;
     private bool[][]? _live;
 
@@ -172,15 +173,13 @@ internal sealed class ILFlow
     /// <param name="tells">Whether a value tells it, by whether the branch found it to be something other than null, false or zero.</param>
     public bool IsAlwaysTold(int index, Func<ILExpression, bool, bool> tells)
     {
-        for (int i = 0; i < Method.Operations.Count; i++)
-        {
-            if (Method.Operations[i].Code is { FlowControl: FlowControl.Cond_Branch } && After(i).Any(a => Tested(i, a) is var (value, isSet) && tells(value, isSet) && !Comes(index, true, (from, after) => from != i || after != a)))
-            {
-                return true;
-            }
-        }
-
-        return false;
+        _tests ??= [.. from branch in Enumerable.Range(0, Method.Operations.Count)
+                       where Method.Operations[branch].Code is { FlowControl: FlowControl.Cond_Branch }
+                       from after in After(branch)
+                       let told = Tested(branch, after)
+                       where told is not null
+                       select (branch, after, told.Value.Value, told.Value.IsSet)];
+        return Array.Exists(_tests, t => tells(t.Value, t.IsSet) && !Comes(index, true, (from, after) => from != t.Branch || after != t.After));
     }
 
     // Whether an operation calls a method that never returns. The framework also has methods that only throw because the
@@ -368,6 +367,11 @@ internal sealed class ILFlow
         int[] writes = [.. Enumerable.Range(0, Method.Operations.Count).Where(i => Write(i, variable).Written)];
         return variable is ILArgument ? writes is [] : variable is ILLocal && writes is [var only] && !Reaches(only, only);
     }
+
+    /// <summary>The value of a local variable that only one operation writes; null for any other variable.</summary>
+    public ILExpression? OnlyValue(ILExpression variable) => variable is ILLocal
+        ? Enumerable.Range(0, Method.Operations.Count).Select(i => Write(i, variable)).Where(static w => w.Written).Take(2).ToList() is [var only] ? only.Value : null
+        : null;
 
     /// <summary>The values that the method stores where one of its arguments points to.</summary>
     public IEnumerable<ILExpression> StoredThrough(int argument)

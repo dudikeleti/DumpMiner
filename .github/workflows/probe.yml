@@ -14,7 +14,7 @@ env:
 
 jobs:
   older:
-    name: ${{ matrix.what }} ${{ matrix.part }}
+    name: ${{ matrix.what }} ${{ matrix.part }} ${{ matrix.os }}
     runs-on: ${{ matrix.os || 'windows-latest' }}
     timeout-minutes: 110
     strategy:
@@ -24,18 +24,19 @@ jobs:
           - { what: crashes, part: net8.0 }
           - { what: crashes, part: net10.0 }
           - { what: crashes, part: net11.0 }
-          - { what: fuzz, part: 1, rounds: gen4 36 net8.0 gen9 207 net8.0 gen3 48 net8.0 gen7 84 net8.0 gen 10 net8.0 }
-          - { what: fuzz, part: 2, rounds: gen2 42 net8.0 gen5 64 net8.0 gen6 70 net8.0 gen8 96 net8.0 }
-          - { what: fuzz, part: 3, rounds: gen4 37 net10.0 gen9 208 net10.0 gen3 50 net10.0 gen7 85 net10.0 gen 11 net10.0 }
-          - { what: fuzz, part: 4, rounds: gen2 43 net10.0 gen5 65 net10.0 gen6 71 net10.0 gen8 97 net10.0 }
-          - { what: fuzz, part: 5, rounds: gen4 38 net11.0 gen9 209 net11.0 gen3 51 net11.0 gen7 86 net11.0 gen 12 net11.0 }
-          - { what: fuzz, part: 6, rounds: gen2 44 net11.0 gen5 66 net11.0 gen6 72 net11.0 gen8 98 net11.0 }
-          - { what: fuzz, part: 7, os: ubuntu-latest, rounds: gen4 39 net8.0 gen9 210 net8.0 gen3 48 net8.0 gen7 87 net8.0 gen 13 net8.0 }
-          - { what: fuzz, part: 8, os: ubuntu-latest, rounds: gen2 45 net8.0 gen5 67 net8.0 gen6 73 net8.0 gen8 99 net8.0 }
-          - { what: fuzz, part: 9, os: ubuntu-latest, rounds: gen4 40 net10.0 gen9 211 net10.0 gen3 50 net10.0 gen7 88 net10.0 gen 14 net10.0 }
-          - { what: fuzz, part: 10, os: ubuntu-latest, rounds: gen2 46 net10.0 gen5 68 net10.0 gen6 74 net10.0 gen8 100 net10.0 }
-          - { what: fuzz, part: 11, os: ubuntu-latest, rounds: gen4 41 net11.0 gen9 212 net11.0 gen3 51 net11.0 gen7 89 net11.0 gen 15 net11.0 }
-          - { what: fuzz, part: 12, os: ubuntu-latest, rounds: gen2 47 net11.0 gen5 69 net11.0 gen6 75 net11.0 gen8 101 net11.0 }
+          - { what: crashes, part: net10.0, os: ubuntu-latest }
+          - { what: fuzz, part: 1, rounds: gen4 142 net8.0 gen9 307 net8.0 gen3 54 net8.0 gen7 184 net8.0 gen 110 net8.0 }
+          - { what: fuzz, part: 2, rounds: gen2 142 net8.0 gen5 164 net8.0 gen6 170 net8.0 gen8 196 net8.0 }
+          - { what: fuzz, part: 3, rounds: gen4 143 net10.0 gen9 308 net10.0 gen3 55 net10.0 gen7 185 net10.0 gen 111 net10.0 }
+          - { what: fuzz, part: 4, rounds: gen2 143 net10.0 gen5 165 net10.0 gen6 171 net10.0 gen8 197 net10.0 }
+          - { what: fuzz, part: 5, rounds: gen4 144 net11.0 gen9 309 net11.0 gen3 56 net11.0 gen7 186 net11.0 gen 112 net11.0 }
+          - { what: fuzz, part: 6, rounds: gen2 144 net11.0 gen5 166 net11.0 gen6 172 net11.0 gen8 198 net11.0 }
+          - { what: fuzz, part: 7, os: ubuntu-latest, rounds: gen4 145 net8.0 gen9 310 net8.0 gen3 57 net8.0 gen7 187 net8.0 gen 113 net8.0 }
+          - { what: fuzz, part: 8, os: ubuntu-latest, rounds: gen2 145 net8.0 gen5 167 net8.0 gen6 173 net8.0 gen8 199 net8.0 }
+          - { what: fuzz, part: 9, os: ubuntu-latest, rounds: gen4 146 net10.0 gen9 311 net10.0 gen3 59 net10.0 gen7 188 net10.0 gen 114 net10.0 }
+          - { what: fuzz, part: 10, os: ubuntu-latest, rounds: gen2 146 net10.0 gen5 168 net10.0 gen6 174 net10.0 gen8 200 net10.0 }
+          - { what: fuzz, part: 11, os: ubuntu-latest, rounds: gen4 147 net11.0 gen9 312 net11.0 gen3 48 net11.0 gen7 189 net11.0 gen 115 net11.0 }
+          - { what: fuzz, part: 12, os: ubuntu-latest, rounds: gen2 147 net11.0 gen5 169 net11.0 gen6 175 net11.0 gen8 201 net11.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

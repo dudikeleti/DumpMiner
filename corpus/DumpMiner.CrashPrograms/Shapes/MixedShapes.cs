@@ -59,6 +59,13 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(OfItemInBody), () => OfItemInBody(Desk.With(note: null)), Field("Desk.Note").AsKey()),
         Null(nameof(FirstOfTwoAlike), () => FirstOfTwoAlike(Desk.With(pen: null), new Desk()), Field("Desk.Pen").AsKey()),
         Null(nameof(OwnCallInBody), () => OwnCallInBody(Desk.With(pen: null)), Field("Desk.Pen").AsKey()),
+        Null(nameof(InLoopAfterLength), () => InLoopAfterLength(new Stall(), null, "z", 1), Field("Stall.Last").AsKey()),
+        Null(nameof(ItemBeforeTestedField), () => ItemBeforeTestedField(new Stall(), 0), Local("item"), Element("Stall.Other[0]").AsKey()),
+        Null(nameof(ItemBeforeTestedItem), () => ItemBeforeTestedItem(new Stall(), "z", 1), Element("Stall.List[0]").AsKey()),
+        Null(nameof(ArgumentBeforeTestedField), () => ArgumentBeforeTestedField(new Stall(), null, null, "z", 1), Argument("pen").AsKey()),
+        Null(nameof(CastInEachCall), () => CastInEachCall(new Bin(), new Booklet(), "z", 1), Local("item"), Return("Bin.Take").AsKey()),
+        Null(nameof(TypeAskedBeforeLoop), () => TypeAskedBeforeLoop(new Shelf(), new Pen(), "none"), Local("pen"), Return("Shelf.Seek").AsKey()),
+        Null(nameof(TypeOfKeptValue), () => TypeOfKeptValue(new Notebook(), 1), Field("Pouch<T>.Kept").AsKey()),
         Null(nameof(ReturnedAfterCatch), () => ReturnedAfterCatch(new Pen()), Return("MixedShapes.SpareOf").Or(Field("Pen.Spare")).AsKey()),
     ];
 
@@ -151,6 +158,117 @@ public sealed class MixedShapes : ShapeSet
         }
 
         return "" + total;
+    }
+
+    // The loop reads the booklet before its first round, which looks like a part of the line above it. That line needs the length
+    // of a text, which is as far into it as the title is into a booklet, but only half as long.
+    [MethodImpl(OnTheStack)]
+    private static string InLoopAfterLength(Stall stall, Booklet main, string name, int number)
+    {
+        if (stall.Spare == null || stall.Spare.Maker + "" == "zz")
+        {
+            return "z";
+        }
+
+        Booklet first = stall.Find("a");
+        Booklet best = stall.Best();
+        if (best != null)
+        {
+            s_total += best.Cover.Ink.ToString().Length;
+        }
+
+        for (int i = 0; i < 2; i++)
+        {
+            s_text = "" + stall.Last.Title + (best?.Pages ?? number) + (main != null ? main.Title + "" : name) + ("" + first?.Title);
+        }
+
+        return s_text;
+    }
+
+    // Both are null, and the map gives the code of the line that needs the item to the test of the other one.
+    [MethodImpl(OnTheStack)]
+    private static string ItemBeforeTestedField(Stall stall, int at)
+    {
+        Booklet first = stall.Row[at];
+        if (first is { } found)
+        {
+            s_text = "" + found.Title.Length;
+        }
+
+        Booklet item = stall.Other[at];
+        for (int i = 0; i < 2; i++)
+        {
+            s_text = "" + item.Title.Length + (stall.Main?.Title ?? "none") + stall.Open;
+        }
+
+        return s_text;
+    }
+
+    // The same with one that the code reads again after it tested it.
+    [MethodImpl(OnTheStack)]
+    private static string ItemBeforeTestedItem(Stall stall, string name, int number)
+    {
+        if (stall.Pens[number - 1] == null)
+        {
+            s_total++;
+        }
+        else
+        {
+            s_text = stall.Pens[number - 1].Maker + "";
+        }
+
+        Booklet last = stall.Find("a");
+        try
+        {
+            s_text = "" + stall.List[number - 1].Title.Length + (last == null ? "none" : last.Title + "") + (stall.Pens[number - 1] != null ? stall.Pens[number - 1].Maker.Length + "" : name) + stall.Name;
+        }
+        finally
+        {
+            s_total++;
+        }
+
+        return s_text;
+    }
+
+    // And in one of the cases of a choice, where the item came with the call.
+    [MethodImpl(OnTheStack)]
+    private static string ArgumentBeforeTestedField(Stall stall, Pen pen, Pen best, string name, int number)
+    {
+        if (best is null)
+        {
+            name += "e";
+        }
+
+        return number switch { 7 => name, 1 => "" + pen.Maker.Length + (stall.Main != null ? stall.Main.Title + "" : name), _ => "o" };
+    }
+
+    // Each of the two methods casts what it finds, with the same code of the runtime.
+    [MethodImpl(OnTheStack)]
+    private static string CastInEachCall(Bin bin, Booklet other, string name, int number)
+    {
+        if (other == null)
+        {
+            return name;
+        }
+
+        Booklet item = bin.Take<Booklet>(name);
+        string all = "";
+        all += item.Pages;
+        all += bin.Known(number).ToString();
+        all += bin.Known(number).Show();
+        return all;
+    }
+
+    // The code asks for the type of the value, as the code that makes the text does of an array of its own.
+    [MethodImpl(OnTheStack)]
+    private static string TypeOfKeptValue(Notebook book, int number)
+    {
+        if (number > 5)
+        {
+            return "" + book.Page.Kept.Label.Kept.Length;
+        }
+
+        return $"{book.Page.Kept.Ink}: {book.Cover().Kept.ToString()}";
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -329,6 +447,20 @@ public sealed class MixedShapes : ShapeSet
         for (int i = 0; i < 2; i++)
         {
             s_text = "" + pen.ToString() + any;
+        }
+
+        return s_text;
+    }
+
+    // The same, where the runtime's map tells of the line that the code asks for the type of the pen in.
+    [MethodImpl(OnTheStack)]
+    private static string TypeAskedBeforeLoop(Shelf shelf, object any, string name)
+    {
+        Pen pen = shelf.Seek<Pen>(name);
+        for (int i = 0; i < 2; i++)
+        {
+            s_text = pen.ToString();
+            s_text += "" + i + any;
         }
 
         return s_text;
@@ -611,6 +743,68 @@ public sealed class Shelf
 
         return default;
     }
+}
+
+public class Booklet
+{
+    public string Title = "b";
+    public int Pages = 7;
+    public Pen Cover = new() { Ink = 3 };
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Show() => Title + "!";
+
+    public override string ToString() => Title;
+}
+
+public sealed class Stall
+{
+    public string Name = "s";
+    public int Open = 4;
+    public Pen Spare = new();
+    public Booklet Main;
+    public Booklet Last;
+    public Booklet[] Row = [null, null];
+    public Booklet[] Other = [null, null];
+    public List<Booklet> List = [null, null];
+    public List<Pen> Pens = [null, null];
+    private readonly Booklet _best = new();
+    private readonly Dictionary<string, Booklet> _all = new() { ["q"] = new() };
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Booklet Best() => _best;
+
+    public Booklet Find(string name) => _all.TryGetValue(name, out Booklet found) ? found : null;
+}
+
+public sealed class Bin
+{
+    private readonly Dictionary<string, object> _all = new() { ["a"] = new Booklet() };
+
+    public T Take<T>(string name)
+        where T : class => _all.TryGetValue(name, out object found) ? (T)found : null;
+
+    public Booklet Known(int number) => (Booklet)_all["a"];
+}
+
+public sealed class Pouch<T>
+{
+    public T Kept { get; set; }
+}
+
+public sealed class Sheet
+{
+    public Pouch<int[]> Label = new() { Kept = [1, 2] };
+    public int Ink = 7;
+}
+
+public sealed class Notebook
+{
+    private readonly Pouch<Sheet> _cover = new();
+
+    public Pouch<Sheet> Page { get; set; } = new() { Kept = new() };
+
+    public Pouch<Sheet> Cover() => _cover;
 }
 
 public interface IRack<out T>

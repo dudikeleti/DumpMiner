@@ -220,6 +220,18 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         return null;
     }
 
+    /// <summary>
+    /// The method that an object runs when code calls <paramref name="called"/> through it and declares it as a class that no
+    /// other derives from, which the compiler then knows too; null for any other class, and when that is not known.
+    /// </summary>
+    public CodeMember? Override(CodeMember called, DeclaredType type) => type switch
+    {
+        { Kind: ClrElementType.String } => Override(called, runtime.Heap.StringType),
+        { Kind: ClrElementType.Class, Token: not 0 } when _lookup.Reader(type.Module) is { } reader && Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is var (module, defining, found)
+            && (defining.GetTypeDefinition(found).Attributes & TypeAttributes.Sealed) != 0 && Loaded(module, found) is { } loaded => Override(called, loaded),
+        _ => null,
+    };
+
     /// <summary>The type the runtime loaded for the definition that declares a member; null when it loaded none.</summary>
     public ClrType? DeclaringType(CodeMember member)
     {
@@ -228,9 +240,13 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
             return null;
         }
 
-        TypeDefinitionHandle type = handle.Kind == HandleKind.FieldDefinition
+        return Loaded(module, handle.Kind == HandleKind.FieldDefinition
             ? reader.GetFieldDefinition((FieldDefinitionHandle)handle).GetDeclaringType()
-            : reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType();
+            : reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType());
+    }
+
+    private ClrType? Loaded(ClrModule module, TypeDefinitionHandle type)
+    {
         var key = (module.Address, MetadataTokens.GetToken(type));
         if (!_loaded.TryGetValue(key, out ulong methodTable))
         {

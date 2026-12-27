@@ -287,7 +287,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 /// <param name="Name">The type's name: <c>System.Int32</c>, <c>Shop.Order+Line[]</c>, <c>System.Collections.Generic.List&lt;System.String&gt;</c>, <c>T</c>.</param>
 /// <param name="Kind">What it holds; <see cref="ClrElementType.Struct"/> or <see cref="ClrElementType.Class"/> for a generic instantiation.</param>
 /// <param name="Module">The module whose metadata declares it.</param>
-/// <param name="Token">The TypeDef or TypeRef token that names a struct or enum; 0 for any other type.</param>
+/// <param name="Token">The TypeDef or TypeRef token that names a struct, an enum or a class, of a generic class its definition; 0 for any other type.</param>
 internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule Module, int Token)
 {
     /// <summary>Whether it is an instantiation of a generic type over reference types alone, which all have the layout of the definition.</summary>
@@ -373,8 +373,8 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
     public DeclaredType GetFunctionPointerType(MethodSignature<DeclaredType> signature) => new("function pointer", ClrElementType.FunctionPointer, module, 0);
 
     // The runtime names an instantiation by its generic type with each arity replaced by its arguments in angle
-    // brackets: a type nested in a generic one takes the outer type's arguments first. Its fields depend on the
-    // arguments, so no token names it.
+    // brackets: a type nested in a generic one takes the outer type's arguments first. The fields of a struct depend
+    // on the arguments, so no token names it.
     public DeclaredType GetGenericInstantiation(DeclaredType genericType, ImmutableArray<DeclaredType> typeArguments)
     {
         string[] parts = genericType.Name.Split('+');
@@ -390,7 +390,7 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
             }
         }
 
-        return new(string.Join('+', parts), genericType.Kind, module, 0)
+        return new(string.Join('+', parts), genericType.Kind, module, genericType.Kind == ClrElementType.Class ? genericType.Token : 0)
         {
             OverReferences = typeArguments.All(static a => a.IsReference),
             OverParameters = typeArguments.All(static a => a.IsReference || a.Kind is ClrElementType.Var or ClrElementType.MVar),
@@ -411,7 +411,7 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
 
     // ECMA-335 II.23.1.16: ELEMENT_TYPE_VALUETYPE.
     private DeclaredType Named(string name, byte rawTypeKind, int token) =>
-        rawTypeKind == 0x11 ? new(name, ClrElementType.Struct, module, token) : new(name, ClrElementType.Class, module, 0);
+        new(name, rawTypeKind == 0x11 ? ClrElementType.Struct : ClrElementType.Class, module, token);
 
     private static string Qualified(string ns, string name) => ns.Length == 0 ? name : $"{ns}.{name}";
 }
