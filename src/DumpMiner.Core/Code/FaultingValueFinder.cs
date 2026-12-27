@@ -261,7 +261,7 @@ internal sealed class FaultingValueFinder
             Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
             List<FaultingCandidate> agreeing = [.. uses.Where(c => c.Shape >= least && (told || c.Origin == Agreement.Agrees))];
             Decide(agreeing, at, proven: told);
-            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is { Missing: not true } && HasRival(fits.Shape != Agreement.Agrees ? uses : [fits, .. uses.Where(c => c.Shape == Agreement.Agrees && MovesOut(c, failing))])) ? null : fits;
+            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is { Missing: not true } && HasRival(fits.Shape != Agreement.Agrees ? uses : [fits, .. uses.Where(c => c.Shape == Agreement.Agrees && IsMisplaced(c, failing))])) ? null : fits;
             Found ??= OnlyIn(method, uses);
         }
 
@@ -506,10 +506,25 @@ internal sealed class FaultingValueFinder
     private bool HasRival(List<FaultingCandidate> uses) =>
         Distinct(uses.Where(static c => c is { Shape: not Agreement.Contradicts, Origin: Agreement.Fits, Missing: not false })).Count > 1;
 
-    // Whether a value is needed in a loop that starts after the statement a frame stopped in: optimized code reads what stays
-    // the same in all rounds once, before the loop, and the map gives that to the statement before.
-    private static bool MovesOut(FaultingCandidate candidate, CrashFrame failing) =>
-        Outermost(candidate) is (var flow, var needed) && ReferenceEquals(flow, failing.Flow) && failing.Statement is (var start, var end) && needed >= end && flow.Reaches(needed, needed, without: start);
+    // Whether the map can give the code that needs a value to the statement a frame stopped in, though it is of another one.
+    // Optimized code reads what stays the same in all rounds of a loop once, before the loop, and can put a part of a statement
+    // that the map does not tell of after any other statement.
+    private static bool IsMisplaced(FaultingCandidate candidate, CrashFrame failing)
+    {
+        if (candidate.By is not { Scope: var at, Index: var needed } || failing.Statement is not (var start, var end))
+        {
+            return false;
+        }
+
+        bool isOpen = at.Flow.IsOfOpenStatement(needed);
+        for (; at.Caller is { } caller; at = caller)
+        {
+            needed = at.CalledAt;
+            isOpen |= caller.Flow.IsOfOpenStatement(needed);
+        }
+
+        return isOpen || (needed >= end && at.Flow.Reaches(needed, needed, without: start));
+    }
 
     // Where a frame's own code needs a candidate, or calls the method that does.
     private static (ILFlow Flow, int Index)? Outermost(FaultingCandidate candidate)

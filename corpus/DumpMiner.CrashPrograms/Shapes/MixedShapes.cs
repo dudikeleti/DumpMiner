@@ -50,6 +50,9 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(AfterFailedCheck), () => AfterFailedCheck(new Drawer { Pen = new Pen() }, new Shelf(), "none"), Local("pen").Or(Return("Shelf.Find").Or(Cast("T"))).AsKey()),
         Null(nameof(InFinallyAfterFailedCheck), () => InFinallyAfterFailedCheck(new Drawer { Pen = new Pen() }, null), Argument("pen").AsKey()),
         Null(nameof(FoundNextToSameKind), () => FoundNextToSameKind(new Cabinet<Stamp>(), "none", 3), Return("Cabinet<T>.Best").AsKey()),
+        Null(nameof(AfterThrow), () => AfterThrow(new Pen { Spare = new Pen { Maker = "a" } }, new Pen(), "none", 1), Field("Pen.Spare").AsKey()) with { Expression = "second.Spare" },
+        Null(nameof(InMovedThrow), () => InMovedThrow(new Pen { Spare = new Pen { Maker = "a" } }, new Pen(), "none", 1), Field("Pen.Spare").AsKey()) with { Expression = "second.Spare" },
+        Null(nameof(BeforeTestedNumber), () => BeforeTestedNumber(new Pen { Spare = new Pen { Maker = "a" } }, new Pen(), "none", 1), Field("Pen.Spare").AsKey()) with { Expression = "second.Spare" },
         Null(nameof(ReturnedAfterCatch), () => ReturnedAfterCatch(new Pen()), Return("MixedShapes.SpareOf").Or(Field("Pen.Spare")).AsKey()),
     ];
 
@@ -290,6 +293,34 @@ public sealed class MixedShapes : ShapeSet
         }
 
         return ink;
+    }
+
+    // The machine code of the throw is at the end of the method when it is optimized, and the last line then follows the test.
+    [MethodImpl(OnTheStack)]
+    private static string AfterThrow(Pen first, Pen second, string id, int at)
+    {
+        if (first.Spare.Maker == id)
+        {
+            throw new ArgumentException(id);
+        }
+
+        return "" + second.Spare.Maker + (at > 2 ? "none" : id);
+    }
+
+    // The throw is in the middle of a statement, and its machine code after that of the last line.
+    [MethodImpl(OnTheStack)]
+    private static string InMovedThrow(Pen first, Pen second, string id, int at)
+    {
+        string text = string.Concat(id, at > 2 ? "none" : throw new ArgumentException(second.Spare.Maker));
+        return text + first.Spare.Maker;
+    }
+
+    // The runtime's map gives only the test of the number to the last line, and what runs before it to the line above.
+    [MethodImpl(OnTheStack)]
+    private static string BeforeTestedNumber(Pen first, Pen second, string id, int at)
+    {
+        string text = first.Spare.Maker;
+        return text + second.Spare.Maker + (at > 2 ? "none" : id);
     }
 
     // The null that the look-up answers with and the stamp that is always there come out of the same table.

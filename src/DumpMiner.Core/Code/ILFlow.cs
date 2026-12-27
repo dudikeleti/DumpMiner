@@ -22,6 +22,7 @@ internal sealed class ILFlow
 
     private readonly CodeReader _reader;
     private readonly ImmutableArray<ILExpression>[] _inputs;
+    private readonly bool[] _leaves;
     private readonly List<int>[] _before;
     private int[]? _meetings;
     private int[]? _returns;
@@ -32,6 +33,7 @@ internal sealed class ILFlow
         _reader = reader;
         Method = method;
         _inputs = new ImmutableArray<ILExpression>[method.Operations.Count];
+        _leaves = new bool[method.Operations.Count];
         _before = new List<int>[method.Operations.Count];
         Link();
         Run();
@@ -53,6 +55,42 @@ internal sealed class ILFlow
 
     /// <summary>The field an operation reads, writes or takes the address of; null for any other operation.</summary>
     public CodeMember? FieldAt(int index) => Method.Operations[index] is { Code.OperandType: OperandType.InlineField } operation ? _reader.Member(Method, (int)operation.Operand) : null;
+
+    /// <summary>
+    /// The position of the first branch after a position, when a statement is not over there: values that it needs later are on the
+    /// evaluation stack. The JIT computes them before it tests anything, and its map from machine code to IL gives only the test
+    /// to the statement, so that what they were computed with looks like a part of the code before. Null where there is no such branch.
+    /// </summary>
+    public int? OpenBranch(int start)
+    {
+        for (int i = start; i < _leaves.Length && (i == start || (HasStack(i) && !IsMeeting(i))); i++)
+        {
+            if (Method.Operations[i] is { Code: { } code, Targets.IsEmpty: false })
+            {
+                return _leaves[i] && code.FlowControl == FlowControl.Cond_Branch ? i : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether an operation is of a statement with such a branch (<see cref="OpenBranch"/>): the map gives none of its code but the
+    /// test to the statement, and leaves the rest to whatever machine code is before it.
+    /// </summary>
+    public bool IsOfOpenStatement(int index)
+    {
+        int start = index;
+        while (HasStack(start))
+        {
+            start--;
+        }
+
+        return OpenBranch(start) is not null;
+    }
+
+    // Whether something is on the evaluation stack before an operation.
+    private bool HasStack(int index) => _leaves[index] || !Inputs(index).IsEmpty;
 
     /// <summary>Whether control does not always come to an operation from the same one: where ways through the method start, meet or go around.</summary>
     public bool IsMeeting(int index) => OnlyBefore(index) < 0;
@@ -765,6 +803,7 @@ internal sealed class ILFlow
             }
 
             _inputs[i] = [.. inputs];
+            _leaves[i] = !stack.IsEmpty;
             foreach (ILExpression pushed in Pushes(i, code, operation, member, _inputs[i]))
             {
                 stack = stack.Push(pushed);
