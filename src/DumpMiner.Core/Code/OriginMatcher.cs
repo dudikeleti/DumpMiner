@@ -59,6 +59,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // What was compared, and at which depth: a large method leads to the same expression and value in many ways.
     private readonly Dictionary<Compared, (Agreement Found, int Depth)> _compared = [];
 
+    private readonly StoredValues _stored = new(expressions);
+
     private Agreement Gap => fillsGaps ? Agreement.Fits : Agreement.Unknown;
 
     /// <summary>Compares an expression with a value.</summary>
@@ -145,20 +147,28 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                     : value.Kind == NativeValueKind.Loaded ? Loaded(place.With(address), 0, value, depth)
                     : Agreement.Unknown;
             case ILField { Target: null, Field: var field }:
-                return Static(place.Scope, field, value);
+                return OrStored(Static(place.Scope, field, value), place, value, depth);
             case ILField { Field.OfStruct: false }:
                 // What a method returned is not told from what it returns it from.
-                return Field(place, value, depth);
+                return OrStored(Field(place, value, depth), place, value, depth);
             case ILField:
-                return Field(expressions.Simplify(place), value, depth);
+                Agreement read = Field(expressions.Simplify(place), value, depth);
+                return OrStored(value.Kind == NativeValueKind.Returned ? Best([read, InReturned(place, 0, value, depth)]) : read, place, value, depth);
             case ILElement element:
-                return Element(place, element, value, depth);
+                return OrStored(Element(place, element, value, depth), place, value, depth);
             case ILLength { Array: var measured }:
                 return value.Kind == NativeValueKind.Loaded ? Loaded(place.With(measured), LengthOffset, value, depth) : Agreement.Unknown;
             default:
                 return Agreement.Unknown;
         }
     }
+
+    // Optimized code need not load what it has just stored: it goes on with the value from where that came.
+    private Agreement OrStored(Agreement read, CodePlace place, NativeValue value, int depth) =>
+        read != Agreement.Contradicts || !place.Scope.Frame.IsOptimized ? read
+            : _stored.Before(place) is not { } values ? Agreement.Unknown
+            : values.Count == 0 ? read
+            : Best(values.Select(v => Match(v, value, depth + 1)));
 
     // Code that the runtime suspends calls the form of a method that returns the result, not the task: the call returned
     // what was awaited.
@@ -310,10 +320,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private Agreement Unread(CodeScope scope, CodeMember method) =>
         !scope.IsProgram && method is { IsStatic: true, ValueType.Kind: not (ClrElementType.Var or ClrElementType.MVar), Definition: (var module, _, _) } && !CodeReader.IsOfProgram(module) ? Agreement.Unknown : Gap;
 
-    // A new object: the helper that makes it returns it, and it is of the constructor's type.
+    // A new object: the helper that makes it returns it, or the compiler gives it a place on the stack when nothing else keeps
+    // it, and it is of the constructor's type.
     private Agreement Created(CodeMember constructor, NativeValue value)
     {
-        if (value.Kind != NativeValueKind.Returned)
+        if (value is not ({ Kind: NativeValueKind.Returned } or { Slot: not null }))
         {
             return Agreement.Contradicts;
         }
@@ -398,21 +409,36 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             : Loaded(place.With(at.Target!), offset + expressions.OffsetOf(place, at) + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object);
     }
 
+    // The field of a struct that a method returned: registers bring a small one back.
+    private Agreement InReturned(CodePlace place, long offset, NativeValue value, int depth)
+    {
+        if (depth > MaxDepth)
+        {
+            return Agreement.Unknown;
+        }
+
+        switch (place.Expression)
+        {
+            case ILField { Target: { } target, Field.OfStruct: true } field:
+                return expressions.OffsetOf(place, field) is { } inside ? InReturned(place.With(target), offset + inside, value, depth + 1) : Gap;
+            case ILAddress { Of: var of }:
+                return InReturned(place.With(of), offset, value, depth + 1);
+            case ILCall { Creates: false }:
+                Agreement found = Match(place, value with { Displacement = 0 }, depth + 1);
+                // A number with a fraction comes in a register of its own, and then the first of these has what is behind it.
+                return value.Displacement == offset || found == Agreement.Contradicts ? found : Agreement.Unknown;
+            case ILArgument or ILLocal:
+                return Best(ExpressionReader.Sources(place).Select(s => (s ?? (place.Expression is ILArgument given ? place.Scope.Passed(given.Index) : null)) is { } from ? InReturned(from, offset, value, depth + 1) : Agreement.Contradicts));
+            case ILChoice { Values: var values }:
+                return Best(values.Select(v => InReturned(place.With(v), offset, value, depth + 1)));
+            default:
+                return Agreement.Contradicts;
+        }
+    }
+
     // The field of a struct in a local variable, whose fields the compiler may keep in registers: what was stored there.
     private Agreement InVariable(CodePlace place, long offset, NativeValue value, int depth)
     {
-        CodePlace holder = place.With(((ILField)place.Expression).Target!);
-        for (int step = 0; step < MaxDepth && ExpressionReader.Sources(holder) is [{ } only]; step++)
-        {
-            holder = only;
-        }
-
-        if (holder.Expression is ILCall { Creates: false } call && value.Kind == NativeValueKind.Returned && value.Target is not null && IsMethod(value.Target, call.Method))
-        {
-            // Two registers bring a small struct back.
-            return value.Displacement == offset ? Agreement.Agrees : Agreement.Unknown;
-        }
-
         // The struct can also have been copied as a whole: the field is then as far into other memory as it is into the struct.
         // A method that was suspended gets its variables back from wherever the runtime kept them.
         return expressions.StoresOf(place) is not { Count: > 0 } stores ? Agreement.Unknown
@@ -450,7 +476,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return value.Base is not { } start || value.Displacement < ElementsOffset ? Agreement.Unknown
-            : (start.Now is { } now && expressions.TypeAt(now) is { IsArray: false }) || (value.Index is null && !IsComputed(start) && IsOther()) ? Agreement.Contradicts
+            : (start.Now is { } now && expressions.TypeAt(now) is { IsArray: false }) || (value.Index is null && !IsInside(start) && IsOther()) ? Agreement.Contradicts
             : Holder(place.With(element.Array), start, depth);
 
         // Whether the code loads another element than the one whose number the IL has. All are of one size, which only a
@@ -504,7 +530,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             start = inner;
         }
 
-        return ofObject && IsComputed(start) ? Agreement.Contradicts
+        return ofObject && IsInside(start) ? Agreement.Contradicts
             : offset is null ? ofObject && Holder(holder, start, depth) == Agreement.Contradicts ? Agreement.Contradicts : Gap
             : distance == offset ? Holder(holder, start, depth)
             : ofObject || IsDefinite(start) || (from == LoadBase.Inside && distance > offset) ? Agreement.Contradicts
@@ -514,6 +540,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     }
 
     private static bool IsComputed(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.Any(IsComputed) : from.Kind == NativeValueKind.Computed;
+
+    // Whether a pointer can be to the inside of an object. One to the method's own stack can be to the start of an object there.
+    private static bool IsInside(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.Any(IsInside) : from is { Kind: NativeValueKind.Computed, Slot: null };
 
     // The place inside the object fits: only an object that is certainly another one contradicts it.
     private Agreement Holder(CodePlace holder, NativeValue value, int depth)

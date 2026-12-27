@@ -74,6 +74,8 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ItemOfNewList), () => ItemOfNewList(Node.Full(), 1), Element("MixedShapes.Blank()[0]").AsKey()),
         Null(nameof(CountBeforeProduct), () => CountBeforeProduct(new(), WithoutSecondLine(), new() { Lines = [new(), new()] }, 1), Element("Order.Lines[1]").AsKey()),
         Null(nameof(CountBeforeCount), () => CountBeforeCount(new(), WithoutSecondLine(), WithoutSecondLine(), 1), Element("Order.Lines[1]").AsKey()) with { Expression = "first.Lines[1]" },
+        Null(nameof(NameOfReturnedStruct), () => NameOfReturnedStruct(new(), 1), Field("Seat.Guest").AsKey()),
+        Null(nameof(AddressOfNewOrOwn), () => AddressOfNewOrOwn(new() { Customer = new() }, Order.Sample(), 1), Field("Customer.Address").AsKey()),
         Null(nameof(NameNothingNeeds), () => NameNothingNeeds(Ring(), 2), Local("last"), Field("Node.Prop").AsKey()),
         Null(nameof(FieldAfterSecondItem), () => FieldAfterSecondItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
         Null(nameof(TypeOfKeptValue), () => TypeOfKeptValue(new Notebook(), 1), Field("Pouch<T>.Kept").AsKey()),
@@ -321,6 +323,16 @@ public sealed class MixedShapes : ShapeSet
     private static Order WithoutTitle() => new() { Lines = [new(), new() { Product = new() }] };
 
     private static Customer WithCountry() => new() { Name = "c", Address = new() { Street = "s", Country = new() { Code = "d" } } };
+
+    // Registers bring back a struct of two fields. A dump without the program's code does not say which call that was, and what the
+    // getter of the name returns then looks the same.
+    [MethodImpl(OnTheStack)]
+    private static int NameOfReturnedStruct(Table table, int number) => table.Seat.Guest.Name.Length + table.Seat.Number + number;
+
+    // The compiler puts the new customer on the stack, because nothing keeps it.
+    [MethodImpl(OnTheStack)]
+    private static int AddressOfNewOrOwn(Order first, Order second, int number) =>
+        (first.Customer ?? new Customer()).Address.Street.Length + (second.Lines[1]?.Note ?? second.Lines[1].Product.Title).Length + number;
 
     // A byte is never below zero, so that the compiler has no use for the name, and reads only as much of it as tells that there
     // is an object.
@@ -986,4 +998,15 @@ public sealed class Till : IRack<Customer>
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Customer Take(string name) => new() { Level = name.Length };
+}
+
+public struct Seat
+{
+    public Customer Guest;
+    public int Number;
+}
+
+public sealed class Table
+{
+    public Seat Seat { get; set; }
 }

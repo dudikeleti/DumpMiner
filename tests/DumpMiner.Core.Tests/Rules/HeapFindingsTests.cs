@@ -66,12 +66,18 @@ public sealed class HeapFindingsTests
 
     [Theory]
     [InlineData("<Instance>k__BackingField", "Instance")]
+    [InlineData("Instance@", "Instance")]
+    [InlineData("init@12", "init@12")]
+    [InlineData("@", "@")]
     [InlineData("_entries", "_entries")]
     [InlineData("<name>P", "name")]
     [InlineData("<>P", "<>P")]
     [InlineData("<>9__0_0", "<>9__0_0")]
     [InlineData("<count>5__2", "<count>5__2")]
     public void A_field_the_compiler_made_is_named_after_the_property_or_the_constructor_parameter(string field, string name) => Assert.Equal(name, HeapGraph.FieldName(field));
+
+    [Fact]
+    public void A_field_is_found_by_the_name_it_is_shown_with() => Assert.All(HeapGraph.StoredFieldNames("Status"), static stored => Assert.Equal("Status", HeapGraph.FieldName(stored)));
 
     [Theory]
     [InlineData(Confidence.High, 0, Confidence.High)]

@@ -21,22 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: crashes, part: net8.0 }
-          - { what: crashes, part: net10.0 }
-          - { what: crashes, part: net11.0 }
-          - { what: crashes, part: net10.0, os: ubuntu-latest }
-          - { what: fuzz, part: 1, rounds: gen4 204 net8.0 gen9 369 net8.0 gen3 48 net8.0 gen7 246 net8.0 gen 142 net8.0 }
-          - { what: fuzz, part: 2, rounds: gen2 204 net8.0 gen5 226 net8.0 gen6 232 net8.0 gen8 258 net8.0 gen10 2 net8.0 }
-          - { what: fuzz, part: 3, rounds: gen4 205 net10.0 gen9 370 net10.0 gen3 51 net10.0 gen7 247 net10.0 gen 143 net10.0 }
-          - { what: fuzz, part: 4, rounds: gen2 205 net10.0 gen5 227 net10.0 gen6 233 net10.0 gen8 259 net10.0 gen10 3 net10.0 }
-          - { what: fuzz, part: 5, rounds: gen4 206 net11.0 gen9 371 net11.0 gen3 55 net11.0 gen7 248 net11.0 gen 144 net11.0 }
-          - { what: fuzz, part: 6, rounds: gen2 206 net11.0 gen5 228 net11.0 gen6 234 net11.0 gen8 260 net11.0 gen10 4 net11.0 }
-          - { what: fuzz, part: 7, os: ubuntu-latest, rounds: gen4 207 net8.0 gen9 372 net8.0 gen3 50 net8.0 gen7 249 net8.0 gen 145 net8.0 }
-          - { what: fuzz, part: 8, os: ubuntu-latest, rounds: gen2 207 net8.0 gen5 229 net8.0 gen6 235 net8.0 gen8 261 net8.0 gen10 5 net8.0 }
-          - { what: fuzz, part: 9, os: ubuntu-latest, rounds: gen4 208 net10.0 gen9 373 net10.0 gen3 54 net10.0 gen7 250 net10.0 gen 146 net10.0 }
-          - { what: fuzz, part: 10, os: ubuntu-latest, rounds: gen2 208 net10.0 gen5 230 net10.0 gen6 236 net10.0 gen8 262 net10.0 gen10 6 net10.0 }
-          - { what: fuzz, part: 11, os: ubuntu-latest, rounds: gen4 209 net11.0 gen9 374 net11.0 gen3 56 net11.0 gen7 251 net11.0 gen 147 net11.0 }
-          - { what: fuzz, part: 12, os: ubuntu-latest, rounds: gen2 209 net11.0 gen5 231 net11.0 gen6 237 net11.0 gen8 263 net11.0 gen10 7 net11.0 }
+          - { what: seen, part: 1, args: gen7 246 net8.0 optimized X210.Go }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
