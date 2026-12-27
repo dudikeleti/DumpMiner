@@ -330,17 +330,17 @@ public sealed partial class AnalysisTests
         string other = string.Join("\n", runner.Rules.Where(rule => !(canStarve && rule.Problem == Starvation) && expected[rule.Id] != actual[rule.Id])
             .Select(rule => $"{rule.Id}: with state machines {OnlyIn(expected[rule.Id], actual[rule.Id])}; with runtime async {OnlyIn(actual[rule.Id], expected[rule.Id])}"));
         Assert.True(other.Length == 0, other);
-        Assert.All(expectedUncounted.Keys.Intersect(actualUncounted.Keys), field =>
+        Assert.All(expectedUncounted.Keys.Intersect(actualUncounted.Keys), member =>
         {
-            // Two crashes can have the same field, and one of the runs name the value of one alone.
-            if (!isHot || (expectedUncounted[field].Except(actualUncounted[field]).Any() && actualUncounted[field].Except(expectedUncounted[field]).Any()))
+            // Two crashes can have the same member, and one of the runs name the value of one alone.
+            if (!isHot || (expectedUncounted[member].Except(actualUncounted[member]).Any() && actualUncounted[member].Except(expectedUncounted[member]).Any()))
             {
-                Assert.Equal(expectedUncounted[field], actualUncounted[field]);
+                Assert.Equal(expectedUncounted[member], actualUncounted[member]);
             }
         });
 
         // Two runs give a thread another ID and a server another port, which orders findings of the same size.
-        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Rules, Dictionary<(string Rule, string Field), string[]> Uncounted) Outcomes(CorpusCase of)
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Rules, Dictionary<(string Rule, string Member), string[]> Uncounted) Outcomes(CorpusCase of)
         {
             AnalysisReport report = runner.Analyze(of.DumpPath, new AnalysisOptions { Dump = of.OpenOptions }, TestContext.Current.CancellationToken);
 
@@ -361,7 +361,7 @@ public sealed partial class AnalysisTests
                     Finding[] compared = [.. all.Where(f => !uncounted.Contains(f))];
                     return (all.Length > 0 && compared.Length == 0 ? RuleOutcome.RuledOut : r.Outcome, r.ReasonCode, string.Join("; ", compared.Select(Described).Order(StringComparer.Ordinal)));
                 }),
-                uncounted.GroupBy(static f => (f.RuleId, f.Subjects.First(static s => s.Kind == SubjectKind.Field).Id))
+                uncounted.GroupBy(static f => (f.RuleId, f.Subjects[0].Id))
                     .ToDictionary(static g => g.Key, g => g.Select(f => Described(WithoutShared(f, g.Key.Id))).Order(StringComparer.Ordinal).ToArray()));
         }
 

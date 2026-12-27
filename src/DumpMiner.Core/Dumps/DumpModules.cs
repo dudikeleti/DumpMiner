@@ -25,6 +25,35 @@ internal static class DumpModules
     private const string KernelImageName = "linux-vdso.so.1";
 
     /// <summary>
+    /// Takes the modules that are a part of another one off those that <paramref name="reader"/> lists of a Linux core.
+    /// createdump names the start of an assembly as the runtime does, and the rest of it as the kernel does: these differ
+    /// where a folder on the way is a symbolic link. ClrMD (4.2) keeps modules apart by name, and then takes the rest for a
+    /// module of its own. It starts with the file's headers, as the page of the first section does, and so seems to lie
+    /// higher than the assembly does: what the dump lacks of it would come from the wrong place of the file.
+    /// </summary>
+    public static void LeaveOutParts(IDataReader reader, DumpMemoryMap? map)
+    {
+        if (map is not { Source: MemoryMapKind.ElfCore } || reader.EnumerateModules() is not List<ModuleInfo> modules)
+        {
+            return;
+        }
+
+        // The runtime reserves the addresses of an assembly that it lays out by its sections, so all that is there is of it.
+        ulong end = 0;
+        foreach (ModuleInfo module in modules.Where(static m => m.Kind == ModuleKind.PortableExecutable).OrderBy(static m => m.ImageBase).ToArray())
+        {
+            if (module.ImageBase < end)
+            {
+                modules.Remove(module);
+            }
+            else
+            {
+                end = ModuleImage.IsMappedFile(module, reader, map) ? 0 : module.ImageBase + (ulong)module.ImageSize;
+            }
+        }
+    }
+
+    /// <summary>
     /// <paramref name="target"/>'s modules and, in a Linux core, the ELF files its file table maps that ClrMD does not
     /// list: ClrMD leaves out the dynamic loader (<c>ld-linux-x86-64.so.2</c>, at the auxiliary vector's
     /// <c>AT_BASE</c>), whose code threads run in <c>dlopen</c> and in lazy symbol binding.

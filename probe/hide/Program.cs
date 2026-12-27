@@ -1,0 +1,96 @@
+// <dump> <copy> <options: code,maps,later,cells,fields>
+using System.Buffers.Binary; using System.Runtime.InteropServices; using DumpMiner.Analysis; using DumpMiner.Code; using DumpMiner.Dumps; using Microsoft.Diagnostics.Runtime; using DumpMiner.Tests;
+string[] o = args[2].Split(',');
+List<(ulong Start, ulong End)> away = [];
+using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), default))
+{
+    const ulong Kept = 15;
+    var m = session.Target.DataReader; var rt = session.Runtime;
+    Console.WriteLine($"version {rt.ClrInfo.Version} n={session.Runtime.ClrInfo.ModuleInfo.FileName}"); var frames = rt.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method is not null).ToArray();
+    ulong[] stops = [.. frames.Select(static f => f.InstructionPointer).Distinct().Order()];
+    if (o.Contains("code")) foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
+    {
+        ulong from = start;
+        foreach (ulong stop in stops.Where(s => s - start < size)) { if (stop - Kept > from) away.Add((from, stop - Kept)); from = stop + Kept; }
+        if (from < start + size) away.Add((from, start + size));
+    }
+    if (o.Contains("maps")) foreach (var f in frames) if (session.Dac?.CodeHeaderAt(f.InstructionPointer)?.Start is { } start && m.ReadPointer(m.ReadPointer(start - 8)) is var map and not 0) away.Add((map, map + 8));
+    if (o.Contains("later")) foreach (var f in frames) if (session.Dac?.CodeHeaderAt(f.InstructionPointer)?.Start is { } at && session.Dac.CodeVersions(f.Method.MethodDesc) is [{ Start: var firstCode }, ..] && at != firstCode && m.ReadPointer(m.ReadPointer(at - 8)) is var laterMap and not 0) away.Add((laterMap, laterMap + 8));
+    if (o.Contains("basics"))
+    {
+        // A minidump of Linux has the table, and not which types are in it: the heap dump of the same process tells.
+        using DumpSession full = DumpSession.Open(Path.Combine(Path.GetDirectoryName(args[0]), "dump.dmp"), new DumpOpenOptions(), default); var fr = full.Runtime; var fm = full.Target.DataReader;
+        var types = DacProcess.BasicTypesOf(fr).ToArray();
+        using DacProcess lacking = DacProcess.TryCreate(new WithoutBasicTypes(fm, fr), DumpModules.Images(fm, fr), DumpModules.FlatImages(fm, fr, full.MemoryMap), full.Files, full.Summary.Runtimes.Single(r => r.RuntimeModulePath == fr.ClrInfo.ModuleInfo.FileName).Dac!.Path, fr.ClrInfo.ModuleInfo.ImageBase, false, out _)!;
+        lacking.BasicTypes = () => types;
+        var entries = lacking.LackingBasicTypes();
+        Console.WriteLine($"basics: {types.Length} types, {entries.Count} entries");
+        foreach (ulong entry in entries.Keys) away.Add((entry, entry + 8));
+        foreach (var t in types.Where(static t => t.Kind.IsPrimitive)) away.Add((t.MethodTable, t.MethodTable + 64));
+    }
+    if (o.Contains("cells")) foreach (ulong stop in stops)
+    {
+        byte[] w = new byte[30]; int n = m.Read(stop - 15, w);
+        for (int i = 0; i + 6 <= n; i++) if (w[i] == 0xFF && w[i + 1] == 0x15) { ulong t = stop - 15 + (ulong)i + 6 + (ulong)(long)BitConverter.ToInt32(w, i + 2); away.Add((t, t + 8)); }
+    }
+    if (o.Contains("fields"))
+    {
+        nint lib = FieldRecords.LibraryOf(rt); int types = 0;
+        foreach (var module in rt.EnumerateModules()) foreach (var (table, _) in module.EnumerateTypeDefToMethodTableMap())
+        {
+            if (table == 0 || rt.GetTypeByMethodTable(table) is not { } type || DacProcess.MethodTableAt(lib, table) is not { FirstField: not 0 and var first }) continue;
+            int count = type.Fields.Count(f => f.ContainingType == type) + type.StaticFields.Length + type.ThreadStaticFields.Length;
+            if (count > 0) { away.Add((first, first + 16UL * (ulong)count)); types++; }
+        }
+        Console.WriteLine($"fields of {types} types");
+    }
+}
+Console.WriteLine($"frames? ranges {away.Distinct().Count()} bytes {away.Distinct().Sum(a => (long)(a.End - a.Start))}"); if (args.Length > 3) System.IO.File.WriteAllLines(args[3], away.Distinct().Order().Select(a => $"{a.Start:x} {a.End:x}")); File.Copy(args[0], args[1], true); DumpMemory.Hide(args[1], [.. away.Distinct()]);
+
+    // The table holds the method tables of the types in the order of ECMA-335's numbers for them.
+    sealed class WithoutBasicTypes(IDataReader dump, ClrRuntime runtime) : IDataReader
+    {
+        private readonly Dictionary<ulong, ClrElementType> _types = DacProcess.BasicTypesOf(runtime).ToDictionary(static t => t.MethodTable, static t => t.Kind);
+
+        public string DisplayName => dump.DisplayName;
+
+        public bool IsThreadSafe => dump.IsThreadSafe;
+
+        public OSPlatform TargetPlatform => dump.TargetPlatform;
+
+        public Architecture Architecture => dump.Architecture;
+
+        public int ProcessId => dump.ProcessId;
+
+        public int PointerSize => dump.PointerSize;
+
+        public IEnumerable<ModuleInfo> EnumerateModules() => dump.EnumerateModules();
+
+        public bool GetThreadContext(uint threadID, uint contextFlags, Span<byte> context) => dump.GetThreadContext(threadID, contextFlags, context);
+
+        public void FlushCachedData() => dump.FlushCachedData();
+
+        public int Read(ulong address, Span<byte> buffer) =>
+            dump.Read(address, buffer) is var count && count == sizeof(ulong)
+            && _types.TryGetValue(BinaryPrimitives.ReadUInt64LittleEndian(buffer), out ClrElementType type)
+            && Entry(address, type, ClrElementType.Int32) && Entry(address, type, ClrElementType.Double) ? 0 : count;
+
+        private bool Entry(ulong address, ClrElementType type, ClrElementType other) =>
+            dump.ReadPointer(address + (ulong)(((long)other - (long)type) * sizeof(ulong)), out ulong entry) && _types.TryGetValue(entry, out ClrElementType found) && found == other;
+
+        public bool Read<T>(ulong address, out T value)
+            where T : unmanaged => dump.Read(address, out value);
+
+        public T Read<T>(ulong address)
+            where T : unmanaged => dump.Read<T>(address);
+
+        public bool ReadPointer(ulong address, out ulong value)
+        {
+            Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+            bool read = Read(address, bytes) == bytes.Length;
+            value = read ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : 0;
+            return read;
+        }
+
+        public ulong ReadPointer(ulong address) => ReadPointer(address, out ulong value) ? value : 0;
+    }

@@ -1,6 +1,8 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Buffers.Binary;
+using System.Text;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
@@ -18,9 +20,8 @@ public sealed class ModuleImageTests
     public void No_module_reaches_into_what_the_runtime_allocated(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        using OpenDump dump = corpusCase.Open();
-        ClrRuntime runtime = dump.Runtime;
-        DumpMemoryMap? map = DumpMemoryMap.Read(corpusCase.DumpPath);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         MemoryRange[] allocated =
         [
             .. runtime.Heap.Segments.Select(static s => s.ObjectRange),
@@ -28,7 +29,7 @@ public sealed class ModuleImageTests
         ];
         (string File, MemoryRange Range)[] modules =
         [
-            .. runtime.DataTarget.EnumerateModules().Select(m => (m.FileName, new MemoryRange(m.ImageBase, m.ImageBase + ModuleImage.Size(m, runtime.DataTarget.DataReader, map)))),
+            .. session.Target.EnumerateModules().Select(m => (m.FileName, new MemoryRange(m.ImageBase, m.ImageBase + ModuleImage.Size(m, session.Target.DataReader, session.MemoryMap)))),
         ];
 
         Assert.NotEmpty(allocated);
@@ -67,5 +68,86 @@ public sealed class ModuleImageTests
         }
 
         Assert.NotEqual(0, compared);
+    }
+
+    // Where the program or .NET is in a folder with a symbolic link in its path, createdump names the first page of an
+    // assembly by that path, as the runtime does, and the rest of it by the path of the file, as the kernel does.
+    [Theory]
+    [MemberData(nameof(Minidumps))]
+    public void An_assembly_that_the_dump_gives_two_names_is_one_module(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Only createdump on Linux gives an assembly two names.");
+        (CorpusCase corpusCase, DumpVariant variant) = CorpusCase.LoadVariant(id);
+        string folder = Directory.CreateTempSubdirectory("dumpminer-names-").FullName;
+        try
+        {
+            string copy = Path.Combine(folder, "dump.dmp");
+            File.Copy(variant.Path, copy);
+            int renamed = NameStartsOtherwise(copy);
+
+            Assert.NotEqual(0, renamed);
+            Assert.Equal(Modules(variant.Path), Modules(copy));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+
+        (ulong Start, long Size, string File)[] Modules(string dump)
+        {
+            using var session = DumpSession.Open(dump, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            return [.. session.Target.EnumerateModules().Select(static m => (m.ImageBase, m.ImageSize, Path.GetFileName(m.FileName)))];
+        }
+    }
+
+    public static TheoryData<string> Minidumps => [.. CorpusCase.CrashVariantIds().Where(static id => id.Data is not { } name || !name.StartsWith("crash-", StringComparison.Ordinal) || name.StartsWith("crash-programs-debug.", StringComparison.Ordinal))];
+
+    // Names the folder of each first page that is all that is mapped there of an assembly by another case.
+    private static int NameStartsOtherwise(string dump)
+    {
+        const int FileTable = 0x46494C45;
+        using FileStream file = File.Open(dump, FileMode.Open, FileAccess.ReadWrite);
+        byte[] header = Read(0, 64);
+        byte[] segments = Read((long)BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(32)), 56);
+        Assert.Equal(4U, BinaryPrimitives.ReadUInt32LittleEndian(segments));
+        long notesAt = (long)BinaryPrimitives.ReadUInt64LittleEndian(segments.AsSpan(8));
+        byte[] notes = Read(notesAt, (int)BinaryPrimitives.ReadUInt64LittleEndian(segments.AsSpan(32)));
+        int note = 0;
+        while (BinaryPrimitives.ReadInt32LittleEndian(notes.AsSpan(note + 8)) != FileTable)
+        {
+            note += 12 + Aligned(note, 0) + Aligned(note, 4);
+        }
+
+        int table = note + 12 + Aligned(note, 0);
+        int count = (int)BinaryPrimitives.ReadUInt64LittleEndian(notes.AsSpan(table));
+        ulong pageSize = BinaryPrimitives.ReadUInt64LittleEndian(notes.AsSpan(table + 8));
+        int name = table + 16 + (24 * count);
+        int renamed = 0;
+        for (int i = 0; i < count; i++)
+        {
+            int length = notes.AsSpan(name).IndexOf((byte)0);
+            ReadOnlySpan<byte> entry = notes.AsSpan(table + 16 + (24 * i));
+            ulong size = BinaryPrimitives.ReadUInt64LittleEndian(entry[8..]) - BinaryPrimitives.ReadUInt64LittleEndian(entry);
+            if (size == pageSize && BinaryPrimitives.ReadUInt64LittleEndian(entry[16..]) == 0 && Encoding.UTF8.GetString(notes, name, length).EndsWith(".dll", StringComparison.Ordinal))
+            {
+                file.Position = notesAt + name + 1;
+                file.WriteByte((byte)(notes[name + 1] ^ 0x20));
+                renamed++;
+            }
+
+            name += length + 1;
+        }
+
+        return renamed;
+
+        int Aligned(int at, int field) => (BinaryPrimitives.ReadInt32LittleEndian(notes.AsSpan(at + field)) + 3) & ~3;
+
+        byte[] Read(long at, int length)
+        {
+            byte[] bytes = new byte[length];
+            file.Position = at;
+            file.ReadExactly(bytes);
+            return bytes;
+        }
     }
 }

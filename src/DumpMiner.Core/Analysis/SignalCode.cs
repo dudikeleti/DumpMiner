@@ -28,6 +28,7 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     private const int MaxCalls = 2;
 
     private static readonly HashSet<string> Waits = new(StringComparer.Ordinal) { "WaitOne", "Wait" };
+    private static readonly HashSet<string> Joins = new(StringComparer.Ordinal) { "Join" };
     private static readonly HashSet<string> Gives = new(StringComparer.Ordinal) { "Set", "Signal", "Release", "Pulse", "PulseAll" };
 
     // The waits of code that takes turns; the one that is awaited takes no thread.
@@ -40,6 +41,23 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
 
     /// <summary>The file with a method's code, when neither the dump nor this machine has it; null otherwise.</summary>
     public string? MissingFile(ClrMethod method) => _code.Lacks(method) ? CodeTarget.FileName(method.Type.Module) : null;
+
+    /// <summary>What a field has: of an object, or, for a static one, of the program; null when that is no object.</summary>
+    public ClrObject? ValueOf(CodeMember field, ClrObject of)
+    {
+        if (field.Definition is not (var module, _, var handle))
+        {
+            return null;
+        }
+
+        int token = MetadataTokens.GetToken(handle);
+        ClrObject value = field.IsStatic
+            ? _code.DeclaringType(field)?.StaticFields.FirstOrDefault(f => f.Token == token) is { IsObjectReference: true } holder
+                ? runtime.AppDomains.Select(d => holder.ObjectIn(d)).FirstOrDefault(static o => !o.IsNull) : default
+            : of.Type?.Fields.FirstOrDefault(f => f.Token == token && f.ContainingType.Module.Address == module.Address) is { IsObjectReference: true } member
+                ? member.ReadObject(of.Address, interior: false) : default;
+        return value.IsNull ? null : value;
+    }
 
     /// <summary>What a method waits on, when all its waits are on one field, and whether none has a timeout; null otherwise.</summary>
     public (CodeMember Field, bool ForGood)? WaitedOn(ClrMethod method)
@@ -57,6 +75,73 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
         }
 
         return waits.Count > 0 && waits.TrueForAll(w => Id(w.Field) == Id(waits[0].Field)) ? (waits[0].Field, waits.TrueForAll(static w => w.ForGood)) : null;
+    }
+
+    /// <summary>
+    /// The fields that lead to the thread that a method waits for in <c>Thread.Join</c>, from one of its variables, or from a
+    /// static field, which is then the first; none when a variable has the thread itself. Null when its calls of that are
+    /// not all on the same, when something else has the thread, such as an array, and when another variable has the type of
+    /// that one, so that the objects in the method's frame don't tell the two apart.
+    /// </summary>
+    public IReadOnlyList<CodeMember>? JoinedOn(ClrMethod method) => _code.Method(method) is { } code ? JoinedOn(code) : null;
+
+    /// <inheritdoc cref="JoinedOn(ClrMethod)"/>
+    public IReadOnlyList<CodeMember>? JoinedOn(ILMethod code)
+    {
+        FieldPath?[] joined = [.. JoinsIn(code, MaxCalls)];
+        return joined is [{ } first, ..] && Array.TrueForAll(joined, j => j is not null && ILExpression.Same(j.Start, first.Start) && j.Fields.Select(Id).SequenceEqual(first.Fields.Select(Id)))
+            && (first.Start is null || VariablesLike(code, first.Start) == 1) ? first.Fields : null;
+    }
+
+    // What a method calls Thread.Join on, itself or in the methods that it calls: the compiler can put these into it. Null
+    // for each that no field or variable of the method has.
+    private IEnumerable<FieldPath?> JoinsIn(ILMethod code, int calls)
+    {
+        IEnumerable<FieldPath?> own = ReceiversIn(code, Joins).Select(r => PathOf(r.Flow, r.At, r.Receiver));
+        if (calls == 0)
+        {
+            return own;
+        }
+
+        ILFlow? flow = null;
+        return own.Concat(code.Operations.Select(static (o, i) => (Operation: o, At: i)).Where(static o => IsCall(o.Operation))
+            .SelectMany(o => MethodCalled(code, (int)o.Operation.Operand) is { } called ? JoinsIn(called, calls - 1).Select(j => FromCaller(j, o.At)) : []));
+
+        FieldPath? FromCaller(FieldPath? path, int at) => path switch
+        {
+            { Start: ILArgument argument } => PathOf(flow ??= ILFlow.Of(_code, code), at, flow?.CallAt(at)?.Argument(argument.Index)) is var (start, fields)
+                ? new(start, [.. fields, .. path.Fields]) : null,
+            { Start: null } => path,
+            _ => null,
+        };
+    }
+
+    // The fields from a variable, or from a static field when there is none, to a value.
+    private sealed record FieldPath(ILExpression? Start, CodeMember[] Fields);
+
+    private FieldPath? PathOf(ILFlow? flow, int at, ILExpression? value) => value?.Unconverted switch
+    {
+        ILArgument argument => new(argument, []),
+        ILLocal local => flow!.Values(local, at) is [{ } only] && only.Unconverted is not ILLocal && PathOf(flow, at, only) is { } path ? path : new(local, []),
+        ILField { Target: null, Field: var field } => new(null, [field]),
+        ILField { Target: var target, Field: var field } => PathOf(flow, at, target) is var (start, fields) ? new(start, [.. fields, field]) : null,
+        ILCall { Method: { PropertyName: not null } getter, Arguments: var of } when FieldRead(getter) is { } field =>
+            of.IsEmpty ? new(null, [field]) : PathOf(flow, at, of[0]) is var (start, fields) ? new(start, [.. fields, field]) : null,
+        ILCast cast => PathOf(flow, at, cast.Value),
+        _ => null,
+    };
+
+    // The field that a getter only returns.
+    private CodeMember? FieldRead(CodeMember getter) =>
+        _code.Method(getter) is { } code && code.Operations.Where(static o => o.Code != OpCodes.Nop && o.Code != OpCodes.Ldarg_0).ToArray() is [var read, { Code: var end }] && end == OpCodes.Ret &&
+            (read.Code == OpCodes.Ldfld || read.Code == OpCodes.Ldsfld) ? _code.Member(code, (int)read.Operand) : null;
+
+    // How many variables of a method have the type of one of them, itself included.
+    private static int VariablesLike(ILMethod code, ILExpression variable)
+    {
+        string[] arguments = [.. Enumerable.Range(0, code.ArgumentCount).Select(i => code.Parameter(i)?.Type.Name ?? code.Member.Type)];
+        string type = variable is ILArgument { Index: var argument } ? arguments[argument] : code.Locals[((ILLocal)variable).Index].Name;
+        return arguments.Count(a => a == type) + code.Locals.Count(l => l.Name == type);
     }
 
     /// <summary>
@@ -216,14 +301,23 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
 
     // The methods that code calls in its own module.
     private IEnumerable<ILMethod> Called(ILMethod code) =>
-        code.Operations.Where(IsCall).Select(static o => (int)o.Operand).Distinct()
-            .Select(token => MetadataTokens.EntityHandle(token) is { Kind: HandleKind.MethodDefinition } handle ? _code.Method(code.Module, code.Reader, (MethodDefinitionHandle)handle)
-                // A method of a generic type, or a generic method, is named with its type arguments.
-                : _code.Member(code, token) is { } member ? _code.Method(member) : null)
-            .OfType<ILMethod>().Where(m => m.Module.Address == code.Module.Address);
+        code.Operations.Where(IsCall).Select(static o => (int)o.Operand).Distinct().Select(token => MethodCalled(code, token)).OfType<ILMethod>();
+
+    private ILMethod? MethodCalled(ILMethod code, int token)
+    {
+        ILMethod? called = MetadataTokens.EntityHandle(token) is { Kind: HandleKind.MethodDefinition } handle ? _code.Method(code.Module, code.Reader, (MethodDefinitionHandle)handle)
+            // A method of a generic type, or a generic method, is named with its type arguments.
+            : _code.Member(code, token) is { } member ? _code.Method(member) : null;
+        return called?.Module.Address == code.Module.Address ? called : null;
+    }
 
     // The calls of some methods of .NET's threading types on an object that a field has, and whether they have no timeout.
-    private IEnumerable<(CodeMember Field, bool ForGood, int At)> CallsOn(ILMethod code, HashSet<string> methods)
+    private IEnumerable<(CodeMember Field, bool ForGood, int At)> CallsOn(ILMethod code, HashSet<string> methods) =>
+        ReceiversIn(code, methods).Select(static r => (Field: FieldOf(r.Flow, r.At, r.Receiver), r.Method, r.At)).Where(static r => r.Field is not null)
+            .Select(static r => (r.Field!, r.Method.Parameters.Length == (r.Method.Type == "System.Threading.Monitor" ? 1 : 0), r.At));
+
+    // The calls of some methods of .NET's threading types, each with what it is on.
+    private IEnumerable<(ILFlow Flow, ILExpression? Receiver, CodeMember Method, int At)> ReceiversIn(ILMethod code, HashSet<string> methods)
     {
         int[] calls =
         [
@@ -237,9 +331,9 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
 
         foreach (int i in calls)
         {
-            if (flow.CallAt(i) is { } call && FieldOf(flow, i, call.Argument(0)) is { } field)
+            if (flow.CallAt(i) is { } call)
             {
-                yield return (field, call.Method.Parameters.Length == (call.Method.Type == "System.Threading.Monitor" ? 1 : 0), i);
+                yield return (flow, call.Argument(0), call.Method, i);
             }
         }
     }
