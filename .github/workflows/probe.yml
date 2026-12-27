@@ -21,9 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: fuzz, part: 6, rounds: 'gen2 38 net10.0 gen4 30 net10.0 gen3 48 net10.0 gen 6 net10.0 gen4 34 net10.0 gen2 40 net10.0 gen3 52 net10.0 gen 9 net10.0' }
-          - { what: fuzz, part: 7, rounds: 'gen2 39 net11.0 gen4 33 net11.0 gen3 51 net11.0 gen 8 net11.0 gen4 35 net11.0 gen2 41 net11.0 gen3 53 net11.0 gen 10 net11.0' }
-          - { what: fuzz, part: 8, rounds: 'gen4 32 net8.0 gen2 42 net8.0 gen3 50 net8.0 gen 7 net8.0' }
+          - { what: waits, part: net11.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -54,6 +52,13 @@ jobs:
         if: matrix.what == 'rep'
         shell: bash
         run: bash probe/rep/run.sh ${{ matrix.args }}
+      - name: Show the waits
+        if: matrix.what == 'waits'
+        shell: bash
+        run: |
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/w" --framework ${{ matrix.part }} --scenario deadlock-through-signals
+          dotnet build probe/waits -c Release -o "$RUNNER_TEMP/l" -v q
+          dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/w/deadlock-through-signals.${{ matrix.part }}/dump.dmp"
       - name: Generate what to look at
         if: matrix.what == 'look'
         shell: bash
