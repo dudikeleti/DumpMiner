@@ -15,13 +15,15 @@ env:
 jobs:
   older:
     name: ${{ matrix.what }} ${{ matrix.part }}
-    runs-on: ${{ matrix.what == 'hot' && 'macos-latest' || 'windows-latest' }}
+    runs-on: ${{ matrix.os || 'windows-latest' }}
     timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { what: waits, part: net11.0 }
+          - { what: hot, part: 3, os: windows-latest }
+          - { what: hot, part: 4, os: ubuntu-latest }
+          - { what: hot, part: 5, os: macos-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -40,7 +42,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/j"; end=$((SECONDS+1200)); n=0
           while [ $SECONDS -lt $end ] && [ $n -lt 14 ]; do n=$((n+1)); for f in net11.0 net11.0-runtime-async; do
             dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/h" --framework $f --scenario crash-shapes-hot | cut -c1-200
-            dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll analyze "$RUNNER_TEMP/h/crash-shapes-hot.$f/dump.dmp" --rule DM0001 --format json > "$RUNNER_TEMP/j/$f.$n.json"
+            dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll analyze "$RUNNER_TEMP/h/crash-shapes-hot.$f/dump.dmp" --rule DM0001 --rule DM0015 --rule DM0016 --format json > "$RUNNER_TEMP/j/$f.$n.json"
             rm -r "$RUNNER_TEMP/h"
           done; done
           python3 probe/hot/cmp.py "$RUNNER_TEMP/j"
