@@ -53,6 +53,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private const int LengthOffset = 8;
     private const int ElementsOffset = 16;
 
+    // Where a delegate keeps the object that its method is called on.
+    private const int DelegateTarget = 8;
+
     // What was compared, and at which depth: a large method leads to the same expression and value in many ways.
     private readonly Dictionary<Compared, (Agreement Found, int Depth)> _compared = [];
 
@@ -187,8 +190,16 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private Agreement Variable(CodePlace place, NativeValue value, int depth) =>
         Best(ExpressionReader.Sources(place).Select(source => source is { } written ? Match(written, value, depth + 1)
             : place.Expression is not ILArgument argument ? (value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees : Agreement.Contradicts)
-            : place.Scope.Passed(argument.Index) is { } passed ? Match(passed, value, depth + 1)
-            : Argument(place.Scope, argument.Index, value)));
+            : place.Scope.Passed(argument.Index) is { } passed ? Best([Match(passed, value, depth + 1), argument.Index == 0 ? Target(place.Scope, value, depth) : Agreement.Contradicts])
+            : place.Scope.Caller is not { } caller ? Argument(place.Scope, argument.Index, value)
+            : caller.Flow.CallAt(place.Scope.CalledAt) is { Creates: true, Method: { OfStruct: false } constructor } ? Created(constructor, value)
+            : Agreement.Unknown));
+
+    // The object of a method that a delegate calls is read out of the delegate, also where the code has just put it there.
+    private Agreement Target(CodeScope called, NativeValue value, int depth) =>
+        value.Kind == NativeValueKind.Loaded && !called.Flow.Method.Member.IsStatic && called.Caller is { } caller && caller.Flow.CallAt(called.CalledAt) is { ByObject: true, Method.CallsDelegate: true, Arguments: [var function, ..] }
+            ? Loaded(new CodePlace(caller, function), DelegateTarget, value, depth, LoadBase.Object)
+            : Agreement.Contradicts;
 
     private static Agreement Argument(CodeScope scope, int index, NativeValue value)
     {
