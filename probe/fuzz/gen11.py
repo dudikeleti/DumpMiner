@@ -39,18 +39,18 @@ def full(s, null=None, inside=None):
 
 def members(s):
     return f'''    public {s} F{s}; public {s} P{s} {{ get; set; }} public List<{s}> L{s} {{ get; }} = []; public {s}[] R{s} = new {s}[2]; public Dictionary<string, {s}> D{s} = []; public Func<{s}> X{s}; public {s}? N{s} {{ get; set; }}
-    public Task<{s}> T{s} {{ get; set; }} public Cell<{s}> C{s} {{ get; set; }} public static {s} Z{s} {{ get; set; }} public IHub I{s} => this;
+    public Task<{s}> T{s} {{ get; set; }} public Cell<{s}> C{s} {{ get; set; }} public IHub I{s} => this;
     [MethodImpl(MethodImplOptions.NoInlining)] public {s} Get{s}() => F{s};
     [MethodImpl(MethodImplOptions.NoInlining)] public {s} Pick{s}(int i) {{ if (i > 50) {{ return default; }} G.Total += i; return P{s}; }}
     public {s} Near{s}(int i) => i > 50 ? R{s}[0] : Get{s}();
     {s} IHub.Of{s}(int i) => L{s}[i];
-    public void Put({s} v) {{ F{s} = v; P{s} = v; L{s}.Clear(); L{s}.Add(v); L{s}.Add(v); R{s}[0] = v; R{s}[1] = v; D{s}["a"] = v; X{s} = () => v; N{s} = v; T{s} = Task.FromResult(v); C{s} = new() {{ Held = v }}; Z{s} = v; }}
+    public void Put({s} v) {{ F{s} = v; P{s} = v; L{s}.Clear(); L{s}.Add(v); L{s}.Add(v); R{s}[0] = v; R{s}[1] = v; D{s}["a"] = v; X{s} = () => v; N{s} = v; T{s} = Task.FromResult(v); C{s} = new() {{ Held = v }}; }}
 '''
 
 
 def sources(s, h):
     return [f'{h}.P{s}'] * 4 + [f'{h}.Get{s}()'] * 3 + [f'{h}.F{s}', f'{h}.Pick{s}(k)', f'{h}.Pick{s}(k)', f'{h}.Near{s}(k)', f'{h}.L{s}[1]', f'{h}.L{s}[k]', f'{h}.R{s}[1]', f'{h}.R{s}[k]', f'{h}.D{s}["a"]', f'{h}.X{s}()',
-            f'{h}.N{s}.Value', f'{h}.N{s}.GetValueOrDefault()', f'{h}.T{s}.Result', f'{h}.C{s}.Held', f'{h}.C{s}.Take()', f'Hub.Z{s}', f'{h}.I{s}.Of{s}(k)', f'((IHub){h}).Of{s}(0)',
+            f'{h}.N{s}.Value', f'{h}.N{s}.GetValueOrDefault()', f'{h}.T{s}.Result', f'{h}.C{s}.Held', f'{h}.C{s}.Take()', f'Kept.{s}', f'{h}.I{s}.Of{s}(k)', f'((IHub){h}).Of{s}(0)',
             f'(k > 5 ? {h}.F{s} : {h}.Get{s}())', f'G.Pass({h}.P{s})', f'G.Far({h}.F{s})']
 
 
@@ -170,6 +170,12 @@ for i in range(N):
     elif shape == 3: st = f'string u = "s"; for (int i = 0; i < 2; i++) {{ {d["pre"]}u += {body}; }} return u;'
     else: st = f'if (k > 90) {{ return "l"; }} {d["pre"]}return G.Text2({d["use"]}, {" + ".join([chr(34) * 2] + b + a)});'
     run = ' '.join(['var r0 = new Hub(); var r1 = new Hub(); var r2 = G.O(); var r3 = G.C(); var r4 = G.N();'] + d['setup']) + f' F{i}(r0, r1, r2, r3, r4, 1);'
+    # A static that only this program sets: one that all share has the value of the last.
+    if kept := sorted(set(re.findall(r'Kept\.(S\d)', st + d['aux']))):
+        null_in = 'r1' if 'r1.Put(' in ' '.join(d['setup']) else 'r0'
+        d['aux'] += f'    private static class Kept{i} {{ ' + ' '.join(f'public static {s} {s} {{ get; set; }}' for s in kept) + ' }\n'
+        run = run.replace(f' F{i}(', ' ' + ' '.join(f'Kept{i}.{s} = {null_in}.F{s};' for s in kept) + f' F{i}(')
+        st, d['aux'], wrong = st.replace('Kept.', f'Kept{i}.'), d['aux'].replace('Kept.', f'Kept{i}.'), [w.replace('Kept.', f'Kept{i}.') for w in wrong]
     key = f'Field("{d["key"]}")'
     rows.append(f'        Null(nameof(F{i}), () => {{ {run} }}, {key}.AsKey()),')
     ms.append(d['aux'] + f'    [MethodImpl(OnTheStack)]\n    private static string F{i}(Hub h, Hub j, Order a, Customer b, Node c, int k)\n    {{\n        {st}\n    }}\n')

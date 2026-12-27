@@ -14,7 +14,7 @@ $py probe/fuzz/$g.py $s 300 corpus/DumpMiner.CrashPrograms/Shapes/FuzzShapes.cs 
 dotnet build corpus/DumpMiner.Corpus -c Release --no-restore -f $f -v q -p:TreatWarningsAsErrors=false -p:LangVersion=preview -p:RunAnalyzers=false -p:EnforceCodeStyleInBuild=false > "$t/build.txt" 2>&1 || { grep " error " "$t/build.txt" | sort -u | head -5 | cut -c1-300; continue; }
 j=
 for m in release debug optimized hot; do c=crash-shapes-$m.$f
-dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$t/c" --framework $f --scenario crash-shapes-$m > "$t/gen.txt" 2>&1 || head -5 "$t/gen.txt" | cut -c1-300
+DOTNET_DefaultStackSize=40000 dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$t/c" --framework $f --scenario crash-shapes-$m > "$t/gen.txt" 2>&1 || head -5 "$t/gen.txt" | cut -c1-300
 if [ "$RUNNER_OS" = Linux ]; then
 [ -f "$t/c/$c/dump.mini.dmp" ] || { echo "no dump of $m"; continue; }
 case $f in net8.0) w=code,later;; *) w=code;; esac

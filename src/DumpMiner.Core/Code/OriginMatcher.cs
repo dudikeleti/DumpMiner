@@ -6,6 +6,7 @@ using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -60,6 +61,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private readonly Dictionary<Compared, (Agreement Found, int Depth)> _compared = [];
 
     private readonly StoredValues _stored = new(expressions);
+
+    // How many bytes a struct has at most that a method returns in registers.
+    private readonly int _mostInRegisters = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows ? sizeof(ulong) : 2 * sizeof(ulong);
 
     private Agreement Gap => fillsGaps ? Agreement.Fits : Agreement.Unknown;
 
@@ -397,6 +401,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return value.Kind == NativeValueKind.Loaded ? Loaded(place.With(passed), offset, value, depth) : Agreement.Contradicts;
             }
 
+            if (at.Target is ILField { Target: null } kept)
+            {
+                return value.Kind == NativeValueKind.Loaded && Address(value) is { } from && expressions.Read(place.With(kept)) is { Kind: DumpValueKind.Struct, Bits: var start } && from == start + (ulong)offset
+                    ? Agreement.Agrees : Agreement.Unknown;
+            }
+
             if (at.Target is not ILField { Target: not null } outer)
             {
                 return InVariable(place.With(at), offset, value, depth);
@@ -410,7 +420,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     }
 
     // The field of a struct that a method returned: registers bring a small one back.
-    private Agreement InReturned(CodePlace place, long offset, NativeValue value, int depth)
+    private Agreement InReturned(CodePlace place, long offset, NativeValue value, int depth, CodePlace? part = null)
     {
         if (depth > MaxDepth)
         {
@@ -420,21 +430,27 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         switch (place.Expression)
         {
             case ILField { Target: { } target, Field.OfStruct: true } field:
-                return expressions.OffsetOf(place, field) is { } inside ? InReturned(place.With(target), offset + inside, value, depth + 1) : Gap;
+                return expressions.OffsetOf(place, field) is { } inside ? InReturned(place.With(target), offset + inside, value, depth + 1, place) : Gap;
             case ILAddress { Of: var of }:
-                return InReturned(place.With(of), offset, value, depth + 1);
-            case ILCall { Creates: false }:
-                Agreement found = Match(place, value with { Displacement = 0 }, depth + 1);
+                return InReturned(place.With(of), offset, value, depth + 1, part);
+            case ILCall { Creates: false } call when part is { Expression: ILField outer } whole:
+                Agreement found = expressions.SizeOf(whole, outer) > _mostInRegisters || !CanReturn(value.Target, call.Method, outer.Field.Type) ? Agreement.Contradicts : Match(place, value with { Displacement = 0 }, depth + 1);
                 // A number with a fraction comes in a register of its own, and then the first of these has what is behind it.
                 return value.Displacement == offset || found == Agreement.Contradicts ? found : Agreement.Unknown;
             case ILArgument or ILLocal:
-                return Best(ExpressionReader.Sources(place).Select(s => (s ?? (place.Expression is ILArgument given ? place.Scope.Passed(given.Index) : null)) is { } from ? InReturned(from, offset, value, depth + 1) : Agreement.Contradicts));
+                return Best(ExpressionReader.Sources(place).Select(s => (s ?? (place.Expression is ILArgument given ? place.Scope.Passed(given.Index) : null)) is { } from ? InReturned(from, offset, value, depth + 1, part) : Agreement.Contradicts));
             case ILChoice { Values: var values }:
-                return Best(values.Select(v => InReturned(place.With(v), offset, value, depth + 1)));
+                return Best(values.Select(v => InReturned(place.With(v), offset, value, depth + 1, part)));
             default:
                 return Agreement.Contradicts;
         }
     }
+
+    // Whether what a call reached can have returned the struct where the code calls a method of a generic type: instantiations
+    // over structs share no code, so that the name of the type has the struct.
+    private bool CanReturn(CallTarget? target, CodeMember called, string type) => called.ValueType.Kind != ClrElementType.Var || type.Contains('<')
+        || target?.Method?.MethodDesc is not { } descriptor || runtime.GetMethodByHandle(Address(descriptor))?.Type.Name is not { } name
+        || !name.Contains('<') || Array.IndexOf(name.Split(['<', '>', ','], StringSplitOptions.TrimEntries), type) >= 0;
 
     // The field of a struct in a local variable, whose fields the compiler may keep in registers: what was stored there.
     private Agreement InVariable(CodePlace place, long offset, NativeValue value, int depth)
