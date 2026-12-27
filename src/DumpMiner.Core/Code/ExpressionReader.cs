@@ -347,7 +347,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
     /// <summary>
     /// Whether code of the framework got a value by itself, from its own static state and its own methods, and from nothing
-    /// that the program gave it but constants: such as the culture that it writes a number for.
+    /// that the program gave it but constants and types: such as the culture that it writes a number for.
     /// </summary>
     public bool IsOfFramework(CodePlace place) => IsOfFramework(place, 0);
 
@@ -365,6 +365,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             ILChoice { Values: var values } => values.All(Is),
             ILConversion { Value: var value } => Is(value),
             ILCast { Value: var value } => Is(value),
+            ILOther { At: >= 0 and var at } => place.Scope.Flow.Method.Operations[at].Code == OpCodes.Ldtoken,
             _ => false,
         };
 

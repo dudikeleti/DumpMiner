@@ -72,9 +72,10 @@ internal static class StatementOperations
     /// <param name="expressions">Reads the methods called.</param>
     /// <param name="byProgram">Whether only the calls that the program's own code makes count.</param>
     public static bool MayHide(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions, bool byProgram = false) =>
-        // The end of a foreach disposes a struct, which has no object that decides what runs.
+        // The end of a foreach disposes a struct, which has no object that decides what runs. What the framework calls with nothing
+        // but its own values works.
         operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { IsVirtual: true, Name: var name } } call && !(name == "Dispose" && call.Arguments is [ILAddress])
-            && (!byProgram || o.Scope.IsProgram) && expressions.Enter(o.Scope, call) is null);
+            && (!byProgram || o.Scope.IsProgram) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a))));
 
     // Those of the calls that come first in a statement can be more than are listed: what the statement itself does is listed
     // whole, then what each call of it does, before what those call in turn.
