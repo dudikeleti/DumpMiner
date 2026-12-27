@@ -21,7 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: waits, part: net11.0 }
+          - { what: seen, part: 1, args: gen4 32 net8.0 debug X242 X38 }
+          - { what: seen, part: 2, args: gen4 30 net10.0 debug X140 X168 X94 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -48,6 +49,10 @@ jobs:
         if: matrix.what == 'fuzz'
         shell: bash
         run: bash probe/fuzz/run.sh ${{ matrix.rounds }}
+      - name: Show what the finder saw
+        if: matrix.what == 'seen'
+        shell: bash
+        run: bash probe/fuzz/look.sh ${{ matrix.args }}
       - name: Make the same dump again and again
         if: matrix.what == 'rep'
         shell: bash
