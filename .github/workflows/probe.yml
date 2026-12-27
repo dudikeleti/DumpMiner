@@ -35,30 +35,42 @@ jobs:
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           dotnet-version: 10.0.x
-      - name: Show the code
-        working-directory: diagnostics
-        run: |
-          git log -1 --format='%H %cd'
-          cat -n src/Microsoft.Diagnostics.DebugServices.Implementation/Symbols/ManagedSourceLineService.cs | sed -n 1,140p
-          cat -n src/Microsoft.Diagnostics.DebugServices/Interop/ClrData/ClrDataExtensions.cs | sed -n 1,60p
-          grep -rn "GetCodeHeaderData(" src --include=*.cs | head -12
-          grep -rn "TryGetSourceLineForReturnAddress" src --include=*.cs
-          cat global.json; ls; ls src/Tools/dotnet-dump
       - name: Build dotnet-dump from main
         working-directory: diagnostics
         run: |
           if [ "$RUNNER_OS" = Windows ]; then ./build.cmd -configuration Release -skipnative || true; else ./build.sh -configuration Release -skipnative || true; fi
-          find artifacts/bin -name 'dotnet-dump.dll' | head
+          cp -r artifacts/bin/dotnet-dump/Release/net8.0 ../main
+          python3 ../probe/probe/fix.py || python ../probe/probe/fix.py
+          git diff
+          if [ -x .dotnet/dotnet ]; then sdk=.dotnet/dotnet; else sdk=.dotnet/dotnet.exe; fi
+          "$sdk" build src/Tools/dotnet-dump/dotnet-dump.csproj -c Release 2>&1 | grep -E "error|rror\(s\)|-> .*(dotnet-dump|Implementation).dll" | sort -u | head -20
+          cp -r artifacts/bin/dotnet-dump/Release/net8.0 ../fixed
+          cksum ../main/Microsoft.Diagnostics.DebugServices.Implementation.dll ../fixed/Microsoft.Diagnostics.DebugServices.Implementation.dll
       - name: Make dumps and read them
         run: |
           dotnet tool install dotnet-dump --version 11.0.756701 --tool-path tools
-          mkdir repro && cp probe/probe/* repro/ && cd repro
-          dotnet build -c Release -v q
-          main=$(find ../diagnostics/artifacts/bin -path '*Release*' -name 'dotnet-dump.dll' | grep -v '/obj/' | head -1)
-          for k in 1 2 3 4 5 6; do
-            dotnet bin/Release/net10.0/repro.dll > pid.txt & sleep 4
-            ../tools/dotnet-dump collect -p $(tr -d '\r' < pid.txt) -o $k.dmp > /dev/null
-            kill %% || true; wait || true
-            echo "=== dump $k, released"; ../tools/dotnet-dump analyze $k.dmp -c 'clrstack -all' -c exit | grep 'Program.Wait' || true
-            echo "=== dump $k, main"; DOTNET_ROLL_FORWARD=LatestMajor dotnet "$main" analyze $k.dmp -c 'clrstack -all' -c exit > main.txt 2>&1 || true; grep 'Program.Wait' main.txt || tail -20 main.txt
+          export DOTNET_ROLL_FORWARD=LatestMajor
+          dotnet main/dotnet-dump.dll --version; dotnet fixed/dotnet-dump.dll --version
+          read_all() {
+            for v in released main fixed; do
+              if [ $v = released ]; then t=tools/dotnet-dump; else t="dotnet $v/dotnet-dump.dll"; fi
+              $t analyze "$1" "${@:2}" -c exit > out.txt 2>&1 || true
+              echo "$v: $(grep -E 'Program\.(Wait|Call)' out.txt | sed -E 's/.*(Wait|Call)\[\[System\.([A-Za-z_0-9]*),.*@ ([0-9]+)\].*/\2 \3/' | tr -d '\r' | tr '\n' ';')"
+              grep -qE 'Program\.(Wait|Call)' out.txt || tail -15 out.txt
+            done
+          }
+          for p in stack pe; do
+            cp -r probe/probe/$p $p; (cd $p && dotnet build -c Release -v q | tail -3)
+            for k in 1 2 3 4 5 6 7 8; do
+              dotnet $p/bin/Release/net10.0/repro.dll > pid.txt & sleep 3
+              tools/dotnet-dump collect -p $(tr -d '\r' < pid.txt) -o $p$k.dmp > /dev/null
+              kill %% || true; wait || true
+              echo "=== $p dump $k"
+              if [ $p = stack ]; then read_all $p$k.dmp -c 'clrstack -all'
+              else
+                args=(); for a in $(tools/dotnet-dump analyze $p$k.dmp -c 'dumpheap -type InvalidOperationException -short' -c exit 2>/dev/null | tr -d '\r' | grep -oE '^[0-9a-f]{12,16}$'); do args+=(-c "pe -lines $a"); done
+                read_all $p$k.dmp "${args[@]}"
+              fi
+              rm -f $p$k.dmp
+            done
           done
