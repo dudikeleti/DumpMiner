@@ -46,6 +46,9 @@ internal sealed class FaultingValueFinder
     // Whether the exception itself says that a value was refused.
     private bool _refused;
 
+    // Whether the instruction can have got its value from each of several places.
+    private bool _undecided;
+
     private FaultingValueFinder(DumpSession session, ClrRuntime runtime, CodeReader code, CrashStack stack, bool zero)
     {
         _session = session;
@@ -248,7 +251,7 @@ internal sealed class FaultingValueFinder
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
         (List<FaultingCandidate> uses, bool told) = Uses(at == 0 ? _calls.Statement(failing) : _calls.Stopped(at));
         Decide(uses, at, proven: told);
-        if (native is not null && !told && Found is not { Origin: Agreement.Agrees } && (Found is null || failing.IsOptimized) && _calls.Method(failing) is { } method)
+        if (native is not null && !told && !_undecided && Found is not { Origin: Agreement.Agrees } && (Found is null || failing.IsOptimized) && _calls.Method(failing) is { } method)
         {
             // Optimized code can run a part of one statement within another, and the map then names the other one. What the
             // instruction agrees with anywhere in the method is more certain than what only fits it in that statement.
@@ -583,6 +586,7 @@ internal sealed class FaultingValueFinder
             return;
         }
 
+        _undecided = false;
         CrashFrame failing = _stack.Frames[at];
         Candidates = [.. Candidates, .. candidates];
 
@@ -593,10 +597,14 @@ internal sealed class FaultingValueFinder
         {
             // Of the places the instruction fits, those that still read null are the ones it can have read null from. Null
             // itself, put there by the code, is what any method that is not read can have returned as well.
+            // Where the code itself puts null on one of the ways, only an expression that is null there has the values of all of them.
             Found = Native is { Kind: NativeValueKind.Constant } && distinct.Exists(c => c.Origin == Agreement.Unknown && IsUnread(c)) ? null
                 : certain is [var one] ? one
                 : certain.Where(static c => c.Missing == true).ToList() is [var still] ? still
+                : Native is { Kind: NativeValueKind.Choice, Choices: var ways } && ways.FirstOrDefault(static w => w is { Kind: NativeValueKind.Constant, Now: 0 }) is { } none
+                    && certain.Where(c => _origins.Match(c.Place, none) == Agreement.Agrees).ToList() is [var whole] ? whole
                 : null;
+            _undecided = Found is null && certain.Count > 1;
             return;
         }
 
