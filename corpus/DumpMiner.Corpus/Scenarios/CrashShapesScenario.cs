@@ -15,8 +15,13 @@ internal sealed class CrashShapesScenario : Scenario
     private const int WarmUpRuns = 40;
 
     private readonly CrashBuild _build;
+    private readonly bool _moves;
 
-    private CrashShapesScenario(CrashBuild build) => _build = build;
+    private CrashShapesScenario(CrashBuild build, bool moves = false)
+    {
+        _build = build;
+        _moves = moves;
+    }
 
     public static CrashShapesScenario Debug { get; } = new(CrashBuild.Debug);
 
@@ -26,14 +31,20 @@ internal sealed class CrashShapesScenario : Scenario
 
     public static CrashShapesScenario Hot { get; } = new(CrashBuild.Hot);
 
-    public override string Name => "crash-shapes-" + _build.Name;
+    /// <summary>The same with garbage collections between the crashes and the dump, as in a process whose other threads go on.</summary>
+    public static IReadOnlyList<CrashShapesScenario> Moved { get; } =
+        [.. new[] { CrashBuild.Debug, CrashBuild.Release, CrashBuild.Optimized, CrashBuild.Hot }.Select(static b => new CrashShapesScenario(b, moves: true))];
 
-    public override string Title => $"Statements of many shapes, each held where it crashed: {_build.Title} (on demand)";
+    public override string Name => $"crash-shapes-{_build.Name}{(_moves ? "-moved" : "")}";
+
+    public override string Title => $"Statements of many shapes, each held where it crashed{(_moves ? ", and their objects moved since" : "")}: {_build.Title} (on demand)";
 
     public override string Description =>
         "Each shape of DumpMiner.CrashPrograms runs one statement on a thread of its own, which throws because a value in " +
         "it was null or zero, or for another reason, as a trap. An exception filter that never answers holds each exception " +
-        $"before anything catches it. The labels say what was null or zero in each. {_build.Description}";
+        "before anything catches it. The labels say what was null or zero in each. " +
+        (_moves ? "A garbage collection after each crash moves its objects, and leaves old addresses where the method that crashed kept them. " : "") +
+        _build.Description;
 
     public override string Problem => "exception-in-flight";
 
@@ -53,9 +64,14 @@ internal sealed class CrashShapesScenario : Scenario
 
         return new JsonObject
         {
-            ["crashes"] = new JsonArray([.. shapes.Select(static shape =>
+            ["crashes"] = new JsonArray([.. shapes.Select(shape =>
             {
                 (int threadId, Exception exception) = CrashHold.Run(shape.Name, shape.Run, shape.HeldAtThrow ? shape.Exception : null);
+                if (_moves)
+                {
+                    GC.Collect(0, GCCollectionMode.Forced, blocking: true, compacting: true);
+                }
+
                 return (JsonNode)CrashFacts.Of(shape, threadId, exception);
             })]),
         };

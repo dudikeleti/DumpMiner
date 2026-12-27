@@ -130,7 +130,7 @@ function Place({ held }: { held: Source }) {
         case 'return':
             return (
                 <>
-                    what <MethodName name={held.name} /> returned
+                    what <MethodName name={held.name} /> gave back
                 </>
             );
         case 'cast':

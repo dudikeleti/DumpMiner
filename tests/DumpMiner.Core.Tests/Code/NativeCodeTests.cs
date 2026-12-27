@@ -134,6 +134,35 @@ public sealed class NativeCodeTests
         Assert.Contains(Part(code, starts[3], targets: static _ => s_target)[0].IP, starts);
     }
 
+    [Fact]
+    public void A_call_that_can_suspend_its_method_returns_in_rcx_what_the_method_goes_on_from()
+    {
+        // A call of a runtime async method, a call whose method looks at rcx after another write, and one at the end of the known code.
+        (byte[] code, _) = Assembled(static a =>
+        {
+            Label suspends = a.CreateLabel();
+            a.call(Start + 0x4000);
+            a.mov(rbx, rax);
+            a.test(rcx, rcx);
+            a.jne(suspends);
+            a.call(Start + 0x5000);
+            a.mov(ecx, __dword_ptr[rax + 8]);
+            a.mov(rax, __[rbx + (rcx * 8)]);
+            a.Label(ref suspends);
+            a.call(Start + 0x6000);
+        });
+        List<Instruction> instructions = [];
+        var decoder = Decoder.Create(64, new ByteArrayCodeReader(code), Start);
+        while (decoder.IP < Start + (ulong)code.Length)
+        {
+            instructions.Add(decoder.Decode());
+        }
+
+        var native = new NativeCode(instructions, windows: false, static _ => null);
+
+        Assert.Equal([0], Enumerable.Range(0, instructions.Count).Where(native.CanSuspend));
+    }
+
     private static IReadOnlyList<Instruction> Part(byte[] code, ulong stop, bool returns = false, ulong[]? starts = null, Func<Instruction, CallTarget?>? targets = null)
     {
         int first = Math.Max((int)(stop - Start) - Held, 0);

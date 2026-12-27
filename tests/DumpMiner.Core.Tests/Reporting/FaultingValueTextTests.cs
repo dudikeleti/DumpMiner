@@ -78,7 +78,7 @@ public sealed class FaultingValueTextTests
             - the local variable customer of Shop.Invoice.Print
             - the captured variable order of Shop.Invoice.Print
             - an object that is no Shop.Company
-            - what Shop.Orders.Find returned
+            - what Shop.Orders.Find gave back
             - the element Shop.Orders.Items\[4\]
             - the static field Shop.Orders.s\_last, which the property Last returns
             - the field Shop.Order.\_customer, which the property Customer returns, of the Shop.Order at 0x7f0010

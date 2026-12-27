@@ -116,6 +116,8 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
                 return (place.With(address), frame, null);
             case ILCall { Arguments: [var converted] } call when ExpressionReader.IsConversion(call.Method):
                 return (place.With(converted), frame, native);
+            case ILCall { Method.IsPlainRead: true, Arguments: [var reference] }:
+                return (place.With(reference), frame, reference is ILAddress ? native : null);
             case ILChoice choice:
                 return Pick([.. choice.Values.Zip(choice.From).Where(v => !IsRuledOut(place.With(v.First), choice.At, v.Second)).Select(v => (CodePlace?)place.With(v.First))], native) is { } chosen
                     ? (chosen, frame, native) : null;
@@ -505,6 +507,8 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
                     && calls.Passed(here.Index, argument.Index) is { } passed:
                     at = passed.Place;
                     continue;
+                case ILCall { Creates: false, Method: { PropertyName: not (null or "Item") } getter }:
+                    return $"{getter.Type}.{getter.SourceName}";
                 case ILCall { Creates: false, Method: var method }:
                     return $"{MethodName(method)}()";
                 default:

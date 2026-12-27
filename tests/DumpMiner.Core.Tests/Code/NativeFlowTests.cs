@@ -42,6 +42,39 @@ public sealed class NativeFlowTests
     }
 
     [Theory]
+    [InlineData(nameof(StaleObjects.None), true, true)]
+    [InlineData(nameof(StaleObjects.InRegisters), false, true)]
+    [InlineData(nameof(StaleObjects.InRegistersAndStack), false, false)]
+    public void An_address_from_before_a_garbage_collection_is_not_known(string stale, bool inRegister, bool onStack)
+    {
+        var memory = new RangeMemory(new() { [Order] = new byte[0x40], [Stack] = [.. new byte[8], .. BitConverter.GetBytes(Order)] });
+        NativeFlow ofRegister = Stopped(
+            a =>
+            {
+                a.mov(rax, __[rbx + (rsi * 8) + 0x10]);
+                a.mov(rcx, __[rax]);
+            },
+            new() { ["rbx"] = Order, ["rsi"] = 3 },
+            memory,
+            stale: Enum.Parse<StaleObjects>(stale));
+        NativeFlow ofSlot = Stopped(
+            a =>
+            {
+                a.mov(rax, __[rsp + 8]);
+                a.mov(rax, __[rax + 0x18]);
+                a.mov(rcx, __[rax]);
+            },
+            memory: memory,
+            stale: Enum.Parse<StaleObjects>(stale));
+
+        NativeValue element = ofRegister.NearNull()!.Value.Pointer;
+        NativeValue field = ofSlot.NearNull()!.Value.Pointer;
+
+        Assert.Equal((0UL, inRegister ? Order : null, 3UL), (element.Now, element.Base!.Now, element.Index!.Now));
+        Assert.Equal((0UL, onStack ? Order : null), (field.Now, field.Base!.Now));
+    }
+
+    [Theory]
     [InlineData("a reference", 8)]
     [InlineData("a length", 4)]
     [InlineData("a character", 2)]
@@ -649,7 +682,7 @@ public sealed class NativeFlowTests
 
     // The flow of code that stopped at an instruction, the last one unless said otherwise. Registers not given hold 0.
     private static NativeFlow Stopped(Action<Assembler> write, Dictionary<string, ulong>? holding = null, RangeMemory? memory = null, bool windows = false, int? stop = null,
-        bool partial = false, bool hasStart = false, bool ownRegisters = false)
+        bool partial = false, bool hasStart = false, bool ownRegisters = false, StaleObjects stale = StaleObjects.None)
     {
         var assembler = new Assembler(64);
         write(assembler);
@@ -671,7 +704,7 @@ public sealed class NativeFlowTests
 
         registers.Set(X64Registers.Rsp, Stack);
         var code = new NativeCode(instructions, windows, Target, isWhole: !partial, hasStart);
-        return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1, ownRegisters: !partial || ownRegisters);
+        return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1, ownRegisters: !partial || ownRegisters, stale);
     }
 
     private static CallTarget? Target(Instruction instruction) => instruction.NearBranchTarget switch

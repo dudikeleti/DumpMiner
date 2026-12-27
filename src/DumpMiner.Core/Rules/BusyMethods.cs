@@ -84,7 +84,7 @@ internal sealed class BusyMethods(DumpSession? session, ClrRuntime runtime)
         string? called = activity.Frames.Take(index).LastOrDefault(static f => f.Method is not null)?.Method?.Name;
         if (!_passesOn.TryGetValue((method.MethodDesc, address, called), out bool passes))
         {
-            passes = PassesOn(new CrashFrame(session!, runtime, _code, method, address, faulted: false, live: null, allRegisters: false), called);
+            passes = PassesOn(new CrashFrame(session!, runtime, _code, method, address, faulted: false, live: null, allRegisters: false, StaleObjects.None, emptied: false), called);
             _passesOn.Add((method.MethodDesc, address, called), passes);
         }
 

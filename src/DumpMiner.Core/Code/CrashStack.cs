@@ -82,16 +82,23 @@ internal sealed class CrashStack
             : CrashStop.FaultInCall;
 
         List<CrashFrame> frames = [];
+
+        // The exception was made after the method stopped: one that outlived a collection shows that there has been one since.
+        bool collected = runtime.Heap.GetSegmentByAddress(exception.Address)?.GetGeneration(exception.Address) is not (null or Generation.Generation0 or Generation.Unknown);
+        StaleObjects Stale(ClrMethod method, ulong address) => !collected ? StaleObjects.None
+            : frames.Count > 0 || IsInterruptible(session, runtime, code, method, address) ? StaleObjects.InRegisters
+            : StaleObjects.InRegistersAndStack;
+
         if (at >= 0)
         {
-            foreach (DacFrame frame in live.Skip(at))
+            foreach ((int index, DacFrame frame) in live.Index().Skip(at))
             {
                 bool faulted = frames.Count == 0 && exact;
-                if ((frames.Count == 0 ? thrower : runtime.GetMethodByInstructionPointer(faulted ? frame.InstructionPointer : frame.InstructionPointer - 1)) is { } method)
+                if ((frames.Count == 0 ? thrower : MethodAt(index)) is { } method)
                 {
                     // The frame of a fault has every register, also when a helper that the method called was refused.
                     bool allRegisters = frames.Count == 0 && (exact || runtimeFrame == ThreadWalk.FaultFrameName);
-                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, frame, allRegisters));
+                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, frame, allRegisters, Stale(method, frame.InstructionPointer), IsEmptied(method, MethodAt(index + 1))));
                 }
             }
         }
@@ -102,13 +109,23 @@ internal sealed class CrashStack
                 bool faulted = frames.Count == 0 && exact;
                 if (frame.Method is { } method)
                 {
-                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? refused!.Value : frame.InstructionPointer + 1, faulted, null, faulted));
+                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? refused!.Value : frame.InstructionPointer + 1, faulted, null, faulted, StaleObjects.None, emptied: false));
                 }
             }
         }
 
         return new CrashStack(frames, stop);
+
+        ClrMethod? MethodAt(int index) => index < live.Count ? runtime.GetMethodByInstructionPointer(live[index].InstructionPointer - 1) : null;
+
+        // Of a method that it suspends, the runtime keeps only the variables that are read after the await, but all of a debug
+        // build. It calls the method again to go on, from a stub of its own.
+        bool IsEmptied(ClrMethod method, ClrMethod? caller) => caller?.Name == "IL_STUB_AsyncResume" && !code.Compiled.BuiltForDebugging(method.Type.Module);
     }
+
+    // Whether a collection reports what the method that threw holds. The compiler makes all code of a debug build interruptible.
+    private static bool IsInterruptible(DumpSession session, ClrRuntime runtime, CodeReader code, ClrMethod method, ulong address) =>
+        GcInfoHeader.Of(session, runtime, address) is ({ Header: { } header }, var offset) ? header.IsInterruptibleAt(offset) : code.Compiled.BuiltForDebugging(method.Type.Module);
 
     /// <summary>
     /// The instruction that was refused, by the address that the exception kept; null when that is inside a call. Since

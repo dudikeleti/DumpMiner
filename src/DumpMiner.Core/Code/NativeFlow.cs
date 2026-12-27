@@ -25,7 +25,8 @@ namespace DumpMiner.Code;
 /// Whether a register gets its value next to where it is used: true of code that is whole, and of a part of code that the
 /// compiler did not optimize, which keeps no value in a register from one block to the next.
 /// </param>
-internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop, bool ownRegisters = true)
+/// <param name="stale">Where addresses of objects are from before a garbage collection.</param>
+internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop, bool ownRegisters = true, StaleObjects stale = StaleObjects.None)
 {
     /// <summary>Every register is the method's own: where an instruction faulted.</summary>
     public const int AllRegisters = (1 << X64Registers.Count) - 1;
@@ -431,14 +432,15 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
             return null;
         }
 
-        if (place.IsRegister)
-        {
-            _ = registers.TryGet(place.Register, out ulong value);
-            return value;
-        }
-
-        return Read(place.Address, place.Size);
+        return !place.IsRegister ? Read(place.Address, place.Size)
+            : !registers.TryGet(place.Register, out ulong value) || (stale != StaleObjects.None && CanBeObject(value)) ? null
+            : value;
     }
+
+    // Whether a number can be the address of an object: a small one is not, nor is one of the thread's stack.
+    private bool CanBeObject(ulong value) => value >= NativeFaults.NullPage && !IsOnStack(value);
+
+    private bool IsOnStack(ulong address) => registers is not null && address - registers.StackPointer + MaxFrameBytes <= 2 * MaxFrameBytes;
 
     // The instructions that can have run from the one at a position, itself included, until the method stopped.
     private HashSet<int> After(int index)
@@ -681,7 +683,9 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     {
         Span<byte> bytes = stackalloc byte[sizeof(ulong)];
         bytes.Clear();
-        return memory.Read(address, bytes[..size]) == size ? BitConverter.ToUInt64(bytes) : null;
+        return memory.Read(address, bytes[..size]) != size ? null
+            : BitConverter.ToUInt64(bytes) is var value && stale == StaleObjects.InRegistersAndStack && IsOnStack(address) && CanBeObject(value) ? null
+            : value;
     }
 
     private static ulong Truncated(ulong value, int size) => size >= sizeof(ulong) ? value : value & ((1UL << (size * 8)) - 1);
@@ -693,6 +697,22 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     {
         public bool IsRegister => Register >= 0;
     }
+}
+
+/// <summary>
+/// Where a frame has addresses of objects from before a garbage collection. One moves objects, and writes their new addresses
+/// only where code that goes on will look for them.
+/// </summary>
+internal enum StaleObjects
+{
+    /// <summary>Nowhere: there was none since.</summary>
+    None,
+
+    /// <summary>In the registers. Code that is not optimized keeps on the stack what it needs later, and the collection wrote the new addresses there.</summary>
+    InRegisters,
+
+    /// <summary>Also on the stack: in optimized code, and where an exception ended code that cannot be interrupted there.</summary>
+    InRegistersAndStack,
 }
 
 /// <summary>Where native code got a value.</summary>

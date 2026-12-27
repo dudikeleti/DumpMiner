@@ -59,7 +59,7 @@ internal static class FaultingValueText
             ValueSourceKind.Argument => $"the argument {name}{of}",
             ValueSourceKind.Local => $"the local variable {name}{of}",
             ValueSourceKind.Captured => $"the captured variable {name}{of}",
-            ValueSourceKind.Return => $"what {name} returned",
+            ValueSourceKind.Return => $"what {name} gave back",
             ValueSourceKind.Cast => $"an object that is no {name}",
             var other => $"{Words(other)} {name}{of}",
         };

@@ -217,7 +217,7 @@ describe('what was null or zero', () => {
         expect(
             textWith({ missing: 'zero', source: null, sources: [returned], from: 'a.Count - b.Count', basis: ['only-candidate'], setSince: true }),
         ).toContain(
-            'quotas["images"].Limit was zero in Cache.Add.The zero came from what Prices.Find returned.' +
+            'quotas["images"].Limit was zero in Cache.Add.The zero came from what Prices.Find gave back.' +
                 'That is the result of a.Count - b.Count. The dump does not show which part of it was zero.' +
                 'How this is known: nothing else in the statement can throw this exception. It has a value in the dump, so the program set one after the exception was thrown.',
         );

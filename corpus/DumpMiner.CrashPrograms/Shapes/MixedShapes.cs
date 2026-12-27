@@ -81,6 +81,23 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(TitleOfStatic), () => { Table.Last = new() { Owner = new() }; TitleOfStatic(new(), 1); }, Field("Card.Title").AsKey()),
         Null(nameof(NameAfterStoredText), () => NameAfterStoredText(new Customer[2], new(), 1), Field("Customer.Name").AsKey()),
         Null(nameof(OwnerAfterStoredText), () => OwnerAfterStoredText(new Customer[2], new Table().Guest, 1), Argument("guest").AsKey(), Field("Table.Guest")),
+        Null(nameof(LevelInBooth), () => LevelInBooth(new() { Booth = new() }, 1), Field("Seat.Guest").AsKey()),
+        Null(nameof(NameAfterGrid), () => NameAfterGrid(new Customer[,] { { new() }, { new() } }, new(), 1), Field("Order.Customer").AsKey()),
+        Null(nameof(GuestBeforeCapitals), () => GuestBeforeCapitals(new() { Number = 1 }, new() { Note = "n" }, 1), Field("Seat.Guest").AsKey()),
+        Null(nameof(NoteBeforeLevel), () => NoteBeforeLevel(new() { Customer = new() }, new() { Orders = { Order.Sample() } }, 1), Field("Line.Note").AsKey(), Field("Customer.Name")),
+        Null(nameof(KeeperPassedOn), () => KeeperPassedOn(new(), 1), Argument("keeper", "Usher.Show").Or(Field("Cabin.Keeper")).AsKey()),
+        Null(nameof(QuantityInSpan), () => QuantityInSpan(new() { Customer = new() { Orders = { null } } }, Order.Sample(), 1), Return("System.Span<T>.get_Item").Or(Element("Customer.Orders[0]")).AsKey()),
+        Null(nameof(CountInPassedRow), () => CountInPassedRow(4, new() { Nodes = new Node[2] }, new() { Nodes = [null, new()] }, 1), Element("Node.Nodes[1]").AsKey()) with { Expression = "first.Nodes[1]" },
+        Null(nameof(LengthBySeenClass), () => LengthBySeenClass(new() { Host = new FrontHost() }, 1), Field("FrontHost.Sign").AsKey()),
+        Null(nameof(LineOverAwait), () => LineOverAwait(WithoutSecondLine(), new() { Parent = new() { Home = new() { City = "c" } } }, 1).GetAwaiter().GetResult(), Local("line"), Element("Order.Lines[1]").AsKey()) with { HeldAtThrow = true },
+        Null(nameof(OrderOfAwaited), () => OrderOfAwaited(new() { Orders = { new() { Customer = new() { Orders = { null } } } } }).GetAwaiter().GetResult(), Element("Customer.Orders[0]").AsKey()) with { HeldAtThrow = true },
+        Null(nameof(NoteOverAwaits), () => NoteOverAwaits(WithoutNote(), Order.Sample(), 1).GetAwaiter().GetResult(), Local("note"), Field("Line.Note").AsKey()) with { HeldAtThrow = true },
+        Null(nameof(Pouch<int>.NoteInCapitals), () => new Pouch<int>().NoteInCapitals(1, Order.Sample(), new() { Product = new() { Title = "p" } }), Field("Line.Note").AsKey()),
+        Null(nameof(NameInSpan), () => NameInSpan(new(), new() { Customer = new() }, 1), Return("System.Span<T>.get_Item").Or(Field("Customer.Name")).AsKey()),
+        Null(nameof(LevelReadVolatile), () => LevelReadVolatile(new(), new()), Local("last"), Field("Order.Customer").AsKey()),
+        Null(nameof(CapturedNextToKey), () => Drain(CapturedNextToKey(new(), 1)), Captured("last"), Field("Order.Customer").AsKey()),
+        Null(nameof(QuantityAfterText), () => QuantityAfterText(Order.Sample(), Order.Sample(), new() { Orders = { null } }, 1).GetAwaiter().GetResult(), Local("last"), Return("MixedShapes.Later").Or(Element("Customer.Orders[0]")).AsKey()) with { HeldAtThrow = true },
+        Null(nameof(LevelOfExchanged), () => LevelOfExchanged(new(), new()), Local("last"), Return("System.Threading.Interlocked.Exchange").Or(Field("Order.Customer")).AsKey()),
         Null(nameof(AddressOfNewOrOwn), () => AddressOfNewOrOwn(new() { Customer = new() }, Order.Sample(), 1), Field("Customer.Address").AsKey()),
         Null(nameof(NameNothingNeeds), () => NameNothingNeeds(Ring(), 2), Local("last"), Field("Node.Prop").AsKey()),
         Null(nameof(FieldAfterSecondItem), () => FieldAfterSecondItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
@@ -326,6 +343,8 @@ public sealed class MixedShapes : ShapeSet
 
     private static Order WithoutSecondLine() => new() { Lines = [new(), null] };
 
+    private static Order WithoutNote() => new() { Lines = [new(), new()] };
+
     private static Order WithoutTitle() => new() { Lines = [new(), new() { Product = new() }] };
 
     private static Customer WithCountry() => new() { Name = "c", Address = new() { Street = "s", Country = new() { Code = "d" } } };
@@ -365,6 +384,167 @@ public sealed class MixedShapes : ShapeSet
     }
 
     private static string Both(object first, object second) => first + "" + second;
+
+    // A struct in an object that a getter gives back.
+    [MethodImpl(OnTheStack)]
+    private static string LevelInBooth(Table table, int number) => "" + table.Booth.Seat.Guest.Level + table.Find(number).Title.Length;
+
+    // The runtime makes a method that reads an array of two dimensions. A small dump does not say which method a call went to, so
+    // that a value of the array and one of a getter look the same.
+    [MethodImpl(OnTheStack)]
+    private static string NameAfterGrid(Customer[,] guests, Order order, int number) => "" + guests[number, 0].Level + order.Customer.Name;
+
+    // The library's own code gives itself null, which is not what the program had.
+    [MethodImpl(OnTheStack)]
+    private static string GuestBeforeCapitals(Seat seat, Line line, int number)
+    {
+        string text = "";
+        for (int i = 0; i < 2; i++)
+        {
+            text += "" + seat.Guest.ToString() + line.Note.ToUpperInvariant();
+        }
+
+        return text + number;
+    }
+
+    // The compiler reads what the new object got from where it was. Without the program's code nothing says that, and then the
+    // list that a getter gives back seems the only one that can have what is missing.
+    [MethodImpl(OnTheStack)]
+    private static string NoteBeforeLevel(Order order, Customer guest, int number) =>
+        "" + new Line { Note = order.Customer.Name, Count = number }.Note.Substring(1) + guest.Orders[0].Customer.Level;
+
+    // What a method gave back is not the object that the same line makes, though both have something at the same place. The
+    // compiler knows whose method the interface's is, and the line does not say it.
+    [MethodImpl(OnTheStack)]
+    private static string KeeperPassedOn(Table table, int number) =>
+        ((IUsher)new Usher()).Show(table.Cabin(number).Keeper, Filled(new()), number);
+
+    private static Basket Filled(Basket basket)
+    {
+        basket.Names.Add("n");
+        return basket;
+    }
+
+    // The compiler writes the read of a span in place of the call also where it does not optimize.
+    [MethodImpl(OnTheStack)]
+    private static string QuantityInSpan(Order first, Order second, int number)
+    {
+        Span<Order> orders = new[] { Order.Sample(), first.Customer.Orders[0] };
+        return "" + orders[number].Quantity + second.Lines[1].ToString();
+    }
+
+    // A method gets the address of the caller's variable, and what the address leads to is not the object that has the row.
+    [MethodImpl(OnTheStack)]
+    private static string CountInPassedRow(int? level, in Node first, Node second, int number) =>
+        "" + second.Nodes[1].Short + first.Nodes[1].Count + (level ?? number);
+
+    // The line does not say whose method it is. The compiler has seen that and puts it here, next to the list that the line fills.
+    [MethodImpl(OnTheStack)]
+    private static string LengthBySeenClass(Booth booth, int number) => "" + booth.HostOf(number).Welcome(Filled(new()), number);
+
+    // A reference to where the value is, which the compiler reads through in place of the call that gave it.
+    [MethodImpl(OnTheStack)]
+    private static string NameInSpan(Customer guest, Order order, int number)
+    {
+        Span<string> names = new[] { "n", guest.Name };
+        return "" + order.Customer.Level + names[number].Substring(1) + order.Customer.Address.City;
+    }
+
+    // The compiler can write this read in place of the call, and it can leave the call, also where it does not optimize.
+    [MethodImpl(OnTheStack)]
+    private static string LevelReadVolatile(Order order, Table table)
+    {
+        Customer last = order.Customer;
+        return "" + Volatile.Read(ref last).Name + new[] { table.Guest.Name }.Length;
+    }
+
+    // A call gets the variable's address, and the variable has what the call gave back.
+    [MethodImpl(OnTheStack)]
+    private static string LevelOfExchanged(Order order, Table table)
+    {
+        Customer last = order.Customer;
+        last = Interlocked.Exchange(ref last, new());
+        return "" + last.Level + table.Guest.Level;
+    }
+
+    // The compiler puts the lambda there that most calls ran. Only the delegate tells which one it was, and not where it has moved.
+    private static IEnumerable<string> CapturedNextToKey(Order order, int number)
+    {
+        s_text = "" + order.Quantity;
+        Customer last = order.Customer;
+        Func<int, string> show = at => at + "" + last.ToString();
+        if (number > 90)
+        {
+            yield return "more";
+        }
+
+        yield return Longer("" + show(number), s_text);
+    }
+
+    private static void Drain(IEnumerable<string> lines)
+    {
+        foreach (string _ in lines)
+        {
+        }
+    }
+
+    private static string Longer(string text, string other) => other.Length > 100 ? text : text + other;
+
+    // One method gives back what every task had, and the map can give the code after the second to the statement of the first.
+    private static async Task<string> QuantityAfterText(Order first, Order second, Customer guest, int number)
+    {
+        number = await Later(number);
+        Keep("" + (await Soon(second.Customer.Name)).Substring(1) + number, number);
+        Order last = await Later(guest.Orders[0]);
+        return "" + last.Quantity + first.Quantity;
+    }
+
+    // What a method keeps over an await is what it still needs, and the other variables have nothing after it.
+    private static async Task<string> LineOverAwait(Order order, Customer guest, int number)
+    {
+        var (line, other) = (order.Lines[1], guest);
+        Keep("" + other.Level, number);
+        return "" + (await Later(guest.Parent.Home)).City + line.ToString();
+    }
+
+    private static async Task<string> OrderOfAwaited(Customer guest)
+    {
+        Order last = await Later(guest.Orders[0]);
+        return "" + last.Customer.Orders[0].ToString();
+    }
+
+    // What the method kept is an object of its own, and what is loaded from there was not loaded from where the line says.
+    private static async Task<string> NoteOverAwaits(Order first, Order second, int number)
+    {
+        string note = first.Lines[1].Note;
+        await Later(number).ConfigureAwait(false);
+        await Task.Yield();
+        await Task.Yield();
+        using var open = new MemoryStream();
+        return "" + Same(second.Customer).ToString() + note.Substring(1) + second.Customer.ToString() + second.Lines[1].Note + open.Length;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static T Same<T>(T value) => value;
+
+    private static async ValueTask<T> Soon<T>(T value)
+    {
+        if (s_total < 0)
+        {
+            await Task.Yield();
+        }
+
+        return value;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    internal static void Keep(string text, int number) => s_text = text + number;
+
+    private static async Task<T> Later<T>(T value)
+    {
+        await Task.Yield();
+        return value;
+    }
 
     // The code before the statement ends in a call that stores the text. The method came around it, with a register that has null
     // where that call gets the place to store at, so that the call looks refused.
@@ -1031,6 +1211,13 @@ public sealed class Bin
 public sealed class Pouch<T>
 {
     public T Kept { get; set; }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string NoteInCapitals(int number, Order order, Line line)
+    {
+        MixedShapes.Keep("" + line.Product.Title.Replace("a", "b"), number);
+        return typeof(T).Name + "" + order.Customer.Level + order.Customer.Address.City + line.Note.ToUpperInvariant();
+    }
 }
 
 public sealed class Sheet
@@ -1083,6 +1270,52 @@ public struct Card
     public string Title;
 }
 
+public sealed class Cabin
+{
+    public Customer Keeper;
+}
+
+public sealed class Basket
+{
+    public List<string> Names { get; } = [];
+}
+
+public interface IUsher
+{
+    string Show(Customer keeper, Basket basket, int number);
+}
+
+public sealed class Usher : IUsher
+{
+    public string Show(Customer keeper, Basket basket, int number) => "" + basket.Names.Count + keeper.Level + number;
+}
+
+public abstract class Host
+{
+    public abstract int Welcome(Basket basket, int number);
+}
+
+public sealed class FrontHost : Host
+{
+    public string Sign;
+
+    public override int Welcome(Basket basket, int number) => Sign.Length + basket.Names.Count + number;
+}
+
+public sealed class NightHost : Host
+{
+    public override int Welcome(Basket basket, int number) => number;
+}
+
+public sealed class Booth
+{
+    public Seat Seat;
+    public Host Host;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Host HostOf(int number) => number > 90 ? null : Host;
+}
+
 public sealed class Table
 {
     public static Card Last { get; set; }
@@ -1091,10 +1324,15 @@ public sealed class Table
 
     public Customer Guest { get; set; }
 
+    public Booth Booth { get; set; }
+
     public Task<Card> Taken { get; set; } = Task.FromResult<Card>(new() { Owner = new(), Title = "taken" });
 
     public Task<Seat> Reserved { get; set; } = Task.FromResult<Seat>(new() { Guest = new() { Address = new() } });
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Card Find(int number) => new() { Owner = new(), Title = "card " + number };
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Cabin Cabin(int number) => new() { Keeper = number > 90 ? Guest : null };
 }

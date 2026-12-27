@@ -296,6 +296,15 @@ internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule 
     /// <summary>Whether it is an instantiation over reference types and type parameters alone.</summary>
     public bool OverParameters { get; init; }
 
+    /// <summary>The type of its elements; null for one that is not an array.</summary>
+    public DeclaredType? Element { get; init; }
+
+    /// <summary>The types that a generic type is made with; empty for any other type.</summary>
+    public ImmutableArray<DeclaredType> Arguments { get; init; } = [];
+
+    /// <summary>Which type parameter of the type or the method it is, from 0; null for any other type.</summary>
+    public int? Parameter { get; init; }
+
     /// <summary>Whether it is a type parameter, or is made from one, so that its name says less than the type of a value does.</summary>
     public bool NamesParameter { get; init; }
 
@@ -358,9 +367,9 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
     public DeclaredType GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) =>
         reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
 
-    public DeclaredType GetSZArrayType(DeclaredType elementType) => new($"{elementType.Name}[]", ClrElementType.SZArray, module, 0) { NamesParameter = elementType.NamesParameter };
+    public DeclaredType GetSZArrayType(DeclaredType elementType) => new($"{elementType.Name}[]", ClrElementType.SZArray, module, 0) { Element = elementType, NamesParameter = elementType.NamesParameter };
 
-    public DeclaredType GetArrayType(DeclaredType elementType, ArrayShape shape) => new($"{elementType.Name}[{new string(',', shape.Rank - 1)}]", ClrElementType.Array, module, 0) { NamesParameter = elementType.NamesParameter };
+    public DeclaredType GetArrayType(DeclaredType elementType, ArrayShape shape) => new($"{elementType.Name}[{new string(',', shape.Rank - 1)}]", ClrElementType.Array, module, 0) { Element = elementType, NamesParameter = elementType.NamesParameter };
 
     public DeclaredType GetByReferenceType(DeclaredType elementType) => new($"{elementType.Name}&", ClrElementType.ByRef, module, 0) { NamesParameter = elementType.NamesParameter };
 
@@ -392,6 +401,7 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
 
         return new(string.Join('+', parts), genericType.Kind, module, genericType.Kind == ClrElementType.Class ? genericType.Token : 0)
         {
+            Arguments = typeArguments,
             OverReferences = typeArguments.All(static a => a.IsReference),
             OverParameters = typeArguments.All(static a => a.IsReference || a.Kind is ClrElementType.Var or ClrElementType.MVar),
             NamesParameter = typeArguments.Any(static a => a.NamesParameter),
@@ -405,7 +415,7 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
         Parameter(ofMethod, index, ClrElementType.MVar);
 
     private DeclaredType Parameter(GenericParameterHandleCollection parameters, int index, ClrElementType kind) =>
-        new(index < parameters.Count ? metadata.GetString(metadata.GetGenericParameter(parameters[index]).Name) : $"!{index}", kind, module, 0) { NamesParameter = true };
+        new(index < parameters.Count ? metadata.GetString(metadata.GetGenericParameter(parameters[index]).Name) : $"!{index}", kind, module, 0) { Parameter = index, NamesParameter = true };
 
     private DeclaredType Primitive(string name, ClrElementType kind) => new(name, kind, module, 0);
 

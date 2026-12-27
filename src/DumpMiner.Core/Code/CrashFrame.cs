@@ -16,6 +16,8 @@ internal sealed class CrashFrame
     private const long MaxSampledBytes = 1 << 16;
 
     private readonly DumpSession _session;
+    private readonly StaleObjects _stale;
+    private readonly bool _emptied;
     private readonly ClrRuntime _runtime;
     private readonly Lazy<ILFlow?> _flow;
     private readonly Lazy<NativeCode?> _native;
@@ -26,6 +28,7 @@ internal sealed class CrashFrame
     private readonly Lazy<HashSet<int>> _mapped;
     private readonly Lazy<bool> _optimized;
     private readonly Lazy<bool> _lacksMap;
+    private readonly Lazy<int> _waits;
 
     /// <summary>Creates the frame.</summary>
     /// <param name="session">The open dump.</param>
@@ -36,7 +39,9 @@ internal sealed class CrashFrame
     /// <param name="faulted">Whether the instruction at <paramref name="address"/> itself failed.</param>
     /// <param name="live">The frame's registers and variables; null when it is no longer on the stack, or runs on since.</param>
     /// <param name="allRegisters">Whether those are all of its registers: a method that was called does not keep them all.</param>
-    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live, bool allRegisters)
+    /// <param name="stale">Where the frame has old addresses of objects if its code is not optimized. Optimized code has them on the stack too.</param>
+    /// <param name="emptied">Whether the frame has nothing left in the variables that it does not read after an await.</param>
+    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live, bool allRegisters, StaleObjects stale, bool emptied)
     {
         _session = session;
         _runtime = runtime;
@@ -44,12 +49,15 @@ internal sealed class CrashFrame
         Address = address;
         Faulted = faulted;
         Live = live;
+        _stale = stale;
+        _emptied = emptied;
         _flow = new(() => reader.Method(method) is { } il ? ILFlow.Of(reader, il) : null, LazyThreadSafetyMode.None);
         _native = new(() => NativeCode.At(session, runtime, method.Type.Module, address, returns: !faulted), LazyThreadSafetyMode.None);
         _nativeFlow = new(() => Follow(allRegisters), LazyThreadSafetyMode.None);
         _statement = new(FindStatement, LazyThreadSafetyMode.None);
         _stopped = new(FindStopped, LazyThreadSafetyMode.None);
         _mapped = new(FindMapped, LazyThreadSafetyMode.None);
+        _waits = new(FindWaits, LazyThreadSafetyMode.None);
         _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
         _straight = new(RunsStraight, LazyThreadSafetyMode.None);
         _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
@@ -173,6 +181,13 @@ internal sealed class CrashFrame
         }
     }
 
+    /// <summary>
+    /// Whether the method can have waited for a task after the operation at <paramref name="from"/>, or after its start when that
+    /// is null, and before the one at <paramref name="to"/>, so that the runtime suspended it there.
+    /// </summary>
+    public bool CanWait(int? from, int to) => TakesContinuation && Flow is { } flow && Enumerable.Range(0, flow.Method.Operations.Count)
+        .Any(i => IsAwait(i) && (from is not { } start || flow.Reaches(start, i)) && flow.Reaches(i, to, without: from ?? -1));
+
     /// <summary>What the runtime's data access library reads an argument or a local variable as, where the frame stopped.</summary>
     public DumpValue Variable(ILExpression variable)
     {
@@ -187,8 +202,16 @@ internal sealed class CrashFrame
             ILLocal local => (Live.ReadLocals, local.Index, local.Index < method.Locals.Length ? method.Locals[local.Index] : null),
             _ => (null, 0, null),
         };
-        return variables is not null && index < variables.Count && variables[index] is { Bytes: { } bytes } read ? Value(read, bytes, declared) : DumpValue.Unknown;
+        DumpValue value = variables is not null && index < variables.Count && variables[index] is { Bytes: { } bytes } read ? Value(read, bytes, declared) : DumpValue.Unknown;
+
+        // One that still has an object was not emptied.
+        return value is { Kind: DumpValueKind.Something } or { Kind: DumpValueKind.Reference, Bits: not 0 } || !IsLeftBehind(variable) ? value : DumpValue.Unknown;
     }
+
+    // Whether the frame no longer has what the statement read before it waited for a task.
+    private bool IsLeftBehind(ILExpression variable) => _emptied && Statement is (var start, var end) && Flow is { } flow
+        && (variable switch { ILArgument argument => argument.Index, ILLocal local => flow.Method.ArgumentCount + local.Index, _ => -1 }) is >= 0 and var position
+        && Enumerable.Range(start, end - start).Where(IsAwait).Take(_waits.Value).Any(i => !flow.LiveAt(i + 1)[position]);
 
     /// <summary>What an argument that came in a register was, when the frame still has it in some register or on its stack.</summary>
     public DumpValue Passed(int register, ILArgument argument)
@@ -214,15 +237,15 @@ internal sealed class CrashFrame
         if ((variable.Flags & (DacValueFlags.Reference | DacValueFlags.String | DacValueFlags.Array)) != 0
             || declared?.IsReference == true)
         {
-            return DumpValue.Reference(bits);
+            return bits != 0 && Stale == StaleObjects.InRegistersAndStack ? DumpValue.Something : DumpValue.Reference(bits);
         }
 
         return declared?.Kind switch
         {
             // Of optimized code, the library can name a place on the stack where the struct is not.
-            ClrElementType.Struct => variable.Home is { } home && !IsOptimized ? new DumpValue(DumpValueKind.Struct, home) : DumpValue.Unknown,
+            ClrElementType.Struct => variable.Home is { } home && !IsOptimized ? new DumpValue(DumpValueKind.Struct, home, IsStale: Stale == StaleObjects.InRegistersAndStack) : DumpValue.Unknown,
             // The this of a struct's method is where the struct is.
-            null => (variable.Flags & DacValueFlags.Pointer) != 0 ? new DumpValue(DumpValueKind.Struct, bits) : DumpValue.Unknown,
+            null => (variable.Flags & DacValueFlags.Pointer) != 0 && (Stale != StaleObjects.InRegistersAndStack || _runtime.Heap.GetSegmentByAddress(bits) is null) ? new DumpValue(DumpValueKind.Struct, bits) : DumpValue.Unknown,
             { } kind => Number(bits, kind),
         };
     }
@@ -240,6 +263,8 @@ internal sealed class CrashFrame
         _ => DumpValue.Unknown,
     };
 
+    private StaleObjects Stale => _stale != StaleObjects.None && IsOptimized ? StaleObjects.InRegistersAndStack : _stale;
+
     // An address of the instruction the frame stopped at.
     private ulong Kept => Faulted ? Address : Address - 1;
 
@@ -249,7 +274,7 @@ internal sealed class CrashFrame
     private NativeFlow? Follow(bool allRegisters)
     {
         return Native is { } native && Stop is >= 0 and var stop
-            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, allRegisters ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized)
+            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, allRegisters ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized, Stale)
             : null;
     }
 
@@ -302,15 +327,20 @@ internal sealed class CrashFrame
         return false;
     }
 
-    // The operations that the runtime's map has machine code of, by position.
-    private HashSet<int> FindMapped()
-    {
-        return Flow is { Method: var method } && _session.Dac is { } dac ? [.. MappedOffsets(dac).Select(method.IndexOf).Where(i => i >= 0 && !Suspends(i))] : [];
+    // How many awaits of the statement come before where the frame stopped: at most, when its machine code is not known. Code
+    // that is not optimized keeps their order.
+    private int FindWaits() => Native is { IsWhole: true } native && Stop is >= 0 and var stop && _session.Dac is { } dac && dac.IlOffset(Kept) is >= 0 and var statement
+        ? Enumerable.Range(0, stop).Count(i => native.CanSuspend(i) && dac.IlOffset(native.Instructions[i].NextIP - 1) == statement)
+        : int.MaxValue;
 
-        // The code that suspends the method, at the end of its native code, has entries too: each in the middle of a statement.
-        bool Suspends(int operation) => TakesContinuation
-            && Flow.CallAt(operation) is { Method: { Type: "System.Runtime.CompilerServices.AsyncHelpers", Name: var name } } && name.Contains("Await", StringComparison.Ordinal);
-    }
+    // The operations that the runtime's map has machine code of, by position. The code that suspends the method, at the end of
+    // its native code, has entries too, each in the middle of a statement.
+    private HashSet<int> FindMapped() =>
+        Flow is { Method: var method } && _session.Dac is { } dac ? [.. MappedOffsets(dac).Select(method.IndexOf).Where(i => i >= 0 && !IsAwait(i))] : [];
+
+    // Whether an operation waits for a task in a method that the runtime itself suspends.
+    private bool IsAwait(int operation) => TakesContinuation
+        && Flow?.CallAt(operation) is { Method: { Type: "System.Runtime.CompilerServices.AsyncHelpers", Name: var name } } && name.Contains("Await", StringComparison.Ordinal);
 
     private (int, int)? FindStopped() => Statement is (var start, var end) && Flow is { } flow && flow.OpenBranch(end) is { } branch ? (start, branch + 1) : Statement;
 

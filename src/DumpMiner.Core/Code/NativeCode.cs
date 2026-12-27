@@ -23,6 +23,7 @@ internal sealed class NativeCode
 
     // What a method returns is in rax, and the second half of a struct on Unix in rdx.
     private const int Rax = 0;
+    private const int Rcx = 1;
     private const int Rdx = 2;
 
     private const uint MaxBytes = 1 << 20;
@@ -405,6 +406,28 @@ internal sealed class NativeCode
     }
 
     public bool IsCall(int index) => _writes[index].Calls;
+
+    /// <summary>
+    /// Whether a call can suspend the method that makes it. In rcx, such a call also returns what the method is to go on from
+    /// later, and the code looks there right after it.
+    /// </summary>
+    public bool CanSuspend(int call)
+    {
+        for (int i = call + 1; IsCall(call) && i < Instructions.Count && !IsCall(i); i++)
+        {
+            if ((_reads[i] & (1 << Rcx)) != 0)
+            {
+                return true;
+            }
+
+            if (Writes(i, Rcx) || Instructions[i].FlowControl != FlowControl.Next)
+            {
+                return false;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>The register that passes a call's argument, counting from 0 those that are no struct and no fraction; null for one passed on the stack.</summary>
     public int? Argument(int index) => index < _arguments.Length ? _arguments[index] : null;
