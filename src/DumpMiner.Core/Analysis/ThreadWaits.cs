@@ -86,7 +86,9 @@ internal sealed class ThreadWaits
     private readonly Dictionary<ulong, ClrThread> _byAddress = [];
     private readonly Dictionary<ulong, List<ThreadWait>> _waits = [];
     private readonly List<(ClrThread Thread, string File)> _signalsNotRead = [];
+    private readonly List<(ClrThread Thread, string File)> _joinsNotRead = [];
     private readonly Dictionary<ulong, (ClrObject Lock, List<ClrThread> Waiters)> _passing = [];
+    private SignalCode? _code;
 
     /// <param name="runtime">The runtime.</param>
     /// <param name="session">The open dump, whose code tells whether a wait has a timeout; null when a test has none.</param>
@@ -145,6 +147,7 @@ internal sealed class ThreadWaits
         AddStaticConstructors(uninitialized, activities);
         AddTasks(activities, cancellationToken);
         AddSignals(activities, cancellationToken);
+        AddJoinsNotRead(activities);
         Circles = ReadCircles();
     }
 
@@ -163,6 +166,12 @@ internal sealed class ThreadWaits
     /// has, so whether one of the others gives the signal is not known, each with the file that has the code.
     /// </summary>
     public IReadOnlyList<(ClrThread Thread, string File)> SignalsNotRead => _signalsNotRead;
+
+    /// <summary>
+    /// The threads that others wait for and that wait for another thread to end, which only their code could name, but
+    /// neither the dump nor this machine has it, each with the file that does.
+    /// </summary>
+    public IReadOnlyList<(ClrThread Thread, string File)> JoinsNotRead => _joinsNotRead;
 
     /// <summary>The waits of a thread for other threads.</summary>
     public IReadOnlyList<ThreadWait> Of(ClrThread thread) => _waits.GetValueOrDefault(thread.Address) ?? [];
@@ -332,11 +341,10 @@ internal sealed class ThreadWaits
         }
 
         ILookup<ulong, ulong> waiters = _waits.Values.SelectMany(static w => w).ToLookup(static w => w.On.Address, static w => w.Waiter.Address);
-        SignalCode? code = null;
         foreach (ThreadActivity activity in activities.Where(a => a is { Blocking: Blocking.Wait, WaitsForTask: false, Caller: not null } && waiters.Contains(a.Thread.Address)).ToList())
         {
             cancellationToken.ThrowIfCancellationRequested();
-            code ??= new SignalCode(_session, _runtime);
+            SignalCode code = _code ??= new SignalCode(_session, _runtime);
             if (_waits.ContainsKey(activity.Thread.Address))
             {
                 continue;
@@ -403,8 +411,10 @@ internal sealed class ThreadWaits
     }
 
     /// <summary>
-    /// The thread whose end another one waits for: up to .NET 10, and on Windows, the frames of <c>Thread.Join</c> refer to
-    /// its <c>Thread</c> object; from .NET 11 on, elsewhere, to the handle of the event that it sets when it ends.
+    /// The thread whose end another one waits for: up to .NET 10 the frames of <c>Thread.Join</c> refer to its <c>Thread</c>
+    /// object; from .NET 11 on, outside Windows, to the handle of the event that it sets when it ends. On Windows they then
+    /// wait for a copy of the operating system's handle, which nothing in the dump ties to a thread: the object's address
+    /// may be left in their memory, and otherwise the calling method tells (see <see cref="NamedByCaller"/>).
     /// </summary>
     private void AddJoin(ThreadActivity activity)
     {
@@ -425,7 +435,7 @@ internal sealed class ThreadWaits
 
                 return values;
             }) ?? [];
-            joined = Joined(words);
+            joined = Joined(words) ?? Joined(NamedByCaller(activity));
         }
 
         if (joined is not null)
@@ -451,6 +461,33 @@ internal sealed class ThreadWaits
             }
 
             return only;
+        }
+    }
+
+    /// <summary>
+    /// What the frame of the method that called <c>Thread.Join</c> tells of the thread it joins: what the fields that its code
+    /// takes the thread from have in the objects that the frame refers to; where a variable has it, those objects.
+    /// </summary>
+    private HashSet<ulong> NamedByCaller(ThreadActivity activity)
+    {
+        if (_session is null || activity.Caller is not { } caller || (_code ??= new SignalCode(_session, _runtime)).JoinedOn(caller) is not { } fields)
+        {
+            return [];
+        }
+
+        IEnumerable<ClrObject> held = fields is [{ IsStatic: true }, ..] ? [default] : activity.Roots().Where(r => r.Index == activity.CallerIndex).Select(static r => r.Object);
+        return [.. fields.Aggregate(held, (from, field) => from.Select(o => _code.ValueOf(field, o)).OfType<ClrObject>()).Select(static o => o.Address)];
+    }
+
+    private void AddJoinsNotRead(IReadOnlyList<ThreadActivity> activities)
+    {
+        HashSet<ulong> waitedFor = [.. All.Select(static w => w.On.Address)];
+        foreach (ThreadActivity activity in activities.Where(a => a is { Blocking: Blocking.Join, Caller: not null } && !_waits.ContainsKey(a.Thread.Address) && waitedFor.Contains(a.Thread.Address)))
+        {
+            if (_code?.MissingFile(activity.Caller!) is { } file)
+            {
+                _joinsNotRead.Add((activity.Thread, file));
+            }
         }
     }
 

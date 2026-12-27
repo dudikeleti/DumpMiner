@@ -21,6 +21,8 @@ public sealed class FrameReferencesTests
 
     public static TheoryData<string> SharedCases => [.. CorpusCase.IdsOf("live-calls")];
 
+    public static TheoryData<string> RetentionCases => [.. CorpusCase.IdsOf("retention-in-use")];
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     /// <param name="id">The case.</param>
@@ -45,9 +47,9 @@ public sealed class FrameReferencesTests
                         : session.Dac!.CodeHeaderAt(f.InstructionPointer) is null);
             }
 
-            string[] expected = Findings(corpusCase, corpusCase.DumpPath);
+            string[] expected = Findings(corpusCase, corpusCase.DumpPath, "DM0101", "DM0109");
             Assert.NotEmpty(expected);
-            Assert.Equal(expected, Findings(corpusCase, copy));
+            Assert.Equal(expected, Findings(corpusCase, copy, "DM0101", "DM0109"));
         }
         finally
         {
@@ -92,6 +94,49 @@ public sealed class FrameReferencesTests
             Assert.Equal(
                 corpusCase.Facts["threads"]!.AsArray().Select(static t => HeapGraph.StackRootName(t!.GetValue<int>())),
                 heap.RootReferences.Where(r => r.Kind == RootKind.Stack && r.Object == switchboard).Select(static r => r.Name).Order());
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
+    // A frame can hold the address of an object that has moved since, where another one now is: here a part of the document
+    // that Sheet.Current has, which leads to all of it.
+    [Theory]
+    [MemberData(nameof(RetentionCases))]
+    public void A_word_that_a_frame_may_be_done_with_takes_nothing_from_the_field_that_leads_to_the_object(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            ulong attribute;
+            using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation))
+            {
+                ClrRuntime runtime = session.Runtime!;
+                attribute = runtime.Heap.EnumerateObjects().Last(static o => o.Type?.Name == "System.Xml.Linq.XAttribute" && !o.ReadObjectField("parent").IsNull).Address;
+                ClrStackFrame frame = runtime.Threads.SelectMany(static t => ThreadWalk.Frames(t)).First(static f => f.Method is { Name: "Arrange" or "Run" } method && method.Type.Name!.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal));
+                File.Copy(corpusCase.DumpPath, copy);
+                DumpMemory.Write(copy, frame.StackPointer, attribute);
+            }
+
+            DumpMemory.Hide(copy, GCInformation(corpusCase, start: true));
+
+            using (var changed = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation))
+            {
+                HeapRoot left = Assert.Single(new HeapGraph(changed.Runtime!, Cancellation, session: changed).RootReferences, r => r.Object == attribute);
+                Assert.Equal((RootKind.Stack, true), (left.Kind, left.MayBeLeft));
+
+                // Who may hold the object is listed all the same.
+                using RootIndex index = RootIndex.Build(changed, Cancellation);
+                Assert.Equal(left.Name, Assert.Single(index.Referrers(attribute, new ReferrerOptions(), Cancellation).Roots!).Name);
+            }
+
+            string[] expected = Findings(corpusCase, corpusCase.DumpPath, "DM0102");
+            Assert.Equal(3, expected.Length);
+            Assert.Equal(expected, Findings(corpusCase, copy, "DM0102"));
         }
         finally
         {
@@ -157,9 +202,9 @@ public sealed class FrameReferencesTests
         IEnumerable<ulong> Callers(ClrThread thread) => ThreadWalk.Frames(thread).Where(f => f.StackPointer > frame.StackPointer).Select(static f => f.InstructionPointer);
     }
 
-    private static string[] Findings(CorpusCase corpusCase, string dump) =>
+    private static string[] Findings(CorpusCase corpusCase, string dump, params IEnumerable<string> rules) =>
     [
-        .. AnalysisRunner.CreateDefault().Analyze(dump, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0101", "DM0109" } }, Cancellation)
+        .. AnalysisRunner.CreateDefault().Analyze(dump, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = rules.ToHashSet() }, Cancellation)
             .Findings.Select(static f => $"{f.RuleId} {f.Severity} {f.Confidence} {f.Message.Text}"),
     ];
 

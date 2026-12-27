@@ -359,6 +359,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   shows all of them. SOS stops at the first one. ClrMD, which DumpMiner reads objects
   with, needs the table too: without it, no `string` field was known as one, and a field
   of a structure over numbers, such as an `int?`, had no type. It gets the same table now.
+- In a heap dump that .NET 10 writes on Windows, a word that a method had left on its stack
+  could take an object from the static field that holds it: the field then kept less alive
+  alone in `retained` and `whatif`, and DM0102 could miss it.
 - The desktop app's Async calls, in the plain view, counts a call that many
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of

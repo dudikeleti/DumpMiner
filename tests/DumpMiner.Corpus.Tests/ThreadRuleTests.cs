@@ -3,11 +3,13 @@
 
 using System.Collections.Frozen;
 using System.Globalization;
+using System.Reflection.Metadata;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Native;
 using DumpMiner.Rules;
@@ -190,13 +192,146 @@ public sealed class ThreadRuleTests
             return;
         }
 
-        AnalysisReport report = Analyze(corpusCase);
+        AssertCirclesFound(corpusCase, Analyze(corpusCase));
+    }
 
+    // On Windows, .NET 11's Thread.Join waits for a copy of the operating system's handle of the thread, so nothing but the
+    // calling method has the thread; its address can be left in the stack's memory, which differs from one run to the next.
+    // Elsewhere the thread's event names it. A copy of the dump without either has only what the calling method has, which
+    // for PaperUse is nothing: it joins the thread that another method returns.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_deadlock_through_a_join_is_found_by_the_method_that_joins(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario is not ("deadlock-mixed-waits" or "deadlock-through-signals") || corpusCase.RuntimeMajorVersion < 11)
+        {
+            return;
+        }
+
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy);
+            LeaveJoinedToCallers(corpusCase, copy);
+
+            AssertCirclesFound(corpusCase, AnalysisRunner.CreateDefault().Analyze(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = ThreadRules }, TestContext.Current.CancellationToken), mayMiss: "PaperUse");
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_join_that_only_missing_code_could_explain_is_said_to_be_unchecked(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "deadlock-mixed-waits" || corpusCase.RuntimeMajorVersion < 11)
+        {
+            return;
+        }
+
+        using var without = new DumpWithoutCode(corpusCase);
+        LeaveJoinedToCallers(corpusCase, without.Path);
+
+        AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(without.Path, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = ThreadRules }, TestContext.Current.CancellationToken);
+
+        int joins = corpusCase.Facts["circles"]!.AsArray().SelectMany(static c => c!["threads"]!.AsArray()).Single(static t => t!["name"]!.GetValue<string>() == "CourierStop")!["managedThreadId"]!.GetValue<int>();
+        CounterEvidence notChecked = Assert.Single(report.Evidence.Values.OfType<CounterEvidence>(), static e => e.Name == "joins-not-checked");
+        Assert.Equal(
+            $"Thread {joins} waits for another thread to end, and a deadlock through it is not reported: neither the dump nor this machine has the code of DumpMiner.Corpus.dll, which would show which one that is",
+            notChecked.Title);
+    }
+
+    // Takes out of a copy of a dump what tells whom a thread joins, but for what the methods that call Thread.Join have.
+    private static void LeaveJoinedToCallers(CorpusCase corpusCase, string copy)
+    {
+        List<ulong> named = [];
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrObject[] objects = [.. ThreadObjects.Read(dump.Runtime, dump.Runtime.EnumerateHandles(), TestContext.Current.CancellationToken).Values];
+            HashSet<ulong> addresses = [.. objects.Select(static o => o.Address)];
+            named.AddRange(objects.SelectMany(static o => o.Type!.Fields.Where(static f => f.Type?.Name == "System.Threading.ManualResetEvent").Select(f => f.GetAddress(o.Address))));
+            ThreadActivity[] joining = [.. new ThreadStacks(dump.Runtime, dac: null, TestContext.Current.CancellationToken).Activities.Where(static a => a.Blocking == Blocking.Join)];
+            Assert.NotEmpty(joining);
+            foreach (ThreadActivity activity in joining)
+            {
+                ulong caller = activity.Frames[activity.CallerIndex].StackPointer;
+                named.AddRange(activity.ReadCallStack<ulong[]>(dump.Runtime.DataTarget.DataReader, (stack, start) =>
+                {
+                    List<ulong> left = [];
+                    for (int at = 0; at + sizeof(ulong) <= stack.Length && start + (ulong)at < caller; at += sizeof(ulong))
+                    {
+                        if (addresses.Contains(BitConverter.ToUInt64(stack[at..])))
+                        {
+                            left.Add(start + (ulong)at);
+                        }
+                    }
+
+                    return [.. left];
+                }) ?? []);
+            }
+        }
+
+        named.ForEach(address => DumpMemory.Write(copy, address, 0));
+    }
+
+    // Where another of the method's variables could be taken for the one that has the thread, its frame can't tell.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_a_method_joins_is_read_from_its_code_only_where_its_frame_can_tell_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "deadlock-through-signals")
+        {
+            return;
+        }
+
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        var code = new CodeReader(session, runtime);
+        var signals = new SignalCode(session, runtime);
+        ClrModule module = runtime.EnumerateModules().First(static m => Path.GetFileName(m.Name) == "DumpMiner.Corpus.dll");
+        MetadataReader reader = code.Reader(module)!;
+        TypeDefinition shift = reader.GetTypeDefinition(reader.TypeDefinitions.Single(
+            h => reader.GetTypeDefinition(h) is var type && reader.GetString(type.Name) == "Shift" && reader.GetString(type.Namespace) == "DumpMiner.Corpus.Scenarios.PrintShop"));
+
+        (string, string?)[] joined =
+        [
+            .. shift.GetMethods().Select(h => (Name: reader.GetString(reader.GetMethodDefinition(h).Name), Handle: h))
+                .Where(static m => m.Name.StartsWith("End", StringComparison.Ordinal)).OrderBy(static m => m.Name, StringComparer.Ordinal)
+                .Select(m => (m.Name, signals.JoinedOn(code.Method(module, reader, m.Handle)!) is { } fields ? string.Join('.', fields.Select(static f => f.Name)) : null)),
+        ];
+
+        Assert.Equal(
+            [
+                ("End", "<printer>P"),
+                ("EndAfter", null),
+                ("EndAll", null),
+                ("EndBoth", null),
+                ("EndFirst", null),
+                ("EndNext", "<Next>k__BackingField.<printer>P"),
+                ("EndOne", ""),
+                ("EndPorter", "s_porter"),
+            ],
+            joined);
+    }
+
+    private static void AssertCirclesFound(CorpusCase corpusCase, AnalysisReport report, string? mayMiss = null)
+    {
         var circles = corpusCase.Facts["circles"]!.AsArray()
             .Select(c => c!["threads"]!.AsArray().Select(t => (Name: t!["name"]!.GetValue<string>(), Id: t["managedThreadId"]!.GetValue<int>())).ToArray())
             .ToList();
         List<Finding> findings = [.. report.Findings.Where(f => f.RuleId == "DM0003")];
-        Assert.Equal(circles.Count, findings.Count);
+        if (findings.Count < circles.Count)
+        {
+            circles.RemoveAll(c => Array.Exists(c, t => t.Name == mayMiss));
+        }
+
+        Assert.True(circles.Count == findings.Count, $"{findings.Count} of {circles.Count}: {string.Join(Environment.NewLine, findings.Select(static f => f.Message.Text))}{Environment.NewLine}{DescribeThreads(corpusCase)}");
         Assert.All(circles, circle =>
         {
             // A message starts at the lowest thread ID and goes on to the thread that each one waits for.

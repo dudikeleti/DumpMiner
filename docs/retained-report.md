@@ -33,7 +33,9 @@ does not. How such a stale word counts depends on the thread:
 
 A heap dump that .NET 10 writes on Windows lacks what the runtime needs to tell the
 references of code compiled at run time. What such a method may hold is read from its
-part of the stack, and can include what it no longer uses.
+part of the stack, and can include what it no longer uses. Where a static field or a GC
+handle leads to such an object too, the thread's stack does not count as holding it here;
+[`roots`](cli.md#roots-dump-address) lists it.
 
 The heap becomes a graph: a virtual root, then one node per root (each static
 field per application domain and each GC handle is a root of its own; each

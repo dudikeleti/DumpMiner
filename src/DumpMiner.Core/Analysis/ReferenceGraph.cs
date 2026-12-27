@@ -45,6 +45,9 @@ internal sealed class ReferenceGraph : IDisposable
 
     public CompressedGraph Graph { get; }
 
+    // The references of roots that may be left on a stack: the root's node, and the object's number among the objects.
+    private HashSet<(int Root, int Object)> Left { get; init; } = [];
+
     public int NodeCount => Graph.NodeCount;
 
     /// <summary>The root nodes, in node order from node 1.</summary>
@@ -100,6 +103,8 @@ internal sealed class ReferenceGraph : IDisposable
         Dictionary<(RootKind Kind, string Name, ulong Object), int> rootNodes = [];
         List<GraphRoot> roots = [];
         List<(int Root, int Object)> rootEdges = [];
+        HashSet<(int Root, int Object)> left = [];
+        HashSet<(int Root, int Object)> onStacks = [];
         foreach (HeapRoot root in heap.RootReferences)
         {
             // A stack word in a live object's slot that is not its start is not a reference to it.
@@ -118,7 +123,13 @@ internal sealed class ReferenceGraph : IDisposable
             }
 
             rootEdges.Add((rootNode, index));
+            if (root.Kind == RootKind.Stack)
+            {
+                (root.MayBeLeft ? left : onStacks).Add((rootNode, index));
+            }
         }
+
+        left.ExceptWith(onStacks);
 
         int firstObject = roots.Count + 1;
         long nodeCount = (long)firstObject + marks.ReachedCount;
@@ -139,7 +150,7 @@ internal sealed class ReferenceGraph : IDisposable
             writer = new EdgeWriter(marks, firstObject, LargeArray<int>.Create((int)Math.Min(Array.MaxLength, roots.Count + rootEdges.Count + heap.ReferenceCount)));
             Fill(heap, marks, roots.Count, rootEdges, offsetStorage.Span, sizeStorage.Span, typeStorage.Span, ref writer, out ClrType[] typeList, out Dictionary<int, long> largeSizes, cancellationToken);
             var graph = new CompressedGraph(offsetStorage.Memory, writer.Targets.Memory[..writer.Count], new Storage(offsetStorage, writer.Targets));
-            return new ReferenceGraph(heap, graph, [.. roots], sizeStorage, largeSizes, typeStorage, typeList);
+            return new ReferenceGraph(heap, graph, [.. roots], sizeStorage, largeSizes, typeStorage, typeList) { Left = left };
         }
         catch
         {
@@ -175,6 +186,32 @@ internal sealed class ReferenceGraph : IDisposable
             ((IDisposable?)targets)?.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// The same nodes without the references of roots that may be left on a stack (<see cref="HeapRoot.MayBeLeft"/>), to
+    /// tell what keeps how much alive; null when there are none. See <see cref="Without"/> for its disposal.
+    /// </summary>
+    public ReferenceGraph? WithoutLeft(CancellationToken cancellationToken)
+    {
+        if (Left.Count == 0)
+        {
+            return null;
+        }
+
+        ulong[] removed = new ulong[(Graph.EdgeCount + 63) >> 6];
+        foreach (int root in Left.Select(static l => l.Root).Distinct())
+        {
+            for (int edge = Graph.Offsets[root]; edge < Graph.Offsets[root + 1]; edge++)
+            {
+                if (Left.Contains((root, Graph.Targets[edge] - FirstObject)))
+                {
+                    removed[edge >> 6] |= 1UL << (edge & 63);
+                }
+            }
+        }
+
+        return Without(removed, cancellationToken);
     }
 
     public void Dispose()

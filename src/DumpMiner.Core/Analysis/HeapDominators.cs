@@ -11,15 +11,16 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal sealed class HeapDominators : IDisposable
 {
-    private readonly bool _ownsGraph;
+    private readonly ReferenceGraph?[] _owned;
 
-    private HeapDominators(ReferenceGraph graph, RetainedIndex index, bool ownsGraph)
+    private HeapDominators(ReferenceGraph graph, RetainedIndex index, ReferenceGraph?[] owned)
     {
         Graph = graph;
         Index = index;
-        _ownsGraph = ownsGraph;
+        _owned = owned;
     }
 
+    /// <summary>The graph, without the roots that may be left on a stack (<see cref="HeapRoot.MayBeLeft"/>).</summary>
     public ReferenceGraph Graph { get; }
 
     public RetainedIndex Index { get; }
@@ -58,29 +59,31 @@ internal sealed class HeapDominators : IDisposable
         Compute(ReferenceGraph.Build(heap, cancellationToken), cancellationToken);
 
     /// <summary>Computes the dominators of <paramref name="graph"/>, which the result owns, and disposes it on failure.</summary>
-    public static HeapDominators Compute(ReferenceGraph graph, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return new HeapDominators(graph, RetainedIndex.Compute(graph.Graph, graph.Size, cancellationToken), ownsGraph: true);
-        }
-        catch
-        {
-            graph.Dispose();
-            throw;
-        }
-    }
+    public static HeapDominators Compute(ReferenceGraph graph, CancellationToken cancellationToken) => Compute(graph, owned: graph, cancellationToken);
 
     /// <summary>Computes the dominators of <paramref name="graph"/>, which stays the caller's to dispose, after the result.</summary>
-    public static HeapDominators Over(ReferenceGraph graph, CancellationToken cancellationToken) =>
-        new(graph, RetainedIndex.Compute(graph.Graph, graph.Size, cancellationToken), ownsGraph: false);
+    public static HeapDominators Over(ReferenceGraph graph, CancellationToken cancellationToken) => Compute(graph, owned: null, cancellationToken);
 
     public void Dispose()
     {
         Index.Dispose();
-        if (_ownsGraph)
+        Array.ForEach(_owned, static g => g?.Dispose());
+    }
+
+    private static HeapDominators Compute(ReferenceGraph graph, ReferenceGraph? owned, CancellationToken cancellationToken)
+    {
+        ReferenceGraph? certain = null;
+        try
         {
-            Graph.Dispose();
+            certain = graph.WithoutLeft(cancellationToken);
+            ReferenceGraph measured = certain ?? graph;
+            return new HeapDominators(measured, RetainedIndex.Compute(measured.Graph, measured.Size, cancellationToken), [certain, owned]);
+        }
+        catch
+        {
+            certain?.Dispose();
+            owned?.Dispose();
+            throw;
         }
     }
 }
