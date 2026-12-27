@@ -17,3 +17,5 @@ if a in s:
 
 '''+b)
     open(p,'w',encoding='utf-8').write(s)
+p='corpus/DumpMiner.CrashPrograms/Shapes/Model.cs'; s=open(p,encoding='utf-8').read()
+if 'Customer Cust;' not in s: open(p,'w',encoding='utf-8').write(s.replace('    public Node Next;','    public Node Next; public Customer Cust; public Order Ord;',1))
