@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Runtime.CompilerServices;
@@ -31,7 +32,14 @@ internal enum Agreement
 /// Compares an expression of a method's IL with a value that its native code used: whether the code got the value from the
 /// place the expression reads.
 /// </summary>
-internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader expressions, RuntimeAsyncMethods? asyncMethods)
+/// <param name="runtime">The runtime in the dump.</param>
+/// <param name="expressions">Reads the expressions from the dump.</param>
+/// <param name="asyncMethods">The async methods that the runtime itself suspends; null when it has none.</param>
+/// <param name="fillsGaps">
+/// Whether what is not known counts as what fits: how far into an object a field is, which a minidump can lack, and where a
+/// method that is not read got what it returns.
+/// </param>
+internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader expressions, RuntimeAsyncMethods? asyncMethods, bool fillsGaps = false)
 {
     private const int MaxDepth = 16;
 
@@ -47,6 +55,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     // What was compared, and at which depth: a large method leads to the same expression and value in many ways.
     private readonly Dictionary<Compared, (Agreement Found, int Depth)> _compared = [];
+
+    private Agreement Gap => fillsGaps ? Agreement.Fits : Agreement.Unknown;
 
     /// <summary>Compares an expression with a value.</summary>
     public Agreement Match(CodePlace place, NativeValue value) => Match(place, value, 0);
@@ -276,14 +286,18 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
             if (!always && !value.LooksUp)
             {
-                return Agreement.Unknown;
+                return Unread(place.Scope, call.Method);
             }
         }
 
         return !inlined ? Agreement.Contradicts
             : expressions.Enter(place.Scope, call) is { } callee ? Best(ExpressionReader.Returned(callee).Select(r => Match(r, value, depth + 1)))
-            : Agreement.Unknown;
+            : Unread(place.Scope, call.Method);
     }
+
+    // What a method that is not read returns can come from anywhere. What the framework's own code gets from its static methods is there.
+    private Agreement Unread(CodeScope scope, CodeMember method) =>
+        !scope.IsProgram && method is { IsStatic: true, ValueType.Kind: not (ClrElementType.Var or ClrElementType.MVar), Definition: (var module, _, _) } && !CodeReader.IsOfProgram(module) ? Agreement.Unknown : Gap;
 
     // A new object: the helper that makes it returns it, and it is of the constructor's type.
     private Agreement Created(CodeMember constructor, NativeValue value)
@@ -351,7 +365,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         {
             if (expressions.OffsetOf(place, at) is not { } inside)
             {
-                return Agreement.Unknown;
+                return value.Kind == NativeValueKind.Loaded ? Gap : Agreement.Unknown;
             }
 
             offset += inside;
@@ -425,8 +439,13 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return value.Base is not { } start || value.Displacement < ElementsOffset ? Agreement.Unknown
-            : start.Now is { } now && expressions.TypeAt(now) is { IsArray: false } ? Agreement.Contradicts
+            : (start.Now is { } now && expressions.TypeAt(now) is { IsArray: false }) || (value.Index is null && !IsComputed(start) && IsOther()) ? Agreement.Contradicts
             : Holder(place.With(element.Array), start, depth);
+
+        // Whether the code loads another element than the one whose number the IL has. All are of one size, which only a
+        // reference tells here.
+        bool IsOther() => element.Indexes is [var index] && expressions.Simplify(place.With(index)).Expression is ILConstant { Value: long number } && value.Displacement - ElementsOffset is var distance
+            && (place.Scope.Flow.Method.Operations[element.At].Code == OpCodes.Ldelem_Ref ? distance != number * sizeof(ulong) : number == 0 ? distance != 0 : distance == 0 || distance % number != 0);
     }
 
     // Where a pointer that a loop moves started: an object and how far into it.
@@ -475,7 +494,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return ofObject && IsComputed(start) ? Agreement.Contradicts
-            : offset is null ? ofObject && Holder(holder, start, depth) == Agreement.Contradicts ? Agreement.Contradicts : Agreement.Unknown
+            : offset is null ? ofObject && Holder(holder, start, depth) == Agreement.Contradicts ? Agreement.Contradicts : Gap
             : distance == offset ? Holder(holder, start, depth)
             : ofObject || IsDefinite(start) || (from == LoadBase.Inside && distance > offset) ? Agreement.Contradicts
             : Agreement.Unknown;

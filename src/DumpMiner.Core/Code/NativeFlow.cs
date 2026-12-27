@@ -134,12 +134,22 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
 
     /// <summary>
     /// How many bytes of memory the instruction the method stopped at reads or writes at once; 0 when it is a call, or only
-    /// tests that an object is there.
+    /// tests that an object is there. That test can also be of a field whose value nothing uses, of which it then reads a part.
     /// </summary>
-    public int AccessSize => code.Instructions[stop] is var instruction && !code.IsCall(stop)
-        && !(instruction is { Mnemonic: Mnemonic.Cmp, Op1Kind: OpKind.Register } && NativeCode.Number(instruction.Op1Register) is { } compared && compared == NativeCode.Number(instruction.MemoryBase))
-            ? instruction.MemorySize.GetSize()
-            : 0;
+    public int AccessSize
+    {
+        get
+        {
+            Instruction instruction = code.Instructions[stop];
+            bool tests = instruction switch
+            {
+                { Mnemonic: Mnemonic.Cmp, Op1Kind: OpKind.Register } => NativeCode.Number(instruction.Op1Register) is { } compared && compared == NativeCode.Number(instruction.MemoryBase),
+                { Mnemonic: Mnemonic.Mov or Mnemonic.Movzx or Mnemonic.Movsx or Mnemonic.Movsxd, Op0Kind: OpKind.Register } => NativeCode.Number(instruction.Op0Register) is { } loaded && !code.IsUsed(stop, loaded),
+                _ => false,
+            };
+            return tests || code.IsCall(stop) ? 0 : instruction.MemorySize.GetSize();
+        }
+    }
 
     // Whether a register can have held an address so low that nothing is there: true when its value is not known.
     private bool IsNearNull(int register, ulong displacement) =>
