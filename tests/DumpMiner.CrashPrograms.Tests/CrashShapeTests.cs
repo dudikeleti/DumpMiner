@@ -42,7 +42,8 @@ public sealed class CrashShapeTests
         CrashShape shape = Find(Release, name);
 
         Assert.Equal(shape.Sources.Count == 0 ? 0 : 1, shape.Sources.Count(static s => s.Key));
-        Assert.Equal(shape.Sources.Count == 0, shape.Value == MissingValue.None || shape.Expression is not null);
+        Assert.Equal(shape.Sources.Count > 0 || shape.Expression is not null, shape.Value != MissingValue.None);
+        Assert.True(shape.Expression is null || shape.Sources.All(s => shape.Expression.EndsWith(s.Name[s.Name.LastIndexOf('.')..], StringComparison.Ordinal)), shape.Expression);
     }
 
     [Theory]

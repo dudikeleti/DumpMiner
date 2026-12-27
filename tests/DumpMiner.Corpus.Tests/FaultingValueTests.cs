@@ -50,6 +50,8 @@ public sealed class FaultingValueTests
     /// </summary>
     private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithPartOfTheCode = new(StringComparer.Ordinal)
     {
+        // A copy of the Linux dump names one of the 35 less.
+        ["crash-usages-optimized"] = (OperatingSystem.IsWindows() ? 0.90 : 0.88, 0.60),
         ["crash-shapes-debug"] = (0.96, 0.94),
         ["crash-shapes-release"] = (0.96, 0.94),
         ["crash-shapes-optimized"] = (0.88, 0.86),
