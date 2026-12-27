@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Runtime;
 using System.Text.Json.Nodes;
 using DumpMiner.Corpus.Scenarios.Integrations;
 using DumpMiner.Corpus.Scenarios.Storefront;
@@ -77,6 +78,9 @@ internal sealed class MemoryCacheScenario : Scenario
             Thread.Sleep(500);
         }
 
+        // Each compaction of the cache lists its entries in arrays of 98 and 196 KB, which die at once. How many fill the large
+        // object heap depends on when collections ran, so close the holes they leave.
+        GCSettings.LargeObjectHeapCompactionMode = GCLargeObjectHeapCompactionMode.CompactOnce;
         GC.Collect();
         var facts = new JsonObject
         {

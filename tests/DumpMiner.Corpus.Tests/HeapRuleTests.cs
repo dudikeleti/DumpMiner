@@ -458,6 +458,26 @@ public sealed class HeapRuleTests
             Assert.Equal(Fact("entryCount"), Counter(Single("DM0101", facts["retainedBy"]!.GetValue<string>()), "collection-items"));
         }
 
+        if (Has("passages", "addedBy", "neverCalled"))
+        {
+            string unused = facts["neverCalled"]!.GetValue<string>();
+            List<string> growing = [];
+            foreach ((string field, JsonNode? method) in facts["addedBy"]!.AsObject())
+            {
+                Finding growth = Single("DM0101", field);
+                growing.Add(growth.Id);
+                Assert.All(growth.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Where(static c => c.Name == "collection-items"), c => Assert.Equal(Fact("passages"), c.Value));
+                Assert.StartsWith(
+                    unused.StartsWith(field[..field.LastIndexOf('.')], StringComparison.Ordinal)
+                        ? $"Only {unused} takes anything out of {field}, and no code calls it, while {method} adds to it: "
+                        : $"No code of the program takes anything out of {field}, to which {method} adds: ",
+                    growth.Message.Text,
+                    StringComparison.Ordinal);
+            }
+
+            Assert.Equal(growing.Order(), Cited("DM0102").Order());
+        }
+
         if (Has("index", "recency", "itemCount"))
         {
             // The list and the index hold every item together: the finding names both, and the index's large-retention

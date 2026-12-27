@@ -101,8 +101,8 @@ internal sealed class LargeRetentionRule : IRule
         foreach ((IReadOnlyList<int> nodes, HeapRoot root, long bytes) in large.OrderByDescending(static l => l.Bytes))
         {
             int node = nodes[0];
-            Holder holder = FindHolder(heap, dominators, node, dominators.Retained(node));
-            if ((holder.Field ?? (holder.RootIsContainer ? root.Name : null)) is { } holdingField && reportedBy.TryGetValue(holdingField, out string? findingId))
+            Holder holder = FindHolder(heap, dominators, node, root.Name, dominators.Retained(node));
+            if ((holder.Collection ?? holder.Field ?? (holder.RootIsContainer ? root.Name : null)) is { } holdingField && reportedBy.TryGetValue(holdingField, out string? findingId))
             {
                 string through = holdingField == root.Name ? "" : $" through {holdingField}";
                 notes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps {Bytes(bytes)} alive by itself{through}, which {findingId} already reports."));
@@ -176,7 +176,8 @@ internal sealed class LargeRetentionRule : IRule
         bool one = holding.Objects == 1;
         string what = one ? $"one {holding.Type} object" : $"{Count(holding.Objects)} {holding.Type} objects";
         string below = holding.OwnBytes == holding.Bytes ? string.Empty : one ? " and what it alone keeps alive" : " and what they alone keep alive";
-        return $"Most of the live heap, {size(holding.Bytes)} of {size(liveBytes)}, is {what}{below}{where}.";
+        string growth = holding.Field is null && place is null ? string.Empty : " Only a comparison with a later dump shows whether that grows.";
+        return $"Most of the live heap, {size(holding.Bytes)} of {size(liveBytes)}, is {what}{below}{where}.{growth}";
     }
 
     // Whether a finding on one holder already says what most of a root's memory is.
@@ -193,15 +194,18 @@ internal sealed class LargeRetentionRule : IRule
 
     // Descends the dominator tree from the root's object, through the field that holds most of the root's memory, down
     // to the first collection, array or delegate, or to where the memory splits between several children.
-    private static Holder FindHolder(HeapGraph heap, HeapDominators dominators, int rootNode, long rootBytes)
+    private static Holder FindHolder(HeapGraph heap, HeapDominators dominators, int rootNode, string rootName, long rootBytes)
     {
         ReferenceGraph graph = dominators.Graph;
         int current = graph.Graph.Successors(rootNode)[0];
         List<ulong> path = [graph.Address(current)];
         string? field = null;
         bool rootIsContainer = graph.Type(current) is { } rootType && heap.IsContainer(rootType);
+        string? collection = null;
         for (int depth = 0; depth < MaxDescent; depth++)
         {
+            collection ??= NothingTakenOut.IsCollection(graph.Type(current)) ? field ?? rootName : null;
+
             // The parts of a StringBuilder are a chain of others, whose fields say nothing to a reader.
             if (graph.Type(current) is not { ContainsPointers: true } type || heap.IsContainer(type) || type.DisplayName == "System.Text.StringBuilder")
             {
@@ -227,7 +231,7 @@ internal sealed class LargeRetentionRule : IRule
             path.Add(graph.Address(current));
         }
 
-        return new Holder(field, path, rootIsContainer);
+        return new Holder(field, path, rootIsContainer, collection);
     }
 
     // The type with the most bytes among the objects the roots alone keep alive.
@@ -302,5 +306,6 @@ internal sealed class LargeRetentionRule : IRule
     /// <param name="Field">The field inside the root that holds most of its memory; null when the root object itself does.</param>
     /// <param name="Path">The objects from the root object to the holder.</param>
     /// <param name="RootIsContainer">The root object is itself a collection, array or delegate, which the root's field holds.</param>
-    private readonly record struct Holder(string? Field, IReadOnlyList<ulong> Path, bool RootIsContainer);
+    /// <param name="Collection">The field that holds the first collection on the way, also one whose own parts have fields; null without one.</param>
+    private readonly record struct Holder(string? Field, IReadOnlyList<ulong> Path, bool RootIsContainer, string? Collection);
 }

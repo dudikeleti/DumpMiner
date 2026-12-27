@@ -214,13 +214,23 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
             return [];
         }
 
+        int start = StartOfStop();
+        return start == 0 ? [NativeValue.Unknown] : [.. code.Before(start).Select(b => FoundZero(b, start) ?? NativeValue.Unknown)];
+    }
+
+    /// <summary>The address of the branch that alone leads to where the method stopped; null when several do, or none.</summary>
+    public ulong? OnlyBranch => code.IsWhole && code.Before(StartOfStop()) is [var branch] ? code.Instructions[branch].IP : null;
+
+    // The first of the instructions that run one after another up to where the method stopped.
+    private int StartOfStop()
+    {
         int start = stop;
         while (code.Before(start) is [var before] && code.Instructions[before].FlowControl is not (FlowControl.ConditionalBranch or FlowControl.UnconditionalBranch))
         {
             start = before;
         }
 
-        return start == 0 ? [NativeValue.Unknown] : [.. code.Before(start).Select(b => FoundZero(b, start) ?? NativeValue.Unknown)];
+        return start;
     }
 
     // The value that a branch found to be null or zero when it led to an instruction: equal and not equal, after a test of a

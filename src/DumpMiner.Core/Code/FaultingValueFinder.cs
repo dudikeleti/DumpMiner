@@ -258,7 +258,7 @@ internal sealed class FaultingValueFinder
             Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
             List<FaultingCandidate> agreeing = [.. uses.Where(c => c.Shape >= least && (told || c.Origin == Agreement.Agrees))];
             Decide(agreeing, at, proven: told);
-            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is { Shape: not Agreement.Agrees, Missing: not true } && HasRival(uses)) ? null : fits;
+            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is { Missing: not true } && HasRival(fits.Shape != Agreement.Agrees ? uses : [fits, .. uses.Where(c => c.Shape == Agreement.Agrees && MovesOut(c, failing))])) ? null : fits;
             Found ??= OnlyIn(method, uses);
         }
 
@@ -502,6 +502,27 @@ internal sealed class FaultingValueFinder
     private bool HasRival(List<FaultingCandidate> uses) =>
         Distinct(uses.Where(static c => c is { Shape: not Agreement.Contradicts, Origin: Agreement.Fits, Missing: not false })).Count > 1;
 
+    // Whether a value is needed in a loop that starts after the statement a frame stopped in: optimized code reads what stays
+    // the same in all rounds once, before the loop, and the map gives that to the statement before.
+    private static bool MovesOut(FaultingCandidate candidate, CrashFrame failing) =>
+        Outermost(candidate) is (var flow, var needed) && ReferenceEquals(flow, failing.Flow) && failing.Statement is (var start, var end) && needed >= end && flow.Reaches(needed, needed, without: start);
+
+    // Where a frame's own code needs a candidate, or calls the method that does.
+    private static (ILFlow Flow, int Index)? Outermost(FaultingCandidate candidate)
+    {
+        if (candidate.By is not { Scope: var at, Index: var index })
+        {
+            return null;
+        }
+
+        for (; at.Caller is { } caller; at = caller)
+        {
+            index = at.CalledAt;
+        }
+
+        return (at.Flow, index);
+    }
+
     // The one candidate that a whole method has: nothing else in it, or in what the compiler can have put there, fits.
     private FaultingCandidate? OnlyIn(IReadOnlyList<ScopedOperation> method, List<FaultingCandidate> uses) =>
         Distinct(uses.Where(static c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && c.Missing != false)) is [{ Shape: Agreement.Agrees } only]
@@ -512,6 +533,7 @@ internal sealed class FaultingValueFinder
     // The value of a T? that has none was asked for.
     private void Unwrapped()
     {
+        const string Getter = "get_Value";
         if (_stack.Stop != CrashStop.Throw || !_stack.Frames[0].Method.Name!.EndsWith("InvalidOperation_NoValue", StringComparison.Ordinal))
         {
             return;
@@ -529,12 +551,16 @@ internal sealed class FaultingValueFinder
         }
 
         _refused = true;
+
+        // The getter gets the address of the T?; what the compiler put into the method, or converts it, does not.
+        NativeValue? address = _stack.Frames[at - 1].Method.Name == Getter && _stack.Frames[at] is { NativeFlow: { } flow, Native: { } native, Stop: var stop } ? flow.Register(native.FirstArgument, stop) : null;
         List<FaultingCandidate> candidates = [];
         foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(at))
         {
-            if (call.Method is { Type: "System.Nullable<T>", Name: "get_Value" or "op_Explicit" } && call.Argument(0) is { } wrapped)
+            if (call.Method is { Type: "System.Nullable<T>", Name: Getter or "op_Explicit" } && call.Argument(0) is { } wrapped)
             {
-                candidates.Add(Weigh(operation, wrapped is ILAddress { Of: var of } ? of : wrapped, at, Agreement.Agrees, null));
+                FaultingCandidate candidate = Weigh(operation, wrapped is ILAddress { Of: var of } ? of : wrapped, at, Agreement.Agrees, null);
+                candidates.Add(address is null ? candidate : candidate with { Origin = _origins.MatchAddress(candidate.Place, address) });
             }
         }
 
@@ -577,11 +603,11 @@ internal sealed class FaultingValueFinder
         {
             Found = only.Missing == true || proven || only.Origin == Agreement.Fits || (only.Shape == Agreement.Agrees && !failing.IsOptimized) ? only : null;
         }
-        else if (distinct is [{ Missing: true } first, ..] && !failing.LacksMap && IsReached(first, _calls.Statement(failing)))
+        else if (distinct is [{ Missing: true } first, .. var later] && !failing.LacksMap && IsReached(first, _calls.Statement(failing)) && later.All(l => IsKept(first, l)))
         {
             Found = first;
         }
-        else if (WithoutCopies([.. distinct.Where(c => c.Shape == Agreement.Agrees || c.Origin == Agreement.Fits || MayReturn(c))]) is [{ Shape: Agreement.Agrees, Origin: Agreement.Fits } fits])
+        else if (distinct.Where(c => c.Shape == Agreement.Agrees || c.Origin == Agreement.Fits || MayReturn(c)).ToList() is [{ Shape: Agreement.Agrees, Origin: Agreement.Fits } fits])
         {
             // Only this one is needed as the instruction needed it, and only this one is as far into an object as where that got its value.
             Found = fits;
@@ -611,7 +637,7 @@ internal sealed class FaultingValueFinder
         {
             Found = only.Missing == true || (ways is [_] && only.Origin == Agreement.Agrees) || !_calls.MayHide(failing) ? only : null;
         }
-        else if (distinct is [{ Missing: true } first, ..] && _calls.Method(failing) is { } method && IsReached(first, method))
+        else if (distinct is [{ Missing: true } first, .. var later] && _calls.Method(failing) is { } method && IsReached(first, method) && later.All(l => IsKept(first, l)))
         {
             Found = first;
         }
@@ -677,6 +703,21 @@ internal sealed class FaultingValueFinder
 
             return at is not null;
         }
+    }
+
+    // Whether what a candidate was read as is of the value that it had, and not of the one that another candidate got later in
+    // the same variable: the compiler uses one for several values, and what the dump has of it is the last.
+    private bool IsKept(FaultingCandidate candidate, FaultingCandidate later)
+    {
+        if (candidate.Place is not { Scope: { Caller: null, Frame: var frame, Flow: var flow }, Expression: var read } place || Outermost(later) is not (var at, var index) || at != flow)
+        {
+            return true;
+        }
+
+        return read.Variables.All(v => frame.Variable(v).Kind == DumpValueKind.Unknown || Written(v, index).SetEquals(Written(v, Math.Max(v.At, 0))))
+            || (read is ILLocal && ExpressionReader.Sources(place) is [{ } only] && _expressions.Read(only).IsMissing(_session.Target.DataReader, _zero) == true);
+
+        HashSet<int?> Written(ILExpression variable, int where) => [.. flow.Values(variable, where).Select(static w => w?.At)];
     }
 
     // The pointer an operation reads or writes memory through; null for one that does not.

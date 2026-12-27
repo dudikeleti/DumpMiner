@@ -5,6 +5,7 @@ using System.Reflection.Emit;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Native;
+using Iced.Intel;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
@@ -87,6 +88,43 @@ internal sealed class CrashFrame
     /// Windows, and to a minidump, only for the first code of a method and not for what is compiled again.
     /// </summary>
     public bool LacksMap => _lacksMap.Value;
+
+    /// <summary>
+    /// Whether the only branch to where the frame stopped is of another statement than the one that the map gives. Of calls
+    /// that the compiler joined, it can later have found that all but one are never reached.
+    /// </summary>
+    public bool IsReachedFromElsewhere => NativeFlow?.OnlyBranch is { } branch && Statement is (var start, var end) && Flow is { Method: var method }
+        && _session.Dac?.IlOffset(branch) is >= 0 and var offset && method.IndexOf(offset) is var from && (from < start || from >= end);
+
+    /// <summary>
+    /// Of the calls that the machine code of the statement makes to where the frame stopped at one, which that is, from 0, and how
+    /// many there are; null when that is not known. Calls keep their order, but for those that optimized code can branch around.
+    /// </summary>
+    public (int Position, int Count)? AmongCalls
+    {
+        get
+        {
+            if (Faulted || Native is not { IsWhole: true } native || Stop is not (>= 0 and var stop) || Called(stop) is not { } called
+                || _session.Dac is not { } dac || dac.IlOffset(Kept) is not (>= 0 and var statement))
+            {
+                return null;
+            }
+
+            int[] calls = [.. Enumerable.Range(0, native.Instructions.Count).Where(i => Called(i) == called && dac.IlOffset(native.Instructions[i].NextIP - 1) == statement)];
+            return IsOptimized && Enumerable.Range(calls[0], calls[^1] - calls[0]).Any(i => !native.IsCall(i) && native.Instructions[i].FlowControl != Iced.Intel.FlowControl.Next)
+                ? null
+                : (Array.IndexOf(calls, stop), calls.Length);
+
+            // A fixed address, or the fixed place of a cell that holds the address.
+            (bool ByCell, ulong Address)? Called(int index) => !native.IsCall(index) ? null : native.Instructions[index] switch
+            {
+                { Op0Kind: OpKind.NearBranch64 } direct => (false, direct.NearBranchTarget),
+                { Op0Kind: OpKind.Memory, IsIPRelativeMemoryOperand: true } relative => (true, relative.IPRelativeMemoryAddress),
+                { Op0Kind: OpKind.Memory, MemoryBase: Register.None, MemoryIndex: Register.None } cell => (true, cell.MemoryDisplacement64),
+                _ => null,
+            };
+        }
+    }
 
     /// <summary>What the runtime's data access library reads an argument or a local variable as, where the frame stopped.</summary>
     public DumpValue Variable(ILExpression variable)
@@ -192,7 +230,7 @@ internal sealed class CrashFrame
         int end = next == int.MaxValue ? all : Math.Max(method.IndexOf(next), start + 1);
 
         // The map can give a call an entry of its own, after the check that its object is not null.
-        return (start, end < all && method.Operations[end].Code is { FlowControl: FlowControl.Call } ? end + 1 : end);
+        return (start, end < all && method.Operations[end].Code is { FlowControl: System.Reflection.Emit.FlowControl.Call } ? end + 1 : end);
 
         // The code that suspends the method, at the end of its native code, has entries too: each in the middle of a statement.
         bool Suspends(int operation) => operation >= 0 && TakesContinuation

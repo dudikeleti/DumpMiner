@@ -1525,6 +1525,23 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "never-emptied-tables" or "emptied-tables":
+                {
+                    int passages = facts["passages"]!.GetValue<int>();
+                    int[] counts = [.. facts["counts"]!.AsArray().Select(static c => c!.GetValue<int>())];
+                    Assert.All(counts, c => Assert.Equal(passages, c));
+
+                    // Each holds passages of its own, and all of them: what was taken out earlier is gone.
+                    HashSet<ulong> all = [.. dump.Objects("DumpMiner.Corpus.Scenarios.Motorways.Passage").Select(static p => p.Address)];
+                    string[] fields = corpusCase.Scenario == "emptied-tables"
+                        ? ["CarefulRoad.Archive", "CarefulRoad.Lane", "CarefulRoad.Spool", "CarefulRoad.Sample", "CarefulRoad.Book", "CarefulRoad.Page", "CarefulRoad.Examples", "CarefulRoad.Shift"]
+                        : ["Road.Seen", "Road.Book", "Road.Pictures", "Road.Disputes"];
+                    Assert.Equal(fields.Length, counts.Length);
+                    Assert.Equal(passages * fields.Length, all.Count);
+                    Assert.All(fields, f => Assert.Equal(passages, Reached(dump, [dump.StaticObject($"DumpMiner.Corpus.Scenarios.Motorways.{f}")], []).Count(all.Contains)));
+                    break;
+                }
+
             case "finalizer-touched-cache":
                 {
                     ClrObject records = dump.StaticObject(facts["retainedBy"]!.GetValue<string>());

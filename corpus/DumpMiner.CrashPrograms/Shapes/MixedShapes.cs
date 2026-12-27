@@ -13,12 +13,21 @@ namespace DumpMiner.CrashPrograms.Shapes;
 /// </summary>
 public sealed class MixedShapes : ShapeSet
 {
+    private static string s_text;
+
     public override IReadOnlyList<CrashShape> All { get; }
 
     public MixedShapes() => All =
     [
         NoValue(nameof(ThirdOfThreeValues), () => ThirdOfThreeValues(new Terms { First = 1, Second = 2 }), Field("Terms.Third").AsKey()),
         NoValue(nameof(ValueAfterCheckedOne), () => ValueAfterCheckedOne(new Terms { First = 1 }, 3), Field("Terms.Third").AsKey()),
+        NoValue(nameof(ValueBeforeCheckedOne), () => ValueBeforeCheckedOne(new Terms { First = 1 }, 3), Local("third"), Field("Terms.Third").AsKey()),
+        NoValue(nameof(SecondOfTwoValues), () => SecondOfTwoValues(new Terms { First = 1 }), Field("Terms.Third").AsKey()),
+        NoValue(nameof(SecondOfTwoDates), () => SecondOfTwoDates(new Loan { Until = null }, 3), Field("Loan.Until").AsKey()),
+        NoValue(nameof(RateAfterDate), () => RateAfterDate(new Loan { Rate = null }, 3), Local("rate"), Field("Loan.Rate").AsKey()),
+        NoValue(nameof(RateAfterFee), () => RateAfterFee(new Loan { Rate = null }), Field("Loan.Rate").AsKey()),
+        NoValue(nameof(RateAfterLevel), () => RateAfterLevel(new Loan { Rate = null }), Field("Loan.Rate").AsKey()),
+        NoValue(nameof(ReturnedAfterOther), () => ReturnedAfterOther(new Loan { Payments = null }, 1), Return("Loan.Paid").Or(Field("Loan.Payments")).AsKey()),
         Null(nameof(LengthAsText), () => LengthAsText(new Pen()), Field("Pen.Maker").AsKey()),
         Null(nameof(TextAfterNumbers), () => TextAfterNumbers(new Pen { Ink = 5 }, 7), Field("Pen.Maker").AsKey()),
         Null(nameof(FieldOfPicked), () => FieldOfPicked(new Pen(), 1), Return("MixedShapes.Picked").Or(Field("Pen.Spare")).AsKey()),
@@ -31,7 +40,9 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(OfInterfaceAsNumber), () => OfInterfaceAsNumber(new Rack(), "none"), Return("IRack<T>.Take").Or(Return("Rack.Take")).AsKey()),
         Null(nameof(OfInterfaceNextToDelegate), () => OfInterfaceNextToDelegate(new Rack(), static n => n + " pens ", "none"), Return("IRack<T>.Take").Or(Return("Rack.Take")).AsKey()),
         Null(nameof(AfterCheckedText), () => AfterCheckedText(new Drawer { Label = "top" }), Field("Drawer.Pen").AsKey()),
-        Null(nameof(OfListAfterNumber), () => OfListAfterNumber(new Chest(), null, "none", 1), Local("best"), Field("Chest.Best").AsKey()),
+        Null(nameof(OfListAfterNumber), () => OfListAfterNumber(new Chest(), null, "none", 1), Local("best"), Element("Chest.Best[1]").AsKey()),
+        Null(nameof(OfArrayInList), () => OfArrayInList(Rows(), new Customer { Parent = new Customer { Name = "a" } }, Order.Sample(), "a"), Element("Node.Nodes[1]").AsKey()),
+        Null(nameof(SoughtBeforeLoop), () => SoughtBeforeLoop(new Shelf(), new Pen(), "none"), Local("pen"), Return("Shelf.Seek").AsKey()),
         Null(nameof(AfterFailedCheck), () => AfterFailedCheck(new Drawer { Pen = new Pen() }, new Shelf(), "none"), Local("pen").Or(Return("Shelf.Find").Or(Cast("T"))).AsKey()),
         Null(nameof(InFinallyAfterFailedCheck), () => InFinallyAfterFailedCheck(new Drawer { Pen = new Pen() }, null), Argument("pen").AsKey()),
         Null(nameof(ReturnedAfterCatch), () => ReturnedAfterCatch(new Pen()), Return("MixedShapes.SpareOf").Or(Field("Pen.Spare")).AsKey()),
@@ -47,6 +58,59 @@ public sealed class MixedShapes : ShapeSet
         int sum = terms.Second is { } second ? second * times : terms.First.Value;
         return sum + terms.Third.Value;
     }
+
+    // The compiler joins the calls that throw before it finds that the second one is never reached.
+    [MethodImpl(OnTheStack)]
+    private static string ValueBeforeCheckedOne(Terms terms, int times)
+    {
+        if (terms.First == null)
+        {
+            return "no";
+        }
+
+        int? third = terms.Third;
+        int next = third.Value + 1;
+        int product = terms.First.Value * times;
+        return "" + next + product;
+    }
+
+    // The compiler of C# keeps both values in one local variable, one after the other.
+    [MethodImpl(OnTheStack)]
+    private static string SecondOfTwoValues(Terms terms) => "" + terms.First.Value + terms.Third.Value;
+
+    [MethodImpl(OnTheStack)]
+    private static string SecondOfTwoDates(Loan loan, int days)
+    {
+        for (int i = 0; i < 2; i++)
+        {
+            s_text = "" + loan.Due().Value.Day + loan.Since.Value.AddDays(days) + loan.Until.Value.AddDays(days) + ((DateTime)loan.Since).Month;
+        }
+
+        return s_text;
+    }
+
+    // The framework has long methods for the text of a date.
+    [MethodImpl(OnTheStack)]
+    private static string RateAfterDate(Loan loan, int days)
+    {
+        decimal? rate = loan.Rate;
+        for (int i = 0; i < 2; i++)
+        {
+            s_text = "" + (loan.Asked().Value * 2m) + loan.Since.Value.AddDays(days) + Math.Round(rate.Value);
+        }
+
+        return s_text;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string RateAfterFee(Loan loan) => string.Concat(loan.Reader.CompareTo("b") + "", loan.Fee.Value + "", Math.Round(loan.Rate.Value) + "");
+
+    [MethodImpl(OnTheStack)]
+    private static string RateAfterLevel(Loan loan) => "" + (loan.Fee.Value * 2m) + Math.Round(loan.Asked().Value) + loan.Reader.Length + (loan.Rate.Value * 2m);
+
+    [MethodImpl(OnTheStack)]
+    private static string ReturnedAfterOther(Loan loan, int number) =>
+        string.Concat(loan.Reader[number] + "", Math.Max(loan.Renewals.Value, number) + "", loan.Paid().Value.ToString() + "", loan.Reader + "");
 
     // A number is written with the culture's own texts, which have a length as well.
     [MethodImpl(OnTheStack)]
@@ -125,6 +189,29 @@ public sealed class MixedShapes : ShapeSet
         }
 
         return text;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string OfArrayInList(Node rows, Customer customer, Order order, string name) =>
+        $"{rows.Map[name].List[1].Nodes[1].Plain()} {customer.Parent.Name} {order.Lines[1].Note}";
+
+    private static Node Rows()
+    {
+        var row = new Node { Nodes = [new Node(), null] };
+        return new Node { Map = { ["a"] = new Node { List = [row, row] } } };
+    }
+
+    // Optimized code reads what each round needs of the pen before the loop.
+    [MethodImpl(OnTheStack)]
+    private static string SoughtBeforeLoop(Shelf shelf, object any, string name)
+    {
+        Pen pen = shelf.Seek<Pen>(name);
+        for (int i = 0; i < 2; i++)
+        {
+            s_text = "" + pen.ToString() + any;
+        }
+
+        return s_text;
     }
 
     // Only an exception leads past the check with the null.
@@ -215,6 +302,32 @@ public sealed class Terms
     public int? Third { get; init; }
 }
 
+public sealed class Loan
+{
+    public DateTime? Since { get; init; } = new(2024, 2, 29);
+
+    public DateTime? Until { get; init; } = new(2024, 3, 29);
+
+    public decimal? Fee { get; init; } = 3.5m;
+
+    public decimal? Rate { get; init; } = 2.5m;
+
+    public int? Payments { get; init; } = 2;
+
+    public int? Renewals { get; init; } = 1;
+
+    public string Reader { get; init; } = "abc";
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public DateTime? Due() => Until ?? Since;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public decimal? Asked() => Fee;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int? Paid() => Payments;
+}
+
 public sealed class Pen
 {
     public string Maker;
@@ -256,6 +369,19 @@ public sealed class Shelf
     [MethodImpl(MethodImplOptions.NoInlining)]
     public T Find<T>(string name)
         where T : class => _things.GetValueOrDefault(name) as T;
+
+    public T Seek<T>(string name)
+    {
+        foreach (KeyValuePair<string, object> thing in _things)
+        {
+            if (thing.Key == name)
+            {
+                return (T)thing.Value;
+            }
+        }
+
+        return default;
+    }
 }
 
 public interface IRack<out T>

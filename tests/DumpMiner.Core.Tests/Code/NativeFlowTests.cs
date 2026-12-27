@@ -324,6 +324,31 @@ public sealed class NativeFlowTests
     }
 
     [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public void A_throw_that_one_branch_leads_to_belongs_to_the_operation_with_that_branch(int branches, bool isKnown)
+    {
+        void Write(Assembler a)
+        {
+            Label none = a.CreateLabel();
+            for (int i = 0; i < branches; i++)
+            {
+                a.cmp(__byte_ptr[rdi + 0x18 + i], 0);
+                a.je(none);
+            }
+
+            a.ret();
+            a.Label(ref none);
+            a.mov(edi, 7);
+            a.call(Callee);
+        }
+
+        Assert.Equal(isKnown ? Start + 4 : null, Stopped(Write, new() { ["rdi"] = Order }).OnlyBranch);
+        Assert.Null(Stopped(Write, new() { ["rdi"] = Order }, partial: true).OnlyBranch);
+        Assert.Null(Stopped(static a => a.call(Callee)).OnlyBranch);
+    }
+
+    [Theory]
     [InlineData("a stub's cell", true)]
     [InlineData("a table of the object", true)]
     [InlineData("a table, loaded before", true)]
