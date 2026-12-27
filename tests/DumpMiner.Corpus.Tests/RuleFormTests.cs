@@ -33,8 +33,9 @@ public sealed class RuleFormTests
         Assert.Equal(AnalysisStatus.Complete, report.Status);
         string[] expected = [.. Expected(corpusCase.Scenario, corpusCase.Facts).Order(StringComparer.Ordinal)];
         string[] said = [.. report.Findings.Select(static f => f.Message.Text).Order(StringComparer.Ordinal)];
-        Assert.Equal(expected.Length, said.Length);
-        Assert.All(expected.Zip(said), static pair => Assert.StartsWith(pair.First, pair.Second, StringComparison.Ordinal));
+        Assert.True(
+            expected.Length == said.Length && expected.Zip(said).All(static pair => pair.Second.StartsWith(pair.First, StringComparison.Ordinal)),
+            $"Expected:{Environment.NewLine}{string.Join(Environment.NewLine, expected)}{Environment.NewLine}Reported:{Environment.NewLine}{string.Join(Environment.NewLine, said)}");
     }
 
     // The start of each finding's sentence, up to the first number that differs from system to system.

@@ -195,6 +195,61 @@ internal sealed class MailDesk
     }
 }
 
+/// <summary>The threads of a shift, and ways to wait for them that no scenario runs: a test reads their code.</summary>
+internal sealed class Shift(Thread printer, Shift? next)
+{
+    private static Thread? s_porter;
+
+    private Shift? Next { get; } = next;
+
+    public static void EndPorter() => s_porter?.Join();
+
+    public static void EndOne(Thread worker) => worker.Join();
+
+    public static void EndFirst(Thread first, Thread second)
+    {
+        first.Join();
+        second.Interrupt();
+    }
+
+    public static void EndAll(Thread[] workers)
+    {
+        foreach (Thread worker in workers)
+        {
+            worker.Join();
+        }
+    }
+
+    public static Shift Start(Thread printer, Thread porter)
+    {
+        s_porter = porter;
+        return new Shift(printer, next: null);
+    }
+
+    public void End()
+    {
+        if (!printer.Join(TimeSpan.FromMinutes(1)))
+        {
+            printer.Interrupt();
+            printer.Join();
+        }
+    }
+
+    public void EndNext() => Next?.End();
+
+    public void EndBoth()
+    {
+        End();
+        EndNext();
+    }
+
+    public void EndAfter(Shift other)
+    {
+        other.End();
+        printer.Interrupt();
+    }
+}
+
 /// <summary>The jobs of the day.</summary>
 internal sealed class JobBook
 {
