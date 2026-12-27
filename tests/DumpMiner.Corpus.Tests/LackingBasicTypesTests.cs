@@ -26,7 +26,7 @@ public sealed class LackingBasicTypesTests
         IDataReader dump = session.Target.DataReader;
         Assert.SkipUnless(dump.Architecture == Architecture.X64, "Variables are read on x64 only.");
         Assert.True(session.Dac is not null, session.DacFailure);
-        (ulong Type, ulong Owner)[] types = [.. DacProcess.BasicTypesOf(runtime)];
+        (ClrElementType Kind, ulong MethodTable)[] types = [.. DacProcess.BasicTypesOf(runtime)];
         var withoutTable = new WithoutBasicTypes(dump, runtime);
 
         using DacProcess lacking = Open(corpusCase, session, withoutTable);
@@ -34,6 +34,8 @@ public sealed class LackingBasicTypesTests
         using DacProcess supplied = Open(corpusCase, session, withoutTable);
         supplied.BasicTypes = () => types;
 
+        Assert.Equal(types.Length, supplied.LackingBasicTypes().Count);
+        Assert.All(supplied.LackingBasicTypes(), e => Assert.Equal(e.Value, dump.ReadPointer(e.Key)));
         List<DacFrame> whole = Frames(session.Dac, runtime);
         Assert.Contains(unread, static f => f.Failed);
         Assert.DoesNotContain(whole, f => f.Failed && !LacksItsVariables(f));
@@ -41,6 +43,55 @@ public sealed class LackingBasicTypesTests
 
         // Where the variables of a method's code are is kept with the map from the code to the method's IL.
         bool LacksItsVariables(DacFrame frame) => OperatingSystem.IsWindows() && CorpusCase.LaterCode(session, frame.InstructionPointer, runtime.GetMethodByInstructionPointer(frame.InstructionPointer)!.MethodDesc) is not null;
+    }
+
+    /// <summary>
+    /// A minidump that .NET 8 or 10 writes on Windows has nothing of <c>int</c> and the like: neither the table nor the types,
+    /// but for <c>string</c> and <c>object</c>. No entry of the table is then taken for that of another type, and a variable of
+    /// such a type still has its place and its bytes.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Variables_are_read_where_the_dump_has_nothing_of_their_types(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        Assert.SkipUnless(session.Target.DataReader.Architecture == Architecture.X64, "Variables are read on x64 only.");
+        Assert.True(session.Dac is not null, session.DacFailure);
+        var withoutTable = new WithoutBasicTypes(session.Target.DataReader, runtime);
+        using DacProcess few = Open(corpusCase, session, withoutTable);
+        (ClrElementType Kind, ulong MethodTable)[] objects = [.. DacProcess.BasicTypesOf(runtime).Where(static t => t.Kind is ClrElementType.String or ClrElementType.Object)];
+        few.BasicTypes = () => objects;
+
+        List<DacVariable?> whole = Variables(session.Dac);
+        List<DacVariable?> read = Variables(few);
+        Assert.Equal(whole.Count, read.Count);
+        int numbers = 0;
+        foreach ((DacVariable? expected, DacVariable? found) in whole.Zip(read))
+        {
+            if (expected is null)
+            {
+                continue;
+            }
+
+            Assert.True(found is not null, Show(expected));
+            Assert.Equal((expected.Name, expected.Home, expected.InRegister), (found.Name, found.Home, found.InRegister));
+            Assert.True(found.Flags == 0 || (found.Flags == expected.Flags && (expected.Flags & DacValueFlags.Primitive) == 0), $"{Show(expected)} reads {Show(found)}");
+            Assert.Equal(expected.Bytes is null, found.Bytes is null);
+            if (expected.Bytes is { } bytes)
+            {
+                Assert.Equal(bytes, found.Bytes![..bytes.Length]);
+            }
+
+            numbers += (expected.Flags & DacValueFlags.Primitive) != 0 ? 1 : 0;
+        }
+
+        Assert.True(numbers > 0, "No variable is a number.");
+        Assert.Equal(objects.Length, few.LackingBasicTypes().Count);
+        Assert.All(few.LackingBasicTypes(), e => Assert.Equal(e.Value, session.Target.DataReader.ReadPointer(e.Key)));
+
+        List<DacVariable?> Variables(DacProcess dac) => [.. Frames(dac, runtime).SelectMany(static f => (f.ReadArguments ?? []).Concat(f.ReadLocals ?? []))];
     }
 
     /// <summary>
@@ -80,6 +131,24 @@ public sealed class LackingBasicTypesTests
         }
     }
 
+    /// <summary>
+    /// The memory that a minidump of .NET 8 or 10 on Windows lacks of the basic types: their entries in the runtime's table,
+    /// and the types themselves but for <c>string</c> and <c>object</c>.
+    /// </summary>
+    internal static IReadOnlyList<(ulong Start, ulong End)> Memory(CorpusCase corpusCase)
+    {
+        // A minidump of Linux has the table, and does not tell the types in it. The heap dump of the same process does.
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        using DacProcess lacking = Open(corpusCase, session, new WithoutBasicTypes(session.Target.DataReader, runtime));
+        lacking.BasicTypes = () => DacProcess.BasicTypesOf(runtime);
+        return
+        [
+            .. lacking.LackingBasicTypes().Keys.Select(static entry => (entry, entry + sizeof(ulong))),
+            .. DacProcess.BasicTypesOf(runtime).Where(static t => t.Kind.IsPrimitive).Select(static t => (t.MethodTable, t.MethodTable + (8 * sizeof(ulong)))),
+        ];
+    }
+
     private static List<string> Fields(ClrRuntime runtime) =>
     [
         .. runtime.Heap.EnumerateObjects().Select(static o => o.Type).OfType<ClrType>().DistinctBy(static t => t.MethodTable).OrderBy(static t => t.MethodTable)
@@ -107,11 +176,7 @@ public sealed class LackingBasicTypesTests
     // The table holds the method tables of the types in the order of ECMA-335's numbers for them.
     private sealed class WithoutBasicTypes(IDataReader dump, ClrRuntime runtime) : IDataReader
     {
-        private readonly Dictionary<ulong, ClrElementType> _types = DacProcess.BasicTypesOf(runtime).ToDictionary(
-            static t => t.Type,
-            t => t.Type == runtime.Heap.StringType.MethodTable ? ClrElementType.String
-                : t.Type == runtime.Heap.ObjectType.MethodTable ? ClrElementType.Object
-                : runtime.GetTypeByMethodTable(t.Type)!.ElementType);
+        private readonly Dictionary<ulong, ClrElementType> _types = DacProcess.BasicTypesOf(runtime).ToDictionary(static t => t.MethodTable, static t => t.Kind);
 
         public string DisplayName => dump.DisplayName;
 
@@ -145,8 +210,14 @@ public sealed class LackingBasicTypesTests
         public T Read<T>(ulong address)
             where T : unmanaged => dump.Read<T>(address);
 
-        public bool ReadPointer(ulong address, out ulong value) => dump.ReadPointer(address, out value);
+        public bool ReadPointer(ulong address, out ulong value)
+        {
+            Span<byte> bytes = stackalloc byte[sizeof(ulong)];
+            bool read = Read(address, bytes) == bytes.Length;
+            value = read ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : 0;
+            return read;
+        }
 
-        public ulong ReadPointer(ulong address) => dump.ReadPointer(address);
+        public ulong ReadPointer(ulong address) => ReadPointer(address, out ulong value) ? value : 0;
     }
 }

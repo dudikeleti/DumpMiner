@@ -53,8 +53,111 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(AfterThrow), () => AfterThrow(new Pen { Spare = new Pen { Maker = "a" } }, new Pen(), "none", 1), Field("Pen.Spare").AsKey()) with { Expression = "second.Spare" },
         Null(nameof(InMovedThrow), () => InMovedThrow(new Pen { Spare = new Pen { Maker = "a" } }, new Pen(), "none", 1), Field("Pen.Spare").AsKey()) with { Expression = "second.Spare" },
         Null(nameof(BeforeTestedNumber), () => BeforeTestedNumber(new Pen { Spare = new Pen { Maker = "a" } }, new Pen(), "none", 1), Field("Pen.Spare").AsKey()) with { Expression = "second.Spare" },
+        Null(nameof(InBodyLikeTest), () => InBodyLikeTest(Desk.With(note: null), new Desk()), Argument("text", nameof(LengthOf)).AsKey(), Field("Desk.Note")),
+        Null(nameof(BeforeLineLikeBody), () => BeforeLineLikeBody(Desk.With(note: null), new Desk()), Argument("text", nameof(LengthOf)).AsKey(), Field("Desk.Note")),
+        Null(nameof(KeptForNextLine), () => KeptForNextLine(Desk.With(note: null), new Desk(), 1), Argument("text", nameof(LengthOf)).AsKey(), Field("Desk.Note")),
+        Null(nameof(OfItemInBody), () => OfItemInBody(Desk.With(note: null)), Field("Desk.Note").AsKey()),
+        Null(nameof(FirstOfTwoAlike), () => FirstOfTwoAlike(Desk.With(pen: null), new Desk()), Field("Desk.Pen").AsKey()),
+        Null(nameof(OwnCallInBody), () => OwnCallInBody(Desk.With(pen: null)), Field("Desk.Pen").AsKey()),
         Null(nameof(ReturnedAfterCatch), () => ReturnedAfterCatch(new Pen()), Return("MixedShapes.SpareOf").Or(Field("Pen.Spare")).AsKey()),
     ];
+
+    // The map tells of the first code of each statement. The body's first does nothing that is not done again, so that the map
+    // has nothing of the body, whose code then looks like a part of the loop's test.
+    [MethodImpl(OnTheStack)]
+    private static string InBodyLikeTest(Desk desk, Desk other)
+    {
+        int total = 0;
+        for (int i = 0; i < LengthOf(other.Owner); i++)
+        {
+            total += LengthOf(desk.Row[1].Note);
+        }
+
+        return "" + total;
+    }
+
+    // The last line that calls becomes a part of the one that returns, so that the only such call seen in the loop's test is the body's.
+    [MethodImpl(OnTheStack)]
+    private static string BeforeLineLikeBody(Desk desk, Desk other)
+    {
+        int total = 0;
+        for (int i = 0; i < CheckedLength(other.Itself.Owner); i++)
+        {
+            total += LengthOf(desk.Row[1].Note);
+        }
+
+        total += LengthOf(other.Itself.Itself.Place);
+        return "" + total;
+    }
+
+    // The call becomes a part of the line after it, which has none itself.
+    [MethodImpl(OnTheStack)]
+    private static string KeptForNextLine(Desk desk, Desk other, int at)
+    {
+        int total = 0;
+        string text = "";
+        int length = LengthOf(desk.List[at].List[at].Note);
+        total += length;
+        int count = 0;
+        do
+        {
+            text = text + total + LengthOf(other.Owner);
+            count += 9;
+        }
+        while (count < LengthOf(other.Place));
+
+        return text;
+    }
+
+    // The length of a text is as far into it as that of a list's array, which the loop reads.
+    [MethodImpl(OnTheStack)]
+    private static string OfItemInBody(Desk desk)
+    {
+        string text = "";
+        foreach (Desk item in desk.List)
+        {
+            text += item.Row[1].Note.Length;
+        }
+
+        return text;
+    }
+
+    // The code calls the same method of both, and in a small dump nothing else tells which.
+    [MethodImpl(OnTheStack)]
+    private static string FirstOfTwoAlike(Desk desk, Desk other)
+    {
+        int total = 0;
+        try
+        {
+            total += desk.Itself.Pen.Drops();
+            total += other.List[1].Spare.Drops();
+        }
+        finally
+        {
+            s_total++;
+        }
+
+        total += desk.Itself.Spare.Drops();
+        return "" + total;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string OwnCallInBody(Desk desk)
+    {
+        int total = 0;
+        for (int i = 0; i < desk.Itself.Spare.Drops(); i++)
+        {
+            total += desk.Pen.Drops();
+        }
+
+        return "" + total;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int LengthOf(string text) => text.Length;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int CheckedLength(string text) => (text ?? throw new ArgumentNullException(nameof(text))).Length;
 
     // The compiler keeps one of the calls that throw when a value is missing, for all three.
     [MethodImpl(OnTheStack)]
@@ -403,6 +506,39 @@ public sealed class Pen
     public int Refills { get; init; }
 
     public Pen Itself() => this;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int Drops() => Ink;
+}
+
+public sealed class Desk
+{
+    public Desk()
+    {
+        Itself = this;
+        Row = [this, this];
+        List = [this, this];
+    }
+
+    public string Note { get; private init; } = "n";
+
+    public string Owner { get; } = "o";
+
+    public Desk Itself { get; }
+
+    public Pen Pen { get; private init; } = new() { Ink = 3 };
+
+    public Pen Spare { get; } = new() { Ink = 3 };
+
+    public List<Desk> List { get; }
+
+    public Desk[] Row { get; }
+
+    public string Place { get; } = "p";
+
+    public static Desk With(string note) => new() { Note = note };
+
+    public static Desk With(Pen pen) => new() { Pen = pen };
 }
 
 public sealed class Drawer

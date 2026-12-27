@@ -251,6 +251,18 @@ internal sealed class FaultingValueFinder
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
         (List<FaultingCandidate> uses, bool told) = Uses(at == 0 ? _calls.Statement(failing) : _calls.Stopped(at));
         Decide(uses, at, proven: told);
+        if (told && !_undecided && Found is not { Origin: Agreement.Agrees } && failing.IsOptimized && _calls.Method(failing) is { } whole)
+        {
+            // What the instruction says can be as true of another statement.
+            FaultingCandidate[] others = [.. Uses(whole).Candidates.Where(c => c.Shape == Agreement.Agrees && (Found is null ? c.Origin == Agreement.Agrees : IsMisplaced(c, failing)))];
+            if (others.Length > 0)
+            {
+                List<FaultingCandidate> alike = Found is { } named ? [named, .. others] : [.. others];
+                Found = null;
+                Decide(alike, at, proven: true);
+            }
+        }
+
         if (native is not null && !told && !_undecided && Found is not { Origin: Agreement.Agrees } && (Found is null || failing.IsOptimized) && _calls.Method(failing) is { } method)
         {
             // Optimized code can run a part of one statement within another, and the map then names the other one. What the
@@ -523,7 +535,7 @@ internal sealed class FaultingValueFinder
             isOpen |= caller.Flow.IsOfOpenStatement(needed);
         }
 
-        return isOpen || (needed >= end && at.Flow.Reaches(needed, needed, without: start));
+        return isOpen || failing.IsLeftOut(needed) || (needed >= end && at.Flow.Reaches(needed, needed, without: start));
     }
 
     // Where a frame's own code needs a candidate, or calls the method that does.

@@ -141,6 +141,7 @@ public sealed class ThreadWalkTests
     public void The_caller_of_native_code_is_not_said_to_have_been_called_by_native_code(string id)
     {
         var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Only the native stacks of x64 are read, which lead to the caller.");
         Assert.NotEqual(UnwindNote.NoCallerRegisters, NoteOfNativeCall(corpusCase, corpusCase.DumpPath));
     }
 

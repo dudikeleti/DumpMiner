@@ -78,15 +78,39 @@ internal sealed class ILFlow
     /// Whether an operation is of a statement with such a branch (<see cref="OpenBranch"/>): the map gives none of its code but the
     /// test to the statement, and leaves the rest to whatever machine code is before it.
     /// </summary>
-    public bool IsOfOpenStatement(int index)
+    public bool IsOfOpenStatement(int index) => OpenBranch(StatementStart(index)) is not null;
+
+    /// <summary>The first operation of the statement that an operation is of: nothing is on the evaluation stack there.</summary>
+    public int StatementStart(int index)
     {
-        int start = index;
-        while (HasStack(start))
+        while (HasStack(index))
         {
-            start--;
+            index--;
         }
 
-        return OpenBranch(start) is not null;
+        return index;
+    }
+
+    /// <summary>Whether what the statement of an operation computes goes to a variable.</summary>
+    public bool IsStored(int index)
+    {
+        while (index + 1 < _leaves.Length && HasStack(index + 1))
+        {
+            index++;
+        }
+
+        return Method.Operations[index].Code?.Name is ['s', 't', 'l', 'o', 'c', ..] or ['s', 't', 'a', 'r', 'g', ..];
+    }
+
+    /// <summary>The first operation of the code that an operation is in, which runs from there to it without a branch.</summary>
+    public int BlockStart(int index)
+    {
+        while (OnlyBefore(index) == index - 1 && index > 0 && Method.Operations[index - 1].Targets.IsEmpty)
+        {
+            index--;
+        }
+
+        return index;
     }
 
     // Whether something is on the evaluation stack before an operation.

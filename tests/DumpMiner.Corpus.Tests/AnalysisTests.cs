@@ -318,8 +318,11 @@ public sealed partial class AnalysisTests
         var machines = CorpusCase.Load(corpusCase.StateMachineCase!);
         var runner = AnalysisRunner.CreateDefault();
 
-        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> expected, Dictionary<string, string> expectedUncounted) = Outcomes(machines);
-        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> actual, Dictionary<string, string> actualUncounted) = Outcomes(corpusCase);
+        // How a method that runs often is compiled depends on when the runtime counted its calls, and with it whether the code
+        // still tells what was null: of 28 runs of one program on macOS, one left out one value that the others named.
+        bool isHot = id.Contains("-hot.", StringComparison.Ordinal);
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> expected, Dictionary<(string, string), string[]> expectedUncounted) = Outcomes(machines);
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> actual, Dictionary<(string, string), string[]> actualUncounted) = Outcomes(corpusCase);
 
         // How many pool threads block is a matter of timing where the labels tolerate starvation: one run can show it and
         // the other not.
@@ -327,21 +330,29 @@ public sealed partial class AnalysisTests
         string other = string.Join("\n", runner.Rules.Where(rule => !(canStarve && rule.Problem == Starvation) && expected[rule.Id] != actual[rule.Id])
             .Select(rule => $"{rule.Id}: with state machines {OnlyIn(expected[rule.Id], actual[rule.Id])}; with runtime async {OnlyIn(actual[rule.Id], expected[rule.Id])}"));
         Assert.True(other.Length == 0, other);
-        Assert.All(expectedUncounted.Keys.Intersect(actualUncounted.Keys), field => Assert.Equal(expectedUncounted[field], actualUncounted[field]));
+        Assert.All(expectedUncounted.Keys.Intersect(actualUncounted.Keys), field =>
+        {
+            // Two crashes can have the same field, and one of the runs name the value of one alone.
+            if (!isHot || (expectedUncounted[field].Except(actualUncounted[field]).Any() && actualUncounted[field].Except(expectedUncounted[field]).Any()))
+            {
+                Assert.Equal(expectedUncounted[field], actualUncounted[field]);
+            }
+        });
 
         // Two runs give a thread another ID and a server another port, which orders findings of the same size.
-        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Rules, Dictionary<string, string> Uncounted) Outcomes(CorpusCase of)
+        (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> Rules, Dictionary<(string Rule, string Field), string[]> Uncounted) Outcomes(CorpusCase of)
         {
             AnalysisReport report = runner.Analyze(of.DumpPath, new AnalysisOptions { Dump = of.OpenOptions }, TestContext.Current.CancellationToken);
 
             // An address that finished work left on the stack of a waiting pool thread can keep an object live in one run and
             // not in the other, and only the first then has others to compare with. So where the labels do not count the
             // objects of a crash, the runs have to agree only on the fields that both compare, and not on what the objects
-            // without the value share: among few objects, one more or one less decides whether that is named.
+            // without the value share: among few objects, one more or one less decides whether that is named. Of code that runs
+            // often, only the crashes whose value both runs name have a comparison and usages in both.
             HashSet<int>? counted = of.Parsed.Facts?.Crashes is { } crashes
                 ? [.. crashes.Where(static c => c.Comparison is not null).Select(static c => c.Thread.ManagedThreadId)]
                 : null;
-            HashSet<Finding> uncounted = counted is null ? [] : [.. report.Findings.Where(f => f.RuleId == "DM0015"
+            HashSet<Finding> uncounted = isHot ? [.. report.Findings.Where(static f => f.RuleId is "DM0015" or "DM0016")] : counted is null ? [] : [.. report.Findings.Where(f => f.RuleId == "DM0015"
                 && !f.EvidenceIds.Select(id => report.Evidence[id]).OfType<ExceptionEvidence>().Any(e => e.Thread is { } thread && counted.Contains(thread.ManagedThreadId)))];
             return (
                 report.Rules.ToDictionary(static r => r.RuleId, r =>
@@ -350,8 +361,8 @@ public sealed partial class AnalysisTests
                     Finding[] compared = [.. all.Where(f => !uncounted.Contains(f))];
                     return (all.Length > 0 && compared.Length == 0 ? RuleOutcome.RuledOut : r.Outcome, r.ReasonCode, string.Join("; ", compared.Select(Described).Order(StringComparer.Ordinal)));
                 }),
-                uncounted.GroupBy(static f => f.Subjects.First(static s => s.Kind == SubjectKind.Field).Id, StringComparer.Ordinal)
-                    .ToDictionary(static g => g.Key, static g => string.Join("; ", g.Select(f => Described(WithoutShared(f, g.Key))).Order(StringComparer.Ordinal)), StringComparer.Ordinal));
+                uncounted.GroupBy(static f => (f.RuleId, f.Subjects.First(static s => s.Kind == SubjectKind.Field).Id))
+                    .ToDictionary(static g => g.Key, g => g.Select(f => Described(WithoutShared(f, g.Key.Id))).Order(StringComparer.Ordinal).ToArray()));
         }
 
         static string OnlyIn((RuleOutcome Outcome, OutcomeReason? Reason, string Findings) of, (RuleOutcome, OutcomeReason?, string Findings) than) =>
@@ -360,7 +371,9 @@ public sealed partial class AnalysisTests
         static Finding WithoutShared(Finding finding, string field) =>
             finding with { Subjects = [.. finding.Subjects.Where(s => s.Kind != SubjectKind.Field || s.Id == field)] };
 
-        static string Described(Finding finding) => $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Where(s => !IsEndedCall(finding, s)).Select(Named))}]";
+        string Described(Finding finding) => isHot && finding.RuleId == "DM0001"
+            ? $"{finding.Problem} [{string.Join(", ", finding.Subjects.Where(static s => s.Kind != SubjectKind.Field).Select(Named))}]"
+            : $"{finding.Problem} {finding.Confidence} [{string.Join(", ", finding.Subjects.Where(s => !IsEndedCall(finding, s)).Select(Named))}]";
 
         // A call of a state machine that ended leaves its object on the heap for a while, and with it the method's name. Runtime
         // async leaves nothing, so a finding can only name a reader that is gone where a state machine ran it.

@@ -108,7 +108,7 @@ public sealed class FaultingValueTests
     }
 
     // The same for the other dumps, with the code that .NET 10 leaves out of a heap dump on Windows, and every version out of a
-    // minidump there, taken out of a copy.
+    // minidump there, taken out of a copy. The minidumps that .NET 8 and 10 write there have the maps, and lack the basic types.
     [Theory]
     [MemberData(nameof(Cases))]
     public void What_was_null_is_never_named_wrong_from_a_part_of_the_code(string id)
@@ -116,10 +116,19 @@ public sealed class FaultingValueTests
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
         CorpusCase corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
-        foreach ((string path, bool withMaps) in ((string, bool)[])[(corpusCase.DumpPath, false), .. corpusCase.Variants.SelectMany(static v => ((string, bool)[])[(v.Path, false), (v.Path, true)])])
+        IReadOnlyList<(ulong Start, ulong End)> basicTypes = LackingBasicTypesTests.Memory(corpusCase);
+        Assert.NotEmpty(basicTypes);
+        IReadOnlyList<CrashResult> before = [];
+        foreach ((string path, bool withMaps, bool withBasicTypes) in ((string, bool, bool)[])[(corpusCase.DumpPath, false, true),
+            .. corpusCase.Variants.SelectMany(static v => ((string, bool, bool)[])[(v.Path, false, true), (v.Path, true, true), (v.Path, true, false)])])
         {
             List<(ulong Start, ulong End)> away = AwayFromFrames(corpusCase, path, withMaps);
             Assert.NotEmpty(away);
+            if (!withBasicTypes)
+            {
+                away.AddRange(basicTypes);
+            }
+
             string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
             try
             {
@@ -133,6 +142,15 @@ public sealed class FaultingValueTests
                 {
                     AssertNamed(corpusCase, [.. crashes.Where(static c => !c.Trap)], partOfTheCode: true);
                 }
+
+                // A number is read without the basic types as well as with them.
+                if (!withBasicTypes)
+                {
+                    string other = string.Join("; ", crashes.Zip(before).Where(static c => c.First.Verdict != c.Second.Verdict).Select(static c => Shown(c.First, $"{c.First.Verdict}, and with the basic types {c.Second.Verdict}")));
+                    Assert.True(other.Length == 0, other);
+                }
+
+                before = crashes;
             }
             finally
             {

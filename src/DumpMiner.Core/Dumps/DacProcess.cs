@@ -46,6 +46,7 @@ internal sealed unsafe class DacProcess : IDisposable
     // Slots in the interfaces' tables of methods, IUnknown's three first.
     private const int QueryInterfaceSlot = 0;
     private const int ReleaseSlot = 2;
+    private const int Flush = 3;
     private const int GetTaskByOSThreadID = 7;
     private const int StartEnumMethodInstancesByAddress = 27;
     private const int EnumMethodInstanceByAddress = 28;
@@ -151,6 +152,15 @@ internal sealed unsafe class DacProcess : IDisposable
     // The entries that the dump lacks of the runtime's table of basic types, by address; null before one was needed.
     private Dictionary<ulong, ulong>? _basicTypes;
 
+    // Where the runtime's table of basic types starts, once an entry was found that the dump lacks.
+    private ulong _basicTypeTable;
+
+    // The method table of string, which the library can get for the entry of a basic type that the dump has nothing of,
+    // whether it gets it now, and whether it asked for such an entry when it did not.
+    private ulong _standIn;
+    private bool _standsIn;
+    private bool _lacked;
+
     // The last address of a pointer that the library asked for and the dump lacks.
     private ulong _missed;
 
@@ -214,28 +224,24 @@ internal sealed unsafe class DacProcess : IDisposable
     /// Sets what gives <see cref="BasicTypesOf"/> the dump's runtime, for a dump that lacks the runtime's own table of them.
     /// The library reads no variable of such a type without it.
     /// </summary>
-    public Func<IEnumerable<(ulong Type, ulong Owner)>>? BasicTypes { private get; set; }
+    public Func<IEnumerable<(ClrElementType Kind, ulong MethodTable)>>? BasicTypes { private get; set; }
 
     /// <summary>
-    /// The method tables of the types that a signature names by a number alone, such as <c>int</c> and <c>string</c>, each with
-    /// that of a type that has a field of it: the type itself, such as the value of an <c>int</c>, except for <c>object</c>.
+    /// The types that a signature names by a number alone, such as <c>int</c> and <c>string</c>, by that number and method
+    /// table. A minidump tells those of <c>string</c> and <c>object</c> alone.
     /// </summary>
-    public static IEnumerable<(ulong Type, ulong Owner)> BasicTypesOf(ClrRuntime runtime)
+    public static IEnumerable<(ClrElementType Kind, ulong MethodTable)> BasicTypesOf(ClrRuntime runtime)
     {
-        ClrModule library = runtime.BaseClassLibrary;
-        foreach ((ulong type, _) in library.EnumerateTypeDefToMethodTableMap())
+        foreach ((ulong type, _) in runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap())
         {
-            if (runtime.GetTypeByMethodTable(type) is { IsPrimitive: true, IsEnum: false })
+            if (runtime.GetTypeByMethodTable(type) is { IsPrimitive: true, IsEnum: false, ElementType: var kind })
             {
-                yield return (type, type);
+                yield return (kind, type);
             }
         }
 
-        yield return (runtime.Heap.StringType.MethodTable, runtime.Heap.StringType.MethodTable);
-        if (runtime.Heap.GetTypeByName(library, "System.Delegate") is { } target)
-        {
-            yield return (runtime.Heap.ObjectType.MethodTable, target.MethodTable);
-        }
+        yield return (ClrElementType.String, runtime.Heap.StringType.MethodTable);
+        yield return (ClrElementType.Object, runtime.Heap.ObjectType.MethodTable);
     }
 
     /// <summary>
@@ -419,7 +425,32 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
+    // A minidump that .NET 8 or 10 writes on Windows has nothing of int and the like. By the type of string, the library says
+    // where a variable of such a type is and gives the eight bytes there, so a second walk completes what the first left out.
     private List<DacFrame>? Walk(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last)
+    {
+        _lacked = false;
+        List<DacFrame>? frames = WalkOnce(osThreadId, last);
+        if (frames is null || !_lacked)
+        {
+            return frames;
+        }
+
+        _standsIn = true;
+        try
+        {
+            return WalkOnce(osThreadId, last) is { } others && others.Count == frames.Count ? [.. frames.Zip(others, static (one, other) => one.CompletedBy(other))] : frames;
+        }
+        finally
+        {
+            _standsIn = false;
+
+            // The library keeps what it read, and nothing else may be read by a type that is not its own.
+            _ = ((delegate* unmanaged<nint, int>)(*(nint**)_process)[Flush])(_process);
+        }
+    }
+
+    private List<DacFrame>? WalkOnce(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last)
     {
         if (_process == 0)
         {
@@ -536,11 +567,14 @@ internal sealed unsafe class DacProcess : IDisposable
             uint nameLength;
             nint value;
             var read = (delegate* unmanaged<nint, uint, nint*, uint, uint*, char*, int>)methods[itemSlot];
+            _missed = 0;
             int result = read(frame, i, &value, MaxNameLength, &nameLength, name);
             if (result != S_OK && SupplyBasicTypes())
             {
                 result = read(frame, i, &value, MaxNameLength, &nameLength, name);
             }
+
+            _lacked |= result != S_OK && IsBasicTypeEntry(_missed);
 
             name[MaxNameLength - 1] = '\0';
             string variableName = new(name);
@@ -563,9 +597,9 @@ internal sealed unsafe class DacProcess : IDisposable
         return variables;
     }
 
-    // The library finds a basic type in a table that the runtime keeps. The heap dumps that .NET 10 writes on Windows lack it,
-    // though not the types. The address that the library asks for in vain when it describes a field of such a type is the
-    // type's entry in the table, and with the entry it names the type. Whether any was found, the first time only.
+    // The library finds a basic type in a table that the runtime keeps, at the number that a signature has for it. The heap
+    // dumps that .NET 10 writes on Windows lack the table, though not the types. Whether the dump lacks an entry whose type is
+    // known, the first time only.
     private bool SupplyBasicTypes()
     {
         if (_basicTypes is not null)
@@ -574,40 +608,65 @@ internal sealed unsafe class DacProcess : IDisposable
         }
 
         _basicTypes = [];
-        if (Interface(ISOSDacInterface) is not (not 0 and var sos))
+        (ClrElementType Kind, ulong MethodTable)[] types = [.. BasicTypes?.Invoke() ?? []];
+        _basicTypeTable = FindBasicTypeTable(types);
+        if (_basicTypeTable == 0)
         {
             return false;
+        }
+
+        foreach ((ClrElementType kind, ulong methodTable) in types)
+        {
+            ulong entry = _basicTypeTable + ((ulong)kind * sizeof(ulong));
+            if (!_reader.ReadPointer(entry, out _))
+            {
+                _basicTypes.TryAdd(entry, methodTable);
+            }
+
+            if (kind == ClrElementType.String)
+            {
+                _standIn = methodTable;
+            }
+        }
+
+        return _basicTypes.Count > 0;
+    }
+
+    // The address that the library asks for in vain when it describes a field of a basic type is the type's entry in the table.
+    // The library still says then what the field's signature names. 0 when no field of the types is of a type it has no entry of.
+    private ulong FindBasicTypeTable((ClrElementType Kind, ulong MethodTable)[] types)
+    {
+        if (types.Length == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+        {
+            return 0;
         }
 
         try
         {
             nint* methods = *(nint**)sos;
-            var describe = (delegate* unmanaged<nint, ulong, FieldDescData*, int>)methods[GetFieldDescData];
-            foreach ((ulong type, ulong owner) in BasicTypes?.Invoke() ?? [])
+            foreach ((_, ulong methodTable) in types)
             {
                 MethodTableFieldData fields;
-                if (((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)methods[GetMethodTableFieldData])(sos, owner, &fields) != S_OK)
+                if (((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)methods[GetMethodTableFieldData])(sos, methodTable, &fields) != S_OK)
                 {
                     continue;
                 }
 
-                ulong field = fields.FirstField;
-                for (int left = fields.NumInstanceFields + fields.NumStaticFields; left > 0 && field != 0; left--)
+                ulong next = fields.FirstField;
+                for (int left = fields.NumInstanceFields + fields.NumStaticFields; left > 0 && next != 0; left--)
                 {
-                    FieldDescData described;
                     _missed = 0;
-                    describe(sos, field, &described);
-                    if (_missed is not 0 and var entry && _basicTypes.TryAdd(entry, type))
+                    if (FieldAt(sos, next) is not { } field)
                     {
-                        if (describe(sos, field, &described) == S_OK && described.MethodTableOfType == type)
-                        {
-                            break;
-                        }
-
-                        _basicTypes.Remove(entry);
+                        break;
                     }
 
-                    field = described.NextField;
+                    if (_missed != 0 && field.MethodTableOfType == 0 && IsBasic((ClrElementType)field.SignatureType))
+                    {
+                        return _missed - ((ulong)field.SignatureType * sizeof(ulong));
+                    }
+
+                    next = field.NextField;
                 }
             }
         }
@@ -616,8 +675,14 @@ internal sealed unsafe class DacProcess : IDisposable
             ReleaseInstance(sos);
         }
 
-        return _basicTypes.Count > 0;
+        return 0;
+
+        static bool IsBasic(ClrElementType type) => type.IsPrimitive || type is ClrElementType.String or ClrElementType.Object;
     }
+
+    // Whether the address is that of the table's entry of a number, a character or a truth value.
+    private bool IsBasicTypeEntry(ulong address) =>
+        _standIn != 0 && _basicTypeTable != 0 && address > _basicTypeTable && ((ClrElementType)((address - _basicTypeTable) / sizeof(ulong))).IsPrimitive;
 
     private static DacVariable Read(string name, nint value)
     {
@@ -2074,6 +2139,11 @@ internal sealed unsafe class DacProcess : IDisposable
                     *(ulong*)buffer = type;
                     count = sizeof(ulong);
                 }
+                else if (lookup._standsIn && lookup.IsBasicTypeEntry(address))
+                {
+                    *(ulong*)buffer = lookup._standIn;
+                    count = sizeof(ulong);
+                }
                 else
                 {
                     lookup._missed = address;
@@ -2204,14 +2274,29 @@ internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IR
             : [.. variables.Zip(others, static (one, two) => one is { Bytes: { } bytes } && two?.Bytes?.AsSpan().SequenceEqual(bytes) != true ? one with { Bytes = null, Home = null, InRegister = false } : one)];
     }
 
+    /// <summary>
+    /// The frame with the variables that the library failed to read as <paramref name="other"/> has them, the same frame read
+    /// with another type in place of those that the dump lacks. That type says nothing of what kind of value one is.
+    /// </summary>
+    public DacFrame CompletedBy(DacFrame other)
+    {
+        return new DacFrame(StackPointer, InstructionPointer, Completed(ReadArguments, other.ReadArguments), Completed(ReadLocals, other.ReadLocals)) { Registers = Registers, RuntimeFrame = RuntimeFrame, LacksCaller = LacksCaller };
+
+        static IReadOnlyList<DacVariable?>? Completed(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
+            others is null || others.Count != variables?.Count ? variables : [.. variables.Zip(others, static (one, two) => one ?? (two is null ? null : two with { Flags = 0 }))];
+    }
+
     private static IReadOnlyList<DacVariable>? Whole(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
         variables is null || variables.Contains(null) || others?.Contains(null) == true ? null : [.. variables.OfType<DacVariable>()];
 }
 
 /// <summary>An argument or a local variable of a frame as the runtime's data access library reads it.</summary>
 /// <param name="Name">The parameter's name, or <c>this</c>; empty when the library does not know it, as for every local.</param>
-/// <param name="Flags">What kind of value it is.</param>
-/// <param name="Bytes">The value: an object's address for a reference; null when the JIT did not record where it lives at the frame's instruction.</param>
+/// <param name="Flags">What kind of value it is; none when the dump lacks its type, so that only its declared type says it.</param>
+/// <param name="Bytes">
+/// The value: an object's address for a reference; null when the JIT did not record where it lives at the frame's instruction.
+/// Where the dump lacks its type, they can be more than the value has.
+/// </param>
 /// <param name="Home">The stack address the value lives at; null when it lives in a register, in more than one place, or nowhere.</param>
 /// <param name="InRegister">Whether it lives in a register, wholly or in part.</param>
 internal sealed record DacVariable(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home, bool InRegister);

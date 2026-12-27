@@ -21,8 +21,15 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: seen, part: 1, args: gen4 32 net8.0 debug X242 X38 X10 X11 X12 }
-          - { what: seen, part: 2, args: gen4 30 net10.0 debug X140 X168 X94 }
+          - { what: crashes, part: net8.0 }
+          - { what: crashes, part: net10.0 }
+          - { what: crashes, part: net11.0 }
+          - { what: fuzz, part: 1, rounds: gen4 32 net8.0 gen9 201 net8.0 gen3 52 net8.0 gen7 82 net8.0 }
+          - { what: fuzz, part: 2, rounds: gen4 30 net8.0 gen9 202 net8.0 gen2 40 net8.0 gen5 62 net8.0 }
+          - { what: fuzz, part: 3, rounds: gen4 30 net10.0 gen9 203 net10.0 gen 9 net10.0 gen6 68 net10.0 }
+          - { what: fuzz, part: 4, rounds: gen4 34 net10.0 gen9 204 net10.0 gen8 94 net10.0 gen7 83 net10.0 }
+          - { what: fuzz, part: 5, rounds: gen4 35 net11.0 gen9 205 net11.0 gen3 53 net11.0 gen2 41 net11.0 }
+          - { what: fuzz, part: 6, rounds: gen9 206 net11.0 gen5 63 net11.0 gen8 95 net11.0 gen6 69 net11.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
