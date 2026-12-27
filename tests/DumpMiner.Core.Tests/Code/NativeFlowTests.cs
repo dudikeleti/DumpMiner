@@ -316,6 +316,35 @@ public sealed class NativeFlowTests
         Assert.Empty(flow.FoundZero());
     }
 
+    [Theory]
+    [InlineData(false, 5L)]
+    [InlineData(true, null)] // the code before the throw put that 5 there
+    public void A_throw_did_not_come_from_a_test_for_zero_of_a_register_that_still_holds_something(bool written, long? first)
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                Label none = a.CreateLabel();
+                a.mov(rax, __[rdi + 0x18]);
+                a.test(rax, rax);
+                a.je(none);
+                a.mov(rbx, __[rdi + 0x20]);
+                a.test(rbx, rbx);
+                a.je(none);
+                a.ret();
+                a.Label(ref none);
+                if (written)
+                {
+                    a.mov(eax, 5);
+                }
+
+                a.call(Callee);
+            },
+            new() { ["rdi"] = Order, ["rax"] = 5 });
+
+        Assert.Equal([(0x18L, (ulong?)first), (0x20L, 0UL)], flow.Ways().Select(static w => (w.Displacement, w.Now)).Order());
+    }
+
     [Fact]
     public void A_throw_at_the_start_or_in_part_of_the_code_has_no_test_that_led_there()
     {

@@ -100,6 +100,41 @@ public sealed class ThreadWalkTests
         }
     }
 
+    // A heap dump that .NET 8 writes on Windows lacks what the runtime keeps of the finalizer that called the method, such as the
+    // pointer right before its code. The library then ends the walk without an error, as where native code called the method.
+    [Theory]
+    [MemberData(nameof(NativeCalls))]
+    public void A_walk_that_ends_at_a_method_which_managed_code_called_says_so(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(OperatingSystem.IsLinux() && corpusCase.Architecture == "x64", "Memory is taken out of an x64 Linux core only.");
+        ulong caller;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            caller = session.Dac!.CodeHeaderAt(Methods(session)[1].InstructionPointer)!.Start;
+        }
+
+        string copy = Path.GetTempFileName();
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy, overwrite: true);
+            DumpMemory.Hide(copy, [(caller - sizeof(ulong), caller)]);
+            using (var session = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+            {
+                Assert.Single(Methods(session));
+            }
+
+            Assert.Equal(UnwindNote.CallerMemoryMissing, NoteOfNativeCall(corpusCase, copy));
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+
+        static ClrStackFrame[] Methods(DumpSession session) =>
+            [.. ThreadWalk.Frames(session.Runtime!.Threads.Single(static t => t.IsFinalizer)).Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod)];
+    }
+
     // A finalizer called it. A heap dump of Windows can lack what leads there, and then nothing tells who the caller was.
     [Theory]
     [MemberData(nameof(NativeCalls))]

@@ -104,6 +104,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return Best(values.Select(v => Match(place.With(v), value, depth + 1)));
             case ILConstant { Value: null }:
                 return value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees : Agreement.Contradicts;
+            case ILConstant { Value: string }:
+                return value.Now is 0 ? Agreement.Contradicts : Agreement.Unknown;
+            case ILConstant { Value: long number }:
+                // Of a register with a small number, only the lowest byte is sure to be what the code put there.
+                return value.Now is { } now && (byte)now != (byte)number ? Agreement.Contradicts : Agreement.Unknown;
             case ILCast { Value: var inner, OrNull: var orNull }:
                 return (value.Kind == NativeValueKind.Returned && IsCastHelper(value.Target)) || (orNull && value is { Kind: NativeValueKind.Constant, Now: 0 })
                     ? Agreement.Agrees

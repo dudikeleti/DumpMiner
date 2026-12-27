@@ -40,7 +40,7 @@ internal static class StatementOperations
     private static List<ScopedOperation> Of(CrashFrame frame, ExpressionReader expressions, int depth)
     {
         List<ScopedOperation> found = [];
-        if (frame is { Flow: { } flow, Statement: (var start, var end) })
+        if (frame is { Flow: { } flow, Stopped: (var start, var end) })
         {
             Add(new CodeScope(frame, flow), start, end, depth, expressions, found);
         }
@@ -68,10 +68,13 @@ internal static class StatementOperations
     /// Whether the native code can hold a method that is not among the operations listed of it: one that a call reaches by an
     /// object whose type the code does not tell, which the compiler can have learned while the program ran.
     /// </summary>
-    public static bool MayHide(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions) =>
+    /// <param name="operations">The operations.</param>
+    /// <param name="expressions">Reads the methods called.</param>
+    /// <param name="byProgram">Whether only the calls that the program's own code makes count.</param>
+    public static bool MayHide(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions, bool byProgram = false) =>
         // The end of a foreach disposes a struct, which has no object that decides what runs.
         operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { IsVirtual: true, Name: var name } } call && !(name == "Dispose" && call.Arguments is [ILAddress])
-            && expressions.Enter(o.Scope, call) is null);
+            && (!byProgram || o.Scope.IsProgram) && expressions.Enter(o.Scope, call) is null);
 
     // Those of the calls that come first in a statement can be more than are listed: what the statement itself does is listed
     // whole, then what each call of it does, before what those call in turn.

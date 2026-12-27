@@ -21,6 +21,7 @@ internal sealed class CrashFrame
     private readonly Lazy<NativeCode?> _native;
     private readonly Lazy<NativeFlow?> _nativeFlow;
     private readonly Lazy<(int Start, int End)?> _statement;
+    private readonly Lazy<(int Start, int End)?> _stopped;
     private readonly Lazy<bool> _optimized;
     private readonly Lazy<bool> _lacksMap;
 
@@ -45,6 +46,7 @@ internal sealed class CrashFrame
         _native = new(() => NativeCode.At(session, runtime, method.Type.Module, address, returns: !faulted), LazyThreadSafetyMode.None);
         _nativeFlow = new(() => Follow(allRegisters), LazyThreadSafetyMode.None);
         _statement = new(FindStatement, LazyThreadSafetyMode.None);
+        _stopped = new(FindStopped, LazyThreadSafetyMode.None);
         _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
         _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
     }
@@ -82,6 +84,13 @@ internal sealed class CrashFrame
 
     /// <summary>The first operation of the statement the frame stopped in, and the first after it, by position; null when the IL is not read.</summary>
     public (int Start, int End)? Statement => _statement.Value;
+
+    /// <summary>
+    /// The operations that the frame can have stopped at, by position: those of <see cref="Statement"/>, and the first ones of the
+    /// next when a branch leads there and the machine code can be of either. Of such a statement, the runtime's map can leave the
+    /// first machine code to the one before.
+    /// </summary>
+    public (int Start, int End)? Stopped => _stopped.Value;
 
     /// <summary>
     /// Whether the dump has the method's IL, but not which of it the machine code is of. .NET 8 writes that to a heap dump on
@@ -235,6 +244,48 @@ internal sealed class CrashFrame
         // The code that suspends the method, at the end of its native code, has entries too: each in the middle of a statement.
         bool Suspends(int operation) => operation >= 0 && TakesContinuation
             && Flow.CallAt(operation) is { Method: { Type: "System.Runtime.CompilerServices.AsyncHelpers", Name: var name } } && name.Contains("Await", StringComparison.Ordinal);
+    }
+
+    private (int, int)? FindStopped()
+    {
+        if (Statement is not (var start, var end) || Flow is not { Method: { Operations: var operations } method } || end >= operations.Count || !IsBranchedTo(end)
+            || (Native is { IsWhole: true } native && (IsBranchedTo(start) || !IsEntered(native))))
+        {
+            return Statement;
+        }
+
+        int last = end;
+        while (last < operations.Count - 1 && operations[last].Targets.IsEmpty)
+        {
+            last++;
+        }
+
+        return (start, last + 1);
+
+        // The map can leave out the nop before a try.
+        bool IsBranchedTo(int index) => operations.Any(o => o.Targets.Any(t => method.IndexOf(t) == index))
+            || (index > start && operations[index - 1].Code == System.Reflection.Emit.OpCodes.Nop && IsBranchedTo(index - 1));
+    }
+
+    // Whether other machine code goes on in the middle of the statement's, before where the frame stopped.
+    private bool IsEntered(NativeCode native)
+    {
+        if (_session.Dac is not { } dac || dac.IlOffset(Kept) is not { } statement)
+        {
+            return false;
+        }
+
+        for (int i = Stop; i > 0 && IsOfStatement(i - 1); i--)
+        {
+            if (native.Before(i).Any(b => b != i - 1 && !IsOfStatement(b)))
+            {
+                return true;
+            }
+        }
+
+        return false;
+
+        bool IsOfStatement(int index) => dac.IlOffset(native.Instructions[index].IP) == statement;
     }
 
     // The IL offsets that the runtime's map has of the code that ran. The map it gives for the method as a whole can be of

@@ -12,6 +12,9 @@ namespace DumpMiner.Tests.Corpus;
 /// <summary>What the analysis says was null or zero in the crash programs and the crash shapes, against their labels.</summary>
 public sealed class FaultingValueTests
 {
+    // The statements that use several values the same way, which the code tells apart less often, are measured on their own.
+    private const string Mixed = "MixedShapes";
+
     /// <summary>
     /// The least share of a dump's crashes, by how their code was compiled, whose value must be named right and followed
     /// back to where it came from. Naming a wrong one is never allowed.
@@ -34,6 +37,10 @@ public sealed class FaultingValueTests
         ["crash-shapes-release"] = (0.98, 0.95),
         ["crash-shapes-optimized"] = (0.95, 0.94),
         ["crash-shapes-hot"] = (0.88, 0.87),
+        ["crash-shapes-debug." + Mixed] = (0.95, 0.95),
+        ["crash-shapes-release." + Mixed] = (0.92, 0.92),
+        ["crash-shapes-optimized." + Mixed] = (0.80, 0.80),
+        ["crash-shapes-hot." + Mixed] = (0.70, 0.70),
     };
 
     /// <summary>
@@ -46,15 +53,24 @@ public sealed class FaultingValueTests
         ["crash-shapes-release"] = (0.96, 0.94),
         ["crash-shapes-optimized"] = (0.88, 0.86),
         ["crash-shapes-hot"] = (0.83, 0.82),
+        ["crash-shapes-debug." + Mixed] = (0.85, 0.85),
+        ["crash-shapes-release." + Mixed] = (0.60, 0.60),
+        ["crash-shapes-optimized." + Mixed] = (0.45, 0.45),
+        ["crash-shapes-hot." + Mixed] = (0.40, 0.40),
     };
 
     /// <summary>
-    /// The floors for hot code in the heap dumps that .NET 8 writes on Windows. They also lack which IL the machine code of a
-    /// method that was compiled again is of, so only what the whole method leaves no doubt about is named.
+    /// The floors that are lower still for the heap dumps that .NET 8 writes on Windows. They also lack which IL the machine
+    /// code of a method that was compiled again is of, so only what the whole method leaves no doubt about is named.
     /// </summary>
     private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithoutMaps = new(StringComparer.Ordinal)
     {
+        ["crash-programs-optimized"] = (0.85, 0.60),
+        ["crash-programs-hot"] = (0.40, 0.36),
+        ["crash-usages-optimized"] = (0.85, 0.60),
+        ["crash-usages-hot"] = (0.65, 0.60),
         ["crash-shapes-hot"] = (0.67, 0.63),
+        ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
     };
 
     public static TheoryData<string> Cases => CorpusCase.CrashIds();
@@ -74,9 +90,7 @@ public sealed class FaultingValueTests
         // Registers and arguments are read on x64 only, so elsewhere much of the code says too little to name a value.
         if (crashes.Count > 0 && corpusCase.Architecture == "x64")
         {
-            bool partOfTheCode = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion is 8 or 10;
-            (double right, double origin) = (partOfTheCode ? FloorWithPartOfTheCode(corpusCase) : null) ?? Floors.GetValueOrDefault(corpusCase.Scenario, (1, 1));
-            AssertNamed(crashes, right, origin);
+            AssertNamed(corpusCase, crashes, partOfTheCode: OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion is 8 or 10);
         }
     }
 
@@ -99,7 +113,6 @@ public sealed class FaultingValueTests
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
         CorpusCase corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
-        (double right, double origin) = FloorWithPartOfTheCode(corpusCase)!.Value;
         foreach (string path in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
         {
             List<(ulong Start, ulong End)> away = AwayFromFrames(corpusCase, path);
@@ -114,7 +127,7 @@ public sealed class FaultingValueTests
 
                 if (path == corpusCase.DumpPath)
                 {
-                    AssertNamed(crashes, right, origin);
+                    AssertNamed(corpusCase, crashes, partOfTheCode: true);
                 }
             }
             finally
@@ -162,17 +175,22 @@ public sealed class FaultingValueTests
         return result.Crashes;
     }
 
-    private static (double Right, double Origin)? FloorWithPartOfTheCode(CorpusCase corpusCase) =>
-        (corpusCase.RuntimeMajorVersion < 9 && FloorsWithoutMaps.TryGetValue(corpusCase.Scenario, out (double, double) floor)) || FloorsWithPartOfTheCode.TryGetValue(corpusCase.Scenario, out floor)
-            ? floor
-            : null;
-
-    private static void AssertNamed(List<CrashResult> crashes, double right, double origin)
+    private static void AssertNamed(CorpusCase corpusCase, List<CrashResult> crashes, bool partOfTheCode)
     {
-        string missed = string.Join("; ", crashes.Where(static c => c is not { Verdict: CrashVerdict.Right, OriginFound: true }).Select(static c => Shown(c, $"{c.Verdict}: {c.Expression ?? "nothing"}")));
-        Assert.True(crashes.Count(static c => c.Verdict == CrashVerdict.Right) >= right * crashes.Count, $"Too few of {crashes.Count} named right. {missed}");
-        Assert.True(crashes.Count(static c => c.OriginFound) >= origin * crashes.Count, $"Too few of {crashes.Count} followed back. {missed}");
+        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.StartsWith($"{Mixed}.", StringComparison.Ordinal) ? $"{corpusCase.Scenario}.{Mixed}" : corpusCase.Scenario))
+        {
+            int count = kind.Count();
+            (double right, double origin) = Floor(kind.Key, partOfTheCode, corpusCase.RuntimeMajorVersion);
+            string missed = string.Join("; ", kind.Where(static c => c is not { Verdict: CrashVerdict.Right, OriginFound: true }).Select(static c => Shown(c, $"{c.Verdict}: {c.Expression ?? "nothing"}")));
+            Assert.True(kind.Count(static c => c.Verdict == CrashVerdict.Right) >= right * count, $"Too few of {count} named right. {missed}");
+            Assert.True(kind.Count(static c => c.OriginFound) >= origin * count, $"Too few of {count} followed back. {missed}");
+        }
     }
+
+    private static (double Right, double Origin) Floor(string kind, bool partOfTheCode, int runtimeMajorVersion) =>
+        partOfTheCode && ((runtimeMajorVersion < 9 && FloorsWithoutMaps.TryGetValue(kind, out (double, double) floor)) || FloorsWithPartOfTheCode.TryGetValue(kind, out floor))
+            ? floor
+            : Floors.GetValueOrDefault(kind, (1, 1));
 
     // A program that is held out measures the analysis only as long as nobody has read what the analysis says of it.
     private static string Shown(CrashResult crash, string found) => crash.HeldOut ? "a program held out" : $"{crash.Program} {found}";

@@ -164,7 +164,7 @@ internal sealed class FaultingValueFinder
         return (value, trace.Place, trace.Origin is { } origin ? new MissingOrigin(origin, Failed(found.Place, trace.Last)) : null);
     }
 
-    // The statements that the frames stopped in on the value's way from where it was read to where it was used, with those of
+    // The statements that the frames can have stopped in on the value's way from where it was read to where it was used, with those of
     // the methods that the compiler put into them.
     private List<CodePart> Failed(CodePlace used, (CodePlace Place, int Frame) read)
     {
@@ -173,7 +173,7 @@ internal sealed class FaultingValueFinder
         {
             if (frame.Flow is { Method: var method })
             {
-                (int start, int end) = frame.Statement ?? (0, method.Operations.Count);
+                (int start, int end) = frame.Stopped ?? (0, method.Operations.Count);
                 parts.Add(new CodePart(method, start, end));
             }
         }
@@ -416,13 +416,13 @@ internal sealed class FaultingValueFinder
                 List<FaultingCandidate> candidates = [];
                 foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(i))
                 {
-                    if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && RuleSupport.IsProgramFrame(operation.Scope.Flow.Method.Member.ToString(), ClrMapping.FileName(operation.Scope.Flow.Method.Module.Name)))) is { } passed)
+                    if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && operation.Scope.IsProgram)) is { } passed)
                     {
                         candidates.Add(Weigh(operation, passed, i, Agreement.Agrees, tested));
                     }
                 }
 
-                Decide(candidates, i, proven: true);
+                Decide(candidates, i, proven: true, named: !string.IsNullOrEmpty(parameter));
             }
 
             if (Found is not null)
@@ -450,22 +450,23 @@ internal sealed class FaultingValueFinder
             {
                 var argument = new ILArgument(use, index);
                 FaultingCandidate candidate = Weigh(new CodePlace(scope, argument), at, Agreement.Agrees, tested);
-                if (candidate.Missing == true || (shared && scope.Caller is not null) || candidate.Origin == Agreement.Agrees || (candidate.Missing is null && Refuses(operations, argument)))
+                if (candidate.Missing == true || candidate.Origin == Agreement.Agrees || (candidate.Missing is null && Refuses(operations, argument)))
                 {
                     candidates.Add(candidate);
                 }
             }
         }
 
-        Decide(candidates, at, proven: true);
+        Decide(candidates, at, proven: true, named: true);
 
-        // Whether the method threw where the argument was found to be null.
+        // Whether the method threw, or called what throws, where the argument was found to be null.
         bool Refuses(IGrouping<CodeScope, ScopedOperation> operations, ILArgument argument)
         {
-            ScopedOperation[] thrown = at != 0 ? [] : [.. operations.Where(static o => o.Code == OpCodes.Throw)];
-            return thrown.Length > 0 && (frame.LacksMap ? Array.TrueForAll(thrown, Checks) : Array.Exists(thrown, Checks));
+            ScopedOperation[] thrown = at == 0 ? [.. operations.Where(static o => o.Code == OpCodes.Throw)] : shared ? [.. operations] : [];
+            return thrown.Length > 0 && (at == 0 && frame.LacksMap ? Array.TrueForAll(thrown, Checks) : Array.Exists(thrown, Checks));
 
-            bool Checks(ScopedOperation o) => o.Scope.Flow.RunsWhenNull(o.Index, argument);
+            bool Checks(ScopedOperation o) => o.Scope.Flow.RunsWhenNull(o.Index, argument)
+                || (at != 0 && o.Scope.Flow.CallAt(o.Index) is { } call && Refused(call, parameter, byProgram: false) is { } value && ILExpression.Same(value, argument));
         }
     }
 
@@ -573,12 +574,12 @@ internal sealed class FaultingValueFinder
     private FaultingCandidate Weigh(CodePlace place, int frame, Agreement shape, NativeValue? native) =>
         new(place, frame, shape, native is null ? Agreement.Unknown : _origins.Match(place, native), _expressions.Read(place).IsMissing(_session.Target.DataReader, _zero));
 
-    // Proven: the exception itself says that one of them was missing.
-    private void Decide(List<FaultingCandidate> candidates, int at, bool proven)
+    // Proven: the exception itself says that one of them was missing. Named: it names the parameter that they were passed as.
+    private void Decide(List<FaultingCandidate> candidates, int at, bool proven, bool named = false)
     {
         if (_calls.IsShared(at))
         {
-            DecideShared(candidates, at);
+            DecideShared(candidates, at, named);
             return;
         }
 
@@ -603,7 +604,7 @@ internal sealed class FaultingValueFinder
         {
             Found = only.Missing == true || proven || only.Origin == Agreement.Fits || (only.Shape == Agreement.Agrees && !failing.IsOptimized) ? only : null;
         }
-        else if (distinct is [{ Missing: true } first, .. var later] && !failing.LacksMap && IsReached(first, _calls.Statement(failing)) && later.All(l => IsKept(first, l)))
+        else if (distinct is [{ Missing: true } first, .. var later] && !failing.LacksMap && IsReached(first, _calls.Statement(failing)) && later.All(l => IsKept(first, l) && !IsLeftOut(first, l)))
         {
             Found = first;
         }
@@ -621,7 +622,7 @@ internal sealed class FaultingValueFinder
 
     // The call that threw stands for several of the method, so the statement it is mapped to says nothing. A way to it that
     // found another value than the one there now is not the one taken, and what the last way left found is what was missing.
-    private void DecideShared(List<FaultingCandidate> candidates, int at)
+    private void DecideShared(List<FaultingCandidate> candidates, int at, bool named)
     {
         CrashFrame failing = _stack.Frames[at];
         NativeValue[] ways = [.. failing.NativeFlow?.Ways().Where(static w => w.Now is null or 0) ?? []];
@@ -635,7 +636,8 @@ internal sealed class FaultingValueFinder
         List<FaultingCandidate> distinct = Distinct(candidates.Where(static c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && c.Missing != false));
         if (distinct is [var only])
         {
-            Found = only.Missing == true || (ways is [_] && only.Origin == Agreement.Agrees) || !_calls.MayHide(failing) ? only : null;
+            // The parameter that an exception names is one of what the program called, so only the program's own calls can hide it.
+            Found = only.Missing == true || (ways is [_] && only.Origin == Agreement.Agrees) || !_calls.MayHide(failing, byProgram: named) ? only : null;
         }
         else if (distinct is [{ Missing: true } first, .. var later] && _calls.Method(failing) is { } method && IsReached(first, method) && later.All(l => IsKept(first, l)))
         {
@@ -704,6 +706,11 @@ internal sealed class FaultingValueFinder
             return at is not null;
         }
     }
+
+    // Whether the method can come to where another candidate is needed without passing where this one is: a test that found this
+    // one to be null can go on in the middle of the statement.
+    private static bool IsLeftOut(FaultingCandidate candidate, FaultingCandidate later) =>
+        Outermost(candidate) is (var flow, var at) && Outermost(later) is (var other, var index) && ReferenceEquals(flow, other) && at != index && flow.Reaches(0, index, without: at);
 
     // Whether what a candidate was read as is of the value that it had, and not of the one that another candidate got later in
     // the same variable: the compiler uses one for several values, and what the dump has of it is the last.

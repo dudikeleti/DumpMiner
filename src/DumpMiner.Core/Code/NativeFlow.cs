@@ -215,7 +215,24 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         }
 
         int start = StartOfStop();
-        return start == 0 ? [NativeValue.Unknown] : [.. code.Before(start).Select(b => FoundZero(b, start) ?? NativeValue.Unknown)];
+        return start == 0 ? [NativeValue.Unknown] : [.. code.Before(start).Select(b => FoundZero(b, start) is { } found ? found with { Now = found.Now ?? NotZero(b, start) } : NativeValue.Unknown)];
+    }
+
+    // What shows that the code did not come from a branch: where that found zero is something else now, and nothing after the
+    // branch wrote there. A zero shows nothing, since other code that led to the stop can have left it.
+    private ulong? NotZero(int branch, int start)
+    {
+        Instruction tested = code.Instructions[code.Before(branch)[0]];
+        int size = tested.Op0Kind == OpKind.Memory ? Math.Clamp(tested.MemorySize.GetSize(), 1, sizeof(ulong)) : tested.Op0Register.GetSize();
+        ulong? now = tested.Op0Kind == OpKind.Register ? Kept(tested.Op0Register)
+            : StackAddress(tested) is { } slot ? At(new Place(-1, slot, size))
+            : !tested.IsIPRelativeMemoryOperand && Kept(tested.MemoryBase) is { } pointer && Kept(tested.MemoryIndex) is { } index ? Read(pointer + (index * (ulong)tested.MemoryIndexScale) + tested.MemoryDisplacement64, size)
+            : null;
+        return now is { } known && Truncated(known, size) is not 0 and var other ? other : null;
+
+        ulong? Kept(Register register) => register == Iced.Intel.Register.None ? 0 : NativeCode.Number(register) is { } number ? At(new Place(number, 0, sizeof(ulong))) : null;
+
+        ulong? At(Place place) => Enumerable.Range(start, stop - start).Any(i => Writes(i, place)) ? null : Known(place, stop);
     }
 
     /// <summary>The address of the branch that alone leads to where the method stopped; null when several do, or none.</summary>

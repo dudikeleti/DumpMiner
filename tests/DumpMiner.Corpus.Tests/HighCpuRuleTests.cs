@@ -9,6 +9,7 @@ using DumpMiner.Analysis;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using DumpMiner.Native;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
@@ -272,13 +273,28 @@ public sealed class HighCpuRuleTests
         {
             ThreadActivity[] running = [.. new ThreadStacks(session.Runtime!, session.Dac, TestContext.Current.CancellationToken).Activities.Where(HighCpuRule.WaitsForNothing)];
             Assert.Equal(threads, running.Select(static a => a.Thread.ManagedThreadId).Order());
-            Assert.All(running, a => Assert.Equal(step, SourceName.Of(BusyMethods.OfProgram(a).First().Method)));
+            Assert.All(running, a => Assert.True(BusyMethods.OfProgram(a).Select(static f => SourceName.Of(f.Method)).FirstOrDefault() == step, Walk(session, a.Thread)));
         }
 
         RuleRun run = Assert.Single(Analyze(corpusCase.DumpPath, corpusCase).Rules);
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
         string listed = string.Join(" and ", threads.Select(static t => string.Create(CultureInfo.InvariantCulture, $"thread {t} in DumpMiner.Corpus.Scenarios.CalledByDelegateScenario.Arrange")));
         Assert.StartsWith($"2 threads run code of the program and wait for nothing, each in a method or a lambda of its own: {listed}. ", run.Message, StringComparison.Ordinal);
+    }
+
+    // The frames of a thread and why no more were found: the next dump of the program can be one whose stacks are walked to the end.
+    private static string Walk(DumpSession session, ClrThread thread)
+    {
+        IDataReader memory = session.Target.DataReader;
+        ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread, includeContext: true)];
+        using var modules = new NativeModuleSet([.. session.Target.EnumerateModules()], memory, static _ => null);
+        IEnumerable<string> walked = NativeStack.Read(modules, memory, session.Runtime, thread.OSThreadId, frames, cut: false, TestContext.Current.CancellationToken).Select(e => e switch
+        {
+            RuntimeEntry { Index: var index, Note: var note } => $"{frames[index].InstructionPointer:x} {frames[index].Method?.Signature ?? frames[index].FrameName} {note}",
+            NativeEntry native => $"{native.InstructionPointer:x} {native.Symbol()?.Name ?? Path.GetFileName(native.Module?.FileName)} {native.Note}",
+            _ => e.ToString(),
+        });
+        return string.Create(CultureInfo.InvariantCulture, $"Thread {thread.ManagedThreadId}: {string.Join(" < ", walked.Select(static w => w.TrimEnd()))}");
     }
 
     [Theory]
