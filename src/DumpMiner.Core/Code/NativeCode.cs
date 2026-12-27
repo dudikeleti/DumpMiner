@@ -21,6 +21,10 @@ internal sealed class NativeCode
     private const int WindowsVolatile = 0b0000_1111_0000_0111;
     private const int UnixVolatile = WindowsVolatile | 0b1100_0000;
 
+    // What a method returns is in rax, and the second half of a struct on Unix in rdx.
+    private const int Rax = 0;
+    private const int Rdx = 2;
+
     private const uint MaxBytes = 1 << 20;
     private const int MaxInstructionBytes = 15;
     private const int MaxPartBytes = 1 << 10;
@@ -47,7 +51,9 @@ internal sealed class NativeCode
 
     private readonly Dictionary<ulong, int> _byAddress = [];
     private readonly List<int>[] _before;
+    private readonly List<int>[] _after;
     private readonly (int Registers, bool Calls)[] _writes;
+    private readonly int[] _reads;
     private readonly Func<Instruction, CallTarget?> _targets;
     private readonly int[] _arguments;
 
@@ -66,12 +72,15 @@ internal sealed class NativeCode
         _arguments = windows ? [1, 2, 8, 9] : [7, 6, 2, 1, 8, 9];
         _targets = targets;
         _before = new List<int>[instructions.Count];
+        _after = new List<int>[instructions.Count];
         _writes = new (int, bool)[instructions.Count];
+        _reads = new int[instructions.Count];
         var info = new InstructionInfoFactory();
         for (int i = 0; i < instructions.Count; i++)
         {
             _byAddress.Add(instructions[i].IP, i);
             _before[i] = [];
+            _after[i] = [];
             bool calls = IsCall(instructions[i]);
             int written = calls ? Volatile : 0;
             foreach (UsedRegister used in info.GetInfo(instructions[i]).GetUsedRegisters())
@@ -79,6 +88,11 @@ internal sealed class NativeCode
                 if (used.Access is OpAccess.Write or OpAccess.CondWrite or OpAccess.ReadWrite or OpAccess.ReadCondWrite && Number(used.Register) is { } register)
                 {
                     written |= 1 << register;
+                }
+
+                if (used.Access is OpAccess.Read or OpAccess.CondRead or OpAccess.ReadWrite or OpAccess.ReadCondWrite && Number(used.Register) is { } from)
+                {
+                    _reads[i] |= 1 << from;
                 }
             }
 
@@ -92,13 +106,19 @@ internal sealed class NativeCode
             if (instruction.FlowControl is not (FlowControl.UnconditionalBranch or FlowControl.IndirectBranch or FlowControl.Return or FlowControl.Interrupt or FlowControl.Exception)
                 && i + 1 < instructions.Count && instructions[i + 1].IP == instruction.NextIP && !Throws(i))
             {
-                _before[i + 1].Add(i);
+                Follow(i, i + 1);
             }
 
             if (instruction.FlowControl is FlowControl.UnconditionalBranch or FlowControl.ConditionalBranch && _byAddress.TryGetValue(instruction.NearBranchTarget, out int target))
             {
-                _before[target].Add(i);
+                Follow(i, target);
             }
+        }
+
+        void Follow(int first, int second)
+        {
+            _before[second].Add(first);
+            _after[first].Add(second);
         }
     }
 
@@ -346,6 +366,43 @@ internal sealed class NativeCode
     public IReadOnlyList<int> Before(int index) => _before[index];
 
     public bool Writes(int index, int register) => (_writes[index].Registers & (1 << register)) != 0;
+
+    /// <summary>
+    /// Whether what an instruction puts in a register can be used after it. Code that leaves the method, for another one or
+    /// for a part that is not known, can use what any register holds.
+    /// </summary>
+    public bool IsUsed(int index, int register)
+    {
+        HashSet<int> seen = [index];
+        Stack<int> next = new([index]);
+        while (next.TryPop(out int at))
+        {
+            if (Instructions[at].FlowControl == FlowControl.Return && register is not (Rax or Rdx))
+            {
+                continue;
+            }
+
+            if (_after[at].Count == 0 || (!IsWhole && Instructions[at].FlowControl == FlowControl.ConditionalBranch && _after[at].Count == 1))
+            {
+                return true;
+            }
+
+            foreach (int after in _after[at].Where(seen.Add))
+            {
+                if ((_reads[after] & (1 << register)) != 0 || (IsCall(after) && _arguments.Contains(register)))
+                {
+                    return true;
+                }
+
+                if (!Writes(after, register))
+                {
+                    next.Push(after);
+                }
+            }
+        }
+
+        return false;
+    }
 
     public bool IsCall(int index) => _writes[index].Calls;
 

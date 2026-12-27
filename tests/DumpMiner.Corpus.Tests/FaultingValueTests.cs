@@ -159,6 +159,36 @@ public sealed class FaultingValueTests
         }
     }
 
+    // The same where the program is gone, as on another machine: the dump then lacks the code of what the compiler put into a
+    // caller, such as a getter, and the finder may not take what is left for all there is.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_was_null_is_never_named_wrong_without_the_file_of_the_program(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
+        foreach (string path in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        {
+            string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+            try
+            {
+                File.Copy(path, copy);
+                if (OperatingSystem.IsLinux())
+                {
+                    DumpMemory.Hide(copy, AwayFromFrames(corpusCase, path, withMaps: true));
+                }
+
+                DumpMemory.Rename(copy, "DumpMiner.CrashPrograms.dll", "DumpMiner.CrashPrograms.old");
+
+                AssertSame(corpusCase, Score(corpusCase, copy));
+            }
+            finally
+            {
+                File.Delete(copy);
+            }
+        }
+    }
+
     private static List<(ulong Start, ulong End)> AwayFromFrames(CorpusCase corpusCase, string dump, bool withMaps)
     {
         using DumpSession session = DumpSession.Open(dump, corpusCase.OpenOptions, TestContext.Current.CancellationToken);

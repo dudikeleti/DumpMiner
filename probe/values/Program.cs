@@ -10,7 +10,7 @@ foreach (string path in args)
     foreach (var th in rt.Threads.Where(t => t.IsAlive))
     {
         if (th.CurrentException is not { } ex) continue;
-        if (Environment.GetEnvironmentVariable("ONLY") is { } only && !(ex.StackTrace.FirstOrDefault()?.Method?.Type.Name?.Contains(only) == true)) continue;
+        if (Environment.GetEnvironmentVariable("ONLY") is { } only && !(ex.StackTrace.Any(q => $"{q.Method?.Type.Name}.{q.Method?.Name}".EndsWith(only)))) continue;
         var fr = ThreadWalk.Frames(th, true).ToArray();
         string shape = fr.FirstOrDefault(f => f.Method?.Type.Name is { } t && t.Contains(".Shapes.") && t.Contains("Shapes+") )?.Method?.Name is { } l
             ? fr.TakeWhile(f => !(f.Method?.Type.Name is { } t && t.Contains("CrashHold"))|| f == fr[0]).LastOrDefault(f => f.Method?.Type.Name?.Contains(".Shapes.") == true)?.Method?.Name ?? l : "?";
@@ -32,7 +32,7 @@ foreach (string path in args)
             try { var om = StatementOperations.OfMethod(f, finder.Reader); if (f.LacksMap && om is not null) { Console.WriteLine($"   HIDES {n} {StatementOperations.MayHide(om, finder.Reader)} all={om.Count}: " + string.Join("; ", om.Where(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method.IsVirtual: true } c && finder.Reader.Enter(o.Scope, c) is null).Select(o => o.Scope.Flow.CallAt(o.Index).Method.Type + "." + o.Scope.Flow.CallAt(o.Index).Method.Name).Distinct().Take(6))); } else Console.WriteLine($"   LACKS {f.LacksMap}"); } catch (Exception e) { Console.WriteLine("   HIDES " + e.Message); }
             if (nat is not null && f.Stop >= 0)
             {
-                for (int i = Math.Max(0, f.Stop - 9); i < Math.Min(nat.Instructions.Count, f.Stop + 2); i++)
+                for (int i = Math.Max(0, f.Stop - 60); i < Math.Min(nat.Instructions.Count, f.Stop + 9); i++)
                 {
                     var t = nat.IsCall(i) ? nat.Target(i) : null;
                     Console.WriteLine($"      {(i == f.Stop ? ">" : " ")} {nat.Instructions[i].IP:x} {nat.Instructions[i]} {(t is null ? "" : $"-> {t.Method?.Name}{t.Helper} {t.Address}")}");

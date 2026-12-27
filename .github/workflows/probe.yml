@@ -21,22 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: crashes, part: net8.0 }
-          - { what: crashes, part: net10.0 }
-          - { what: crashes, part: net11.0 }
-          - { what: crashes, part: net10.0, os: ubuntu-latest }
-          - { what: fuzz, part: 1, rounds: gen4 192 net8.0 gen9 357 net8.0 gen3 55 net8.0 gen7 234 net8.0 gen 130 net8.0 }
-          - { what: fuzz, part: 2, rounds: gen2 192 net8.0 gen5 214 net8.0 gen6 220 net8.0 gen8 246 net8.0 }
-          - { what: fuzz, part: 3, rounds: gen4 193 net10.0 gen9 358 net10.0 gen3 56 net10.0 gen7 235 net10.0 gen 131 net10.0 }
-          - { what: fuzz, part: 4, rounds: gen2 193 net10.0 gen5 215 net10.0 gen6 221 net10.0 gen8 247 net10.0 }
-          - { what: fuzz, part: 5, rounds: gen4 194 net11.0 gen9 359 net11.0 gen3 54 net11.0 gen7 236 net11.0 gen 132 net11.0 }
-          - { what: fuzz, part: 6, rounds: gen2 194 net11.0 gen5 216 net11.0 gen6 222 net11.0 gen8 248 net11.0 }
-          - { what: fuzz, part: 7, os: ubuntu-latest, rounds: gen4 195 net8.0 gen9 360 net8.0 gen3 56 net8.0 gen7 237 net8.0 gen 133 net8.0 }
-          - { what: fuzz, part: 8, os: ubuntu-latest, rounds: gen2 195 net8.0 gen5 217 net8.0 gen6 223 net8.0 gen8 249 net8.0 }
-          - { what: fuzz, part: 9, os: ubuntu-latest, rounds: gen4 196 net10.0 gen9 361 net10.0 gen3 57 net10.0 gen7 238 net10.0 gen 134 net10.0 }
-          - { what: fuzz, part: 10, os: ubuntu-latest, rounds: gen2 196 net10.0 gen5 218 net10.0 gen6 224 net10.0 gen8 250 net10.0 }
-          - { what: fuzz, part: 11, os: ubuntu-latest, rounds: gen4 197 net11.0 gen9 362 net11.0 gen3 55 net11.0 gen7 239 net11.0 gen 135 net11.0 }
-          - { what: fuzz, part: 12, os: ubuntu-latest, rounds: gen2 197 net11.0 gen5 219 net11.0 gen6 225 net11.0 gen8 251 net11.0 }
+          - { what: seen, part: F71, args: gen2 192 net8.0 optimized FuzzShapes.F71 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

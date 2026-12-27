@@ -65,6 +65,9 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ArgumentBeforeTestedField), () => ArgumentBeforeTestedField(new Stall(), null, null, "z", 1), Argument("pen").AsKey()),
         Null(nameof(CastInEachCall), () => CastInEachCall(new Bin(), new Booklet(), "z", 1), Local("item"), Return("Bin.Take").AsKey()),
         Null(nameof(TypeAskedBeforeLoop), () => TypeAskedBeforeLoop(new Shelf(), new Pen(), "none"), Local("pen"), Return("Shelf.Seek").AsKey()),
+        Null(nameof(FieldAfterFirstItem), () => FieldAfterFirstItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
+        Null(nameof(NameNothingNeeds), () => NameNothingNeeds(Ring(), 2), Local("last"), Field("Node.Prop").AsKey()),
+        Null(nameof(FieldAfterSecondItem), () => FieldAfterSecondItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
         Null(nameof(TypeOfKeptValue), () => TypeOfKeptValue(new Notebook(), 1), Field("Pouch<T>.Kept").AsKey()),
         Null(nameof(ReturnedAfterCatch), () => ReturnedAfterCatch(new Pen()), Return("MixedShapes.SpareOf").Or(Field("Pen.Spare")).AsKey()),
     ];
@@ -240,6 +243,70 @@ public sealed class MixedShapes : ShapeSet
         }
 
         return number switch { 7 => name, 1 => "" + pen.Maker.Length + (stall.Main != null ? stall.Main.Title + "" : name), _ => "o" };
+    }
+
+    // A byte is never below zero, so that the compiler has no use for the name, and reads only as much of it as tells that there
+    // is an object.
+    [MethodImpl(OnTheStack)]
+    private static string NameNothingNeeds(Node node, int number)
+    {
+        for (int i = 0; i < number; i++)
+        {
+            s_text = "" + node.Small;
+        }
+
+        Node last = node.Pair.Left.List[1].Prop.Prop;
+        if (node.Small >= 0 | last.Self().Name == null)
+        {
+            return node.Title();
+        }
+
+        return "";
+    }
+
+    private static Node Ring() => new() { Name = "n", Pair = new() { Left = new() { List = [new(), new() { Prop = new() }] } } };
+
+    // The map gives the code of the last line to the test above it, and the country is as far into an address as the second item is
+    // into the array of a list.
+    [MethodImpl(OnTheStack)]
+    private static string FieldAfterFirstItem(Customer customer, object any, int number)
+    {
+        if (customer.Name == null)
+        {
+            return "z";
+        }
+
+        Customer parent = customer.Parent;
+        if (customer.Orders[0].Quantity > 1000 + number)
+        {
+            return "none";
+        }
+
+        return "" + any.ToString() + parent.Home.Country.Code;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string FieldAfterSecondItem(Customer customer, object any, int number)
+    {
+        if (customer.Name == null)
+        {
+            return "z";
+        }
+
+        Customer parent = customer.Parent;
+        if (customer.Orders[1].Quantity > 1000 + number)
+        {
+            return "none";
+        }
+
+        return "" + any.ToString() + parent.Home.Country.Code;
+    }
+
+    private static Customer WithTwoOrders()
+    {
+        var customer = new Customer { Name = "c", Parent = new() { Home = new() } };
+        customer.Orders.AddRange([new(), new()]);
+        return customer;
     }
 
     // Each of the two methods casts what it finds, with the same code of the runtime.

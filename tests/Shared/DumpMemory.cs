@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.Text;
 
 namespace DumpMiner.Tests;
 
@@ -59,6 +60,29 @@ internal static class DumpMemory
             file.Position = at;
             file.Write(zeros, 0, (int)length);
             address += length;
+        }
+    }
+
+    /// <summary>Gives a file that the process had loaded another name of the same length, wherever the dump names it.</summary>
+    public static void Rename(string path, string name, string other)
+    {
+        using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
+        (byte[] From, byte[] To)[] encoded = [.. ((Encoding[])[Encoding.Unicode, Encoding.UTF8]).Select(e => (e.GetBytes(name), e.GetBytes(other)))];
+        byte[] part = new byte[1 << 20];
+        int kept = encoded.Max(static e => e.From.Length) - 1;
+        for (long start = 0; start < file.Length; start += part.Length - kept)
+        {
+            file.Position = start;
+            Span<byte> read = part.AsSpan(0, file.ReadAtLeast(part, part.Length, throwOnEndOfStream: false));
+            foreach ((byte[] from, byte[] to) in encoded)
+            {
+                for (int at = 0; read[at..].IndexOf(from) is >= 0 and var found; at += to.Length)
+                {
+                    at += found;
+                    file.Position = start + at;
+                    file.Write(to);
+                }
+            }
         }
     }
 

@@ -40,6 +40,7 @@ internal sealed class FaultingValueFinder
     private readonly ClrRuntime _runtime;
     private readonly ExpressionReader _expressions;
     private readonly OriginMatcher _origins;
+    private readonly OriginMatcher _possible;
     private readonly CrashStack _stack;
     private readonly CallSites _calls;
     private readonly bool _zero;
@@ -58,6 +59,7 @@ internal sealed class FaultingValueFinder
         _zero = zero;
         _expressions = new ExpressionReader(session, runtime, code);
         _origins = new OriginMatcher(runtime, _expressions, session.AsyncMethods);
+        _possible = new OriginMatcher(runtime, _expressions, session.AsyncMethods, fillsGaps: true);
         _calls = new CallSites(stack, _expressions, _origins);
         _expressions.Calls = (frame, argument) => stack.Frames.Index().Where(f => ReferenceEquals(f.Item, frame)).Select(f => _calls.Passed(f.Index, argument)?.Place).FirstOrDefault();
     }
@@ -549,13 +551,16 @@ internal sealed class FaultingValueFinder
     {
         if (fits.Missing != true)
         {
-            return Distinct((fits.Shape != Agreement.Agrees ? uses : [fits, .. uses.Where(c => c.Shape == Agreement.Agrees && IsMisplaced(c, failing))])
-                .Where(static c => c is { Shape: not Agreement.Contradicts, Origin: Agreement.Fits, Missing: not false })).Count > 1;
+            return Distinct([fits, .. uses.Where(c => c is { Shape: not Agreement.Contradicts, Missing: not false }
+                && ((fits.Shape != Agreement.Agrees && c.Origin == Agreement.Fits) || (IsMisplaced(c, failing) && MayFit(c))))]).Count > 1;
         }
 
         bool wasThere = fits.By is { } by && IsThere(by.Scope, by.Index, fits.Place.Expression, readAgain: true);
         return Distinct([fits, .. uses.Where(c => c.Shape >= fits.Shape && c.Origin >= fits.Origin && (wasThere ? c.Missing != false : c.Missing == true) && IsMisplaced(c, failing) && IsLeftOut(fits, c))]).Count > 1;
     }
+
+    // Whether the instruction can have got its value from a candidate for all that is known.
+    private bool MayFit(FaultingCandidate candidate) => Native is { } native && _possible.Match(candidate.Place, native) >= Agreement.Fits;
 
     // Whether the map can give the code that needs a value to the statement a frame stopped in, though it is of another one.
     // Optimized code can do it before a loop, or put a part of a statement that the map does not tell of after any other one.
@@ -681,7 +686,7 @@ internal sealed class FaultingValueFinder
         {
             Found = first;
         }
-        else if (distinct.Where(c => c.Shape == Agreement.Agrees || c.Origin == Agreement.Fits || MayReturn(c)).ToList() is [{ Shape: Agreement.Agrees, Origin: Agreement.Fits } fits])
+        else if (distinct.Where(c => c.Shape == Agreement.Agrees || MayFit(c) || MayReturn(c)).ToList() is [{ Shape: Agreement.Agrees, Origin: Agreement.Fits } fits])
         {
             // Only this one is needed as the instruction needed it, and only this one is as far into an object as where that got its value.
             Found = fits;
