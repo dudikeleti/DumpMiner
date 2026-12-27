@@ -75,6 +75,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `lost-keys` | `Remembered.Schedules` has 3,000 entries for 30 routes, since its key, `Route`, is a class without `Equals`; `Remembered.Itineraries` has an entry for each of 3,000 `Visitor`s, compared by reference, that nothing else references any more. No look-up finds any of the entries of 8 KiB again | live |
 | `queue-backlog` | 2,900 tickets of 8 KiB wait in each of three queues without a limit: an unbounded channel, a `BlockingCollection` and a dataflow `BufferBlock` | live |
 | `growing-structures` | three structures that only grow: 12,000 `Revision` objects that each reference the one before them, 24 MiB; a `StringBuilder` with 12 million characters; and a table of 1,500 questions whose `TaskCompletionSource` nobody completed and nothing awaits | live |
+| `never-emptied-tables` | a toll road keeps 2,200 passages of 8 KiB in each of four collections that do not count their changes: a static `ConcurrentDictionary`, an `ImmutableList` in a state that is replaced each time, a `DataTable` of disputes that keeps the settled ones, and a cache whose `Forget` method nothing calls. Only the program's code shows that nothing leaves them | live |
 | `needless-retention` | four things that keep 20 MiB each and that nothing uses: a `List` with room for 3 million points that holds 12, an `Upload` in an `AsyncLocal` that a loop started by the upload still carries, an exception kept for its message with the batch that failed, and an `XElement` whose parent leads to its whole document | live |
 | `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
@@ -88,6 +89,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `matching-keys` | trap: the tables of `lost-keys` with keys that match: 3,000 different `Line`s, a record, and 3,000 visitors who are still present | live |
 | `queues-with-limit` | trap: the queues of `queue-backlog`, as full, but with a limit of 2,900 tickets each | live |
 | `replaced-tables` | trap: `OfferBoard` puts a new dictionary and a new list of 3,000 offers in the place of the old ones at each refresh, and `RecentOffers` is a cache of two generations; nothing is ever removed from any of the four, but each is dropped whole | live |
+| `emptied-tables` | trap: the tables of `never-emptied-tables` that code does empty, fill once or keep from growing on, in eight ways: through a property, through a second object that has the table, by a timer whose state it is, a sample with a limit, an immutable list that starts anew each day, by a page's handler that a library calls by its name, a table loaded once, and one that goes with its shift | live |
 | `limited-structures` | trap: the structures of `growing-structures` with a limit: 200 chains of 60 revisions, minutes that drop their oldest text, and 1,500 questions whose askers still wait | live |
 | `retention-in-use` | trap: the four fields of `needless-retention` while what they keep is used | live |
 | `finalizer-socket-close` | the finalizer of a `StationFeed` closes a socket under a lock; closing waits, with short sleeps, until the thread that uses the socket's handle lets go of it, and that thread waits for the same lock; 2,000 objects wait in the queue | live |
@@ -223,7 +225,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 Traps look like a problem to a careless rule but are not one: `busy-lock`,
 `lock-held-over-task`, `mixed-waits-in-progress` and `signals-in-progress` are not
 a deadlock, `bounded-cache`, `matching-keys`, `queues-with-limit`,
-`replaced-tables` and `limited-structures` are not memory growth, `retention-in-use` keeps no memory for nothing, `slow-finalizer`,
+`replaced-tables`, `emptied-tables` and `limited-structures` are not memory growth, `retention-in-use` keeps no memory for nothing, `slow-finalizer`,
 `finalizer-native-sleep` and `finalizer-short-call` are not a blocked finalizer, `handled-exception`,
 `exceptions-being-handled` and `logged-exceptions` are not a crash, `awaiting-requests` and
 `own-threads-on-work` are not sync over async, `pool-consumers` is not

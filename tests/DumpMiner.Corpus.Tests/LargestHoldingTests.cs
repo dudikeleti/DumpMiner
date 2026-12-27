@@ -102,7 +102,7 @@ public sealed class LargestHoldingTests
         Assert.Empty(report.Findings);
         Assert.Equal((VerdictKind.NoFindings, RuleOutcome.RuledOut), (report.Verdict.Kind, run.Outcome));
         string sentence = run.Message![run.Message!.IndexOf("Most of the live heap, ", StringComparison.Ordinal)..];
-        Assert.EndsWith(end, sentence, StringComparison.Ordinal);
+        Assert.EndsWith($"{end} Only a comparison with a later dump shows whether that grows.", sentence, StringComparison.Ordinal);
         Assert.StartsWith($"No known problem was found. {sentence} Ruled out 1 of 1 checks.", report.Verdict.Text, StringComparison.Ordinal);
         Assert.Contains($"Most of the live heap, {HeapFindings.ExactBytes(holding.Bytes)} of ", run.ExactMessage, StringComparison.Ordinal);
     }

@@ -42,6 +42,8 @@ public sealed class ProgramFilesTests
         ["sleeping-pool"] = [],
         ["dictionary-cache"] = ["DM0101"],
         ["replaced-tables"] = ["DM0101"],
+        ["never-emptied-tables"] = ["DM0101"],
+        ["emptied-tables"] = ["DM0101"],
         ["repeating-work-in-use"] = ["DM0105"],
         ["timer-leak-kinds"] = ["DM0105"],
         ["timer-leak-loops"] = ["DM0105"],
@@ -139,7 +141,8 @@ public sealed class ProgramFilesTests
             }
             else if (findings.Length > found)
             {
-                Assert.True(findings.Count(f => NamesMissingCode(Said(there, f))) >= findings.Length - found, what);
+                // A rule whose problem another rule's finding reports has one of its own once that rule cannot find it.
+                Assert.True((found == 0 && before.Outcome == RuleOutcome.Found) || findings.Count(f => NamesMissingCode(Said(there, f))) >= findings.Length - found, what);
             }
         });
 
@@ -312,6 +315,12 @@ public sealed class ProgramFilesTests
             string[] saidBefore = [.. here.Findings.Where(f => f.RuleId == before.RuleId).Select(f => Said(here, f))];
             Finding[] findings = [.. without.Findings.Where(f => f.RuleId == before.RuleId)];
             if (before.Outcome == after.Outcome && saidBefore.Length == findings.Length && findings.All(f => IsAmong(saidBefore, Said(without, f))))
+            {
+                continue;
+            }
+
+            // What it found is in another rule's finding, which the loop looks at too: without that one it reports its own.
+            if ((before.Outcome, after.Outcome, saidBefore.Length) == (RuleOutcome.Found, RuleOutcome.Found, 0))
             {
                 continue;
             }

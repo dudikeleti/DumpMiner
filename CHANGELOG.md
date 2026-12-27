@@ -128,6 +128,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   the one before them, a `StringBuilder` that is only appended to, and a table of
   `TaskCompletionSource` objects that nobody completed and nothing awaits
   ([DM0101](docs/rules/DM0101.md#structures-without-a-count-of-changes)).
+- DM0101 also finds collections that do not count their changes, such as a
+  `ConcurrentDictionary`, an immutable collection or a `DataTable`: it reads the program's
+  code and reports a large one that code adds to and that none takes anything out of
+  ([DM0101](docs/rules/DM0101.md#collections-that-do-not-count-their-changes)).
 - DM0102 says why memory that a root keeps is not needed, as a cause and no longer as a note,
   in four cases: a collection that was emptied and kept its arrays, an `AsyncLocal` value in
   the execution context of a timer or a loop, an exception kept in a field, and one element

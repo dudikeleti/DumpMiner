@@ -24,6 +24,8 @@ internal static class KnownLibraries
         "System.ComponentModel.TypeConverter.dll",
         "System.Console.dll",
         "System.Core.dll",
+        "System.Data.Common.dll",
+        "System.Data.dll",
         "System.Diagnostics.DiagnosticSource.dll",
         "System.Diagnostics.Process.dll",
         "System.IO.MemoryMappedFiles.dll",
