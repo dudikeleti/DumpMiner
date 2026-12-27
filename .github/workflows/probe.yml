@@ -42,8 +42,8 @@ jobs:
           cp -r artifacts/bin/dotnet-dump/Release/net8.0 ../main
           python3 ../probe/probe/fix.py || python ../probe/probe/fix.py
           git diff
-          if [ -x .dotnet/dotnet ]; then sdk=.dotnet/dotnet; else sdk=.dotnet/dotnet.exe; fi
-          "$sdk" build src/Tools/dotnet-dump/dotnet-dump.csproj -c Release 2>&1 | grep -E "error|rror\(s\)|-> .*(dotnet-dump|Implementation).dll" | sort -u | head -20
+          sdk=dotnet; for f in .dotnet/dotnet .dotnet/dotnet.exe; do if [ -x $f ]; then sdk=$f; fi; done; echo "sdk $sdk"
+          "$sdk" build src/Tools/dotnet-dump/dotnet-dump.csproj -c Release 2>&1 | grep -E "error|rror\(s\)|-> .*(dotnet-dump|Implementation).dll" | sort -u | head -20 || true
           cp -r artifacts/bin/dotnet-dump/Release/net8.0 ../fixed
           cksum ../main/Microsoft.Diagnostics.DebugServices.Implementation.dll ../fixed/Microsoft.Diagnostics.DebugServices.Implementation.dll
       - name: Make dumps and read them
