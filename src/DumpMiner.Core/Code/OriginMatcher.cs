@@ -387,8 +387,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return value.Displacement == offset ? Agreement.Agrees : Agreement.Unknown;
         }
 
-        // Nothing contradicts: the struct can also have been read from the stack or copied as a whole.
-        return expressions.StoresOf(place) is { Count: > 0 } stores && Best(stores.Select(s => Match(s, value, depth + 1))) is var best and > Agreement.Contradicts ? best : Agreement.Unknown;
+        // The struct can also have been copied as a whole: the field is then as far into other memory as it is into the struct.
+        // A method that was suspended gets its variables back from wherever the runtime kept them.
+        return expressions.StoresOf(place) is not { Count: > 0 } stores ? Agreement.Unknown
+            : Best(stores.Select(s => Match(s, value, depth + 1))) is var best and > Agreement.Contradicts ? best
+            : value is { Kind: NativeValueKind.Loaded, Base: { } start, Index: null } && value.Displacement != offset && !IsComputed(start) && !place.Scope.Frame.TakesContinuation ? Agreement.Contradicts
+            : Agreement.Unknown;
     }
 
     private Agreement Element(CodePlace place, ILElement element, NativeValue value, int depth)
@@ -476,9 +480,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             : Agreement.Unknown;
 
         static bool IsDefinite(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.All(IsDefinite) : from.Kind is not (NativeValueKind.Computed or NativeValueKind.Unknown);
-
-        static bool IsComputed(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.Any(IsComputed) : from.Kind == NativeValueKind.Computed;
     }
+
+    private static bool IsComputed(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.Any(IsComputed) : from.Kind == NativeValueKind.Computed;
 
     // The place inside the object fits: only an object that is certainly another one contradicts it.
     private Agreement Holder(CodePlace holder, NativeValue value, int depth)

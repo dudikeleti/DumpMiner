@@ -77,6 +77,11 @@ internal sealed class CodeScope
     /// <summary>Whether it is a run of the method, or a run of the method leads to it.</summary>
     public bool IsIn(ILMethod method) => ReferenceEquals(Flow.Method, method) || Caller?.IsIn(method) == true;
 
+    /// <summary>Whether both stand for the same run: that of one frame, or the one that one call of the same run starts.</summary>
+    public bool Is(CodeScope other) => ReferenceEquals(this, other)
+        || (_frame is not null && ReferenceEquals(_frame, other._frame) && ReferenceEquals(Flow, other.Flow) && CalledAt == other.CalledAt
+            && (Caller is null ? other.Caller is null : other.Caller is { } caller && Caller.Is(caller)));
+
     /// <summary>What the caller passes as an argument, counting <c>this</c>; null in a frame of the stack and for a new object.</summary>
     public CodePlace? Passed(int argument) => argument < _arguments.Length ? _arguments[argument] : null;
 }
@@ -93,7 +98,7 @@ internal readonly record struct CodePlace(CodeScope Scope, ILExpression Expressi
     /// Whether both read the same places in the same run, and the variables in them the values that the same operations wrote:
     /// the compiler uses one local variable for several values.
     /// </summary>
-    public bool Is(CodePlace other) => ReferenceEquals(Scope, other.Scope) && ILExpression.Same(Expression, other.Expression)
+    public bool Is(CodePlace other) => Scope.Is(other.Scope) && ILExpression.Same(Expression, other.Expression)
         && Written().Zip(other.Written()).All(static v => v.First.SetEquals(v.Second));
 
     private IEnumerable<HashSet<int?>> Written()

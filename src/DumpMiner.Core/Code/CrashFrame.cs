@@ -87,8 +87,7 @@ internal sealed class CrashFrame
 
     /// <summary>
     /// The operations that the frame can have stopped at, by position: those of <see cref="Statement"/>, and the first ones of the
-    /// next when a branch leads there and the machine code can be of either. Of such a statement, the runtime's map can leave the
-    /// first machine code to the one before.
+    /// next where the runtime's map gives their machine code to the statement before (<see cref="ILFlow.OpenBranch"/>).
     /// </summary>
     public (int Start, int End)? Stopped => _stopped.Value;
 
@@ -246,47 +245,7 @@ internal sealed class CrashFrame
             && Flow.CallAt(operation) is { Method: { Type: "System.Runtime.CompilerServices.AsyncHelpers", Name: var name } } && name.Contains("Await", StringComparison.Ordinal);
     }
 
-    private (int, int)? FindStopped()
-    {
-        if (Statement is not (var start, var end) || Flow is not { Method: { Operations: var operations } method } || end >= operations.Count || !IsBranchedTo(end)
-            || (Native is { IsWhole: true } native && (IsBranchedTo(start) || !IsEntered(native))))
-        {
-            return Statement;
-        }
-
-        int last = end;
-        while (last < operations.Count - 1 && operations[last].Targets.IsEmpty)
-        {
-            last++;
-        }
-
-        return (start, last + 1);
-
-        // The map can leave out the nop before a try.
-        bool IsBranchedTo(int index) => operations.Any(o => o.Targets.Any(t => method.IndexOf(t) == index))
-            || (index > start && operations[index - 1].Code == System.Reflection.Emit.OpCodes.Nop && IsBranchedTo(index - 1));
-    }
-
-    // Whether other machine code goes on in the middle of the statement's, before where the frame stopped.
-    private bool IsEntered(NativeCode native)
-    {
-        if (_session.Dac is not { } dac || dac.IlOffset(Kept) is not { } statement)
-        {
-            return false;
-        }
-
-        for (int i = Stop; i > 0 && IsOfStatement(i - 1); i--)
-        {
-            if (native.Before(i).Any(b => b != i - 1 && !IsOfStatement(b)))
-            {
-                return true;
-            }
-        }
-
-        return false;
-
-        bool IsOfStatement(int index) => dac.IlOffset(native.Instructions[index].IP) == statement;
-    }
+    private (int, int)? FindStopped() => Statement is (var start, var end) && Flow is { } flow && flow.OpenBranch(end) is { } branch ? (start, branch + 1) : Statement;
 
     // The IL offsets that the runtime's map has of the code that ran. The map it gives for the method as a whole can be of
     // another version of its code, or lacking, but asking for each byte of very large code takes long.

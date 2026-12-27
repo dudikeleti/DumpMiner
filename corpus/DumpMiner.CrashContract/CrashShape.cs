@@ -20,7 +20,10 @@ namespace DumpMiner.CrashContract;
 /// </param>
 public sealed record CrashShape(string Name, string Exception, MissingValue Value, Action Run, params IReadOnlyList<ValueSource> Sources)
 {
-    /// <summary>The expression that was null or zero, as the source has it, where no place held the value; null where one did.</summary>
+    /// <summary>
+    /// The expression that was null or zero, as the source has it, where <see cref="Sources"/> do not tell it from the others of the
+    /// statement: no place held the value, or the same field of several objects is read. Null where they do.
+    /// </summary>
     public string? Expression { get; init; }
 
     /// <summary>Whether the dump is taken where the exception is thrown, as for <see cref="CrashProgram.HeldAtThrow"/>.</summary>

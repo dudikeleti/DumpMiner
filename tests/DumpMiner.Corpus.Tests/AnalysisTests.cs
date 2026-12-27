@@ -324,7 +324,9 @@ public sealed partial class AnalysisTests
         // How many pool threads block is a matter of timing where the labels tolerate starvation: one run can show it and
         // the other not.
         bool canStarve = corpusCase.Tolerated.Any(static f => f.Problem == Starvation);
-        Assert.All(runner.Rules.Where(rule => !(canStarve && rule.Problem == Starvation)), rule => Assert.Equal(expected[rule.Id], actual[rule.Id]));
+        string other = string.Join("\n", runner.Rules.Where(rule => !(canStarve && rule.Problem == Starvation) && expected[rule.Id] != actual[rule.Id])
+            .Select(rule => $"{rule.Id}: with state machines {OnlyIn(expected[rule.Id], actual[rule.Id])}; with runtime async {OnlyIn(actual[rule.Id], expected[rule.Id])}"));
+        Assert.True(other.Length == 0, other);
         Assert.All(expectedUncounted.Keys.Intersect(actualUncounted.Keys), field => Assert.Equal(expectedUncounted[field], actualUncounted[field]));
 
         // Two runs give a thread another ID and a server another port, which orders findings of the same size.
@@ -351,6 +353,9 @@ public sealed partial class AnalysisTests
                 uncounted.GroupBy(static f => f.Subjects.First(static s => s.Kind == SubjectKind.Field).Id, StringComparer.Ordinal)
                     .ToDictionary(static g => g.Key, static g => string.Join("; ", g.Select(f => Described(WithoutShared(f, g.Key))).Order(StringComparer.Ordinal)), StringComparer.Ordinal));
         }
+
+        static string OnlyIn((RuleOutcome Outcome, OutcomeReason? Reason, string Findings) of, (RuleOutcome, OutcomeReason?, string Findings) than) =>
+            $"{of.Outcome} {of.Reason} {string.Join("; ", of.Findings.Split("; ").Except(than.Findings.Split("; "), StringComparer.Ordinal))}";
 
         static Finding WithoutShared(Finding finding, string field) =>
             finding with { Subjects = [.. finding.Subjects.Where(s => s.Kind != SubjectKind.Field || s.Id == field)] };
