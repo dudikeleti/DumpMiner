@@ -478,7 +478,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - `stack` said "native code called it" of the last frame it could show where the dump
   lacks what the runtime keeps about that frame's caller. It now says that the thread did
   not start there, and why the rest is missing (`caller-memory-missing`). A heap dump that
-  .NET 10 writes on Windows can lack this for generic methods.
+  .NET 10 writes on Windows can lack this for generic methods, and one that .NET 8 writes
+  there, for a method that called native code without leaving the runtime's cooperative
+  mode, such as one marked `SuppressGCTransition`.
 - DM0013 names the jump that went to an address that holds no code when the compiler put
   it at the end of a function in place of a call, which leaves that function off the
   stack. For Control Flow Guard's check of such a jump, it named the call before it.

@@ -3,6 +3,7 @@
 
 using System.Buffers.Binary;
 using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Native;
 
@@ -31,14 +32,18 @@ internal sealed class PeUnwindTable : UnwindTable
 
     private const byte ChainInfo = 4;
 
-    private readonly NativeModule _module;
+    private delegate bool MemoryRead(ulong address, Span<byte> buffer);
+
+    private readonly ulong _base;
+    private readonly MemoryRead _read;
     private readonly uint[] _begins;
     private readonly uint[] _ends;
     private readonly uint[] _unwindData;
 
-    private PeUnwindTable(NativeModule module, uint[] begins, uint[] ends, uint[] unwindData)
+    private PeUnwindTable(ulong from, MemoryRead read, uint[] begins, uint[] ends, uint[] unwindData)
     {
-        _module = module;
+        _base = from;
+        _read = read;
         _begins = begins;
         _ends = ends;
         _unwindData = unwindData;
@@ -65,7 +70,7 @@ internal sealed class PeUnwindTable : UnwindTable
 
         if (count == 0)
         {
-            return new PeUnwindTable(module, [], [], []);
+            return new PeUnwindTable(module.Base, module.TryRead, [], [], []);
         }
 
         byte[] table = new byte[count * EntrySize];
@@ -85,12 +90,22 @@ internal sealed class PeUnwindTable : UnwindTable
             unwind[i] = BinaryPrimitives.ReadUInt32LittleEndian(entry[8..]);
         }
 
-        return new PeUnwindTable(module, begins, ends, unwind);
+        return new PeUnwindTable(module.Base, module.TryRead, begins, ends, unwind);
     }
+
+    /// <summary>
+    /// The table of a method that the runtime compiled as the process ran. On every system it writes what Windows wants of such
+    /// a method, its own part before those of its handlers, right behind the code.
+    /// </summary>
+    /// <param name="memory">The dump's memory.</param>
+    /// <param name="start">Where the method's code starts.</param>
+    /// <param name="size">The size of its code.</param>
+    public static PeUnwindTable OfCompiled(IDataReader memory, ulong start, uint size) =>
+        new(start, (address, buffer) => memory.Read(address, buffer) == buffer.Length, [0], [size], [(uint)(((start + size + 3) & ~3UL) - start)]);
 
     public override ulong? FunctionStart(ulong address)
     {
-        if (address < _module.Base || Find((uint)Math.Min(address - _module.Base, uint.MaxValue)) is not { } entry)
+        if (address < _base || Find((uint)Math.Min(address - _base, uint.MaxValue)) is not { } entry)
         {
             return null;
         }
@@ -106,18 +121,18 @@ internal sealed class PeUnwindTable : UnwindTable
             entry = parent;
         }
 
-        return _module.Base + entry.Begin;
+        return _base + entry.Begin;
     }
 
     public override bool AnyFunctionStartsIn(ulong first, ulong last)
     {
-        if (last < first || last < _module.Base)
+        if (last < first || last < _base)
         {
             return false;
         }
 
-        uint from = (uint)Math.Min(Math.Max(first, _module.Base) - _module.Base, uint.MaxValue);
-        uint to = (uint)Math.Min(last - _module.Base, uint.MaxValue);
+        uint from = (uint)Math.Min(Math.Max(first, _base) - _base, uint.MaxValue);
+        uint to = (uint)Math.Min(last - _base, uint.MaxValue);
         int index = Array.BinarySearch(_begins, from);
         if (index < 0)
         {
@@ -129,12 +144,12 @@ internal sealed class PeUnwindTable : UnwindTable
 
     public override UnwindStep Unwind(X64Registers frame, StackMemory stack)
     {
-        if (frame.Rip < _module.Base)
+        if (frame.Rip < _base)
         {
             return UnwindStep.Failed(UnwindNote.NoUnwindInfo);
         }
 
-        uint rva = (uint)Math.Min(frame.Rip - _module.Base, uint.MaxValue);
+        uint rva = (uint)Math.Min(frame.Rip - _base, uint.MaxValue);
         if (Find(frame.RipIsExact ? rva : rva - 1) is not { } entry)
         {
             // A function that calls nothing and keeps nothing on the stack needs no entry: its return address is on top.
@@ -308,7 +323,7 @@ internal sealed class PeUnwindTable : UnwindTable
         }
 
         byte[] code = new byte[64];
-        if (!_module.TryRead(frame.Rip, code))
+        if (!_read(frame.Rip, code))
         {
             return null;
         }
@@ -507,7 +522,7 @@ internal sealed class PeUnwindTable : UnwindTable
         // An entry can point at another entry, which holds the unwind information.
         for (int i = 0; i < MaxChain && (entry.UnwindData & 1) != 0; i++)
         {
-            if (ReadEntry(_module.Base + (entry.UnwindData & ~1u)) is not { } target)
+            if (ReadEntry(_base + (entry.UnwindData & ~1u)) is not { } target)
             {
                 return null;
             }
@@ -521,7 +536,7 @@ internal sealed class PeUnwindTable : UnwindTable
     private Entry? ReadEntry(ulong address)
     {
         Span<byte> bytes = stackalloc byte[EntrySize];
-        return _module.TryRead(address, bytes)
+        return _read(address, bytes)
             ? new Entry(BinaryPrimitives.ReadUInt32LittleEndian(bytes), BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]), BinaryPrimitives.ReadUInt32LittleEndian(bytes[8..]))
             : null;
     }
@@ -529,15 +544,15 @@ internal sealed class PeUnwindTable : UnwindTable
     private UnwindInfo? ReadUnwindInfo(uint rva)
     {
         Span<byte> header = stackalloc byte[4];
-        ulong address = _module.Base + rva;
-        if (!_module.TryRead(address, header) || (header[0] & 7) is 0 or > 2)
+        ulong address = _base + rva;
+        if (!_read(address, header) || (header[0] & 7) is 0 or > 2)
         {
             return null;
         }
 
         int count = header[2];
         byte[] codes = new byte[(count + (count & 1)) * 2 + (((header[0] >> 3) & ChainInfo) != 0 ? EntrySize : 0)];
-        if (codes.Length > 0 && !_module.TryRead(address + 4, codes))
+        if (codes.Length > 0 && !_read(address + 4, codes))
         {
             return null;
         }

@@ -41,6 +41,26 @@ internal static class ThreadWalk
     /// <summary>Whether <see cref="Frames"/> has only the method that called native code, since the library cannot walk from it.</summary>
     public static bool IsManagedCallerOnly(ClrThread thread) => !IsLost(thread) && Walked(thread, includeContext: false, maxFrames: null) is null && ManagedCaller(thread) is not [];
 
+    /// <summary>
+    /// Whether managed code called the outermost method that the library lists: it ends the walk there, as where native code did,
+    /// when the dump lacks what the runtime keeps of the caller. A heap dump that .NET 8 writes on Windows lacks that of a thread
+    /// in cooperative mode.
+    /// </summary>
+    /// <param name="frames">The frames of the walk, read with their registers.</param>
+    /// <param name="dac">The runtime's data access library.</param>
+    public static bool IsCalledByManaged(ClrStackFrame[] frames, DacProcess dac)
+    {
+        if (frames is not [.., { Kind: ClrStackFrameKind.ManagedMethod, Thread.Runtime: { DataTarget.DataReader: { Architecture: Architecture.X64 } memory } runtime } last]
+            || last.Context.Length < Marshal.SizeOf<AMD64Context>() || dac.CodeHeaderAt(last.InstructionPointer) is not { Kind: DacJitKind.Jit } code)
+        {
+            return false;
+        }
+
+        var registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(last.Context));
+        registers.RipIsExact = CodeAddress(last, frames.Length > 1 ? frames[^2] : null, dac) == last.InstructionPointer;
+        return PeUnwindTable.OfCompiled(memory, code.Start, code.Size).Unwind(registers, new StackMemory(memory)).Caller is { } caller && runtime.GetMethodByInstructionPointer(caller.Rip) is not null;
+    }
+
     // What the library lists; null when that is nothing.
     private static IEnumerable<ClrStackFrame>? Walked(ClrThread thread, bool includeContext, int? maxFrames)
     {
