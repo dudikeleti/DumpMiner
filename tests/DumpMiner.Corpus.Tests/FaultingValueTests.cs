@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Concurrent;
 using DumpMiner.Analysis;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
@@ -73,9 +74,9 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
     };
 
-    public static TheoryData<string> Cases => CorpusCase.CrashIds();
+    private static readonly ConcurrentDictionary<string, IReadOnlyList<CrashResult>> _whole = new(StringComparer.Ordinal);
 
-    public static TheoryData<string> Shapes => CorpusCase.CrashIds("crash-shapes-");
+    public static TheoryData<string> Cases => CorpusCase.CrashIds();
 
     public static TheoryData<string> Variants => CorpusCase.CrashVariantIds();
 
@@ -101,21 +102,21 @@ public sealed class FaultingValueTests
     {
         (CorpusCase corpusCase, DumpVariant variant) = CorpusCase.LoadVariant(id);
 
-        Score(corpusCase, variant.Path);
+        AssertSame(corpusCase, Score(corpusCase, variant.Path));
     }
 
     // The same for the other dumps, with the code that .NET 10 leaves out of a heap dump on Windows, and every version out of a
     // minidump there, taken out of a copy.
     [Theory]
-    [MemberData(nameof(Shapes))]
+    [MemberData(nameof(Cases))]
     public void What_was_null_is_never_named_wrong_from_a_part_of_the_code(string id)
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
         CorpusCase corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
-        foreach (string path in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        foreach ((string path, bool withMaps) in ((string, bool)[])[(corpusCase.DumpPath, false), .. corpusCase.Variants.SelectMany(static v => ((string, bool)[])[(v.Path, false), (v.Path, true)])])
         {
-            List<(ulong Start, ulong End)> away = AwayFromFrames(corpusCase, path);
+            List<(ulong Start, ulong End)> away = AwayFromFrames(corpusCase, path, withMaps);
             Assert.NotEmpty(away);
             string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
             try
@@ -123,11 +124,12 @@ public sealed class FaultingValueTests
                 File.Copy(path, copy);
                 DumpMemory.Hide(copy, away);
 
-                List<CrashResult> crashes = [.. Score(corpusCase, copy).Where(static c => !c.Trap)];
+                IReadOnlyList<CrashResult> crashes = Score(corpusCase, copy);
 
+                AssertSame(corpusCase, crashes);
                 if (path == corpusCase.DumpPath)
                 {
-                    AssertNamed(corpusCase, crashes, partOfTheCode: true);
+                    AssertNamed(corpusCase, [.. crashes.Where(static c => !c.Trap)], partOfTheCode: true);
                 }
             }
             finally
@@ -137,14 +139,14 @@ public sealed class FaultingValueTests
         }
     }
 
-    private static List<(ulong Start, ulong End)> AwayFromFrames(CorpusCase corpusCase, string dump)
+    private static List<(ulong Start, ulong End)> AwayFromFrames(CorpusCase corpusCase, string dump, bool withMaps)
     {
         using DumpSession session = DumpSession.Open(dump, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-        return [.. CorpusCase.CodeAwayFromFrames(session), .. Maps(session, all: dump != corpusCase.DumpPath)];
+        return [.. CorpusCase.CodeAwayFromFrames(session), .. withMaps ? [] : Maps(session, all: dump != corpusCase.DumpPath)];
     }
 
     // The maps from machine code to IL that .NET 8 leaves out of a heap dump of Windows, where it writes that of a method's first
-    // code only. A minidump does not tell which code of a method was the first, so all maps are taken out of one.
+    // code only. A minidump does not tell which code of a method was the first, so either all maps are taken out of one or none.
     private static IEnumerable<(ulong Start, ulong End)> Maps(DumpSession session, bool all)
     {
         IDataReader memory = session.Target.DataReader;
@@ -173,6 +175,16 @@ public sealed class FaultingValueTests
         string wrong = string.Join("; ", result.Crashes.Where(static c => c.Verdict == CrashVerdict.Wrong).Select(static c => Shown(c, $"{c.Expression}, from {string.Join(", ", c.Named)}")));
         Assert.True(wrong.Length == 0, $"Named wrong: {wrong}");
         return result.Crashes;
+    }
+
+    // A label tells which field was null, but not of which object. The whole dump tells that, where the value can be read. An
+    // answer that starts at another place, such as the argument that the field was passed as, says it in other words.
+    private static void AssertSame(CorpusCase corpusCase, IReadOnlyList<CrashResult> crashes)
+    {
+        IReadOnlyList<CrashResult> whole = _whole.GetOrAdd(corpusCase.Id, _ => Score(corpusCase, corpusCase.DumpPath));
+        string other = string.Join("; ", crashes.Join(whole, static c => c.Program, static c => c.Program, static (Less, All) => (Less, All))
+            .Where(static c => c is { Less.Named: [var less, ..], All.Named: [var all, ..] } && less == all && c.Less.Expression != c.All.Expression).Select(static c => Shown(c.Less, $"{c.Less.Expression}, and in the whole dump {c.All.Expression}")));
+        Assert.True(other.Length == 0, $"Named otherwise: {other}");
     }
 
     private static void AssertNamed(CorpusCase corpusCase, List<CrashResult> crashes, bool partOfTheCode)
