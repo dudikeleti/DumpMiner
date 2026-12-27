@@ -27,6 +27,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
 
+    // Whether a pass that made a place simpler ended before it was done.
+    private bool _isCut;
+
     /// <summary>How many expressions the search looked at so far.</summary>
     public int Steps { get; private set; }
 
@@ -50,7 +53,23 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// The place an expression reads its value from, written with the variables of the frame: through conversions, the
     /// arguments of called methods, and properties that only give back a field or an element.
     /// </summary>
-    public CodePlace Simplify(CodePlace place) => Simplify(place, 0);
+    public CodePlace Simplify(CodePlace place)
+    {
+        // One pass goes only so deep, and what it leaves as it is would look like another place than the same one reached in fewer steps.
+        for (int pass = 0; pass < MaxDepth; pass++)
+        {
+            _isCut = false;
+            CodePlace simple = Simplify(place, 0);
+            if (!_isCut || (ReferenceEquals(simple.Scope, place.Scope) && ILExpression.Same(simple.Expression, place.Expression)))
+            {
+                return simple;
+            }
+
+            place = simple;
+        }
+
+        return place;
+    }
 
     /// <summary>The run of the method a call reaches, by the object it is called on; null when its IL is not read or the method is not known.</summary>
     public CodeScope? Enter(CodeScope caller, ILCall call)
@@ -359,6 +378,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         Step();
         if (depth > MaxDepth)
         {
+            _isCut = true;
             return place;
         }
 

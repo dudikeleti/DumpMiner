@@ -9,6 +9,12 @@ using static DumpMiner.Rules.HeapFindings;
 
 namespace DumpMiner.Rules;
 
+/// <summary>A large collection, and why it is not one that only grows.</summary>
+/// <param name="Name">The place that holds it.</param>
+/// <param name="Bytes">The bytes that it keeps alive.</param>
+/// <param name="Reason">Why, as the end of a sentence on the collection.</param>
+internal sealed record NotGrowing(string Name, long Bytes, string Reason);
+
 /// <summary>
 /// Large collections from which no code of the program takes anything out, whether or not they count their changes: a
 /// concurrent dictionary or an immutable list doesn't, so its items say nothing on the ones that left.
@@ -30,18 +36,18 @@ internal static class NothingTakenOut
 
     /// <summary>
     /// The findings on them, the ones that keep the most memory alive first, and the files whose code would tell of others,
-    /// where neither the dump nor this machine has it, with the number of those.
+    /// where neither the dump nor this machine has it, with the number of those. Last the largest one that does not only grow.
     /// </summary>
     /// <param name="context">The dump.</param>
     /// <param name="threshold">The fewest bytes that a collection keeps alive.</param>
     /// <param name="named">The collections that a finding names already, or that are known to start again.</param>
     /// <param name="maxFindings">The most findings to return.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
-    public static (List<Finding> Findings, string[] MissingFiles, int NotTold) Find(RuleContext context, long threshold, HashSet<ulong> named, int maxFindings, CancellationToken cancellationToken)
+    public static (List<Finding> Findings, string[] MissingFiles, int NotTold, NotGrowing? Largest) Find(RuleContext context, long threshold, HashSet<ulong> named, int maxFindings, CancellationToken cancellationToken)
     {
         if (context.Session is not { } session || maxFindings <= 0)
         {
-            return ([], [], 0);
+            return ([], [], 0, null);
         }
 
         HeapGraph heap = context.Heap;
@@ -64,7 +70,7 @@ internal static class NothingTakenOut
 
         if (large.Count == 0)
         {
-            return ([], [], 0);
+            return ([], [], 0, null);
         }
 
         using var holders = new HeapHolders(heap, dominators, cancellationToken);
@@ -73,6 +79,7 @@ internal static class NothingTakenOut
         List<Finding> findings = [];
         List<string> missing = [];
         int notTold = 0;
+        NotGrowing? largest = null;
         foreach ((int node, long bytes) in large.OrderByDescending(static l => l.Bytes).Take(MaxCandidates))
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -93,13 +100,17 @@ internal static class NothingTakenOut
                     notTold++;
                 }
             }
-            else if (code.Of(held.Select(static h => h.Field).Distinct(StringComparer.Ordinal)) is { } use && (use.AddsWithin || IsLargeByItems(context, address)) && !LivesShort(heap, chain, code, heap.TypeOf(address)))
+            else if (code.Of(held.Select(static h => h.Field).Distinct(StringComparer.Ordinal), out string? reason) is { } use && (use.AddsWithin || IsLargeByItems(context, address)) && EndedBy(heap, chain, code, heap.TypeOf(address)) is null)
             {
                 findings.Add(Report(context, heap, address, bytes, place, chain, use));
             }
+            else if (!counted.Contains(address))
+            {
+                largest ??= new NotGrowing(place.Name, bytes, reason ?? (EndedBy(heap, chain, code, heap.TypeOf(address)) is { } ending ? $"it goes with the object that has it when {ending} runs" : "it holds only a few items, which are large"));
+            }
         }
 
-        return (findings, [.. missing.Distinct(StringComparer.OrdinalIgnoreCase)], notTold);
+        return (findings, [.. missing.Distinct(StringComparer.OrdinalIgnoreCase)], notTold, largest);
     }
 
     /// <summary>Whether objects of a type are collections of .NET that keep what is added to them, not a part of one.</summary>
@@ -116,17 +127,18 @@ internal static class NothingTakenOut
         Enumerable.Range(1, chain.Path.Count - 1).Any(i => ProgramPlace.Of(heap, chain.Path[i - 1], chain.Path[i]) is { Subject: { Kind: SubjectKind.Method, Id: var method } } && !ThreadTable.IsEntryPointName(method[(method.LastIndexOf('.') + 1)..]));
 
     // A collection goes with the object that has it, when code puts another one in that one's place, or takes that one out
-    // of a collection. A state that is made anew for each change keeps the immutable collections of the one before.
-    private static bool LivesShort(HeapGraph heap, RootChain chain, ItemCode code, string type)
+    // of a collection: the method that does. A state that is made anew for each change keeps the immutable collections of
+    // the one before.
+    private static string? EndedBy(HeapGraph heap, RootChain chain, ItemCode code, string type)
     {
         if (type.StartsWith("System.Collections.Immutable.", StringComparison.Ordinal))
         {
-            return false;
+            return null;
         }
 
         IEnumerable<string> around = Enumerable.Range(1, chain.Path.Count - 1).SkipLast(1).Select(i => heap.FieldId(chain.Path[i - 1], chain.Path[i])).OfType<string>()
             .Concat(chain.Path.Count > 1 && chain.Root.IsField ? [chain.Root.Name] : []);
-        return around.Where(ProgramPlace.IsProgramField).Distinct(StringComparer.Ordinal).Any(code.Renews);
+        return around.Where(ProgramPlace.IsProgramField).Distinct(StringComparer.Ordinal).Select(code.RenewedBy).FirstOrDefault(static m => m is not null);
     }
 
     private static long? CountOf(RuleContext context, ulong address) =>

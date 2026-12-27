@@ -49,6 +49,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ReturnedAfterCheck), () => ReturnedAfterCheck(new Drawer(), null, new Pen { Maker = "a" }), Return("Drawer.Kept").Or(Field("Drawer._kept")).AsKey()),
         Null(nameof(AfterFailedCheck), () => AfterFailedCheck(new Drawer { Pen = new Pen() }, new Shelf(), "none"), Local("pen").Or(Return("Shelf.Find").Or(Cast("T"))).AsKey()),
         Null(nameof(InFinallyAfterFailedCheck), () => InFinallyAfterFailedCheck(new Drawer { Pen = new Pen() }, null), Argument("pen").AsKey()),
+        Null(nameof(FoundNextToSameKind), () => FoundNextToSameKind(new Cabinet<Stamp>(), "none", 3), Return("Cabinet<T>.Best").AsKey()),
         Null(nameof(ReturnedAfterCatch), () => ReturnedAfterCatch(new Pen()), Return("MixedShapes.SpareOf").Or(Field("Pen.Spare")).AsKey()),
     ];
 
@@ -291,6 +292,11 @@ public sealed class MixedShapes : ShapeSet
         return ink;
     }
 
+    // The null that the look-up answers with and the stamp that is always there come out of the same table.
+    [MethodImpl(OnTheStack)]
+    private static string FoundNextToSameKind(Cabinet<Stamp> cabinet, string name, int number) =>
+        string.Concat(cabinet.Label(number).Trim() + "", cabinet.Best(name).ToString() + "", cabinet.First(number).Code + "", cabinet.First(number).ToString() + "");
+
     [MethodImpl(OnTheStack)]
     private static string ReturnedAfterCatch(Pen pen) => "" + SpareOf(pen).Maker;
 
@@ -391,6 +397,26 @@ public sealed class Chest
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Pen Spare() => _spare;
+}
+
+public sealed class Cabinet<T>
+    where T : class, new()
+{
+    private readonly Dictionary<string, T> _all = new() { ["a"] = new() };
+
+    public T Best(string name) => _all.TryGetValue(name, out T found) ? found : null;
+
+    public T First(int number) => _all[number > 0 ? "a" : ""];
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Label(int number) => _all.Count + " of " + number;
+}
+
+public sealed class Stamp
+{
+    public string Code { get; init; } = "s";
+
+    public override string ToString() => Code;
 }
 
 public sealed class Shelf

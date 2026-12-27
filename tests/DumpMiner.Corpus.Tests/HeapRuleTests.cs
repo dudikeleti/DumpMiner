@@ -21,6 +21,8 @@ public sealed class HeapRuleTests
     /// <summary>Cases whose scenario keeps values that only a thread's thread-static storage holds.</summary>
     public static TheoryData<string> ThreadStorageCases => CorpusCase.Ids(static c => c.Facts.ContainsKey("threadStaticValues"));
 
+    public static TheoryData<string> EmptiedTables => CorpusCase.Ids(static c => c.Scenario == "emptied-tables");
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Heap_rules_report_only_labelled_problems(string id)
@@ -40,6 +42,39 @@ public sealed class HeapRuleTests
         Assert.All(expected, label => Assert.Contains(report.Findings, label.IsMatchedBy));
         Assert.All(report.Rules, run => Assert.Equal(run.FindingIds.Count > 0 ? RuleOutcome.Found : RuleOutcome.RuledOut, run.Outcome));
         AssertHeapMeasurements(corpusCase, report);
+    }
+
+    [Theory]
+    [MemberData(nameof(EmptiedTables))]
+    public void A_table_that_does_not_only_grow_is_named_with_the_reason(string id)
+    {
+        const string Namespace = "DumpMiner.Corpus.Scenarios.Motorways.";
+        Dictionary<string, string?> reasons = new()
+        {
+            ["Archive._passages"] = $"{Namespace}Archive.Bill takes items out of it",
+            ["Lane._waiting"] = $"{Namespace}Sweeper.Sweep takes items out of it",
+            ["Spool._printed"] = "it goes on to code that this check does not follow",
+            ["Sample._kept"] = $"{Namespace}Sample.Offer looks at the number of items before it adds one",
+            ["NightlyBook._passages"] = $"each run of {Namespace}NightlyBook.StartDay starts a new one",
+            ["StatusPage._shown"] = $"{Namespace}StatusPage.OnReset takes items out of it",
+            ["ExampleBook._examples"] = $"{Namespace}ExampleBook.Load fills it in one go",
+            ["Shift._recorded"] = null,
+        };
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        var code = new ItemCode(session, session.Runtime!);
+        Assert.All(reasons, expected =>
+        {
+            ItemUse? use = code.Of([Namespace + expected.Key], out string? reason);
+            Assert.Equal((expected.Value, expected.Value is null), (reason, use is not null));
+        });
+
+        // The rule names the largest one, and which of them that is differs from one runtime to the next.
+        var report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0101" } }, TestContext.Current.CancellationToken);
+        string message = Assert.Single(report.Rules).Message!;
+        Assert.Single(reasons, r => message.Contains($" {Namespace}{r.Key} keeps ", StringComparison.Ordinal)
+            && message.EndsWith($" alive, but {r.Value ?? $"it goes with the object that has it when {Namespace}CarefulRoad.StartShift runs"}.", StringComparison.Ordinal));
     }
 
     [Theory]

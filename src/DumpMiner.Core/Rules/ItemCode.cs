@@ -64,7 +64,8 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
     /// adds one from time to time.
     /// </summary>
     /// <param name="fields">All fields of the program that hold the collection, as <c>Namespace.Type.Field</c>.</param>
-    public ItemUse? Of(IEnumerable<string> fields)
+    /// <param name="reason">Where the answer is null, why, as the end of a sentence on the collection.</param>
+    public ItemUse? Of(IEnumerable<string> fields, out string? reason)
     {
         var search = new Search(this);
         foreach (string field in fields)
@@ -72,16 +73,17 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
             search.Follow(field);
         }
 
-        return search.Result();
+        reason = search.Reason();
+        return reason is null ? search.Result() : null;
     }
 
-    /// <summary>Whether code puts another object in a field from time to time, or takes items out of the collection it holds.</summary>
+    /// <summary>The method that puts a new object in a field, or takes items out of the collection it holds, by name; null when none does.</summary>
     /// <param name="field">The field, as <c>Namespace.Type.Field</c>.</param>
-    public bool Renews(string field)
+    public string? RenewedBy(string field)
     {
         var search = new Search(this);
         search.Follow(field);
-        return search.IsRenewed;
+        return search.RenewedBy;
     }
 
     /// <summary>
@@ -283,9 +285,11 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
         private readonly HashSet<string> _sources = new(StringComparer.Ordinal);
         private readonly HashSet<(ulong Module, int Method, int Argument)> _arguments = [];
         private readonly HashSet<string> _added = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _filling = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _counting = new(StringComparer.Ordinal);
+        private readonly HashSet<string> _replacing = new(StringComparer.Ordinal);
         private readonly List<ILMethod> _taking = [];
         private bool _addsWithin;
-        private bool _isReplaced;
         private bool _isLost;
 
         /// <summary>What an expression has to do with the collection.</summary>
@@ -300,10 +304,21 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
             Inner,
         }
 
-        public bool IsRenewed => _isReplaced || _taking.Count > 0;
+        public string? RenewedBy => First(_replacing.Concat(_taking.Select(NameOf)));
 
-        public ItemUse? Result() => _isLost || _isReplaced || _added.Count == 0 || !_taking.TrueForAll(m => owner.IsUnused(m)) ? null
-            : new ItemUse([.. _added.Order(StringComparer.Ordinal)], [.. _taking.Select(NameOf).Distinct().Order(StringComparer.Ordinal)], _addsWithin);
+        public ItemUse Result() => new([.. _added.Order(StringComparer.Ordinal)], [.. _taking.Select(NameOf).Distinct().Order(StringComparer.Ordinal)], _addsWithin);
+
+        /// <summary>Why the collection does not only grow, or why this can't tell; null when nothing speaks against it.</summary>
+        public string? Reason() =>
+            First(_taking.Where(m => !owner.IsUnused(m)).Select(NameOf)) is { } taking ? $"{taking} takes items out of it"
+            : !_isLost && _added.Count == 0 && First(_counting) is { } counting ? $"{counting} looks at the number of items before it adds one"
+            : !_isLost && _added.Count == 0 && First(_filling) is { } filling ? $"{filling} fills it in one go"
+            : First(_replacing) is { } replacing ? $"each run of {replacing} starts a new one"
+            : _isLost ? "it goes on to code that this check does not follow"
+            : _added.Count == 0 ? "no code that adds to it was found"
+            : null;
+
+        private static string? First(IEnumerable<string> methods) => methods.Order(StringComparer.Ordinal).FirstOrDefault();
 
         /// <summary>Reads all code that names a field, property or method that gives the collection.</summary>
         public void Follow(string source)
@@ -380,9 +395,14 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
 
         // A constructor, a setter and code that finds the field empty give it its first object. An immutable collection grows
         // as one that was made of it takes its place.
-        private void Assigned(ILFlow flow, int at, ILExpression value, int argument) =>
-            _isReplaced |= !IsConstructor(flow.Method) && !IsSetter(flow.Method.Member) && !IsMadeOfIt(flow, at, value, argument, 0) &&
-                !flow.Conditions(at).Any(c => !c.IsSet && (c.Value.Unconverted is ILLocal || PartOf(flow, at, c.Value, argument) == Part.Whole));
+        private void Assigned(ILFlow flow, int at, ILExpression value, int argument)
+        {
+            if (!IsConstructor(flow.Method) && !IsSetter(flow.Method.Member) && !IsMadeOfIt(flow, at, value, argument, 0) &&
+                !flow.Conditions(at).Any(c => !c.IsSet && (c.Value.Unconverted is ILLocal || PartOf(flow, at, c.Value, argument) == Part.Whole)))
+            {
+                _replacing.Add(NameOf(flow.Method));
+            }
+        }
 
         private bool IsMadeOfIt(ILFlow flow, int at, ILExpression? value, int argument, int step) => step < MaxSteps && (PartOf(flow, at, value, argument) == Part.Whole || value?.Unconverted switch
         {
@@ -439,7 +459,10 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
             if (call.Method is { Type: "System.Threading.Interlocked", Name: "Exchange" or "CompareExchange" })
             {
                 // Code that makes the object when it is first needed expects null.
-                _isReplaced |= !IsMadeOfIt(flow, at, call.Argument(1), argument, 0) && call.Argument(2)?.Unconverted is not ILConstant { Value: null };
+                if (!IsMadeOfIt(flow, at, call.Argument(1), argument, 0) && call.Argument(2)?.Unconverted is not ILConstant { Value: null })
+                {
+                    _replacing.Add(NameOf(flow.Method));
+                }
             }
             else if (call.Method is { Type: "System.Collections.Immutable.ImmutableInterlocked", Name: "Update" })
             {
@@ -475,10 +498,11 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
             {
                 _taking.Add(flow.Method);
             }
-            else if (IsAny(name, Adding) && AddsFromTimeToTime(flow, at) && !flow.Conditions(at).Any(c => Counts(flow, at, c.Value, argument, 0)))
+            else if (IsAny(name, Adding))
             {
-                _added.Add(NameOf(flow.Method));
-                _addsWithin |= part == Part.Inner;
+                HashSet<string> adding = !AddsFromTimeToTime(flow, at) ? _filling : flow.Conditions(at).Any(c => Counts(flow, at, c.Value, argument, 0)) ? _counting : _added;
+                adding.Add(NameOf(flow.Method));
+                _addsWithin |= adding == _added && part == Part.Inner;
             }
         }
 

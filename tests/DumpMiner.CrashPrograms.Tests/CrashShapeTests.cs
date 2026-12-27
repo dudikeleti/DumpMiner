@@ -63,8 +63,11 @@ public sealed class CrashShapeTests
             };
             if (member.StartsWith("DumpMiner.", StringComparison.Ordinal))
             {
-                int dot = member.EndsWith("..ctor", StringComparison.Ordinal) ? member.Length - "..ctor".Length : member.LastIndexOf('.');
-                Type type = programs.GetType(member[..dot].Replace("<T>", "`1", StringComparison.Ordinal), throwOnError: true)!;
+                // The name of a lambda's method starts with the one it is written in, which can be a constructor.
+                int dot = member.EndsWith("..ctor", StringComparison.Ordinal) ? member.Length - "..ctor".Length
+                    : member.LastIndexOf(".<", StringComparison.Ordinal) is > 0 and var made ? made
+                    : member.LastIndexOf('.');
+                Type type = programs.GetType(member[..dot].Replace("<T>", "`1", StringComparison.Ordinal).Replace(".<>c", "+<>c", StringComparison.Ordinal), throwOnError: true)!;
 
                 // The field of a primary constructor's parameter has a name of the compiler's own around the parameter's.
                 string itself = member[(dot + 1)..];

@@ -211,12 +211,13 @@ internal sealed class StatusPage : Component
 /// <summary>A table that is loaded once, when the program starts.</summary>
 internal sealed class ExampleBook
 {
-    private readonly ConcurrentDictionary<int, Passage> _examples = new();
+    private ConcurrentDictionary<int, Passage> _examples = new();
 
     public int Count => _examples.Count;
 
     public void Load(IEnumerable<Passage> passages)
     {
+        _examples = new ConcurrentDictionary<int, Passage>();
         foreach (Passage passage in passages)
         {
             _examples.TryAdd(passage.Number, passage);
