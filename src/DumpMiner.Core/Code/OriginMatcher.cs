@@ -110,8 +110,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 // Of a register with a small number, only the lowest byte is sure to be what the code put there.
                 return value.Now is { } now && (byte)now != (byte)number ? Agreement.Contradicts : Agreement.Unknown;
             case ILCast { Value: var inner, OrNull: var orNull }:
-                return (value.Kind == NativeValueKind.Returned && IsCastHelper(value.Target)) || (orNull && value is { Kind: NativeValueKind.Constant, Now: 0 })
-                    ? Agreement.Agrees
+                // The helper does not tell for which cast it was called.
+                return value.Kind == NativeValueKind.Returned && IsCastHelper(value.Target) ? Agreement.Fits
+                    : orNull && value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees
                     : Match(place.With(inner), value, depth + 1);
             case ILCall { Creates: true, Method: var constructor }:
                 return Created(constructor, value);
@@ -513,7 +514,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     private static ulong Address(string hexadecimal) => ulong.Parse(hexadecimal.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 
-    private static bool IsCastHelper(CallTarget? target) => target?.Method?.Name.StartsWith("System.Runtime.CompilerServices.CastHelpers.", StringComparison.Ordinal) == true
+    /// <summary>Whether a call is of the runtime's own code that checks which type an object is of.</summary>
+    public static bool IsCastHelper(CallTarget? target) => target?.Method?.Name.StartsWith("System.Runtime.CompilerServices.CastHelpers.", StringComparison.Ordinal) == true
         || (target?.Helper is { } helper && (helper.Contains("ISINSTANCEOF", StringComparison.OrdinalIgnoreCase) || helper.Contains("CHKCAST", StringComparison.OrdinalIgnoreCase)));
 
     private static Agreement Best(IEnumerable<Agreement> found)

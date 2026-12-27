@@ -132,6 +132,15 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         return null;
     }
 
+    /// <summary>
+    /// How many bytes of memory the instruction the method stopped at reads or writes at once; 0 when it is a call, or only
+    /// tests that an object is there.
+    /// </summary>
+    public int AccessSize => code.Instructions[stop] is var instruction && !code.IsCall(stop)
+        && !(instruction is { Mnemonic: Mnemonic.Cmp, Op1Kind: OpKind.Register } && NativeCode.Number(instruction.Op1Register) is { } compared && compared == NativeCode.Number(instruction.MemoryBase))
+            ? instruction.MemorySize.GetSize()
+            : 0;
+
     // Whether a register can have held an address so low that nothing is there: true when its value is not known.
     private bool IsNearNull(int register, ulong displacement) =>
         Value(register) is not { } value || (value < NativeFaults.NullPage && value + displacement < NativeFaults.NullPage);

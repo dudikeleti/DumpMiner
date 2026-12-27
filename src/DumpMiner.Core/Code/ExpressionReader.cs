@@ -347,14 +347,14 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
     /// <summary>
     /// Whether code of the framework got a value by itself, from its own static state and its own methods, and from nothing
-    /// that the program gave it: such as the culture that it writes a number for.
+    /// that the program gave it but constants: such as the culture that it writes a number for.
     /// </summary>
     public bool IsOfFramework(CodePlace place) => IsOfFramework(place, 0);
 
     private bool IsOfFramework(CodePlace place, int depth)
     {
         Step();
-        return depth <= MaxDepth && place.Scope.Caller is not null && !CodeReader.IsOfProgram(place.Scope.Flow.Method.Module) && place.Expression switch
+        return depth <= MaxDepth && (place.Expression is ILConstant { Value: not null } || (place.Scope.Caller is not null && !CodeReader.IsOfProgram(place.Scope.Flow.Method.Module))) && place.Expression switch
         {
             ILConstant => true,
             ILArgument argument => Sources(place) is [null] && place.Scope.Passed(argument.Index) is { } passed && IsOfFramework(passed, depth + 1),
@@ -474,7 +474,17 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private static bool AlwaysReturns(CodeMember method) => method is { Name: "GetType", Type: "System.Object" } or { Name: "GetTypeFromHandle", Type: "System.Type" }
         or { Name: "FastAllocateString", Type: "System.String" };
 
-    // The method that runs when the call is made: an override of the one it names, by the object.
+    /// <summary>Whether a call gives back the object that it was made by, as the methods of a builder do.</summary>
+    public bool ReturnsItsObject(CodeScope scope, ILCall call)
+    {
+        return !call.Creates && !call.Method.ReturnsNothing && Enter(scope, call) is { } callee && Returned(callee).ToList() is [_, ..] returned && returned.TrueForAll(IsItsObject);
+
+        bool IsItsObject(CodePlace value) => value.IsThis ? value.Scope.Flow.HasOneValue(value.Expression)
+            : value.Expression is ILCall { Arguments: [var on, ..] } next && ReturnsItsObject(value.Scope, next) && IsItsObject(value.With(on));
+    }
+
+    // The method that runs when the call is made: an override of the one it names, by the object, or by what the code declares
+    // the object as when it is not there or not read.
     private CodeMember? Reached(CodeScope caller, ILCall call)
     {
         if (!call.Method.IsVirtual || !call.ByObject)
@@ -482,8 +492,15 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             return call.Method;
         }
 
-        DumpValue target = call.Arguments.IsEmpty ? default : Read(new CodePlace(caller, call.Arguments[0]), caller.Depth);
-        return target.Object is { } address && TypeAt(address) is { } type ? code.Override(call.Method, type) : null;
+        if (call.Arguments.IsEmpty)
+        {
+            return null;
+        }
+
+        var target = new CodePlace(caller, call.Arguments[0]);
+        return Read(target, caller.Depth).Object is { } address && TypeAt(address) is { } type ? code.Override(call.Method, type)
+            : DeclaredTypeOf(target) is { } declared ? code.Override(call.Method, declared)
+            : null;
     }
 
     private DumpValue Read(CodePlace place, int depth)

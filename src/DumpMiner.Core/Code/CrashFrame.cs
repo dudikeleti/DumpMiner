@@ -113,6 +113,12 @@ internal sealed class CrashFrame
     }
 
     /// <summary>
+    /// Whether an operation is in a loop that comes after the statement that the frame stopped in. Optimized code does what
+    /// comes out the same in all rounds of a loop once, before the loop, and the map gives that to the statement before it.
+    /// </summary>
+    public bool IsBeforeLoopOf(int operation) => IsOptimized && Statement is (var start, var end) && operation >= end && Flow!.Reaches(operation, operation, without: start);
+
+    /// <summary>
     /// Whether the dump has the method's IL, but not which of it the machine code is of. .NET 8 writes that to a heap dump on
     /// Windows, and to a minidump, only for the first code of a method and not for what is compiled again.
     /// </summary>

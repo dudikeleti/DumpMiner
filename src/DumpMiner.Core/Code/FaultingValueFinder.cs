@@ -34,6 +34,7 @@ internal sealed class FaultingValueFinder
     private const int FirstElement = 2 * sizeof(ulong);
     private const int DelegateTarget = sizeof(ulong);
     private const int DelegateMethod = 3 * sizeof(ulong);
+    private const int MaxCopies = 8;
 
     private readonly DumpSession _session;
     private readonly ClrRuntime _runtime;
@@ -249,6 +250,7 @@ internal sealed class FaultingValueFinder
 
         Native = native?.Pointer.WhenMissing();
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
+        int size = at == 0 && frame.NativeFlow is { } stopped ? stopped.AccessSize : 0;
         (List<FaultingCandidate> uses, bool told) = Uses(at == 0 ? _calls.Statement(failing) : _calls.Stopped(at));
         Decide(uses, at, proven: told);
         if (told && !_undecided && Found is not { Origin: Agreement.Agrees } && failing.IsOptimized && _calls.Method(failing) is { } whole)
@@ -271,9 +273,9 @@ internal sealed class FaultingValueFinder
             Found = null;
             (uses, told) = Uses(method);
             Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
-            List<FaultingCandidate> agreeing = [.. uses.Where(c => c.Shape >= least && (told || c.Origin == Agreement.Agrees))];
+            List<FaultingCandidate> agreeing = [.. uses.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && c.Origin == Agreement.Agrees)];
             Decide(agreeing, at, proven: told);
-            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is { Missing: not true } && HasRival(fits.Shape != Agreement.Agrees ? uses : [fits, .. uses.Where(c => c.Shape == Agreement.Agrees && IsMisplaced(c, failing))])) ? null : fits;
+            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && HasRival(fits, uses, failing)) ? null : fits;
             Found ??= OnlyIn(method, uses);
         }
 
@@ -307,10 +309,10 @@ internal sealed class FaultingValueFinder
                 // What the framework gets by itself is there, or it would not work.
                 if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer && !_expressions.IsOfFramework(operation.Place(pointer)))
                 {
-                    Agreement shape = IsTested(operation.Scope, operation.Index, pointer) ? Agreement.Contradicts
+                    Agreement shape = IsThere(operation.Scope, operation.Index, pointer) ? Agreement.Contradicts
                         : throughCall ? ThroughCall(operation, native?.Displacement)
                         : only is not null ? Agreement.Agrees
-                        : native?.Displacement is { } displacement ? Shape(operation, displacement) : Agreement.Unknown;
+                        : native?.Displacement is { } displacement ? Shape(operation, displacement, size) : Agreement.Unknown;
                     candidates.Add(Weigh(operation, pointer, at, shape, Native));
                 }
             }
@@ -325,18 +327,39 @@ internal sealed class FaultingValueFinder
         }
     }
 
-    // Whether the way to an operation found that the variable it needs is not null, in its method or in one that passed it
-    // on: another one was, then. The value of a field can have changed since.
-    private static bool IsTested(CodeScope scope, int at, ILExpression needed)
+    // Whether the value that an operation needs is sure to be there: it was just made, or the way to the operation found that it
+    // is not null, in its method or in one that passed it on. Another one was, then. What the code reads again can have
+    // changed since, so that a test of what it read first says it only when that is asked for.
+    private bool IsThere(CodeScope scope, int at, ILExpression needed, bool readAgain = false, int depth = 0)
     {
-        ILExpression variable = needed.Unconverted;
-        return variable is ILArgument or ILLocal && scope.Flow.HasOneValue(variable)
-            && (scope.Flow.IsAlwaysTold(at, (value, isSet) => ILExpression.Same(variable, isSet ? value.Unconverted : TextOf(value.Unconverted)))
-                || (variable is ILArgument argument && scope.Caller is { } caller && scope.Passed(argument.Index) is { } passed && ReferenceEquals(passed.Scope, caller) && IsTested(caller, scope.CalledAt, passed.Expression)));
+        ILExpression value = Computed(needed);
+        return depth < MaxCopies && (value switch
+        {
+            ILCall call => call.Creates || (_expressions.ReturnsItsObject(scope, call) && IsThere(scope, call.At, call.Arguments[0], readAgain, depth)),
+            ILArgument argument when scope.Caller is { } caller => (caller.Flow.CallAt(scope.CalledAt) is { Creates: true } && argument.Index == 0)
+                || (scope.Flow.HasOneValue(argument) && scope.Passed(argument.Index) is { } passed && ReferenceEquals(passed.Scope, caller) && IsThere(caller, scope.CalledAt, passed.Expression, readAgain, depth + 1)),
+            ILLocal => ExpressionReader.Sources(new CodePlace(scope, value), (tested, isSet) => isSet && ILExpression.Same(tested, value)) is [_, ..] sources
+                && sources.All(s => s is { Expression: var written } && IsThere(scope, written.At, written, readAgain, depth + 1)),
+            _ => false,
+        } || scope.Flow.IsAlwaysTold(at, (tested, isSet) => (isSet ? tested : TextOf(tested)) is { } told && IsSame(Computed(told))));
+
+        bool IsSame(ILExpression tested) => ILExpression.Same(tested, value) && (readAgain || (value is ILArgument or ILLocal ? scope.Flow.HasOneValue(value) : tested.At == value.At));
+
+        // What a variable that is written in one place holds was computed there.
+        ILExpression Computed(ILExpression expression)
+        {
+            expression = expression.Unconverted;
+            for (int i = 0; i < MaxCopies && scope.Flow.OnlyValue(expression) is { } only; i++)
+            {
+                expression = only.Unconverted;
+            }
+
+            return expression;
+        }
 
         // The text that a call found to be neither null nor empty.
         static ILExpression? TextOf(ILExpression tested) =>
-            tested is ILCall { Method: { Type: "System.String", Name: "IsNullOrEmpty" or "IsNullOrWhiteSpace" }, Arguments: [var text] } ? text.Unconverted : null;
+            tested is ILCall { Method: { Type: "System.String", Name: "IsNullOrEmpty" or "IsNullOrWhiteSpace" }, Arguments: [var text] } ? text : null;
     }
 
     // What the instruction that failed says of the operation it ran for: the call whose object it checked or loaded, or the
@@ -347,7 +370,7 @@ internal sealed class FaultingValueFinder
         {
             if (!loaded)
             {
-                return c => c.By is { Code: var code } by && code == OpCodes.Callvirt && by.Scope.Flow.CallAt(by.Index) is { } call && _origins.IsMethod(target, call.Method);
+                return c => c.By is { Code: var code } by && code == OpCodes.Callvirt && by.Scope.Flow.CallAt(by.Index) is { } call && IsCalled(by.Scope, call);
             }
 
             // The object of the call is a field of the one that was null.
@@ -360,6 +383,10 @@ internal sealed class FaultingValueFinder
         return flow.ComparedWith() is not { } compared || _runtime.GetTypeByMethodTable(compared) is not { } type ? null
             : type.IsValueType ? static c => c.By?.Code is { } code && (code == OpCodes.Unbox || code == OpCodes.Unbox_Any)
             : c => c.By is { Code: var code } by && code == OpCodes.Callvirt && by.Scope.Flow.CallAt(by.Index) is { } call && ExpressionReader.Declares(type, call.Method) == true;
+
+        // The method itself, or one that the compiler put there, which calls it by its own object.
+        bool IsCalled(CodeScope scope, ILCall call) => _origins.IsMethod(target, call.Method) || (_expressions.Enter(scope, call) is { Flow: var flow } inner
+            && Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.CallAt(i) is { Creates: false, Method.IsStatic: false, Arguments: [ILArgument { Index: 0 }, ..] } next && IsCalled(inner, next)));
     }
 
     // A division had a zero divisor.
@@ -514,16 +541,27 @@ internal sealed class FaultingValueFinder
             : null;
     }
 
-    // Whether a method needs more than one value that can have come from where the instruction's did.
-    private bool HasRival(List<FaultingCandidate> uses) =>
-        Distinct(uses.Where(static c => c is { Shape: not Agreement.Contradicts, Origin: Agreement.Fits, Missing: not false })).Count > 1;
+    // Whether a method needs another value that can as well be the one that the instruction needed. To one that is null now, that
+    // is another one that is, whose code the map can have given to the same statement and that does not come after it: any that
+    // can have been null, where the code had tested the one it reads again. To others, it is one that can have come from where
+    // the instruction's did.
+    private bool HasRival(FaultingCandidate fits, List<FaultingCandidate> uses, CrashFrame failing)
+    {
+        if (fits.Missing != true)
+        {
+            return Distinct((fits.Shape != Agreement.Agrees ? uses : [fits, .. uses.Where(c => c.Shape == Agreement.Agrees && IsMisplaced(c, failing))])
+                .Where(static c => c is { Shape: not Agreement.Contradicts, Origin: Agreement.Fits, Missing: not false })).Count > 1;
+        }
+
+        bool wasThere = fits.By is { } by && IsThere(by.Scope, by.Index, fits.Place.Expression, readAgain: true);
+        return Distinct([fits, .. uses.Where(c => c.Shape >= fits.Shape && c.Origin >= fits.Origin && (wasThere ? c.Missing != false : c.Missing == true) && IsMisplaced(c, failing) && IsLeftOut(fits, c))]).Count > 1;
+    }
 
     // Whether the map can give the code that needs a value to the statement a frame stopped in, though it is of another one.
-    // Optimized code reads what stays the same in all rounds of a loop once, before the loop, and can put a part of a statement
-    // that the map does not tell of after any other statement.
+    // Optimized code can do it before a loop, or put a part of a statement that the map does not tell of after any other one.
     private static bool IsMisplaced(FaultingCandidate candidate, CrashFrame failing)
     {
-        if (candidate.By is not { Scope: var at, Index: var needed } || failing.Statement is not (var start, var end))
+        if (candidate.By is not { Scope: var at, Index: var needed })
         {
             return false;
         }
@@ -535,7 +573,7 @@ internal sealed class FaultingValueFinder
             isOpen |= caller.Flow.IsOfOpenStatement(needed);
         }
 
-        return isOpen || failing.IsLeftOut(needed) || (needed >= end && at.Flow.Reaches(needed, needed, without: start));
+        return isOpen || failing.IsLeftOut(needed) || failing.IsBeforeLoopOf(needed);
     }
 
     // Where a frame's own code needs a candidate, or calls the method that does.
@@ -652,7 +690,10 @@ internal sealed class FaultingValueFinder
         bool IsUnread(FaultingCandidate candidate) => _expressions.Simplify(candidate.Place) is { Expression: ILCall { Creates: false } call, Scope: var scope } && _expressions.Enter(scope, call) is null;
 
         // Where a call that is not known gave the instruction its value, each call can be the one, and not only those by an object.
-        bool MayReturn(FaultingCandidate candidate) => Native is { Kind: NativeValueKind.Returned, LooksUp: false, Target: null or { Method: null, Helper: null } } && _expressions.Simplify(candidate.Place).Expression is ILCall;
+        // Where a check of a type did, each that the compiler can have put the code of here, which is not read, can have made it.
+        bool MayReturn(FaultingCandidate candidate) => Native is not null && (Native is { Kind: NativeValueKind.Choice, Choices: var ways } ? ways : [Native]).Any(w =>
+            w is { Kind: NativeValueKind.Returned, LooksUp: false, Target: null or { Method: null, Helper: null } } ? _expressions.Simplify(candidate.Place).Expression is ILCall
+                : w is { Kind: NativeValueKind.Returned, Target: var target } && OriginMatcher.IsCastHelper(target) && IsUnread(candidate));
     }
 
     // The call that threw stands for several of the method, so the statement it is mapped to says nothing. A way to it that
@@ -814,8 +855,10 @@ internal sealed class FaultingValueFinder
 
     private static CodeMember? FieldOf(ScopedOperation operation) => operation.Scope.Flow.FieldAt(operation.Index);
 
-    // Whether the operation asks for memory as far from its pointer as the instruction did.
-    private Agreement Shape(ScopedOperation operation, long displacement)
+    // Whether the operation asks for memory as far from its pointer as the instruction did, and for as many bytes. How long a
+    // string or an array is takes four, and what refers to an object eight. The compiler can read a part of any other field,
+    // or several at once.
+    private Agreement Shape(ScopedOperation operation, long displacement, int size = 0)
     {
         OpCode code = operation.Code;
         if (code == OpCodes.Ldfld || code == OpCodes.Stfld || code == OpCodes.Ldflda)
@@ -827,7 +870,7 @@ internal sealed class FaultingValueFinder
             }
 
             long start = offset + sizeof(ulong);
-            return displacement == start ? Agreement.Agrees
+            return displacement == start ? size is > 0 and < sizeof(ulong) && field.ValueType.IsReference ? Agreement.Contradicts : Agreement.Agrees
                 : displacement == 0 || (displacement > start && CanBeStruct(field)) ? Agreement.Unknown
                 : Agreement.Contradicts;
         }
@@ -835,7 +878,7 @@ internal sealed class FaultingValueFinder
         if (code == OpCodes.Callvirt || code == OpCodes.Ldvirtftn)
         {
             CodeMember? called = operation.Scope.Flow.CallAt(operation.Index)?.Method;
-            return displacement == 0 || ReadsAt(called, displacement) ? Agreement.Agrees
+            return displacement == 0 || ReadsAt(called, displacement, size) ? Agreement.Agrees
                 : called is { Type: "System.String", Name: "get_Length" } ? Agreement.Contradicts
                 : called is null || called is { Name: "Invoke" } || called.Type is "System.String" or "System.Array" ? Agreement.Unknown
                 : !operation.Scope.Frame.IsOptimized ? Agreement.Contradicts
@@ -857,14 +900,14 @@ internal sealed class FaultingValueFinder
         }
 
         // An array: its length is read before an element is.
-        return displacement == sizeof(ulong) ? Agreement.Agrees : displacement == 0 || (displacement > sizeof(ulong) && code != OpCodes.Ldlen) ? Agreement.Unknown : Agreement.Contradicts;
+        return displacement == sizeof(ulong) ? size > sizeof(int) ? Agreement.Contradicts : Agreement.Agrees : displacement == 0 || (displacement > sizeof(ulong) && code != OpCodes.Ldlen) ? Agreement.Unknown : Agreement.Contradicts;
     }
 
     // Whether the code of a call reads there of its object: how long a string or an array is, or what a delegate calls.
-    private static bool ReadsAt(CodeMember? called, long displacement) => called switch
+    private static bool ReadsAt(CodeMember? called, long displacement, int size) => called switch
     {
-        { Type: "System.String", Name: "get_Length" or "get_Chars" } or { Type: "System.Array", Name: "get_Length" } => displacement == sizeof(ulong),
-        { CallsDelegate: true } => displacement is DelegateTarget or DelegateMethod,
+        { Type: "System.String", Name: "get_Length" or "get_Chars" } or { Type: "System.Array", Name: "get_Length" } => displacement == sizeof(ulong) && size <= sizeof(int),
+        { CallsDelegate: true } => displacement is DelegateTarget or DelegateMethod && size is 0 or sizeof(ulong),
         _ => false,
     };
 
