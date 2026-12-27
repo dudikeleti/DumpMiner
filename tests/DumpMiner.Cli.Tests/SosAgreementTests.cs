@@ -279,6 +279,7 @@ public sealed partial class SosAgreementTests
             string[] blocks = output.Replace("SOS Warning: Loading symbols for dynamic assemblies is not yet supported\n", string.Empty, StringComparison.Ordinal).Split("OS Thread Id: 0x")[1..];
             Assert.NotEmpty(blocks);
             int lines = 0;
+            List<(ThreadFrame Frame, string Site)> callers = [];
             foreach (string block in blocks)
             {
                 uint osThreadId = uint.Parse(block.AsSpan(0, block.IndexOf('\n', StringComparison.Ordinal)).Trim(), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
@@ -344,14 +345,33 @@ public sealed partial class SosAgreementTests
                     int position = Array.IndexOf(frames, frame);
                     bool otherLine = position > 0 ? frames[position - 1] is { Kind: FrameKind.Runtime, Name: "FaultingExceptionFrame" } : read.Items[0].Kind == FrameKind.Native;
                     Match line = SourceLine().Match(site);
-                    Assert.True(
-                        otherLine && (!line.Success || frame.Source is null || frame.Source.File == line.Groups["file"].Value) || (line.Success
-                            ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
-                                || frame is { Source: null, IlOffset: null, Method.MethodDesc: { } md } && FirstLine(session.Runtime!.GetMethodByHandle(Address(md))) == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
-                            : frame.Source is null),
-                        $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
+                    bool agree = otherLine && (!line.Success || frame.Source is null || frame.Source.File == line.Groups["file"].Value) || (line.Success
+                        ? frame.Source is { } source && source.File == line.Groups["file"].Value && source.Line == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
+                            || frame is { Source: null, IlOffset: null, Method.MethodDesc: { } md } && FirstLine(session.Runtime!.GetMethodByHandle(Address(md))) == int.Parse(line.Groups["line"].Value, CultureInfo.InvariantCulture)
+                        : frame.Source is null);
+                    // A caller's line is that of the instruction before the one it returns to. The runtime's data access library
+                    // can give SOS another instance of a generic method for the caller. When that instance's code begins later,
+                    // SOS takes the line of the instruction it returns to: the next statement's. ip2md then tells both lines.
+                    if (!agree && position > 0 && line.Success && frame.Source is not null && site.Contains("[[", StringComparison.Ordinal))
+                    {
+                        callers.Add((frame, site));
+                        continue;
+                    }
+
+                    Assert.True(agree, $"Thread {thread.ManagedThreadId}, frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}.");
                     lines += line.Success ? 1 : 0;
                 }
+            }
+
+            string[] at = callers.Count == 0 ? [] : Sos(sos, dump, runtimeDirectory, ["setsymbolserver -disable", .. callers.SelectMany(static c => (string[])[$"ip2md {Address(c.Frame.InstructionPointer):x}", $"ip2md {Address(c.Frame.InstructionPointer) - 1:x}"])])[1..];
+            foreach (((ThreadFrame frame, string site), string[] printed) in callers.Zip(at.Chunk(2)))
+            {
+                Match returnsTo = SourceFileLine().Match(printed[0]), calls = SourceFileLine().Match(printed[1]);
+                Assert.True(
+                    site.EndsWith($" [{returnsTo.Groups["file"].Value} @ {returnsTo.Groups["line"].Value}]", StringComparison.Ordinal)
+                        && (frame.Source!.File, $"{frame.Source.Line}") == (calls.Groups["file"].Value, calls.Groups["line"].Value),
+                    $"Frame {frame.Index}: SOS printed {site}, DumpMiner read {frame.Source} at IL offset {frame.IlOffset}. ip2md printed\n{printed[0]}\nand for the instruction before\n{printed[1]}");
+                lines++;
             }
 
             // The corpus program's frames have lines: the comparison covers them.
@@ -1128,6 +1148,9 @@ public sealed partial class SosAgreementTests
 
     [GeneratedRegex(@" \[(?<file>.+) @ (?<line>\d+)\]$")]
     private static partial Regex SourceLine();
+
+    [GeneratedRegex(@"^Source file:\s+(?<file>.+) @ (?<line>\d+)$", RegexOptions.Multiline)]
+    private static partial Regex SourceFileLine();
 
     [GeneratedRegex(@"^GC info ([0-9a-fA-F]+)", RegexOptions.Multiline)]
     private static partial Regex GCInfoLine();
