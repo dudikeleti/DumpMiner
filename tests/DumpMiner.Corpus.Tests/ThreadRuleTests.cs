@@ -621,7 +621,8 @@ public sealed class ThreadRuleTests
         foreach (string rule in new[] { "DM0001", "DM0002" })
         {
             Finding finding = Assert.Single(report.Findings, f => f.RuleId == rule);
-            string missing = corpusCase.Facts["field"] is null ? "." : ": invoice.Payer was null.";
+            // Registers and arguments are read on x64 only.
+            string missing = corpusCase.Facts["field"] is null || corpusCase.Architecture != "x64" ? "." : ": invoice.Payer was null.";
             string held = corpusCase.Facts["innerExceptions"] is { } count ? $"{count} exceptions, the first " : "";
             Assert.EndsWith($", caused by {held}{type} thrown in {method}{missing}", finding.Message.Text, StringComparison.Ordinal);
             Assert.Contains(AnalysisSubject.Type(type), finding.Subjects);
