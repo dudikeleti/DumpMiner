@@ -68,6 +68,12 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(FieldAfterFirstItem), () => FieldAfterFirstItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
         Null(nameof(FieldBeforeSecondItem), () => FieldBeforeSecondItem(WithTwoOrders(), Order.Sample()), Field("Address.Country").AsKey()),
         Null(nameof(NameOfOneObjectTwice), () => NameOfOneObjectTwice(new()), Field("Customer.Name").AsKey()),
+        NullArgument(nameof(LinkOfCustomer), () => LinkOfCustomer(new()), Argument("uriString", "System.Uri..ctor"), Field("Customer.Name").AsKey()),
+        NullArgument(nameof(RefusedAfterAllowed), () => RefusedAfterAllowed(new Tray<Pen>(new()), new Till()), Argument("name", "MixedShapes.Refuse"), Field("Customer.Name").AsKey()),
+        Null(nameof(CapturedNextToItem), () => CapturedNextToItem(WithoutTitle(), WithCountry()), Captured("title"), Field("Product.Title").AsKey()),
+        Null(nameof(ItemOfNewList), () => ItemOfNewList(Node.Full(), 1), Element("MixedShapes.Blank()[0]").AsKey()),
+        Null(nameof(CountBeforeProduct), () => CountBeforeProduct(new(), WithoutSecondLine(), new() { Lines = [new(), new()] }, 1), Element("Order.Lines[1]").AsKey()),
+        Null(nameof(CountBeforeCount), () => CountBeforeCount(new(), WithoutSecondLine(), WithoutSecondLine(), 1), Element("Order.Lines[1]").AsKey()) with { Expression = "first.Lines[1]" },
         Null(nameof(NameNothingNeeds), () => NameNothingNeeds(Ring(), 2), Local("last"), Field("Node.Prop").AsKey()),
         Null(nameof(FieldAfterSecondItem), () => FieldAfterSecondItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
         Null(nameof(TypeOfKeptValue), () => TypeOfKeptValue(new Notebook(), 1), Field("Pouch<T>.Kept").AsKey()),
@@ -254,6 +260,67 @@ public sealed class MixedShapes : ShapeSet
         Customer same = customer ?? throw new ArgumentException("none");
         return "" + string.Join(",", customer.Name.Split(',')) + same.ToString().Length;
     }
+
+    // The name is as far into a customer as the text is into the link, whose constructor passes that on under the same name.
+    [MethodImpl(OnTheStack)]
+    private static string LinkOfCustomer(Customer customer) => "" + new Uri(customer.Name);
+
+    // Both are null, passed under the same name and as far into an object, but only one of the methods refuses that.
+    [MethodImpl(OnTheStack)]
+    private static string RefusedAfterAllowed(IRack<Pen> pens, IRack<Customer> customers)
+    {
+        string text = Allow(pens.Take("p").Maker) + Refuse(customers.Take("c").Name);
+        return text + pens.Take("p").Ink;
+    }
+
+    private static string Allow(string name) => name ?? "none";
+
+    private static string Refuse(string name)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        return name;
+    }
+
+    // The compiler puts the lambda into the method, and reads what it captured out of the delegate.
+    [MethodImpl(OnTheStack)]
+    private static string CapturedNextToItem(Order order, Customer customer)
+    {
+        string title = order.Lines[1].Product.Title;
+        Func<int, string> show = number => number + "" + title.Length;
+        return show(customer.Address.Country.Code.Length) + customer.Name;
+    }
+
+    // Both items are null and the framework reads them with the same code, but only one of the lists can be found again.
+    [MethodImpl(OnTheStack)]
+    private static string ItemOfNewList(Node node, int number) => "" + Blank(number)[0].ToString() + node.List[1].ToString();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static List<Pen> Blank(int number) => [.. new Pen[number]];
+
+    // Both the line and the product are null. The compiler reads the count of the line with the statement's next part.
+    [MethodImpl(OnTheStack)]
+    private static string CountBeforeProduct(Customer customer, Order first, Order second, int number)
+    {
+        Joined(number + (customer.Name ?? "none"), number);
+        return "" + first.Lines[1].Count + second.Lines[1].Product.ToString();
+    }
+
+    // The same with two counts, so that the instruction fits both.
+    [MethodImpl(OnTheStack)]
+    private static string CountBeforeCount(Customer customer, Order first, Order second, int number)
+    {
+        Joined(number + (customer.Name ?? "none"), number);
+        return "" + first.Lines[1].Count + second.Lines[1].Count;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string Joined(string text, int number) => text + number;
+
+    private static Order WithoutSecondLine() => new() { Lines = [new(), null] };
+
+    private static Order WithoutTitle() => new() { Lines = [new(), new() { Product = new() }] };
+
+    private static Customer WithCountry() => new() { Name = "c", Address = new() { Street = "s", Country = new() { Code = "d" } } };
 
     // A byte is never below zero, so that the compiler has no use for the name, and reads only as much of it as tells that there
     // is an object.
@@ -907,4 +974,16 @@ public sealed class Rack : IRack<Pen>
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Pen Take(string name) => name.Length > 9 ? new Pen() : null;
+}
+
+public sealed class Tray<T>(T item) : IRack<T>
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public T Take(string name) => item;
+}
+
+public sealed class Till : IRack<Customer>
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Customer Take(string name) => new() { Level = name.Length };
 }

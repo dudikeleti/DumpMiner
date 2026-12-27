@@ -8,6 +8,7 @@ for c in e['cases']:
         if k[m].get('helpers'): named=[q for q in named if not re.match(r'argument [stoz] of',q)]
         if not named: s+=1; continue
         g=re.sub(r'\.(\w+)$',r'.get_\1',key)
+        if x.get('expression') in k[m].get('wrong',[]): bad.append((m,x.get('expression'),named,k[m])); continue
         if any(key in q or g in q for q in named) or any(l in ' '.join(named) or 'captured '+l.split()[0] in named for l in k[m]['locals']): r+=1; continue
         bad.append((m,x.get('expression'),named,k[m]))
 print(f"{sys.argv[3]}: {n} crashes, {r} right, {s} silent, {len(bad)} other")

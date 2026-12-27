@@ -331,21 +331,21 @@ internal sealed class FaultingValueFinder
 
     // Whether the value that an operation needs is sure to be there: it was just made, or the way to the operation found that it
     // is not null, in its method or in one that passed it on. Another one was, then. What the code reads again can have
-    // changed since, so that a test of what it read first says it only when that is asked for.
-    private bool IsThere(CodeScope scope, int at, ILExpression needed, bool readAgain = false, int depth = 0)
+    // changed since, so that a test of what it read first does not say it.
+    private bool IsThere(CodeScope scope, int at, ILExpression needed, int depth = 0)
     {
         ILExpression value = Computed(needed);
         return depth < MaxCopies && (value switch
         {
-            ILCall call => call.Creates || (_expressions.ReturnsItsObject(scope, call) && IsThere(scope, call.At, call.Arguments[0], readAgain, depth)),
+            ILCall call => call.Creates || (_expressions.ReturnsItsObject(scope, call) && IsThere(scope, call.At, call.Arguments[0], depth)),
             ILArgument argument when scope.Caller is { } caller => (caller.Flow.CallAt(scope.CalledAt) is { Creates: true } && argument.Index == 0)
-                || (scope.Flow.HasOneValue(argument) && scope.Passed(argument.Index) is { } passed && ReferenceEquals(passed.Scope, caller) && IsThere(caller, scope.CalledAt, passed.Expression, readAgain, depth + 1)),
+                || (scope.Flow.HasOneValue(argument) && scope.Passed(argument.Index) is { } passed && ReferenceEquals(passed.Scope, caller) && IsThere(caller, scope.CalledAt, passed.Expression, depth + 1)),
             ILLocal => ExpressionReader.Sources(new CodePlace(scope, value), (tested, isSet) => isSet && ILExpression.Same(tested, value)) is [_, ..] sources
-                && sources.All(s => s is { Expression: var written } && IsThere(scope, written.At, written, readAgain, depth + 1)),
+                && sources.All(s => s is { Expression: var written } && IsThere(scope, written.At, written, depth + 1)),
             _ => false,
         } || scope.Flow.IsAlwaysTold(at, (tested, isSet) => (isSet ? tested : TextOf(tested)) is { } told && IsSame(Computed(told))));
 
-        bool IsSame(ILExpression tested) => ILExpression.Same(tested, value) && (readAgain || (value is ILArgument or ILLocal ? scope.Flow.HasOneValue(value) : tested.At == value.At));
+        bool IsSame(ILExpression tested) => ILExpression.Same(tested, value) && (value is ILArgument or ILLocal ? scope.Flow.HasOneValue(value) : tested.At == value.At);
 
         // What a variable that is written in one place holds was computed there.
         ILExpression Computed(ILExpression expression)
@@ -448,11 +448,7 @@ internal sealed class FaultingValueFinder
             // The code that throws, or calls what throws, runs where a value was found to be null.
             CrashFrame frame = _stack.Frames[i];
             NativeValue? tested = frame.NativeFlow?.FoundZero().FirstOrDefault()?.WhenMissing();
-            if (!string.IsNullOrEmpty(parameter))
-            {
-                Named(parameter, i, tested);
-            }
-
+            bool decided = string.IsNullOrEmpty(parameter) || Named(parameter, i, tested);
             if (Found is null && i <= last)
             {
                 // Up to .NET 9 the runtime itself takes a lock, and its exception names no parameter: a lock has only one.
@@ -473,15 +469,21 @@ internal sealed class FaultingValueFinder
             {
                 Native ??= tested;
             }
+            else if (!decided)
+            {
+                return;
+            }
         }
     }
 
-    // The parameters of that name of a frame's method and of those whose code can be in it.
-    private void Named(string parameter, int at, NativeValue? tested)
+    // The parameters of that name of a frame's method and of those whose code can be in it. False when what is known of them
+    // does not tell which one was refused.
+    private bool Named(string parameter, int at, NativeValue? tested)
     {
         CrashFrame frame = _stack.Frames[at];
         bool shared = _calls.IsShared(at);
         List<FaultingCandidate> candidates = [];
+        List<FaultingCandidate> unread = [];
         foreach (IGrouping<CodeScope, ScopedOperation> operations in _calls.Stopped(at).GroupBy(static o => o.Scope))
         {
             CodeScope scope = operations.Key;
@@ -498,20 +500,33 @@ internal sealed class FaultingValueFinder
                 {
                     candidates.Add(candidate);
                 }
+                else if (candidate is { Missing: null, Origin: not Agreement.Contradicts } && operations.Any(o => Checks(o, argument)))
+                {
+                    unread.Add(candidate);
+                }
             }
         }
 
         Decide(candidates, at, proven: true, named: true);
+        if (Found is { } found && (found.Origin != Agreement.Agrees || tested is { Kind: NativeValueKind.Constant }) && Distinct([found, .. unread]).Count > 1)
+        {
+            // One that is null now may not have been the first to be.
+            Found = null;
+            Native = null;
+            return false;
+        }
+
+        return true;
 
         // Whether the method threw, or called what throws, where the argument was found to be null.
         bool Refuses(IGrouping<CodeScope, ScopedOperation> operations, ILArgument argument)
         {
             ScopedOperation[] thrown = at == 0 ? [.. operations.Where(static o => o.Code == OpCodes.Throw)] : shared ? [.. operations] : [];
-            return thrown.Length > 0 && (at == 0 && frame.LacksMap ? Array.TrueForAll(thrown, Checks) : Array.Exists(thrown, Checks));
-
-            bool Checks(ScopedOperation o) => o.Scope.Flow.RunsWhenNull(o.Index, argument)
-                || (at != 0 && o.Scope.Flow.CallAt(o.Index) is { } call && Refused(call, parameter, byProgram: false) is { } value && ILExpression.Same(value, argument));
+            return thrown.Length > 0 && (at == 0 && frame.LacksMap ? Array.TrueForAll(thrown, o => Checks(o, argument)) : Array.Exists(thrown, o => Checks(o, argument)));
         }
+
+        bool Checks(ScopedOperation operation, ILArgument argument) => operation.Scope.Flow.RunsWhenNull(operation.Index, argument)
+            || (at != 0 && operation.Scope.Flow.CallAt(operation.Index) is { } call && Refused(call, parameter, byProgram: false) is { } value && ILExpression.Same(value, argument));
     }
 
     private static ILExpression? LockedBy(ILCall call) => call.Method.Type == Monitor ? call.Argument(0) : null;
@@ -544,9 +559,8 @@ internal sealed class FaultingValueFinder
     }
 
     // Whether a method needs another value that can as well be the one that the instruction needed. To one that is null now, that
-    // is another one that is, whose code the map can have given to the same statement and that does not come after it: any that
-    // can have been null, where the code had tested the one it reads again. To others, it is one that can have come from where
-    // the instruction's did.
+    // is another one that can have been null, whose code the map can have given to the same statement and that does not come after
+    // it. To others, it is one that can have come from where the instruction's did.
     private bool HasRival(FaultingCandidate fits, List<FaultingCandidate> uses, CrashFrame failing)
     {
         if (fits.Missing != true)
@@ -555,8 +569,7 @@ internal sealed class FaultingValueFinder
                 && ((fits.Shape != Agreement.Agrees && c.Origin == Agreement.Fits) || (IsMisplaced(c, failing) && MayFit(c))))]).Count > 1;
         }
 
-        bool wasThere = fits.By is { } by && IsThere(by.Scope, by.Index, fits.Place.Expression, readAgain: true);
-        return Distinct([fits, .. uses.Where(c => c.Shape >= fits.Shape && c.Origin >= fits.Origin && (wasThere ? c.Missing != false : c.Missing == true) && IsMisplaced(c, failing) && IsLeftOut(fits, c))]).Count > 1;
+        return Distinct([fits, .. uses.Where(c => c.Shape >= fits.Shape && c.Origin >= fits.Origin && c.Missing != false && IsMisplaced(c, failing) && IsLeftOut(fits, c))]).Count > 1;
     }
 
     // Whether the instruction can have got its value from a candidate for all that is known.
@@ -578,7 +591,7 @@ internal sealed class FaultingValueFinder
             isOpen |= caller.Flow.IsOfOpenStatement(needed);
         }
 
-        return isOpen || failing.IsLeftOut(needed) || failing.IsBeforeLoopOf(needed);
+        return (isOpen && !failing.IsCodeBefore(needed)) || failing.IsLeftOut(needed) || failing.IsBeforeLoopOf(needed);
     }
 
     // Where a frame's own code needs a candidate, or calls the method that does.
@@ -665,12 +678,12 @@ internal sealed class FaultingValueFinder
         List<FaultingCandidate> distinct = Distinct(possible);
         if (WithoutCopies(Distinct(possible.Where(static c => c.Origin == Agreement.Agrees))) is [_, ..] certain)
         {
-            // Of the places the instruction fits, those that still read null are the ones it can have read null from. Null
+            // Of the places the instruction fits, those that do not read a value now are the ones it can have read null from. Null
             // itself, put there by the code, is what any method that is not read can have returned as well.
             // Where the code itself puts null on one of the ways, only an expression that is null there has the values of all of them.
             Found = Native is { Kind: NativeValueKind.Constant } && distinct.Exists(c => c.Origin == Agreement.Unknown && IsUnread(c)) ? null
                 : certain is [var one] ? one
-                : certain.Where(static c => c.Missing == true).ToList() is [var still] ? still
+                : certain.Where(static c => c.Missing != false).ToList() is [{ Missing: true } still, .. var others] && (others.Count == 0 || IsFirst(still, others)) ? still
                 : Native is { Kind: NativeValueKind.Choice, Choices: var ways } && ways.FirstOrDefault(static w => w is { Kind: NativeValueKind.Constant, Now: 0 }) is { } none
                     && certain.Where(c => _origins.Match(c.Place, none) == Agreement.Agrees).ToList() is [var whole] ? whole
                 : null;
@@ -691,7 +704,7 @@ internal sealed class FaultingValueFinder
         {
             Found = only.Missing == true || proven || only.Origin == Agreement.Fits || (only.Shape == Agreement.Agrees && !failing.IsOptimized) ? only : null;
         }
-        else if (distinct is [{ Missing: true } first, .. var later] && !failing.LacksMap && IsReached(first, _calls.Statement(failing)) && later.All(l => IsKept(first, l) && !IsLeftOut(first, l)))
+        else if (distinct is [{ Missing: true } first, .. var later] && IsFirst(first, later))
         {
             Found = first;
         }
@@ -700,6 +713,10 @@ internal sealed class FaultingValueFinder
             // Only this one is needed as the instruction needed it, and only this one is as far into an object as where that got its value.
             Found = fits;
         }
+
+        // Whether the statement always gets to the first one before the others.
+        bool IsFirst(FaultingCandidate first, List<FaultingCandidate> later) =>
+            !failing.LacksMap && IsReached(first, _calls.Statement(failing)) && later.All(l => IsKept(first, l) && !IsLeftOut(first, l));
 
         bool MayBeSame(CodePlace first, CodePlace second) => _expressions.LastRead(first).Any(f => _expressions.LastRead(second).Any(s => (f, s) switch
         {

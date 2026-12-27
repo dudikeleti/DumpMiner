@@ -178,7 +178,10 @@ public sealed class FaultingValueTests
                     DumpMemory.Hide(copy, AwayFromFrames(corpusCase, path, withMaps: true));
                 }
 
-                DumpMemory.Rename(copy, "DumpMiner.CrashPrograms.dll", "DumpMiner.CrashPrograms.old");
+                foreach (string program in (string[])["DumpMiner.CrashPrograms", "DumpMiner.CrashPrograms.Debug"])
+                {
+                    DumpMemory.Rename(copy, $"{program}.dll", $"{program}.old");
+                }
 
                 AssertSame(corpusCase, Score(corpusCase, copy));
             }

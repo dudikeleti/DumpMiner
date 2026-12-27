@@ -59,7 +59,7 @@ public sealed class CrashShapeTests
             {
                 SourceKind.Argument or SourceKind.Local => source.Method ?? "",
                 SourceKind.Captured or SourceKind.Cast => "",
-                SourceKind.Element => source.Name[..source.Name.LastIndexOf('[')],
+                SourceKind.Element => source.Name[..source.Name.LastIndexOf('[')].TrimEnd('(', ')'),
                 _ => source.Name,
             };
             if (member.StartsWith("DumpMiner.", StringComparison.Ordinal))

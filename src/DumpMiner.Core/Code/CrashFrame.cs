@@ -19,6 +19,7 @@ internal sealed class CrashFrame
     private readonly ClrRuntime _runtime;
     private readonly Lazy<ILFlow?> _flow;
     private readonly Lazy<NativeCode?> _native;
+    private readonly Lazy<bool> _straight;
     private readonly Lazy<NativeFlow?> _nativeFlow;
     private readonly Lazy<(int Start, int End)?> _statement;
     private readonly Lazy<(int Start, int End)?> _stopped;
@@ -50,6 +51,7 @@ internal sealed class CrashFrame
         _stopped = new(FindStopped, LazyThreadSafetyMode.None);
         _mapped = new(FindMapped, LazyThreadSafetyMode.None);
         _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
+        _straight = new(RunsStraight, LazyThreadSafetyMode.None);
         _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
     }
 
@@ -106,11 +108,21 @@ internal sealed class CrashFrame
             return false;
         }
 
+        if (flow.IsStored(operation) && _mapped.Value.Where(o => o > operation).DefaultIfEmpty(-1).Min() == Statement?.Start)
+        {
+            return true;
+        }
+
         int before = _mapped.Value.Where(o => o <= operation).DefaultIfEmpty(-1).Max();
-        return flow.IsOfOpenStatement(operation)
-            || before < flow.BlockStart(operation)
-            || (flow.IsStored(operation) && _mapped.Value.Where(o => o > operation).DefaultIfEmpty(-1).Min() == Statement?.Start);
+        return (flow.IsOfOpenStatement(operation) || before < flow.BlockStart(operation)) && !IsCodeBefore(operation);
     }
+
+    /// <summary>
+    /// Whether no instruction that the map gives to the statement up to where the frame stopped can be of an operation: that is of
+    /// an earlier statement, to which this one does not lead back, and the frame stopped in what runs straight on from the first
+    /// instruction of this one.
+    /// </summary>
+    public bool IsCodeBefore(int operation) => Statement is (var start, _) && operation < start && _straight.Value && !Flow!.Reaches(start, operation);
 
     /// <summary>
     /// Whether an operation is in a loop that comes after the statement that the frame stopped in. Optimized code does what
@@ -261,6 +273,33 @@ internal sealed class CrashFrame
 
         // The map can give a call an entry of its own, after the check that its object is not null.
         return (start, end < all && method.Operations[end].Code is { FlowControl: System.Reflection.Emit.FlowControl.Call } ? end + 1 : end);
+    }
+
+    // Whether the machine code runs straight from the first instruction that the map gives to the statement to where the frame
+    // stopped. A call can be one that does not return, with the code of any other statement behind it.
+    private bool RunsStraight()
+    {
+        if (Native is not { } native || Stop is not (>= 0 and var at) || _session.Dac is not { } dac || dac.IlOffset(Kept) is not (>= 0 and var statement))
+        {
+            return false;
+        }
+
+        while (dac.IlOffsets(native.Instructions[at].IP - 1, 1, Kept) is [var (_, offset)])
+        {
+            if (offset != statement)
+            {
+                return true;
+            }
+
+            if (native.Before(at) is not [var before] || before != at - 1 || native.IsCall(before))
+            {
+                return false;
+            }
+
+            at = before;
+        }
+
+        return false;
     }
 
     // The operations that the runtime's map has machine code of, by position.
