@@ -161,6 +161,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(AfterTakenAway), () => AfterTakenAway(new Node { Next = new Node() }), Return("MixedShapes.Same").Or(Field("Node.Name")).AsKey()),
         Null(nameof(AfterLastUse), () => AfterLastUse(new Stock(), null, "none", 1), Argument("pen").AsKey()),
         Null(nameof(PastThenCount), () => PastThenCount(new(1)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1)" },
+        Null(nameof(CountedInLoop), () => CountedInLoop(new Node { Next = new Node(), Nodes = [new Node()] }, 1), Local("given"), Local("last"), Field("Node.Next").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -349,6 +350,22 @@ public sealed class MixedShapes : ShapeSet
         node.Name ??= node.Next.Name;
         node.Next.Name = null;
         return name.Length + ", " + node.Next.Name.Length;
+    }
+
+    // What is the same in all rounds of a loop is read once before them, and the map gives that to the test of the loop.
+    [MethodImpl(OnTheStack)]
+    private static string CountedInLoop(Node node, int end)
+    {
+        Node given = node.Next.Next;
+        Node last = null;
+        int all = 0;
+        for (int i = 0; i <= end; i++)
+        {
+            last = given;
+            all += last.Count;
+        }
+
+        return "" + node.Nodes[0].Count + last.Count + all;
     }
 
     // The iterator has moved on when it runs the code for an item: by its state, the item would be the next one, which is missing.

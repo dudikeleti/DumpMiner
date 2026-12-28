@@ -140,10 +140,18 @@ internal sealed class CrashFrame
     public bool IsCodeBefore(int operation) => Statement is (var start, _) && operation < start && _straight.Value && !Flow!.Reaches(start, operation);
 
     /// <summary>
-    /// Whether an operation is in a loop that comes after the statement that the frame stopped in. Optimized code does what
-    /// comes out the same in all rounds of a loop once, before the loop, and the map gives that to the statement before it.
+    /// Whether an operation is in a loop that comes after the statement that the frame stopped in, or that starts with it as its
+    /// test. Optimized code does what comes out the same in all rounds of a loop once, before the loop and after a first test
+    /// of its own, and the map gives that to the statement before it.
     /// </summary>
-    public bool IsBeforeLoopOf(int operation) => IsOptimized && Statement is (var start, var end) && operation >= end && Flow!.Reaches(operation, operation, without: start);
+    public bool IsBeforeLoopOf(int operation)
+    {
+        return IsOptimized && Statement is (var start, var end) && Flow is { } flow
+            && (operation >= end ? flow.Reaches(operation, operation, without: start) || IsTestedBy(flow, start, end) : operation < start && IsTestedBy(flow, start, end));
+
+        bool IsTestedBy(ILFlow flow, int start, int end) => Enumerable.Range(start, end - start).Any(i => !flow.Method.Operations[i].Targets.IsEmpty)
+            && (start == 0 || flow.Reaches(0, start, without: operation)) && flow.Reaches(start, operation) && flow.Reaches(operation, start);
+    }
 
     /// <summary>
     /// Whether the dump has the method's IL, but not which of it the machine code is of. .NET 8 writes that to a heap dump on

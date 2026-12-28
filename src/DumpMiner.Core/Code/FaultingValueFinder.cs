@@ -964,13 +964,14 @@ internal sealed class FaultingValueFinder
         if (code == OpCodes.Ldfld || code == OpCodes.Stfld || code == OpCodes.Ldflda)
         {
             CodeMember field = FieldOf(operation)!;
+            bool isPart = displacement != 0 && size is > 0 and < sizeof(ulong) && field.ValueType.IsReference;
             if (_expressions.OffsetOf(operation.Place(operation.Inputs[0]), new ILField(operation.Index, operation.Inputs[0], field)) is not { } offset)
             {
-                return Agreement.Unknown;
+                return isPart ? Agreement.Contradicts : Agreement.Unknown;
             }
 
             long start = offset + sizeof(ulong);
-            return displacement == start ? size is > 0 and < sizeof(ulong) && field.ValueType.IsReference ? Agreement.Contradicts : Agreement.Agrees
+            return displacement == start ? isPart ? Agreement.Contradicts : Agreement.Agrees
                 : displacement == 0 || (displacement > start && CanBeStruct(operation)) ? Agreement.Unknown
                 : Agreement.Contradicts;
         }
