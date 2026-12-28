@@ -21,7 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: progs, args: 'net10.0 crash-programs-optimized "9425f3fda0b6438ab32d0083ed88c85bfc25f251 ad71fa716edef0ee2ddfff59b57923b04ef49309 4c19972512e321c534566ecb294f95e33746c2b3" Routes.Route.Find' }
+          - { what: progs, args: 'net10.0 crash-programs-optimized "" Routes.Route.Find' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
