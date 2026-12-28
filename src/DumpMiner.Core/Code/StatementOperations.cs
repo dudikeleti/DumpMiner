@@ -69,7 +69,8 @@ internal static class StatementOperations
 
     /// <summary>
     /// Whether the native code can hold a method that is not among the operations listed of it: one that a call reaches by an
-    /// object whose type the code does not tell, or by a delegate, which the compiler can have learned while the program ran.
+    /// object whose type the code does not tell, or by a delegate, which the compiler can have learned while the program ran, or
+    /// one whose IL is not there to list.
     /// </summary>
     /// <param name="operations">The operations.</param>
     /// <param name="expressions">Reads the methods called.</param>
@@ -77,8 +78,10 @@ internal static class StatementOperations
     public static bool MayHide(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions, bool byProgram = false) =>
         // The end of a foreach disposes a struct, which has no object that decides what runs. What the framework calls with nothing
         // but its own values works.
-        operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { ByObject: true, Method: { Name: var name } called } call && (called.IsVirtual || called.CallsDelegate) && !(name == "Dispose" && call.Arguments is [ILAddress])
-            && (!byProgram || o.Scope.IsProgram) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a))));
+        operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { Method: { Name: var name } called } call && (!byProgram || o.Scope.IsProgram)
+            && (call.ByObject && (called.IsVirtual || called.CallsDelegate)
+                ? !(name == "Dispose" && call.Arguments is [ILAddress]) && !expressions.IsComparisonOfFramework(o.Scope, call) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a)))
+                : expressions.IsUnread(called)));
 
     private static bool TakesBuffer(ILFlow flow) => Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.Method.Operations[i].Code == OpCodes.Localloc
         && !(flow.Inputs(i) is [ILConstant { Value: long and <= MaxInlinedBuffer } or ILConversion { Value: ILConstant { Value: long and <= MaxInlinedBuffer } }]));

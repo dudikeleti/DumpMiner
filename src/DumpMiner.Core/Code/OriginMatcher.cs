@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using Iced.Intel;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
@@ -54,8 +55,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private const int LengthOffset = 8;
     private const int ElementsOffset = 16;
 
-    // Where a delegate keeps the object that its method is called on.
-    private const int DelegateTarget = 8;
+    /// <summary>Where a delegate keeps the object that its method is called on.</summary>
+    public const int DelegateTarget = 8;
+
+    /// <summary>Where a delegate keeps the address that code calls.</summary>
+    public const int DelegateMethod = 24;
 
     // What was compared, and at which depth: a large method leads to the same expression and value in many ways.
     private readonly Dictionary<Compared, (Agreement Found, int Depth)> _compared = [];
@@ -148,6 +152,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return Match(place.With(given), value, depth + 1);
             case ILCall { Method: { Name: "Await", Type: AsyncHelpers }, Arguments: [var awaited] } when value.Kind == NativeValueKind.Returned && ReturnsResult(value.Target) != false:
                 return Awaited(place.With(awaited), value, depth);
+            case ILCall { Method: { Name: "Await", Type: AsyncHelpers } } when IsGotBack(place.Scope, value):
+                return Gap;
             case ILCall { Method.IsPlainRead: true, Arguments: [var reference] } given:
                 // The compiler can write the read in place of the call also where it does not optimize, and it can leave the call.
                 return Best([Through(place.With(reference), value, depth), value.Kind == NativeValueKind.Returned ? Call(place, given, value, depth) : Agreement.Contradicts]);
@@ -273,8 +279,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // What a method that the runtime suspends still needs after an await, it gets back from an object that the runtime kept it
     // in: that it was read from there does not contradict what the code had put into it.
     private Agreement OrGotBack(Agreement found, CodeScope scope, int? from, int to, NativeValue value) =>
-        found == Agreement.Contradicts && scope is { Caller: null, Frame: { TakesContinuation: true } frame } && value is { Kind: NativeValueKind.Loaded, Index: null, Base: var kept }
-            && (kept is null or { Kind: NativeValueKind.Unknown } || IsContinuation(scope, kept)) && frame.CanWait(from, to) ? Gap : found;
+        found == Agreement.Contradicts && IsGotBack(scope, value) && scope.Frame.CanWait(from, to) ? Gap : found;
+
+    // Whether a value can come from the object that the runtime kept what a method still needs in, and what it had waited for.
+    private static bool IsGotBack(CodeScope scope, NativeValue value) => scope is { Caller: null, Frame.TakesContinuation: true }
+        && value is { Kind: NativeValueKind.Loaded, Index: null, Base: var kept } && (kept is null or { Kind: NativeValueKind.Unknown } || IsContinuation(scope, kept));
 
     // Whether a value is what the runtime gives a method to go on from. The caller passes it after where the method is to put
     // a struct that it returns.
@@ -699,6 +708,13 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         && ((method.OfArray && reached.Name.EndsWith("]." + method.Name, StringComparison.Ordinal))
             || (runtime.GetMethodByHandle(Address(descriptor)) is { } found && method.Is(found))
             || (method.IsVirtual && reached.Name.EndsWith("." + method.Name, StringComparison.Ordinal)));
+
+    /// <summary>The method that the native code of a frame called where the frame stopped; null when it does not tell.</summary>
+    public ClrMethod? Called(CrashFrame caller) => caller is not { Faulted: false, Native: { } native, Stop: >= 0 and var stop } || !native.IsCall(stop) ? null
+        : native.Target(stop)?.Method is { MethodDesc: { } descriptor } ? runtime.GetMethodByHandle(Address(descriptor))
+        : native.Instructions[stop] is { Op0Kind: OpKind.Register, Op0Register: var held } && NativeCode.Number(held) is { } register
+            && caller.NativeFlow?.Register(register, stop) is { Kind: NativeValueKind.Constant, Now: { } code } ? ClrCode.MethodAt(runtime, code)
+        : null;
 
     private static ulong Address(string hexadecimal) => ulong.Parse(hexadecimal.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 

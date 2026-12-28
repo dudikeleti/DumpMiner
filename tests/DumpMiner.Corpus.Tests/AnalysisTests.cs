@@ -362,14 +362,16 @@ public sealed partial class AnalysisTests
                     return (all.Length > 0 && compared.Length == 0 ? RuleOutcome.RuledOut : r.Outcome, r.ReasonCode, string.Join("; ", compared.Select(Described).Order(StringComparer.Ordinal)));
                 }),
                 uncounted.GroupBy(static f => (f.RuleId, f.Subjects[0].Id))
-                    .ToDictionary(static g => g.Key, g => g.Select(f => Described(WithoutShared(f, g.Key.Id))).Order(StringComparer.Ordinal).ToArray()));
+                    .ToDictionary(static g => g.Key, g => g.Select(f => Described(OnlyOf(f, g.Key.Id))).Order(StringComparer.Ordinal).ToArray()));
         }
 
         static string OnlyIn((RuleOutcome Outcome, OutcomeReason? Reason, string Findings) of, (RuleOutcome, OutcomeReason?, string Findings) than) =>
             $"{of.Outcome} {of.Reason} {string.Join("; ", of.Findings.Split("; ").Except(than.Findings.Split("; "), StringComparer.Ordinal))}";
 
-        static Finding WithoutShared(Finding finding, string field) =>
-            finding with { Subjects = [.. finding.Subjects.Where(s => s.Kind != SubjectKind.Field || s.Id == field)] };
+        // Without the fields that a comparison found shared, and the method that uses the member: it is named when it is the
+        // only one but for the crashes, and those count only where the run names their value.
+        static Finding OnlyOf(Finding finding, string member) =>
+            finding with { Subjects = [.. finding.Subjects.Where(s => s.Kind is not (SubjectKind.Field or SubjectKind.Method) || s.Id == member)] };
 
         string Described(Finding finding) => isHot && finding.RuleId == "DM0001"
             ? $"{finding.Problem} [{string.Join(", ", finding.Subjects.Where(static s => s.Kind != SubjectKind.Field).Select(Named))}]"

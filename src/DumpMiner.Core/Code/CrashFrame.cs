@@ -15,6 +15,9 @@ internal sealed class CrashFrame
 {
     private const long MaxSampledBytes = 1 << 16;
 
+    // What the runtime's map has for the instructions that set up the method's part of the stack.
+    private const int BeforeCode = -2;
+
     private readonly DumpSession _session;
     private readonly StaleObjects _stale;
     private readonly bool _emptied;
@@ -188,6 +191,13 @@ internal sealed class CrashFrame
     public bool CanWait(int? from, int to) => TakesContinuation && Flow is { } flow && Enumerable.Range(0, flow.Method.Operations.Count)
         .Any(i => IsAwait(i) && (from is not { } start || flow.Reaches(start, i)) && flow.Reaches(i, to, without: from ?? -1));
 
+    /// <summary>
+    /// Whether an operation of the statement that the frame stopped in comes before the last task that the statement waited for
+    /// until then: it ran, so that nothing was missing there. Code that is not optimized keeps the order of the IL.
+    /// </summary>
+    public bool IsBeforeWait(int operation) => !IsOptimized && Statement is (var start, var end) && operation >= start
+        && _waits.Value is > 0 and < int.MaxValue and var passed && operation < Enumerable.Range(start, end - start).Where(IsAwait).Skip(passed - 1).FirstOrDefault(-1);
+
     /// <summary>What the runtime's data access library reads an argument or a local variable as, where the frame stopped.</summary>
     public DumpValue Variable(ILExpression variable)
     {
@@ -274,7 +284,8 @@ internal sealed class CrashFrame
     private NativeFlow? Follow(bool allRegisters)
     {
         return Native is { } native && Stop is >= 0 and var stop
-            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, allRegisters ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized, Stale)
+            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, allRegisters ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized, Stale,
+                _session.Dac is { } dac ? at => dac.IlOffsets(at, 1, Kept) is [(_, BeforeCode)] : null)
             : null;
     }
 

@@ -56,15 +56,10 @@ internal sealed class CompiledCode(DumpSession session)
                 MetadataReader reader = provider.GetMetadataReader();
                 foreach (CustomAttributeHandle handle in reader.IsAssembly ? reader.GetAssemblyDefinition().GetCustomAttributes() : [])
                 {
-                    CustomAttribute attribute = reader.GetCustomAttribute(handle);
-                    if (attribute.Constructor.Kind == HandleKind.MemberReference
-                        && reader.GetMemberReference((MemberReferenceHandle)attribute.Constructor).Parent is { Kind: HandleKind.TypeReference } parent
-                        && reader.GetTypeReference((TypeReferenceHandle)parent) is var type
-                        && reader.StringComparer.Equals(type.Namespace, "System.Diagnostics")
-                        && reader.StringComparer.Equals(type.Name, "DebuggableAttribute"))
+                    if (AutoAccessor.IsNamed(reader, handle, "System.Diagnostics", "DebuggableAttribute"))
                     {
                         // A prolog, then the constructor's arguments: (DebuggingModes) or (bool tracking, bool optimizerDisabled).
-                        BlobReader blob = reader.GetBlobReader(attribute.Value);
+                        BlobReader blob = reader.GetBlobReader(reader.GetCustomAttribute(handle).Value);
                         blob.ReadUInt16();
                         if (blob.Length >= 8)
                         {

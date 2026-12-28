@@ -123,6 +123,7 @@ public sealed class FaultingValueTests
 
     // The same for the other dumps, with the code that .NET 10 leaves out of a heap dump on Windows, and every version out of a
     // minidump there, taken out of a copy. The minidumps that .NET 8 and 10 write there have the maps, and lack the basic types.
+    // None of Windows tells where the heap's segments are, and so which objects outlived a garbage collection.
     [Theory]
     [MemberData(nameof(Cases))]
     public void What_was_null_is_never_named_wrong_from_a_part_of_the_code(string id)
@@ -132,15 +133,17 @@ public sealed class FaultingValueTests
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         IReadOnlyList<(ulong Start, ulong End)> basicTypes = LackingBasicTypesTests.Memory(corpusCase);
         Assert.NotEmpty(basicTypes);
+        IReadOnlyList<(ulong Start, ulong End)> segments = Segments(corpusCase);
+        Assert.NotEmpty(segments);
         IReadOnlyList<CrashResult> before = [];
-        foreach ((string path, bool withMaps, bool withBasicTypes) in ((string, bool, bool)[])[(corpusCase.DumpPath, false, true),
+        foreach ((string path, bool withMaps, bool withTables) in ((string, bool, bool)[])[(corpusCase.DumpPath, false, true),
             .. corpusCase.Variants.SelectMany(static v => ((string, bool, bool)[])[(v.Path, false, true), (v.Path, true, true), (v.Path, true, false)])])
         {
             List<(ulong Start, ulong End)> away = AwayFromFrames(corpusCase, path, withMaps);
             Assert.NotEmpty(away);
-            if (!withBasicTypes)
+            if (!withTables)
             {
-                away.AddRange(basicTypes);
+                away.AddRange([.. basicTypes, .. segments]);
             }
 
             string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
@@ -157,10 +160,10 @@ public sealed class FaultingValueTests
                     AssertNamed(corpusCase, [.. crashes.Where(static c => !c.Trap)], partOfTheCode: true);
                 }
 
-                // A number is read without the basic types as well as with them.
-                if (!withBasicTypes)
+                // A number is read without the runtime's tables as well as with them.
+                if (!withTables)
                 {
-                    string other = string.Join("; ", crashes.Zip(before).Where(static c => c.First.Verdict != c.Second.Verdict).Select(static c => Shown(c.First, $"{c.First.Verdict}, and with the basic types {c.Second.Verdict}")));
+                    string other = string.Join("; ", crashes.Zip(before).Where(static c => c.First.Verdict != c.Second.Verdict).Select(static c => Shown(c.First, $"{c.First.Verdict}, and with the runtime's tables {c.Second.Verdict}")));
                     Assert.True(other.Length == 0, other);
                 }
 
@@ -183,6 +186,16 @@ public sealed class FaultingValueTests
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         bool[] nativeCode = OperatingSystem.IsLinux() ? [true, false] : [true];
         string[] paths = [corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)];
+        List<(ulong Start, ulong End)> away = [];
+        if (OperatingSystem.IsLinux())
+        {
+            // A dump has some of the program's code in it too, and these methods are so many and so small that it has all of
+            // theirs. A minidump does not tell where, and it is of the same process.
+            using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            away = CorpusCase.IntermediateCodeAwayFromFrames(session);
+            Assert.NotEmpty(away);
+        }
+
         foreach ((string path, bool withNativeCode) in paths.SelectMany(p => nativeCode.Select(n => (p, n))))
         {
             string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
@@ -191,10 +204,6 @@ public sealed class FaultingValueTests
                 File.Copy(path, copy);
                 if (OperatingSystem.IsLinux())
                 {
-                    // A dump has some of the program's code in it too, and these methods are so many and so small that it has all of theirs.
-                    using DumpSession session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-                    List<(ulong Start, ulong End)> away = CorpusCase.IntermediateCodeAwayFromFrames(session);
-                    Assert.NotEmpty(away);
                     DumpMemory.Hide(copy, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)]);
                 }
 
@@ -216,6 +225,13 @@ public sealed class FaultingValueTests
     {
         using DumpSession session = DumpSession.Open(dump, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         return [.. CorpusCase.CodeAwayFromFrames(session), .. withMaps ? [] : Maps(session, all: dump != corpusCase.DumpPath)];
+    }
+
+    // The runtime's records of the heap's segments, which are not read when any of one is not there.
+    private static List<(ulong Start, ulong End)> Segments(CorpusCase corpusCase)
+    {
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        return [.. session.Runtime!.Heap.Segments.Select(static s => (s.Address, s.Address + sizeof(ulong)))];
     }
 
     // The maps from machine code to IL that .NET 8 leaves out of a heap dump of Windows, where it writes that of a method's first

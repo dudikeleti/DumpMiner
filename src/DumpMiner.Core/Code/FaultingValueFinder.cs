@@ -30,12 +30,9 @@ internal sealed class FaultingValueFinder
 {
     private const string Monitor = "System.Threading.Monitor";
 
-    // Where the elements of an array and the characters of a string start, after its length, and where a delegate keeps what it
-    // calls and the object for it.
+    // Where the elements of an array and the characters of a string start, after its length.
     private const int FirstElement = 2 * sizeof(ulong);
     private const int FirstCharacter = sizeof(ulong) + sizeof(int);
-    private const int DelegateTarget = sizeof(ulong);
-    private const int DelegateMethod = 3 * sizeof(ulong);
     private const int MaxCopies = 8;
 
     private readonly DumpSession _session;
@@ -272,13 +269,14 @@ internal sealed class FaultingValueFinder
         if (native is not null && !told && !_undecided && Found is not { Origin: Agreement.Agrees } && (Found is null || failing.IsOptimized) && _calls.Method(failing) is { } method)
         {
             // Optimized code can run a part of one statement within another, and the map then names the other one. What the
-            // instruction agrees with anywhere in the method is more certain than what only fits it in that statement.
+            // instruction agrees with anywhere in the method is more certain than what only fits it in that statement. It is
+            // what was missing only if the map can have given its code to that one.
             FaultingCandidate? fits = Found;
             Found = null;
             (uses, told) = Uses(method);
             Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
             List<FaultingCandidate> agreeing = [.. uses.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && c.Origin == Agreement.Agrees)];
-            Decide(agreeing, at, proven: told);
+            Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
             Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && HasRival(fits, uses, failing)) ? null : fits;
             Found ??= OnlyIn(method, uses);
         }
@@ -313,7 +311,7 @@ internal sealed class FaultingValueFinder
                 // What the framework gets by itself is there, or it would not work.
                 if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer && !_expressions.IsOfFramework(operation.Place(pointer)))
                 {
-                    Agreement shape = IsThere(operation.Scope, operation.Index, pointer) ? Agreement.Contradicts
+                    Agreement shape = IsThere(operation.Scope, operation.Index, pointer) || (operation.Scope.Caller is null && failing.IsBeforeWait(operation.Index)) ? Agreement.Contradicts
                         : throughCall ? ThroughCall(operation, native?.Displacement)
                         : only is not null ? Agreement.Agrees
                         : native?.Displacement is { } displacement ? Shape(operation, displacement, size) : Agreement.Unknown;
@@ -596,6 +594,10 @@ internal sealed class FaultingValueFinder
         return (isOpen && !failing.IsCodeBefore(needed)) || failing.IsLeftOut(needed) || failing.IsBeforeLoopOf(needed);
     }
 
+    // Whether the map gives the code that needs a value to the statement a frame stopped in, or can have done so.
+    private static bool MayBeCounted(FaultingCandidate candidate, CrashFrame failing) =>
+        failing.LacksMap || failing.Stopped is not (var start, var end) || (Outermost(candidate) is (_, var index) && index >= start && index < end) || IsMisplaced(candidate, failing);
+
     // Where a frame's own code needs a candidate, or calls the method that does.
     private static (ILFlow Flow, int Index)? Outermost(FaultingCandidate candidate)
     {
@@ -716,12 +718,20 @@ internal sealed class FaultingValueFinder
             Found = fits;
         }
 
-        if (Found is { Origin: Agreement.Fits, Missing: not true } likely && !proven && Native is not null && failing.IsOptimized && _expressions.Simplify(likely.Place) is var place
-            && StatementOperations.MayHide([.. _calls.Statement(failing).Where(o => !(o.Scope.Is(place.Scope) && place.Expression.NeedsCall(o.Index)))], _expressions))
+        if (Found is { Origin: not Agreement.Agrees, Missing: not true } likely && (likely.Origin == Agreement.Fits || proven) && Native is not null && failing.IsOptimized && _expressions.Simplify(likely.Place) is var place
+            && StatementOperations.MayHide([.. _calls.Statement(failing).Where(o => proven ? MayNeed(o, likely) : !(o.Scope.Is(place.Scope) && place.Expression.NeedsCall(o.Index)))], _expressions))
         {
-            // The compiler can have put a method there that the code does not name, and what only fits can be of that one.
+            // The compiler can have put a method there that the code does not name, and what only fits can be of that one, as can
+            // the call that the instruction names.
             Found = null;
         }
+
+        // Whether what a call runs can call the method that needed a candidate as well: not that same call, nor code of .NET, which
+        // calls a method of the program only by an object.
+        bool MayNeed(ScopedOperation operation, FaultingCandidate candidate) => candidate.By is not { } by
+            || (!(operation.Index == by.Index && operation.Scope.Is(by.Scope))
+                && (by.Scope.Flow.CallAt(by.Index)?.Method is not { IsVirtual: false, CallsDelegate: false, Definition: (var module, _, _) } || !CodeReader.IsOfProgram(module)
+                    || operation.Scope.Flow.CallAt(operation.Index)?.Method is not { CallsDelegate: false, Definition: (var other, _, _) } called || CodeReader.IsOfProgram(other) || _expressions.MayOverride(called)));
 
         // Whether the statement always gets to the first one before the others.
         bool IsFirst(FaultingCandidate first, List<FaultingCandidate> later) =>
@@ -955,7 +965,7 @@ internal sealed class FaultingValueFinder
     private static bool ReadsAt(CodeMember? called, long displacement, int size) => called switch
     {
         { Type: "System.String", Name: "get_Length" or "get_Chars" } or { Type: "System.Array", Name: "get_Length" } => displacement == sizeof(ulong) && size <= sizeof(int),
-        { CallsDelegate: true } => displacement is DelegateTarget or DelegateMethod && size is 0 or sizeof(ulong),
+        { CallsDelegate: true } => displacement is OriginMatcher.DelegateTarget or OriginMatcher.DelegateMethod && size is 0 or sizeof(ulong),
         _ => false,
     };
 

@@ -59,9 +59,13 @@ internal sealed record CodeMember
     public bool IsIntrinsic => !IsField && (Type is "System.Threading.Volatile" or "System.Threading.Interlocked" or "System.Runtime.CompilerServices.Unsafe"
         || (Name == "get_Item" && Type is "System.Span<T>" or "System.ReadOnlySpan<T>"));
 
+    /// <summary>Whether it compares two values by an object that knows how, or by one of the two.</summary>
+    public bool IsComparison => Type is "System.Collections.Generic.IEqualityComparer<T>" or "System.Collections.Generic.EqualityComparer<T>"
+        or "System.Collections.Generic.IComparer<T>" or "System.Collections.Generic.Comparer<T>" or "System.IEquatable<T>" or "System.IComparable<T>";
+
     /// <summary>Whether the compiler may put the code of the method into its callers.</summary>
-    public bool MayInline => Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
-        || (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.NoInlining) == 0;
+    public bool MayInline => !OfArray && (Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
+        || (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.NoInlining) == 0);
 
     /// <summary>
     /// Whether code can come to the method only by what it finds as it runs: the object, the delegate, or the types that code
@@ -90,6 +94,9 @@ internal sealed record CodeMember
 
     /// <summary>Whether it is a field of the state machine that the compiler makes of a method that stops and goes on.</summary>
     public bool OfStateMachine => IsField && Declaring is ['<', not '>', ..];
+
+    /// <summary>Whether it is a field in which the compiler of C# or Visual Basic keeps a delegate that it makes once.</summary>
+    public bool KeepsDelegate => IsField && (Name.StartsWith("<>9__", StringComparison.Ordinal) || Name.StartsWith("$I", StringComparison.Ordinal) || Declaring is "<>O" || Declaring.StartsWith("<>O<"));
 
     // The last part of the name of a nested type.
     private ReadOnlySpan<char> Declaring => Type.AsSpan(Type.LastIndexOf('+') + 1);
