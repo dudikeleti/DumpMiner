@@ -21,8 +21,8 @@ if [ "$RUNNER_OS" = Linux ]; then
 case $f in net8.0) w=code,later;; *) w=code;; esac
 one dump none dump > "$t/o1" & one dump.mini none dump.mini > "$t/o2" & one dump $w dump-part > "$t/o3" & wait
 one dump.mini $w mini-part > "$t/o4" & one dump.mini $w,cells,fields mini-fields > "$t/o5" & one dump.mini $w,basics mini-basics > "$t/o6" & wait
-one dump $w,il dump-nofile nofile > "$t/o7" & one dump il whole-nofile nofile > "$t/o8" & one dump.mini none mini-nofile nofile > "$t/o9" & wait
-cat "$t"/o[1-9]; for d in dump dump.mini dump-part mini-part mini-fields mini-basics dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
+one dump $w,il dump-nofile nofile > "$t/o7" & one dump il whole-nofile nofile > "$t/o8" & one dump.mini none mini-nofile nofile > "$t/o9" & one dump.mini $w,maps mini-maps > "$t/oa" & wait
+cat "$t"/o[1-9a]; for d in dump dump.mini dump-part mini-part mini-fields mini-basics mini-maps dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
 for d in dump dump.mini; do [ -f "$t/c/$c/$d.dmp" ] || { echo "no $d of $m"; continue; }; mkdir -p "$t/e/$c"; cp "$t/c/$c/labels.json" "$t/e/$c/"; mv "$t/c/$c/$d.dmp" "$t/e/$c/dump.dmp"
 $cli eval "$t/e" --format json > "$t/$m.$d.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d.json" "$t/k.json" "$g $s $f $m $d" | cut -c1-600; j="$j $t/$m.$d.json"
 $py probe/fuzz/nofile.py "$t/e/$c/dump.dmp"; $cli eval "$t/e" --format json > "$t/$m.$d-nofile.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d-nofile.json" "$t/k.json" "$g $s $f $m $d-nofile" | cut -c1-600; j="$j $t/$m.$d-nofile.json"; rm -r "$t/e"; done; rm -r "$t/c"; done

@@ -15,6 +15,9 @@ internal sealed class CrashFrame
 {
     private const long MaxSampledBytes = 1 << 16;
 
+    // What the runtime's map has for the instructions that set up the method's part of the stack.
+    private const int BeforeCode = -2;
+
     private readonly DumpSession _session;
     private readonly StaleObjects _stale;
     private readonly bool _emptied;
@@ -281,7 +284,8 @@ internal sealed class CrashFrame
     private NativeFlow? Follow(bool allRegisters)
     {
         return Native is { } native && Stop is >= 0 and var stop
-            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, allRegisters ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized, Stale)
+            ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, allRegisters ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized, Stale,
+                _session.Dac is { } dac ? at => dac.IlOffsets(at, 1, Kept) is [(_, BeforeCode)] : null)
             : null;
     }
 

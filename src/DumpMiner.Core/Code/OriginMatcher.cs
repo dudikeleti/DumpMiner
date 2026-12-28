@@ -9,6 +9,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using Iced.Intel;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
@@ -54,9 +55,6 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private const int LengthOffset = 8;
     private const int ElementsOffset = 16;
 
-    // Where a delegate keeps the object that its method is called on.
-    private const int DelegateTarget = 8;
-
     // What was compared, and at which depth: a large method leads to the same expression and value in many ways.
     private readonly Dictionary<Compared, (Agreement Found, int Depth)> _compared = [];
 
@@ -64,6 +62,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     // How many bytes a struct has at most that a method returns in registers.
     private readonly int _mostInRegisters = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows ? sizeof(ulong) : 2 * sizeof(ulong);
+
+    /// <summary>Where a delegate keeps the object that its method is called on.</summary>
+    public int DelegateTarget { get; } = ClrDelegates.TargetOffset(runtime);
 
     private Agreement Gap => fillsGaps ? Agreement.Fits : Agreement.Unknown;
 
@@ -97,12 +98,17 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         var compared = new Compared(place, value);
         if (!_compared.TryGetValue(compared, out (Agreement Found, int Depth) done) || done.Depth > depth)
         {
-            done = (Compare(place, value, depth), depth);
+            done = (OrPutThere(Compare(place, value, depth), place, value), depth);
             _compared[compared] = done;
         }
 
         return done.Found;
     }
+
+    // What optimized code reads from an object that it has just made is what it has put there itself, wherever it had that from:
+    // the object that a new delegate calls its method on, for one.
+    private Agreement OrPutThere(Agreement found, CodePlace place, NativeValue value) =>
+        found == Agreement.Contradicts && place.Scope.Frame is { IsOptimized: true } frame && value is { Kind: NativeValueKind.Loaded, Base: { } made } && IsNew(frame, made) ? Gap : found;
 
     private Agreement Compare(CodePlace place, NativeValue value, int depth)
     {
@@ -699,11 +705,99 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         : loaded.Base?.Now is { } start && loaded.Index is null ? start + (ulong)loaded.Displacement
         : null;
 
+    /// <summary>
+    /// Compares what a call in the IL passes with what the native call got that returned a value: whether they are the same
+    /// call, or at least one of the same method with the same arguments.
+    /// </summary>
+    public Agreement MatchCall(CodePlace place, NativeValue value) => MatchCall(place, value, 0);
+
+    private Agreement MatchCall(CodePlace place, NativeValue value, int depth)
+    {
+        expressions.Step();
+        if (depth > MaxDepth || place is not { Expression: ILCall { Creates: false, Method: var method, Arguments: var arguments } call, Scope: { Frame: { Native: { } native, NativeFlow: { } flow } } scope }
+            || value is not { Kind: NativeValueKind.Returned, At: >= 0 and var at })
+        {
+            return Agreement.Unknown;
+        }
+
+        if (!IsMethod(value.Target, method))
+        {
+            // The compiler can have put a method here that gives back what another one returned.
+            return scope.Frame.IsOptimized && method.MayInline && expressions.Enter(scope, call) is { } callee
+                ? Best(ExpressionReader.Returned(callee).Select(r => MatchCall(expressions.Simplify(r), value, depth + 1))) : Agreement.Unknown;
+        }
+
+        // The object comes first, then what the runtime itself passes: the types that shared code runs for, and what an async
+        // method goes on from. A struct or a fraction shifts what follows it, and so does the place for a struct that is returned,
+        // which a small one does not need. Then only that all is the same tells something.
+        int own = method.IsStatic ? 0 : 1;
+        int? added = (!method.MayTakeTypes || (method.OfType.AddRange(method.OfMethod) is [_, ..] types && types.All(IsNumber)) ? 0
+                : value.Target!.Method!.Name.Contains("System.__Canon", StringComparison.Ordinal) ? 1 : null as int?)
+            + ReturnsResult(value.Target) switch { true => 1, false => 0, null => null as int? };
+        int known = added is null ? own : own + method.NamedParameters.TakeWhile(IsPlain).Count();
+        bool mayShift = MayBeStruct(method.NamedType) || method.NamedParameters.Any(MayBeStruct);
+
+        Agreement all = known == arguments.Length ? Agreement.Agrees : Agreement.Unknown;
+        for (int i = 0; i < Math.Min(known, arguments.Length); i++)
+        {
+            if (native.Argument(i < own ? i : i + (added ?? 0)) is not { } register)
+            {
+                return Agreement.Unknown;
+            }
+
+            NativeValue got = flow.Register(register, at);
+            CodePlace given = place.With(arguments[i]);
+            CodePlace passed = expressions.Simplify(given);
+            Agreement found = passed.Expression is ILConstant { Value: { } constant } ? Constant(constant, got)
+                : Match(given, got) is Agreement.Agrees && got.OfCalls.Any() ? MatchCall(passed, got, depth + 1)
+                : Match(given, got);
+            if (found == Agreement.Contradicts)
+            {
+                return i >= own && mayShift ? Agreement.Unknown : found;
+            }
+
+            all = found == Agreement.Agrees ? all : Agreement.Unknown;
+        }
+
+        return all;
+
+        // A number is written into the code, and so is where the runtime keeps a string of the program's.
+        Agreement Constant(object constant, NativeValue got) => got is not { Kind: NativeValueKind.Constant, Now: { } now } ? Agreement.Unknown
+            : (constant is long number ? (int)now == (int)number : (runtime.Heap.GetObject(now) is { IsValid: true, Type.IsString: true } text ? text.AsString() : null) is { } written ? written == (constant as string) : null as bool?) switch
+            {
+                true => Agreement.Agrees,
+                false => Agreement.Contradicts,
+                null => Agreement.Unknown,
+            };
+
+        // Of these the runtime makes code of its own for each type.
+        static bool IsNumber(DeclaredType type) => type.Kind is >= ClrElementType.Boolean and <= ClrElementType.Double;
+
+        static bool MayBeStruct(DeclaredType type) => type.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.MVar;
+
+        static bool IsPlain(DeclaredType type) => type.Kind is not (ClrElementType.Struct or ClrElementType.Float or ClrElementType.Double);
+    }
+
+    /// <summary>Whether a call in the native code made an object: one that reached the runtime's own code, and passed it nothing but a type first.</summary>
+    /// <param name="frame">The frame whose native code it is.</param>
+    /// <param name="returned">What the call returned.</param>
+    public bool IsNew(CrashFrame frame, NativeValue returned) => returned is { At: >= 0 and var at, Target: { Method: null, Address: { } address } }
+        && runtime.ClrInfo.ModuleInfo is var image && Address(address) - image.ImageBase < (ulong)image.ImageSize
+        && frame is { Native: { } native, NativeFlow: { } flow } && native.Argument(0) is { } register
+        && flow.Register(register, at) is { Kind: NativeValueKind.Constant, Now: { } type } && runtime.GetTypeByMethodTable(type) is not null;
+
     /// <summary>Whether a call in the native code reaches the method that one in the IL names.</summary>
     public bool IsMethod(CallTarget? target, CodeMember method) => target?.Method is { MethodDesc: { } descriptor } reached
         && ((method.OfArray && reached.Name.EndsWith("]." + method.Name, StringComparison.Ordinal))
             || (runtime.GetMethodByHandle(Address(descriptor)) is { } found && method.Is(found))
             || (method.IsVirtual && reached.Name.EndsWith("." + method.Name, StringComparison.Ordinal)));
+
+    /// <summary>The method that the native code of a frame called where the frame stopped; null when it does not tell.</summary>
+    public ClrMethod? Called(CrashFrame caller) => caller is not { Faulted: false, Native: { } native, Stop: >= 0 and var stop } || !native.IsCall(stop) ? null
+        : native.Target(stop)?.Method is { MethodDesc: { } descriptor } ? runtime.GetMethodByHandle(Address(descriptor))
+        : native.Instructions[stop] is { Op0Kind: OpKind.Register, Op0Register: var held } && NativeCode.Number(held) is { } register
+            && caller.NativeFlow?.Register(register, stop) is { Kind: NativeValueKind.Constant, Now: { } code } ? ClrCode.MethodAt(runtime, code)
+        : null;
 
     private static ulong Address(string hexadecimal) => ulong.Parse(hexadecimal.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
 

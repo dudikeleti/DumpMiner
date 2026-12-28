@@ -89,9 +89,18 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(QuantityInSpan), () => QuantityInSpan(new() { Customer = new() { Orders = { null } } }, Order.Sample(), 1), Return("System.Span<T>.get_Item").Or(Element("Customer.Orders[0]")).AsKey()),
         Null(nameof(CountInPassedRow), () => CountInPassedRow(4, new() { Nodes = new Node[2] }, new() { Nodes = [null, new()] }, 1), Element("Node.Nodes[1]").AsKey()) with { Expression = "first.Nodes[1]" },
         Null(nameof(LengthBySeenClass), () => LengthBySeenClass(new() { Host = new FrontHost() }, 1), Field("FrontHost.Sign").AsKey()),
+        Null(nameof(CityAfterSign), () => CityAfterSign(new() { Host = new FrontHost() }, new() { City = "c" }, 1), Field("FrontHost.Sign").AsKey()),
+        Null(nameof(SignTrimmedAgain), () => SignTrimmedAgain(new() { Host = new FrontHost() }, 1), Field("FrontHost.Sign").AsKey()),
+        Null(nameof(CityAfterTitle), () => CityAfterTitle(new() { Lines = [new(), new() { Product = new() }] }, new() { City = "c" }, 1), Argument("text", nameof(Trimmed)), Field("Product.Title").AsKey()),
         Null(nameof(NameNextToClerk), () => NameNextToClerk(new Clerk(), new(), new(), 1), Field("Order.Customer").AsKey()),
         Null(nameof(GreetedByLead), () => GreetedByLead(new(), null, 1), Argument("customer", "Aide.Greet").AsKey(), Field("Lead._host"), Argument("host")),
         Null(nameof(GreetedByLambda), () => GreetedByLambda(new(), null, 1), Argument("customer", nameof(Greeting)).AsKey(), Captured("host"), Argument("host")),
+        Null(nameof(GreetedByAnother), () => GreetedByAnother(GreeterOf(null), null, 1), Argument("customer", nameof(Greeting)).AsKey(), Argument("host", nameof(GreeterOf)), Captured("host")),
+        Null(nameof(GreetedByChosen), () => GreetedByChosen(new() { Orders = { new() } }, 1), Argument("customer", nameof(Greeting)).AsKey(), Field("Order.Customer")),
+        Null(nameof(TitleInHelper), () => TitleInHelper(new() { Lines = [new(), new() { Product = new() }] }, 1), Argument("product", nameof(LengthOfTitle)), Field("Product.Title").AsKey()),
+        Null(nameof(HatInBooking), () => HatInBooking([new(), new() { Guest = new() }], new() { Customer = new() }, 1), Local("last"), Return("MixedShapes.BookingOf"), Field("Booking.Porter").AsKey()),
+        Null(nameof(NameInLocalFunction), () => Drain(NameInLocalFunction(new() { Parent = new(), Orders = { new() } }, 1)), Captured("buyer"), Local("buyer"), Field("Order.Customer").AsKey()),
+        Null(nameof(CityBeforeNote), () => CityBeforeNote(new() { Customer = new() { Home = new() }, Lines = [new(), new() { Note = "n" }] }, new(), 1).GetAwaiter().GetResult(), Local("city"), Field("Address.City").AsKey()) with { HeldAtThrow = true },
         Null(nameof(LineOverAwait), () => LineOverAwait(WithoutSecondLine(), new() { Parent = new() { Home = new() { City = "c" } } }, 1).GetAwaiter().GetResult(), Local("line"), Element("Order.Lines[1]").AsKey()) with { HeldAtThrow = true },
         Null(nameof(OrderOfAwaited), () => OrderOfAwaited(new() { Orders = { new() { Customer = new() { Orders = { null } } } } }).GetAwaiter().GetResult(), Element("Customer.Orders[0]").AsKey()) with { HeldAtThrow = true },
         Null(nameof(NoteOverAwaits), () => NoteOverAwaits(WithoutNote(), Order.Sample(), 1).GetAwaiter().GetResult(), Local("note"), Field("Line.Note").AsKey()) with { HeldAtThrow = true },
@@ -106,7 +115,212 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(FieldAfterSecondItem), () => FieldAfterSecondItem(WithTwoOrders(), new object(), 1), Field("Address.Country").AsKey()),
         Null(nameof(TypeOfKeptValue), () => TypeOfKeptValue(new Notebook(), 1), Field("Pouch<T>.Kept").AsKey()),
         Null(nameof(ReturnedAfterCatch), () => ReturnedAfterCatch(new Pen()), Return("MixedShapes.SpareOf").Or(Field("Pen.Spare")).AsKey()),
+        Null(nameof(SecondOrBuild), () => SecondOrBuild(new("t"), "a", "long text"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(first).Or(second)" },
+        Null(nameof(FirstOrBuild), () => FirstOrBuild(new("t"), "long text", "b"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(first)" },
+        Null(nameof(SecondOrBuilt), () => SecondOrBuilt(new("t"), "a", "long text"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(first).Or(second)" },
+        Null(nameof(FirstOrBuilt), () => FirstOrBuilt(new("t"), "long text", "b"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(first)" },
+        Null(nameof(SecondAndBuild), () => SecondAndBuild(new("t"), "a", "long text"), Return("Filter.And").AsKey()) with { Expression = "filter.And(first).And(second)" },
+        Null(nameof(FirstAndBuild), () => FirstAndBuild(new("t"), "long text", "b"), Return("Filter.And").AsKey()) with { Expression = "filter.And(first)" },
+        Null(nameof(SecondAndBuilt), () => SecondAndBuilt(new("t"), "a", "long text"), Return("Filter.And").AsKey()) with { Expression = "filter.And(first).And(second)" },
+        Null(nameof(FirstAndBuilt), () => FirstAndBuilt(new("t"), "long text", "b"), Return("Filter.And").AsKey()) with { Expression = "filter.And(first)" },
+        Null(nameof(OrBesideHelper), () => OrBesideHelper(new("t"), "a", "long text"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(second)" },
+        Null(nameof(OrAfterHelper), () => OrAfterHelper(new("t"), "a", "long text"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(second)" },
+        Null(nameof(OrOfOther), () => OrOfOther(new("t"), new("u"), "a", "long text"), Return("Filter.Or").AsKey()) with { Expression = "other.Or(second)" },
+        NullArgument(nameof(RequiredHere), () => RequiredHere(new("a"), "none", "b"), Argument("argument", "System.ArgumentNullException.ThrowIfNull"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(first)" },
+        NullArgument(nameof(RequiredInHelper), () => RequiredInHelper(new("a"), "b", "none"), Argument("argument", "System.ArgumentNullException.ThrowIfNull"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(more)" },
+        NullArgument(nameof(RequiredInLambda), () => RequiredInLambda(new("a"), "b", "none"), Argument("argument", "System.ArgumentNullException.ThrowIfNull"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(second)" },
+        Null(nameof(PastFirst), () => PastFirst(new(1)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1)" },
+        Null(nameof(PastSecond), () => PastSecond(new(2)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1).Past(2)" },
+        Null(nameof(PastThird), () => PastThird(new(3)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1).Past(2).Past(3)" },
+        Null(nameof(PastAgain), () => PastAgain(new(2)), Return("Walker.Past").AsKey()) with { Expression = "walker.Other.Past(2)" },
+        Null(nameof(PastForLength), () => PastForLength(new(2)), Return("Walker.Past").AsKey()) with { Expression = "walker.Reach(1).Past(2)" },
+        Null(nameof(PastInLambda), () => PastInLambda(new(2)).GetAwaiter().GetResult(), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1).Past(2)" },
+        Null(nameof(TurnedFirst), () => TurnedFirst(Pair(1)), Return("Walker.Turn").AsKey()) with { Expression = "walker.Turn(1)" },
+        Null(nameof(TurnedThird), () => TurnedThird(Pair(3)), Return("Walker.Turn").AsKey()) with { Expression = "walker.Turn(1).Turn(2).Turn(3)" },
+        Null(nameof(MarkedInLambda), () => MarkedInLambda(new(1)), Return("Walker.Mark").AsKey()) with { Expression = "walker.Mark(1)" },
+        Null(nameof(PastOfPartner), () => PastOfPartner(Pair(2)), Return("Walker.Past").AsKey()) with { Expression = "walker.Partner.Past(2)" },
+        Null(nameof(SentFirst), () => SentFirst(new(1)), Return("Walker.Send").AsKey()) with { Expression = "walker.Send(1)" },
+        Null(nameof(SentSecond), () => SentSecond(new(2)), Return("Walker.Send").AsKey()) with { Expression = "walker.Send(1).Send(2)" },
+        Null(nameof(ReachedFirst), () => ReachedFirst(new(1)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(1)" },
+        Null(nameof(ReachedSecond), () => ReachedSecond(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(1).Reach(2)" },
+        Null(nameof(ReachedByWord), () => ReachedByWord(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(\"two\")" },
+        Null(nameof(ReachedInLambda), () => ReachedInLambda(new(1)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(1)" },
+        Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
+
+    // Of two calls of one method, one on what the other returned, either can return the null. The compiler can put And and Build
+    // into their callers, and never Or and Built.
+    [MethodImpl(OnTheStack)]
+    private static string SecondOrBuild(Filter filter, string first, string second) => "" + filter.Or(first).Or(second).Build();
+
+    [MethodImpl(OnTheStack)]
+    private static string FirstOrBuild(Filter filter, string first, string second) => "" + filter.Or(first).Or(second).Build();
+
+    [MethodImpl(OnTheStack)]
+    private static string SecondOrBuilt(Filter filter, string first, string second) => "" + filter.Or(first).Or(second).Built();
+
+    [MethodImpl(OnTheStack)]
+    private static string FirstOrBuilt(Filter filter, string first, string second) => "" + filter.Or(first).Or(second).Built();
+
+    [MethodImpl(OnTheStack)]
+    private static string SecondAndBuild(Filter filter, string first, string second) => "" + filter.And(first).And(second).Build();
+
+    [MethodImpl(OnTheStack)]
+    private static string FirstAndBuild(Filter filter, string first, string second) => "" + filter.And(first).And(second).Build();
+
+    [MethodImpl(OnTheStack)]
+    private static string SecondAndBuilt(Filter filter, string first, string second) => "" + filter.And(first).And(second).Built();
+
+    [MethodImpl(OnTheStack)]
+    private static string FirstAndBuilt(Filter filter, string first, string second) => "" + filter.And(first).And(second).Built();
+
+    // Without the program's file nothing shows that the helper, whose code is here as well, calls the same method.
+    [MethodImpl(OnTheStack)]
+    private static string OrBesideHelper(Filter filter, string first, string second) => "" + filter.Or(first).Build() + Narrowed(filter, second);
+
+    [MethodImpl(OnTheStack)]
+    private static string OrAfterHelper(Filter filter, string first, string second) => "" + Narrowed(filter, second) + filter.Or(first).Build();
+
+    private static string Narrowed(Filter filter, string more) => filter.Or(more).Build();
+
+    // Both checks pass the same name to what throws, and the compiler keeps one of the two calls to it.
+    [MethodImpl(OnTheStack)]
+    private static string RequiredHere(Filter filter, string first, string second)
+    {
+        ArgumentNullException.ThrowIfNull(filter.Or(first), "part");
+        return Required(filter, second);
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string RequiredInHelper(Filter filter, string first, string second)
+    {
+        ArgumentNullException.ThrowIfNull(filter.Or(first), "part");
+        return Required(filter, second);
+    }
+
+    // The check in the lambda, which the code does not tell, calls the method that the checks before it call.
+    [MethodImpl(OnTheStack)]
+    private static string RequiredInLambda(Filter filter, string first, string second)
+    {
+        Func<Filter, string, string> check = static (filter, second) =>
+        {
+            ArgumentNullException.ThrowIfNull(filter.Or(second), "part");
+            return second;
+        };
+        ArgumentNullException.ThrowIfNull(filter.Or(first), "part");
+        return check(filter, second);
+    }
+
+    private static string Required(Filter filter, string more)
+    {
+        ArgumentNullException.ThrowIfNull(filter.Or(more), "part");
+        return more;
+    }
+
+    // Only the object tells the two calls apart.
+    [MethodImpl(OnTheStack)]
+    private static string OrOfOther(Filter filter, Filter other, string first, string second) => "" + filter.Or(first).Build() + other.Or(second).Build();
+
+    // Each call gives back the object that it was called on, or null. The compiler puts them into the statement, where the null is
+    // then one that the code itself puts there.
+    [MethodImpl(OnTheStack)]
+    private static string PastFirst(Walker walker) => "" + walker.Past(1).Past(2).Past(3).Steps;
+
+    [MethodImpl(OnTheStack)]
+    private static string PastSecond(Walker walker) => "" + walker.Past(1).Past(2).Past(3).Steps;
+
+    [MethodImpl(OnTheStack)]
+    private static string PastThird(Walker walker) => "" + walker.Past(1).Past(2).Past(3).Steps;
+
+    [MethodImpl(OnTheStack)]
+    private static string PastAgain(Walker walker) => "" + walker.Past(1).Steps + walker.Other.Past(2).Steps;
+
+    // The length of the first sign is worked out where its text is made, and the map gives that to the statement of the second.
+    [MethodImpl(OnTheStack)]
+    private static string PastForLength(Walker walker) => "" + walker.Reach(1).Past(2).Sign.Length + walker.Reach(3).Past(4).Sign;
+
+    // The compiler puts the code of the lambda into the method, among calls of the framework that also give null or an object.
+    [MethodImpl(OnTheStack)]
+    private static async Task<string> PastInLambda(Walker walker)
+    {
+        Func<string> sign = () => "" + walker.Past(1).Past(2).Sign;
+        await Task.Yield();
+        return sign() + walker.Steps;
+    }
+
+    // Each turn comes from one of the same two walkers, so that the object which the null was read from is that of two of the calls.
+    [MethodImpl(OnTheStack)]
+    private static string TurnedFirst(Walker walker) => "" + walker.Turn(1).Turn(2).Turn(3).Turn(4).Steps;
+
+    [MethodImpl(OnTheStack)]
+    private static string TurnedThird(Walker walker) => "" + walker.Turn(1).Turn(2).Turn(3).Turn(4).Steps;
+
+    private static Walker Pair(int end)
+    {
+        Walker walker = new(end);
+        walker.Partner = new(end) { Partner = walker };
+        return walker;
+    }
+
+    // The second lambda is made once, by code that the map does not tell of, and so it seems to be of the statement before.
+    [MethodImpl(OnTheStack)]
+    private static string MarkedInLambda(Walker walker)
+    {
+        Func<string> first = () => "" + walker.Mark(1).Mark(2).Steps;
+        Walker later = walker.Mark(3).Mark(4);
+        Func<Walker, string> second = static w => "" + w.Mark(5).Mark(6).Steps;
+        return "" + first() + later.Sign.Length + second(walker);
+    }
+
+    // The code has the object that the call was on, or null, and only what the call runs tells where the null is from.
+    [MethodImpl(OnTheStack)]
+    private static string PastOfPartner(Walker walker) => "" + walker.Partner.Past(2).Count();
+
+    // The native code calls another method than the one that the code names, which is only a part of this one.
+    [MethodImpl(OnTheStack)]
+    private static string SentFirst(Walker walker) => "" + walker.Send(1).Send(2).Send(3).Steps;
+
+    [MethodImpl(OnTheStack)]
+    private static string SentSecond(Walker walker) => "" + walker.Send(1).Send(2).Send(3).Steps;
+
+    // The compiler works out the number where its text is made, and the map gives that whole code to the text.
+    [MethodImpl(OnTheStack)]
+    private static string ReachedFirst(Walker walker)
+    {
+        Walker later = walker.Reach(7);
+        return "" + walker.Reach(1).Reach(2).Count() + later.ToString() + later.Reach(3).Steps;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string ReachedSecond(Walker walker)
+    {
+        Walker later = walker.Reach(7);
+        return "" + walker.Reach(1).Reach(2).Count() + later.ToString() + later.Reach(3).Steps;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string ReachedByWord(Walker walker)
+    {
+        Walker later = walker.Reach("seven");
+        return "" + walker.Reach("two").Reach("one").Count() + later.ToString() + later.Reach("three").Steps;
+    }
+
+    // The compiler puts the code of the lambdas into the method. That code reads the walker by way of the new delegate.
+    [MethodImpl(OnTheStack)]
+    private static string ReachedInLambda(Walker walker)
+    {
+        Func<string> first = () => "" + walker.Other.Reach(1).Reach(2).Steps;
+        Func<string> second = () => "" + walker.Other.Reach(3).Reach(4).Reach(5).Steps;
+        return first() + second();
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string ReachedInSecondLambda(Walker walker)
+    {
+        Func<string> first = () => "" + walker.Other.Reach(1).Reach(2).Steps;
+        Func<string> second = () => "" + walker.Other.Reach(3).Reach(4).Reach(5).Steps;
+        return first() + second();
+    }
 
     // The map tells of the first code of each statement. The body's first does nothing that is not done again, so that the map
     // has nothing of the body, whose code then looks like a part of the loop's test.
@@ -445,6 +659,19 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static string LengthBySeenClass(Booth booth, int number) => "" + booth.HostOf(number).Welcome(Filled(new()), number);
 
+    // A class that is seen each time also calls the method that the statement calls.
+    [MethodImpl(OnTheStack)]
+    private static string CityAfterSign(Booth booth, Address address, int number) => "" + booth.HostOf(number).Shown(number) + address.City.Trim();
+
+    [MethodImpl(OnTheStack)]
+    private static string SignTrimmedAgain(Booth booth, int number) => "" + booth.HostOf(number).Shown(number).Trim() + number;
+
+    // Without the program's code, only one of the two calls is seen.
+    [MethodImpl(OnTheStack)]
+    private static string CityAfterTitle(Order order, Address address, int number) => "" + Trimmed(order.Lines[number].Product.Title) + address.City.Trim();
+
+    private static string Trimmed(string text) => text.Trim();
+
     // A reference to where the value is, which the compiler reads through in place of the call that gave it.
     [MethodImpl(OnTheStack)]
     private static string NameInSpan(Customer guest, Order order, int number)
@@ -522,8 +749,57 @@ public sealed class MixedShapes : ShapeSet
         return "" + greet(guest) + number;
     }
 
+    // Only the delegate itself tells that its method is a lambda, which ends with the call and leaves the stack before it.
+    [MethodImpl(OnTheStack)]
+    private static string GreetedByAnother(Func<Customer, string> greet, Customer guest, int number) => "" + greet(guest) + number;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Func<Customer, string> GreeterOf(Customer host) => _ => Greeting(host);
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static string Greeting(Customer customer) => "Hello " + customer.Level;
+
+    // Both lambdas end with the call, and only the program that runs tells which of them it was.
+    [MethodImpl(OnTheStack)]
+    private static string GreetedByChosen(Customer guest, int number)
+    {
+        Func<Customer, string> greet = number > 1 ? static c => Greeting(c.Parent) : static c => Greeting(c.Orders[0].Customer);
+        return "" + greet(guest) + number;
+    }
+
+    // The call gets the address of the struct on the stack of this method, and not that of its second field, which no code here writes.
+    [MethodImpl(OnTheStack)]
+    private static string HatInBooking(Seat[] seats, Order order, int number)
+    {
+        Porter last = BookingOf(number).Porter;
+        string buyer = order.Customer.Name;
+        return "" + seats[number].Guest.Name + buyer + order.Customer.Level + last.Hat;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Booking BookingOf(int number) => new() { Host = new(), Number = number };
+
+    // Without the program's file nothing tells what the helper does, whose code the compiler put here.
+    [MethodImpl(OnTheStack)]
+    private static string TitleInHelper(Order order, int number) => ", " + LengthOfTitle(order.Lines[1].Product, number) + "x";
+
+    private static string LengthOfTitle(Product product, int number) => "" + product.Title.Length + number;
+
+    private static IEnumerable<string> NameInLocalFunction(Customer guest, int number)
+    {
+        Customer buyer = guest.Orders[0].Customer;
+        yield return "" + Shown(number) + guest.Parent.Level;
+
+        string Shown(int count) => count + "" + buyer.Name;
+    }
+
+    // After a collection the variable is in an object that has moved, and the register has where the object was.
+    private static async Task<string> CityBeforeNote(Order order, Customer guest, int number)
+    {
+        string city = order.Customer.Home.City;
+        number = await Later(number);
+        return "" + guest.Level + city.Trim() + order.Lines[1].Note.Trim() + number;
+    }
 
     // What a method keeps over an await is what it still needs, and the other variables have nothing after it.
     private static async Task<string> LineOverAwait(Order order, Customer guest, int number)
@@ -1290,6 +1566,18 @@ public struct Seat
     public int Number;
 }
 
+public struct Booking
+{
+    public Customer Host;
+    public Porter Porter;
+    public int Number;
+}
+
+public sealed class Porter
+{
+    public string Hat { get; set; }
+}
+
 public struct Card
 {
     public Customer Owner;
@@ -1337,6 +1625,53 @@ public sealed class Aide : IGreeter
     public string Greet(Customer customer, int number) => "" + customer.Level + number;
 }
 
+public class Walker(int end)
+{
+    private readonly int _end = end;
+
+    public int Steps;
+
+    public Walker Partner;
+
+    public Walker Other => field ??= new(_end);
+
+    public string Sign { get; } = "to the lake";
+
+    public Walker Past(int mark) => mark == _end ? null : this;
+
+    public Walker Turn(int mark) => mark == _end ? null : Partner;
+
+    public Walker Send(int mark) => Reach(mark);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Walker Mark<T>(T mark) => mark is int number && number == _end ? null : this;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Walker Reach(int mark) => mark == _end ? null : this;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Walker Reach(string mark) => mark.Length == _end + 1 ? null : this;
+
+    public virtual int Count() => Steps;
+
+    public override string ToString() => "walker " + Steps;
+}
+
+public sealed class Filter(string text)
+{
+    private readonly string _text = text;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Filter Or(string more) => more.Length > 3 ? null : new(_text + "|" + more);
+
+    public Filter And(string more) => more.Length > 3 ? null : new(_text + "&" + more);
+
+    public string Build() => _text.Trim();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Built() => _text.Trim();
+}
+
 public sealed class Lead(Customer host, Aide aide) : IGreeter
 {
     private readonly Customer _host = host;
@@ -1347,6 +1682,8 @@ public sealed class Lead(Customer host, Aide aide) : IGreeter
 public abstract class Host
 {
     public abstract int Welcome(Basket basket, int number);
+
+    public abstract string Shown(int number);
 }
 
 public sealed class FrontHost : Host
@@ -1354,11 +1691,15 @@ public sealed class FrontHost : Host
     public string Sign;
 
     public override int Welcome(Basket basket, int number) => Sign.Length + basket.Names.Count + number;
+
+    public override string Shown(int number) => Sign.Trim();
 }
 
 public sealed class NightHost : Host
 {
     public override int Welcome(Basket basket, int number) => number;
+
+    public override string Shown(int number) => "" + number;
 }
 
 public sealed class Booth

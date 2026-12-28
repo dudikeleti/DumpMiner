@@ -26,7 +26,9 @@ namespace DumpMiner.Code;
 /// compiler did not optimize, which keeps no value in a register from one block to the next.
 /// </param>
 /// <param name="stale">Where addresses of objects are from before a garbage collection.</param>
-internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop, bool ownRegisters = true, StaleObjects stale = StaleObjects.None)
+/// <param name="setsUp">Whether the instruction at an address sets up the method's part of the stack, before the code of its IL; null when that is not known.</param>
+internal sealed class NativeFlow(
+    NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop, bool ownRegisters = true, StaleObjects stale = StaleObjects.None, Func<ulong, bool>? setsUp = null)
 {
     /// <summary>Every register is the method's own: where an instruction faulted.</summary>
     public const int AllRegisters = (1 << X64Registers.Count) - 1;
@@ -47,10 +49,14 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     // A method's own part of the stack is smaller; an address further from the stack pointer is something else.
     private const ulong MaxFrameBytes = 1 << 20;
 
+    // How far into a struct whose address a call gets a field of it can be.
+    private const ulong MaxStructBytes = 512;
+
     private readonly Dictionary<(Place Place, int Index), NativeValue?> _resolved = [];
     private readonly Dictionary<int, HashSet<int>> _after = [];
     private readonly Dictionary<int, bool> _passing = [];
     private HashSet<ulong>? _exposed;
+    private ulong? _end;
     private Dictionary<int, ulong>? _passed;
     private bool _tracing;
 
@@ -365,6 +371,8 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
         HashSet<int> seen = [];
         Stack<int> open = new([index]);
         bool fromStart = false;
+        bool isOwn = !place.IsRegister && place.Address < End;
+        bool isCleared = isOwn;
 
         // Of a part of the code, the rest can jump to any of its instructions, with another value.
         bool fromElsewhere = !code.IsWhole && !(place.IsRegister && ownRegisters);
@@ -381,7 +389,9 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
 
                 if (Writes(before, place))
                 {
-                    values.Add(Written(before, place, depth + 1));
+                    NativeValue written = Written(before, place, depth + 1);
+                    values.Add(written);
+                    isCleared = isCleared && written is { Kind: NativeValueKind.Constant, Now: 0 } && setsUp?.Invoke(code.Instructions[before].IP) == true;
                 }
                 else
                 {
@@ -392,7 +402,7 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
 
         if (fromStart)
         {
-            values.Add(new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null });
+            values.Add(isOwn ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null });
         }
 
         if (fromElsewhere)
@@ -400,7 +410,8 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
             values.Add(NativeValue.Unknown);
         }
 
-        NativeValue value = Either(values);
+        // What a method clears before its own code runs, and never writes, is of a struct that a call gets the address of.
+        NativeValue value = isCleared && Taken.Any(t => t < place.Address && place.Address - t < MaxStructBytes) ? NativeValue.Unknown : Either(values);
         value = value with { Now = now ?? value.Now };
         _resolved[(place, index)] = value;
         return value;
@@ -525,21 +536,39 @@ internal sealed class NativeFlow(NativeCode code, IDataReader memory, X64Registe
     }
 
     // Whether the method takes the address of a place on its stack, so that a call may write there.
-    private bool Exposed(ulong address)
+    private bool Exposed(ulong address) => Taken.Contains(address);
+
+    // The places on its stack that the method takes the address of.
+    private HashSet<ulong> Taken => _exposed ??= [.. code.Instructions.Where(static i => i.Mnemonic == Mnemonic.Lea).Select(i => StackAddress(i)).OfType<ulong>()];
+
+    // Where the method's own part of the stack ends, with the address that it returns to: what is there and beyond is its
+    // caller's. 0 when the code's start or the registers are not known.
+    private ulong End => _end ??= FindEnd();
+
+    private ulong FindEnd()
     {
-        if (_exposed is null)
+        if (!code.HasStart || registers is null || !registers.TryGet(X64Registers.Rsp, out ulong top))
         {
-            _exposed = [];
-            foreach (Instruction instruction in code.Instructions)
+            return 0;
+        }
+
+        foreach (Instruction instruction in code.Instructions)
+        {
+            switch (instruction.Mnemonic)
             {
-                if (instruction.Mnemonic == Mnemonic.Lea && StackAddress(instruction) is { } taken)
-                {
-                    _exposed.Add(taken);
-                }
+                case Mnemonic.Push:
+                    top += sizeof(ulong);
+                    break;
+                case Mnemonic.Sub when instruction.Op0Register == Iced.Intel.Register.RSP && IsImmediate(instruction.Op1Kind):
+                    return top + instruction.GetImmediate(1);
+                case Mnemonic.Vzeroupper or Mnemonic.Lea or Mnemonic.Mov when instruction.Op0Kind == OpKind.Register:
+                    break;
+                default:
+                    return top;
             }
         }
 
-        return _exposed.Contains(address);
+        return top;
     }
 
     // Whether the code found out what to call as it ran: the runtime's stub for a method of an interface gets its cell in r11,
@@ -785,6 +814,15 @@ internal sealed record NativeValue
     public int At { get; init; } = -1;
 
     public ImmutableArray<NativeValue> Choices { get; init; } = [];
+
+    /// <summary>The null that the code itself puts there, on one of the ways or on all; null when it does not.</summary>
+    public NativeValue? CodeNull => this is { Kind: NativeValueKind.Constant, Now: 0 } ? this : Choices.FirstOrDefault(static c => c is { Kind: NativeValueKind.Constant, Now: 0 });
+
+    /// <summary>What a call returned that it is, or was read from; null when it is not known to be of one call.</summary>
+    public NativeValue? OfCall => Kind == NativeValueKind.Returned ? this : Kind == NativeValueKind.Loaded ? Base?.OfCall : null;
+
+    /// <summary>What calls returned that it is, or was read from, on any of the ways to it.</summary>
+    public IEnumerable<NativeValue> OfCalls => Kind == NativeValueKind.Returned ? [this] : [.. Base?.OfCalls ?? [], .. Choices.SelectMany(static c => c.OfCalls)];
 
     /// <summary>The value, known to have been null or zero: without the ways that the registers show to have given another.</summary>
     public NativeValue WhenMissing()

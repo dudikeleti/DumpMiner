@@ -1,0 +1,135 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using DumpMiner.Dumps;
+
+namespace DumpMiner.Code;
+
+/// <summary>
+/// Tells which call in the IL is the native call that returned a value. A method can be called many times in one statement,
+/// and by code that the compiler put there and the IL does not show.
+/// </summary>
+internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher origins, CallSites calls)
+{
+    private const int MaxHolders = 8;
+
+    /// <summary>
+    /// Whether a value, or an object that it was read from, is what the native call returned, by all that the code passes there.
+    /// That call can also be one that the method called in the code makes, which the compiler put into this one.
+    /// </summary>
+    public bool Is(CodePlace place, NativeValue returned) => Holders(place).Any(h => origins.MatchCall(h, returned) == Agreement.Agrees
+        || (h.Expression is ILCall or ILWritten && calls.Method(h.Scope.Frame)?.Any(o => o.IsWithinCall(h) && o.Call is { } call && origins.MatchCall(o.Place(call), returned) == Agreement.Agrees) == true));
+
+    /// <summary>Whether the call that a value, or an object that it was read from, is of passes something else than the native call got.</summary>
+    public bool IsAnother(CodePlace place, NativeValue returned) => !Is(place, returned) && origins.MatchCall(Holders(place).Last(), returned) == Agreement.Contradicts;
+
+    /// <summary>
+    /// Whether the call that returned a value, or the object it was read from, can be another one than the code shows for it. A
+    /// check of a type gives back what it was passed. The runtime's own helpers give the places of static fields, which are the
+    /// same for all, and a new object is never null.
+    /// </summary>
+    public bool MayBeAnother(CrashFrame failing, CodePlace place, NativeValue returned)
+    {
+        if (OriginMatcher.IsCastHelper(returned.Target))
+        {
+            return failing is { Native: { } code, NativeFlow: { } flow } && code.Argument(1) is { } register && flow.Register(register, returned.At).OfCalls.Any(r => MayBeAnother(failing, place, r));
+        }
+
+        return !Is(place, returned) && (MayBeEarlier(failing, place, returned) || Holders(place).Last() switch
+        {
+            { Expression: ILCall { Creates: true, Method: var constructor } } => MayBeHidden(failing, constructor, returns: true),
+            { Expression: ILField } => false,
+            var root => returned.Target?.Helper is null && !origins.IsNew(failing, returned) && MayBeHidden(failing, Called() ?? Unnamed(root), returns: true),
+        });
+
+        CodeMember? Called() => (calls.Method(failing) ?? []).Select(static o => o.Call?.Method).FirstOrDefault(m => m is not null && origins.IsMethod(returned.Target, m));
+
+        static CodeMember? Unnamed(CodePlace root) => root.Expression is ILCall { Method: { Definition: (var module, _, _) } method } && !CodeReader.IsOfProgram(module) ? method : null;
+    }
+
+    /// <summary>Whether a call in an expression is of the method that returned a value, or of one that calls it.</summary>
+    public bool MayMake(CodePlace place, ILCall call, NativeValue returned) => origins.IsMethod(returned.Target, call.Method)
+        || calls.Method(place.Scope.Frame)?.Any(o => o.Call is { } made && origins.IsMethod(returned.Target, made.Method) && o.IsWithinCall(place)) == true;
+
+    // The compiler can put what an earlier statement keeps in a variable to where it is used, and the map then gives the later
+    // one all of that code.
+    private bool MayBeEarlier(CrashFrame failing, CodePlace place, NativeValue returned) => failing.Stopped is (var start, _)
+        && calls.Method(failing)?.Any(o => o.Outermost.Index < start && o.Call is { } call && origins.IsMethod(returned.Target, call.Method)
+            && origins.MatchCall(o.Place(call), returned) != Agreement.Contradicts && !Holders(place).Any(h => h.Is(o.Place(call)) || o.IsWithin(h))) == true;
+
+    /// <summary>
+    /// Whether a call that is not known can call a method as well which the native code calls, so that what that one runs is not
+    /// there. Code of .NET calls a method of the program only by an object, and works with whatever its own calls return.
+    /// </summary>
+    /// <param name="failing">The frame whose code it is.</param>
+    /// <param name="method">The method; null when it is not known.</param>
+    /// <param name="returns">Whether what the method returned is used after the call that is not known.</param>
+    public bool MayBeHidden(CrashFrame failing, CodeMember? method, bool returns = false)
+    {
+        bool byAny = !returns && (method is not { IsVirtual: false, CallsDelegate: false, Definition: (var module, _, _) } || !CodeReader.IsOfProgram(module));
+        return Possible(failing, o => method is not null && o.Call?.Method.Is(method) == true, withMisplaced: returns) is not { } possible
+            || StatementOperations.MayHide([.. possible.Where(o => (method is null || !o.IsOf(method)) && (byAny || MayCallProgram(o)))], expressions);
+
+        bool MayCallProgram(ScopedOperation operation) =>
+            operation.Call?.Method is not { CallsDelegate: false, Definition: (var module, _, _) } called || CodeReader.IsOfProgram(module) || expressions.MayOverride(called);
+    }
+
+    /// <summary>The operations that the failing instruction can be of: those of the whole method where the statement lacks what it is of; null when they are not known.</summary>
+    /// <param name="failing">The frame whose instruction it is.</param>
+    /// <param name="isNeeded">Tells what the instruction is of.</param>
+    /// <param name="withMisplaced">Whether to add those of other statements that the map can have given to this one.</param>
+    public IReadOnlyList<ScopedOperation>? Possible(CrashFrame failing, Func<ScopedOperation, bool> isNeeded, bool withMisplaced = false) =>
+        calls.Statement(failing) is not { } statement || !statement.Any(isNeeded) ? calls.Method(failing)
+            : withMisplaced ? [.. statement, .. (calls.Method(failing) ?? []).Where(static o => o.IsMisplaced)]
+            : statement;
+
+    // A value and the objects that it was read from, one from the other. The last is a static field, what a call returned, or a
+    // variable that the code gives more than one value, after those of each of its values. The value of a struct's field also
+    // leads to the call that returned the struct.
+    private IEnumerable<CodePlace> Holders(CodePlace place, int steps = MaxHolders)
+    {
+        for (; steps > 0; steps--)
+        {
+            yield return place;
+            place = expressions.Simplify(place);
+            if (expressions.StoresOf(place) is [var stored])
+            {
+                foreach (CodePlace at in Holder(place) is { } holder ? Holders(holder, steps / 2) : [])
+                {
+                    yield return at;
+                }
+
+                place = expressions.Simplify(stored);
+            }
+
+            if (Holder(place) is not { } next)
+            {
+                break;
+            }
+
+            place = next;
+        }
+
+        foreach (CodePlace? value in ExpressionReader.Sources(place))
+        {
+            foreach (CodePlace at in value is { } written ? Holders(written, steps / 2) : [])
+            {
+                yield return at;
+            }
+        }
+
+        yield return place;
+    }
+
+    // What a value was read from, or where the code gives a variable its only value.
+    private static CodePlace? Holder(CodePlace place) => place.Expression switch
+    {
+        ILField { Target: { } target } => place.With(target),
+        ILElement { Array: var array } => place.With(array),
+        ILLength { Array: var array } => place.With(array),
+        ILAddress { Of: var of } => place.With(of),
+        ILIndirect { Address: var address } => place.With(address),
+        ILCast { Value: var value } => place.With(value),
+        _ => ExpressionReader.Sources(place) is [{ } only] ? only : null,
+    };
+}

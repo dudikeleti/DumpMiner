@@ -21,9 +21,40 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: gens, part: net8.0 }
-          - { what: gens, part: net10.0 }
-          - { what: gens, part: net11.0 }
+          - { what: crashes, part: net8.0 }
+          - { what: crashes, part: net10.0 }
+          - { what: crashes, part: net11.0 }
+          - { what: crashes, part: net10.0, os: ubuntu-latest }
+          - { what: crashes, part: net8.0, os: ubuntu-latest }
+          - { what: crashes, part: net11.0, os: ubuntu-latest }
+          - { what: fuzz, part: 1, rounds: gen11 23 net8.0 gen12 38 net8.0 gen4 224 net8.0 gen13 26 net8.0 }
+          - { what: fuzz, part: 2, rounds: gen9 389 net8.0 gen7 266 net8.0 gen3 48 net8.0 gen16 20 net8.0 }
+          - { what: fuzz, part: 3, rounds: gen2 224 net8.0 gen5 246 net8.0 gen6 252 net8.0 gen14 28 net8.0 gen15 2 net8.0 }
+          - { what: fuzz, part: 4, rounds: gen8 278 net8.0 gen10 27 net8.0 gen 162 net8.0 genbig 26 net8.0 gen11 24 net8.0 }
+          - { what: fuzz, part: 5, rounds: gen11 25 net10.0 gen12 39 net10.0 gen4 225 net10.0 gen13 27 net10.0 }
+          - { what: fuzz, part: 6, rounds: gen9 390 net10.0 gen7 267 net10.0 gen3 51 net10.0 gen16 21 net10.0 }
+          - { what: fuzz, part: 7, rounds: gen2 225 net10.0 gen5 247 net10.0 gen6 253 net10.0 gen14 29 net10.0 gen15 3 net10.0 }
+          - { what: fuzz, part: 8, rounds: gen8 279 net10.0 gen10 28 net10.0 gen 163 net10.0 genbig 27 net10.0 gen11 26 net10.0 }
+          - { what: fuzz, part: 9, rounds: gen11 27 net11.0 gen12 40 net11.0 gen4 226 net11.0 gen13 28 net11.0 }
+          - { what: fuzz, part: 10, rounds: gen9 391 net11.0 gen7 268 net11.0 gen3 55 net11.0 gen16 22 net11.0 }
+          - { what: fuzz, part: 11, rounds: gen2 226 net11.0 gen5 248 net11.0 gen6 254 net11.0 gen14 30 net11.0 gen15 4 net11.0 }
+          - { what: fuzz, part: 12, rounds: gen8 280 net11.0 gen10 29 net11.0 gen 164 net11.0 genbig 28 net11.0 gen11 28 net11.0 }
+          - { what: fuzz, part: 13, rounds: gen12 41 net11.0-runtime-async gen14 31 net11.0-runtime-async gen15 5 net11.0-runtime-async gen13 29 net11.0-runtime-async gen16 23 net11.0-runtime-async }
+          - { what: fuzz, part: 14, os: ubuntu-latest, rounds: gen11 29 net8.0 gen12 42 net8.0 gen4 227 net8.0 gen13 30 net8.0 }
+          - { what: fuzz, part: 15, os: ubuntu-latest, rounds: gen9 392 net8.0 gen7 269 net8.0 gen3 50 net8.0 gen16 24 net8.0 }
+          - { what: fuzz, part: 16, os: ubuntu-latest, rounds: gen2 227 net8.0 gen5 249 net8.0 gen6 255 net8.0 gen14 32 net8.0 gen15 6 net8.0 }
+          - { what: fuzz, part: 17, os: ubuntu-latest, rounds: gen8 281 net8.0 gen10 30 net8.0 gen 165 net8.0 genbig 29 net8.0 gen11 30 net8.0 }
+          - { what: fuzz, part: 18, os: ubuntu-latest, rounds: gen11 31 net10.0 gen12 43 net10.0 gen4 228 net10.0 gen13 31 net10.0 }
+          - { what: fuzz, part: 19, os: ubuntu-latest, rounds: gen9 393 net10.0 gen7 270 net10.0 gen3 54 net10.0 gen16 25 net10.0 }
+          - { what: fuzz, part: 20, os: ubuntu-latest, rounds: gen2 228 net10.0 gen5 250 net10.0 gen6 256 net10.0 gen14 33 net10.0 gen15 7 net10.0 }
+          - { what: fuzz, part: 21, os: ubuntu-latest, rounds: gen8 282 net10.0 gen10 31 net10.0 gen 166 net10.0 genbig 30 net10.0 gen11 32 net10.0 }
+          - { what: fuzz, part: 22, os: ubuntu-latest, rounds: gen11 33 net11.0 gen12 44 net11.0 gen4 229 net11.0 gen13 32 net11.0 }
+          - { what: fuzz, part: 23, os: ubuntu-latest, rounds: gen9 394 net11.0 gen7 271 net11.0 gen3 56 net11.0 gen16 26 net11.0 }
+          - { what: fuzz, part: 24, os: ubuntu-latest, rounds: gen2 229 net11.0 gen5 251 net11.0 gen6 257 net11.0 gen14 34 net11.0 gen15 8 net11.0 }
+          - { what: fuzz, part: 25, os: ubuntu-latest, rounds: gen8 283 net11.0 gen10 32 net11.0 gen 167 net11.0 genbig 31 net11.0 gen11 34 net11.0 }
+          - { what: fuzz, part: 26, os: ubuntu-latest, rounds: gen12 45 net11.0-runtime-async gen14 35 net11.0-runtime-async gen15 9 net11.0-runtime-async gen13 33 net11.0-runtime-async gen16 27 net11.0-runtime-async }
+          - { what: fuzz, part: 27, rounds: gen11 17 net10.0 gen11 18 net11.0 gen12 25 net10.0 gen12 27 net11.0-runtime-async }
+          - { what: fuzz, part: 28, rounds: gen12 29 net11.0-runtime-async gen5 239 net10.0 gen4 217 net10.0 gen13 21 net10.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -34,7 +65,7 @@ jobs:
         with:
           dotnet-version: 8.0.x
       - run: dotnet restore --locked-mode
-      - run: dotnet build --no-restore --configuration Release -p:TreatWarningsAsErrors=false
+      - run: dotnet build --no-restore --configuration Release
       - name: Compare runs of the hot shapes
         if: matrix.what == 'hot'
         shell: bash
@@ -46,23 +77,6 @@ jobs:
             rm -r "$RUNNER_TEMP/h"
           done; done
           python3 probe/hot/cmp.py "$RUNNER_TEMP/j"
-      - name: Look at methods that the runtime called again
-        if: matrix.what == 'resume'
-        shell: bash
-        run: |
-          dotnet build probe/resume -c Release -o "$RUNNER_TEMP/l" -v q
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/w" --framework ${{ matrix.part }} --scenario crash-shapes-release
-          for x in dump dump.mini; do echo "#### $x"; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/w/crash-shapes-release.${{ matrix.part }}/$x.dmp" LineOverAwait,OrderOfAwaited,QuantityAfterText | tr -d '\r' | cut -c1-400; done
-      - name: Look at what tells of a collection
-        if: matrix.what == 'gens'
-        shell: bash
-        run: |
-          dotnet build probe/gens -c Release -o "$RUNNER_TEMP/l" -v q
-          for g in default 400000; do echo "#### $g"; [ $g = default ] || export DOTNET_GCgen0size=$g
-            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/w" --framework ${{ matrix.part }} --scenario crash-shapes-debug unhandled-exception imported-order-crash async-void-crash | tail -3
-            for s in "$RUNNER_TEMP"/w/*; do for x in dump dump.mini; do [ -f "$s/$x.dmp" ] && dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$s/dump.dmp" "$s/$x.dmp" | tr -d '\r' | cut -c1-250; done; done
-            rm -r "$RUNNER_TEMP/w"
-          done
       - name: Run random crashes
         if: matrix.what == 'fuzz'
         shell: bash

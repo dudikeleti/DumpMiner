@@ -3,6 +3,9 @@
 
 using System.Collections.Immutable;
 using System.Reflection.Emit;
+using DumpMiner.Analysis;
+using Iced.Intel;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
 
@@ -179,6 +182,13 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         operations.Select(static o => (Operation: o, Call: o.Scope.Flow.CallAt(o.Index)!)).Where(static c => c.Call is not null);
 
     /// <summary>
+    /// Where the native code got what it passed as an argument of the call that the frame at a position stopped at; null when
+    /// that call is not to the method of the next frame, or the code does not tell.
+    /// </summary>
+    public NativeValue? Given(int frame, ScopedOperation made, ILExpression passed) => stack[frame] is { } caller && stack[frame - 1] is { } called && made.Call is { } call && call.Method.Is(called.Method)
+        ? Native(caller, called, (made, call), call.Arguments.IndexOf(passed)) : null;
+
+    /// <summary>
     /// The expression that the caller of a frame passed as one of its arguments, counting <c>this</c>; null when the caller's
     /// code is not read, or more than one call may have made it.
     /// </summary>
@@ -192,11 +202,17 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         }
 
         List<(ScopedOperation Operation, ILCall Call)> made = CallsTo(called, InStatement(caller, called) is [_, ..] told ? told : [.. Statement(caller), .. LeftOut(caller, called)]);
-        if (made.Count == 0)
+        if (IsGone(caller, called) || made.TrueForAll(c => expressions.Runs(c.Operation.Scope, c.Call, called.Method) == false))
         {
             // A method that ends with a call can leave the stack before it, and the compiler of the library puts short ones into others.
             made = CallsTo(called, caller.LacksMap ? Stopped(caller, called) : StatementOperations.WithCalled(caller, expressions));
         }
+
+        // A method that calls its own base with the same arguments passes the same.
+        List<(ScopedOperation Operation, ILCall Call)> reaching = [.. made.Where(c => Reaches(caller, called, c))];
+        made = made.Count > 1 && made.TrueForAll(c => PassesSame(c, made[0])) ? [made[0]]
+            : reaching is [var last] ? [made.Find(c => c.Operation == last.Operation || (Within(last.Operation).Contains(c.Operation) && PassesSame(c, last)))]
+            : reaching;
 
         if (caller.IsOptimized || made is not [var only] || !only.Call.Method.Is(called.Method))
         {
@@ -205,23 +221,26 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             made = [.. made.Where(c => Passes(caller, called, c))];
         }
 
-        // A method that calls its own base with the same arguments passes the same.
-        if (made.Count > 1 && made.Select(c => Expression(c.Call, called, argument) is { } e ? expressions.Simplify(c.Operation.Place(e)) : (CodePlace?)null).ToList() is [{ } first, .. var others]
-            && others.All(o => o is { } other && other.Is(first)))
-        {
-            made = [made[0]];
-        }
-
         // What the code passes can be sure to come from where one of them has it, and not say it of the others.
         if (made.Count > 1 && made.Where(c => Match(caller, called, c, argument) == Agreement.Agrees).ToList() is [var sure])
         {
             made = [sure];
         }
 
-        return made is [(var operation, var call) one] && Expression(call, called, argument) is { } expression && Match(caller, called, one, argument) is var match
-            && (match == Agreement.Agrees || (!MayRunAnother(caller, one) && (match == Agreement.Fits || !MayComeFromHidden(caller, called, operation))))
-                ? new PassedValue(operation.Place(expression), at, Native(caller, called, call, argument))
-                : null;
+        return made is [(var operation, var call) one] && Expression(call, called, argument) is { } expression && IsPassed(one)
+            ? new PassedValue(operation.Place(expression), at, Native(caller, called, one, argument))
+            : null;
+
+        bool PassesSame((ScopedOperation, ILCall) first, (ScopedOperation, ILCall) second) => Given(first) is { } one && Given(second) is { } other && one.Is(other);
+
+        CodePlace? Given((ScopedOperation Operation, ILCall Call) by) => Expression(by.Call, called, argument) is { } given ? expressions.Simplify(by.Operation.Place(given)) : null;
+
+        // That a delegate and the method of the frame got the same object says that the delegate runs that method, and not that both got null.
+        bool IsPassed((ScopedOperation Operation, ILCall Call) by) => Match(caller, called, by, argument) switch
+        {
+            Agreement.Agrees when !by.Call.Method.CallsDelegate || Native(caller, called, by, argument)?.Now is not (null or 0) => true,
+            var match => !MayRunAnother(caller, called, by) && (match >= Agreement.Fits || !MayComeFromHidden(caller, called, by.Operation)),
+        };
     }
 
     private static List<(ScopedOperation Operation, ILCall Call)> CallsTo(CrashFrame called, IReadOnlyList<ScopedOperation> operations) =>
@@ -232,12 +251,32 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         called.Flow is not { Method.ArgumentCount: var count } || Enumerable.Range(0, count).All(i => Match(caller, called, made, i) != Agreement.Contradicts);
 
     private Agreement Match(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made, int argument) =>
-        Native(caller, called, made.Call, argument) is { } native && Expression(made.Call, called, argument) is { } expression ? origins.Match(made.Operation.Place(expression), native) : Agreement.Unknown;
+        Native(caller, called, made, argument) is not { } native || Expression(made.Call, called, argument) is not { } expression ? Agreement.Unknown
+            : native.Now is { } now && Got(called, argument) is { } got && (got == 0) != (now == 0) ? Agreement.Contradicts
+            : origins.Match(made.Operation.Place(expression), native);
 
-    // Whether the object of a call can have a method that is not known, whose code the compiler put into the caller's: that one
-    // can have called the method that the call seems to reach, and with something else.
-    private bool MayRunAnother(CrashFrame caller, (ScopedOperation Operation, ILCall Call) made) => caller.IsOptimized && made.Call.ByObject
-        && (made.Call.Method.CallsDelegate || expressions.MayOverride(made.Call.Method)) && expressions.Enter(made.Operation.Scope, made.Call) is null;
+    // The object that a method got as an argument, when its frame still has what came in the register.
+    private static ulong? Got(CrashFrame called, int argument) => called.Flow is { } flow && OriginMatcher.Register(new CodeScope(called, flow), argument) is { } register
+        && called.Passed(register, new ILArgument(0, argument)) is { Kind: DumpValueKind.Reference, Bits: var got } ? got : null;
+
+    // Whether a method that is not known may have made the call that seems to reach a frame's, and with something else: one of
+    // the object, whose code the compiler put into the caller's, or the one of a delegate, which can also end with that call and
+    // leave the stack before it.
+    private bool MayRunAnother(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made) => made.Call.ByObject
+        && (made.Call.Method.CallsDelegate || (caller.IsOptimized && expressions.MayOverride(made.Call.Method))) && expressions.Runs(made.Operation.Scope, made.Call, called.Method) is null;
+
+    // Whether the method that the native code of a frame called is not the one that runs above it, but one that ended with a
+    // call of that and left the stack before it.
+    private bool IsGone(CrashFrame caller, CrashFrame called) => origins.Called(caller) is { } first && !IsSame(first, called.Method);
+
+    // An object's class can have a method of its own in place of the one that the code names.
+    private static bool IsSame(ClrMethod first, ClrMethod second) => (first.MetadataToken == second.MetadataToken && first.Type.Module.Address == second.Type.Module.Address)
+        || (first.Name is { } name && (second.Name == name || second.Name?.EndsWith("." + name, StringComparison.Ordinal) == true));
+
+    // Whether a call can be the one that led to the method of a frame, by what the native code called.
+    private bool Reaches(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made) => expressions.Runs(made.Operation.Scope, made.Call, called.Method) != false
+        && (origins.Called(caller) is not { } first || IsSame(first, called.Method)
+            || Within(made.Operation).Skip(1).Any(o => expressions.Runs(o.Scope, o.Scope.Flow.CallAt(o.Index)!, first) != false));
 
     // Whether a method that is not read, whose code the compiler put into the caller's, can have made the call that a frame
     // stopped at, and not the one that is known: one that runs neither for that call nor with what it returned.
@@ -256,16 +295,22 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         }
     }
 
-    private static NativeValue? Native(CrashFrame caller, CrashFrame called, ILCall call, int argument)
+    private NativeValue? Native(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made, int argument)
     {
         if (caller is not { NativeFlow: { } flow, Native: { } native, Stop: var stop } || called.Flow is not { } method || OriginMatcher.Register(new CodeScope(called, method), argument) is not { } register)
         {
             return null;
         }
 
+        // The caller passed these to the method that left the stack.
+        if (IsGone(caller, called) || (made.Operation.Scope.Caller is not null && native.Instructions[stop] is { Op0Kind: OpKind.Memory, IsIPRelativeMemoryOperand: false, MemoryDisplacement64: ClrDelegates.MethodOffset }))
+        {
+            return null;
+        }
+
         // A delegate comes before the arguments, and the runtime moves them down for a static method; not where the compiler
         // found which method that is, and calls it itself.
-        return IsThroughDelegate(call, called) && method.Method.Member.IsStatic && native.Target(stop) is not { Method: not null }
+        return IsThroughDelegate(made.Call, called) && method.Method.Member.IsStatic && native.Target(stop) is not { Method: not null }
             ? native.Argument(argument + 1) is { } moved ? flow.Register(moved, stop) : null
             : flow.Register(register, stop);
     }

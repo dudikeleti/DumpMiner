@@ -9,6 +9,9 @@ for c in e['cases']:
         if not named: s+=1; continue
         g=re.sub(r'\.(\w+)$',r'.get_\1',key)
         if x.get('expression') in k[m].get('wrong',[]): bad.append((m,x.get('expression'),named,k[m])); continue
+        # Of several calls of one method, the last one in the expression is the one named: by the number that it passes, or by a variable.
+        last=re.findall(r'\b(?:[1-9]\d\d|[a-z]\d+x)\b',x.get('expression') or '') if 'last' in k[m] else []
+        if last and last[-1] not in k[m]['last']: bad.append((m,x.get('expression'),named,k[m])); continue
         if any(key in q or g in q for q in named) or any(l in ' '.join(named) or 'captured '+l.split()[0] in named for l in k[m]['locals']): r+=1; continue
         bad.append((m,x.get('expression'),named,k[m]))
 print(f"{sys.argv[3]}: {n} crashes, {r} right, {s} silent, {len(bad)} other")

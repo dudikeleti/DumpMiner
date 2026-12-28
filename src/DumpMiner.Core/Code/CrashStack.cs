@@ -27,6 +27,10 @@ internal enum CrashStop
 /// <summary>The frames an exception went through, from the one that threw it on, with what the thread's stack still holds of them.</summary>
 internal sealed class CrashStack
 {
+    // The collector makes regions of 1, 2 or 4 MiB, by how much memory it may reserve.
+    private const ulong SmallestRegion = 1 << 20;
+    private const int FirstVersionWithRegions = 7;
+
     private CrashStack(IReadOnlyList<CrashFrame> frames, CrashStop stop)
     {
         Frames = frames;
@@ -83,8 +87,7 @@ internal sealed class CrashStack
 
         List<CrashFrame> frames = [];
 
-        // The exception was made after the method stopped: one that outlived a collection shows that there has been one since.
-        bool collected = runtime.Heap.GetSegmentByAddress(exception.Address)?.GetGeneration(exception.Address) is not (null or Generation.Generation0 or Generation.Unknown);
+        bool collected = thread is not null && IsCollectedSince(runtime, exception, thread);
         StaleObjects Stale(ClrMethod method, ulong address) => !collected ? StaleObjects.None
             : frames.Count > 0 || IsInterruptible(session, runtime, code, method, address) ? StaleObjects.InRegisters
             : StaleObjects.InRegistersAndStack;
@@ -122,6 +125,31 @@ internal sealed class CrashStack
         // build. It calls the method again to go on, from a stub of its own, whose name a minidump of Windows lacks.
         bool IsEmptied(ClrMethod method, ClrMethod? caller) => caller?.Name is null or "IL_STUB_AsyncResume" && !code.Compiled.BuiltForDebugging(method.Type.Module);
     }
+
+    // Whether there has been a garbage collection since the method stopped. The exception was made after that, so that one which
+    // outlived a collection shows it. A collection also takes the memory away that a thread allocates from.
+    private static bool IsCollectedSince(ClrRuntime runtime, ClrException exception, ClrThread thread)
+    {
+        ulong next = thread.AllocationContext.Start;
+        if (next == 0)
+        {
+            return true;
+        }
+
+        if (runtime.Heap.GetSegmentByAddress(exception.Address) is { } segment)
+        {
+            return segment.GetGeneration(exception.Address) is not (Generation.Generation0 or Generation.Unknown);
+        }
+
+        // A minidump of Windows does not say where the heap's segments are. With regions, what outlives a collection is in
+        // another one than what the program allocates after it.
+        return exception.Address >= next || exception.Address / SmallestRegion != next / SmallestRegion || !UsesRegions(runtime);
+    }
+
+    // The runtime's own collector uses regions since .NET 7; clrgc is the one that still has segments.
+    private static bool UsesRegions(ClrRuntime runtime) => runtime.ClrInfo is { Flavor: ClrFlavor.Core } clr
+        && ObjectHeaders.MajorVersion(DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version) >= FirstVersionWithRegions
+        && !runtime.DataTarget.EnumerateModules().Any(static m => Path.GetFileNameWithoutExtension(m.FileName.Replace('\\', '/')).Equals("clrgc", StringComparison.OrdinalIgnoreCase));
 
     // Whether a collection reports what the method that threw holds. The compiler makes all code of a debug build interruptible.
     private static bool IsInterruptible(DumpSession session, ClrRuntime runtime, CodeReader code, ClrMethod method, ulong address) =>

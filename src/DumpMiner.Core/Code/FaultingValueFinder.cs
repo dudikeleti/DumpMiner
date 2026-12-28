@@ -30,12 +30,9 @@ internal sealed class FaultingValueFinder
 {
     private const string Monitor = "System.Threading.Monitor";
 
-    // Where the elements of an array and the characters of a string start, after its length, and where a delegate keeps what it
-    // calls and the object for it.
+    // Where the elements of an array and the characters of a string start, after its length.
     private const int FirstElement = 2 * sizeof(ulong);
     private const int FirstCharacter = sizeof(ulong) + sizeof(int);
-    private const int DelegateTarget = sizeof(ulong);
-    private const int DelegateMethod = 3 * sizeof(ulong);
     private const int MaxCopies = 8;
 
     private readonly DumpSession _session;
@@ -45,6 +42,7 @@ internal sealed class FaultingValueFinder
     private readonly OriginMatcher _possible;
     private readonly CrashStack _stack;
     private readonly CallSites _calls;
+    private readonly ReturningCall _returning;
     private readonly bool _zero;
 
     // Whether the exception itself says that a value was refused.
@@ -63,6 +61,7 @@ internal sealed class FaultingValueFinder
         _origins = new OriginMatcher(runtime, _expressions, session.AsyncMethods);
         _possible = new OriginMatcher(runtime, _expressions, session.AsyncMethods, fillsGaps: true);
         _calls = new CallSites(stack, _expressions, _origins);
+        _returning = new ReturningCall(_expressions, _origins, _calls);
         _expressions.Calls = (frame, argument) => stack.Frames.Index().Where(f => ReferenceEquals(f.Item, frame)).Select(f => _calls.Passed(f.Index, argument)?.Place).FirstOrDefault();
     }
 
@@ -257,10 +256,16 @@ internal sealed class FaultingValueFinder
         int size = at == 0 && frame.NativeFlow is { } stopped ? stopped.AccessSize : 0;
         (List<FaultingCandidate> uses, bool told) = Uses(at == 0 ? _calls.Statement(failing) : _calls.Stopped(at));
         Decide(uses, at, proven: told);
+        if (Found is { Origin: Agreement.Agrees } agreed && native is not null && failing.IsOptimized && Elsewhere(agreed) is [_, ..] rivals)
+        {
+            Found = null;
+            Decide([.. rivals.Append(agreed).OrderBy(static c => c.By?.Outermost.Index)], at, proven: told);
+        }
+
         if (told && !_undecided && Found is not { Origin: Agreement.Agrees } && failing.IsOptimized && _calls.Method(failing) is { } whole)
         {
             // What the instruction says can be as true of another statement.
-            FaultingCandidate[] others = [.. Uses(whole).Candidates.Where(c => c.Shape == Agreement.Agrees && (Found is null ? c.Origin == Agreement.Agrees : IsMisplaced(c, failing)))];
+            FaultingCandidate[] others = [.. Uses(whole).Candidates.Where(c => c.Shape == Agreement.Agrees && (Found is null ? c.Origin == Agreement.Agrees : c.By?.IsMisplaced == true))];
             if (others.Length > 0)
             {
                 List<FaultingCandidate> alike = Found is { } named ? [named, .. others] : [.. others];
@@ -272,13 +277,14 @@ internal sealed class FaultingValueFinder
         if (native is not null && !told && !_undecided && Found is not { Origin: Agreement.Agrees } && (Found is null || failing.IsOptimized) && _calls.Method(failing) is { } method)
         {
             // Optimized code can run a part of one statement within another, and the map then names the other one. What the
-            // instruction agrees with anywhere in the method is more certain than what only fits it in that statement.
+            // instruction agrees with anywhere in the method is more certain than what only fits it in that statement. It is
+            // what was missing only if the map can have given its code to that one.
             FaultingCandidate? fits = Found;
             Found = null;
             (uses, told) = Uses(method);
             Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
             List<FaultingCandidate> agreeing = [.. uses.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && c.Origin == Agreement.Agrees)];
-            Decide(agreeing, at, proven: told);
+            Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
             Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && HasRival(fits, uses, failing)) ? null : fits;
             Found ??= OnlyIn(method, uses);
         }
@@ -303,6 +309,16 @@ internal sealed class FaultingValueFinder
         {
             CodePlace same = _expressions.Simplify(found.Place);
             Found = uses.Concat(Candidates).FirstOrDefault(c => c.Frame == found.Frame && _expressions.Simplify(c.Place).Is(same)) is { } first ? found with { Place = first.Place } : found;
+        }
+
+        // What else the instruction can be of: a value that another statement, of which the map can have given it to this one, got from
+        // the same place. Of a statement that the method comes to only after this one the code before the instruction would tell, but not
+        // that the value is of another call of the same method.
+        List<FaultingCandidate> Elsewhere(FaultingCandidate agreed)
+        {
+            bool tellsLater = failing.Native is { IsWhole: true } && Native?.OfCalls.Any(r => !_returning.Is(agreed.Place, r)) != true;
+            return Uses([.. (_calls.Method(failing) ?? []).Where(o => o.IsMisplaced)]).Candidates
+                .FindAll(c => c.Shape != Agreement.Contradicts && c.Origin == Agreement.Agrees && (!tellsLater || IsLeftOut(agreed, c)));
         }
 
         (List<FaultingCandidate> Candidates, bool Told) Uses(IReadOnlyList<ScopedOperation> operations)
@@ -455,23 +471,21 @@ internal sealed class FaultingValueFinder
             {
                 // Up to .NET 9 the runtime itself takes a lock, and its exception names no parameter: a lock has only one.
                 bool lockOfNull = parameter is null && i == program && _stack[i - 1] is { Method.Type.Name: Monitor };
-                List<FaultingCandidate> candidates = [];
+                List<(ScopedOperation By, ILExpression Passed)> refused = [];
                 foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(i))
                 {
                     if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && operation.Scope.IsProgram)) is { } passed)
                     {
-                        candidates.Add(Weigh(operation, passed, i, Agreement.Agrees, tested));
+                        refused.Add((operation, passed));
                     }
                 }
 
-                Decide(candidates, i, proven: true, named: !string.IsNullOrEmpty(parameter));
+                Native = tested ??= refused is [var (by, first), ..] ? _calls.Given(i, by, first)?.WhenMissing() : null;
+                Decide([.. refused.Select(r => Weigh(r.By, r.Passed, i, Agreement.Agrees, tested))], i, proven: true, named: !string.IsNullOrEmpty(parameter));
             }
 
-            if (Found is not null)
-            {
-                Native ??= tested;
-            }
-            else if (!decided)
+            Native = Found is null ? null : Native ?? tested;
+            if (Found is null && !decided)
             {
                 return;
             }
@@ -568,49 +582,18 @@ internal sealed class FaultingValueFinder
         if (fits.Missing != true)
         {
             return Distinct([fits, .. uses.Where(c => c is { Shape: not Agreement.Contradicts, Missing: not false }
-                && ((fits.Shape != Agreement.Agrees && c.Origin == Agreement.Fits) || (IsMisplaced(c, failing) && MayFit(c))))]).Count > 1;
+                && ((fits.Shape != Agreement.Agrees && c.Origin == Agreement.Fits) || (c.By?.IsMisplaced == true && MayFit(c))))]).Count > 1;
         }
 
-        return Distinct([fits, .. uses.Where(c => c.Shape >= fits.Shape && c.Origin >= fits.Origin && c.Missing != false && IsMisplaced(c, failing) && IsLeftOut(fits, c))]).Count > 1;
+        return Distinct([fits, .. uses.Where(c => c.Shape >= fits.Shape && c.Origin >= fits.Origin && c.Missing != false && c.By?.IsMisplaced == true && IsLeftOut(fits, c))]).Count > 1;
     }
 
     // Whether the instruction can have got its value from a candidate for all that is known.
     private bool MayFit(FaultingCandidate candidate) => Native is { } native && _possible.Match(candidate.Place, native) >= Agreement.Fits;
 
-    // Whether the map can give the code that needs a value to the statement a frame stopped in, though it is of another one.
-    // Optimized code can do it before a loop, or put a part of a statement that the map does not tell of after any other one.
-    private static bool IsMisplaced(FaultingCandidate candidate, CrashFrame failing)
-    {
-        if (candidate.By is not { Scope: var at, Index: var needed })
-        {
-            return false;
-        }
-
-        bool isOpen = at.Flow.IsOfOpenStatement(needed);
-        for (; at.Caller is { } caller; at = caller)
-        {
-            needed = at.CalledAt;
-            isOpen |= caller.Flow.IsOfOpenStatement(needed);
-        }
-
-        return (isOpen && !failing.IsCodeBefore(needed)) || failing.IsLeftOut(needed) || failing.IsBeforeLoopOf(needed);
-    }
-
-    // Where a frame's own code needs a candidate, or calls the method that does.
-    private static (ILFlow Flow, int Index)? Outermost(FaultingCandidate candidate)
-    {
-        if (candidate.By is not { Scope: var at, Index: var index })
-        {
-            return null;
-        }
-
-        for (; at.Caller is { } caller; at = caller)
-        {
-            index = at.CalledAt;
-        }
-
-        return (at.Flow, index);
-    }
+    // Whether the map gives the code that needs a value to the statement a frame stopped in, or can have done so.
+    private static bool MayBeCounted(FaultingCandidate candidate, CrashFrame failing) =>
+        failing.LacksMap || failing.Stopped is not (var start, var end) || (candidate.By?.Outermost is (_, var index) && index >= start && index < end) || candidate.By?.IsMisplaced == true;
 
     // The one candidate that a whole method has: nothing else in it, or in what the compiler can have put there, fits.
     private FaultingCandidate? OnlyIn(IReadOnlyList<ScopedOperation> method, List<FaultingCandidate> uses) =>
@@ -676,24 +659,33 @@ internal sealed class FaultingValueFinder
         Candidates = [.. Candidates, .. candidates];
 
         // A value that is there now was missing then only if the program wrote it since; the instruction must say so.
-        List<FaultingCandidate> possible = [.. candidates.Where(static c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && (c.Missing != false || c.Origin == Agreement.Agrees))];
+        List<FaultingCandidate> fitting = [.. candidates.Where(static c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && (c.Missing != false || c.Origin == Agreement.Agrees))];
+        List<FaultingCandidate> possible = [.. fitting.Where(c => !(c.Origin == Agreement.Agrees && Native?.OfCall is { } returned && _returning.IsAnother(c.Place, returned)))];
         List<FaultingCandidate> distinct = Distinct(possible);
-        if (WithoutCopies(Distinct(possible.Where(static c => c.Origin == Agreement.Agrees))) is [_, ..] certain)
+        if (OfCall(WithoutCopies(Distinct(possible.Where(static c => c.Origin == Agreement.Agrees)))) is [_, ..] certain)
         {
             // Of the places the instruction fits, those that do not read a value now are the ones it can have read null from. Null
-            // itself, put there by the code, is what any method that is not read can have returned as well.
+            // itself, put there by the code on one of the ways, is what any method that is not read can have returned as well.
             // Where the code itself puts null on one of the ways, only an expression that is null there has the values of all of them.
-            Found = Native is { Kind: NativeValueKind.Constant } && distinct.Exists(c => c.Origin == Agreement.Unknown && IsUnread(c)) ? null
-                : certain is [var one] ? one
+            NativeValue? none = Native?.CodeNull;
+            Found = none is not null && distinct.Exists(c => c.Origin == Agreement.Unknown && IsUnread(c)) && (none == Native || !certain.Exists(IsNone)) ? null
+                : certain is [var one] ? (none is null || one.Missing == true || (_origins.Match(one.Place, none) != Agreement.Contradicts && !IsLoaded(one.Place)) ? one : null)
                 : certain.Where(static c => c.Missing != false).ToList() is [{ Missing: true } still, .. var others] && (others.Count == 0 || IsFirst(still, others)) ? still
-                : Native is { Kind: NativeValueKind.Choice, Choices: var ways } && ways.FirstOrDefault(static w => w is { Kind: NativeValueKind.Constant, Now: 0 }) is { } none
-                    && certain.Where(c => _origins.Match(c.Place, none) == Agreement.Agrees).ToList() is [var whole] ? whole
+                : none is not null && certain.Where(IsNone).ToList() is [var whole] ? whole
                 : null;
-            _undecided = Found is null && certain.Count > 1;
+            _undecided = Found is null;
+            bool IsNone(FaultingCandidate candidate) => _origins.Match(candidate.Place, none!) == Agreement.Agrees;
+
+            // Whether the code gets a value by a load alone, whichever way it comes.
+            bool IsLoaded(CodePlace place) => _expressions.Simplify(place).Expression is ILField { Field.OfStruct: false } or ILElement;
 
             // That a variable has the object which held the value does not say that no other one had it as well. The same field
-            // of an object that is not known, which the code reads before, can be what was missing.
-            if (Found is { } agreeing && possible.TakeWhile(c => !ReferenceEquals(c, agreeing)).Any(c => c.Origin == Agreement.Fits && MayBeSame(c.Place, agreeing.Place)))
+            // of an object that is not known can be what was missing, unless the code first came to one that is still missing.
+            // Nor does that a method returned the value say which call of it did, where one that the code does not show may call it.
+            // That one can also be what put null there, unless the value of another way is that of the expression.
+            if (Found is { } agreeing && (possible.TakeWhile(c => agreeing.Missing != true || !ReferenceEquals(c, agreeing)).Any(c => c.Origin == Agreement.Fits && MayBeSame(c.Place, agreeing.Place))
+                || (failing.IsOptimized && (Native?.OfCalls.Any(r => _returning.MayBeAnother(failing, agreeing.Place, r)) == true
+                    || (none is not null && !Native!.Choices.Any(w => w != none && _origins.Match(agreeing.Place, w) == Agreement.Agrees) && MayBeFromHidden(agreeing))))))
             {
                 Found = null;
                 _undecided = true;
@@ -702,7 +694,12 @@ internal sealed class FaultingValueFinder
             return;
         }
 
-        if (distinct is [var only])
+        if (possible.Count < fitting.Count)
+        {
+            // The method returned the value to a call that the code does not show: no other expression is what that one returned.
+            Found = null;
+        }
+        else if (distinct is [var only])
         {
             Found = only.Missing == true || proven || only.Origin == Agreement.Fits || (only.Shape == Agreement.Agrees && !failing.IsOptimized) ? only : null;
         }
@@ -716,11 +713,19 @@ internal sealed class FaultingValueFinder
             Found = fits;
         }
 
-        if (Found is { Origin: Agreement.Fits, Missing: not true } likely && !proven && Native is not null && failing.IsOptimized && _expressions.Simplify(likely.Place) is var place
-            && StatementOperations.MayHide([.. _calls.Statement(failing).Where(o => !(o.Scope.Is(place.Scope) && place.Expression.NeedsCall(o.Index)))], _expressions))
+        if (Found is { Origin: not Agreement.Agrees, Missing: not true } likely && (likely.Origin == Agreement.Fits || proven) && Native is not null && failing.IsOptimized && (proven ? _returning.MayBeHidden(failing, likely.By?.Call?.Method) : MayBeFromHidden(likely)))
         {
-            // The compiler can have put a method there that the code does not name, and what only fits can be of that one.
+            // What only fits can be of a method that the compiler put there and the code does not name, and so can the call that
+            // the instruction names.
             Found = null;
+        }
+
+        // Whether the compiler can have put a method there that the code does not name, other than those that the expression calls, and
+        // those by which the code of .NET reads a collection for it.
+        bool MayBeFromHidden(FaultingCandidate candidate)
+        {
+            CodePlace place = _expressions.Simplify(candidate.Place);
+            return _returning.Possible(failing, o => o == candidate.By) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => !(o.Scope.Is(place.Scope) && place.Expression.NeedsCall(o.Index)) && (o.Scope.IsProgram || o.Call?.Method.CallsDelegate == true || !o.IsWithin(place)))], _expressions);
         }
 
         // Whether the statement always gets to the first one before the others.
@@ -760,7 +765,8 @@ internal sealed class FaultingValueFinder
         if (distinct is [var only])
         {
             // The parameter that an exception names is one of what the program called, so only the program's own calls can hide it.
-            Found = only.Missing == true || (ways is [_] && only.Origin == Agreement.Agrees) || !_calls.MayHide(failing, byProgram: named) ? only : null;
+            bool isCertain = ways is [var one] && only.Origin == Agreement.Agrees && !(failing.IsOptimized && one.OfCalls.Any(r => _returning.MayBeAnother(failing, only.Place, r)));
+            Found = only.Missing == true || isCertain || !_calls.MayHide(failing, byProgram: named) ? only : null;
         }
         else if (distinct is [{ Missing: true } first, .. var later] && _calls.Method(failing) is { } method && IsReached(first, method) && later.All(l => IsKept(first, l)))
         {
@@ -791,12 +797,23 @@ internal sealed class FaultingValueFinder
         return [.. distinct.Select(static d => d.Candidate)];
     }
 
-    // What a method returned is one of its arguments when the instruction's value came from where the argument did.
+    // What a method returned is one of its arguments when the instruction's value came from where the argument did. But where that
+    // is null which the code itself put there, a method that can also return null of its own can have put it there.
     private List<FaultingCandidate> WithoutCopies(List<FaultingCandidate> agreeing)
     {
         CodePlace[] places = [.. agreeing.Select(c => _expressions.Simplify(c.Place))];
-        return [.. agreeing.Where((_, i) => places[i].Expression is not ILCall call || !call.Arguments.Any(a => places.Any(p => p.Is(_expressions.Simplify(places[i].With(a))))))];
+        NativeValue? none = Native?.CodeNull;
+        return [.. agreeing.Where((_, i) => places[i].Expression is not ILCall call || Native?.OfCalls.Any(r => _returning.MayMake(places[i], call, r)) == true
+            || (none is not null && MayMakeNull(places[i].Scope, call)) || !call.Arguments.Any(a => places.Any(p => p.Is(_expressions.Simplify(places[i].With(a))))))];
+
+        bool MayMakeNull(CodeScope scope, ILCall call) => _expressions.Enter(scope, call) is { } callee
+            ? ExpressionReader.Returned(callee).Any(r => r.Expression is not ILArgument && _origins.Match(r, none) == Agreement.Agrees)
+            : _expressions.IsUnread(call.Method);
     }
+
+    // Of several calls of the method that returned the value, the one that passes what the native call got.
+    private List<FaultingCandidate> OfCall(List<FaultingCandidate> agreeing) => agreeing.Count > 1 && Native?.OfCall is { } returned
+        && agreeing.Where(c => _returning.Is(c.Place, returned)).ToList() is [var only] ? [only] : agreeing;
 
     // Whether the operations always get to where a candidate is needed: none before that goes on elsewhere. Of several
     // values that are missing, the first one needed is then the one that failed.
@@ -833,13 +850,13 @@ internal sealed class FaultingValueFinder
     // Whether the method can come to where another candidate is needed without passing where this one is: a test that found this
     // one to be null can go on in the middle of the statement.
     private static bool IsLeftOut(FaultingCandidate candidate, FaultingCandidate later) =>
-        Outermost(candidate) is (var flow, var at) && Outermost(later) is (var other, var index) && ReferenceEquals(flow, other) && at != index && flow.Reaches(0, index, without: at);
+        candidate.By?.Outermost is (var flow, var at) && later.By?.Outermost is (var other, var index) && ReferenceEquals(flow, other) && at != index && flow.Reaches(0, index, without: at);
 
     // Whether what a candidate was read as is of the value that it had, and not of the one that another candidate got later in
     // the same variable: the compiler uses one for several values, and what the dump has of it is the last.
     private bool IsKept(FaultingCandidate candidate, FaultingCandidate later)
     {
-        if (candidate.Place is not { Scope: { Caller: null, Frame: var frame, Flow: var flow }, Expression: var read } place || Outermost(later) is not (var at, var index) || at != flow)
+        if (candidate.Place is not { Scope: { Caller: null, Frame: var frame, Flow: var flow }, Expression: var read } place || later.By?.Outermost is not (var at, var index) || at != flow)
         {
             return true;
         }
@@ -952,10 +969,10 @@ internal sealed class FaultingValueFinder
     }
 
     // Whether the code of a call reads there of its object: how long a string or an array is, or what a delegate calls.
-    private static bool ReadsAt(CodeMember? called, long displacement, int size) => called switch
+    private bool ReadsAt(CodeMember? called, long displacement, int size) => called switch
     {
         { Type: "System.String", Name: "get_Length" or "get_Chars" } or { Type: "System.Array", Name: "get_Length" } => displacement == sizeof(ulong) && size <= sizeof(int),
-        { CallsDelegate: true } => displacement is DelegateTarget or DelegateMethod && size is 0 or sizeof(ulong),
+        { CallsDelegate: true } => size is 0 or sizeof(ulong) && (displacement == _origins.DelegateTarget || displacement == ClrDelegates.MethodOffset),
         _ => false,
     };
 

@@ -178,6 +178,28 @@ public sealed class NativeFlowTests
         Assert.Equal((NativeValueKind.Returned, "Shop.Order.Find", 0), (pointer.Kind, pointer.Target?.Method?.Name, pointer.At));
     }
 
+    [Fact]
+    public void What_was_read_from_what_a_call_returned_leads_to_what_that_call_was_passed()
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.mov(esi, 101);
+                a.call(Callee);
+                a.mov(rdi, rax);
+                a.mov(esi, 102);
+                a.call(Callee);
+                a.mov(rax, __[rax + 8]);
+                a.mov(rcx, __[rax + 0x10]);
+            });
+
+        NativeValue second = Assert.Single(flow.NearNull()!.Value.Pointer.OfCalls);
+        NativeValue first = Assert.Single(flow.Register(Rdi, second.At).OfCalls);
+
+        Assert.Equal((4, 102UL), (second.At, flow.Register(Rsi, second.At).Now));
+        Assert.Equal((1, 101UL), (first.At, flow.Register(Rsi, first.At).Now));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -319,6 +341,47 @@ public sealed class NativeFlowTests
             memory: Memory(Stack, 0x40));
 
         Assert.Equal((NativeValueKind.Exposed, 2), (flow.NearNull()!.Value.Pointer.Kind, flow.NearNull()!.Value.Pointer.At));
+    }
+
+    // The call gets the address of a struct at 8, whose second field is at 16.
+    [Theory]
+    [InlineData(true, nameof(NativeValueKind.Unknown))]
+    [InlineData(false, nameof(NativeValueKind.Constant))]
+    public void A_field_that_a_method_cleared_before_its_own_code_ran_is_what_a_call_made_of_it(bool setsUp, string kind)
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.sub(rsp, 0x40);
+                a.xor(eax, eax);
+                a.mov(__[rsp + 0x10], rax);
+                a.lea(rdi, __[rsp + 8]);
+                a.call(Callee);
+                a.mov(rax, __[rsp + 0x10]);
+                a.mov(rcx, __[rax]);
+            },
+            memory: Memory(Stack, 0x80),
+            setsUp: _ => setsUp);
+
+        Assert.Equal(kind, flow.NearNull()!.Value.Pointer.Kind.ToString());
+    }
+
+    [Theory]
+    [InlineData(0x10, nameof(NativeValueKind.Unknown))]
+    [InlineData(0x50, nameof(NativeValueKind.Passed))]
+    public void Only_beyond_the_methods_own_part_of_the_stack_is_a_value_what_the_caller_passed(int offset, string kind)
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.push(rbx);
+                a.sub(rsp, 0x38);
+                a.mov(rax, __[rsp + offset]);
+                a.mov(rcx, __[rax]);
+            },
+            memory: Memory(Stack, 0x80));
+
+        Assert.Equal(kind, flow.NearNull()!.Value.Pointer.Kind.ToString());
     }
 
     [Fact]
@@ -682,7 +745,7 @@ public sealed class NativeFlowTests
 
     // The flow of code that stopped at an instruction, the last one unless said otherwise. Registers not given hold 0.
     private static NativeFlow Stopped(Action<Assembler> write, Dictionary<string, ulong>? holding = null, RangeMemory? memory = null, bool windows = false, int? stop = null,
-        bool partial = false, bool hasStart = false, bool ownRegisters = false, StaleObjects stale = StaleObjects.None)
+        bool partial = false, bool hasStart = false, bool ownRegisters = false, StaleObjects stale = StaleObjects.None, Func<ulong, bool>? setsUp = null)
     {
         var assembler = new Assembler(64);
         write(assembler);
@@ -704,7 +767,7 @@ public sealed class NativeFlowTests
 
         registers.Set(X64Registers.Rsp, Stack);
         var code = new NativeCode(instructions, windows, Target, isWhole: !partial, hasStart);
-        return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1, ownRegisters: !partial || ownRegisters, stale);
+        return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1, ownRegisters: !partial || ownRegisters, stale, setsUp);
     }
 
     private static CallTarget? Target(Instruction instruction) => instruction.NearBranchTarget switch

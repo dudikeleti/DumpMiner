@@ -37,7 +37,7 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         if (!_running.TryGetValue(method.MethodDesc, out ILMethod? read))
         {
             read = Handle(method) is { } handle && _lookup.Reader(method.Type.Module) is { } reader && TokenLookup.Has(reader, method.MetadataToken)
-                && MethodBodyReader.ReadCode(session, method) is { } code
+                && (MethodBodyReader.ReadCode(session, method) ?? AutoAccessor.CodeOf(reader, handle)) is { } code
                     ? Create(method.Type.Module, reader, handle, code)
                     : null;
             _running.Add(method.MethodDesc, read);
@@ -51,6 +51,10 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         IsOfProgram(method.Type.Module) && Method(method) is null && MethodBodyReader.ReadCode(session, method) is null
         && (Reader(method.Type.Module) is not { } reader
             || (Handle(method) is { } handle && TokenLookup.Has(reader, method.MetadataToken) && MethodBodyReader.WhyNoIL(reader.GetMethodDefinition(handle)) is null));
+
+    /// <summary>Whether a method that code names has IL that neither the dump nor this machine has.</summary>
+    public bool Lacks(CodeMember member) => Method(member) is null
+        && (member.Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } definition) || MethodBodyReader.WhyNoIL(reader.GetMethodDefinition((MethodDefinitionHandle)definition)) is null);
 
     /// <summary>Whether a module is a file of the program: not a part of .NET, nor an assembly made while the program ran, which has no file to look for.</summary>
     public static bool IsOfProgram(ClrModule module) => !module.IsDynamic && MemberScan.IsProgram(module);
@@ -72,7 +76,7 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         var key = (module.Address, MetadataTokens.GetToken(method));
         if (!_methods.TryGetValue(key, out ILMethod? read))
         {
-            read = MethodBodyReader.ReadCode(session, Sources(module), reader, method) is { } code ? Create(module, reader, method, code) : null;
+            read = (MethodBodyReader.ReadCode(session, Sources(module), reader, method) ?? AutoAccessor.CodeOf(reader, method)) is { } code ? Create(module, reader, method, code) : null;
             _methods.Add(key, read);
         }
 
@@ -217,6 +221,11 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         : type.MetadataToken >> 24 == (int)HandleKind.TypeDefinition && _lookup.Reader(type.Module) is { } reader && TokenLookup.Has(reader, type.MetadataToken)
             ? Override(called, type.Module, reader, (TypeDefinitionHandle)MetadataTokens.EntityHandle(type.MetadataToken))
             : null;
+
+    /// <summary>The method that runs when code calls <paramref name="called"/> through the object that a constructor just made; null when that is not known.</summary>
+    public CodeMember? OverrideInNew(CodeMember called, CodeMember constructor) => constructor.Definition is (var module, var reader, { Kind: HandleKind.MethodDefinition } handle)
+        ? Override(called, module, reader, reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType())
+        : null;
 
     /// <summary>
     /// The method that an object runs when code calls <paramref name="called"/> through it and declares it as a class or an

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Reflection;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -14,7 +15,20 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal static class ClrDelegates
 {
+    /// <summary>Where a delegate keeps the address that code calls.</summary>
+    public const int MethodOffset = 24;
+
     private const string WrapperArray = "System.Delegate+Wrapper[]";
+
+    // .NET 11 put the object right before the address that code calls.
+    private const int FirstVersionWithTargetNextToMethod = 11;
+
+    /// <summary>
+    /// Where a delegate keeps the object that its method is called on, as code reads it; also when the dump does not hold the
+    /// type of a delegate.
+    /// </summary>
+    public static int TargetOffset(ClrRuntime runtime) => runtime.ClrInfo is { Flavor: ClrFlavor.Core } clr
+        && ObjectHeaders.MajorVersion(DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version) >= FirstVersionWithTargetNextToMethod ? 16 : 8;
 
     /// <summary>The fields that hold a delegate type's invocation list; null when the type is not a delegate.</summary>
     public static DelegateLayout? Layout(ClrType type)

@@ -106,6 +106,26 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         return FlowOf(body) is { } flow ? new CodeScope(caller, call.At, flow, arguments) : null;
     }
 
+    /// <summary>Whether a call by an object or a delegate runs a method; null when what it runs is not known.</summary>
+    public bool? Runs(CodeScope caller, ILCall call, ClrMethod method)
+    {
+        if (!call.ByObject || call.Arguments.IsEmpty)
+        {
+            return call.Method.Is(method);
+        }
+
+        if (!call.Method.CallsDelegate)
+        {
+            return Reached(caller, call)?.Is(method);
+        }
+
+        var target = new CodePlace(caller, call.Arguments[0]);
+        return MadeOf(target, 0)?.Method.Is(method)
+            ?? (Read(target, caller.Depth).Object is { } address && TypeAt(address) is { } type && ClrDelegates.Layout(type) is { } layout
+                && runtime.Heap.GetObject(address, type) is var made && ClrDelegates.InvocationCount(made, layout) == 1 && ClrDelegates.Method(made) is { } known
+                    ? known.MetadataToken == method.MetadataToken && known.Type.Module.Address == method.Type.Module.Address : null);
+    }
+
     private ILFlow? FlowOf(ILMethod body)
     {
         if (!_flows.TryGetValue(body, out ILFlow? flow))
@@ -382,8 +402,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         ? _memory.ReadPointer(address, out ulong holder) && holder != 0 ? Value(holder + (ulong)_memory.PointerSize, kind, TypeAt(holder) ?? StructOf(field)) : DumpValue.Unknown
         : Value(address, kind, null);
 
-    // The method and the object that a delegate was made of, when the code that made it is in sight. Of a delegate that is
-    // made once and kept, one of the values is the one that makes it.
+    // The method and the object that a delegate was made of, when the code that made it is in sight.
     private static (CodeMember Method, CodePlace Target)? MadeOf(CodePlace place, int depth)
     {
         if (depth > MaxDepth)
@@ -394,12 +413,29 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         return place.Expression switch
         {
             ILCall { Creates: true, Arguments: [var target, ILFunction { Method: var method }] } => (method, place.With(target)),
-            ILChoice { Values: var values } => values.Select(v => MadeOf(place.With(v), depth + 1)).FirstOrDefault(static m => m is not null),
+            ILChoice { Values: var values } => MadeOfOne(values),
             ILArgument argument when place.Scope.Passed(argument.Index) is { } passed && Sources(place) is [null] => MadeOf(passed, depth + 1),
             ILLocal when Sources(place) is [{ } only] => MadeOf(only, depth + 1),
             ILConversion { Value: var value } => MadeOf(place.With(value), depth + 1),
             _ => null,
         };
+
+        // One that is made once and kept is what the compiler's own field has, or what the code makes when that is empty.
+        (CodeMember, CodePlace)? MadeOfOne(ImmutableArray<ILExpression> values)
+        {
+            (CodeMember Method, CodePlace Target)? one = null;
+            foreach (ILExpression value in values.Where(static v => v is not ILField { Field.KeepsDelegate: true }))
+            {
+                if (MadeOf(place.With(value), depth + 1) is not { } made || (one is { } other && !(other.Method.Is(made.Method) && other.Target.Is(made.Target))))
+                {
+                    return null;
+                }
+
+                one ??= made;
+            }
+
+            return one;
+        }
     }
 
     /// <summary>
@@ -568,9 +604,13 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
         var target = new CodePlace(caller, call.Arguments[0]);
         return Read(target, caller.Depth).Object is { } address && TypeAt(address) is { } type ? code.Override(call.Method, type)
+            : target.Expression is ILCall { Creates: true, Method: var constructor } ? code.OverrideInNew(call.Method, constructor)
             : DeclaredTypeOf(target) is { } declared ? code.Override(call.Method, Named(declared, caller))
             : null;
     }
+
+    /// <summary>Whether the compiler may have put a method into its callers whose IL neither the dump nor this machine has.</summary>
+    public bool IsUnread(CodeMember called) => called.MayInline && code.Lacks(called);
 
     /// <summary>Whether a call by an object may run a method that a class of the program has of its own.</summary>
     public bool MayOverride(CodeMember called) => called.IsVirtual && code.MayOverride(called);

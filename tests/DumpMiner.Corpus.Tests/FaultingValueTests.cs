@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
@@ -123,6 +124,8 @@ public sealed class FaultingValueTests
 
     // The same for the other dumps, with the code that .NET 10 leaves out of a heap dump on Windows, and every version out of a
     // minidump there, taken out of a copy. The minidumps that .NET 8 and 10 write there have the maps, and lack the basic types.
+    // None of Windows tells where the heap's segments are, and so not always whether there was a garbage collection since: the
+    // finder then gives no name that would be wrong if there was one.
     [Theory]
     [MemberData(nameof(Cases))]
     public void What_was_null_is_never_named_wrong_from_a_part_of_the_code(string id)
@@ -132,16 +135,15 @@ public sealed class FaultingValueTests
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         IReadOnlyList<(ulong Start, ulong End)> basicTypes = LackingBasicTypesTests.Memory(corpusCase);
         Assert.NotEmpty(basicTypes);
+        IReadOnlyList<(ulong Start, ulong End)> segments = Segments(corpusCase);
+        Assert.NotEmpty(segments);
         IReadOnlyList<CrashResult> before = [];
-        foreach ((string path, bool withMaps, bool withBasicTypes) in ((string, bool, bool)[])[(corpusCase.DumpPath, false, true),
-            .. corpusCase.Variants.SelectMany(static v => ((string, bool, bool)[])[(v.Path, false, true), (v.Path, true, true), (v.Path, true, false)])])
+        foreach ((string path, bool withMaps, bool withBasicTypes, bool withSegments) in ((string, bool, bool, bool)[])[(corpusCase.DumpPath, false, true, true),
+            .. corpusCase.Variants.SelectMany(static v => ((string, bool, bool, bool)[])[(v.Path, false, true, true), (v.Path, true, true, true), (v.Path, true, false, true), (v.Path, true, false, false)])])
         {
             List<(ulong Start, ulong End)> away = AwayFromFrames(corpusCase, path, withMaps);
             Assert.NotEmpty(away);
-            if (!withBasicTypes)
-            {
-                away.AddRange(basicTypes);
-            }
+            away.AddRange([.. withBasicTypes ? [] : basicTypes, .. withSegments ? [] : segments]);
 
             string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
             try
@@ -157,8 +159,8 @@ public sealed class FaultingValueTests
                     AssertNamed(corpusCase, [.. crashes.Where(static c => !c.Trap)], partOfTheCode: true);
                 }
 
-                // A number is read without the basic types as well as with them.
-                if (!withBasicTypes)
+                // A number is read without the runtime's table of the basic types as well as with it.
+                if (!withBasicTypes && withSegments)
                 {
                     string other = string.Join("; ", crashes.Zip(before).Where(static c => c.First.Verdict != c.Second.Verdict).Select(static c => Shown(c.First, $"{c.First.Verdict}, and with the basic types {c.Second.Verdict}")));
                     Assert.True(other.Length == 0, other);
@@ -224,6 +226,13 @@ public sealed class FaultingValueTests
         return [.. CorpusCase.CodeAwayFromFrames(session), .. withMaps ? [] : Maps(session, all: dump != corpusCase.DumpPath)];
     }
 
+    // The runtime's records of the heap's segments, which are not read when any of one is not there.
+    private static List<(ulong Start, ulong End)> Segments(CorpusCase corpusCase)
+    {
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        return [.. session.Runtime!.Heap.Segments.Select(static s => (s.Address, s.Address + sizeof(ulong)))];
+    }
+
     // The maps from machine code to IL that .NET 8 leaves out of a heap dump of Windows, where it writes that of a method's first
     // code only. A minidump does not tell which code of a method was the first, so either all maps are taken out of one or none.
     private static IEnumerable<(ulong Start, ulong End)> Maps(DumpSession session, bool all)
@@ -257,13 +266,17 @@ public sealed class FaultingValueTests
     }
 
     // A label tells which field was null, but not of which object. The whole dump tells that, where the value can be read. An
-    // answer that starts at another place, such as the argument that the field was passed as, says it in other words.
+    // answer that starts at another place, such as the argument that the field was passed as, says it in other words. One that
+    // leaves open what the dump does not name says less, and no other thing.
     private static void AssertSame(CorpusCase corpusCase, IReadOnlyList<CrashResult> crashes)
     {
         IReadOnlyList<CrashResult> whole = _whole.GetOrAdd(corpusCase.Id, _ => Score(corpusCase, corpusCase.DumpPath));
         string other = string.Join("; ", crashes.Join(whole, static c => c.Program, static c => c.Program, static (Less, All) => (Less, All))
-            .Where(static c => c is { Less.Named: [var less, ..], All.Named: [var all, ..] } && less == all && c.Less.Expression != c.All.Expression).Select(static c => Shown(c.Less, $"{c.Less.Expression}, and in the whole dump {c.All.Expression}")));
+            .Where(static c => c is { Less.Named: [var less, ..], All.Named: [var all, ..] } && less == all && !Fits(c.Less.Expression!, c.All.Expression!)).Select(static c => Shown(c.Less, $"{c.Less.Expression}, and in the whole dump {c.All.Expression}")));
         Assert.True(other.Length == 0, $"Named otherwise: {other}");
+
+        static bool Fits(string less, string all) =>
+            Regex.IsMatch(all, $"^{Regex.Escape(less).Replace(ExpressionText.Unnamed, ".*", StringComparison.Ordinal).Replace(Regex.Escape(ExpressionText.Nameless), ".*", StringComparison.Ordinal)}$", RegexOptions.CultureInvariant);
     }
 
     private static void AssertNamed(CorpusCase corpusCase, List<CrashResult> crashes, bool partOfTheCode)
