@@ -169,7 +169,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(CriedByDelegate), () => CriedByDelegate(new LoudCrier(), null), Argument("to", "Crier.Cry").AsKey(), Argument("to", "LoudCrier.Cry"), Argument("guest")),
         Null(nameof(TurnedInSecondRun), () => TurnedInSecondRun(new Dial(), Dial.Of(2)[1], null), Argument("first", "Dial.Turn"), Argument("second", "Dial.Turn"), Argument("second").AsKey()),
         Null(nameof(WalkedToEnd), () => WalkedToEnd(new Dial { Next = new Dial() }), Field("Dial.Next").AsKey()),
-        Null(nameof(SpunByDelegate), () => SpunByDelegate(new Dial { Next = new Dial() }, null, new Dial(), 0), Argument("spare").AsKey(), Argument("near", "Dial.Spin")),
+        Null(nameof(SpunByDelegate), () => SpunByDelegate(new Dial { Next = new Dial() }, null, new Dial(), 0), Argument("spare").AsKey(), Captured("spare"), Argument("near", "Dial.Spin")),
         Null(nameof(ToldByInterface), () => ToldByInterface(new Log(), new Dial(), null, null), Argument("quiet").AsKey(), Argument("log", "MixedShapes.Told")),
         Null(nameof(ToldAndThrownAgain), () => ToldAndThrownAgain(new Log(), new Dial(), null, null), Argument("quiet").AsKey(), Argument("quiet", "MixedShapes.ToldByInterface"), Argument("log", "MixedShapes.Told")),
         Null(nameof(TakenByReference), () => TakenByReference(new Node { Next = new Node() }, new Node { Nodes = [new Node()] }), Field("Node.Numbers").AsKey()),
