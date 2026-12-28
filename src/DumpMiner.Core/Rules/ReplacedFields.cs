@@ -25,20 +25,15 @@ internal sealed class ReplacedFields(DumpSession session, ClrRuntime runtime)
     /// </summary>
     /// <param name="declaring">The type with the field.</param>
     /// <param name="field">The field.</param>
-    /// <param name="missing">The type's file, when neither the dump nor this machine has its code, so that no method can be found; null otherwise.</param>
+    /// <param name="missing">The type's file, when no method was found and neither the dump nor this machine has all code of the type; null otherwise.</param>
     public string? ReplacedBy(ClrType declaring, string field, out string? missing)
     {
         missing = null;
         MetadataReader? reader = _code.Reader(declaring.Module);
-        ILMethod[] methods = reader is not null && TokenLookup.Has(reader, declaring.MetadataToken)
-            ? [.. MethodsOf(declaring.Module, reader, (TypeDefinitionHandle)MetadataTokens.EntityHandle(declaring.MetadataToken))]
-            : [];
-        if (methods.Length == 0)
-        {
-            // Something puts the first object in the field, so there is code.
-            missing = CodeReader.IsOfProgram(declaring.Module) ? CodeTarget.FileName(declaring.Module) : null;
-            return null;
-        }
+        MethodDefinitionHandle[]? defined = reader is not null && TokenLookup.Has(reader, declaring.MetadataToken)
+            ? [.. MethodsOf(reader, (TypeDefinitionHandle)MetadataTokens.EntityHandle(declaring.MetadataToken))]
+            : null;
+        ILMethod[] methods = [.. (defined ?? []).Select(m => _code.Method(declaring.Module, reader!, m)).OfType<ILMethod>()];
 
         HashSet<int> starting = [];
         foreach (ILMethod constructor in methods.Where(static m => m.Member.Name is ".ctor" or ".cctor"))
@@ -58,28 +53,17 @@ internal sealed class ReplacedFields(DumpSession session, ClrRuntime runtime)
             }
         }
 
+        bool isLacking = defined is null || defined.Any(m => _code.Lacks(declaring.Module, reader!, m));
+        missing = isLacking && CodeReader.IsOfProgram(declaring.Module) ? CodeTarget.FileName(declaring.Module) : null;
         return null;
     }
 
     // The methods of a type and of those that the compiler made for its lambdas and async methods.
-    private IEnumerable<ILMethod> MethodsOf(ClrModule module, MetadataReader reader, TypeDefinitionHandle type)
+    private static IEnumerable<MethodDefinitionHandle> MethodsOf(MetadataReader reader, TypeDefinitionHandle type)
     {
         TypeDefinition definition = reader.GetTypeDefinition(type);
-        foreach (MethodDefinitionHandle handle in definition.GetMethods())
-        {
-            if (_code.Method(module, reader, handle) is { } method)
-            {
-                yield return method;
-            }
-        }
-
-        foreach (TypeDefinitionHandle nested in definition.GetNestedTypes().Where(n => reader.StringComparer.StartsWith(reader.GetTypeDefinition(n).Name, "<")))
-        {
-            foreach (ILMethod method in MethodsOf(module, reader, nested))
-            {
-                yield return method;
-            }
-        }
+        return definition.GetMethods().Concat(definition.GetNestedTypes()
+            .Where(n => reader.StringComparer.StartsWith(reader.GetTypeDefinition(n).Name, "<")).SelectMany(n => MethodsOf(reader, n)));
     }
 
     private bool Replaces(ILMethod method, string field)
