@@ -48,7 +48,8 @@ public static class MarkdownThreadWriter
 
         int runtime = threads.Count(t => t.ManagedThreadId is not null);
         int os = threads.Count(t => t.DebuggerIndex is not null);
-        writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"- Threads the runtime knows: {runtime}, {threads.Count(t => t is { ManagedThreadId: not null, IsAlive: false })} of them ended; operating system threads in the dump: {os}, {threads.Count(t => t.ManagedThreadId is null)} of them unknown to the runtime"));
+        int unstarted = threads.Count(t => t.IsUnstarted);
+        writer.WriteLine(string.Create(CultureInfo.InvariantCulture, $"- Threads the runtime knows: {runtime}, {threads.Count(t => t is { ManagedThreadId: not null, IsAlive: false, IsUnstarted: false })} of them ended{(unstarted == 0 ? string.Empty : string.Create(CultureInfo.InvariantCulture, $", {unstarted} not started"))}; operating system threads in the dump: {os}, {threads.Count(t => t.ManagedThreadId is null)} of them unknown to the runtime"));
         writer.WriteLine();
         writer.WriteLine("## Thread table");
         writer.WriteLine();
@@ -57,7 +58,7 @@ public static class MarkdownThreadWriter
         foreach (ThreadDetails thread in threads)
         {
             string allocation = thread.AllocationContext is { } context ? $"{context.Start}:{context.End}" : thread.ManagedThreadId is null ? string.Empty : "none";
-            string roles = string.Join(", ", [.. thread.ManagedThreadId is null ? ["no .NET thread"] : thread.IsAlive ? Array.Empty<string>() : ["ended"], .. thread.Roles.Select(r => Words(r))]);
+            string roles = string.Join(", ", [.. thread.ManagedThreadId is null ? ["no .NET thread"] : thread.IsAlive ? Array.Empty<string>() : [thread.IsUnstarted ? "not started" : "ended"], .. thread.Roles.Select(r => Words(r))]);
             string exception = thread.CurrentException is { } current ? $"{Escape(current.Type)} {current.Address}" : string.Empty;
             writer.WriteLine(string.Create(CultureInfo.InvariantCulture,
                 $"| {thread.DebuggerIndex} | {thread.ManagedThreadId} | 0x{thread.OSThreadId:x} | {thread.Address} | {thread.State} | {(thread.GcMode is { } mode ? Words(mode) : null)} | {allocation} | {thread.Domain} | {thread.LockCount} | {Apartment(thread.Apartment)} | {(thread.Name is { } name ? Escape(name) : null)} | {roles} | {exception} |"));

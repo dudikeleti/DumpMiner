@@ -94,7 +94,10 @@ public sealed record ThreadPoolCountersView
     /// <summary>The processor use the pool last measured, in percent (SOS: CPU utilization).</summary>
     public required int CpuUtilization { get; init; }
 
-    /// <summary>The worker threads that exist: running, idle, and retired but not ended (SOS: Workers Total).</summary>
+    /// <summary>
+    /// The worker threads that exist: running, idle, and retired but not ended (SOS: Workers Total). The pool counts a
+    /// worker before its thread has started, so it can be more than the workers among the pool's threads.
+    /// </summary>
     public required int WorkersTotal { get; init; }
 
     /// <summary>The worker threads running a work item (SOS: Workers Running).</summary>

@@ -532,8 +532,9 @@ public sealed record StackThread
     public required string Address { get; init; }
 
     /// <summary>
-    /// Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while. A
-    /// thread the runtime does not know is one the dump holds, so it was running.
+    /// Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while, and one
+    /// that has not started has an ID as well (<c>unstarted</c> among the state flags of its row). A thread the runtime
+    /// does not know is one the dump holds, so it was running.
     /// </summary>
     public required bool IsAlive { get; init; }
 

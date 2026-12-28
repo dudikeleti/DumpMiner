@@ -47,6 +47,7 @@ internal sealed class DedicatedWorkersScenario : Scenario
         {
             ["workers"] = Workers,
             ["workerMethod"] = "DumpMiner.Corpus.Scenarios.Workshop.PrintQueue.Work",
+            ["unstartedThread"] = PrintQueue.Spare.ManagedThreadId,
             ["pollersPerDevice"] = PollersPerDevice,
             ["pollerMethods"] = new JsonArray(
                 "DumpMiner.Corpus.Scenarios.Workshop.Devices.PollScale",

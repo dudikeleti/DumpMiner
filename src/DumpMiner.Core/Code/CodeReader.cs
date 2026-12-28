@@ -288,7 +288,8 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
     /// Whether objects that code declares as a type can run different methods when it calls <paramref name="called"/> by them,
     /// for all that the type says: those of an interface, of a class that is not the last with that method, and delegates.
     /// </summary>
-    public bool IsOpen(DeclaredType type, CodeMember called) => type is { Kind: ClrElementType.Class, Token: not 0 } && _lookup.Reader(type.Module) is { } reader
+    public bool IsOpen(DeclaredType type, CodeMember called) => type.Kind == ClrElementType.Object ? called is { IsVirtual: true, Type: "System.Object" }
+        : type is { Kind: ClrElementType.Class, Token: not 0 } && _lookup.Reader(type.Module) is { } reader
         && Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is (var module, var defining, var declared)
         && (called.CallsDelegate || (defining.GetTypeDefinition(declared).Attributes is var attributes && ((attributes & TypeAttributes.Interface) != 0
             || ((attributes & TypeAttributes.Sealed) == 0 && called.Definition is (var of, var definitions, { Kind: HandleKind.MethodDefinition } handle)

@@ -14,6 +14,8 @@ public sealed class ThreadTableTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    public static TheoryData<string> UnstartedCases => [.. CorpusCase.IdsOf("dedicated-workers")];
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Main_s_thread_is_the_one_in_the_foreground_whose_stack_starts_in_the_program_s_entry_point(string id)
@@ -73,6 +75,20 @@ public sealed class ThreadTableTests
 
         Assert.Equal(report.Threads, Assert.Single(session.Summary.Runtimes).Threads);
         Assert.Equal(report.Threads, report.Groups.Sum(g => g.Threads.Count));
+    }
+
+    [Theory]
+    [MemberData(nameof(UnstartedCases))]
+    public void A_thread_that_has_not_started_is_not_one_that_ended(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(
+            corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+        int unstarted = corpusCase.Facts["unstartedThread"]!.GetValue<int>();
+
+        ThreadDetails thread = Assert.Single(ThreadReport.Read(session, TestContext.Current.CancellationToken).ThreadList, t => t.ManagedThreadId == unstarted);
+
+        Assert.Equal(("Spare print worker", false, true, 0U), (thread.Name, thread.IsAlive, thread.IsUnstarted, thread.OSThreadId));
     }
 
     [Theory]

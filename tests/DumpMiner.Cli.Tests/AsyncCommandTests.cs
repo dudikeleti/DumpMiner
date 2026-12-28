@@ -29,7 +29,11 @@ public sealed class AsyncCommandTests
 
         ThreadPoolCountersView counters = Assert.IsType<ThreadPoolCountersView>(pool.Counters);
         Assert.Equal((ThreadPoolKind.Portable, 0), (counters.Kind, counters.WorkersIdle));
-        Assert.Equal(counters.WorkersTotal, pool.Threads.Count(t => t.Role == ThreadPoolThreadRole.Worker));
+
+        // The pool counts a worker, then makes its thread and starts it, and can do so while the dump is written.
+        ThreadReport threads = Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump);
+        int starting = threads.ThreadList.Count(t => t.StateFlags?.Contains(ThreadStateBit.Unstarted) == true);
+        Assert.InRange(counters.WorkersTotal - starting - pool.Threads.Count(t => t.Role == ThreadPoolThreadRole.Worker), 0, 1);
         WorkItemGroup group = Assert.Single(pool.Callbacks);
         Assert.Equal((WorkItemKind.Callback, pool.QueuedWorkItems), (group.Kind, group.Count));
         Assert.StartsWith("DumpMiner.Corpus.Scenarios.SyncOverAsyncScenario+", group.Callback!.Name, StringComparison.Ordinal);
@@ -50,7 +54,7 @@ public sealed class AsyncCommandTests
         HashSet<int> waiting = [.. waits.Select(w => w.WaitingThread!.ManagedThreadId)];
         HashSet<int> blocked =
         [
-            .. Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump).Groups
+            .. threads.Groups
                 .Where(g => g.Frames.Any(f => f.Name == "System.Threading.ManualResetEventSlim.Wait"))
                 .SelectMany(g => g.Threads)
                 .Select(t => t.ManagedThreadId)

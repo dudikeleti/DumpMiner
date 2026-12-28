@@ -68,7 +68,9 @@ public sealed partial class SosAgreementTests
         // The counts above the table.
         Assert.Equal(runtime.Length, SosCount(outputs[0], "ThreadCount"));
         Assert.Equal(runtime.Count(t => t.IsBackground == true), SosCount(outputs[0], "BackgroundThread"));
-        Assert.Equal(runtime.Count(t => !t.IsAlive), SosCount(outputs[0], "DeadThread"));
+        int unstarted = runtime.Count(t => !t.IsAlive && t.StateFlags!.Contains(ThreadStateBit.Unstarted));
+        Assert.Equal(unstarted, SosCount(outputs[0], "UnstartedThread"));
+        Assert.Equal(runtime.Count(t => !t.IsAlive) - unstarted, SosCount(outputs[0], "DeadThread"));
         // ThreadCount has the threads that ended and those not started yet, which the dump's summary leaves out.
         Assert.Equal(SosCount(outputs[0], "ThreadCount") - SosCount(outputs[0], "DeadThread") - SosCount(outputs[0], "UnstartedThread"), summary.Threads);
 

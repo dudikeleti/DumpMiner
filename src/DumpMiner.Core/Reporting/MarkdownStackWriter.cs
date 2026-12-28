@@ -29,7 +29,7 @@ public static class MarkdownStackWriter
         writer.WriteLine($"- Status: {Words(report.Status)}{(report.ReasonCode is { } reason ? $", {Words(reason)}" : string.Empty)}");
         if (report.Thread is { } read)
         {
-            List<string> roles = [read.IsAlive ? "running" : "ended"];
+            List<string> roles = [read.IsAlive ? "running" : report.ThreadDetails is { IsUnstarted: true } ? "not started" : "ended"];
             if (read.IsFinalizer)
             {
                 roles.Add("the finalizer thread");
