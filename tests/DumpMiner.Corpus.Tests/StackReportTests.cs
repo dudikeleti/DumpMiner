@@ -5,6 +5,7 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Reproduce;
 using DumpMiner.Symbols;
@@ -530,6 +531,37 @@ public sealed class StackReportTests
 
         Assert.True(session.Dac is not null, session.DacFailure);
         Assert.Null(session.Dac.IlOffset(0));
+    }
+
+    // The map of the code that a method has now is read at once, and only that of older code byte by byte.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_map_from_code_to_IL_is_what_the_library_says_of_each_byte(string id)
+    {
+        const int MaxMethods = 25;
+        const ulong MaxSize = 4096;
+        var corpusCase = CorpusCase.Load(id);
+        using DumpSession session = Open(corpusCase);
+        if (session.Dac is not { } dac)
+        {
+            return;
+        }
+
+        IEnumerable<ulong> stops = session.Runtime!.Threads.SelectMany(static t => t.EnumerateStackTrace().Take(100)).Where(static f => f.Method is not null).Select(static f => f.InstructionPointer);
+        foreach ((ulong stop, (ulong start, ulong size)) in stops.Select(s => (s, NativeCode.Regions(session, s) is [var first, ..] ? first : default)).DistinctBy(static c => c.Item2)
+            .Where(static c => c.Item2.Size is > 0 and <= MaxSize).Take(MaxMethods))
+        {
+            List<(ulong Start, int Offset)> expected = [];
+            for (ulong address = start; address < start + size; address++)
+            {
+                if (dac.IlOffsets(address, 1, stop) is [var at] && (expected.Count == 0 || expected[^1].Offset != at.Offset))
+                {
+                    expected.Add(at);
+                }
+            }
+
+            Assert.Equal(expected, dac.IlOffsets(start, size, stop));
+        }
     }
 
     private static DumpSession Open(CorpusCase corpusCase) =>
