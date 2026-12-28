@@ -290,11 +290,11 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
 
     /// <summary>
     /// The methods that can run when code calls <paramref name="called"/> by an object; null when that is not known, as for what
-    /// calls a delegate, and for a method that classes of .NET can override.
+    /// calls a delegate, and for a method that a class of .NET has which any class can derive from.
     /// </summary>
     public IReadOnlyList<CodeMember>? Overrides(CodeMember called) => called.CallsDelegate ? null
         : !called.IsVirtual ? [called]
-        : called.Definition is (var module, var reader, { Kind: HandleKind.MethodDefinition } handle) && IsOfProgram(module)
+        : called.Definition is (var module, var reader, { Kind: HandleKind.MethodDefinition } handle)
             && Overrides(called, module, reader, reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType()).ToArray() is [_, ..] all && all.OfType<CodeMember>().ToArray() is var found && found.Length == all.Length
                 ? found
                 : null;

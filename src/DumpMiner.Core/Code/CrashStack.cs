@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
@@ -68,12 +69,18 @@ internal sealed class CrashStack
         string? runtimeFrame = above < 0 ? null : walked[above].FrameName;
 
         NativeCode? native = NativeCode.At(session, runtime, thrower.Type.Module, first.InstructionPointer + 1, returns: true);
-        ulong? refused = Refused(session, runtime, first.InstructionPointer, native, runtimeFrame);
+        ulong? refused = Refused(session, runtime, code, first.InstructionPointer, native, runtimeFrame);
         if (runtimeFrame == ThreadWalk.FaultFrameName && above + 1 < walked.Length && walked[above + 1].InstructionPointer == live[at].InstructionPointer)
         {
             switch (ThreadWalk.Faulted(walked[above + 1], session.Dac))
             {
                 case true:
+                    refused = live[at].InstructionPointer;
+                    break;
+                case false:
+                    refused = null;
+                    break;
+                case null when refused is null && native is not null && !MayFollowStub(session, runtime, code, native, live[at].InstructionPointer):
                     refused = live[at].InstructionPointer;
                     break;
                 case null when refused is null:
@@ -161,7 +168,7 @@ internal sealed class CrashStack
     /// The instruction that was refused, by the address that the exception kept; null when that is inside a call. Since
     /// .NET 9 it is where the instruction starts, and before that the byte ahead of it, as it is of the end of a call.
     /// </summary>
-    private static ulong? Refused(DumpSession session, ClrRuntime runtime, ulong kept, NativeCode? native, string? runtimeFrame)
+    private static ulong? Refused(DumpSession session, ClrRuntime runtime, CodeReader code, ulong kept, NativeCode? native, string? runtimeFrame)
     {
         // Of a part of the code, only that a call ends there can be seen, and the frame on the stack tells more.
         if (native is null || (!native.IsWhole && runtimeFrame is not null))
@@ -179,12 +186,18 @@ internal sealed class CrashStack
         bool startsNext = native.IndexOf(kept + 1) >= 0;
         if (native.IndexOf(kept) is >= 0 and var index && !(startsNext && native.Instructions[index].Length == 1))
         {
-            return kept;
+            // Outside of Windows it is also where a call ends that led to a stub.
+            return session.Target.DataReader.TargetPlatform != OSPlatform.Windows && native.IndexBefore(kept) is >= 0 and var last && native.IsCall(last) && TailCalls.MayEndInStub(runtime, code, native, last) ? null : kept;
         }
 
         bool endsCall = native.IndexBefore(kept + 1) is >= 0 and var before && native.IsCall(before);
         return endsCall || (native.IsWhole && !startsNext) ? null : startsNext ? kept + 1 : kept;
     }
+
+    // Whether a call ends at an address that can have led to a stub which finds the method of an interface: outside of Windows,
+    // the runtime then keeps the address as if the method's own instruction there was refused.
+    private static bool MayFollowStub(DumpSession session, ClrRuntime runtime, CodeReader code, NativeCode native, ulong address) =>
+        session.Target.DataReader.TargetPlatform == OSPlatform.Windows || native.IndexBefore(address) is not (>= 0 and var last) || !native.IsCall(last) || TailCalls.MayEndInStub(runtime, code, native, last);
 
     /// <summary>
     /// The frame that called the one at a position. The code of a handler runs as a method of its own above the frame of

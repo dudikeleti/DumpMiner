@@ -37,10 +37,22 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
         foreach (ulong entry in entries.Keys) away.Add((entry, entry + 8));
         foreach (var t in types.Where(static t => t.Kind.IsPrimitive)) away.Add((t.MethodTable, t.MethodTable + 64));
     }
+    if (o.Contains("segments")) foreach (var g in rt.Heap.Segments) away.Add((g.Address, g.Address + 8));
     if (o.Contains("cells")) foreach (ulong stop in stops)
     {
         byte[] w = new byte[30]; int n = m.Read(stop - 15, w);
         for (int i = 0; i + 6 <= n; i++) if (w[i] == 0xFF && w[i + 1] == 0x15) { ulong t = stop - 15 + (ulong)i + 6 + (ulong)(long)BitConverter.ToInt32(w, i + 2); away.Add((t, t + 8)); }
+    }
+    if (o.Contains("odd") || o.Contains("even"))
+    {
+        SortedSet<ulong> cells = [];
+        foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
+        {
+            byte[] w = new byte[size]; int n = m.Read(start, w);
+            for (int i = 0; i + 6 <= n; i++) if (w[i] == 0xFF && w[i + 1] is 0x15 or 0x25) { ulong t = start + (ulong)i + 6 + (ulong)(long)BitConverter.ToInt32(w, i + 2); if (t % 8 == 0 && m.ReadPointer(t, out _)) cells.Add(t); }
+        }
+        int at = 0, k = o.Contains("odd") ? 1 : 0; foreach (ulong t in cells) if (at++ % 2 == k) away.Add((t, t + 8));
+        Console.WriteLine($"cells {cells.Count}");
     }
     if (o.Contains("fields"))
     {

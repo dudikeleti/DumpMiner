@@ -82,10 +82,19 @@ internal static class AutoAccessor
         }
     }
 
-    /// <summary>Whether an attribute is of a type that another module defines, by its namespace and name.</summary>
-    public static bool IsNamed(MetadataReader reader, CustomAttributeHandle attribute, string space, string name) =>
-        reader.GetCustomAttribute(attribute).Constructor is { Kind: HandleKind.MemberReference } constructor
-        && reader.GetMemberReference((MemberReferenceHandle)constructor).Parent is { Kind: HandleKind.TypeReference } parent
-        && reader.GetTypeReference((TypeReferenceHandle)parent) is var type
-        && reader.StringComparer.Equals(type.Namespace, space) && reader.StringComparer.Equals(type.Name, name);
+    /// <summary>Whether an attribute is of a type, by its namespace and name.</summary>
+    public static bool IsNamed(MetadataReader reader, CustomAttributeHandle attribute, string space, string name)
+    {
+        EntityHandle constructor = reader.GetCustomAttribute(attribute).Constructor;
+        EntityHandle type = constructor.Kind == HandleKind.MemberReference ? reader.GetMemberReference((MemberReferenceHandle)constructor).Parent
+            : reader.GetMethodDefinition((MethodDefinitionHandle)constructor).GetDeclaringType();
+        return type.Kind switch
+        {
+            HandleKind.TypeReference when reader.GetTypeReference((TypeReferenceHandle)type) is var reference => Is(reference.Namespace, reference.Name),
+            HandleKind.TypeDefinition when reader.GetTypeDefinition((TypeDefinitionHandle)type) is var definition => Is(definition.Namespace, definition.Name),
+            _ => false,
+        };
+
+        bool Is(StringHandle ofSpace, StringHandle ofName) => reader.StringComparer.Equals(ofSpace, space) && reader.StringComparer.Equals(ofName, name);
+    }
 }

@@ -262,6 +262,22 @@ public sealed class CorpusCase
         return away;
     }
 
+    /// <summary>The cells that the methods on the threads' stacks call other methods through, each with its address, in order.</summary>
+    internal static IReadOnlyCollection<ulong> CellsOfCalls(DumpSession session)
+    {
+        SortedSet<ulong> cells = [];
+        foreach (ClrStackFrame frame in session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method?.Type is not null).DistinctBy(static f => f.InstructionPointer))
+        {
+            if (NativeCode.At(session, session.Runtime, frame.Method!.Type.Module, frame.InstructionPointer, returns: true) is { } code)
+            {
+                cells.UnionWith(Enumerable.Range(0, code.Instructions.Count).Where(code.IsCall).Select(i => code.Target(i)?.Cell).OfType<string>()
+                    .Select(static c => ulong.Parse(c.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
+            }
+        }
+
+        return cells;
+    }
+
     /// <summary>The IL of the program's methods that no thread is in, which a dump has only by chance: where it shares a page with other memory.</summary>
     internal static List<(ulong Start, ulong End)> IntermediateCodeAwayFromFrames(DumpSession session)
     {

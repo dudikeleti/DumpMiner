@@ -142,6 +142,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return Agreement.Contradicts;
         }
 
+        if (value is { Kind: NativeValueKind.Returned, Displacement: 0, Target: null or { Method: null, Helper: null } } && place.Expression is ILField or ILElement && IsGivenBack(place, byObject: value.Target is null))
+        {
+            return Gap;
+        }
+
         switch (place.Expression)
         {
             case ILConversion { Boxes: false, Value: var converted }:
@@ -208,6 +213,22 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
     }
 
+    // Whether the code can have a field or an element from a method that it calls, such as a getter, and not read it itself.
+    private bool IsGivenBack(CodePlace place, bool byObject)
+    {
+        CodePlace simple = expressions.Simplify(place);
+        int at = place.Expression.At;
+        for (CodeScope? scope = place.Scope; scope is not null; at = scope.CalledAt, scope = scope.Caller)
+        {
+            if (scope.Flow.CallAt(at) is { } call && (call.Method.IsLookedUp || !byObject) && expressions.Simplify(new CodePlace(scope, call)).Is(simple))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     // Code that is not optimized reads a field of an object, or an element of an array, right where the expression needs it: only
     // variables are in a place whose address a call can have.
     private static bool IsReadInPlace(ILExpression expression) => expression switch
@@ -251,7 +272,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     {
         if (PointedTo(address) is { } pointed)
         {
-            return Match(pointed, value, depth + 1);
+            // The code can have the address of a field, and read by that alone.
+            Agreement found = Match(pointed, value, depth + 1);
+            return found == Agreement.Contradicts && value is { Kind: NativeValueKind.Loaded, Index: null, Base: { Kind: NativeValueKind.Computed, Index: null, Base: { } inside } computed }
+                ? Match(pointed, value with { Base = inside, Displacement = value.Displacement + computed.Displacement }, depth + 1)
+                : found;
         }
 
         if (depth > MaxDepth || value.Kind != NativeValueKind.Loaded)
@@ -285,7 +310,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         Agreement found = Best(ExpressionReader.Sources(place).Select(source => source is { } written ? OrGotBack(Match(written, value, depth + 1), written.Scope, written.Expression.At, place.Expression.At, value)
             : place.Expression is not ILArgument argument ? (value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees : Agreement.Contradicts)
             : place.Scope.Passed(argument.Index) is { } passed ? Best([OrGotBack(Match(passed, value, depth + 1), passed.Scope, passed.Expression.At, place.Scope.CalledAt, value), argument.Index == 0 ? Target(place.Scope, value, depth) : Agreement.Contradicts])
-            : place.Scope.Caller is not { } caller ? OrGotBack(Argument(place.Scope, argument.Index, value), place.Scope, null, place.Expression.At, value)
+            : place.Scope.Caller is not { } caller ? OrGotBack(OrLater(Argument(place.Scope, argument.Index, value), place.Scope, argument.Index, value, depth), place.Scope, null, place.Expression.At, value)
             : caller.Flow.CallAt(place.Scope.CalledAt) is { Creates: true, Method: { OfStruct: false } constructor } ? Created(caller, constructor, value)
             : Agreement.Unknown));
 
@@ -316,6 +341,19 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         value.Kind == NativeValueKind.Loaded && !called.Flow.Method.Member.IsStatic && called.Caller is { } caller && caller.Flow.CallAt(called.CalledAt) is { ByObject: true, Method.CallsDelegate: true, Arguments: [var function, ..] }
             ? Loaded(new CodePlace(caller, function), DelegateTarget, value, depth, LoadBase.Object)
             : Agreement.Contradicts;
+
+    // A method that calls itself last starts again with other arguments, and an instruction of it then runs with what each run got.
+    private Agreement OrLater(Agreement found, CodeScope scope, int index, NativeValue value, int depth)
+    {
+        if (found != Agreement.Contradicts || !scope.HasFrame || !scope.Frame.IsOptimized)
+        {
+            return found;
+        }
+
+        (IReadOnlySet<int> arguments, IReadOnlyList<CodePlace> written) = expressions.Later(scope, index);
+        Agreement later = Best([.. arguments.Select(a => Argument(scope, a, value)), .. written.Select(w => Match(w, value, depth + 1))]);
+        return later > Agreement.Fits ? Agreement.Fits : later;
+    }
 
     private static Agreement Argument(CodeScope scope, int index, NativeValue value)
     {
@@ -478,17 +516,29 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return Address(value) is { } from && expressions.AddressOf(field) is { } address ? from == address ? Agreement.Agrees : Agreement.Contradicts
-            : !IsShared(scope.Frame) && IsOfArgument(value) ? Agreement.Contradicts
+            : !IsShared(scope.Frame) && IsOfArgument(scope, value) ? Agreement.Contradicts
             : Gap;
     }
 
     // Whether a value was read out of an object that the method was given: a static field is only found that way in code
-    // that instantiations share, from what it is given of its type parameters.
-    private static bool IsOfArgument(NativeValue value)
+    // that instantiations share, from what it is given of its type parameters, and in code that got the place of the field back
+    // after it waited.
+    private static bool IsOfArgument(CodeScope scope, NativeValue value)
     {
+        CodeScope outermost = scope;
+        while (outermost.Caller is { } caller)
+        {
+            outermost = caller;
+        }
+
         NativeValue at = value;
         while (at is { Kind: NativeValueKind.Loaded or NativeValueKind.Computed, Base: { } inner })
         {
+            if (IsGotBack(outermost, at))
+            {
+                return false;
+            }
+
             at = inner;
         }
 

@@ -22,9 +22,12 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
     private readonly HashSet<string> _overridden = new(StringComparer.Ordinal);
     private ILookup<(ulong Module, int Token), (ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type)>? _derived;
 
+    // By module of .NET, the types that derive from each of its types or implement it.
+    private readonly Dictionary<ulong, ILookup<TypeDefinitionHandle, TypeDefinitionHandle>> _ofFramework = [];
+
     /// <summary>
     /// A class or an interface and all that derive from it or implement it, whether or not the program made an object of them;
-    /// none when not all of them are known, and for a type of .NET that any class could derive from.
+    /// none when not all of them are known, as for a type of .NET that any class could derive from.
     /// </summary>
     public IReadOnlyList<(ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type)> With(ClrModule module, MetadataReader reader, TypeDefinitionHandle type)
     {
@@ -35,7 +38,7 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
 
         if (!MemberScan.IsProgram(module))
         {
-            return [];
+            return WithOfFramework(module, reader, type);
         }
 
         _derived ??= Find();
@@ -58,6 +61,55 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
         }
 
         return found;
+    }
+
+    // Only code of its own module can derive from a type of .NET that no other sees.
+    private IReadOnlyList<(ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type)> WithOfFramework(ClrModule module, MetadataReader reader, TypeDefinitionHandle type)
+    {
+        if (module.IsDynamic || IsVisible(reader, type))
+        {
+            return [];
+        }
+
+        if (!_ofFramework.TryGetValue(module.Address, out ILookup<TypeDefinitionHandle, TypeDefinitionHandle>? derived))
+        {
+            Dictionary<EntityHandle, TypeDefinitionHandle?> known = [];
+            _ofFramework[module.Address] = derived = reader.TypeDefinitions
+                .SelectMany(t => Above(reader, reader.GetTypeDefinition(t)).Select(a => (Base: InModule(a), Type: t))).Where(static t => t.Base is not null).ToLookup(static t => t.Base!.Value, static t => t.Type);
+
+            TypeDefinitionHandle? InModule(EntityHandle above)
+            {
+                if (!known.TryGetValue(above, out TypeDefinitionHandle? definition))
+                {
+                    known[above] = definition = above.Kind != HandleKind.TypeReference && code.Definition(module, reader, above) is (var defining, _, var found) && defining.Address == module.Address ? found : null;
+                }
+
+                return definition;
+            }
+        }
+
+        List<TypeDefinitionHandle> with = [type];
+        HashSet<TypeDefinitionHandle> seen = [type];
+        for (int i = 0; i < with.Count; i++)
+        {
+            with.AddRange(derived[with[i]].Where(seen.Add));
+        }
+
+        return [.. with.Select(t => (module, reader, t))];
+    }
+
+    // Whether another module can name a type, or is one that this module lets see all of its types.
+    private static bool IsVisible(MetadataReader reader, TypeDefinitionHandle type)
+    {
+        for (TypeDefinitionHandle at = type; !at.IsNil; at = reader.GetTypeDefinition(at).GetDeclaringType())
+        {
+            if ((reader.GetTypeDefinition(at).Attributes & TypeAttributes.VisibilityMask) is TypeAttributes.NotPublic or TypeAttributes.NestedPrivate or TypeAttributes.NestedAssembly or TypeAttributes.NestedFamANDAssem)
+            {
+                return !reader.IsAssembly || reader.GetAssemblyDefinition().GetCustomAttributes().Any(a => AutoAccessor.IsNamed(reader, a, "System.Runtime.CompilerServices", "InternalsVisibleToAttribute"));
+            }
+        }
+
+        return true;
     }
 
     /// <summary>Whether a class of the program can have a method of its own that runs when code calls this one by an object.</summary>

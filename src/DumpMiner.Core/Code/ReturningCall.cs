@@ -94,6 +94,15 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
             operation.Outermost is (var flow, var index) && (index == failed || !flow.Reaches(0, index, without: failed));
     }
 
+    /// <summary>
+    /// Whether the method can have failed on a way that does not lead to where a value is needed, in one that the compiler put
+    /// there and the code does not name: that the value is missing then does not say that the method came to where it is needed.
+    /// </summary>
+    /// <param name="failing">The frame whose code it is.</param>
+    /// <param name="by">The operation that needs the value.</param>
+    public bool MayBeElsewhere(CrashFrame failing, ScopedOperation by) => by.Outermost is var (flow, needed)
+        && (Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => o.Outermost.Index is var index && index != needed && !flow.Reaches(index, needed) && !flow.Reaches(needed, index))], expressions));
+
     /// <summary>The operations that the failing instruction can be of: those of the whole method where the statement lacks what it is of; null when they are not known.</summary>
     /// <param name="failing">The frame whose instruction it is.</param>
     /// <param name="isNeeded">Tells what the instruction is of.</param>
