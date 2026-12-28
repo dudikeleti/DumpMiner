@@ -6,12 +6,15 @@ using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Native;
+using Iced.Intel;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
 public sealed class ThreadWalkTests
 {
+    private const int LongestInstruction = 15;
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     public static TheoryData<string> Crashes => CorpusCase.CrashIds("crash-programs-");
@@ -251,7 +254,11 @@ public sealed class ThreadWalkTests
                     {
                         unknown.Add(where);
                     }
-                    else if (told != ThreadWalk.Faulted(frames[i], session.Dac))
+                    else if (ThreadWalk.Faulted(frames[i], session.Dac) is not { } kept)
+                    {
+                        unknown.Add(where);
+                    }
+                    else if (told != kept)
                     {
                         wrong.Add($"{where} is told as {told}");
                     }
@@ -265,7 +272,9 @@ public sealed class ThreadWalkTests
 
     // The exception keeps where each method was: the instruction that was refused, or a place inside the call that did not
     // return. The walk gives where that call returns to instead, so the two are the same only for the former, and the code
-    // before that can belong to another statement. Before .NET 9 the exception keeps the byte before the former too.
+    // before that can belong to another statement. Before .NET 9 the exception keeps the byte before the former too. Outside of
+    // Windows it keeps where the call returns to also when the stub that finds the method of an interface was refused, and the
+    // instruction there reads nothing through null then, but for one method that was given two nulls.
     [Theory]
     [MemberData(nameof(AllCrashes))]
     public void The_line_of_a_crash_is_the_one_that_the_exception_kept(string id)
@@ -292,7 +301,8 @@ public sealed class ThreadWalkTests
             bool ofInstruction = ofFault && read == frames[at].InstructionPointer;
             refused += ofInstruction ? 1 : 0;
             inHelper += ofFault && !ofInstruction ? 1 : 0;
-            Assert.True(read == kept.InstructionPointer || (ofInstruction && corpusCase.RuntimeMajorVersion < 9 && read == kept.InstructionPointer + 1),
+            Assert.True(read == kept.InstructionPointer || (ofInstruction && corpusCase.RuntimeMajorVersion < 9 && read == kept.InstructionPointer + 1)
+                || (!OperatingSystem.IsWindows() && ofFault && !ofInstruction && read == kept.InstructionPointer - 1 && (method.Name == "Told" || !ReadsThroughNull(frames[at]))),
                 $"Thread {thread.ManagedThreadId}, {method.Signature}: read at {read:x}, and the exception kept {kept.InstructionPointer:x}.");
 
             // The whole report takes long to read: only where the byte before belongs to other IL.
@@ -311,6 +321,15 @@ public sealed class ThreadWalkTests
             Assert.NotEqual(0, refused);
             Assert.NotEqual(0, inHelper);
         }
+    }
+
+    private static bool ReadsThroughNull(ClrStackFrame frame)
+    {
+        byte[] code = new byte[LongestInstruction];
+        frame.Thread!.Runtime.DataTarget.DataReader.Read(frame.InstructionPointer, code);
+        X64Registers registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(frame.Context));
+        return new InstructionInfoFactory().GetInfo(Decoder.Create(64, code, frame.InstructionPointer).Decode()).GetUsedMemory()
+            .Any(used => used.Access is not (OpAccess.None or OpAccess.NoMemAccess) && used.TryGetVirtualAddress(0, out ulong at, registers.TryGetOperand) && at < NativeFaults.NullPage);
     }
 
     private static ulong? Register(string architecture, ReadOnlySpan<byte> context, string name) =>

@@ -68,9 +68,9 @@ internal static class RefusedInstruction
         }
 
         bool? inStub = marked ? IsInStub(memory, registers, first) : null;
-        if (inStub is { } told)
+        if (inStub == false)
         {
-            return !told;
+            return true;
         }
 
         // The runtime passes on what happens in a stub, which reads the object of the call, and in the helpers that write
@@ -78,14 +78,15 @@ internal static class RefusedInstruction
         List<(Register Base, ulong? Address)> accesses = next is { } instruction ? Accesses(instruction, registers) : [];
         Register? pointer = accesses.Where(static a => a.Address < NativeFaults.NullPage).Select(static a => (Register?)a.Base).FirstOrDefault();
         bool own = pointer is not null;
-        if (!own && !certain && (next is null || accesses.Exists(a => a.Address is not { } at || !memory.Read(at, out byte _))))
+        if (!own && !certain && inStub is null && (next is null || accesses.Exists(a => a.Address is not { } at || !memory.Read(at, out byte _))))
         {
             return null;
         }
 
         if (marked)
         {
-            return !own ? false : IsLostByCalls(pointer!.Value, windows) ? true : null;
+            // A method that returned can have left the registers of a stub that it went through itself.
+            return !own ? false : IsLostByCalls(pointer!.Value, windows) ? true : inStub == true && ways.All(w => IsThroughCell(w[^1], registers)) ? false : null;
         }
 
         Register[] missing = [.. calls.SelectMany(IEnumerable<Register> (c) => c.Helper is { } helper && Contains(helper, "ByRef") ? [Register.RSI, Register.RDI]
@@ -118,6 +119,10 @@ internal static class RefusedInstruction
                     ? true : null
             : null;
     }
+
+    // Whether a call is one of an interface: it passes its stub where it reads the address of the stub from.
+    private static bool IsThroughCell(in Instruction call, X64Registers registers) => call.Op0Kind == OpKind.Memory
+        && call.TryGetVirtualAddress(operand: 0, elementIndex: 0, out ulong cell, registers.TryGetOperand) && cell == registers.ValueOf(Register.R11);
 
     // Whether a register has what the code puts there for the call before an address. It has something else when the method
     // came to the address by a jump around the call. Null when the code does not tell.
