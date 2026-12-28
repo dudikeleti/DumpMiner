@@ -62,7 +62,8 @@ internal sealed class FaultingValueFinder
         _possible = new OriginMatcher(runtime, _expressions, session.AsyncMethods, fillsGaps: true);
         _calls = new CallSites(stack, _expressions, _origins);
         _returning = new ReturningCall(_expressions, _origins, _calls);
-        _expressions.Calls = (frame, argument) => stack.Frames.Index().Where(f => ReferenceEquals(f.Item, frame)).Select(f => _calls.Passed(f.Index, argument)?.Place).FirstOrDefault();
+        _expressions.Changes.CalledBy = frame => stack.Frames.TakeWhile(f => !ReferenceEquals(f, frame));
+        _expressions.Passed = _calls.Read;
     }
 
     /// <summary>The candidates that the last search weighed, in the order the statement uses them.</summary>
@@ -166,7 +167,7 @@ internal sealed class FaultingValueFinder
             Sources = trace.Sources,
             From = trace.From,
             Basis = basis.Count == 0 ? [FaultingValueBasis.OnlyCandidate] : basis,
-            SetSince = found.Missing == false,
+            SetSince = _expressions.ReadNow(found.Place).IsMissing(_session.Target.DataReader, _zero) == false,
         };
         return (value, trace.Place, trace.Origin is { } origin ? new MissingOrigin(origin, Failed(found.Place, trace.Last)) : null);
     }
@@ -336,7 +337,11 @@ internal sealed class FaultingValueFinder
                         : throughCall ? ThroughCall(operation, native?.Displacement)
                         : only is not null ? Agreement.Agrees
                         : native?.Displacement is { } displacement ? Shape(operation, displacement, size) : Agreement.Unknown;
-                    candidates.Add(Weigh(operation, pointer, at, shape, Native));
+                    FaultingCandidate candidate = Weigh(operation, pointer, at, shape, Native);
+                    if (candidate.Missing == true || !IsOwnState(operation, pointer) || candidate.Origin >= Told(operation) || (Native is not null && _possible.Match(candidate.Place, Native) >= Told(operation)))
+                    {
+                        candidates.Add(candidate);
+                    }
                 }
             }
 
@@ -358,7 +363,7 @@ internal sealed class FaultingValueFinder
         ILExpression value = Computed(needed);
         return depth < MaxCopies && (value switch
         {
-            ILCall call => call.Creates || (_expressions.ReturnsItsObject(scope, call) && IsThere(scope, call.At, call.Arguments[0], depth)),
+            ILCall call => call.Creates || _expressions.GivesEnumerator(scope, call) || (_expressions.ReturnsItsObject(scope, call) && IsThere(scope, call.At, call.Arguments[0], depth)),
             ILArgument argument when scope.Caller is { } caller => (caller.Flow.CallAt(scope.CalledAt) is { Creates: true } && argument.Index == 0)
                 || (scope.Flow.HasOneValue(argument) && scope.Passed(argument.Index) is { } passed && ReferenceEquals(passed.Scope, caller) && IsThere(caller, scope.CalledAt, passed.Expression, depth + 1)),
             ILLocal => ExpressionReader.Sources(new CodePlace(scope, value), (tested, isSet) => isSet && ILExpression.Same(tested, value)) is [_, ..] sources
@@ -594,6 +599,28 @@ internal sealed class FaultingValueFinder
     // Whether the instruction can have got its value from a candidate for all that is known.
     private bool MayFit(FaultingCandidate candidate) => Native is { } native && _possible.Match(candidate.Place, native) != Agreement.Contradicts;
 
+    // Whether code of .NET needs what an object of its own keeps for that code alone. It is there, unless something speaks for it.
+    private static bool IsOwnState(ScopedOperation operation, ILExpression needed)
+    {
+        CodePlace? from = operation.Place(needed);
+        for (int i = 0; i < MaxCopies && from is { Scope: { IsProgram: false } scope } at; i++)
+        {
+            ILExpression value = at.Expression.Unconverted;
+            if (value is ILField { Target: not null, Field.IsHidden: true })
+            {
+                return true;
+            }
+
+            from = scope.Flow.OnlyValue(value) is { } only ? at.With(only) : value is ILArgument argument ? scope.Passed(argument.Index) : null;
+        }
+
+        return false;
+    }
+
+    // How sure it must be that a value came from such an object. Where the method of .NET itself stopped, its object is what the
+    // instruction is most likely of; the code that it gave to another method is used there with objects that are all right.
+    private static Agreement Told(ScopedOperation operation) => operation.Scope.Caller is null ? Agreement.Fits : Agreement.Agrees;
+
     // Whether the map gives the code that needs a value to the statement a frame stopped in, or can have done so.
     private static bool MayBeCounted(FaultingCandidate candidate, CrashFrame failing) =>
         failing.LacksMap || failing.Stopped is not (var start, var end) || (candidate.By?.Outermost is (_, var index) && index >= start && index < end) || candidate.By?.IsMisplaced == true;
@@ -689,10 +716,10 @@ internal sealed class FaultingValueFinder
             // of an object that is not known can be what was missing, unless the code first came to one that is still missing.
             // Nor does that a method returned the value say which call of it did, where one that the code does not show may call it.
             // That one can also be what put null there, also where the value of another way is that of the expression: it can
-            // get the same object.
+            // get the same object. When the dump shows that object missing, the code did not come past the operation that needs it.
             if (Found is { } agreeing && (possible.TakeWhile(c => agreeing.Missing != true || !ReferenceEquals(c, agreeing)).Any(c => c.Origin == Agreement.Fits && MayBeSame(c.Place, agreeing.Place))
                 || (failing.IsOptimized && (Native?.OfCalls.Any(r => _returning.MayBeAnother(failing, agreeing.Place, r)) == true
-                    || (none is not null && _returning.MayBeFromHidden(failing, agreeing.Place, agreeing.By))))))
+                    || (none is not null && _returning.MayBeFromHidden(failing, agreeing.Place, agreeing.By, agreeing.Missing == true))))))
             {
                 Found = null;
                 _undecided = true;

@@ -35,6 +35,9 @@ internal sealed class NativeCode
 
     // No field, element or variable is further from where an instruction reads it.
     private const long MaxDisplacement = 1 << 24;
+
+    // The system gives a program no memory at the lowest addresses.
+    private const ulong MaxNumber = 0xffff;
     private const string ThrowHelpers = "Internal.Runtime.CompilerHelpers.ThrowHelpers.";
 
     private static readonly FrozenSet<Mnemonic> s_basic = FrozenSet.ToFrozenSet(
@@ -57,6 +60,7 @@ internal sealed class NativeCode
     private readonly int[] _reads;
     private readonly Func<Instruction, CallTarget?> _targets;
     private readonly int[] _arguments;
+    private bool? _mayGuess;
 
     /// <summary>Creates the code from its instructions.</summary>
     /// <param name="instructions">The instructions, by address.</param>
@@ -131,6 +135,14 @@ internal sealed class NativeCode
     /// <summary>Whether the first instruction is the method's own first.</summary>
     public bool HasStart { get; }
 
+    /// <summary>
+    /// Whether the code may hold that of a method which the compiler only guessed that a call by an object or a delegate
+    /// reaches: it then first compares the type of the object, or what the delegate calls, with the address of the one it guessed.
+    /// </summary>
+    public bool MayGuess => _mayGuess ??= !IsWhole || Instructions.Any(static i => i.Mnemonic == Mnemonic.Cmp
+        && (i.Op0Kind == OpKind.Memory || i.Op1Kind == OpKind.Memory ? i.MemorySize.GetSize() : i.Op0Register.GetSize()) == sizeof(ulong)
+        && !(i.Op1Kind is OpKind.Immediate8to64 or OpKind.Immediate32to64 && i.GetImmediate(1) <= MaxNumber));
+
     /// <summary>The registers a call need not preserve, a bit for each of <see cref="X64Registers"/>' numbers.</summary>
     public int Volatile { get; }
 
@@ -161,7 +173,11 @@ internal sealed class NativeCode
             if (NativeDisassembler.ReadCode(session, runtime, ref sources, start, (int)size) is not ({ } code, _))
             {
                 (ulong Start, ulong Size) part = regions.First(r => inside - r.Start < r.Size);
-                return Part(memory, part.Start, part.Start + part.Size, address, returns, [.. session.Dac!.IlOffsets(part.Start, part.Size, inside).Select(static m => m.Start)], i => targets.For(i)) is { Count: > 0 } known
+
+                // An instruction starts where the map changes, but not where the part of it that is asked for does.
+                ulong first = address - part.Start > MaxPartBytes ? address - MaxPartBytes - 1 : part.Start;
+                IEnumerable<ulong> starts = session.Dac!.IlOffsets(first, address - first, inside).Select(static m => m.Start).Where(s => s != first || first == part.Start);
+                return Part(memory, part.Start, part.Start + part.Size, address, returns, [.. starts], i => targets.For(i)) is { Count: > 0 } known
                     ? new NativeCode(known, windows, i => targets.For(i), isWhole: false, hasStart: known[0].IP == regions[0].Start)
                     : null;
             }
@@ -434,6 +450,9 @@ internal sealed class NativeCode
 
     /// <summary>What the call at a position reaches; null when that is not known.</summary>
     public CallTarget? Target(int index) => _targets(Instructions[index]);
+
+    /// <summary>Whether an instruction reads a register, by its number.</summary>
+    public bool Reads(int index, int register) => (_reads[index] & (1 << register)) != 0;
 
     /// <summary>The number <see cref="X64Registers"/> gives a general-purpose register or a part of it; null for any other register.</summary>
     public static int? Number(Register register) => register.IsGPR() ? register.GetFullRegister() - Register.RAX : null;

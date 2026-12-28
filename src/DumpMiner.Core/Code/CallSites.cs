@@ -21,6 +21,8 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>> _statements = [];
     private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>?> _methods = [];
     private readonly Dictionary<(CrashFrame, CrashFrame?), IReadOnlyList<ScopedOperation>> _stops = [];
+    private readonly Dictionary<(int Frame, int Argument, bool IsNow), PassedValue?> _passed = [];
+    private readonly Dictionary<(int Frame, bool IsNow), ulong?> _kept = [];
 
     /// <summary>The operations of the statement a frame stopped in.</summary>
     public IReadOnlyList<ScopedOperation> Statement(CrashFrame frame)
@@ -205,13 +207,66 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     /// </summary>
     public PassedValue? Passed(int frame, int argument)
     {
-        int at = stack.CallerOf(frame);
-        CrashFrame called = stack.Frames[frame];
-        if (stack[at] is not { } caller)
+        // What a frame got is asked for again with each of those that it leads to.
+        if (!_passed.TryGetValue((frame, argument, expressions.IsNow), out PassedValue? passed))
         {
-            return null;
+            passed = FindPassed(frame, argument);
+            _passed[(frame, argument, expressions.IsNow)] = passed;
         }
 
+        return passed;
+    }
+
+    private PassedValue? FindPassed(int frame, int argument)
+    {
+        int at = stack.CallerOf(frame);
+        CrashFrame called = stack.Frames[frame];
+        return stack[at] is { } caller && Made(caller, called, argument) is (var operation, var call) one && Expression(call, called, argument) is { } expression && IsPassed(one)
+            ? new PassedValue(operation.Place(expression), at, Native(caller, called, one, argument))
+            : null;
+
+        // That a delegate and the method of the frame got the same object says that the delegate runs that method, and not that both got null.
+        bool IsPassed((ScopedOperation Operation, ILCall Call) by) => Match(caller, called, by, argument) switch
+        {
+            Agreement.Agrees when !by.Call.Method.CallsDelegate || Native(caller, called, by, argument)?.Now is not (null or 0) => true,
+            var match => !MayRunAnother(caller, called, by) && (match >= Agreement.Fits || !MayComeFromHidden(caller, called, by.Operation)),
+        };
+    }
+
+    /// <summary>
+    /// What an argument of a frame is, by its caller: what the caller's native code passed, when it still has that somewhere, or
+    /// else what the expression has that it passed; and <c>this</c> of a method that a delegate runs, by what the delegate keeps.
+    /// </summary>
+    /// <param name="frame">The frame.</param>
+    /// <param name="argument">The argument, counting <c>this</c>.</param>
+    /// <param name="read">Reads an expression of the caller.</param>
+    public DumpValue Read(CrashFrame frame, int argument, Func<CodePlace, DumpValue> read)
+    {
+        int at = stack.Frames.Index().Where(f => ReferenceEquals(f.Item, frame)).Select(static f => f.Index).DefaultIfEmpty(-1).First();
+        return at < 0 ? DumpValue.Unknown
+            : Passed(at, argument) is not { } passed ? argument == 0 && Kept(at) is { } kept ? DumpValue.Reference(kept) : DumpValue.Unknown
+            : passed.Native?.Now is { } now && frame.Argument(argument, now) is { Kind: not DumpValueKind.Unknown } value ? value
+            : read(passed.Place);
+    }
+
+    private ulong? Kept(int frame)
+    {
+        if (!_kept.TryGetValue((frame, expressions.IsNow), out ulong? kept))
+        {
+            _kept[(frame, expressions.IsNow)] = kept = FindKept(frame);
+        }
+
+        return kept;
+    }
+
+    // The object that a delegate keeps by which the caller of a frame ran its method; null when none did, or it is not known.
+    private ulong? FindKept(int frame) => stack.Frames[frame] is { Flow.Method.Member.IsStatic: false } called && stack[stack.CallerOf(frame)] is { } caller
+        && Made(caller, called, 0) is (var operation, var call) && IsThroughDelegate(call, called) && !MayComeFromHidden(caller, called, operation)
+            ? expressions.KeptFor(operation.Scope, call, called.Method) : null;
+
+    // The call in the caller's code that ran the method of a frame; null when more than one may have.
+    private (ScopedOperation Operation, ILCall Call)? Made(CrashFrame caller, CrashFrame called, int argument)
+    {
         List<(ScopedOperation Operation, ILCall Call)> made = CallsTo(called, InStatement(caller, called) is [_, ..] told ? told : [.. Statement(caller), .. LeftOut(caller, called)]);
         if (IsGone(caller, called) || made.TrueForAll(c => expressions.Runs(c.Operation.Scope, c.Call, called.Method) == false))
         {
@@ -238,20 +293,11 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             made = [sure];
         }
 
-        return made is [(var operation, var call) one] && Expression(call, called, argument) is { } expression && IsPassed(one)
-            ? new PassedValue(operation.Place(expression), at, Native(caller, called, one, argument))
-            : null;
+        return made is [var one] ? one : null;
 
         bool PassesSame((ScopedOperation, ILCall) first, (ScopedOperation, ILCall) second) => Given(first) is { } one && Given(second) is { } other && one.Is(other);
 
         CodePlace? Given((ScopedOperation Operation, ILCall Call) by) => Expression(by.Call, called, argument) is { } given ? expressions.Simplify(by.Operation.Place(given)) : null;
-
-        // That a delegate and the method of the frame got the same object says that the delegate runs that method, and not that both got null.
-        bool IsPassed((ScopedOperation Operation, ILCall Call) by) => Match(caller, called, by, argument) switch
-        {
-            Agreement.Agrees when !by.Call.Method.CallsDelegate || Native(caller, called, by, argument)?.Now is not (null or 0) => true,
-            var match => !MayRunAnother(caller, called, by) && (match >= Agreement.Fits || !MayComeFromHidden(caller, called, by.Operation)),
-        };
     }
 
     private static List<(ScopedOperation Operation, ILCall Call)> CallsTo(CrashFrame called, IReadOnlyList<ScopedOperation> operations) =>

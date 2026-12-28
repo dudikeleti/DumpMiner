@@ -80,14 +80,14 @@ internal sealed class NativeFlow(
             string helper = code.Target(stop)?.Helper ?? "";
             if (!helper.Contains("ByRef", StringComparison.OrdinalIgnoreCase) && IsNearNull(code.FirstArgument, 0))
             {
-                return Flat(Register(code.FirstArgument, stop), 0, Value(code.FirstArgument));
+                return At(code.FirstArgument, 0, Value(code.FirstArgument));
             }
 
             foreach (int register in helper.Contains("MemCpy", StringComparison.OrdinalIgnoreCase) && code.Argument(1) is { } source ? [source] : (ReadOnlySpan<int>)[Rsi, Rdi])
             {
                 if (Value(register) is < NativeFaults.NullPage and var held)
                 {
-                    return Flat(Register(register, stop), 0, held);
+                    return At(register, 0, held);
                 }
             }
         }
@@ -120,7 +120,7 @@ internal sealed class NativeFlow(
             if (IsNearNull(register, instruction.MemoryDisplacement64))
             {
                 long? further = index is null ? 0 : Value(index.Value) is { } added ? (long)added * instruction.MemoryIndexScale : null;
-                return Flat(Register(register, stop), (long)instruction.MemoryDisplacement64 + further, Value(register));
+                return At(register, (long)instruction.MemoryDisplacement64 + further, Value(register));
             }
         }
 
@@ -131,12 +131,19 @@ internal sealed class NativeFlow(
             {
                 if (IsNearNull(register, 0))
                 {
-                    return Flat(Register(register, stop), 0);
+                    return At(register, 0);
                 }
             }
         }
 
         return null;
+
+        (NativeValue, long?) At(int register, long? displacement, ulong? held = null)
+        {
+            NativeValue value = Register(register, stop);
+            (NativeValue pointer, long? distance) = Flat(value, displacement, held);
+            return (ReferenceEquals(pointer, value) ? pointer with { HeldIn = register } : pointer, distance);
+        }
     }
 
     /// <summary>
@@ -810,6 +817,9 @@ internal sealed record NativeValue
     /// <summary>The register a passed value came in; null when it came on the stack.</summary>
     public int? Register { get; init; }
 
+    /// <summary>The register that the instruction which failed had it in; null when that is not known, and for any other value.</summary>
+    public int? HeldIn { get; init; }
+
     /// <summary>The position of the instruction that made the value.</summary>
     public int At { get; init; } = -1;
 
@@ -836,8 +846,8 @@ internal sealed record NativeValue
         ImmutableArray<NativeValue> left = Choices.RemoveAll(static c => c is { Kind: NativeValueKind.Passed or NativeValueKind.Returned or NativeValueKind.Constant, Now: not (null or 0) });
         return left switch
         {
-            [] => Unknown,
-            [var only] => only,
+            [] => Unknown with { HeldIn = HeldIn },
+            [var only] => only with { HeldIn = HeldIn },
             _ => this with { Choices = left },
         };
     }

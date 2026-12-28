@@ -69,6 +69,9 @@ internal sealed record CodeMember
     public bool MayInline => !OfArray && (Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
         || (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.NoInlining) == 0);
 
+    /// <summary>Whether the file that defines the method has code of it. The runtime itself has the code of the others.</summary>
+    public bool HasCode => Definition is (_, { } reader, { Kind: HandleKind.MethodDefinition } handle) && reader.GetMethodDefinition((MethodDefinitionHandle)handle).RelativeVirtualAddress > 0;
+
     /// <summary>
     /// Whether code can come to the method only by what it finds as it runs: the object, the delegate, or the types that code
     /// shared by several instantiations runs for.
@@ -97,6 +100,14 @@ internal sealed record CodeMember
         : Name.StartsWith("get_", StringComparison.Ordinal) ? Name["get_".Length..]
         : Name.LastIndexOf(".get_", StringComparison.Ordinal) is > 0 and var explicitly ? Name[(explicitly + ".get_".Length)..]
         : null;
+
+    /// <summary>Whether it is a field of a class that only code of the module which declares it can name.</summary>
+    public bool IsHidden => IsField && !OfStruct && Definition is (_, { } reader, { Kind: HandleKind.FieldDefinition } handle)
+        && (reader.GetFieldDefinition((FieldDefinitionHandle)handle).Attributes & FieldAttributes.FieldAccessMask) is not (FieldAttributes.Public or FieldAttributes.Family or FieldAttributes.FamORAssem);
+
+    /// <summary>Whether it is a field that only a constructor sets.</summary>
+    public bool IsReadOnly => IsField && Definition is (_, { } reader, { Kind: HandleKind.FieldDefinition } handle)
+        && (reader.GetFieldDefinition((FieldDefinitionHandle)handle).Attributes & FieldAttributes.InitOnly) != 0;
 
     /// <summary>Whether it is a field of an object that the compiler makes for the variables a lambda or a local function captures.</summary>
     public bool OfClosure => IsField && Declaring.StartsWith("<>c__DisplayClass", StringComparison.Ordinal);

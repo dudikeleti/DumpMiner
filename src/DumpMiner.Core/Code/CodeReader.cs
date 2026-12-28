@@ -267,6 +267,16 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         return only;
     }
 
+    /// <summary>
+    /// Whether objects that code declares as a type can run different methods when it calls <paramref name="called"/> by them,
+    /// for all that the type says: those of an interface, of a class that is not the last with that method, and delegates.
+    /// </summary>
+    public bool IsOpen(DeclaredType type, CodeMember called) => type is { Kind: ClrElementType.Class, Token: not 0 } && _lookup.Reader(type.Module) is { } reader
+        && Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is (var module, var defining, var declared)
+        && (called.CallsDelegate || (defining.GetTypeDefinition(declared).Attributes is var attributes && ((attributes & TypeAttributes.Interface) != 0
+            || ((attributes & TypeAttributes.Sealed) == 0 && called.Definition is (var of, var definitions, { Kind: HandleKind.MethodDefinition } handle)
+                && definitions.GetMethodDefinition((MethodDefinitionHandle)handle) is var method && (method.Attributes & MethodAttributes.Final) == 0 && of.Address == module.Address && method.GetDeclaringType() == declared))));
+
     /// <summary>Whether a class of the program can have a method of its own that runs when code calls this one by an object.</summary>
     public bool MayOverride(CodeMember called) => Derived.MayOverride(called);
 
@@ -277,6 +287,25 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         ClrElementType.Struct => type is { Token: not 0, Arguments.IsEmpty: true } && _lookup.Reader(type.Module) is { } reader
             && Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is (var module, _, _) && !IsOfProgram(module),
         _ => type.Kind.IsPrimitive,
+    };
+
+    /// <summary>
+    /// Whether .NET's own code goes through the items of objects that code declares as a type: arrays, and the collections that
+    /// keep their items themselves, unless a class of the program derives from one and does it another way.
+    /// </summary>
+    public bool IsCollection(DeclaredType type) => type.Kind is ClrElementType.SZArray
+        || (type is { Kind: ClrElementType.Class, Token: not 0 } && _lookup.Reader(type.Module) is { } reader && Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is (var module, var defining, var declared)
+            && !IsOfProgram(module) && defining.GetTypeDefinition(declared) is var definition && (definition.Attributes & TypeAttributes.Interface) == 0
+            && defining.StringComparer.Equals(definition.Namespace, "System.Collections.Generic") && !Derived.MayReplace(module, declared, "GetEnumerator"));
+
+    /// <summary>Whether what code declares as a type can be a delegate or an object by which it runs the program's code: one of an interface, or of a class of the program.</summary>
+    public bool MayRunProgram(DeclaredType type) => type.Kind switch
+    {
+        ClrElementType.Object or ClrElementType.SZArray or ClrElementType.Array => false,
+        ClrElementType.Class or ClrElementType.Struct => type.Token == 0 || _lookup.Reader(type.Module) is not { } reader
+            || Definition(type.Module, reader, MetadataTokens.EntityHandle(type.Token)) is not (var module, var defining, var declared)
+            || IsOfProgram(module) || (defining.GetTypeDefinition(declared).Attributes & TypeAttributes.Interface) != 0 || IsBase(defining, declared, "MulticastDelegate"),
+        _ => false,
     };
 
     /// <summary>Whether the runtime loaded a type of its own library, by its name in the metadata; true when that is not known.</summary>
@@ -548,19 +577,21 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         _lookup.Definition(module, reader, type) is (var defining, var token) && _lookup.Reader(defining) is { } definingReader
         && IsStruct(definingReader, (TypeDefinitionHandle)MetadataTokens.EntityHandle(token));
 
-    // Every struct derives from System.ValueType, every enum from System.Enum.
-    private static bool IsStruct(MetadataReader reader, TypeDefinitionHandle type)
+    // Every struct derives from System.ValueType, every enum from System.Enum, which itself is a class.
+    private static bool IsStruct(MetadataReader reader, TypeDefinitionHandle type) =>
+        IsBase(reader, type, "Enum") || (IsBase(reader, type, "ValueType") && !reader.StringComparer.Equals(reader.GetTypeDefinition(type).Name, "Enum"));
+
+    // Whether a type derives from the one of a name in the namespace System.
+    private static bool IsBase(MetadataReader reader, TypeDefinitionHandle type, string name)
     {
-        EntityHandle baseType = reader.GetTypeDefinition(type).BaseType;
-        (StringHandle space, StringHandle name) = baseType switch
+        EntityHandle above = reader.GetTypeDefinition(type).BaseType;
+        (StringHandle space, StringHandle found) = above switch
         {
             { IsNil: true } => default,
-            { Kind: HandleKind.TypeReference } => (reader.GetTypeReference((TypeReferenceHandle)baseType).Namespace, reader.GetTypeReference((TypeReferenceHandle)baseType).Name),
-            { Kind: HandleKind.TypeDefinition } => (reader.GetTypeDefinition((TypeDefinitionHandle)baseType).Namespace, reader.GetTypeDefinition((TypeDefinitionHandle)baseType).Name),
+            { Kind: HandleKind.TypeReference } => (reader.GetTypeReference((TypeReferenceHandle)above).Namespace, reader.GetTypeReference((TypeReferenceHandle)above).Name),
+            { Kind: HandleKind.TypeDefinition } => (reader.GetTypeDefinition((TypeDefinitionHandle)above).Namespace, reader.GetTypeDefinition((TypeDefinitionHandle)above).Name),
             _ => default,
         };
-        // System.Enum itself is a class.
-        return !name.IsNil && reader.StringComparer.Equals(space, "System")
-            && (reader.StringComparer.Equals(name, "Enum") || (reader.StringComparer.Equals(name, "ValueType") && !reader.StringComparer.Equals(reader.GetTypeDefinition(type).Name, "Enum")));
+        return !found.IsNil && reader.StringComparer.Equals(space, "System") && reader.StringComparer.Equals(found, name);
     }
 }

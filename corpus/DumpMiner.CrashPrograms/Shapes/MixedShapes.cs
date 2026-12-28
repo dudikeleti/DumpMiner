@@ -32,6 +32,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(LengthAsText), () => LengthAsText(new Pen()), Field("Pen.Maker").AsKey()),
         Null(nameof(TextAfterNumbers), () => TextAfterNumbers(new Pen { Ink = 5 }, 7), Field("Pen.Maker").AsKey()),
         Null(nameof(FieldOfPicked), () => FieldOfPicked(new Pen(), 1), Return("MixedShapes.Picked").Or(Field("Pen.Spare")).AsKey()),
+        Null(nameof(OfStructInListItem), () => OfStructInListItem(new Node { List = [null, new Node()] }, 1), Local("found"), Field("Big.Ref").AsKey()),
         Null(nameof(OwnTextOfField), () => OwnTextOfField(new Drawer()), Field("Drawer.Pen").AsKey()),
         Null(nameof(ItselfOfItem), () => ItselfOfItem(new Dictionary<string, Pen> { ["a"] = null }), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").AsKey()),
         Null(nameof(ItselfOfField), () => ItselfOfField(new Drawer()), Field("Drawer.Pen").AsKey()),
@@ -150,6 +151,13 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ReachedSecond), () => ReachedSecond(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(1).Reach(2)" },
         Null(nameof(ReachedByWord), () => ReachedByWord(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(\"two\")" },
         Null(nameof(ReachedInLambda), () => ReachedInLambda(new(1)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(1)" },
+        Null(nameof(LedFirst), () => LedFirst(new(1)), Return("Walker.Led").AsKey()) with { Expression = "Walker.Led(walker, 1)" },
+        Null(nameof(LedThird), () => LedThird(new(3)), Return("Walker.Led").AsKey()) with { Expression = "Walker.Led(Walker.Led(Walker.Led(walker, 1), 2), 3)" },
+        Null(nameof(AfterMovedIndex), () => AfterMovedIndex(new Node { Nodes = [new Node { Name = "a" }, new Node()] }), Local("numbers"), Field("Node.Numbers").AsKey()),
+        Null(nameof(AfterMovedIndexInHelper), () => AfterMovedIndexInHelper(new Node { Nodes = [new Node { Name = "a" }, new Node()] }), Local("numbers"), Field("Node.Numbers").AsKey()),
+        Null(nameof(BeforeFilled), () => BeforeFilled(new Node { Next = new Node { Name = "a" } }), Local("name"), Field("Node.Name").AsKey()),
+        Null(nameof(BeforeFilledOnce), () => BeforeFilledOnce(new Node { Next = new Node { Name = "a" } }), Local("name"), Field("Node.Name").AsKey()),
+        Null(nameof(AfterLastUse), () => AfterLastUse(new Stock(), null, "none", 1), Argument("pen").AsKey()),
         Null(nameof(PastThenCount), () => PastThenCount(new(1)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1)" },
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
@@ -292,6 +300,79 @@ public sealed class MixedShapes : ShapeSet
     private static string PastOfPartner(Walker walker) => "" + walker.Partner.Past(2).Count();
 
     // The map gives the code of the call to the rest of the line, where nothing but the text is made.
+    // Each call that the compiler puts here either makes an object, by a call of the runtime, or gives back null.
+    [MethodImpl(OnTheStack)]
+    private static string LedFirst(Walker walker) => "" + Walker.Led(Walker.Led(Walker.Led(walker, 1), 2), 3).Described();
+
+    [MethodImpl(OnTheStack)]
+    private static string LedThird(Walker walker) => "" + Walker.Led(Walker.Led(Walker.Led(walker, 1), 2), 3).Described();
+
+    // The dump shows the node that the index has come to since, which has no name, and numbers that were not there before.
+    [MethodImpl(OnTheStack)]
+    private static string AfterMovedIndex(Node node)
+    {
+        int[] numbers = node.Numbers;
+        node.Numbers = [1, 2];
+        return node.Nodes[node.Count++].Name.Length + " of " + numbers.Length + "," + node.Count;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string AfterMovedIndexInHelper(Node node)
+    {
+        int[] numbers = node.Numbers;
+        return NextOf(node).Name.Length + " of " + numbers.Length + "," + node.Nodes[node.Count].Name.Length;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Node NextOf(Node node)
+    {
+        node.Numbers = [1, 2];
+        return node.Nodes[node.Count++];
+    }
+
+    // The name comes from the node before it gets one, and the next node loses its own.
+    [MethodImpl(OnTheStack)]
+    private static string BeforeFilled(Node node)
+    {
+        string name = node.Name;
+        node.Name = node.Next.Name;
+        node.Next.Name = null;
+        return name.Length + ", " + node.Next.Name.Length;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string BeforeFilledOnce(Node node)
+    {
+        string name = node.Name;
+        node.Name ??= node.Next.Name;
+        node.Next.Name = null;
+        return name.Length + ", " + node.Next.Name.Length;
+    }
+
+    // The register of a variable that is not read any more has another object by then.
+    [MethodImpl(OnTheStack)]
+    private static string AfterLastUse(Stock stock, Pen pen, string sign, int at)
+    {
+        s_text = (stock.Lent[at] ?? new Pen()).Maker + "";
+        if (stock.Sold[at] is { } sold)
+        {
+            s_text = "" + sold.Drops();
+        }
+
+        Pen best = stock.Best[at];
+        if (best == null || best.Maker.Length + "" == "zz")
+        {
+            return "z";
+        }
+
+        var text = new StringBuilder();
+        text.Append(stock.Lent[at]?.Ink ?? at);
+        text.Append("" + stock.Sold[at]?.Maker);
+        text.Append(pen.Maker);
+        text.Append(best is null || best.Ink + "" == sign ? "s" : "t");
+        return text.ToString();
+    }
+
     [MethodImpl(OnTheStack)]
     private static string PastThenCount(Walker walker) => "" + walker.Past(1).Count();
 
@@ -1232,6 +1313,23 @@ public sealed class MixedShapes : ShapeSet
         return new Node { Map = { ["a"] = new Node { List = [row, row] } } };
     }
 
+    // Only the way in the middle reads a field, one of a struct in an object of a list. The dump does not tell which way it was.
+    [MethodImpl(OnTheStack)]
+    private static int OfStructInListItem(Node node, int way)
+    {
+        way += node.Count;
+        Node found = way switch
+        {
+            > 90 => Nothing(),
+            1 => node.List[1].Big.Ref,
+            _ => Nothing(),
+        };
+        return found.Count;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Node Nothing() => null;
+
     // Optimized code reads what each round needs of the pen before the loop.
     [MethodImpl(OnTheStack)]
     private static string SoughtBeforeLoop(Shelf shelf, object any, string name)
@@ -1511,6 +1609,13 @@ public sealed class Stamp
     public override string ToString() => Code;
 }
 
+public sealed class Stock
+{
+    public readonly Pen[] Best = [new Pen { Maker = "a" }, new Pen { Maker = "b" }];
+    public readonly Pen[] Lent = [null, null];
+    public readonly Pen[] Sold = [null, null];
+}
+
 public sealed class Shelf
 {
     private readonly Dictionary<string, object> _things = new() { ["pen"] = new Pen { Ink = 3 } };
@@ -1718,6 +1823,8 @@ public class Walker(int end)
     public Walker Other => field ??= new(_end);
 
     public string Sign { get; } = "to the lake";
+
+    public static Walker Led(Walker walker, int mark) => mark == walker._end ? null : new Walker(walker._end) { Steps = walker.Steps };
 
     public Walker Past(int mark) => mark == _end ? null : this;
 

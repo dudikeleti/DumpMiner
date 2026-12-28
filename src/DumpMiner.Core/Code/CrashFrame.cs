@@ -210,16 +210,35 @@ internal sealed class CrashFrame
             return DumpValue.Unknown;
         }
 
-        (IReadOnlyList<DacVariable?>? variables, int index, DeclaredType? declared) = variable switch
+        DeclaredType? declared = variable switch
         {
-            ILArgument argument => (Live.ReadArguments, argument.Index, method.Parameter(argument.Index)?.Type),
-            ILLocal local => (Live.ReadLocals, local.Index, local.Index < method.Locals.Length ? method.Locals[local.Index] : null),
-            _ => (null, 0, null),
+            ILArgument argument => method.Parameter(argument.Index)?.Type,
+            ILLocal local => local.Index < method.Locals.Length ? method.Locals[local.Index] : null,
+            _ => null,
         };
-        DumpValue value = variables is not null && index < variables.Count && variables[index] is { Bytes: { } bytes } read ? Value(read, bytes, declared) : DumpValue.Unknown;
+        DumpValue value = Found(variable) is { Bytes: { } bytes } read ? Value(read, bytes, declared) : DumpValue.Unknown;
 
         // One that still has an object was not emptied.
         return value is { Kind: DumpValueKind.Something } or { Kind: DumpValueKind.Reference, Bits: not 0 } || !IsLeftBehind(variable) ? value : DumpValue.Unknown;
+    }
+
+    /// <summary>
+    /// The register that has an argument or a local variable where the frame failed, by its number in a CONTEXT record; null when
+    /// none is known to. Another variable can have taken over the register of one whose place ends there.
+    /// </summary>
+    public int? RegisterOf(ILExpression variable) => Found(variable) is { IsEnding: false, Register: var register } ? register : null;
+
+    // An argument or a local variable as the library found it. One whose place ends at the instruction that failed is there only
+    // when the instruction is the one that reads it last.
+    private DacVariable? Found(ILExpression variable)
+    {
+        (IReadOnlyList<DacVariable?>? variables, int index) = variable switch
+        {
+            ILArgument argument => (Live?.ReadArguments, argument.Index),
+            ILLocal local => (Live?.ReadLocals, local.Index),
+            _ => (null, 0),
+        };
+        return variables is not null && index < variables.Count && variables[index] is { } found && (!found.IsEnding || (found.Register is { } register && Stop >= 0 && Native!.Reads(Stop, register))) ? found : null;
     }
 
     // Whether the frame no longer has what the statement read before it waited for a task.
@@ -231,12 +250,20 @@ internal sealed class CrashFrame
     public DumpValue Passed(int register, ILArgument argument)
     {
         // The runtime gives a method that it calls again none of its arguments.
-        if (Flow is not { Method: var method } || NativeFlow?.Passed.TryGetValue(register, out ulong value) != true || (value == 0 && _resumed && method.IsRuntimeAsync))
+        return Flow is not { Method: var method } || NativeFlow?.Passed.TryGetValue(register, out ulong value) != true || (value == 0 && _resumed && method.IsRuntimeAsync)
+            ? DumpValue.Unknown
+            : Argument(argument.Index, value);
+    }
+
+    /// <summary>What an argument is, by the bits that the caller passed.</summary>
+    public DumpValue Argument(int argument, ulong value)
+    {
+        if (Flow is not { Method: var method })
         {
             return DumpValue.Unknown;
         }
 
-        DeclaredType? declared = method.Parameter(argument.Index)?.Type;
+        DeclaredType? declared = method.Parameter(argument)?.Type;
         return declared is null ? method.Member.OfStruct ? new DumpValue(DumpValueKind.Struct, value) : DumpValue.Reference(value)
             : declared.IsReference ? DumpValue.Reference(value)
             : declared.Kind == ClrElementType.ByRef ? new DumpValue(DumpValueKind.Struct, value)
