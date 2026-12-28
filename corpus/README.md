@@ -99,7 +99,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `finalizer-short-call` | trap: the same with a method marked `[SuppressGCTransition]`, which leaves no frame on the stack, so the runtime's own walk finds no managed code on the finalizer thread, as on an idle one | live |
 | `handled-exception` | trap: one thread caught an exception and moved on, another waits inside its `catch` block; nothing crashed | live |
 | `exceptions-being-handled` | trap: two threads wait in a catch block with a filter, `when (e.Transient)`, until they ask a weather station again, and one waits in the `Dispose` of a `using` statement that runs before the catch block around it; on a fourth, `MapDownload.Fetch` called itself from its catch block and failed again, and the filter of its caller looks at that exception | live |
-| `logged-exceptions` | trap: a log keeps exceptions that were caught long ago: the failure of a static constructor, an `AggregateException` of three failed tasks, one that was thrown again with its stack, one that carries the stack of a service in another language, and one that nothing threw; the facts are what each exception says of itself in the program | live |
+| `logged-exceptions` | trap: a log keeps exceptions that were caught long ago: the failure of a static constructor, an `AggregateException` of three failed tasks, one that was thrown again with its stack, one that carries the stack of a service in another language, one that went through methods that the program compiled as it ran, and one that nothing threw; the facts are what each exception says of itself in the program | live |
 | `awaiting-requests` | trap: 32 requests await the slow call of `sync-over-async`, but asynchronously, so no thread is blocked; a GC handle holds the call's completion source, as the runtime holds pending I/O | live |
 | `own-threads-on-work` | trap: four conveyor belts, a thread each, block on the task of a `TaskCompletionSource` until the hall opens, two sorting tables, a thread each, wait in `Task.WaitAll` for work they gave to the pool, and three lanes of the returns desk, a thread each, block on their async loops from start to end | live |
 | `pool-consumers` | trap: 6 consumers hold pool threads in `NetworkStream.Read` in `StockEventConsumers.Consume`, and `LinkHealth.Poll` sleeps on another between checks, but the program raised the pool's minimum, short errands left pool threads idle, and nothing is queued | live |
@@ -217,7 +217,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `crash-programs-debug`, `crash-programs-release`, `crash-programs-optimized`, `crash-programs-hot` | on demand: 51 small [crash programs](#crash-programs) in one process, each on a thread of its own, held where it threw; the labels say what was null or zero in each | live |
 | `crash-comparisons-debug`, `crash-comparisons-release`, `crash-comparisons-optimized`, `crash-comparisons-hot` | on demand: 31 [crash programs](#programs-with-many-objects) in which the object without the value is one of many; the labels also say how many others lack it and what those share | live |
 | `crash-usages-debug`, `crash-usages-release`, `crash-usages-optimized`, `crash-usages-hot` | on demand: 35 [crash programs](#programs-with-more-code) with more code that sets and uses what was null or zero; the labels also say what each piece of it does without a value | live |
-| `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`, `crash-shapes-hot` | on demand: 358 single statements that crash, in one process like the crash programs, with the same labels | live |
+| `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`, `crash-shapes-hot` | on demand: 360 single statements that crash, in one process like the crash programs, with the same labels | live |
 | `crash-shapes-debug-moved`, `crash-shapes-release-moved`, `crash-shapes-optimized-moved`, `crash-shapes-hot-moved` | on demand: the same with a garbage collection after each crash | live |
 | `crashed-<build>-<program>` | on demand: one crash program in a process that its exception ends, compiled as `<build>` says: `debug`, `release` or `optimized` | crash dump written by the runtime |
 | `large-heap` | on demand: the deadlock of `deadlock` and an unbounded cache of small objects in a heap of 10 GB or more | live |
@@ -309,7 +309,7 @@ Each scenario runs all the programs, compiled in one way:
 | `crash-programs-hot` | release build | optimized again with the profile of 1,200 runs of each repaired program |
 
 The scenarios `crash-shapes-debug`, `crash-shapes-release`, `crash-shapes-optimized`
-and `crash-shapes-hot`, compiled in the same ways, hold 358 single
+and `crash-shapes-hot`, compiled in the same ways, hold 360 single
 [statements](DumpMiner.CrashPrograms/Shapes) that crash, 7 of them traps: ways to
 write an access, a call, a division, a loop or an `await`, rather than programs.
 Their labels are checked against the runtime in the same tests.

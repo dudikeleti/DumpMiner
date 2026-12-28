@@ -72,7 +72,8 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot-moved"] = (0.80, 0.79),
         ["crash-shapes-release-moved." + Mixed] = (0.60, 0.60),
         ["crash-shapes-optimized-moved." + Mixed] = (0.43, 0.43),
-        ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.38),
+        // Four of them are named right and cannot be followed back: what passed the value on ended with a call and left the stack.
+        ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.35),
     };
 
     /// <summary>

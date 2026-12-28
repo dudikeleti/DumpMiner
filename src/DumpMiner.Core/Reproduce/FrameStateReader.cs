@@ -111,7 +111,7 @@ internal sealed class FrameStateReader
             _notes.Add("The runtime's data access library could not walk the thread's stack, so no arguments were read. Arguments are read from x64 dumps only.");
         }
 
-        ClrStackFrame[] trace = [.. exception.StackTrace];
+        ClrStackFrame[] trace = [.. ExceptionStack.Frames(exception)];
         List<StateFrame> frames = [];
         List<ReadFrame> program = [];
         for (int i = 0; i < trace.Length; i++)

@@ -104,7 +104,7 @@ internal sealed class RuntimeAsyncCalls(ClrRuntime runtime, DumpSession? session
         Names(frames).FirstOrDefault(static name => name?.StartsWith(Helpers, StringComparison.Ordinal) != true);
 
     private static IEnumerable<(ClrMethod? Method, ulong InstructionPointer)> FramesOf(ClrException exception) =>
-        exception.EnumerateExceptionStackTrace().Select(static f => (f.Method, f.InstructionPointer));
+        ExceptionStack.Frames(exception).Select(static f => (f.Method, f.InstructionPointer));
 
     // The instruction after a call, where its caller goes on, can belong to the next method.
     private IEnumerable<string?> Names(IEnumerable<(ClrMethod? Method, ulong InstructionPointer)> frames) =>

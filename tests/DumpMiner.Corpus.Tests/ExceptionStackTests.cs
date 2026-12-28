@@ -22,7 +22,13 @@ public sealed class ExceptionStackTests
         using DumpSession session = Open(id);
         foreach (ClrException exception in Exceptions(session))
         {
-            int recorded = exception.EnumerateExceptionStackTrace().Take(ClrMapping.MaxStackDepth).Count();
+            ulong[] stack = ExceptionStack.Recorded(exception);
+            uint recorded = stack is [var counts, ..] ? Math.Min((uint)counts, ClrMapping.MaxStackDepth) : 0;
+            // ClrMD finds none when the exception went through a dynamic method since .NET 9.
+            if (exception.EnumerateExceptionStackTrace().Take(ClrMapping.MaxStackDepth).ToArray() is { Length: > 0 } read)
+            {
+                Assert.Equal(read.Select(Told), ExceptionStack.Frames(exception, stack).Take(ClrMapping.MaxStackDepth).Select(Told));
+            }
 
             ExceptionDetail detail = ClrMapping.Exception(exception, session.Dac);
 
@@ -30,6 +36,9 @@ public sealed class ExceptionStackTests
             Assert.All(detail.Frames, f => Assert.False(session.Dac is not null && f.Name == ExceptionFrame.Unnamed, $"{detail.Type} at {detail.Address}: no name for {f.InstructionPointer} of {f.Module}."));
         }
     }
+
+    private static (string InstructionPointer, string StackPointer, ulong? MethodDesc, ulong? Thread) Told(ClrStackFrame frame) =>
+        (Hex.Address(frame.InstructionPointer), Hex.Address(frame.StackPointer), frame.Method?.MethodDesc, frame.Thread?.Address);
 
     [Theory]
     [MemberData(nameof(CorpusCase.Ids), MemberType = typeof(CorpusCase))]
@@ -44,7 +53,7 @@ public sealed class ExceptionStackTests
         foreach (ClrException exception in Exceptions(session))
         {
             ulong[] recorded = ExceptionStack.Recorded(exception);
-            foreach (ClrStackFrame frame in exception.EnumerateExceptionStackTrace().Take(ClrMapping.MaxFrames))
+            foreach (ClrStackFrame frame in ExceptionStack.Frames(exception).Take(ClrMapping.MaxFrames))
             {
                 if (frame.Method is not { } method || StackReport.DynamicMethodAt(session.Dac, frame) is not null)
                 {
@@ -125,8 +134,9 @@ public sealed class ExceptionStackTests
         }) && (methods.Length > 0) == (exception.FrameCount > 0);
     }
 
-    // The runtime's text writes Outer.Inner and Method[T], ClrMD Outer+Inner and Method.
-    private static string Plain(string method) => method.Split('[')[0].Replace('+', '.');
+    // The runtime's text writes Outer.Inner and Method[T], ClrMD Outer+Inner and Method, and it names no type for a method that
+    // the program made as it ran.
+    private static string Plain(string method) => method.Split('[')[0].Replace('+', '.').Replace("DynamicClass.", string.Empty, StringComparison.Ordinal);
 
     private static IEnumerable<ClrException> Exceptions(DumpSession session) =>
         session.Runtime!.Heap.EnumerateObjects().Where(static o => o.IsException).Select(static o => o.AsException()).OfType<ClrException>();

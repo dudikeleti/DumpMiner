@@ -61,7 +61,7 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   comparison are right and what the objects have in common was found, and how much of
   the code that fails without the value was found, and how much of what was found does
   not ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 117 programs and
-  190 more kinds of statement, each compiled in four ways.
+  360 more kinds of statement, each compiled in four ways.
 
 - DM0003 finds deadlocks that do not pass through locks alone. It now follows a
   thread that waits for a `ReaderWriterLockSlim`, for a task that another thread runs
@@ -321,6 +321,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   The lambda now stands for the object it runs for, and a real leak through lambdas
   names that object's type. Lambdas that an async call waits for, such as one that
   completes a `TaskCompletionSource` at the next event, were reported too.
+- An exception that went through a method that the program made as it ran, such as a
+  compiled expression, was shown without a stack on .NET 9 and later. Many frameworks call
+  the program's code through such methods.
 - `stack` could show the line of the statement before the one that failed, or no line,
   for a `NullReferenceException` in optimized code: in 25 of 153 such crashes in the test
   programs. It took the method for one that waits for a call to return.
