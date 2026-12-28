@@ -450,8 +450,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private bool IsOfFramework(CodePlace place, int depth)
     {
         Step();
-        if (place.Expression is ILCall { Method: var method }
-            && method is { Name: "GetType", Type: "System.Object" } or { Name: "GetTypeFromHandle", Type: "System.Type" }
+        if (place.Expression is ILCall { Method: var called }
+            && called is { Name: "GetType", Type: "System.Object" } or { Name: "GetTypeFromHandle", Type: "System.Type" }
                 or { Name: "ConfigureAwait" or "GetAwaiter", Type: "System.Threading.Tasks.Task" or "System.Threading.Tasks.Task<TResult>" })
         {
             return true;
