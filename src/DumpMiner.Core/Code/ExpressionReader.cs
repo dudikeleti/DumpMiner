@@ -622,6 +622,22 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     public bool IsComparisonOfFramework(CodeScope scope, ILCall call) => call.Method is { IsComparison: true, OfType: [_, ..] types }
         && types.All(t => code.IsOfFramework(Named(t, scope))) && !code.MayOverride(call.Method) && !_makesComparisons.Value;
 
+    /// <summary>Whether a call is by a value of a type of .NET's own, which runs none of the program's code: a number that is formatted, for one.</summary>
+    public bool IsByValueOfFramework(CodeScope scope, ILCall call)
+    {
+        return Is(call.Argument(0));
+
+        bool Is(ILExpression? by) => by switch
+        {
+            ILAddress { Of: var value } => IsOfFramework(value),
+            ILConversion { Boxes: true, Value: var value } => IsOfFramework(value),
+            ILChoice { Values: var values } => values.All(Is),
+            _ => false,
+        };
+
+        bool IsOfFramework(ILExpression value) => DeclaredTypeOf(new CodePlace(scope, value)) is { } type && code.IsOfFramework(Named(type, scope));
+    }
+
     // What a type parameter stands for, where the code that called its method names that.
     private static DeclaredType Named(DeclaredType type, CodeScope scope)
     {

@@ -91,6 +91,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(LengthBySeenClass), () => LengthBySeenClass(new() { Host = new FrontHost() }, 1), Field("FrontHost.Sign").AsKey()),
         Null(nameof(CityAfterSign), () => CityAfterSign(new() { Host = new FrontHost() }, new() { City = "c" }, 1), Field("FrontHost.Sign").AsKey()),
         Null(nameof(SignTrimmedAgain), () => SignTrimmedAgain(new() { Host = new FrontHost() }, 1), Field("FrontHost.Sign").AsKey()),
+        Null(nameof(SignAfterTitle), () => SignAfterTitle(new() { Host = new FrontHost(), Title = "t" }, 1), Field("FrontHost.Sign").AsKey()),
         Null(nameof(CityAfterTitle), () => CityAfterTitle(new() { Lines = [new(), new() { Product = new() }] }, new() { City = "c" }, 1), Argument("text", nameof(Trimmed)), Field("Product.Title").AsKey()),
         Null(nameof(NameNextToClerk), () => NameNextToClerk(new Clerk(), new(), new(), 1), Field("Order.Customer").AsKey()),
         Null(nameof(GreetedByLead), () => GreetedByLead(new(), null, 1), Argument("customer", "Aide.Greet").AsKey(), Field("Lead._host"), Argument("host")),
@@ -145,6 +146,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ReachedSecond), () => ReachedSecond(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(1).Reach(2)" },
         Null(nameof(ReachedByWord), () => ReachedByWord(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(\"two\")" },
         Null(nameof(ReachedInLambda), () => ReachedInLambda(new(1)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(1)" },
+        Null(nameof(PastThenCount), () => PastThenCount(new(1)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1)" },
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -181,7 +183,7 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static string OrAfterHelper(Filter filter, string first, string second) => "" + Narrowed(filter, second) + filter.Or(first).Build();
 
-    private static string Narrowed(Filter filter, string more) => filter.Or(more).Build();
+    private static string Narrowed(Filter filter, string second) => filter.Or(second).Build();
 
     // Both checks pass the same name to what throws, and the compiler keeps one of the two calls to it.
     [MethodImpl(OnTheStack)]
@@ -275,6 +277,10 @@ public sealed class MixedShapes : ShapeSet
     // The code has the object that the call was on, or null, and only what the call runs tells where the null is from.
     [MethodImpl(OnTheStack)]
     private static string PastOfPartner(Walker walker) => "" + walker.Partner.Past(2).Count();
+
+    // The map gives the code of the call to the rest of the line, where nothing but the text is made.
+    [MethodImpl(OnTheStack)]
+    private static string PastThenCount(Walker walker) => "" + walker.Past(1).Count();
 
     // The native code calls another method than the one that the code names, which is only a part of this one.
     [MethodImpl(OnTheStack)]
@@ -665,6 +671,16 @@ public sealed class MixedShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static string SignTrimmedAgain(Booth booth, int number) => "" + booth.HostOf(number).Shown(number).Trim() + number;
+
+    // The host is as far into the porch as the sign into the host, so what the porch holds there fits the sign's place as well.
+    [MethodImpl(OnTheStack)]
+    private static string SignAfterTitle(Porch porch, int number)
+    {
+        string text = "";
+        text += porch.Title.Trim();
+        text += porch.Host.Shown(number);
+        return text + porch.Title.Trim();
+    }
 
     // Without the program's code, only one of the two calls is seen.
     [MethodImpl(OnTheStack)]
@@ -1709,6 +1725,12 @@ public sealed class Booth
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Host HostOf(int number) => number > 90 ? null : Host;
+}
+
+public sealed class Porch
+{
+    public Host Host;
+    public string Title;
 }
 
 public sealed class Table

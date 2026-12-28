@@ -20,6 +20,7 @@ internal sealed class CrashFrame
 
     private readonly DumpSession _session;
     private readonly StaleObjects _stale;
+    private readonly bool _resumed;
     private readonly bool _emptied;
     private readonly ClrRuntime _runtime;
     private readonly Lazy<ILFlow?> _flow;
@@ -43,8 +44,8 @@ internal sealed class CrashFrame
     /// <param name="live">The frame's registers and variables; null when it is no longer on the stack, or runs on since.</param>
     /// <param name="allRegisters">Whether those are all of its registers: a method that was called does not keep them all.</param>
     /// <param name="stale">Where the frame has old addresses of objects if its code is not optimized. Optimized code has them on the stack too.</param>
-    /// <param name="emptied">Whether the frame has nothing left in the variables that it does not read after an await.</param>
-    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live, bool allRegisters, StaleObjects stale, bool emptied)
+    /// <param name="resumed">Whether the runtime can have called the method again, to go on after an await.</param>
+    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live, bool allRegisters, StaleObjects stale, bool resumed)
     {
         _session = session;
         _runtime = runtime;
@@ -53,7 +54,10 @@ internal sealed class CrashFrame
         Faulted = faulted;
         Live = live;
         _stale = stale;
-        _emptied = emptied;
+        _resumed = resumed;
+
+        // Of a method that it suspends, the runtime keeps only the variables that are read after the await, but all of a debug build.
+        _emptied = resumed && !reader.Compiled.BuiltForDebugging(method.Type.Module);
         _flow = new(() => reader.Method(method) is { } il ? ILFlow.Of(reader, il) : null, LazyThreadSafetyMode.None);
         _native = new(() => NativeCode.At(session, runtime, method.Type.Module, address, returns: !faulted), LazyThreadSafetyMode.None);
         _nativeFlow = new(() => Follow(allRegisters), LazyThreadSafetyMode.None);
@@ -226,7 +230,8 @@ internal sealed class CrashFrame
     /// <summary>What an argument that came in a register was, when the frame still has it in some register or on its stack.</summary>
     public DumpValue Passed(int register, ILArgument argument)
     {
-        if (Flow is not { Method: var method } || NativeFlow?.Passed.TryGetValue(register, out ulong value) != true)
+        // The runtime gives a method that it calls again none of its arguments.
+        if (Flow is not { Method: var method } || NativeFlow?.Passed.TryGetValue(register, out ulong value) != true || (value == 0 && _resumed && method.IsRuntimeAsync))
         {
             return DumpValue.Unknown;
         }

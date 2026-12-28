@@ -283,7 +283,8 @@ internal sealed class FaultingValueFinder
             Found = null;
             (uses, told) = Uses(method);
             Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
-            List<FaultingCandidate> agreeing = [.. uses.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && c.Origin == Agreement.Agrees)];
+            bool putsNull = Native?.CodeNull is not null;
+            List<FaultingCandidate> agreeing = [.. uses.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && (c.Origin == Agreement.Agrees || (putsNull && c.Origin == Agreement.Unknown && IsUnread(c))))];
             Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
             Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && HasRival(fits, uses, failing)) ? null : fits;
             Found ??= OnlyIn(method, uses);
@@ -639,6 +640,9 @@ internal sealed class FaultingValueFinder
         Decide(candidates, at, proven: true);
     }
 
+    // Whether it is what a method gave back whose code is not read.
+    private bool IsUnread(FaultingCandidate candidate) => _expressions.Simplify(candidate.Place) is { Expression: ILCall { Creates: false } call, Scope: var scope } && _expressions.Enter(scope, call) is null;
+
     private FaultingCandidate Weigh(ScopedOperation by, ILExpression needed, int frame, Agreement shape, NativeValue? native) =>
         Weigh(by.Place(needed), frame, shape, native, by.Index) with { By = by };
 
@@ -685,7 +689,7 @@ internal sealed class FaultingValueFinder
             // That one can also be what put null there, unless the value of another way is that of the expression.
             if (Found is { } agreeing && (possible.TakeWhile(c => agreeing.Missing != true || !ReferenceEquals(c, agreeing)).Any(c => c.Origin == Agreement.Fits && MayBeSame(c.Place, agreeing.Place))
                 || (failing.IsOptimized && (Native?.OfCalls.Any(r => _returning.MayBeAnother(failing, agreeing.Place, r)) == true
-                    || (none is not null && !Native!.Choices.Any(w => w != none && _origins.Match(agreeing.Place, w) == Agreement.Agrees) && MayBeFromHidden(agreeing))))))
+                    || (none is not null && !Native!.Choices.Any(w => w != none && _origins.Match(agreeing.Place, w) == Agreement.Agrees) && _returning.MayBeFromHidden(failing, agreeing.Place, agreeing.By))))))
             {
                 Found = null;
                 _undecided = true;
@@ -701,7 +705,8 @@ internal sealed class FaultingValueFinder
         }
         else if (distinct is [var only])
         {
-            Found = only.Missing == true || proven || only.Origin == Agreement.Fits || (only.Shape == Agreement.Agrees && !failing.IsOptimized) ? only : null;
+            // Where the instruction says what it needed, a call that can run a method which is not known needed its object before.
+            Found = only.Missing == true || (proven ? only.Shape == Agreement.Agrees : only.Origin == Agreement.Fits || (only.Shape == Agreement.Agrees && !failing.IsOptimized)) ? only : null;
         }
         else if (distinct is [{ Missing: true } first, .. var later] && IsFirst(first, later))
         {
@@ -713,19 +718,11 @@ internal sealed class FaultingValueFinder
             Found = fits;
         }
 
-        if (Found is { Origin: not Agreement.Agrees, Missing: not true } likely && (likely.Origin == Agreement.Fits || proven) && Native is not null && failing.IsOptimized && (proven ? _returning.MayBeHidden(failing, likely.By?.Call?.Method) : MayBeFromHidden(likely)))
+        if (Found is { Origin: not Agreement.Agrees, Missing: not true } likely && (likely.Origin == Agreement.Fits || proven) && Native is not null && failing.IsOptimized && (proven ? _returning.MayBeHidden(failing, likely.By?.Call?.Method) : _returning.MayBeFromHidden(failing, likely.Place, likely.By)))
         {
             // What only fits can be of a method that the compiler put there and the code does not name, and so can the call that
             // the instruction names.
             Found = null;
-        }
-
-        // Whether the compiler can have put a method there that the code does not name, other than those that the expression calls, and
-        // those by which the code of .NET reads a collection for it.
-        bool MayBeFromHidden(FaultingCandidate candidate)
-        {
-            CodePlace place = _expressions.Simplify(candidate.Place);
-            return _returning.Possible(failing, o => o == candidate.By) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => !(o.Scope.Is(place.Scope) && place.Expression.NeedsCall(o.Index)) && (o.Scope.IsProgram || o.Call?.Method.CallsDelegate == true || !o.IsWithin(place)))], _expressions);
         }
 
         // Whether the statement always gets to the first one before the others.
@@ -738,8 +735,6 @@ internal sealed class FaultingValueFinder
             (ILElement, ILElement) => true,
             _ => false,
         }));
-
-        bool IsUnread(FaultingCandidate candidate) => _expressions.Simplify(candidate.Place) is { Expression: ILCall { Creates: false } call, Scope: var scope } && _expressions.Enter(scope, call) is null;
 
         // Where a call that is not known gave the instruction its value, each call can be the one, and not only those by an object.
         // Where a check of a type did, each that the compiler can have put the code of here, which is not read, can have made it.

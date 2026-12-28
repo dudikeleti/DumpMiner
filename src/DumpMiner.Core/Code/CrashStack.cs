@@ -101,7 +101,7 @@ internal sealed class CrashStack
                 {
                     // The frame of a fault has every register, also when a helper that the method called was refused.
                     bool allRegisters = frames.Count == 0 && (exact || runtimeFrame == ThreadWalk.FaultFrameName);
-                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, frame, allRegisters, Stale(method, frame.InstructionPointer), IsEmptied(method, MethodAt(index + 1))));
+                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, frame, allRegisters, Stale(method, frame.InstructionPointer), IsResumer(MethodAt(index + 1))));
                 }
             }
         }
@@ -112,7 +112,7 @@ internal sealed class CrashStack
                 bool faulted = frames.Count == 0 && exact;
                 if (frame.Method is { } method)
                 {
-                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? refused!.Value : frame.InstructionPointer + 1, faulted, null, faulted, StaleObjects.None, emptied: false));
+                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? refused!.Value : frame.InstructionPointer + 1, faulted, null, faulted, StaleObjects.None, resumed: false));
                 }
             }
         }
@@ -121,9 +121,8 @@ internal sealed class CrashStack
 
         ClrMethod? MethodAt(int index) => index < live.Count ? runtime.GetMethodByInstructionPointer(live[index].InstructionPointer - 1) : null;
 
-        // Of a method that it suspends, the runtime keeps only the variables that are read after the await, but all of a debug
-        // build. It calls the method again to go on, from a stub of its own, whose name a minidump of Windows lacks.
-        bool IsEmptied(ClrMethod method, ClrMethod? caller) => caller?.Name is null or "IL_STUB_AsyncResume" && !code.Compiled.BuiltForDebugging(method.Type.Module);
+        // The runtime calls a method that it suspended again from a stub of its own, whose name a minidump of Windows lacks.
+        static bool IsResumer(ClrMethod? caller) => caller?.Name is null or "IL_STUB_AsyncResume";
     }
 
     // Whether there has been a garbage collection since the method stopped. The exception was made after that, so that one which
