@@ -27,6 +27,8 @@ internal sealed class ILFlow
     private int[]? _meetings;
     private (int Branch, int After, ILExpression Value, bool IsSet)[]? _tests;
     private int[]? _returns;
+    private bool[]? _throws;
+    private (List<int>[] Before, List<int>[] After)? _ways;
     private bool[][]? _live;
 
     private ILFlow(CodeReader reader, ILMethod method)
@@ -124,7 +126,7 @@ internal sealed class ILFlow
     /// The operations that end the method, but for those that only a call to a method that always throws leads to: such code
     /// is there for the compiler's sake.
     /// </summary>
-    public IReadOnlyList<int> Returns => _returns ??= [.. Enumerable.Range(0, Method.Operations.Count).Where(i => Method.Operations[i].Code == OpCodes.Ret && Comes(i, true, (from, after) => after != from + 1 || !Throws(from)))];
+    public IReadOnlyList<int> Returns => _returns ??= [.. Enumerable.Range(0, Method.Operations.Count).Where(i => Method.Operations[i].Code == OpCodes.Ret && Comes(i, true, static (_, _) => true))];
 
     /// <summary>
     /// The first operation that every way on from a branch comes to; -1 when they end without one. What an exception does
@@ -160,6 +162,66 @@ internal sealed class ILFlow
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// The operations that can run after one and before the method stopped, but for ways that come to the first again.
+    /// </summary>
+    /// <param name="from">The position of the first operation; -1 for the start of the method.</param>
+    /// <param name="stopped">The operations that the method can have stopped at; null when nothing tells.</param>
+    /// <param name="inCall">Whether it stopped in a method that it called.</param>
+    public IEnumerable<int> Between(int from, (int Start, int End)? stopped, bool inCall = false)
+    {
+        int count = Method.Operations.Count;
+        (List<int>[] before, List<int>[] after) = _ways ??= Ways();
+        bool[] later = Closure(from < 0 ? [0] : after[from], after);
+        IEnumerable<int> follow = Enumerable.Range(0, count).Where(i => later[i]);
+        if (stopped is not (var start, var end))
+        {
+            return follow;
+        }
+
+        int[] stops = [.. Enumerable.Range(start, end - start).Where(i => later[i] && i != from && MayStop(Method.Operations[i].Code))];
+        bool[] earlier = Closure(stops.SelectMany(i => before[i]), before);
+        return follow.Where(i => earlier[i]);
+
+        bool MayStop(OpCode? code) => code is { FlowControl: FlowControl.Call or FlowControl.Throw }
+            || (!inCall && code?.Name is { } name && (name.Contains("fld", StringComparison.Ordinal) || name.Contains("ind", StringComparison.Ordinal) || name.Contains("elem", StringComparison.Ordinal)
+                || name.Contains("obj", StringComparison.Ordinal) || name.StartsWith("div", StringComparison.Ordinal) || name.StartsWith("rem", StringComparison.Ordinal) || name is "ldlen" or "ldvirtftn" or "unbox" or "unbox.any" or "castclass"));
+
+        bool[] Closure(IEnumerable<int> starts, List<int>[] next)
+        {
+            bool[] reached = new bool[count];
+            Stack<int> open = new(starts);
+            while (open.TryPop(out int at))
+            {
+                if (at != from && !reached[at])
+                {
+                    reached[at] = true;
+                    next[at].ForEach(open.Push);
+                }
+            }
+
+            return reached;
+        }
+
+        // The operations before and after each one, those of finally blocks on the way as well.
+        (List<int>[], List<int>[]) Ways()
+        {
+            List<int>[] before = [.. _before.Select(static b => b.ToList())];
+            List<int>[] after = [.. Enumerable.Range(0, count).Select(static _ => new List<int>())];
+            foreach ((int to, List<int> ends) in AfterFinally())
+            {
+                before[to].AddRange(ends);
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                before[i].ForEach(b => after[b].Add(i));
+            }
+
+            return (before, after);
+        }
     }
 
     /// <summary>
@@ -226,6 +288,7 @@ internal sealed class ILFlow
             ILOperation operation = Method.Operations[index];
             return operation.Code == OpCodes.Endfinally ? afterFinally.Where(a => a.Value.Contains(index)).Select(static a => a.Key)
                 : operation.Code == OpCodes.Leave || operation.Code == OpCodes.Leave_S ? [Method.IndexOf(Leaves(operation).Select(static r => r.HandlerOffset).FirstOrDefault(operation.Targets[0]))]
+                : (_throws ??= [.. Enumerable.Range(0, Method.Operations.Count).Select(Throws)])[index] ? []
                 : After(index);
         }
     }
@@ -367,6 +430,9 @@ internal sealed class ILFlow
         int[] writes = [.. Enumerable.Range(0, Method.Operations.Count).Where(i => Write(i, variable).Written)];
         return variable is ILArgument ? writes is [] : variable is ILLocal && writes is [var only] && !Reaches(only, only);
     }
+
+    /// <summary>Whether an operation writes a variable.</summary>
+    public bool Writes(int index, ILExpression variable) => Write(index, variable).Written;
 
     /// <summary>Whether the method takes the address of a variable, so that other code can write it.</summary>
     public bool IsAddressed(ILExpression variable) => Enumerable.Range(0, Method.Operations.Count).Any(i => Method.Operations[i].Code is { } code

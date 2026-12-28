@@ -68,6 +68,33 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
             || (_overridden.Contains(called.Name) && _above.Contains(Key(module, reader.GetMethodDefinition((MethodDefinitionHandle)method).GetDeclaringType())));
     }
 
+    /// <summary>Whether a class of the program that derives from a class can have a method of its own by a name.</summary>
+    public bool MayReplace(ClrModule module, TypeDefinitionHandle type, string method)
+    {
+        _derived ??= Find();
+        HashSet<(ulong Module, int Token)> seen = [Key(module, type)];
+        Stack<(ulong Module, int Token)> open = new(seen);
+        while (open.TryPop(out var at))
+        {
+            if (_ofUnread.Contains(at) || _derived[at].Any(HasMethod))
+            {
+                return true;
+            }
+
+            foreach (var key in _derived[at].Select(static d => Key(d.Module, d.Type)).Where(seen.Add))
+            {
+                open.Push(key);
+            }
+        }
+
+        return false;
+
+        // One that implements an interface by name has that in front of its own name.
+        bool HasMethod((ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type) derived) => MemberScan.IsProgram(derived.Module)
+            && derived.Reader.GetTypeDefinition(derived.Type).GetMethods().Select(m => derived.Reader.GetString(derived.Reader.GetMethodDefinition(m).Name))
+                .Any(name => name == method || name.EndsWith("." + method, StringComparison.Ordinal));
+    }
+
     /// <summary>The name of a method that a class says to implement.</summary>
     public static StringHandle NameOf(MetadataReader reader, EntityHandle method) => method.Kind == HandleKind.MethodDefinition
         ? reader.GetMethodDefinition((MethodDefinitionHandle)method).Name
@@ -105,7 +132,7 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
                 {
                     if (!known.TryGetValue(above, out (ulong, int)? key))
                     {
-                        key = AddAbove(module, reader, above);
+                        key = AddAbove(module, reader, above, found);
                         known.Add(above, key);
                     }
 
@@ -127,7 +154,8 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
         type.GetInterfaceImplementations().Select(i => reader.GetInterfaceImplementation(i).Interface).Prepend(type.BaseType).Where(static t => !t.IsNil);
 
     // Remembers a type that one of the program's has above it, with all that it has above it itself.
-    private (ulong Module, int Token)? AddAbove(ClrModule module, MetadataReader reader, EntityHandle type)
+    private (ulong Module, int Token)? AddAbove(ClrModule module, MetadataReader reader, EntityHandle type,
+        List<((ulong Module, int Token) Base, (ClrModule Module, MetadataReader Reader, TypeDefinitionHandle Type) Derived)> found)
     {
         if (code.Definition(module, reader, type) is not (var defining, var definitions, var definition))
         {
@@ -138,7 +166,10 @@ internal sealed class DerivedClasses(ClrRuntime runtime, CodeReader code)
         {
             foreach (EntityHandle above in Above(definitions, definitions.GetTypeDefinition(definition)))
             {
-                AddAbove(defining, definitions, above);
+                if (AddAbove(defining, definitions, above, found) is { } of)
+                {
+                    found.Add((of, (defining, definitions, definition)));
+                }
             }
         }
 

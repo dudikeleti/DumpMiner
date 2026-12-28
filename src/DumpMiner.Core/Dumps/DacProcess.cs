@@ -52,8 +52,11 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int EnumMethodInstanceByAddress = 28;
     private const int EndEnumMethodInstancesByAddress = 29;
     private const int GetILOffsetsByAddress = 12;
+    private const int GetILAddressMap = 14;
+    private const int GetRepresentativeEntryAddress = 19;
     private const int CreateStackWalk = 11;
     private const int StackWalkGetContext = 3;
+    private const int StackWalkSetContext = 4;
     private const int StackWalkNext = 5;
     private const int StackWalkGetFrame = 8;
     private const int StackWalkRequest = 9;
@@ -96,6 +99,8 @@ internal sealed unsafe class DacProcess : IDisposable
     // An x64 CONTEXT: its size, the flags of its control and integer registers, and where it holds Rsp and Rip.
     private const int X64ContextSize = 0x4D0;
     private const uint X64ContextControlInteger = 0x100003;
+    private const int X64ContextFlags = 0x30;
+    private const int X64Rax = 0x78;
     private const int X64Rsp = 0x98;
     private const int X64Rip = 0xF8;
 
@@ -338,7 +343,7 @@ internal sealed unsafe class DacProcess : IDisposable
                 {
                     try
                     {
-                        if (IlOffsets(instance, start, size) is { Count: > 0 } found)
+                        if ((OffsetsOfCurrent(instance, start, size, known) ?? IlOffsets(instance, start, size)) is { Count: > 0 } found)
                         {
                             return found;
                         }
@@ -356,6 +361,47 @@ internal sealed unsafe class DacProcess : IDisposable
                 ((delegate* unmanaged<nint, ulong, int>)methods[EndEnumMethodInstancesByAddress])(_process, handle);
             }
         }
+    }
+
+    // The same from the whole map, which the library reads once and not for each byte: only where the code is the method's
+    // current one, whose map that is. Null for other code.
+    private List<(ulong Start, int Offset)>? OffsetsOfCurrent(nint instance, ulong start, ulong size, ulong known)
+    {
+        nint* methods = *(nint**)instance;
+        ulong code;
+        uint count;
+        if (size == 1 || ((delegate* unmanaged<nint, ulong*, int>)methods[GetRepresentativeEntryAddress])(instance, &code) != S_OK || CodeHeaderAt(known)?.Start != code
+            || ((delegate* unmanaged<nint, uint, uint*, DacILAddress*, int>)methods[GetILAddressMap])(instance, 0, &count, null) != S_OK || count == 0)
+        {
+            return null;
+        }
+
+        DacILAddress[] map = new DacILAddress[count];
+        fixed (DacILAddress* entries = map)
+        {
+            if (((delegate* unmanaged<nint, uint, uint*, DacILAddress*, int>)methods[GetILAddressMap])(instance, count, &count, entries) != S_OK || count != map.Length)
+            {
+                return null;
+            }
+        }
+
+        // The last entry has no end. Older libraries give it for the bytes after its start only when it is an epilog.
+        if (IlOffsets(instance, map[^1].Start, 1) is [var (_, last)] && last == map[^1].Offset)
+        {
+            map[^1] = map[^1] with { End = ulong.MaxValue };
+        }
+
+        List<(ulong Start, int Offset)> found = [];
+        foreach (ulong at in map.SelectMany(static e => (ulong[])[e.Start, e.End]).Append(start).Where(a => a >= start && a - start < size).Distinct().Order())
+        {
+            int entry = Array.FindIndex(map, e => at >= e.Start && at < e.End);
+            if (entry >= 0 && (found.Count == 0 || found[^1].Offset != map[entry].Offset))
+            {
+                found.Add((at, map[entry].Offset));
+            }
+        }
+
+        return found;
     }
 
     private static List<(ulong Start, int Offset)> IlOffsets(nint instance, ulong start, ulong size)
@@ -426,11 +472,27 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
+    /// <summary>
+    /// A frame that a fault interrupted, with the registers that its variables live in. The library tells only that one is in
+    /// a register, so it reads the frame again with a number of its own in each.
+    /// </summary>
+    /// <param name="osThreadId">The thread's operating system ID.</param>
+    /// <param name="frame">The frame, as <see cref="Frames"/> gives it.</param>
+    public DacFrame AtFault(uint osThreadId, DacFrame frame)
+    {
+        lock (_lock)
+        {
+            return Completed(() => WithWalk(osThreadId, walk => ReadAround(walk, frame))) is [var before, var within] ? frame.Located(before, within) : frame;
+        }
+    }
+
+    private List<DacFrame>? Walk(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last) => Completed(() => WithWalk(osThreadId, walk => Walk(walk, last)));
+
     // A minidump can lack int and the like, as those that .NET 8 and 10 write on Windows always do. By the type of string, the
     // library says where a variable of such a type is and gives the eight bytes there, so a second walk completes the first.
-    private List<DacFrame>? Walk(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last)
+    private List<DacFrame>? Completed(Func<List<DacFrame>?> read)
     {
-        List<DacFrame>? frames = WalkOnce(osThreadId, last);
+        List<DacFrame>? frames = read();
         if (frames?.Exists(static f => f.Failed) != true || (_lackingTable ??= FindLackingTable()) == 0)
         {
             return frames;
@@ -441,7 +503,7 @@ internal sealed unsafe class DacProcess : IDisposable
         _standIn = BasicTypes!().Single(static t => t.Kind == ClrElementType.String).MethodTable;
         try
         {
-            return WalkOnce(osThreadId, last) is { } others && others.Count == frames.Count ? [.. frames.Zip(others, static (one, other) => one.CompletedBy(other))] : frames;
+            return read() is { } others && others.Count == frames.Count ? [.. frames.Zip(others, static (one, other) => one.CompletedBy(other))] : frames;
         }
         finally
         {
@@ -472,7 +534,8 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    private List<DacFrame>? WalkOnce(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last)
+    private T? WithWalk<T>(uint osThreadId, Func<nint, T?> read)
+        where T : class
     {
         if (_process == 0)
         {
@@ -495,7 +558,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                return Walk(walk, last);
+                return read(walk);
             }
             finally
             {
@@ -532,27 +595,13 @@ internal sealed unsafe class DacProcess : IDisposable
                 continue;
             }
 
-            nint frame;
-            if (((delegate* unmanaged<nint, nint*, int>)methods[StackWalkGetFrame])(walk, &frame) != S_OK || frame == 0)
+            if (ReadFrame(walk, context, interruption) is not { } frame)
             {
                 continue;
             }
 
-            try
-            {
-                List<DacVariable?>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex);
-                List<DacVariable?>? locals = Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex);
-                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), arguments, locals)
-                {
-                    Registers = X64Registers.From(*(AMD64Context*)context),
-                    RuntimeFrame = interruption,
-                });
-                interruption = 0;
-            }
-            finally
-            {
-                ReleaseInstance(frame);
-            }
+            frames.Add(frame);
+            interruption = 0;
 
             if (last is { } stop && frames[^1].StackPointer == stop.StackPointer && frames[^1].InstructionPointer == stop.InstructionPointer)
             {
@@ -567,6 +616,70 @@ internal sealed unsafe class DacProcess : IDisposable
         }
 
         return frames;
+    }
+
+    private DacFrame? ReadFrame(nint walk, byte* context, ulong interruption)
+    {
+        nint frame;
+        if (((delegate* unmanaged<nint, nint*, int>)(*(nint**)walk)[StackWalkGetFrame])(walk, &frame) != S_OK || frame == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            List<DacVariable?>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex);
+            List<DacVariable?>? locals = Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex);
+            return new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), arguments, locals)
+            {
+                Registers = X64Registers.From(*(AMD64Context*)context),
+                RuntimeFrame = interruption,
+            };
+        }
+        finally
+        {
+            ReleaseInstance(frame);
+        }
+    }
+
+    // A frame read as if it had stopped one byte before its instruction, and one byte on, within it, with a mark in each register.
+    // At the instruction itself, the library takes the registers from what the runtime kept of the fault.
+    private List<DacFrame>? ReadAround(nint walk, DacFrame frame)
+    {
+        nint* methods = *(nint**)walk;
+        byte* context = stackalloc byte[X64ContextSize];
+        do
+        {
+            uint size;
+            ulong explicitFrame = 0;
+            if (((delegate* unmanaged<nint, uint, uint, uint*, byte*, int>)methods[StackWalkGetContext])(walk, X64ContextControlInteger, X64ContextSize, &size, context) != S_OK
+                || *(ulong*)(context + X64Rsp) != frame.StackPointer || *(ulong*)(context + X64Rip) != frame.InstructionPointer
+                || (((delegate* unmanaged<nint, uint, uint, byte*, uint, ulong*, int>)methods[StackWalkRequest])(walk, RequestFrameData, 0, null, sizeof(ulong), &explicitFrame) == S_OK && explicitFrame != 0))
+            {
+                continue;
+            }
+
+            // The flags of a dump's context can speak of more than fits here.
+            *(uint*)(context + X64ContextFlags) = X64ContextControlInteger;
+            for (int register = 0; register < X64Registers.Count; register++)
+            {
+                if (register is not (X64Registers.Rsp or X64Registers.Rbp))
+                {
+                    ((ulong*)(context + X64Rax))[register] = DacVariable.Mark + (ulong)register;
+                }
+            }
+
+            return At(frame.InstructionPointer - 1) is { } before && At(frame.InstructionPointer + 1) is { } within ? [before, within] : null;
+        }
+        while (((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk) == S_OK);
+
+        return null;
+
+        DacFrame? At(ulong instruction)
+        {
+            *(ulong*)(context + X64Rip) = instruction;
+            return ((delegate* unmanaged<nint, uint, byte*, int>)methods[StackWalkSetContext])(walk, X64ContextSize, context) == S_OK ? ReadFrame(walk, context, frame.RuntimeFrame) : null;
+        }
     }
 
     // The arguments, or the local variables, of a frame, null for each that the library fails to read; null when it cannot
@@ -2309,6 +2422,28 @@ internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IR
             others is null || others.Count != variables?.Count ? variables : [.. variables.Zip(others, static (one, two) => one ?? (two is null ? null : two with { Flags = 0 }))];
     }
 
+    /// <summary>
+    /// The frame with the registers that its variables are in, by the same frame read with a <see cref="DacVariable.Mark"/> in
+    /// each: a byte before its instruction, and within it.
+    /// </summary>
+    public DacFrame Located(DacFrame before, DacFrame within)
+    {
+        return new DacFrame(StackPointer, InstructionPointer, Of(ReadArguments, before.ReadArguments, within.ReadArguments), Of(ReadLocals, before.ReadLocals, within.ReadLocals)) { Registers = Registers, RuntimeFrame = RuntimeFrame, LacksCaller = LacksCaller };
+
+        IReadOnlyList<DacVariable?>? Of(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? earlier, IReadOnlyList<DacVariable?>? inside) =>
+            earlier is null || inside is null || earlier.Count != variables?.Count || inside.Count != variables.Count ? variables : [.. variables.Select((v, i) => v is null ? null : OneOf(v, earlier[i], inside[i]))];
+
+        // The library finds a variable also right behind its place, and there rather than in the one that starts there.
+        DacVariable OneOf(DacVariable variable, DacVariable? earlier, DacVariable? inside) => inside switch
+        {
+            { Marked: { } register } when variable.Bytes is not null && Registers.TryGet(register, out ulong value) =>
+                variable with { Bytes = BitConverter.GetBytes(value)[..Math.Min(inside.Bytes!.Length, sizeof(ulong))], Home = null, InRegister = true, Register = register },
+            { Home: { } home } when home != variable.Home => inside,
+            { Bytes: null } when variable.InRegister => variable with { Register = earlier?.Marked, IsEnding = true },
+            _ => variable,
+        };
+    }
+
     private static IReadOnlyList<DacVariable>? Whole(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
         variables is null || variables.Contains(null) || others?.Contains(null) == true ? null : [.. variables.OfType<DacVariable>()];
 }
@@ -2322,7 +2457,34 @@ internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IR
 /// </param>
 /// <param name="Home">The stack address the value lives at; null when it lives in a register, in more than one place, or nowhere.</param>
 /// <param name="InRegister">Whether it lives in a register, wholly or in part.</param>
-internal sealed record DacVariable(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home, bool InRegister);
+internal sealed record DacVariable(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home, bool InRegister)
+{
+    /// <summary>What a register gets that the library is to find: no address and no small number.</summary>
+    public const ulong Mark = 0x5EED_0000_5EED_0000;
+
+    /// <summary>The register it lives in, by its number in a CONTEXT record; null when that is not known, or it lives in none.</summary>
+    public int? Register { get; init; }
+
+    /// <summary>Whether the place ends at the frame's instruction: that is the last to read it, or comes after code that did not run.</summary>
+    public bool IsEnding { get; init; }
+
+    /// <summary>The register whose <see cref="Mark"/> the value is.</summary>
+    public int? Marked
+    {
+        get
+        {
+            for (int register = 0; InRegister && register < X64Registers.Count; register++)
+            {
+                if (Bytes is { Length: > 0 and <= sizeof(ulong) } bytes && BitConverter.GetBytes(Mark + (ulong)register).AsSpan().StartsWith(bytes))
+                {
+                    return register;
+                }
+            }
+
+            return null;
+        }
+    }
+}
 
 /// <summary>The header the runtime keeps of a range of native code (<c>DacpCodeHeaderData</c>).</summary>
 /// <param name="Start">Where the code starts.</param>
@@ -2455,6 +2617,14 @@ internal static class DacCodeTiers
         _ => null,
     };
 }
+
+/// <summary>An entry of the library's map from native code to IL (<c>CLRDATA_IL_ADDRESS_MAP</c>).</summary>
+/// <param name="Offset">The IL offset, or one of the runtime's marks.</param>
+/// <param name="Start">Where its code starts.</param>
+/// <param name="End">Where its code ends; no end for the last entry, which then has the start of the method's code.</param>
+/// <param name="Source">What the JIT compiler recorded of the place.</param>
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct DacILAddress(int Offset, ulong Start, ulong End, uint Source);
 
 /// <summary>Which code manager of the runtime made native code (<c>JITTypes</c>).</summary>
 internal enum DacJitKind

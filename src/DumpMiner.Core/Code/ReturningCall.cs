@@ -81,11 +81,17 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     /// <param name="failing">The frame whose code it is.</param>
     /// <param name="place">The expression that the value seems to be of.</param>
     /// <param name="by">The operation that needs it; null when that is not known.</param>
-    public bool MayBeFromHidden(CrashFrame failing, CodePlace place, ScopedOperation? by)
+    /// <param name="isMissing">Whether the dump shows that the expression has no value.</param>
+    public bool MayBeFromHidden(CrashFrame failing, CodePlace place, ScopedOperation? by, bool isMissing = false)
     {
         CodePlace[] own = [.. Holders(place)];
+        int? failed = isMissing && by is { Scope: { Caller: null, Flow: var flow }, Index: var index } && place.Expression is ILArgument or ILLocal && flow.HasOneValue(place.Expression) ? index : null;
         return Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => !own.Any(h => o.Scope.Is(h.Scope) && h.Expression.NeedsCall(o.Index))
-            && (o.Scope.IsProgram || o.Call?.Method.CallsDelegate == true || !own.Any(o.IsWithin)))], expressions);
+            && !(failed is { } at && IsAfter(o, at)) && (o.Scope.IsProgram || o.Call?.Method.CallsDelegate == true || !own.Any(o.IsWithin)))], expressions);
+
+        // Whether the code comes to an operation only past the one that failed.
+        static bool IsAfter(ScopedOperation operation, int failed) =>
+            operation.Outermost is (var flow, var index) && (index == failed || !flow.Reaches(0, index, without: failed));
     }
 
     /// <summary>The operations that the failing instruction can be of: those of the whole method where the statement lacks what it is of; null when they are not known.</summary>

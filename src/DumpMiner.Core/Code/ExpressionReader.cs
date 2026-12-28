@@ -44,10 +44,16 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     public int Steps { get; private set; }
 
     /// <summary>
-    /// Finds what the caller of a frame passed as an argument, for one that the frame no longer keeps; null when nothing
-    /// looks for it.
+    /// Reads what the caller of a frame passed as an argument, for one that the frame no longer keeps, with what reads an
+    /// expression of the caller; null when nothing looks for it.
     /// </summary>
-    public Func<CrashFrame, int, CodePlace?>? Calls { get; set; }
+    public Func<CrashFrame, int, Func<CodePlace, DumpValue>, DumpValue>? Passed { get; set; }
+
+    /// <summary>Whether what memory holds now is being read, also where it can have changed since the code read it.</summary>
+    public bool IsNow { get; private set; }
+
+    /// <summary>Tells what the program can have changed since the code read it.</summary>
+    public LaterChanges Changes => field ??= new LaterChanges(code, FlowOf, Read);
 
     /// <summary>Counts one more expression that the search looks at.</summary>
     /// <exception cref="SearchTooLongException">There were too many.</exception>
@@ -119,12 +125,19 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             return Reached(caller, call)?.Is(method);
         }
 
-        var target = new CodePlace(caller, call.Arguments[0]);
-        return MadeOf(target, 0)?.Method.Is(method)
-            ?? (Read(target, caller.Depth).Object is { } address && TypeAt(address) is { } type && ClrDelegates.Layout(type) is { } layout
-                && runtime.Heap.GetObject(address, type) is var made && ClrDelegates.InvocationCount(made, layout) == 1 && ClrDelegates.Method(made) is { } known
-                    ? known.MetadataToken == method.MetadataToken && known.Type.Module.Address == method.Type.Module.Address : null);
+        var by = new CodePlace(caller, call.Arguments[0]);
+        return MadeOf(by, 0)?.Method.Is(method) ?? (Delegate(by) is { } made && ClrDelegates.Method(made) is { } known ? IsSame(known, method) : null);
     }
+
+    /// <summary>The object that a delegate keeps, by which a call of it runs a method; null when the delegate is not read or does not run that method alone.</summary>
+    public ulong? KeptFor(CodeScope caller, ILCall call, ClrMethod method) => call.Argument(0) is { } by && Delegate(new CodePlace(caller, by)) is { } made
+        && ClrDelegates.Method(made) is { } known && IsSame(known, method) ? ClrDelegates.Target(made)?.Address : null;
+
+    // A delegate in the dump that runs one method.
+    private ClrObject? Delegate(CodePlace place) => Read(place, place.Scope.Depth).Object is { } address && TypeAt(address) is { } type && ClrDelegates.Layout(type) is { } layout
+        && runtime.Heap.GetObject(address, type) is var made && ClrDelegates.InvocationCount(made, layout) == 1 ? made : null;
+
+    private static bool IsSame(ClrMethod one, ClrMethod other) => one.MetadataToken == other.MetadataToken && one.Type.Module.Address == other.Type.Module.Address;
 
     private ILFlow? FlowOf(ILMethod body)
     {
@@ -249,8 +262,22 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             [.. method.Flow.StoredIn(field).Where(static s => s.Holder is ILArgument { Index: 0 }).Select(s => new CodePlace(method, s.Value))];
     }
 
-    /// <summary>What an expression holds in the dump, which may have been written since it was computed.</summary>
+    /// <summary>What an expression held when the code computed it, as the dump still shows it: unknown when the program can have written it since.</summary>
     public DumpValue Read(CodePlace place) => Read(place, 0);
+
+    /// <summary>What the places that an expression reads hold in the dump, which may have been written since it was computed.</summary>
+    public DumpValue ReadNow(CodePlace place)
+    {
+        IsNow = true;
+        try
+        {
+            return Read(place, 0);
+        }
+        finally
+        {
+            IsNow = false;
+        }
+    }
 
     /// <summary>The type of the object at an address; null when no object starts there.</summary>
     public ClrType? TypeAt(ulong address) => ObjectAt(address)?.Type;
@@ -336,7 +363,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         {
             { Object: { } at } => TypeAt(at),
             { Kind: DumpValueKind.Struct, Type: { } type } => type,
-            _ => null,
+            _ => target is ILElement { Array: var array } && Read(place.With(array)).Object is { } elements ? TypeAt(elements)?.ComponentType : null,
         } : null;
         return (Field(holder, field.Field) ?? (field.Target is { } from ? Field(LayoutOf(place.With(from), field.Field), field.Field) : null))?.Offset;
     }
@@ -360,6 +387,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             ILCall { Method: { IsStatic: false }, Creates: false, Arguments: [var on, ..] } => IsOverReferences(place.With(on), depth + 1),
             ILArgument argument when place.Scope.Passed(argument.Index) is { } passed => IsOverReferences(passed, depth + 1),
             ILAddress { Of: var of } => IsOverReferences(place.With(of), depth + 1),
+            ILElement when place.Scope is { Flow.Method.Member.IsStatic: false } scope && type.Arguments.All(static a => a.Kind != ClrElementType.MVar) && scope.Passed(0) is { } holder => IsOverReferences(holder, depth + 1),
             _ => false,
         }));
 
@@ -502,9 +530,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             // What a state machine's field holds is found in the code of the state machine alone.
             case ILField { Target: { } target, Field.OfStateMachine: false } field:
                 CodePlace holder = Simplify(place.With(target), depth + 1);
-                return holder.With(field with { Target = holder.Expression is ILAddress { Of: var pointedTo } ? pointedTo : holder.Expression });
+                return holder.With(field with { At = PositionIn(holder.Scope, place), Target = holder.Expression is ILAddress { Of: var pointedTo } ? pointedTo : holder.Expression });
             case ILElement element when Together(place, [element.Array, .. element.Indexes], depth) is (var scope, [var array, .. var indexes]):
-                return new CodePlace(scope, element with { Array = array, Indexes = [.. indexes] });
+                return new CodePlace(scope, element with { At = PositionIn(scope, place), Array = array, Indexes = [.. indexes] });
             case ILLength length:
                 CodePlace measured = Simplify(place.With(length.Array), depth + 1);
                 return measured.With(length with { Array = measured.Expression });
@@ -517,6 +545,18 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             default:
                 return place;
         }
+    }
+
+    // Where the code of a run comes to an expression: at the call that leads to it, when that is in a method called.
+    private static int PositionIn(CodeScope scope, CodePlace place)
+    {
+        int at = place.Expression.At;
+        for (CodeScope from = place.Scope; !ReferenceEquals(from, scope) && from.Caller is { } caller; from = caller)
+        {
+            at = from.CalledAt;
+        }
+
+        return at;
     }
 
     // Several expressions of one place simplified: null when they no longer belong to one run of a method.
@@ -643,6 +683,37 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         bool IsOfFramework(ILExpression value) => DeclaredTypeOf(new CodePlace(scope, value)) is { } type && code.IsOfFramework(Named(type, scope));
     }
 
+    /// <summary>Whether a call asks a collection of .NET's own for the object that goes through it, which it always gives.</summary>
+    public bool GivesEnumerator(CodeScope scope, ILCall call) => call is { ByObject: true, Method: { Name: "GetEnumerator", Type: "System.Collections.Generic.IEnumerable<T>" or "System.Collections.IEnumerable" }, Arguments: [var by] }
+        && Simplify(new CodePlace(scope, by)) is var collection && DeclaredTypeOf(collection) is { } type && code.IsCollection(Named(type, collection.Scope));
+
+    /// <summary>Whether a call goes through the items of a collection of .NET's own, which runs none of the program's code and works whatever they are.</summary>
+    public bool IsOfEnumerator(CodeScope scope, ILCall call) => GivesEnumerator(scope, call)
+        || (call is { ByObject: true, Arguments: [var by] } && Simplify(new CodePlace(scope, by)) is { Expression: ILCall given, Scope: var giving } && GivesEnumerator(giving, given));
+
+    /// <summary>
+    /// Whether the compiler could only guess which method a call by an object or a delegate reaches: the method was given the
+    /// object, or has it from one that it was given, so that it can be of any type that is declared so.
+    /// </summary>
+    public bool IsGuessed(CodeScope scope, ILCall call) => call is { ByObject: true, Creates: false, Arguments: [var by, ..] } && IsGiven(new CodePlace(scope, by), call.Method, 0);
+
+    private bool IsGiven(CodePlace place, CodeMember? called, int depth)
+    {
+        Step();
+        place = Simplify(place);
+        return depth <= MaxDepth && place.Expression switch
+        {
+            ILArgument or ILLocal => Sources(place) is [_, ..] sources && sources.All(s => s is { } source ? IsGiven(source, called, depth + 1) : place is { Expression: ILArgument, Scope.Caller: null } && IsOpen()),
+            ILChoice { Values: var values } => values.All(v => IsGiven(place.With(v), called, depth + 1)),
+            ILField { Target: { } target } => IsOpen() && IsGiven(place.With(target), null, depth + 1),
+            ILElement { Array: var array } => IsOpen() && IsGiven(place.With(array), null, depth + 1),
+            ILCall { ByObject: true, Creates: false, Arguments: [var by, ..], Method: var made } => IsOpen() && IsGiven(place.With(by), made, depth + 1),
+            _ => false,
+        };
+
+        bool IsOpen() => called is null || (DeclaredTypeOf(place) is { } type && code.IsOpen(Named(type, place.Scope), called));
+    }
+
     // What a type parameter stands for, where the code that called its method names that.
     private static DeclaredType Named(DeclaredType type, CodeScope scope)
     {
@@ -692,12 +763,10 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                         _ => DumpValue.Unknown,
                     }
                     : pointed.Kind == DumpValueKind.Struct ? pointed : DumpValue.Unknown;
-            case ILField { Target: null, Field: var field }:
-                return StaticField(field) is { Field: var found, Address: var at } ? Static(found, at) : DumpValue.Unknown;
-            case ILField { Target: { } target, Field: var field }:
-                return Field(Read(place.With(target), depth + 1), field, place.With(target));
-            case ILElement { Array: var array, Indexes: [var index] }:
-                return Element(Read(place.With(array), depth + 1), Read(place.With(index), depth + 1));
+            case ILField or ILElement:
+                LaterChange change = IsNow ? LaterChange.None : Changes.Since(place);
+                DumpValue held = change == LaterChange.Any ? DumpValue.Unknown : Held(place, depth);
+                return change == LaterChange.None || held is { Kind: DumpValueKind.Reference or DumpValueKind.Number, Bits: 0 } ? held : DumpValue.Unknown;
             case ILLength { Array: var measured }:
                 return Read(place.With(measured), depth + 1).Object is { } length && ObjectAt(length) is { IsArray: true } counted
                     ? DumpValue.Number(counted.AsArray().Length) : DumpValue.Unknown;
@@ -723,11 +792,20 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         }
     }
 
+    // What a field or an element holds in the dump.
+    private DumpValue Held(CodePlace place, int depth) => place.Expression switch
+    {
+        ILField { Target: null, Field: var field } => StaticField(field) is { Field: var found, Address: var at } ? Static(found, at) : DumpValue.Unknown,
+        ILField { Target: { } target, Field: var field } => Field(Read(place.With(target), depth + 1), field, place.With(target)),
+        ILElement { Array: var array, Indexes: [var index] } => Element(Read(place.With(array), depth + 1), Read(place.With(index), depth + 1)),
+        _ => DumpValue.Unknown,
+    };
+
     // A variable as the library reads it where the frame stopped; one that it does not read, or whose object it does not
     // tell, by the expression that wrote it.
     private DumpValue Variable(CodePlace place, int depth)
     {
-        DumpValue read = place.Scope is { Caller: null, HasFrame: true } ? place.Scope.Frame.Variable(place.Expression) : DumpValue.Unknown;
+        DumpValue read = place.Scope is { Caller: null, HasFrame: true } && (IsNow || !Changes.IsWritten(place)) ? place.Scope.Frame.Variable(place.Expression) : DumpValue.Unknown;
         if (read.Kind is not (DumpValueKind.Unknown or DumpValueKind.Something))
         {
             return read;
@@ -740,8 +818,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             // The library names no place for an argument the code no longer uses, though a register may still hold it.
             [null] when place is { Scope: { Caller: null } scope, Expression: ILArgument kept } && OriginMatcher.Register(scope, kept.Index) is { } register
                 && scope.Frame.Passed(register, kept) is { Kind: not DumpValueKind.Unknown } value => value,
-            [null] when place.Expression is ILArgument argument
-                && (place.Scope.Caller is null ? Calls?.Invoke(place.Scope.Frame, argument.Index) : place.Scope.Passed(argument.Index)) is { } passed => Read(passed, depth + 1),
+            [null] when place.Expression is ILArgument inlined && place.Scope.Passed(inlined.Index) is { } passed => Read(passed, depth + 1),
+            [null] when place is { Scope: { Caller: null } scope, Expression: ILArgument argument } && Passed is { } passed => passed(scope.Frame, argument.Index, p => Read(p, depth + 1)),
             _ => DumpValue.Unknown,
         };
         return read.Kind == DumpValueKind.Something && written.Object is null ? read : written;

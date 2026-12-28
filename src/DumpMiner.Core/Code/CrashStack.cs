@@ -102,7 +102,7 @@ internal sealed class CrashStack
                 {
                     // The frame of a fault has every register, also when a helper that the method called was refused.
                     bool allRegisters = frames.Count == 0 && (exact || runtimeFrame == ThreadWalk.FaultFrameName);
-                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, frame, allRegisters, Stale(method, frame.InstructionPointer), IsResumer(MethodAt(index + 1))));
+                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, faulted ? session.Dac!.AtFault(thread!.OSThreadId, frame) : frame, allRegisters, Stale(method, frame.InstructionPointer), IsResumer(MethodAt(index + 1))));
                 }
             }
         }

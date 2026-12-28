@@ -72,8 +72,22 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     /// <param name="place">The expression.</param>
     /// <param name="value">The value.</param>
     /// <param name="use">The operation that needs it, in the same method; null when that is not known.</param>
-    public Agreement Match(CodePlace place, NativeValue value, int? use = null) =>
-        use is { } to ? OrGotBack(Match(place, value, 0), place.Scope, place.Expression.At, to, value) : Match(place, value, 0);
+    public Agreement Match(CodePlace place, NativeValue value, int? use = null)
+    {
+        Agreement found = Match(place, value, 0);
+        return found == Agreement.Unknown && IsHeld(place, value) ? Agreement.Agrees
+            : use is { } to ? OrGotBack(found, place.Scope, place.Expression.At, to, value)
+            : found;
+    }
+
+    // Whether the instruction which failed used the register that has the variable.
+    private static bool IsHeld(CodePlace place, NativeValue value) => value.HeldIn is { } register && place switch
+    {
+        { Expression: ILConversion { Boxes: false, Value: var converted } } => IsHeld(place.With(converted), value),
+        { Expression: ILArgument or ILLocal, Scope: { Caller: null, Frame: var frame } } => frame.RegisterOf(place.Expression) == register,
+        { Expression: ILArgument argument, Scope: var scope } => scope.Passed(argument.Index) is { } passed && IsHeld(passed, value),
+        _ => false,
+    };
 
     /// <summary>Compares the place of a struct with the address that a call got for it.</summary>
     public Agreement MatchAddress(CodePlace place, NativeValue address)
@@ -182,7 +196,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                     _ => Agreement.Contradicts,
                 };
             case ILField:
-                Agreement read = Field(expressions.Simplify(place), value, depth);
+                // The code can also call the getter that an indexer is, whose body the simple form has instead.
+                Agreement read = Field(place, value, depth) is > Agreement.Unknown and var written ? written : Field(expressions.Simplify(place), value, depth);
                 return OrStored(value.Kind == NativeValueKind.Returned ? Best([read, InReturned(place, 0, value, depth)]) : read, place, value, depth);
             case ILElement element:
                 return OrStored(Element(place, element, value, depth), place, value, depth);
@@ -245,7 +260,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         Agreement read = Loaded(address, 0, value, depth, LoadBase.Pointer);
-        return read != Agreement.Contradicts || !(address.Scope.Frame.IsOptimized || address.Expression is ILCall { Method.IsIntrinsic: true }) ? read : address.Expression switch
+        return read > Agreement.Unknown || !(address.Scope.Frame.IsOptimized || address.Expression is ILCall { Method.IsIntrinsic: true }) ? read : Best([read, address.Expression switch
         {
             ILLocal => Best(ExpressionReader.Sources(address).Select(s => s is { } source ? Through(source, value, depth + 1) : Agreement.Contradicts)),
             ILCall { Method.MayInline: true } call => expressions.Enter(address.Scope, call) is { } callee && ExpressionReader.Returned(callee).ToList() is [_, ..] returned
@@ -253,7 +268,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 : Unread(address.Scope, call.Method),
             ILArithmetic or ILOther => Agreement.Unknown,
             _ => read,
-        };
+        }]);
     }
 
     // The variable, field or element whose address an expression is, when it is written in the method.
@@ -394,7 +409,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             // A call through a cell that the dump lacks is of one method always. Code that is not optimized makes no such call
             // where the object, or the delegate, decides.
             bool always = value.Target is not null;
-            if (always ? inlined || !(call.ByObject && (call.Method.IsVirtual || call.Method.CallsDelegate)) : call.Method.IsLookedUp)
+            bool found = call.ByObject && (call.Method.IsVirtual || call.Method.CallsDelegate);
+            bool isOther = IsOfRuntime(value.Target) && call.Method is { HasCode: true, IsIntrinsic: false } && !found;
+            if (!isOther && (always ? inlined || !found : call.Method.IsLookedUp))
             {
                 return Agreement.Fits;
             }
@@ -504,6 +521,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         ILField at = field;
         while (at.Field.OfStruct)
         {
+            if (value.Kind == NativeValueKind.Loaded && InElements(place, at, offset, value, depth) is { } found)
+            {
+                return found;
+            }
+
             if (expressions.OffsetOf(place, at) is not { } inside)
             {
                 return value.Kind is NativeValueKind.Loaded or NativeValueKind.Passed ? Gap : Agreement.Unknown;
@@ -532,6 +554,42 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         return value.Kind != NativeValueKind.Loaded || (at == field && value.Base?.Now is { } now && expressions.TypeAt(now) is { } type && ExpressionReader.Declares(type, at.Field) == false) ? Agreement.Contradicts
             : Loaded(place.With(at.Target!), offset + expressions.OffsetOf(place, at) + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object);
+    }
+
+    // The field of a struct that is an element of an array, also where a local reference leads to it; null when it is of none.
+    private Agreement? InElements(CodePlace place, ILField field, long offset, NativeValue value, int depth) => field.Target switch
+    {
+        ILElement element => InElement(place, field, element, offset, value, depth),
+        ILLocal reference when ExpressionReader.Sources(place.With(reference)) is var sources && sources.Any(static s => s is { Expression: ILAddress { Of: ILElement } }) => Best(sources.Select(s => s switch
+        {
+            { Expression: ILAddress { Of: ILElement element } } => InElement(place, field, element, offset, value, depth),
+            { Expression: ILCall { Method: { Type: "System.Runtime.CompilerServices.Unsafe", Name: "NullRef" } } } => Agreement.Contradicts,
+            _ => Agreement.Unknown,
+        })),
+        _ => null,
+    };
+
+    private Agreement InElement(CodePlace place, ILField field, ILElement element, long offset, NativeValue value, int depth)
+    {
+        long distance = value.Displacement;
+        bool isCounted = value.Index is not null;
+        NativeValue? start = value.Base;
+        for (; start is { Kind: NativeValueKind.Computed, Base: { } inner }; start = inner)
+        {
+            distance += start.Displacement;
+            isCounted |= start.Index is not null;
+        }
+
+        if (start is null || !isCounted)
+        {
+            return Agreement.Unknown;
+        }
+
+        ILField moved = field with { Target = element };
+        return Holder(place.With(element.Array), start, depth) is not (> Agreement.Contradicts and var held) ? Agreement.Contradicts
+            : expressions.OffsetOf(place, moved) is not { } inside ? Gap
+            : distance - ElementsOffset - offset - inside is not 0 and var away ? expressions.SizeOf(place, moved) is { } size && away % size != 0 ? Agreement.Contradicts : Agreement.Unknown
+            : held;
     }
 
     // The field of a struct that a method returned: registers bring a small one back.
@@ -783,10 +841,13 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     /// <summary>Whether a call in the native code made an object: one that reached the runtime's own code, and passed it nothing but a type first.</summary>
     /// <param name="frame">The frame whose native code it is.</param>
     /// <param name="returned">What the call returned.</param>
-    public bool IsNew(CrashFrame frame, NativeValue returned) => returned is { At: >= 0 and var at, Target: { Method: null, Address: { } address } }
-        && runtime.ClrInfo.ModuleInfo is var image && Address(address) - image.ImageBase < (ulong)image.ImageSize
+    public bool IsNew(CrashFrame frame, NativeValue returned) => returned.At is >= 0 and var at && IsOfRuntime(returned.Target)
         && frame is { Native: { } native, NativeFlow: { } flow } && native.Argument(0) is { } register
         && flow.Register(register, at) is { Kind: NativeValueKind.Constant, Now: { } type } && runtime.GetTypeByMethodTable(type) is not null;
+
+    // Whether a call reached the runtime's own library, which has no code of the methods that a file has the code of.
+    private bool IsOfRuntime(CallTarget? target) => target is { Method: null, Address: { } address }
+        && runtime.ClrInfo.ModuleInfo is var image && Address(address) - image.ImageBase < (ulong)image.ImageSize;
 
     /// <summary>Whether a call in the native code reaches the method that one in the IL names.</summary>
     public bool IsMethod(CallTarget? target, CodeMember method) => target?.Method is { MethodDesc: { } descriptor } reached
