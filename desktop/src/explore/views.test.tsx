@@ -524,6 +524,13 @@ describe('ThreadsView', () => {
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const shown = text(<ThreadsView thread={5} />);
         expect(shown).toContain('Thread 5 · finalizer. It had ended when the dump was written; its ID was not yet reused.');
+        // A thread that has not started is in the runtime's list as well.
+        const row = { ...goldenStack.threadDetails, name: null, roles: [], isAlive: false, stateFlags: ['background', 'unstarted', 'clr-owns'] };
+        const { text: early } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], {
+            ...GOLDEN,
+            stack: { ...stack, thread: { ...stack.thread, isFinalizer: false }, threadDetails: row },
+        });
+        expect(early(<ThreadsView thread={5} />)).toContain('Thread 5. It had not started when the dump was written.');
         // Without the thread's row, the runtime's flags still name the finalizer.
         const { text: older } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack: { ...stack, threadDetails: null } });
         expect(older(<ThreadsView thread={5} />)).toContain('Thread 5, the thread that runs finalizers. It had ended');

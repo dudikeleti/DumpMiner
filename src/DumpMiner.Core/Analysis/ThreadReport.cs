@@ -38,9 +38,9 @@ public sealed record ThreadReport
     public required IReadOnlyList<ThreadGroupEvidence> Groups { get; init; }
 
     /// <summary>
-    /// Every thread the runtime keeps a record of, running or ended, in the runtime's order, as SOS's <c>clrthreads</c>
-    /// lists them, then each operating system thread of the dump the runtime has no record of, in the dump's order;
-    /// empty when the threads were not read.
+    /// Every thread the runtime keeps a record of, running, ended or not started yet, in the runtime's order, as SOS's
+    /// <c>clrthreads</c> lists them, then each operating system thread of the dump the runtime has no record of, in the
+    /// dump's order; empty when the threads were not read.
     /// </summary>
     public required IReadOnlyList<ThreadDetails> ThreadList { get; init; }
 

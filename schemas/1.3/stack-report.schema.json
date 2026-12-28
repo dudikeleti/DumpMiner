@@ -487,7 +487,7 @@
           "type": "string"
         },
         "isAlive": {
-          "description": "Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while. A thread the runtime does not know is one the dump holds, so it was running.",
+          "description": "Whether the thread was running when the dump was written; a thread that ended can keep its ID for a while, and one that has not started has an ID as well (unstarted among the state flags of its row). A thread the runtime does not know is one the dump holds, so it was running.",
           "type": "boolean"
         },
         "isFinalizer": {
@@ -1447,7 +1447,7 @@
           }
         },
         "isAlive": {
-          "description": "Whether the thread was running when the dump was written; a thread that ended stays in the runtime's list until its object is collected.",
+          "description": "Whether the thread was running when the dump was written. A thread that ended stays in the runtime's list until its object is collected, and one that has not started is in it with unstarted among its StateFlags.",
           "type": "boolean"
         },
         "state": {

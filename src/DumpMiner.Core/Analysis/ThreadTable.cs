@@ -44,8 +44,14 @@ public sealed record ThreadDetails
     /// <summary>What the thread is for, as far as the runtime's records, its name and its stack tell; empty when they tell nothing.</summary>
     public required IReadOnlyList<ThreadRole> Roles { get; init; }
 
-    /// <summary>Whether the thread was running when the dump was written; a thread that ended stays in the runtime's list until its object is collected.</summary>
+    /// <summary>
+    /// Whether the thread was running when the dump was written. A thread that ended stays in the runtime's list until its
+    /// object is collected, and one that has not started is in it with <c>unstarted</c> among its <see cref="StateFlags"/>.
+    /// </summary>
     public required bool IsAlive { get; init; }
+
+    /// <summary>Whether the thread has not started: <c>Start</c> was not called, or the operating system had yet to run it.</summary>
+    internal bool IsUnstarted => !IsAlive && StateFlags?.Contains(ThreadStateBit.Unstarted) == true && !StateFlags.Contains(ThreadStateBit.Dead);
 
     /// <summary>The runtime's state word of the thread, in hexadecimal, as the State column of <c>clrthreads</c> shows it; null for a thread the runtime has no record of.</summary>
     public required string? State { get; init; }
@@ -318,7 +324,7 @@ internal sealed class ThreadTable
             _debuggerIndex.TryAdd(_osThreads[i], i);
         }
 
-        _objects = ThreadObjects.Read(runtime, runtime.EnumerateHandles(), cancellationToken);
+        _objects = ThreadObjects.Read(runtime, runtime.EnumerateHandles(), onlyRunning: false, cancellationToken);
         // A Linux process's ID is its main thread's; a Windows process's never is a thread's.
         _mainOSThread = reader.TargetPlatform == OSPlatform.Linux && reader.ProcessId > 0 ? (uint)reader.ProcessId : null;
     }

@@ -263,6 +263,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 
 ### Fixed
 
+- A thread that has not started, or that the operating system had yet to run, was shown as
+  ended in the thread table and above its stack. It says "not started" now.
 - DM0101 missed each `Queue<T>` that had grown: the queue counts a change when it moves to
   a larger array, which the rule took for a removed item.
 - DM0101 reported a collection that a program replaces with a new one from time to time,

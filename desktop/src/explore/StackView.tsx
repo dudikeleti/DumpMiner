@@ -16,7 +16,7 @@ import { FrameVariables } from './FrameVariables';
 import { offsetText } from './layout';
 import { codePlace, insidePlace, memoryPlace, offsetFrom } from './places';
 import { RunAgain } from './ReproduceView';
-import { frameRootsNoteWords, methodTitle, roleWords, rootsNoteWords } from './threads';
+import { frameRootsNoteWords, isUnstarted, methodTitle, roleWords, rootsNoteWords } from './threads';
 
 type HeldLock = LockReport['locks']['items'][number];
 
@@ -168,7 +168,11 @@ function threadWords(thread: NonNullable<StackReport['thread']>, details: Thread
               : thread.isGc
                 ? ', a thread of the garbage collector'
                 : '';
-    const ended = thread.isAlive ? '' : ' It had ended when the dump was written; its ID was not yet reused.';
+    const ended = thread.isAlive
+        ? ''
+        : details !== null && isUnstarted(details)
+          ? ' It had not started when the dump was written.'
+          : ' It had ended when the dump was written; its ID was not yet reused.';
     return `Thread ${String(thread.managedThreadId)}${facts.length === 0 ? '' : ` (${facts.join(', ')})`}${role}.${ended}`;
 }
 

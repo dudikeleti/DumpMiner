@@ -152,7 +152,7 @@ internal sealed record ThreadPoolThread(ClrThread Thread, ThreadPoolThreadRole R
     /// </summary>
     public static IReadOnlyList<ThreadPoolThread> Read(ClrRuntime runtime, CancellationToken cancellationToken)
     {
-        Dictionary<ulong, ClrObject> objects = ThreadObjects.Read(runtime, runtime.EnumerateHandles(), cancellationToken);
+        Dictionary<ulong, ClrObject> objects = ThreadObjects.Read(runtime, runtime.EnumerateHandles(), onlyRunning: true, cancellationToken);
         List<ThreadPoolThread> threads = [];
         foreach (ClrThread thread in runtime.Threads)
         {

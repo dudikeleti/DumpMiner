@@ -332,7 +332,7 @@
             }
           },
           "isAlive": {
-            "description": "Whether the thread was running when the dump was written; a thread that ended stays in the runtime's list until its object is collected.",
+            "description": "Whether the thread was running when the dump was written. A thread that ended stays in the runtime's list until its object is collected, and one that has not started is in it with unstarted among its StateFlags.",
             "type": "boolean"
           },
           "state": {

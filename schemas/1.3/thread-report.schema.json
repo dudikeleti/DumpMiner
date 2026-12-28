@@ -577,7 +577,7 @@
       }
     },
     "threadList": {
-      "description": "Every thread the runtime keeps a record of, running or ended, in the runtime's order, as SOS's clrthreads lists them, then each operating system thread of the dump the runtime has no record of, in the dump's order; empty when the threads were not read.",
+      "description": "Every thread the runtime keeps a record of, running, ended or not started yet, in the runtime's order, as SOS's clrthreads lists them, then each operating system thread of the dump the runtime has no record of, in the dump's order; empty when the threads were not read.",
       "type": "array",
       "items": {
         "description": "One thread of a dump, as SOS's clrthreads lists it, with its name and what it is for: a thread the runtime keeps a record of, running or ended, or an operating system thread the dump records that the runtime has no record of, such as one the runtime started for itself in native code.",
@@ -666,7 +666,7 @@
             }
           },
           "isAlive": {
-            "description": "Whether the thread was running when the dump was written; a thread that ended stays in the runtime's list until its object is collected.",
+            "description": "Whether the thread was running when the dump was written. A thread that ended stays in the runtime's list until its object is collected, and one that has not started is in it with unstarted among its StateFlags.",
             "type": "boolean"
           },
           "state": {

@@ -90,6 +90,15 @@ public sealed class MarkdownThreadWriterTests
         Assert.Contains("- Threads the runtime knows: 1, 0 of them ended; operating system threads in the dump: 2, 1 of them unknown to the runtime", markdown, StringComparison.Ordinal);
         Assert.Contains("| 5 | 2 | 0x6d3 | 0x55d123cbefc0 | 0x21220 | preemptive | 0x7f1f0dc17128:0x7f1f0dc19050 | 0x55d123c905b0 | -1 | none |  | finalizer |  |", markdown, StringComparison.Ordinal);
         Assert.Contains("| 1 |  | 0x6cf |  |  |  |  |  |  |  |  | no .NET thread |  |", markdown, StringComparison.Ordinal);
+
+        // The runtime also lists the threads that ended and those that have not started.
+        ThreadDetails ended = finalizer with { ManagedThreadId = 3, OSThreadId = 0, DebuggerIndex = null, Roles = [], IsAlive = false, StateFlags = [ThreadStateBit.Dead] };
+        ThreadDetails unstarted = ended with { ManagedThreadId = 4, Name = "Spare", StateFlags = [ThreadStateBit.Background, ThreadStateBit.Unstarted, ThreadStateBit.ClrOwns] };
+        markdown = Write(Report([]) with { ThreadList = [finalizer, native, ended, unstarted] });
+
+        Assert.Contains("- Threads the runtime knows: 3, 1 of them ended, 1 not started; operating system threads in the dump: 2,", markdown, StringComparison.Ordinal);
+        Assert.Contains("| none |  | ended |  |", markdown, StringComparison.Ordinal);
+        Assert.Contains("| none | Spare | not started |  |", markdown, StringComparison.Ordinal);
     }
 
     [Fact]

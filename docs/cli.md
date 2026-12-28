@@ -314,13 +314,14 @@ also where no rule found a problem.
 
 First a table of the threads, as SOS's `clrthreads` lists them (`threadList` in
 JSON): one row for each thread the runtime knows, also those that ended and wait
-for their `Thread` object to be collected, in the runtime's order, then one row
+for their `Thread` object to be collected, and those that have not started
+(`unstarted` in `stateFlags`), in the runtime's order, then one row
 for each operating system thread of the dump that the runtime has no record of,
 in the dump's order, such as the threads of native libraries. A row has:
 
 - `debuggerIndex`, the thread's number in the dump, which SOS's `threads` and
   the `DBG` column of `clrthreads` show (`XXXX` there, null here, for a thread
-  that ended); `managedThreadId`, null for an OS thread the runtime does not
+  that ended or has not started); `managedThreadId`, null for an OS thread the runtime does not
   know; `osThreadId`; and `address`, the runtime's own thread object (SOS's
   `ThreadOBJ`).
 - `name`, the `Name` the program or the runtime gave the thread, such as

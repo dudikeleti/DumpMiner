@@ -84,6 +84,9 @@ const ROLE_WORDS: Record<ThreadRole, string> = {
 /** What a thread is for, in a few words; null for a role of a newer engine, which the report says to treat as none. */
 export const roleWords = (role: string): string | null => (Object.hasOwn(ROLE_WORDS, role) ? ROLE_WORDS[role as ThreadRole] : null);
 
+/** Whether the runtime knows a thread that has not started: Start was not called, or the operating system had yet to run it. */
+export const isUnstarted = (t: ThreadDetails): boolean => !t.isAlive && (t.stateFlags?.includes('unstarted') ?? false) && !t.stateFlags?.includes('dead');
+
 /** The rows of the thread table for the threads that run, by managed ID: the rows the groups' threads have. */
 export function runningThreads(report: ThreadReport): ReadonlyMap<number, ThreadDetails> {
     return new Map(report.threadList.flatMap((t) => (t.managedThreadId !== null && t.isAlive ? [[t.managedThreadId, t] as const] : [])));

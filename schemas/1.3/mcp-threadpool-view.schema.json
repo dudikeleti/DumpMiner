@@ -130,7 +130,7 @@
           "type": "integer"
         },
         "workersTotal": {
-          "description": "The worker threads that exist: running, idle, and retired but not ended (SOS: Workers Total).",
+          "description": "The worker threads that exist: running, idle, and retired but not ended (SOS: Workers Total). The pool counts a worker before its thread has started, so it can be more than the workers among the pool's threads.",
           "type": "integer"
         },
         "workersRunning": {

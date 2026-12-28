@@ -92,7 +92,7 @@ internal sealed class SynchronizationContexts
 
     /// <summary>A test seam: fewer handles hide <c>Thread</c> objects, fewer waiter types hide the waits.</summary>
     internal SynchronizationContexts(ClrRuntime runtime, IEnumerable<ClrHandle> handles, FrozenSet<string> waiters, CancellationToken cancellationToken)
-        : this(runtime, ThreadObjects.Read(runtime, handles, cancellationToken), waiters, cancellationToken)
+        : this(runtime, ThreadObjects.Read(runtime, handles, onlyRunning: true, cancellationToken), waiters, cancellationToken)
     {
     }
 

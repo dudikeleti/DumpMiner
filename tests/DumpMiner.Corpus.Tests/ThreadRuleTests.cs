@@ -252,7 +252,7 @@ public sealed class ThreadRuleTests
         List<ulong> named = [];
         using (OpenDump dump = corpusCase.Open())
         {
-            ClrObject[] objects = [.. ThreadObjects.Read(dump.Runtime, dump.Runtime.EnumerateHandles(), TestContext.Current.CancellationToken).Values];
+            ClrObject[] objects = [.. ThreadObjects.Read(dump.Runtime, dump.Runtime.EnumerateHandles(), onlyRunning: true, TestContext.Current.CancellationToken).Values];
             HashSet<ulong> addresses = [.. objects.Select(static o => o.Address)];
             named.AddRange(objects.SelectMany(static o => o.Type!.Fields.Where(static f => f.Type?.Name == "System.Threading.ManualResetEvent").Select(f => f.GetAddress(o.Address))));
             ThreadActivity[] joining = [.. new ThreadStacks(dump.Runtime, dac: null, TestContext.Current.CancellationToken).Activities.Where(static a => a.Blocking == Blocking.Join)];

@@ -19,6 +19,9 @@ internal static class PrintQueue
 
     public static IReadOnlyList<Thread> Threads => Workers;
 
+    /// <summary>A worker for busy days, which nothing has started; the runtime lists its thread all the same.</summary>
+    public static Thread Spare { get; } = new(Work, StackBytes) { Name = "Spare print worker" };
+
     /// <summary>The workers that reached their wait for a job.</summary>
     public static int Waiting => Volatile.Read(ref _waiting);
 
