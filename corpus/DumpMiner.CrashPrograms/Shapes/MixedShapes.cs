@@ -184,6 +184,8 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ReadAfterAwait), () => ReadAfterAwait(new(2), [new Stall { Last = new() }]).GetAwaiter().GetResult(), Field("Walker.Partner").AsKey()),
         Null(nameof(ReachedFromGetter), () => ReachedFromGetter(new(2) { Partner = new(2) }), Return("Walker.Reach").AsKey()) with { Expression = "walker.Ahead.Reach(\"to\").Reach(\"the\")" },
         Null(nameof(GreetedByMade), () => GreetedByMade(null, null), Argument("first", nameof(Greeted)).AsKey(), Argument("last")),
+        Null(nameof(KeptOnStack), () => KeptOnStack([new Scale()], 1, 2, 3, 4, 5), Field("Scale.Pans").AsKey()),
+        Zero(nameof(DividedBefore), () => DividedBefore(new Scale { Width = 4 }), Return("Scale.Weighed"), Field("Scale.Weight").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -545,6 +547,31 @@ public sealed class MixedShapes : ShapeSet
 
         return "" + node.Nodes[0].Count + last.Count + all;
     }
+
+    // The loop needs the registers that a call keeps, so the compiler stores the scale on the stack as soon as it is set, and its
+    // register goes to what the last statement reads.
+    [MethodImpl(OnTheStack)]
+    private static long KeptOnStack(List<Scale> scales, int first, int second, int third, int fourth, int fifth)
+    {
+        Scale scale = scales[0];
+        for (int i = 0; i < 3; i++)
+        {
+            first += Next(second);
+            second += Next(third);
+            third += Next(fourth);
+            fourth += Next(fifth);
+            fifth += Next(first);
+        }
+
+        return (scale.Pans.Pans.Weight / scale.Weight) + first + second + third + fourth + fifth;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Next(int number) => number + 1;
+
+    // The map gives the first division to the next statement, where its code comes after a call, and that one divides as well.
+    [MethodImpl(OnTheStack)]
+    private static string DividedBefore(Scale scale) => "" + (100L / scale.Weighed()) + (7 % scale.Width);
 
     // The program makes the method in between as it runs, and that passes the two on in the other order. A dump does not tell its
     // code, and a minidump not even its name.
@@ -2030,6 +2057,20 @@ public sealed class Aide : IGreeter
 {
     [MethodImpl(MethodImplOptions.NoInlining)]
     public string Greet(Customer customer, int number) => "" + customer.Level + number;
+}
+
+public sealed class Scale
+{
+    public long Weight;
+
+    public long Width { get; set; }
+
+    public Scale Pans { get; set; }
+
+    public List<Node> Marks { get; set; }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public long Weighed() => Weight;
 }
 
 public class Walker(int end)

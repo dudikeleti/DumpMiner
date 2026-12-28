@@ -108,6 +108,38 @@ public sealed class ExceptionStackTests
         static int? Several(JsonNode told) => told["innerExceptions"]!.GetValue<int>() is > 1 and var several ? several : null;
     }
 
+    /// <summary>
+    /// The arrays that keep the stacks are of basic types, which a minidump that .NET 8 or 10 writes on Windows does not
+    /// describe. A copy of a Linux dump without them has the same stacks.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LoggedIds))]
+    public void Exceptions_have_their_stacks_in_a_dump_without_the_basic_types(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.Hide(copy, LackingBasicTypesTests.Memory(corpusCase));
+
+            using DumpSession whole = Open(corpusCase, corpusCase.DumpPath);
+            using DumpSession lacking = Open(corpusCase, copy);
+            foreach (ClrException exception in Exceptions(whole))
+            {
+                Assert.Equal(Stack(whole, exception), Stack(lacking, lacking.Runtime!.Heap.GetObject(exception.Address).AsException()!));
+            }
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+
+        // The names differ in the basic types among a method's type arguments.
+        static IEnumerable<string?> Stack(DumpSession session, ClrException exception) => ClrMapping.Exception(exception, session.Dac).Frames.Select(static f => f.InstructionPointer);
+    }
+
     // The runtime leaves some of the recorded frames out of its text, such as those that only throw an exception again.
     private static bool StackMatches(ExceptionDetail exception, JsonNode told)
     {
@@ -144,6 +176,9 @@ public sealed class ExceptionStackTests
     private static DumpSession Open(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        return DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
+        return Open(corpusCase, corpusCase.DumpPath);
     }
+
+    private static DumpSession Open(CorpusCase corpusCase, string path) =>
+        DumpSession.Open(path, corpusCase.OpenOptions with { Symbols = new SymbolStoreOptions { Offline = true } }, TestContext.Current.CancellationToken);
 }

@@ -265,7 +265,7 @@ internal sealed class FieldComparer : IDisposable
 
         long without = 0;
         Span<byte> part = new byte[Math.Min(count, CancellationInterval) * width];
-        ulong at = arrayType.GetArrayElementAddress(array, 0);
+        ulong at = array + arrayType.ElementsOffset;
         for (int read = 0; read < count;)
         {
             _cancellationToken.ThrowIfCancellationRequested();

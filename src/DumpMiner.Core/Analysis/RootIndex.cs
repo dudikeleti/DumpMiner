@@ -488,8 +488,8 @@ public sealed class RootIndex : IDisposable
     private static (ReferenceKind, string?, int?) Element(ClrObject obj, ClrType type, ClrReference reference)
     {
         ulong slot = obj.Address + (ulong)IntPtr.Size + (ulong)reference.Offset;
-        ulong first = type.GetArrayElementAddress(obj.Address, 0);
-        if (type.ComponentSize <= 0 || first == 0 || slot < first)
+        ulong first = obj.Address + type.ElementsOffset;
+        if (type.ComponentSize <= 0 || slot < first)
         {
             return (ReferenceKind.Element, null, null);
         }

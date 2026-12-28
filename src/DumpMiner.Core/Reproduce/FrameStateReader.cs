@@ -514,7 +514,7 @@ internal sealed class FrameStateReader
         }
 
         // The size of a primitive element is the array's component size, not the size of the element's boxed class.
-        ulong first = array.Address + (ulong)(2 * _memory.PointerSize);
+        ulong first = array.Address + type.ElementsOffset;
         var elements = new StateValue?[array.Length];
         for (int i = 0; i < elements.Length; i++)
         {

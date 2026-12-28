@@ -126,10 +126,20 @@ public sealed partial class SosAgreementTests
         using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
         foreach ((ExceptionEntry exception, string output) in exceptions.Exceptions.Items.Zip(outputs[next..]))
         {
-            ClrStackFrame[] recorded = [.. session.Runtime!.Heap.GetObject(Address(exception.Address)).AsException()!.EnumerateExceptionStackTrace()];
-            IReadOnlyList<Frame> thrownThrough = recorded.Length == 0
+            IReadOnlyList<Frame> thrownThrough = exception.FrameCount == 0
                 ? []
                 : Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, exception.Address, "--offline").Exception!.Frames;
+            ClrMethod?[] recorded = [.. session.Runtime!.Heap.GetObject(Address(exception.Address)).AsException()!.EnumerateExceptionStackTrace().Select(static f => f.Method)];
+            if (recorded.Length > 0)
+            {
+                Assert.Equal(recorded.Length, exception.FrameCount);
+            }
+            else
+            {
+                // Since .NET 9, ClrMD finds no frames when the exception went through a method that the program made as it ran.
+                recorded = [.. thrownThrough.Select(f => session.Runtime.GetMethodByInstructionPointer(Address(f.InstructionPointer)))];
+            }
+
             AssertSameException(exception, thrownThrough, recorded, output);
         }
     }
@@ -965,7 +975,7 @@ public sealed partial class SosAgreementTests
     // pe: the exception's type, message, HRESULT and inner exception, and the frames of the stack it was thrown through. pe
     // leaves out, without a word, a frame whose method the data access library does not describe, as in some heap dumps of
     // .NET 10 on Windows. ClrMD asks the library the same and has no method for it. DumpMiner lists it.
-    private static void AssertSameException(ExceptionEntry exception, IReadOnlyList<Frame> listed, ClrStackFrame[] recorded, string output)
+    private static void AssertSameException(ExceptionEntry exception, IReadOnlyList<Frame> listed, ClrMethod?[] recorded, string output)
     {
         string[] lines = output.Split('\n');
         string Field(string name) => lines.Single(l => l.StartsWith($"{name}:", StringComparison.Ordinal))[(name.Length + 1)..].Trim();
@@ -979,18 +989,17 @@ public sealed partial class SosAgreementTests
         // "<none>", or "System.IO.IOException, Use printexception 00007FA3302EBE50 to see more."
         string inner = Field("InnerException");
         Assert.Equal(inner.StartsWith('<') ? null : Parse(InnerAddress().Match(inner).Groups[1].Value), exception.InnerException is { } address ? Address(address) : (ulong?)null);
-        Assert.Equal(recorded.Length, exception.FrameCount);
         Assert.Equal(listed.Count == 0 ? null : listed[0], exception.ThrowSite);
         int printed = 0;
-        foreach ((Frame frame, ClrStackFrame read) in listed.Zip(recorded))
+        foreach ((Frame frame, ClrMethod? method) in listed.Zip(recorded))
         {
-            if (printed < frames.Length && IsPrinted(frame, read.Method, frames[printed]))
+            if (printed < frames.Length && IsPrinted(frame, method, frames[printed]))
             {
                 printed++;
                 continue;
             }
 
-            Assert.True(read.Method is null, $"pe does not print {frame.Name} of {frame.Module} at {frame.InstructionPointer}, but ClrMD reads its method:\n{output}");
+            Assert.True(method is null, $"pe does not print {frame.Name} of {frame.Module} at {frame.InstructionPointer}, but ClrMD reads its method:\n{output}");
         }
 
         Assert.True(printed == frames.Length || listed.Count < exception.FrameCount, $"DumpMiner does not list frame {printed} of pe:\n{output}");

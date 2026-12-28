@@ -482,7 +482,22 @@ internal sealed unsafe class DacProcess : IDisposable
     {
         lock (_lock)
         {
-            return Completed(() => WithWalk(osThreadId, walk => ReadAround(walk, frame))) is [var before, var within] ? frame.Located(before, within) : frame;
+            return Marked(osThreadId, frame, frame.InstructionPointer - 1, frame.InstructionPointer + 1) is [var before, var within] ? frame.Located(before, within) : frame;
+        }
+    }
+
+    /// <summary>
+    /// A frame as if it had stopped within another instruction of its method, with a <see cref="DacVariable.Mark"/> in each
+    /// register: the variables that the JIT recorded to be in one there; null when the library does not read it.
+    /// </summary>
+    /// <param name="osThreadId">The thread's operating system ID.</param>
+    /// <param name="frame">The frame, as <see cref="Frames"/> gives it.</param>
+    /// <param name="instruction">The address of the instruction, which is longer than a byte.</param>
+    public DacFrame? MarkedWithin(uint osThreadId, DacFrame frame, ulong instruction)
+    {
+        lock (_lock)
+        {
+            return Marked(osThreadId, frame, instruction + 1) is [var within] ? within : null;
         }
     }
 
@@ -642,9 +657,11 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    // A frame read as if it had stopped one byte before its instruction, and one byte on, within it, with a mark in each register.
-    // At the instruction itself, the library takes the registers from what the runtime kept of the fault.
-    private List<DacFrame>? ReadAround(nint walk, DacFrame frame)
+    private List<DacFrame>? Marked(uint osThreadId, DacFrame frame, params ulong[] at) => Completed(() => WithWalk(osThreadId, walk => ReadMarked(walk, frame, at)));
+
+    // A frame read as if it had stopped at each of some addresses, with a mark in each register. At the start of the instruction
+    // that failed, the library takes the registers from what the runtime kept of the fault.
+    private List<DacFrame>? ReadMarked(nint walk, DacFrame frame, ulong[] addresses)
     {
         nint* methods = *(nint**)walk;
         byte* context = stackalloc byte[X64ContextSize];
@@ -669,17 +686,23 @@ internal sealed unsafe class DacProcess : IDisposable
                 }
             }
 
-            return At(frame.InstructionPointer - 1) is { } before && At(frame.InstructionPointer + 1) is { } within ? [before, within] : null;
+            List<DacFrame> frames = [];
+            foreach (ulong address in addresses)
+            {
+                *(ulong*)(context + X64Rip) = address;
+                if (((delegate* unmanaged<nint, uint, byte*, int>)methods[StackWalkSetContext])(walk, X64ContextSize, context) != S_OK || ReadFrame(walk, context, frame.RuntimeFrame) is not { } read)
+                {
+                    return null;
+                }
+
+                frames.Add(read);
+            }
+
+            return frames;
         }
         while (((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk) == S_OK);
 
         return null;
-
-        DacFrame? At(ulong instruction)
-        {
-            *(ulong*)(context + X64Rip) = instruction;
-            return ((delegate* unmanaged<nint, uint, byte*, int>)methods[StackWalkSetContext])(walk, X64ContextSize, context) == S_OK ? ReadFrame(walk, context, frame.RuntimeFrame) : null;
-        }
     }
 
     // The arguments, or the local variables, of a frame, null for each that the library fails to read; null when it cannot

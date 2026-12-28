@@ -240,7 +240,7 @@ internal static class ObjectLayouts
 
     /// <summary>
     /// An array: its length (with 4 bytes of padding on 64-bit), the bounds of a multidimensional array, and its
-    /// elements where the runtime says they start.
+    /// elements.
     /// </summary>
     private static void Array(List<LayoutPart> parts, ClrObject obj, ClrType type, int pointer)
     {
