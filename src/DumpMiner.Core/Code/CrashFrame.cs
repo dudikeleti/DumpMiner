@@ -22,6 +22,8 @@ internal sealed class CrashFrame
     private readonly StaleObjects _stale;
     private readonly bool _resumed;
     private readonly bool _emptied;
+    private readonly Func<ulong, DacFrame?>? _marked;
+    private readonly Dictionary<(bool IsArgument, int Index), bool> _overwritten = [];
     private readonly ClrRuntime _runtime;
     private readonly Lazy<ILFlow?> _flow;
     private readonly Lazy<NativeCode?> _native;
@@ -45,7 +47,8 @@ internal sealed class CrashFrame
     /// <param name="allRegisters">Whether those are all of its registers: a method that was called does not keep them all.</param>
     /// <param name="stale">Where the frame has old addresses of objects if its code is not optimized. Optimized code has them on the stack too.</param>
     /// <param name="resumed">Whether the runtime can have called the method again, to go on after an await.</param>
-    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live, bool allRegisters, StaleObjects stale, bool resumed)
+    /// <param name="marked">Reads the frame as if it had stopped within another instruction, with a mark in each register; null when nothing is to be read there.</param>
+    public CrashFrame(DumpSession session, ClrRuntime runtime, CodeReader reader, ClrMethod method, ulong address, bool faulted, DacFrame? live, bool allRegisters, StaleObjects stale, bool resumed, Func<ulong, DacFrame?>? marked = null)
     {
         _session = session;
         _runtime = runtime;
@@ -55,6 +58,7 @@ internal sealed class CrashFrame
         Live = live;
         _stale = stale;
         _resumed = resumed;
+        _marked = marked;
 
         // Of a method that it suspends, the runtime keeps only the variables that are read after the await, but all of a debug build.
         _emptied = resumed && !reader.Compiled.BuiltForDebugging(method.Type.Module);
@@ -246,13 +250,42 @@ internal sealed class CrashFrame
     // when the instruction is the one that reads it last.
     private DacVariable? Found(ILExpression variable)
     {
-        (IReadOnlyList<DacVariable?>? variables, int index) = variable switch
+        if (InFrame(Live, variable) is not { } found || (found.IsEnding && (found.Register is not { } last || Stop < 0 || !Native!.Reads(Stop, last))))
         {
-            ILArgument argument => (Live?.ReadArguments, argument.Index),
-            ILLocal local => (Live?.ReadLocals, local.Index),
-            _ => (null, 0),
-        };
-        return variables is not null && index < variables.Count && variables[index] is { } found && (!found.IsEnding || (found.Register is { } register && Stop >= 0 && Native!.Reads(Stop, register))) ? found : null;
+            return null;
+        }
+
+        return found.Register is { } register && IsOverwritten(variable, register) ? null : found;
+    }
+
+    private static DacVariable? InFrame(DacFrame? frame, ILExpression variable) => variable switch
+    {
+        ILArgument argument => frame?.ReadArguments?.ElementAtOrDefault(argument.Index),
+        ILLocal local => frame?.ReadLocals?.ElementAtOrDefault(local.Index),
+        _ => null,
+    };
+
+    // Whether the code has put something else in the register that the library finds a variable in. The JIT stores a variable
+    // that it sets once on the stack right there, if it needs the register or a handler can read the variable, and records it as
+    // in the register all the same (genSpillLocal), while the register goes to others and the code reads the stack.
+    private bool IsOverwritten(ILExpression variable, int register)
+    {
+        if (_marked is null || Stop is not (>= 0 and var stop) || Native is not { } native || Flow is not { } flow)
+        {
+            return false;
+        }
+
+        (bool, int) key = variable is ILArgument { Index: var argument } ? (true, argument) : (false, ((ILLocal)variable).Index);
+        if (!_overwritten.TryGetValue(key, out bool overwritten))
+        {
+            overwritten = native.Setters(register, stop).Any(IsOther) && !flow.StepsOn(variable);
+            _overwritten.Add(key, overwritten);
+        }
+
+        return overwritten;
+
+        // A variable that gets its next value from its own last one is in the register throughout.
+        bool IsOther(int setter) => native.Instructions[setter] is { Length: > 1, IP: var address } && InFrame(_marked(address), variable)?.Marked == register && !native.StepsOn(setter, register);
     }
 
     // Whether the frame no longer has what the statement read before it waited for a task.

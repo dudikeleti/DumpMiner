@@ -16,6 +16,11 @@ public sealed class NativeCodeTests
     // What a heap dump that Windows wrote can hold of a frame's code, to each side of where it stopped.
     private const int Held = 15;
 
+    // How a CONTEXT record numbers the registers.
+    private const int Rax = 0;
+    private const int Rsi = 6;
+    private const int Rdi = 7;
+
     private static readonly CallTarget s_target = new() { Address = null, Cell = null, Method = new MethodRef { Name = "Shop.Order.Find" }, Helper = null, ThroughStub = false };
 
     [Fact]
@@ -161,6 +166,60 @@ public sealed class NativeCodeTests
         var native = new NativeCode(instructions, windows: false, static _ => null);
 
         Assert.Equal([0], Enumerable.Range(0, instructions.Count).Where(native.CanSuspend));
+    }
+
+    // A call counts only for the register that it returns a value in: code that uses another one after it knows that the call kept that.
+    [Fact]
+    public void A_register_gets_its_value_from_the_last_instructions_that_write_it()
+    {
+        NativeCode code = Whole(static a =>
+        {
+            Label other = a.CreateLabel();
+            Label join = a.CreateLabel();
+            a.mov(rdi, __[rsi + 8]);
+            a.test(edx, edx);
+            a.je(other);
+            a.mov(rdi, __[rsi + 0x10]);
+            a.jmp(join);
+            a.Label(ref other);
+            a.mov(rdi, __[rdi + 0x18]);
+            a.Label(ref join);
+            a.call(Start + 0x4000);
+            a.cmp(__dword_ptr[rdi], edi);
+        });
+
+        Assert.Equal([3, 5], code.Setters(Rdi, 7).Order());
+        Assert.Equal([0], code.Setters(Rdi, 5));
+        Assert.Equal([6], code.Setters(Rax, 7));
+        Assert.Empty(code.Setters(Rsi, 7));
+    }
+
+    [Fact]
+    public void The_step_to_the_next_item_of_a_list_is_made_from_the_last_one()
+    {
+        NativeCode code = Whole(static a =>
+        {
+            Label next = a.CreateLabel();
+            a.mov(rax, __[rbp - 8]);
+            a.Label(ref next);
+            a.mov(rdi, __[rax + 8]);
+            a.mov(rdi, __[rdi + 0x18]);
+            a.mov(rsi, __[rsi + 8]);
+            a.dec(edx);
+            a.jne(next);
+            a.ret();
+        });
+
+        Assert.True(code.StepsOn(3, Rsi));
+        Assert.False(code.StepsOn(2, Rdi));
+        Assert.False(code.StepsOn(1, Rdi));
+    }
+
+    private static NativeCode Whole(Action<Assembler> write)
+    {
+        (byte[] code, List<ulong> starts) = Assembled(write);
+        var decoder = Decoder.Create(64, new ByteArrayCodeReader(code), Start);
+        return new NativeCode([.. starts.Select(_ => decoder.Decode())], windows: false, static _ => null);
     }
 
     private static IReadOnlyList<Instruction> Part(byte[] code, ulong stop, bool returns = false, ulong[]? starts = null, Func<Instruction, CallTarget?>? targets = null)

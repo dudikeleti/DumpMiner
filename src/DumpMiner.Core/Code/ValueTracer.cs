@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection.Metadata.Ecma335;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
@@ -385,7 +386,7 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
         if (native.Index is null or { Now: not null })
         {
             ulong address = start + (ulong)native.Displacement + ((native.Index?.Now ?? 0) * (ulong)native.Scale);
-            return expressions.ArrayAround(address) is { } array && array.Type.ComponentSize > 0 && array.Type.GetArrayElementAddress(array.Address, 0) is var first && address >= first
+            return expressions.ArrayAround(address) is { } array && array.Type.ComponentSize > 0 && array.Address + array.Type.ElementsOffset is var first && address >= first
                 ? (long)(address - first) / array.Type.ComponentSize
                 : null;
         }

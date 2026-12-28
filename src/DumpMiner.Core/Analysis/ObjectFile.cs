@@ -162,13 +162,7 @@ public static class ObjectFile
     {
         ClrArray array = obj.AsArray();
         ulong length = (ulong)type.ComponentSize * (ulong)array.Length;
-        if (length == 0)
-        {
-            return (0, 0);
-        }
-
-        ulong start = ObjectReader.FirstElement(obj, type, array.Length);
-        return start != 0 ? (start, length) : throw new InvalidDataException("The runtime does not say where the array's elements start.");
+        return (ObjectReader.FirstElement(obj, type, array.Length), length);
     }
 
     private static long Copy(IDataReader memory, ulong start, ulong length, Stream file, CancellationToken cancellationToken)

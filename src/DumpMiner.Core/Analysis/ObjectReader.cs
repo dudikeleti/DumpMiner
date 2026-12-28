@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 using ClrGeneration = Microsoft.Diagnostics.Runtime.Generation;
@@ -114,21 +115,12 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
     public ArrayElement Element(ClrObject obj, int index) => Elements(obj, new ObjectOptions { ElementOffset = index, MaxElements = 1 }).Items[0];
 
     /// <summary>
-    /// Where the first of an array's <paramref name="length"/> elements is; 0 when there are none or the runtime does
-    /// not say. Element addresses are counted from it in 64 bits: ClrMD computes an element's offset as an int, which
-    /// overflows 2 GB into an array, and gives a meaningless address when the runtime cannot say where the elements start.
+    /// Where the first of an array's <paramref name="length"/> elements is; 0 when there are none, or their size is not
+    /// known. Element addresses are counted from it in 64 bits: ClrMD computes an element's offset as an int, which
+    /// overflows 2 GB into an array.
     /// </summary>
-    public static ulong FirstElement(ClrObject obj, ClrType arrayType, int length)
-    {
-        ulong componentSize = (ulong)arrayType.ComponentSize;
-        if (length <= 0 || componentSize == 0)
-        {
-            return 0;
-        }
-
-        ulong start = arrayType.GetArrayElementAddress(obj.Address, 0);
-        return start > obj.Address && start - obj.Address + (componentSize * (ulong)length) <= obj.Size ? start : 0;
-    }
+    public static ulong FirstElement(ClrObject obj, ClrType arrayType, int length) =>
+        length <= 0 || arrayType.ComponentSize <= 0 ? 0 : obj.Address + arrayType.ElementsOffset;
 
     /// <summary>The elements of an array from <see cref="ObjectOptions.ElementOffset"/> on.</summary>
     /// <param name="obj">The array.</param>
@@ -142,7 +134,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         ClrElementType kind = elementType?.ElementType ?? UnknownElementKind(arrayType);
         ListPage page = ListPage.Of(length, options.ElementOffset, options.MaxElements);
 
-        // When the runtime cannot say where the elements start, every element reads as unreadable.
+        // When the size of the elements is not known, every element reads as unreadable.
         ulong start = FirstElement(obj, arrayType, length);
         ulong componentSize = (ulong)arrayType.ComponentSize;
         bool located = start != 0;

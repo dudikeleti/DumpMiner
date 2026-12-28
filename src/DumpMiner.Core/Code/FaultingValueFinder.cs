@@ -255,49 +255,7 @@ internal sealed class FaultingValueFinder
         Native = native?.Pointer.WhenMissing();
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
         int size = at == 0 && frame.NativeFlow is { } stopped ? stopped.AccessSize : 0;
-        (List<FaultingCandidate> uses, bool told) = Uses(at == 0 ? _calls.Statement(failing) : _calls.Stopped(at));
-        Decide(uses, at, proven: told);
-        if (Found is { Origin: Agreement.Agrees } agreed && native is not null && failing.IsOptimized && Elsewhere(agreed) is [_, ..] rivals)
-        {
-            Found = null;
-            Decide([.. rivals.Append(agreed).OrderBy(static c => c.By?.Outermost.Index)], at, proven: told);
-        }
-
-        if (told && !_undecided && Found is not { Origin: Agreement.Agrees } && failing.IsOptimized && _calls.Method(failing) is { } whole)
-        {
-            // What the instruction says can be as true of another statement.
-            FaultingCandidate[] others = [.. Uses(whole).Candidates.Where(c => c.Shape == Agreement.Agrees && (Found is null ? c.Origin == Agreement.Agrees : c.By?.IsMisplaced == true))];
-            if (others.Length > 0)
-            {
-                List<FaultingCandidate> alike = Found is { } named ? [named, .. others] : [.. others];
-                Found = null;
-                Decide(alike, at, proven: true);
-            }
-        }
-
-        if (native is not null && !told && !_undecided && Found is not { Origin: Agreement.Agrees } && (Found is null || failing.IsOptimized) && _calls.Method(failing) is { } method)
-        {
-            // Optimized code can run a part of one statement within another, and the map then names the other one. What the
-            // instruction agrees with anywhere in the method is more certain than what only fits it in that statement. It is
-            // what was missing only if the map can have given its code to that one.
-            FaultingCandidate? fits = Found;
-            Found = null;
-            (uses, told) = Uses(method);
-            Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
-
-            // Where the code itself puts null there, a method whose code is not read can be what does.
-            bool putsNull = Native?.CodeNull is not null;
-            List<FaultingCandidate> agreeing = [.. uses.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && (c.Origin == Agreement.Agrees || (putsNull && c.Origin == Agreement.Unknown && IsUnread(c))))];
-            Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
-            if (Found is { } one && MayBeAnother(one, uses.Where(c => MayBeCounted(c, failing))))
-            {
-                Found = null;
-                _undecided = true;
-            }
-
-            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && HasRival(fits, uses, failing)) ? null : fits;
-            Found ??= OnlyIn(method, uses);
-        }
+        List<FaultingCandidate> uses = Search(failing, at, native is not null, Uses);
 
         // Whatever the method uses the pointer for: an argument that came in the register is null.
         if (Found is null && !throughCall && Native is { Kind: NativeValueKind.Passed, Register: { } passed } && failing.Flow is { } called)
@@ -328,16 +286,6 @@ internal sealed class FaultingValueFinder
             };
         }
 
-        // What else the instruction can be of: a value that another statement, of which the map can have given it to this one, got from
-        // the same place. Of a statement that the method comes to only after this one the code before the instruction would tell, but not
-        // that the value is of another call of the same method.
-        List<FaultingCandidate> Elsewhere(FaultingCandidate agreed)
-        {
-            bool tellsLater = failing.Native is { IsWhole: true } && Native?.OfCalls.Any(r => !_returning.Is(agreed.Place, r)) != true;
-            return Uses([.. (_calls.Method(failing) ?? []).Where(o => o.IsMisplaced)]).Candidates
-                .FindAll(c => c.Shape != Agreement.Contradicts && c.Origin == Agreement.Agrees && (!tellsLater || IsLeftOut(agreed, c)));
-        }
-
         (List<FaultingCandidate> Candidates, bool Told) Uses(IReadOnlyList<ScopedOperation> operations)
         {
             List<FaultingCandidate> candidates = [];
@@ -365,6 +313,68 @@ internal sealed class FaultingValueFinder
 
             // The compiler can have put the method that a call by an object reaches there, when it knew the object's type.
             return ([.. candidates.Select(c => c with { Shape = told(c) ? Agreement.Agrees : c.By is { } by && StatementOperations.MayHide([by], _expressions) ? Agreement.Unknown : Agreement.Contradicts })], true);
+        }
+    }
+
+    // Finds what was missing among what the operations need of the statement that the map gives the code of the frame at a position
+    // to, or of others whose code can be in it, and returns the last candidates: "uses" gives those of some operations, and
+    // whether the instruction itself told which of them it ran for.
+    private List<FaultingCandidate> Search(CrashFrame failing, int at, bool hasNative, Func<IReadOnlyList<ScopedOperation>, (List<FaultingCandidate> Candidates, bool Told)> uses)
+    {
+        (List<FaultingCandidate> candidates, bool told) = uses(at == 0 ? _calls.Statement(failing) : _calls.Stopped(at));
+        Decide(candidates, at, proven: told);
+        if (Found is { Origin: Agreement.Agrees } agreed && hasNative && failing.IsOptimized && Elsewhere(agreed) is [_, ..] rivals)
+        {
+            Found = null;
+            Decide([.. rivals.Append(agreed).OrderBy(static c => c.By?.Outermost.Index)], at, proven: told);
+        }
+
+        if (told && !_undecided && Found is not { Origin: Agreement.Agrees } && failing.IsOptimized && _calls.Method(failing) is { } whole)
+        {
+            // What the instruction says can be as true of another statement.
+            FaultingCandidate[] others = [.. uses(whole).Candidates.Where(c => c.Shape == Agreement.Agrees && (Found is null ? c.Origin == Agreement.Agrees : c.By?.IsMisplaced == true))];
+            if (others.Length > 0)
+            {
+                List<FaultingCandidate> alike = Found is { } named ? [named, .. others] : [.. others];
+                Found = null;
+                Decide(alike, at, proven: true);
+            }
+        }
+
+        if (hasNative && !told && !_undecided && Found is not { Origin: Agreement.Agrees } && (Found is null || failing.IsOptimized) && _calls.Method(failing) is { } method)
+        {
+            // Optimized code can run a part of one statement within another, and the map then names the other one. What the
+            // instruction agrees with anywhere in the method is more certain than what only fits it in that statement. It is
+            // what was missing only if the map can have given its code to that one.
+            FaultingCandidate? fits = Found;
+            Found = null;
+            (candidates, told) = uses(method);
+            Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
+
+            // Where the code itself puts null there, a method whose code is not read can be what does.
+            bool putsNull = Native?.CodeNull is not null;
+            List<FaultingCandidate> agreeing = [.. candidates.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && (c.Origin == Agreement.Agrees || (putsNull && c.Origin == Agreement.Unknown && IsUnread(c))))];
+            Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
+            if (Found is { } one && MayBeAnother(one, candidates.Where(c => MayBeCounted(c, failing))))
+            {
+                Found = null;
+                _undecided = true;
+            }
+
+            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && HasRival(fits, candidates, failing)) ? null : fits;
+            Found ??= OnlyIn(method, candidates);
+        }
+
+        return candidates;
+
+        // What else the instruction can be of: a value that another statement, of which the map can have given it to this one, got from
+        // the same place. Of a statement that the method comes to only after this one the code before the instruction would tell, but not
+        // that the value is of another call of the same method.
+        List<FaultingCandidate> Elsewhere(FaultingCandidate agreed)
+        {
+            bool tellsLater = failing.Native is { IsWhole: true } && Native?.OfCalls.Any(r => !_returning.Is(agreed.Place, r)) != true;
+            return uses([.. (_calls.Method(failing) ?? []).Where(o => o.IsMisplaced)]).Candidates
+                .FindAll(c => c.Shape != Agreement.Contradicts && c.Origin == Agreement.Agrees && (!tellsLater || IsLeftOut(agreed, c)));
         }
     }
 
@@ -445,17 +455,9 @@ internal sealed class FaultingValueFinder
             }
 
             Native = divisor;
-            Decide(Divisors(at == 0 ? _calls.Statement(failing) : _calls.Stopped(at)), at, proven: false);
-            if (Found is null && divisor is not null && _calls.Method(failing) is { } method)
-            {
-                Found = OnlyIn(method, Divisors(method));
-            }
-
+            Search(failing, at, divisor is not null, operations => ([.. operations.Where(static o => o.Code.Name is "div" or "div.un" or "rem" or "rem.un" && o.Inputs is [_, not ILConstant])
+                .Select(o => Weigh(o, o.Inputs[1], at, Agreement.Agrees, divisor))], false));
             return;
-
-            List<FaultingCandidate> Divisors(IReadOnlyList<ScopedOperation> operations) =>
-                [.. operations.Where(static o => o.Code.Name is "div" or "div.un" or "rem" or "rem.un" && o.Inputs is [_, not ILConstant])
-                    .Select(o => Weigh(o, o.Inputs[1], at, Agreement.Agrees, divisor))];
         }
 
         // The library divides numbers that no instruction does, such as decimals, with methods of its own.

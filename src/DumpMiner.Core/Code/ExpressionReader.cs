@@ -1015,7 +1015,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
         ClrArray elements = found.AsArray();
         return elements.Rank == 1 && index.AsNumber is >= 0 and var at && at < elements.Length && found.Type?.ComponentType is { } type
-            ? Value(found.Type.GetArrayElementAddress(address, (int)at), type.ElementType, type)
+            ? Value(address + found.Type.ElementsOffset + ((ulong)at * (ulong)found.Type.ComponentSize), type.ElementType, type)
             : DumpValue.Unknown;
     }
 

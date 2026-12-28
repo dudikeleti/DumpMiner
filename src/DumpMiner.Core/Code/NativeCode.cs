@@ -393,6 +393,60 @@ internal sealed class NativeCode
     public bool Writes(int index, int register) => (_writes[index].Registers & (1 << register)) != 0;
 
     /// <summary>
+    /// The instructions that can have given a register what it has where the one at a position starts. Of calls, those are only
+    /// the ones that return something in it: what the code uses after another call, the called method kept.
+    /// </summary>
+    public IReadOnlyList<int> Setters(int register, int index)
+    {
+        List<int> setters = [];
+        HashSet<int> seen = [];
+        Stack<int> open = new([index]);
+        while (open.TryPop(out int at))
+        {
+            foreach (int before in _before[at].Where(seen.Add))
+            {
+                if (Writes(before, register) && (register == Rax || !IsCall(before)))
+                {
+                    setters.Add(before);
+                }
+                else
+                {
+                    open.Push(before);
+                }
+            }
+        }
+
+        return setters;
+    }
+
+    /// <summary>
+    /// Whether an instruction makes what it puts in a register from what it put there before, as the one that goes on to the
+    /// next item of a linked list does.
+    /// </summary>
+    public bool StepsOn(int index, int register)
+    {
+        HashSet<int> seen = [index];
+        Stack<int> open = new([index]);
+        while (open.TryPop(out int at))
+        {
+            foreach (int setter in Reads(at, register) ? Setters(register, at) : [])
+            {
+                if (setter == index)
+                {
+                    return true;
+                }
+
+                if (seen.Add(setter))
+                {
+                    open.Push(setter);
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
     /// Whether what an instruction puts in a register can be used after it. Code that leaves the method, for another one or
     /// for a part that is not known, can use what any register holds.
     /// </summary>

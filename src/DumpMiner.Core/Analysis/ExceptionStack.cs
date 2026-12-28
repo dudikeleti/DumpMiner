@@ -121,7 +121,7 @@ internal static class ExceptionStack
     // The array the runtime keeps the frames in, pointer by pointer.
     internal static ulong[] Recorded(ClrException exception) =>
         Trace(exception) is ({ Length: > 0, Type: { } type } array, _) && exception.Type.Heap.Runtime.DataTarget.DataReader is var memory
-            ? Pointers(memory, type.GetArrayElementAddress(array.Address, 0), Math.Min(array.Length, MaxRecordedBytes))
+            ? Pointers(memory, array.Address + type.ElementsOffset, Math.Min(array.Length, MaxRecordedBytes))
             : [];
 
     // The array of the frames: the exception's own, or since .NET 9 the first of an array that also holds what keeps the

@@ -434,6 +434,10 @@ internal sealed class ILFlow
         return variable is ILArgument ? writes is [] : variable is ILLocal && writes is [var only] && !Reaches(only, only);
     }
 
+    /// <summary>Whether the method makes a value of a variable from the one it had, as in <c>node = node.Next</c>.</summary>
+    public bool StepsOn(ILExpression variable) => Enumerable.Range(0, Method.Operations.Count)
+        .Any(i => Write(i, variable).Value?.Variables.Any(v => ILExpression.Same(v, variable)) == true);
+
     /// <summary>Whether an operation writes a variable.</summary>
     public bool Writes(int index, ILExpression variable) => Write(index, variable).Written;
 
