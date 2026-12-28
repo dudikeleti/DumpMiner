@@ -8,7 +8,7 @@ for c in e['cases']:
         if k[m].get('helpers'): named=[q for q in named if not re.match(r'argument [stoz] of',q)]
         if not named: s+=1; continue
         g=re.sub(r'\.(\w+)$',r'.get_\1',key)
-        if x.get('expression') in k[m].get('wrong',[]): bad.append((m,x.get('expression'),named,k[m])); continue
+        if x.get('expression') in k[m].get('wrong',[]) or any(re.search(b,q) for b in k[m].get('bad',[]) for q in named): bad.append((m,x.get('expression'),named,k[m])); continue
         # Of several calls of one method, the last one in the expression is the one named: by the number that it passes, or by a variable.
         last=re.findall(r'\b(?:[1-9]\d\d|[a-z]\d+x)\b',x.get('expression') or '') if 'last' in k[m] else []
         if last and last[-1] not in k[m]['last']: bad.append((m,x.get('expression'),named,k[m])); continue

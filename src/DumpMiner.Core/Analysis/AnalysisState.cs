@@ -78,7 +78,7 @@ internal sealed class AnalysisState : IDisposable
             () => new ValueTaskWaits(Instances.Of(InstanceKind.Task).Where(task => Heap.IsLive(task.Address)), RuntimeAsync, cancellationToken),
             LazyThreadSafetyMode.None);
         _dominators = new(() => shared?.Dominators(cancellationToken) ?? HeapDominators.Compute(_heap.Value, cancellationToken), LazyThreadSafetyMode.None);
-        _threadObjects = new(() => ThreadObjects.Read(runtime, runtime.EnumerateHandles(), cancellationToken), LazyThreadSafetyMode.None);
+        _threadObjects = new(() => ThreadObjects.Read(runtime, runtime.EnumerateHandles(), onlyRunning: true, cancellationToken), LazyThreadSafetyMode.None);
         _synchronizationContexts = new(
             synchronizationContexts ?? (() => new SynchronizationContexts(runtime, _threadObjects.Value, SynchronizationContexts.Waiters, cancellationToken)),
             LazyThreadSafetyMode.None);

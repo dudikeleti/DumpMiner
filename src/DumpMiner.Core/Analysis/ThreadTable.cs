@@ -324,7 +324,7 @@ internal sealed class ThreadTable
             _debuggerIndex.TryAdd(_osThreads[i], i);
         }
 
-        _objects = ThreadObjects.Read(runtime, runtime.EnumerateHandles(), cancellationToken);
+        _objects = ThreadObjects.Read(runtime, runtime.EnumerateHandles(), onlyRunning: false, cancellationToken);
         // A Linux process's ID is its main thread's; a Windows process's never is a thread's.
         _mainOSThread = reader.TargetPlatform == OSPlatform.Linux && reader.ProcessId > 0 ? (uint)reader.ProcessId : null;
     }

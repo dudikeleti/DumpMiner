@@ -32,7 +32,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private readonly FieldSignatures _signatures = new(session);
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
-    private readonly Dictionary<ulong, HashSet<ulong>> _entries = [];
+    private readonly TailCalls _tailCalls = new(code, runtime);
 
     // Whether an object may compare by a delegate, which the program's code can have made.
     private readonly Lazy<bool> _makesComparisons = new(() => code.IsLoaded("System.Collections.Generic", "DelegateEqualityComparer`1")
@@ -127,33 +127,31 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         }
 
         var by = new CodePlace(caller, call.Arguments[0]);
-        return MadeOf(by, 0)?.Method.Is(method) ?? (Delegate(by) is { } made ? Runs(made, method) : null);
+        return MadeOf(by, 0)?.Method.Is(method) ?? (Delegate(by) is { } made ? Runs(made, call.Method, method) : null);
     }
+
+    /// <summary>
+    /// Whether the run of a method that a call seems to have led to can be a later one: the method that the call ran can have
+    /// ended with a call, which optimized code makes with a jump, and passed something else than the call did.
+    /// </summary>
+    public bool MayPassOn(CodeScope caller, ILCall call, ClrMethod method)
+    {
+        IEnumerable<CodeMember>? first = Runs(caller, call, method) == true ? code.Method(method) is { } body ? [body.Member] : null
+            : call.ByObject ? code.Overrides(call.Method) : [call.Method];
+        return first?.Any(f => _tailCalls.MayReach(f, method)) != false;
+    }
+
+    // Where the runtime names no method for a delegate, as in a heap dump of .NET 10 from Windows, the program's code can leave only one.
+    private bool? Runs(ClrObject @delegate, CodeMember invoke, ClrMethod method) => ClrDelegates.Method(@delegate) is { } known ? IsSame(known, method)
+        : ClrDelegates.Target(@delegate)?.Type is { } target && _tailCalls.RunsOnly(target, invoke, method) ? true : null;
 
     /// <summary>The object that a delegate keeps, by which a call of it runs a method; null when the delegate is not read or does not run that method alone.</summary>
     public ulong? KeptFor(CodeScope caller, ILCall call, ClrMethod method) => call.Argument(0) is { } by && Delegate(new CodePlace(caller, by)) is { } made
-        && Runs(made, method) == true ? ClrDelegates.Target(made)?.Address : null;
+        && Runs(made, call.Method, method) == true ? ClrDelegates.Target(made)?.Address : null;
 
     // A delegate in the dump that runs one method.
     private ClrObject? Delegate(CodePlace place) => Read(place, place.Scope.Depth).Object is { } address && TypeAt(address) is { } type && ClrDelegates.Layout(type) is { } layout
         && runtime.Heap.GetObject(address, type) is var made && ClrDelegates.InvocationCount(made, layout) == 1 ? made : null;
-
-    // Where the runtime names no method at the address that a delegate keeps, as in a heap dump of .NET 10 from Windows, the
-    // address itself can tell: it is where the runtime calls the method, or where the method's code starts.
-    private bool? Runs(ClrObject @delegate, ClrMethod method) => ClrDelegates.Method(@delegate) is { } known ? IsSame(known, method)
-        : EntriesOf(method).Overlaps(ClrDelegates.CodeAddresses(@delegate)) ? true : null;
-
-    private HashSet<ulong> EntriesOf(ClrMethod method)
-    {
-        if (!_entries.TryGetValue(method.MethodDesc, out HashSet<ulong>? entries))
-        {
-            entries = [.. (session.Dac?.SlotsOf(method.Type.MethodTable, method.Type.Methods.Length) ?? []).Where(s => s.MethodDesc == method.MethodDesc).Select(static s => s.Entry), method.NativeCode];
-            entries.ExceptWith([0, ulong.MaxValue]);
-            _entries.Add(method.MethodDesc, entries);
-        }
-
-        return entries;
-    }
 
     private static bool IsSame(ClrMethod one, ClrMethod other) => one.MetadataToken == other.MetadataToken && one.Type.Module.Address == other.Type.Module.Address;
 

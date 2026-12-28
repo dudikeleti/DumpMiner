@@ -24,6 +24,10 @@ jobs:
           - { what: progs, args: 'net10.0 crash-programs-optimized "" Routes.Route.Find' }
           - { what: progs, args: 'net11.0 crash-programs-optimized "" Routes.Route.Find' }
           - { what: progs, args: 'net10.0 crash-programs-hot "" Routes.Route.Find' }
+          - { what: fuzz, part: 1, rounds: gen18 610 net8.0 gen18 611 net10.0 gen18 612 net11.0 }
+          - { what: fuzz, part: 2, rounds: gen18 613 net10.0 gen18 614 net11.0-runtime-async gen18 615 net8.0 }
+          - { what: fuzz, part: 3, os: ubuntu-latest, rounds: gen18 616 net8.0 gen18 617 net10.0 gen18 618 net11.0 gen18 619 net11.0-runtime-async }
+          - { what: fuzz, part: 4, os: ubuntu-latest, rounds: gen18 620 net11.0 gen18 621 net8.0 gen18 622 net10.0 gen18 623 net11.0 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
