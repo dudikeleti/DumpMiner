@@ -55,7 +55,7 @@ internal sealed class CrashStack
     /// <param name="thread">The thread that threw it; null when it is not known.</param>
     public static CrashStack? Read(DumpSession session, ClrRuntime runtime, CodeReader code, ClrException exception, ClrThread? thread)
     {
-        List<ClrStackFrame> recorded = [.. exception.EnumerateExceptionStackTrace()];
+        List<ClrStackFrame> recorded = [.. ExceptionStack.Frames(exception)];
         if (recorded is not [{ Method: { } thrower } first, ..])
         {
             return null;
@@ -105,23 +105,23 @@ internal sealed class CrashStack
             foreach ((int index, DacFrame frame) in live.Index().Skip(at))
             {
                 bool faulted = frames.Count == 0 && exact;
-                if ((frames.Count == 0 ? thrower : MethodAt(index)) is { } method)
+                if ((frames.Count == 0 ? thrower : MethodAt(index)) is not { } method)
                 {
-                    // The frame of a fault has every register, also when a helper that the method called was refused.
-                    bool allRegisters = frames.Count == 0 && (exact || runtimeFrame == ThreadWalk.FaultFrameName);
-                    frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, faulted ? session.Dac!.AtFault(thread!.OSThreadId, frame) : frame, allRegisters, Stale(method, frame.InstructionPointer), IsResumer(MethodAt(index + 1))));
+                    // The dump does not tell which method this is: the next frame did not call the last one.
+                    break;
                 }
+
+                // The frame of a fault has every register, also when a helper that the method called was refused.
+                bool allRegisters = frames.Count == 0 && (exact || runtimeFrame == ThreadWalk.FaultFrameName);
+                frames.Add(new CrashFrame(session, runtime, code, method, frame.InstructionPointer, faulted, faulted ? session.Dac!.AtFault(thread!.OSThreadId, frame) : frame, allRegisters, Stale(method, frame.InstructionPointer), IsResumer(MethodAt(index + 1))));
             }
         }
         else
         {
-            foreach (ClrStackFrame frame in recorded)
+            foreach (ClrStackFrame frame in recorded.TakeWhile(static f => f.Method is not null))
             {
                 bool faulted = frames.Count == 0 && exact;
-                if (frame.Method is { } method)
-                {
-                    frames.Add(new CrashFrame(session, runtime, code, method, faulted ? refused!.Value : frame.InstructionPointer + 1, faulted, null, faulted, StaleObjects.None, resumed: false));
-                }
+                frames.Add(new CrashFrame(session, runtime, code, frame.Method!, faulted ? refused!.Value : frame.InstructionPointer + 1, faulted, null, faulted, StaleObjects.None, resumed: false));
             }
         }
 

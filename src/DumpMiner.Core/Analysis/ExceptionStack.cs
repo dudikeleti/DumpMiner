@@ -23,12 +23,37 @@ internal static class ExceptionStack
     // ClrMD reads no longer stack; an array longer than its frames take is not read whole.
     private const int MaxRecordedBytes = ClrMapping.MaxStackDepth * 64;
 
+    // A recorded frame: its instruction, its stack pointer, its method's descriptor and flags.
+    private const int PointersOfFrame = 4;
+
+    /// <summary>
+    /// The frames that an exception was thrown through, innermost first, as ClrMD reads them. Since .NET 9, the array of an
+    /// exception that went through a method which can be collected, such as a compiled expression, is inside another one that
+    /// keeps those methods alive, and ClrMD then finds no frames.
+    /// </summary>
+    public static IEnumerable<ClrStackFrame> Frames(ClrException exception) =>
+        Trace(exception) is (_, true) ? Frames(exception, Recorded(exception)) : exception.EnumerateExceptionStackTrace();
+
+    /// <summary>The frames in the array of an exception of .NET 9 or later.</summary>
+    /// <param name="exception">The exception.</param>
+    /// <param name="recorded">The array, pointer by pointer: how many frames, and how many of them are kept alive, then the thread, then the frames.</param>
+    internal static IEnumerable<ClrStackFrame> Frames(ClrException exception, ulong[] recorded)
+    {
+        ClrRuntime runtime = exception.Type.Heap.Runtime;
+        int first = (2 * sizeof(uint) / runtime.DataTarget.DataReader.PointerSize) + 1;
+        uint count = recorded is [var counts, ..] ? (uint)counts : 0;
+        for (int at = first; count > 0 && at + PointersOfFrame <= recorded.Length; at += PointersOfFrame, count--)
+        {
+            yield return new ClrStackFrame(exception.Thread, null, recorded[at], recorded[at + 1], ClrStackFrameKind.ManagedMethod, runtime.GetMethodByHandle(recorded[at + 2]), frameName: null);
+        }
+    }
+
     /// <summary>The frames, innermost first.</summary>
     public static IEnumerable<ExceptionFrame> Read(ClrException exception, DacProcess? dac)
     {
         ClrRuntime runtime = exception.Type.Heap.Runtime;
         ulong[]? recorded = null;
-        foreach (ClrStackFrame frame in exception.EnumerateExceptionStackTrace())
+        foreach (ClrStackFrame frame in Frames(exception))
         {
             yield return frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: null }
                 ? Named(frame, runtime, dac, recorded ??= Recorded(exception))
@@ -93,30 +118,25 @@ internal static class ExceptionStack
         return 0;
     }
 
-    // The array the runtime keeps the frames in, pointer by pointer: the exception's own, or since .NET 9 the first of an
-    // array that also holds what keeps the frames' dynamic methods alive.
-    internal static ulong[] Recorded(ClrException exception)
+    // The array the runtime keeps the frames in, pointer by pointer.
+    internal static ulong[] Recorded(ClrException exception) =>
+        Trace(exception) is ({ Length: > 0, Type: { } type } array, _) && exception.Type.Heap.Runtime.DataTarget.DataReader is var memory
+            ? Pointers(memory, type.GetArrayElementAddress(array.Address, 0), Math.Min(array.Length, MaxRecordedBytes))
+            : [];
+
+    // The array of the frames: the exception's own, or since .NET 9 the first of an array that also holds what keeps the
+    // frames' dynamic methods alive, and whether it is that one.
+    private static (ClrArray Frames, bool IsKept)? Trace(ClrException exception)
     {
-        ClrHeap heap = exception.Type.Heap;
-        if (!heap.GetObject(exception.Address).TryReadObjectField("_stackTrace", out ClrObject trace) || trace.IsNull || !trace.IsArray)
+        if (!exception.Type.Heap.GetObject(exception.Address).TryReadObjectField("_stackTrace", out ClrObject trace) || trace.IsNull || !trace.IsArray)
         {
-            return [];
+            return null;
         }
 
         ClrArray array = trace.AsArray();
-        if (trace.Type?.ComponentType is { IsObjectReference: true })
-        {
-            if (array.Length == 0 || array.GetObjectValue(0) is not { IsNull: false, IsArray: true } frames)
-            {
-                return [];
-            }
-
-            array = frames.AsArray();
-        }
-
-        return array is { Length: > 0, Type: { } type } && heap.Runtime.DataTarget.DataReader is var memory
-            ? Pointers(memory, type.GetArrayElementAddress(array.Address, 0), Math.Min(array.Length, MaxRecordedBytes))
-            : [];
+        return trace.Type?.ComponentType is not { IsObjectReference: true } ? (array, false)
+            : array.Length > 0 && array.GetObjectValue(0) is { IsNull: false, IsArray: true } frames ? (frames.AsArray(), true)
+            : null;
     }
 
     private static ulong[] Pointers(IDataReader memory, ulong address, int bytes)

@@ -213,7 +213,7 @@ internal sealed class InvalidILRule : IRule
 
     private static Thrown? Of(ClrException exception, ClrThread? thread, RewrittenMethods rewritten) =>
         exception.Type?.DisplayName is { } type && (CompileFailures.Contains(type) || UnsafeSymptoms.Contains(type))
-            && exception.StackTrace.FirstOrDefault(static f => f.Method is not null)?.Method is { MethodDesc: not 0 } method
+            && ExceptionStack.Frames(exception).FirstOrDefault(static f => f.Method is not null)?.Method is { MethodDesc: not 0 } method
             && (CompileFailures.Contains(type) || rewritten.Has(method))
             ? new Thrown(exception, type, method, thread)
             : null;

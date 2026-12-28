@@ -41,7 +41,7 @@ internal static class CaughtExceptions
         // address, so the call that threw or that the exception passed through is the instruction before it.
         Dictionary<ulong, int?> passedThrough = [];
         ClrMethod? outermost = null;
-        foreach (ClrStackFrame traced in exception.StackTrace)
+        foreach (ClrStackFrame traced in ExceptionStack.Frames(exception))
         {
             if (traced.Method is { MethodDesc: not 0 } through)
             {
@@ -159,7 +159,7 @@ internal static class CaughtExceptions
                 {
                     again = frame.FrameName is not (PrestubFrame or HeapGraph.NativeCallFrame)
                         && frames.Skip(i + 1).FirstOrDefault(static f => f.Kind == ClrStackFrameKind.ManagedMethod)?.Method is { } raising
-                        && exception?.EnumerateExceptionStackTrace().FirstOrDefault()?.Method is { } first
+                        && exception is not null && ExceptionStack.Frames(exception).FirstOrDefault()?.Method is { } first
                         && first.MethodDesc != raising.MethodDesc;
                     return true;
                 }
@@ -248,7 +248,7 @@ internal static class CaughtExceptions
             return false;
         }
 
-        ClrStackFrame[] trace = [.. exception.EnumerateExceptionStackTrace()];
+        ClrStackFrame[] trace = [.. ExceptionStack.Frames(exception)];
         int caught = Array.FindLastIndex(trace, f => f.Method?.MethodDesc == method.MethodDesc && f.StackPointer > caller.StackPointer);
         if (caught < 0)
         {
@@ -277,13 +277,13 @@ internal static class CaughtExceptions
     /// <summary>The exception's frames that are the caller's: of the same method, at the same stack address.</summary>
     private static IEnumerable<ClrStackFrame> PassedThrough(ClrStackFrame? caller, ClrException? exception) =>
         caller is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } && exception is not null
-            ? exception.EnumerateExceptionStackTrace().Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer && f.Method?.MethodDesc == method.MethodDesc)
+            ? ExceptionStack.Frames(exception).Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer && f.Method?.MethodDesc == method.MethodDesc)
             : [];
 
     /// <summary>Whether the exception's trace starts at the method that the prestub's frame prepares.</summary>
     private static bool Prepared(ClrStackFrame prestub, ClrException? exception) =>
         prestub.Method is { } method &&
-        exception?.EnumerateExceptionStackTrace().FirstOrDefault() is { Method: { } first } &&
+        exception is not null && ExceptionStack.Frames(exception).FirstOrDefault() is { Method: { } first } &&
         first.MethodDesc == method.MethodDesc;
 
     /// <summary>Whether a clause of the method may catch what passed through it at an offset, as far as its IL can be read.</summary>

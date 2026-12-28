@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using System.Runtime.ExceptionServices;
 using System.Text;
@@ -17,6 +18,7 @@ public sealed class MixedShapes : ShapeSet
     private static string s_text;
     private static int s_total;
     private static Node s_latest;
+    private static readonly Func<Customer, Customer, string> s_turned = ((Expression<Func<Customer, Customer, string>>)((first, second) => "" + Greeted(second, first))).Compile();
 
     public override IReadOnlyList<CrashShape> All { get; }
 
@@ -179,7 +181,9 @@ public sealed class MixedShapes : ShapeSet
         NullArgument(nameof(AskedOfSecond), () => AskedOfSecond(new Node { Pair = new Pair { Right = new Node() } }), Argument("value", nameof(Sure)), Field("Node.Prop").AsKey()),
         NullArgument(nameof(SearchedAfterSet), () => SearchedAfterSet(new Node { Next = new Node() }, new Node()), Argument("value", "System.String.Contains"), Field("Node.Name").AsKey()),
         Null(nameof(KeptOverAwait), () => KeptOverAwait(new Node { Next = new Node(), Nodes = [new Node { Numbers = [1] }] }).GetAwaiter().GetResult(), Field("Node.Name").AsKey()),
+        Null(nameof(ReadAfterAwait), () => ReadAfterAwait(new(2), [new Stall { Last = new() }]).GetAwaiter().GetResult(), Field("Walker.Partner").AsKey()),
         Null(nameof(ReachedFromGetter), () => ReachedFromGetter(new(2) { Partner = new(2) }), Return("Walker.Reach").AsKey()) with { Expression = "walker.Ahead.Reach(\"to\").Reach(\"the\")" },
+        Null(nameof(GreetedByMade), () => GreetedByMade(null, null), Argument("first", nameof(Greeted)).AsKey(), Argument("last")),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -445,6 +449,17 @@ public sealed class MixedShapes : ShapeSet
         return "" + tell() + s_latest.Name.Length;
     }
 
+    // Both variables are set before the method waits and used only afterwards, when they come from where the runtime kept them.
+    // A minidump does not tell how far into either object the booklet and the partner are.
+    [MethodImpl(OnTheStack)]
+    private static async Task<string> ReadAfterAwait(Walker walker, Stall[] stalls)
+    {
+        Walker first = walker;
+        Stall stall = stalls[0];
+        await Task.Yield();
+        return first.Partner.Described() + stall.Last.Show();
+    }
+
     // The compiler of C# calls a getter, whose field the expression has in place of the call.
     [MethodImpl(OnTheStack)]
     private static string ReachedFromGetter(Walker walker)
@@ -530,6 +545,14 @@ public sealed class MixedShapes : ShapeSet
 
         return "" + node.Nodes[0].Count + last.Count + all;
     }
+
+    // The program makes the method in between as it runs, and that passes the two on in the other order. A dump does not tell its
+    // code, and a minidump not even its name.
+    [MethodImpl(OnTheStack)]
+    private static string GreetedByMade(Customer quiet, Customer last) => "" + s_turned(quiet, last);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string Greeted(Customer first, Customer second) => first.Name + second?.Name;
 
     // The iterator has moved on when it runs the code for an item: by its state, the item would be the next one, which is missing.
     [MethodImpl(OnTheStack)]

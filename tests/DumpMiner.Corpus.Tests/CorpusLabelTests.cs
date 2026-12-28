@@ -332,7 +332,7 @@ public sealed class CorpusLabelTests
                     foreach (JsonNode? logged in facts["exceptions"]!.AsArray())
                     {
                         string? innerType = logged!["inner"]?["type"]!.GetValue<string>();
-                        Assert.Single(exceptions, o => o.Type!.DisplayName == logged["type"]!.GetValue<string>() && o.AsException()?.Inner?.Type.DisplayName == innerType && (logged["stackTrace"] is null) == (o.AsException()!.StackTrace.Length == 0));
+                        Assert.Single(exceptions, o => o.Type!.DisplayName == logged["type"]!.GetValue<string>() && o.AsException()?.Inner?.Type.DisplayName == innerType && (logged["stackTrace"] is null) != ExceptionStack.Frames(o.AsException()!).Any());
                     }
 
                     break;

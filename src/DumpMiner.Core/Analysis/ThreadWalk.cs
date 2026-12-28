@@ -95,6 +95,7 @@ internal static class ThreadWalk
     /// frame stands at the instruction after its call, which can belong to the next line. So does the innermost frame of a
     /// thread that is walked from managed code whose call has not returned (see <see cref="ManagedCallers"/>). A frame whose
     /// own instruction the processor refused stands at that instruction, and the one before it can belong to another line.
+    /// Where that cannot be told, the runtime's word counts.
     /// </summary>
     /// <param name="frame">The frame, walked with its registers.</param>
     /// <param name="above">The frame that the walk lists before it; null when it is the innermost.</param>
@@ -103,7 +104,7 @@ internal static class ThreadWalk
     {
         bool returnsHere = above is null
             ? frame.Thread is { } thread && thread.Runtime.DataTarget.DataReader is WalkContextReader walk && walk.ManagedCaller(thread.OSThreadId) is { RipIsExact: false }
-            : !(above.FrameName == FaultFrameName && Faulted(frame, dac) == true);
+            : !(above.FrameName == FaultFrameName && (Faulted(frame, dac) ?? IsMarked(frame)));
         return returnsHere ? frame.InstructionPointer - 1 : frame.InstructionPointer;
     }
 
@@ -121,15 +122,20 @@ internal static class ThreadWalk
             return false;
         }
 
-        // For a helper, the runtime has the method stand after the call, and clears the flag.
-        bool x64 = memory.Architecture == Architecture.X64, windows = memory.TargetPlatform == OSPlatform.Windows;
-        int flags = x64 ? (int)Marshal.OffsetOf<AMD64Context>(nameof(AMD64Context.ContextFlags)) : 0;
-        bool marked = context.Length >= flags + sizeof(uint) && (BinaryPrimitives.ReadUInt32LittleEndian(context[flags..]) & ExceptionActive) != 0;
+        bool x64 = memory.Architecture == Architecture.X64, windows = memory.TargetPlatform == OSPlatform.Windows, marked = IsMarked(frame);
 
         // Before .NET 9, the runtime of Windows never has the flag; that of the others leaves it for a stub.
         return x64 && (marked ? !windows : windows && clr.Version.Major is > 0 and < 9) && context.Length >= Marshal.SizeOf<AMD64Context>()
             ? RefusedInstruction.IsOwn(frame, X64Registers.From(MemoryMarshal.Read<AMD64Context>(context)), dac, marked)
             : marked;
+    }
+
+    // Whether the runtime says that the method's own instruction was refused. For a helper, it has the method stand after the
+    // call, and clears the flag.
+    private static bool IsMarked(ClrStackFrame frame)
+    {
+        int flags = frame.Thread?.Runtime.DataTarget.DataReader.Architecture == Architecture.X64 ? (int)Marshal.OffsetOf<AMD64Context>(nameof(AMD64Context.ContextFlags)) : 0;
+        return frame.Context.Length >= flags + sizeof(uint) && (BinaryPrimitives.ReadUInt32LittleEndian(frame.Context[flags..]) & ExceptionActive) != 0;
     }
 
     // Where the registers cannot be read, as those of an architecture that DumpMiner does not know, the frame is taken as given.
