@@ -109,6 +109,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(NameInSpan), () => NameInSpan(new(), new() { Customer = new() }, 1), Return("System.Span<T>.get_Item").Or(Field("Customer.Name")).AsKey()),
         Null(nameof(LevelReadVolatile), () => LevelReadVolatile(new(), new()), Local("last"), Field("Order.Customer").AsKey()),
         Null(nameof(CapturedNextToKey), () => Drain(CapturedNextToKey(new(), 1)), Captured("last"), Field("Order.Customer").AsKey()),
+        Null(nameof(TitleAfterYield), () => TitleAfterYield(new() { Note = "n" }).GetAwaiter().GetResult(), Local("product"), Field("Line.Product").AsKey()) with { HeldAtThrow = true },
         Null(nameof(QuantityAfterText), () => QuantityAfterText(Order.Sample(), Order.Sample(), new() { Orders = { null } }, 1).GetAwaiter().GetResult(), Local("last"), Return("MixedShapes.Later").Or(Element("Customer.Orders[0]")).AsKey()) with { HeldAtThrow = true },
         Null(nameof(LevelOfExchanged), () => LevelOfExchanged(new(), new()), Local("last"), Return("System.Threading.Interlocked.Exchange").Or(Field("Order.Customer")).AsKey()),
         Null(nameof(AddressOfNewOrOwn), () => AddressOfNewOrOwn(new() { Customer = new() }, Order.Sample(), 1), Field("Customer.Address").AsKey()),
@@ -823,6 +824,15 @@ public sealed class MixedShapes : ShapeSet
         var (line, other) = (order.Lines[1], guest);
         Keep("" + other.Level, number);
         return "" + (await Later(guest.Parent.Home)).City + line.ToString();
+    }
+
+    // The runtime calls the method again after the await, without its argument, which is then not what was missing.
+    private static async Task<string> TitleAfterYield(Line line)
+    {
+        Product product = line.Product;
+        await Task.Yield();
+        string note = line.Note;
+        return "" + product.Title + note.Replace("a", "b");
     }
 
     private static async Task<string> OrderOfAwaited(Customer guest)

@@ -506,7 +506,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         {
             if (expressions.OffsetOf(place, at) is not { } inside)
             {
-                return value.Kind == NativeValueKind.Loaded ? Gap : Agreement.Unknown;
+                return value.Kind is NativeValueKind.Loaded or NativeValueKind.Passed ? Gap : Agreement.Unknown;
             }
 
             offset += inside;
@@ -571,8 +571,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private Agreement InVariable(CodePlace place, long offset, NativeValue value, int depth)
     {
         // The struct can also have been copied as a whole: the field is then as far into other memory as it is into the struct.
-        // A method that was suspended gets its variables back from wherever the runtime kept them.
-        return expressions.StoresOf(place) is not { Count: > 0 } stores ? Agreement.Unknown
+        // A method that was suspended gets its variables back from wherever the runtime kept them. One that the method was given
+        // came in registers or on the stack, where the places of the arguments are not told apart.
+        return expressions.StoresOf(place) is not { Count: > 0 } stores ? value.Kind == NativeValueKind.Passed ? Gap : Agreement.Unknown
             : Best(stores.Select(s => Match(s, value, depth + 1))) is var best and > Agreement.Contradicts ? best
             : value is { Kind: NativeValueKind.Loaded, Base: { } start, Index: null } && value.Displacement != offset && !IsComputed(start) && !place.Scope.Frame.TakesContinuation ? Agreement.Contradicts
             : Agreement.Unknown;
@@ -584,10 +585,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         {
             return value.Kind switch
             {
-                // The runtime makes a method of each type of array with several dimensions, which reads an element. Not every dump says which method was called.
+                // The runtime makes a method of each type of array with several dimensions, which reads an element. Not every dump says
+                // which method was called, or what it is named.
                 NativeValueKind.Returned when element.Indexes.Length > 1 => value.Target?.Method?.Name switch
                 {
-                    null => Agreement.Fits,
+                    null or ['?', '.', ..] or [.., ']', '.', '?'] => Agreement.Fits,
                     var name when name.EndsWith("].Get", StringComparison.Ordinal) => Agreement.Agrees,
                     _ => Agreement.Contradicts,
                 },
