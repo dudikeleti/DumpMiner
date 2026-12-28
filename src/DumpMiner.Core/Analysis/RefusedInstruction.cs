@@ -18,6 +18,7 @@ internal static class RefusedInstruction
 {
     private const int LongestInstruction = 15;
     private const int ReadBefore = 64;
+    private const int LongestCall = 7;
 
     private static readonly CallTarget s_unknown = new() { Address = null, Cell = null, Method = null, Helper = null, ThroughStub = false };
 
@@ -132,6 +133,16 @@ internal static class RefusedInstruction
         Instruction[] before = [.. ways.Select(static w => w[^1]).DistinctBy(static i => i.IP)];
         List<CallTarget> calls = [.. before.Where(static i => i.FlowControl is FlowControl.Call or FlowControl.IndirectCall).Select(i => targets(i) ?? s_unknown)];
         return calls.FindAll(IsKnown) is { Count: > 0 } known ? (known, true) : (calls, calls.Count == before.Length);
+    }
+
+    /// <summary>Whether a call can end at an address of a method's code, as far as the bytes before it tell.</summary>
+    /// <param name="session">The open dump.</param>
+    /// <param name="address">The address.</param>
+    public static bool MayFollowCall(DumpSession session, ulong address)
+    {
+        IDataReader memory = session.Target.DataReader;
+        return memory.Read(address - LongestCall, stackalloc byte[LongestCall]) != LongestCall
+            || Before(memory, address, Start(session.Dac, address)).Any(static w => w[^1].FlowControl is FlowControl.Call or FlowControl.IndirectCall);
     }
 
     // The ways to read the code before an address, as far as the dump has it and the method goes.

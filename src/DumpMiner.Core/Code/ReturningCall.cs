@@ -74,6 +74,20 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
             operation.Call?.Method is not { CallsDelegate: false, Definition: (var module, _, _) } called || CodeReader.IsOfProgram(module) || expressions.MayOverride(called);
     }
 
+    /// <summary>
+    /// Whether a value can be of a method that the compiler put there and the code does not name, other than those that the
+    /// expression, or a variable in it, has its value from, and those by which the code of .NET reads a collection for it.
+    /// </summary>
+    /// <param name="failing">The frame whose code it is.</param>
+    /// <param name="place">The expression that the value seems to be of.</param>
+    /// <param name="by">The operation that needs it; null when that is not known.</param>
+    public bool MayBeFromHidden(CrashFrame failing, CodePlace place, ScopedOperation? by)
+    {
+        CodePlace[] own = [.. Holders(place)];
+        return Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => !own.Any(h => o.Scope.Is(h.Scope) && h.Expression.NeedsCall(o.Index))
+            && (o.Scope.IsProgram || o.Call?.Method.CallsDelegate == true || !own.Any(o.IsWithin)))], expressions);
+    }
+
     /// <summary>The operations that the failing instruction can be of: those of the whole method where the statement lacks what it is of; null when they are not known.</summary>
     /// <param name="failing">The frame whose instruction it is.</param>
     /// <param name="isNeeded">Tells what the instruction is of.</param>

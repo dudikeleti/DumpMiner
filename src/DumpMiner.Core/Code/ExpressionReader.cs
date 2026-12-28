@@ -349,8 +349,10 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private ClrType? LayoutOf(CodePlace holder, CodeMember field) =>
         code.HasOneLayout(field) || IsOverReferences(holder) ? code.DeclaringType(field) : null;
 
-    // Whether the code declares an expression as an instantiation over reference types alone.
-    private static bool IsOverReferences(CodePlace place, int depth = 0) => DeclaredTypeOf(place) is { } type && depth < MaxDepth
+    /// <summary>Whether the code declares an expression as an instantiation over reference types alone.</summary>
+    public static bool IsOverReferences(CodePlace place) => IsOverReferences(place, 0);
+
+    private static bool IsOverReferences(CodePlace place, int depth) => DeclaredTypeOf(place) is { } type && depth < MaxDepth
         && (type.OverReferences || (type.OverParameters && place.Expression switch
         {
             // Its type parameters are those of what holds it.
@@ -441,14 +443,16 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// <summary>
     /// Whether code of the framework got a value by itself, from its own static state and its own methods, and from nothing
     /// that the program gave it but constants and types: such as the culture that it writes a number for. The object that stands
-    /// for a type always is.
+    /// for a type always is there, and so is the task that an awaiter keeps: the awaiter was made by a call on it.
     /// </summary>
     public bool IsOfFramework(CodePlace place) => IsOfFramework(place, 0);
 
     private bool IsOfFramework(CodePlace place, int depth)
     {
         Step();
-        if (place.Expression is ILCall { Method: { Name: "GetType", Type: "System.Object" } or { Name: "GetTypeFromHandle", Type: "System.Type" } })
+        if (place.Expression is ILCall { Method: var method }
+            && method is { Name: "GetType", Type: "System.Object" } or { Name: "GetTypeFromHandle", Type: "System.Type" }
+                or { Name: "ConfigureAwait" or "GetAwaiter", Type: "System.Threading.Tasks.Task" or "System.Threading.Tasks.Task<TResult>" })
         {
             return true;
         }
@@ -463,6 +467,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             ILChoice { Values: var values } => values.All(Is),
             ILConversion { Value: var value } => Is(value),
             ILCast { Value: var value } => Is(value),
+            ILAddress { Of: var of } => Is(of),
             ILOther { At: >= 0 and var at } => place.Scope.Flow.Method.Operations[at].Code == OpCodes.Ldtoken,
             _ => false,
         };
@@ -621,6 +626,22 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// </summary>
     public bool IsComparisonOfFramework(CodeScope scope, ILCall call) => call.Method is { IsComparison: true, OfType: [_, ..] types }
         && types.All(t => code.IsOfFramework(Named(t, scope))) && !code.MayOverride(call.Method) && !_makesComparisons.Value;
+
+    /// <summary>Whether a call is by a value of a type of .NET's own, which runs none of the program's code: a number that is formatted, for one.</summary>
+    public bool IsByValueOfFramework(CodeScope scope, ILCall call)
+    {
+        return Is(call.Argument(0));
+
+        bool Is(ILExpression? by) => by switch
+        {
+            ILAddress { Of: var value } => IsOfFramework(value),
+            ILConversion { Boxes: true, Value: var value } => IsOfFramework(value),
+            ILChoice { Values: var values } => values.All(Is),
+            _ => false,
+        };
+
+        bool IsOfFramework(ILExpression value) => DeclaredTypeOf(new CodePlace(scope, value)) is { } type && code.IsOfFramework(Named(type, scope));
+    }
 
     // What a type parameter stands for, where the code that called its method names that.
     private static DeclaredType Named(DeclaredType type, CodeScope scope)

@@ -152,7 +152,7 @@ internal static class StatementOperations
         // but its own values works.
         operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { Method: { Name: var name } called } call && (!byProgram || o.Scope.IsProgram)
             && (call.ByObject && (called.IsVirtual || called.CallsDelegate)
-                ? !(name == "Dispose" && call.Arguments is [ILAddress]) && !expressions.IsComparisonOfFramework(o.Scope, call) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a)))
+                ? !(name == "Dispose" && call.Arguments is [ILAddress]) && !expressions.IsComparisonOfFramework(o.Scope, call) && !expressions.IsByValueOfFramework(o.Scope, call) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a)))
                 : expressions.IsUnread(called)));
 
     private static bool TakesBuffer(ILFlow flow) => Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.Method.Operations[i].Code == OpCodes.Localloc

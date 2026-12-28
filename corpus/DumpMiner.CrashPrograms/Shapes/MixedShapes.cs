@@ -91,6 +91,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(LengthBySeenClass), () => LengthBySeenClass(new() { Host = new FrontHost() }, 1), Field("FrontHost.Sign").AsKey()),
         Null(nameof(CityAfterSign), () => CityAfterSign(new() { Host = new FrontHost() }, new() { City = "c" }, 1), Field("FrontHost.Sign").AsKey()),
         Null(nameof(SignTrimmedAgain), () => SignTrimmedAgain(new() { Host = new FrontHost() }, 1), Field("FrontHost.Sign").AsKey()),
+        Null(nameof(SignAfterTitle), () => SignAfterTitle(new() { Host = new FrontHost(), Title = "t" }, 1), Field("FrontHost.Sign").AsKey()),
         Null(nameof(CityAfterTitle), () => CityAfterTitle(new() { Lines = [new(), new() { Product = new() }] }, new() { City = "c" }, 1), Argument("text", nameof(Trimmed)), Field("Product.Title").AsKey()),
         Null(nameof(NameNextToClerk), () => NameNextToClerk(new Clerk(), new(), new(), 1), Field("Order.Customer").AsKey()),
         Null(nameof(GreetedByLead), () => GreetedByLead(new(), null, 1), Argument("customer", "Aide.Greet").AsKey(), Field("Lead._host"), Argument("host")),
@@ -108,6 +109,9 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(NameInSpan), () => NameInSpan(new(), new() { Customer = new() }, 1), Return("System.Span<T>.get_Item").Or(Field("Customer.Name")).AsKey()),
         Null(nameof(LevelReadVolatile), () => LevelReadVolatile(new(), new()), Local("last"), Field("Order.Customer").AsKey()),
         Null(nameof(CapturedNextToKey), () => Drain(CapturedNextToKey(new(), 1)), Captured("last"), Field("Order.Customer").AsKey()),
+        Null(nameof(StepsOfGuide), () => StepsOfGuide(new(), new(), 1, new() { Host = new() }, 1.5m, 2.5, null), Field("Trip.Guide").AsKey()),
+        Null(nameof(WeightInLoop), () => WeightInLoop(new Crate().Filled(), new Crate().Filled(), 1), Argument("crate", "Crate.Weigh"), Field("Crate.Lid").AsKey()),
+        Null(nameof(TitleAfterYield), () => TitleAfterYield(new() { Note = "n" }).GetAwaiter().GetResult(), Local("product"), Field("Line.Product").AsKey()) with { HeldAtThrow = true },
         Null(nameof(QuantityAfterText), () => QuantityAfterText(Order.Sample(), Order.Sample(), new() { Orders = { null } }, 1).GetAwaiter().GetResult(), Local("last"), Return("MixedShapes.Later").Or(Element("Customer.Orders[0]")).AsKey()) with { HeldAtThrow = true },
         Null(nameof(LevelOfExchanged), () => LevelOfExchanged(new(), new()), Local("last"), Return("System.Threading.Interlocked.Exchange").Or(Field("Order.Customer")).AsKey()),
         Null(nameof(AddressOfNewOrOwn), () => AddressOfNewOrOwn(new() { Customer = new() }, Order.Sample(), 1), Field("Customer.Address").AsKey()),
@@ -135,6 +139,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(PastAgain), () => PastAgain(new(2)), Return("Walker.Past").AsKey()) with { Expression = "walker.Other.Past(2)" },
         Null(nameof(PastForLength), () => PastForLength(new(2)), Return("Walker.Past").AsKey()) with { Expression = "walker.Reach(1).Past(2)" },
         Null(nameof(PastInLambda), () => PastInLambda(new(2)).GetAwaiter().GetResult(), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1).Past(2)" },
+        Null(nameof(PastBeforeLine), () => PastBeforeLine(new(2)).GetAwaiter().GetResult(), Return("Walker.Past").AsKey()) with { Expression = "one.Past(number).Past(2)" },
         Null(nameof(TurnedFirst), () => TurnedFirst(Pair(1)), Return("Walker.Turn").AsKey()) with { Expression = "walker.Turn(1)" },
         Null(nameof(TurnedThird), () => TurnedThird(Pair(3)), Return("Walker.Turn").AsKey()) with { Expression = "walker.Turn(1).Turn(2).Turn(3)" },
         Null(nameof(MarkedInLambda), () => MarkedInLambda(new(1)), Return("Walker.Mark").AsKey()) with { Expression = "walker.Mark(1)" },
@@ -145,6 +150,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ReachedSecond), () => ReachedSecond(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(1).Reach(2)" },
         Null(nameof(ReachedByWord), () => ReachedByWord(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(\"two\")" },
         Null(nameof(ReachedInLambda), () => ReachedInLambda(new(1)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(1)" },
+        Null(nameof(PastThenCount), () => PastThenCount(new(1)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1)" },
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -181,7 +187,7 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static string OrAfterHelper(Filter filter, string first, string second) => "" + Narrowed(filter, second) + filter.Or(first).Build();
 
-    private static string Narrowed(Filter filter, string more) => filter.Or(more).Build();
+    private static string Narrowed(Filter filter, string second) => filter.Or(second).Build();
 
     // Both checks pass the same name to what throws, and the compiler keeps one of the two calls to it.
     [MethodImpl(OnTheStack)]
@@ -248,6 +254,15 @@ public sealed class MixedShapes : ShapeSet
         return sign() + walker.Steps;
     }
 
+    // The lambda gets the same walker, and the compiler puts its code here: only the last line names a call of Described.
+    private static async Task<string> PastBeforeLine(Walker walker)
+    {
+        Func<Walker, int, string> first = static (one, number) => "" + one.Past(number).Past(2).Described();
+        await Task.Yield();
+        string text = first(walker, 1);
+        return text + walker.Past(3).Past(4).Past(5).Described();
+    }
+
     // Each turn comes from one of the same two walkers, so that the object which the null was read from is that of two of the calls.
     [MethodImpl(OnTheStack)]
     private static string TurnedFirst(Walker walker) => "" + walker.Turn(1).Turn(2).Turn(3).Turn(4).Steps;
@@ -275,6 +290,10 @@ public sealed class MixedShapes : ShapeSet
     // The code has the object that the call was on, or null, and only what the call runs tells where the null is from.
     [MethodImpl(OnTheStack)]
     private static string PastOfPartner(Walker walker) => "" + walker.Partner.Past(2).Count();
+
+    // The map gives the code of the call to the rest of the line, where nothing but the text is made.
+    [MethodImpl(OnTheStack)]
+    private static string PastThenCount(Walker walker) => "" + walker.Past(1).Count();
 
     // The native code calls another method than the one that the code names, which is only a part of this one.
     [MethodImpl(OnTheStack)]
@@ -666,6 +685,16 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static string SignTrimmedAgain(Booth booth, int number) => "" + booth.HostOf(number).Shown(number).Trim() + number;
 
+    // The host is as far into the porch as the sign into the host, so what the porch holds there fits the sign's place as well.
+    [MethodImpl(OnTheStack)]
+    private static string SignAfterTitle(Porch porch, int number)
+    {
+        string text = "";
+        text += porch.Title.Trim();
+        text += porch.Host.Shown(number);
+        return text + porch.Title.Trim();
+    }
+
     // Without the program's code, only one of the two calls is seen.
     [MethodImpl(OnTheStack)]
     private static string CityAfterTitle(Order order, Address address, int number) => "" + Trimmed(order.Lines[number].Product.Title) + address.City.Trim();
@@ -807,6 +836,47 @@ public sealed class MixedShapes : ShapeSet
         var (line, other) = (order.Lines[1], guest);
         Keep("" + other.Level, number);
         return "" + (await Later(guest.Parent.Home)).City + line.ToString();
+    }
+
+    // The trip comes on the stack, as the umbrella does. A minidump does not tell how far into the trip its guide is, nor what the
+    // umbrella was: the line only comes to that one after the guide.
+    [MethodImpl(OnTheStack)]
+    private static string StepsOfGuide(Seat first, Seat second, int number, Trip trip, decimal price, double share, Umbrella last) =>
+        "" + trip.Guide.Steps + last.Color + price + share + first.Number + second.Number + number;
+
+    // The compiler can make a second copy of the statement after the inner loop, which the map gives to that loop.
+    [MethodImpl(OnTheStack)]
+    private static string WeightInLoop(Crate first, Crate second, int number)
+    {
+        int total = 0;
+        string text = "";
+        Crate one = first.Many[number];
+        text = text + total + Crate.Weigh(first.Inner.Top) + "m";
+        int round = 0;
+        do
+        {
+            foreach (Crate row in second.Rows)
+            {
+                text = Crate.Noted(text, Crate.Weigh(row.Inner.Side) + total);
+                total += Crate.Weigh(first.Inner.Inner.Back);
+            }
+
+            total += Crate.Weigh(first.Many[number].Lid) + Crate.Weigh(first.Many[number].Front);
+            round += 9;
+        }
+        while (round < Crate.Weigh(second.Many[number].Base));
+
+        total = Crate.Weigh(first.Last) + total;
+        return text + total;
+    }
+
+    // The runtime calls the method again after the await, without its argument, which is then not what was missing.
+    private static async Task<string> TitleAfterYield(Line line)
+    {
+        Product product = line.Product;
+        await Task.Yield();
+        string note = line.Note;
+        return "" + product.Title + note.Replace("a", "b");
     }
 
     private static async Task<string> OrderOfAwaited(Customer guest)
@@ -1573,6 +1643,18 @@ public struct Booking
     public int Number;
 }
 
+public struct Trip
+{
+    public Customer Host;
+    public Walker Guide;
+    public int Days;
+}
+
+public sealed class Umbrella
+{
+    public string Color { get; set; }
+}
+
 public sealed class Porter
 {
     public string Hat { get; set; }
@@ -1654,6 +1736,9 @@ public class Walker(int end)
 
     public virtual int Count() => Steps;
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Described() => "walker " + Steps;
+
     public override string ToString() => "walker " + Steps;
 }
 
@@ -1709,6 +1794,48 @@ public sealed class Booth
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Host HostOf(int number) => number > 90 ? null : Host;
+}
+
+public sealed class Crate
+{
+    private Crate _inner;
+    private Crate _back;
+    private Crate _front;
+
+    public Crate Top;
+    public Crate Base;
+    public int Weight = 7;
+
+    public Crate Lid { get; set; }
+    public Crate Side { get; set; }
+    public Crate Last { get; set; }
+    public List<Crate> Many { get; set; }
+    public List<Crate> Rows { get; set; }
+
+    public Crate Inner => _inner;
+    public Crate Back => _back;
+    public Crate Front => _front;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int Weigh(Crate crate) => crate.Weight;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static string Noted(string text, int weight) => text + weight;
+
+    // Everything but the lid is there.
+    public Crate Filled()
+    {
+        _inner = _back = _front = Top = Base = Side = Last = this;
+        Many = [this, this, this];
+        Rows = [this, this];
+        return this;
+    }
+}
+
+public sealed class Porch
+{
+    public Host Host;
+    public string Title;
 }
 
 public sealed class Table
