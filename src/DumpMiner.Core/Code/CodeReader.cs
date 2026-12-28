@@ -125,6 +125,23 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
         }
     }
 
+    /// <summary>The code of a state machine, which the compiler makes for an async method or an iterator; null when a type is none.</summary>
+    /// <param name="module">The module that defines the type.</param>
+    /// <param name="reader">The module's metadata.</param>
+    /// <param name="type">The type.</param>
+    public CodeMember? OfStateMachine(ClrModule module, MetadataReader reader, TypeDefinitionHandle type)
+    {
+        foreach (MethodDefinitionHandle part in reader.GetTypeDefinition(type).GetMethods())
+        {
+            if (reader.StringComparer.Equals(reader.GetMethodDefinition(part).Name, "MoveNext"))
+            {
+                return Defined(module, reader, part);
+            }
+        }
+
+        return null;
+    }
+
     /// <summary>The method or field that a token in a method's IL names; null when the metadata does not tell.</summary>
     public CodeMember? Member(ILMethod from, int token)
     {

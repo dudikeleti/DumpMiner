@@ -151,12 +151,14 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ReachedSecond), () => ReachedSecond(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(1).Reach(2)" },
         Null(nameof(ReachedByWord), () => ReachedByWord(new(2)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(\"two\")" },
         Null(nameof(ReachedInLambda), () => ReachedInLambda(new(1)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(1)" },
-        Null(nameof(LedFirst), () => LedFirst(new(1)), Return("Walker.Led").AsKey()) with { Expression = "Walker.Led(walker, 1)" },
+        Null(nameof(LedFirst), () => LedFirst(new(1)), Argument("walker", "Walker.Led"), Return("Walker.Led").AsKey()),
         Null(nameof(LedThird), () => LedThird(new(3)), Return("Walker.Led").AsKey()) with { Expression = "Walker.Led(Walker.Led(Walker.Led(walker, 1), 2), 3)" },
         Null(nameof(AfterMovedIndex), () => AfterMovedIndex(new Node { Nodes = [new Node { Name = "a" }, new Node()] }), Local("numbers"), Field("Node.Numbers").AsKey()),
         Null(nameof(AfterMovedIndexInHelper), () => AfterMovedIndexInHelper(new Node { Nodes = [new Node { Name = "a" }, new Node()] }), Local("numbers"), Field("Node.Numbers").AsKey()),
         Null(nameof(BeforeFilled), () => BeforeFilled(new Node { Next = new Node { Name = "a" } }), Local("name"), Field("Node.Name").AsKey()),
         Null(nameof(BeforeFilledOnce), () => BeforeFilledOnce(new Node { Next = new Node { Name = "a" } }), Local("name"), Field("Node.Name").AsKey()),
+        Null(nameof(BeforeMissingItem), () => BeforeMissingItem(new Node { Nodes = [new Node { Next = new Node() }, null] }), Field("Node.Name").AsKey()),
+        Null(nameof(AfterTakenAway), () => AfterTakenAway(new Node { Next = new Node() }), Return("MixedShapes.Same").Or(Field("Node.Name")).AsKey()),
         Null(nameof(AfterLastUse), () => AfterLastUse(new Stock(), null, "none", 1), Argument("pen").AsKey()),
         Null(nameof(PastThenCount), () => PastThenCount(new(1)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1)" },
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
@@ -347,6 +349,21 @@ public sealed class MixedShapes : ShapeSet
         node.Name ??= node.Next.Name;
         node.Next.Name = null;
         return name.Length + ", " + node.Next.Name.Length;
+    }
+
+    // The iterator has moved on when it runs the code for an item: by its state, the item would be the next one, which is missing.
+    [MethodImpl(OnTheStack)]
+    private static string BeforeMissingItem(Node node) => string.Join(",", node.Nodes.Select(item => "" + item.Next.Name.Equals(node.ToString())));
+
+    [MethodImpl(OnTheStack)]
+    private static string AfterTakenAway(Node node) => Taken(node.Next, node);
+
+    // What the caller passed is gone from where the caller had it from.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string Taken(Node given, Node from)
+    {
+        from.Next = null;
+        return "" + Same(given.Name).Length;
     }
 
     // The register of a variable that is not read any more has another object by then.

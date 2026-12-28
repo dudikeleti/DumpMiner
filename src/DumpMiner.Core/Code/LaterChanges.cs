@@ -232,10 +232,10 @@ internal sealed class LaterChanges(CodeReader code, Func<ILMethod, ILFlow?> flow
             return LaterChange.Any;
         }
 
-        // The method that starts an async one gets the struct that has its code.
+        // An async method leaves its code to the state machine that it starts.
         if (method.Name == "Start" && method.Type.StartsWith("System.Runtime.CompilerServices.", StringComparison.Ordinal))
         {
-            return LaterChange.Any;
+            return calls < MaxCalls && Started(method) is { } started ? Change(started, field, calls + 1) : LaterChange.Any;
         }
 
         if (!ofProgram)
@@ -259,6 +259,10 @@ internal sealed class LaterChanges(CodeReader code, Func<ILMethod, ILFlow?> flow
             : ofProgram || body.CanReturn ? Change(body, field, calls + 1)
             : LaterChange.None;
     }
+
+    private ILMethod? Started(CodeMember start) => start.OfMethod is [{ Token: not 0 } machine] && code.Reader(machine.Module) is { } reader
+        && code.Definition(machine.Module, reader, MetadataTokens.EntityHandle(machine.Token)) is (var module, var defining, var type) && code.OfStateMachine(module, defining, type) is { } step
+            ? code.Method(step) : null;
 
     private LaterChange Change(ILMethod body, CodeMember? field, int calls)
     {

@@ -67,12 +67,12 @@ def program(i):
         x = f'"" + x.{m}{use}' + also('x', *order[:bad + 1]); k = R.choice(['select', 'select', 'list', 'where', 'any', 'foreach', 'foreachlist', 'for', 'each', 'while', 'given', 'chain'])
         a = NOINL if R.random() < .5 else ''
         def helper(params, body): members.append(f'{a}private static string S{i}_{j}({params}) {{ string t = ""; {body} return t; }}')
-        if k == 'select': return f's.Few.Select({R.choice(["", "static "])}x => {x}).Last()'
+        if k == 'select': return f's.Few.Select({R.choice(["", "static "])}x => {x}).ToList()[^1]'
         if k == 'list': return f's.Many.Select(x => {x}).ToList().Count'
         if k == 'where': return f's.{R.choice(["Few", "Many"])}.Where(x => ({x}) != null).Count()'
         if k == 'any': return f's.{R.choice(["Few", "Many"])}.Any(x => ({x}) == null)'
         if k == 'chain': return f's.Few.Where(x => x.Size > 0).Select(x => {x}).Count(x => x != null)'
-        if k == 'given': return f's.Each().Select(x => {x}).Last()'
+        if k == 'given': return f's.Each().Select(x => {x}).ToList()[^1]'
         if k == 'each': helper(f'{st} s', f'foreach ({it} x in s.Each()) {{ t += {x}; }}'); return f'S{i}_{j}(s)'
         if k == 'foreach': helper(f'{it}[] all', f'foreach ({it} x in all) {{ t += {x}; }}'); return f'S{i}_{j}(s.Few)'
         if k == 'foreachlist': helper(f'List<{it}> all', f'foreach ({it} x in all) {{ t += {x}; }}'); return f'S{i}_{j}(s.Many)'

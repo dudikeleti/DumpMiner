@@ -522,6 +522,13 @@ internal sealed class NativeFlow(
             && StackAddress(instruction) is { } address && address < place.Address + (ulong)place.Size && place.Address < address + (ulong)Math.Max(instruction.MemorySize.GetSize(), 1);
     }
 
+    // Whether memory outside the method's stack can have changed since an instruction read it: by the code that ran then, or by
+    // the method that it stopped to call.
+    private bool MayBeWritten(int index) => index != stop && (code.IsCall(stop) || After(index).Any(i => i != index && (code.IsCall(i) || WritesOutside(code.Instructions[i]))));
+
+    private bool WritesOutside(in Instruction instruction) => instruction.IsStringInstruction
+        || (instruction is { OpCount: > 0, Op0Kind: OpKind.Memory, Mnemonic: not (Mnemonic.Cmp or Mnemonic.Test or Mnemonic.Nop) } && StackAddress(instruction) is null);
+
     // Whether an instruction writes to what an argument points to: nothing on the stack of the method, which came later. To
     // know where a pointer came from can ask what other instructions write, which is not followed further.
     private bool IsPassed(Instruction instruction, int index)
@@ -661,7 +668,7 @@ internal sealed class NativeFlow(
             Scale = address.Scale,
             Displacement = address.Displacement,
             Size = size,
-            Now = address.Now is { } at ? Read(at, size) : null,
+            Now = address.Now is { } at && !MayBeWritten(index) ? Read(at, size) : null,
             At = index,
         };
     }
@@ -788,7 +795,7 @@ internal sealed record NativeValue
 
     /// <summary>
     /// The value: as the registers or the stack hold it where the method stopped, or for memory of the heap, as the dump holds
-    /// it, which may have been written since. Null when the dump does not show it.
+    /// it when nothing can have written there since. Null when the dump does not show it.
     /// </summary>
     public ulong? Now { get; init; }
 
