@@ -221,7 +221,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     {
         int at = stack.CallerOf(frame);
         CrashFrame called = stack.Frames[frame];
-        return stack[at] is { } caller && Made(caller, called, argument) is (var operation, var call) one && Expression(call, called, argument) is { } expression && IsPassed(one)
+        return stack[at] is { } caller && Made(caller, called, argument) is (var operation, var call) one && Expression(call, called, argument) is { } expression && IsPassed(one) && !MayBePassedOn(one)
             ? new PassedValue(operation.Place(expression), at, Native(caller, called, one, argument))
             : null;
 
@@ -231,6 +231,10 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             Agreement.Agrees when !by.Call.Method.CallsDelegate || Native(caller, called, by, argument)?.Now is not (null or 0) => true,
             var match => !MayRunAnother(caller, called, by) && (match >= Agreement.Fits || !MayComeFromHidden(caller, called, by.Operation)),
         };
+
+        // The same object is what the caller passed, also when a run in between passed it on; two nulls need not be the same one.
+        bool MayBePassedOn((ScopedOperation Operation, ILCall Call) by) => expressions.MayPassOn(by.Operation.Scope, by.Call, called.Method)
+            && !(Got(called, argument) is > 0 and var got && Native(caller, called, by, argument)?.Now == got);
     }
 
     /// <summary>
@@ -262,6 +266,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     // The object that a delegate keeps by which the caller of a frame ran its method; null when none did, or it is not known.
     private ulong? FindKept(int frame) => stack.Frames[frame] is { Flow.Method.Member.IsStatic: false } called && stack[stack.CallerOf(frame)] is { } caller
         && Made(caller, called, 0) is (var operation, var call) && IsThroughDelegate(call, called) && !MayComeFromHidden(caller, called, operation)
+            && !expressions.MayPassOn(operation.Scope, call, called.Method)
             ? expressions.KeptFor(operation.Scope, call, called.Method) : null;
 
     // The call in the caller's code that ran the method of a frame; null when more than one may have.

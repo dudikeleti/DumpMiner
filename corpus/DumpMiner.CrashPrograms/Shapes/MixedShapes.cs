@@ -161,6 +161,12 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(AfterTakenAway), () => AfterTakenAway(new Node { Next = new Node() }), Return("MixedShapes.Same").Or(Field("Node.Name")).AsKey()),
         Null(nameof(AfterLastUse), () => AfterLastUse(new Stock(), null, "none", 1), Argument("pen").AsKey()),
         Null(nameof(PastThenCount), () => PastThenCount(new(1)), Return("Walker.Past").AsKey()) with { Expression = "walker.Past(1)" },
+        Null(nameof(CountedInLoop), () => CountedInLoop(new Node { Next = new Node(), Nodes = [new Node()] }, 1), Local("given"), Local("last"), Field("Node.Next").AsKey()),
+        Null(nameof(CarriedOn), () => CarriedOn(Relay.Of(2), Relay.Of(2), new Relay()), Argument("load", "Relay.Carry").AsKey(), Field("Relay.Next")),
+        Null(nameof(HandedOn), () => HandedOn(new Relay { Next = new Relay { Next = new Courier() } }, new Relay(), new Relay()), Argument("load", "Courier.Hand").AsKey(), Argument("last", "Relay.Hand"), Field("Relay.Spare")),
+        Null(nameof(CriedByDelegate), () => CriedByDelegate(new LoudCrier(), null), Argument("to", "Crier.Cry").AsKey(), Argument("to", "LoudCrier.Cry"), Argument("guest")),
+        Null(nameof(TurnedInSecondRun), () => TurnedInSecondRun(new Dial(), Dial.Of(2)[1], null), Argument("first", "Dial.Turn"), Argument("second", "Dial.Turn"), Argument("second").AsKey()),
+        Null(nameof(WalkedToEnd), () => WalkedToEnd(new Dial { Next = new Dial() }), Field("Dial.Next").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -349,6 +355,54 @@ public sealed class MixedShapes : ShapeSet
         node.Name ??= node.Next.Name;
         node.Next.Name = null;
         return name.Length + ", " + node.Next.Name.Length;
+    }
+
+    // A method that ends with a call of itself by another object leaves the stack: the last run seems to have got what the first did.
+    [MethodImpl(OnTheStack)]
+    private static string CarriedOn(Relay first, Relay load, Relay last)
+    {
+        Func<int, Relay, Relay, string> carry = first.Carry;
+        return "" + carry(3, load, last);
+    }
+
+    // So does one that ends with a call of what overrides it.
+    [MethodImpl(OnTheStack)]
+    private static string HandedOn(Relay relay, Relay load, Relay last) => "" + relay.Hand(load, last);
+
+    // A delegate that the code makes of a method runs what the object has in its place.
+    [MethodImpl(OnTheStack)]
+    private static string CriedByDelegate(Crier crier, Crier guest)
+    {
+        Func<Crier, string> cry = crier.Cry;
+        return "" + cry(guest);
+    }
+
+    // The compiler can put a second run of a method that calls itself into the code of the first, where a delegate led to that.
+    [MethodImpl(OnTheStack)]
+    private static string TurnedInSecondRun(Dial dial, Dial first, Dial second)
+    {
+        Func<int, Dial, Dial, string> turn = dial.Turn;
+        return "" + turn(1, first, second);
+    }
+
+    // Two ways through the last run need what it lacks, and only the one that it does not take hands that on.
+    [MethodImpl(OnTheStack)]
+    private static string WalkedToEnd(Dial dial) => "" + Dial.Walk(dial, 1);
+
+    // What is the same in all rounds of a loop is read once before them, and the map gives that to the test of the loop.
+    [MethodImpl(OnTheStack)]
+    private static string CountedInLoop(Node node, int end)
+    {
+        Node given = node.Next.Next;
+        Node last = null;
+        int all = 0;
+        for (int i = 0; i <= end; i++)
+        {
+            last = given;
+            all += last.Count;
+        }
+
+        return "" + node.Nodes[0].Count + last.Count + all;
     }
 
     // The iterator has moved on when it runs the code for an item: by its state, the item would be the next one, which is missing.
@@ -1981,4 +2035,94 @@ public sealed class Table
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Cabin Cabin(int number) => new() { Keeper = number > 90 ? Guest : null };
+}
+
+public class Relay
+{
+    public Relay Next;
+
+    public Relay Spare;
+
+    public string Tag = "relay";
+
+    /// <summary>A relay that leads over others to one with nothing after it.</summary>
+    public static Relay Of(int count) => count == 0 ? null : new() { Next = Of(count - 1) };
+
+    public string Carry(int steps, Relay load, Relay last)
+    {
+        if (steps > 0)
+        {
+            return load.Carry(steps - 1, Next, this);
+        }
+
+        return "" + Weigh() + load.Weigh() + last.Tag[0] + Tag.Length;
+    }
+
+    public virtual string Hand(Relay load, Relay last) => Next.Hand(last, Spare);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public virtual int Weigh() => Tag.Length;
+}
+
+public sealed class Courier : Relay
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public override string Hand(Relay load, Relay last) => "" + Weigh() + load.Tag.Length + last.Tag.Length;
+}
+
+public class Crier
+{
+    public Crier Spare;
+
+    public int Left;
+
+    public string Tag = "crier";
+
+    public virtual string Cry(Crier to) => Left > 0 ? "" + Again(Spare) + Left : "" + to.Tag.Length;
+
+    public string Again(Crier next)
+    {
+        Left--;
+        return "" + Cry(next) + Left;
+    }
+}
+
+public sealed class LoudCrier : Crier
+{
+    public override string Cry(Crier to) => "" + base.Cry(to) + Tag.Length;
+}
+
+public class Dial
+{
+    public Dial Next;
+
+    public string Tag = "dial";
+
+    public int Count = 1;
+
+    public static int Passed;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Dial[] Of(int count) => [.. Enumerable.Range(0, count).Select(static _ => new Dial())];
+
+    public string Turn(int left, Dial first, Dial second)
+    {
+        if (left > 0)
+        {
+            return Turn(left - 1, second, this);
+        }
+
+        return "" + Tag.Length + first.Count + Tag.Trim();
+    }
+
+    public static string Walk(Dial dial, int left)
+    {
+        if (left > 0)
+        {
+            Passed += dial.Count;
+            return Walk(dial.Next, left - 1);
+        }
+
+        return "" + dial.Next.Count;
+    }
 }

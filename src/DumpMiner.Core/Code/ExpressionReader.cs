@@ -12,7 +12,7 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Code;
 
 /// <summary>Reads what expressions of a method's code hold in the dump, looking through the properties and variables they go by.</summary>
-internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, CodeReader code)
+internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, CodeReader code, CrashStack? stack = null)
 {
     private const int MaxDepth = 10;
 
@@ -32,6 +32,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private readonly FieldSignatures _signatures = new(session);
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
+    private readonly TailCalls _tailCalls = new(code, runtime, stack?.Frames ?? []);
 
     // Whether an object may compare by a delegate, which the program's code can have made.
     private readonly Lazy<bool> _makesComparisons = new(() => code.IsLoaded("System.Collections.Generic", "DelegateEqualityComparer`1")
@@ -87,6 +88,22 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         return place;
     }
 
+    /// <summary>An expression, and where it is a parameter of a called method, what the callers passed as that, the innermost first.</summary>
+    public static IEnumerable<CodePlace> HandedOn(CodePlace place)
+    {
+        CodePlace? at = place;
+        while (at is { } one)
+        {
+            yield return one;
+            at = one.Expression switch
+            {
+                ILConversion { Value: var value } => one.With(value),
+                ILArgument { Index: var index } when Sources(one) is [null] => one.Scope.Passed(index),
+                _ => null,
+            };
+        }
+    }
+
     /// <summary>The run of the method a call reaches, by the object it is called on; null when its IL is not read or the method is not known.</summary>
     public CodeScope? Enter(CodeScope caller, ILCall call)
     {
@@ -126,12 +143,27 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         }
 
         var by = new CodePlace(caller, call.Arguments[0]);
-        return MadeOf(by, 0)?.Method.Is(method) ?? (Delegate(by) is { } made && ClrDelegates.Method(made) is { } known ? IsSame(known, method) : null);
+        return MadeOf(by, 0)?.Method.Is(method) ?? (Delegate(by) is { } made ? Runs(made, call.Method, method) : null);
     }
+
+    /// <summary>
+    /// Whether the run of a method that a call seems to have led to can be a later one: the method that the call ran can have
+    /// ended with a call, which optimized code makes with a jump, and passed something else than the call did.
+    /// </summary>
+    public bool MayPassOn(CodeScope caller, ILCall call, ClrMethod method)
+    {
+        IEnumerable<CodeMember>? first = Runs(caller, call, method) == true ? code.Method(method) is { } body ? [body.Member] : null
+            : call.ByObject ? code.Overrides(call.Method) : [call.Method];
+        return first?.Any(f => _tailCalls.MayReach(f, method)) != false;
+    }
+
+    // Where the runtime names no method for a delegate, as in a heap dump of .NET 10 from Windows, the program's code can leave only one.
+    private bool? Runs(ClrObject @delegate, CodeMember invoke, ClrMethod method) => ClrDelegates.Method(@delegate) is { } known ? IsSame(known, method)
+        : ClrDelegates.Target(@delegate)?.Type is { } target && _tailCalls.RunsOnly(target, invoke, method) ? true : null;
 
     /// <summary>The object that a delegate keeps, by which a call of it runs a method; null when the delegate is not read or does not run that method alone.</summary>
     public ulong? KeptFor(CodeScope caller, ILCall call, ClrMethod method) => call.Argument(0) is { } by && Delegate(new CodePlace(caller, by)) is { } made
-        && ClrDelegates.Method(made) is { } known && IsSame(known, method) ? ClrDelegates.Target(made)?.Address : null;
+        && Runs(made, call.Method, method) == true ? ClrDelegates.Target(made)?.Address : null;
 
     // A delegate in the dump that runs one method.
     private ClrObject? Delegate(CodePlace place) => Read(place, place.Scope.Depth).Object is { } address && TypeAt(address) is { } type && ClrDelegates.Layout(type) is { } layout
@@ -433,7 +465,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         : Value(address, kind, null);
 
     // The method and the object that a delegate was made of, when the code that made it is in sight.
-    private static (CodeMember Method, CodePlace Target)? MadeOf(CodePlace place, int depth)
+    private (CodeMember Method, CodePlace Target)? MadeOf(CodePlace place, int depth)
     {
         if (depth > MaxDepth)
         {
@@ -442,7 +474,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
         return place.Expression switch
         {
-            ILCall { Creates: true, Arguments: [var target, ILFunction { Method: var method }] } => (method, place.With(target)),
+            ILCall { Creates: true, Arguments: [var target, ILFunction { Method: var method, ByObject: var byObject }] } =>
+                (byObject ? Reached(method, place.With(target)) : method) is { } runs ? (runs, place.With(target)) : null,
             ILChoice { Values: var values } => MadeOfOne(values),
             ILArgument argument when place.Scope.Passed(argument.Index) is { } passed && Sources(place) is [null] => MadeOf(passed, depth + 1),
             ILLocal when Sources(place) is [{ } only] => MadeOf(only, depth + 1),
@@ -635,27 +668,46 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
     // The method that runs when the call is made: an override of the one it names, by the object, or by what the code declares
     // the object as when it is not there or not read.
-    private CodeMember? Reached(CodeScope caller, ILCall call)
-    {
-        if (!call.Method.IsVirtual || !call.ByObject)
-        {
-            return call.Method;
-        }
+    private CodeMember? Reached(CodeScope caller, ILCall call) => !call.ByObject ? call.Method
+        : call.Argument(0) is { } by ? Reached(call.Method, new CodePlace(caller, by))
+        : call.Method.IsVirtual ? null : call.Method;
 
-        if (call.Arguments.IsEmpty)
-        {
-            return null;
-        }
-
-        var target = new CodePlace(caller, call.Arguments[0]);
-        return Read(target, caller.Depth).Object is { } address && TypeAt(address) is { } type ? code.Override(call.Method, type)
-            : target.Expression is ILCall { Creates: true, Method: var constructor } ? code.OverrideInNew(call.Method, constructor)
-            : DeclaredTypeOf(target) is { } declared ? code.Override(call.Method, Named(declared, caller))
-            : null;
-    }
+    private CodeMember? Reached(CodeMember called, CodePlace by) => !called.IsVirtual ? called
+        : Read(by, by.Scope.Depth).Object is { } address && TypeAt(address) is { } type ? code.Override(called, type)
+        : by.Expression is ILCall { Creates: true, Method: var constructor } ? code.OverrideInNew(called, constructor)
+        : DeclaredTypeOf(by) is { } declared ? code.Override(called, Named(declared, by.Scope))
+        : null;
 
     /// <summary>Whether the compiler may have put a method into its callers whose IL neither the dump nor this machine has.</summary>
     public bool IsUnread(CodeMember called) => called.MayInline && code.Lacks(called);
+
+    /// <summary>
+    /// Whether the compiler may have put another run of a method into the code of one that the method already is in. It does
+    /// where the calls that lead to the two are not of one kind: what the code calls by its name, and what it chose by the object.
+    /// </summary>
+    public bool IsAgain(CodeScope caller, ILCall call)
+    {
+        if (!call.Method.MayInline || Reached(caller, call) is not { } method || code.Method(method) is not { } body || !caller.IsIn(body))
+        {
+            return false;
+        }
+
+        // A method that always calls itself never returns: the compiler has code of its own for that one.
+        if (ReferenceEquals(caller.Flow.Method, body) && caller.Flow.Returns.All(r => caller.Flow.IsPassedBefore(call.At, r)))
+        {
+            return false;
+        }
+
+        for (CodeScope at = caller; at.Caller is { } outer; at = outer)
+        {
+            if (ReferenceEquals(at.Flow.Method, body) && !method.IsGeneric && outer.Flow.CallAt(at.CalledAt)?.IsOpen == call.IsOpen)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>Whether a call by an object may run a method that a class of the program has of its own.</summary>
     public bool MayOverride(CodeMember called) => called.IsVirtual && code.MayOverride(called);
@@ -676,6 +728,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         {
             ILAddress { Of: var value } => IsOfFramework(value),
             ILConversion { Boxes: true, Value: var value } => IsOfFramework(value),
+            ILCast { Value: var value } => Is(value),
             ILChoice { Values: var values } => values.All(Is),
             _ => false,
         };
@@ -696,6 +749,14 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// object, or has it from one that it was given, so that it can be of any type that is declared so.
     /// </summary>
     public bool IsGuessed(CodeScope scope, ILCall call) => call is { ByObject: true, Creates: false, Arguments: [var by, ..] } && IsGiven(new CodePlace(scope, by), call.Method, 0);
+
+    /// <summary>
+    /// Whether the compiler can have guessed which method a call by an object or a delegate reaches, and put its code there: it
+    /// guesses by what the call reached before, and the code then compares that with what it reaches now.
+    /// </summary>
+    public bool MayGuess(CodeScope scope, CodeMember called) => !(scope is { Caller: null, IsProgram: true, Frame.LacksProfile: true }) && (scope.Frame.NativeFlow?.Guesses is not { } guesses
+        // For a delegate the code compares the address that it calls, and no type.
+        || guesses.Any(g => !called.CallsDelegate || g is not { } address || runtime.GetTypeByMethodTable(address) is null));
 
     private bool IsGiven(CodePlace place, CodeMember? called, int depth)
     {

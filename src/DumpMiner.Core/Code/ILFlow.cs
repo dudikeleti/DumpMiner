@@ -164,6 +164,9 @@ internal sealed class ILFlow
         return false;
     }
 
+    /// <summary>Whether every way to <paramref name="to"/> passes the operation at <paramref name="at"/> before.</summary>
+    public bool IsPassedBefore(int at, int to) => at == 0 || !Reaches(0, to, without: at);
+
     /// <summary>
     /// The operations that can run after one and before the method stopped, but for ways that come to the first again.
     /// </summary>
@@ -1074,7 +1077,7 @@ internal sealed class ILFlow
 
         if (member is not null && (code == OpCodes.Ldftn || code == OpCodes.Ldvirtftn))
         {
-            return new ILFunction(at, member);
+            return new ILFunction(at, member, code == OpCodes.Ldvirtftn);
         }
 
         if (member is { IsField: true })

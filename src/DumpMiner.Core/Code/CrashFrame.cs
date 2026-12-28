@@ -30,7 +30,7 @@ internal sealed class CrashFrame
     private readonly Lazy<(int Start, int End)?> _statement;
     private readonly Lazy<(int Start, int End)?> _stopped;
     private readonly Lazy<HashSet<int>> _mapped;
-    private readonly Lazy<bool> _optimized;
+    private readonly Lazy<(CodeTier? Tier, bool? Optimized)> _tier;
     private readonly Lazy<bool> _lacksMap;
     private readonly Lazy<int> _waits;
 
@@ -67,7 +67,7 @@ internal sealed class CrashFrame
         _waits = new(FindWaits, LazyThreadSafetyMode.None);
         _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
         _straight = new(RunsStraight, LazyThreadSafetyMode.None);
-        _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
+        _tier = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1), LazyThreadSafetyMode.None);
     }
 
     public ClrMethod Method { get; }
@@ -92,7 +92,13 @@ internal sealed class CrashFrame
         : native.IndexBefore(Address);
 
     /// <summary>Whether the compiler optimized the code, and so may have put other methods in it.</summary>
-    public bool IsOptimized => _optimized.Value;
+    public bool IsOptimized => _tier.Value.Optimized != false;
+
+    /// <summary>
+    /// Whether the compiler had no record of what the method's calls reached when it ran before: it optimized the code at once,
+    /// and the runtime makes such a record only of the code that a method starts with when it is compiled in tiers.
+    /// </summary>
+    public bool LacksProfile => _tier.Value.Tier is CodeTier.Untiered or CodeTier.Optimized;
 
     /// <summary>Whether the runtime itself suspends the method, and so gives it the continuation to go on from.</summary>
     public bool TakesContinuation => _session.AsyncMethods?.TakesContinuation(Method.MethodDesc) == true;
@@ -140,10 +146,18 @@ internal sealed class CrashFrame
     public bool IsCodeBefore(int operation) => Statement is (var start, _) && operation < start && _straight.Value && !Flow!.Reaches(start, operation);
 
     /// <summary>
-    /// Whether an operation is in a loop that comes after the statement that the frame stopped in. Optimized code does what
-    /// comes out the same in all rounds of a loop once, before the loop, and the map gives that to the statement before it.
+    /// Whether an operation is in a loop that comes after the statement that the frame stopped in, or that starts with it as its
+    /// test. Optimized code does what comes out the same in all rounds of a loop once, before the loop and after a first test
+    /// of its own, and the map gives that to the statement before it.
     /// </summary>
-    public bool IsBeforeLoopOf(int operation) => IsOptimized && Statement is (var start, var end) && operation >= end && Flow!.Reaches(operation, operation, without: start);
+    public bool IsBeforeLoopOf(int operation)
+    {
+        return IsOptimized && Statement is (var start, var end) && Flow is { } flow
+            && (operation >= end ? flow.Reaches(operation, operation, without: start) || IsTestedBy(flow, start, end) : operation < start && IsTestedBy(flow, start, end));
+
+        bool IsTestedBy(ILFlow flow, int start, int end) => Enumerable.Range(start, end - start).Any(i => !flow.Method.Operations[i].Targets.IsEmpty)
+            && (start == 0 || flow.Reaches(0, start, without: operation)) && flow.Reaches(start, operation) && flow.Reaches(operation, start);
+    }
 
     /// <summary>
     /// Whether the dump has the method's IL, but not which of it the machine code is of. .NET 8 writes that to a heap dump on

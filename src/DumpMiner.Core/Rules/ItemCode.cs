@@ -486,7 +486,7 @@ internal sealed class ItemCode(DumpSession session, ClrRuntime runtime)
         // The method that a delegate is made of, also one that the compiler keeps in a field once it is made.
         private static CodeMember? FunctionOf(ILFlow flow, int at, ILExpression? made, int step) => step >= MaxSteps ? null : made?.Unconverted switch
         {
-            ILCall { Creates: true, Arguments: [_, ILFunction { Method: var method }] } => method,
+            ILCall { Creates: true, Arguments: [_, ILFunction { Method: var method, ByObject: false }] } => method,
             ILChoice choice => choice.Values.Select(v => FunctionOf(flow, at, v, step + 1)).FirstOrDefault(static m => m is not null),
             ILLocal variable => flow.Values(variable, at).Select(v => v is null ? null : FunctionOf(flow, v.At, v, step + 1)).FirstOrDefault(static m => m is not null),
             _ => null,
