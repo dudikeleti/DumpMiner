@@ -29,11 +29,13 @@ internal sealed record CodeMember
     public ImmutableArray<DeclaredType> OfMethod { get; init; } = [];
 
     /// <summary>Its <see cref="ValueType"/>, with the type that the code names in place of a type parameter.</summary>
-    public DeclaredType NamedType => (ValueType.Kind switch { ClrElementType.Var => OfType, ClrElementType.MVar => OfMethod, _ => [] }) is { IsEmpty: false } named
-        && ValueType.Parameter is { } position && position < named.Length ? named[position] : ValueType;
+    public DeclaredType NamedType => Named(ValueType);
 
     /// <summary>The parameters of the method, without <c>this</c>; empty for a field.</summary>
     public ImmutableArray<CodeParameter> Parameters { get; init; } = [];
+
+    /// <summary>The types of <see cref="Parameters"/>, with those that the code names in place of type parameters.</summary>
+    public IEnumerable<DeclaredType> NamedParameters => Parameters.Select(p => Named(p.Type));
 
     public required bool IsField { get; init; }
 
@@ -74,6 +76,13 @@ internal sealed record CodeMember
     public bool IsLookedUp => IsVirtual || CallsDelegate || (Definition is (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
         && reader.GetMethodDefinition((MethodDefinitionHandle)handle) is var method && (method.GetGenericParameters().Count > 0 || reader.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters().Count > 0));
 
+    /// <summary>
+    /// Whether code that several instantiations share may pass the method the types it runs for, as an argument of its own: an
+    /// instance method of a class gets those of the class by the object.
+    /// </summary>
+    public bool MayTakeTypes => Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle) || (reader.GetMethodDefinition((MethodDefinitionHandle)handle) is var method
+        && (method.GetGenericParameters().Count > 0 || ((IsStatic || OfStruct) && reader.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters().Count > 0)));
+
     /// <summary>Where it is defined; null when the dump lacks that module, and for a method of an array.</summary>
     public (ClrModule Module, MetadataReader Reader, EntityHandle Handle)? Definition { get; init; }
 
@@ -104,6 +113,9 @@ internal sealed record CodeMember
     public bool IsConstructor => Name == ".ctor";
 
     public override string ToString() => $"{Type}.{Name}";
+
+    private DeclaredType Named(DeclaredType type) => (type.Kind switch { ClrElementType.Var => OfType, ClrElementType.MVar => OfMethod, _ => [] }) is { IsEmpty: false } named
+        && type.Parameter is { } position && position < named.Length ? named[position] : type;
 
     /// <summary>Whether both are the same definition, or, when one of them is not found, read the same.</summary>
     public bool Is(CodeMember other) => Definition is (var module, _, var handle) && other.Definition is (var otherModule, _, var otherHandle)

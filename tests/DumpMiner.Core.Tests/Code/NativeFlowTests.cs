@@ -178,6 +178,28 @@ public sealed class NativeFlowTests
         Assert.Equal((NativeValueKind.Returned, "Shop.Order.Find", 0), (pointer.Kind, pointer.Target?.Method?.Name, pointer.At));
     }
 
+    [Fact]
+    public void What_was_read_from_what_a_call_returned_leads_to_what_that_call_was_passed()
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.mov(esi, 101);
+                a.call(Callee);
+                a.mov(rdi, rax);
+                a.mov(esi, 102);
+                a.call(Callee);
+                a.mov(rax, __[rax + 8]);
+                a.mov(rcx, __[rax + 0x10]);
+            });
+
+        NativeValue second = Assert.Single(flow.NearNull()!.Value.Pointer.OfCalls);
+        NativeValue first = Assert.Single(flow.Register(Rdi, second.At).OfCalls);
+
+        Assert.Equal((4, 102UL), (second.At, flow.Register(Rsi, second.At).Now));
+        Assert.Equal((1, 101UL), (first.At, flow.Register(Rsi, first.At).Now));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

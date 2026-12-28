@@ -3,6 +3,7 @@
 
 using System.Collections.Immutable;
 using System.Reflection.Emit;
+using DumpMiner.Analysis;
 using Iced.Intel;
 using Microsoft.Diagnostics.Runtime;
 
@@ -181,6 +182,13 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         operations.Select(static o => (Operation: o, Call: o.Scope.Flow.CallAt(o.Index)!)).Where(static c => c.Call is not null);
 
     /// <summary>
+    /// Where the native code got what it passed as an argument of the call that the frame at a position stopped at; null when
+    /// that call is not to the method of the next frame, or the code does not tell.
+    /// </summary>
+    public NativeValue? Given(int frame, ScopedOperation made, ILExpression passed) => stack[frame] is { } caller && stack[frame - 1] is { } called && made.Call is { } call && call.Method.Is(called.Method)
+        ? Native(caller, called, (made, call), call.Arguments.IndexOf(passed)) : null;
+
+    /// <summary>
     /// The expression that the caller of a frame passed as one of its arguments, counting <c>this</c>; null when the caller's
     /// code is not read, or more than one call may have made it.
     /// </summary>
@@ -295,7 +303,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         }
 
         // The caller passed these to the method that left the stack.
-        if (IsGone(caller, called) || (made.Operation.Scope.Caller is not null && native.Instructions[stop] is { Op0Kind: OpKind.Memory, IsIPRelativeMemoryOperand: false, MemoryDisplacement64: OriginMatcher.DelegateMethod }))
+        if (IsGone(caller, called) || (made.Operation.Scope.Caller is not null && native.Instructions[stop] is { Op0Kind: OpKind.Memory, IsIPRelativeMemoryOperand: false, MemoryDisplacement64: ClrDelegates.MethodOffset }))
         {
             return null;
         }

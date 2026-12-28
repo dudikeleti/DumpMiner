@@ -815,6 +815,15 @@ internal sealed record NativeValue
 
     public ImmutableArray<NativeValue> Choices { get; init; } = [];
 
+    /// <summary>The null that the code itself puts there, on one of the ways or on all; null when it does not.</summary>
+    public NativeValue? CodeNull => this is { Kind: NativeValueKind.Constant, Now: 0 } ? this : Choices.FirstOrDefault(static c => c is { Kind: NativeValueKind.Constant, Now: 0 });
+
+    /// <summary>What a call returned that it is, or was read from; null when it is not known to be of one call.</summary>
+    public NativeValue? OfCall => Kind == NativeValueKind.Returned ? this : Kind == NativeValueKind.Loaded ? Base?.OfCall : null;
+
+    /// <summary>What calls returned that it is, or was read from, on any of the ways to it.</summary>
+    public IEnumerable<NativeValue> OfCalls => Kind == NativeValueKind.Returned ? [this] : [.. Base?.OfCalls ?? [], .. Choices.SelectMany(static c => c.OfCalls)];
+
     /// <summary>The value, known to have been null or zero: without the ways that the registers show to have given another.</summary>
     public NativeValue WhenMissing()
     {

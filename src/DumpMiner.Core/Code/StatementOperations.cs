@@ -20,7 +20,79 @@ internal readonly record struct ScopedOperation(CodeScope Scope, int Index)
 
     public ImmutableArray<ILExpression> Inputs => Scope.Flow.Inputs(Index);
 
+    /// <summary>Where the frame's own code has the operation, or calls the method that has it.</summary>
+    public (ILFlow Flow, int Index) Outermost
+    {
+        get
+        {
+            (CodeScope scope, int index) = (Scope, Index);
+            for (; scope.Caller is { } caller; scope = caller)
+            {
+                index = scope.CalledAt;
+            }
+
+            return (scope.Flow, index);
+        }
+    }
+
+    /// <summary>
+    /// Whether the map can give its code to the statement that the frame stopped in, though it is of another one. Optimized code
+    /// can do it before a loop, or put a part of a statement that the map does not tell of after any other one.
+    /// </summary>
+    public bool IsMisplaced
+    {
+        get
+        {
+            bool isOpen = Scope.Flow.IsOfOpenStatement(Index);
+            for (CodeScope scope = Scope; scope.Caller is { } caller; scope = caller)
+            {
+                isOpen |= caller.Flow.IsOfOpenStatement(scope.CalledAt);
+            }
+
+            (CrashFrame frame, int index) = (Scope.Frame, Outermost.Index);
+            return (isOpen && !frame.IsCodeBefore(index)) || frame.IsLeftOut(index) || frame.IsBeforeLoopOf(index);
+        }
+    }
+
     public CodePlace Place(ILExpression expression) => new(Scope, expression);
+
+    /// <summary>The call that the operation is; null when it is none.</summary>
+    public ILCall? Call => Scope.Flow.CallAt(Index);
+
+    /// <summary>Whether the operation calls a method, or is of the code that such a call runs.</summary>
+    public bool IsOf(CodeMember method)
+    {
+        for ((CodeScope? scope, int index) = (Scope, Index); scope is not null; (index, scope) = (scope.CalledAt, scope.Caller))
+        {
+            if (scope.Flow.CallAt(index)?.Method.Is(method) == true)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether the operation is of the code that a call in an expression runs.</summary>
+    public bool IsWithin(CodePlace called) => IsRunBy(called.Scope, CallOf(called).NeedsCall);
+
+    /// <summary>Whether the operation is of the code that runs for the call which an expression is.</summary>
+    public bool IsWithinCall(CodePlace called) => IsRunBy(called.Scope, at => at == CallOf(called).At);
+
+    private static ILExpression CallOf(CodePlace called) => called.Expression is ILWritten { Call: var writer } ? writer : called.Expression;
+
+    private bool IsRunBy(CodeScope from, Func<int, bool> isCall)
+    {
+        for (CodeScope scope = Scope; scope.Caller is { } caller; scope = caller)
+        {
+            if (caller.Is(from) && isCall(scope.CalledAt))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
 }
 
 /// <summary>Lists the operations that the native code of a statement can hold, in the order they run.</summary>
