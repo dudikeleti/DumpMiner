@@ -76,8 +76,11 @@ internal sealed record CodeMember
     /// Whether code can come to the method only by what it finds as it runs: the object, the delegate, or the types that code
     /// shared by several instantiations runs for.
     /// </summary>
-    public bool IsLookedUp => IsVirtual || CallsDelegate || (Definition is (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
-        && reader.GetMethodDefinition((MethodDefinitionHandle)handle) is var method && (method.GetGenericParameters().Count > 0 || reader.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters().Count > 0));
+    public bool IsLookedUp => IsVirtual || CallsDelegate || IsGeneric;
+
+    /// <summary>Whether the method, or the type that declares it, has several instantiations.</summary>
+    public bool IsGeneric => Definition is (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
+        && reader.GetMethodDefinition((MethodDefinitionHandle)handle) is var method && (method.GetGenericParameters().Count > 0 || reader.GetTypeDefinition(method.GetDeclaringType()).GetGenericParameters().Count > 0);
 
     /// <summary>
     /// Whether code that several instantiations share may pass the method the types it runs for, as an argument of its own: an

@@ -61,6 +61,7 @@ internal sealed class NativeCode
     private readonly Func<Instruction, CallTarget?> _targets;
     private readonly int[] _arguments;
     private IReadOnlyList<int>? _comparisons;
+    private bool? _mayJumpOut;
 
     /// <summary>Creates the code from its instructions.</summary>
     /// <param name="instructions">The instructions, by address.</param>
@@ -142,6 +143,13 @@ internal sealed class NativeCode
     public IReadOnlyList<int>? Comparisons => _comparisons ??= !IsWhole ? null : [.. Instructions.Index().Where(static i => i.Item.Mnemonic == Mnemonic.Cmp
         && (i.Item.Op0Kind == OpKind.Memory || i.Item.Op1Kind == OpKind.Memory ? i.Item.MemorySize.GetSize() : i.Item.Op0Register.GetSize()) == sizeof(ulong)
         && !(i.Item.Op1Kind is OpKind.Immediate8to64 or OpKind.Immediate32to64 && i.Item.GetImmediate(1) <= MaxNumber)).Select(static i => i.Index)];
+
+    /// <summary>
+    /// Whether the method can end with a jump to another one, which then takes its place on the stack; also when these are not
+    /// all of its instructions, and for a jump whose target is only known as the code runs.
+    /// </summary>
+    public bool MayJumpOut => _mayJumpOut ??= !IsWhole || Instructions.Any(i => i.FlowControl == FlowControl.IndirectBranch
+        || (i.FlowControl == FlowControl.UnconditionalBranch && !_byAddress.ContainsKey(i.NearBranchTarget)));
 
     /// <summary>The registers a call need not preserve, a bit for each of <see cref="X64Registers"/>' numbers.</summary>
     public int Volatile { get; }

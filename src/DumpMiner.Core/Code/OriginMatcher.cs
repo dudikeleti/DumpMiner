@@ -409,7 +409,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             // A call through a cell that the dump lacks is of one method always. Code that is not optimized makes no such call
             // where the object, or the delegate, decides.
             bool always = value.Target is not null;
-            bool found = call.ByObject && (call.Method.IsVirtual || call.Method.CallsDelegate);
+            bool found = call.IsOpen;
             bool isOther = IsOfRuntime(value.Target) && call.Method is { HasCode: true, IsIntrinsic: false } && !found;
             if (!isOther && (always ? inlined || !found : call.Method.IsLookedUp))
             {

@@ -41,17 +41,22 @@ def program(i, want):
     start = [R.randrange(COUNT) for _ in range(3)]; j, n = 0, steps if steps is not None else m - 1
     if want and R.random() < .6: start[R.randint(1, 2)] = None
     # Where an argument that is null got that: from the program's first method, or from a method on the way.
-    t, p, q = start; pa, qa = 'b', 'c'
+    t, p, q = start; pa, qa = 'b', 'c'; ph, qh = [], [] # the parameters that the value of each argument came through
+    into = lambda own, h, v: [f'argument {v} of DumpMiner.CrashPrograms.Shapes.{own}'] + h
     while True:
+        own = f'It{i}.Go{j}x' if kind[j] != 'ext' else f'Ext{i}.Go{j}x'
         if kind[j] == 'virt' and derived[t]:
-            if way[j] == 'pass': t, p, q, pa, qa = link(t), q, p, qa, pa
-            elif way[j] == 'turn': t, p, pa = p, t, 'way'
+            ph, qh = into(f'Jt{i}.Go{j}x', ph, 'p'), into(f'Jt{i}.Go{j}x', qh, 'q')
+            if way[j] == 'pass': t, p, q, pa, qa, ph, qh = link(t), q, p, qa, pa, qh, ph
+            elif way[j] == 'turn': t, p, pa, ph = p, t, 'way', []
+            if way[j] != 'base': own = f'It{i}.On{j}x'
             if t is None: return None
+        ph, qh = into(own, ph, 'p'), into(own, qh, 'q')
         if n == 0: break
         to, a, b, own = hop[j]
         if own is not False: reads[(t, own)] = True
         if p is None and 'plink' in (to, a, b) or link(t) is None and 'far' in (to, a, b): return None
-        pa, qa = [{'p': pa, 'q': qa}.get(x, 'way') for x in (a, b)]; t, p, q = at(to, t, p, q), at(a, t, p, q), at(b, t, p, q); j = (j + 1) % m; n -= 1
+        pa, qa = [{'p': pa, 'q': qa}.get(x, 'way') for x in (a, b)]; ph, qh = [{'p': ph, 'q': qh}.get(x, []) for x in (a, b)]; t, p, q = at(to, t, p, q), at(a, t, p, q), at(b, t, p, q); j = (j + 1) % m; n -= 1
         if t is None: return None
     last = j; parts = []; lost = None
     if want: void = None; at_null = R.randrange(count)
@@ -113,6 +118,8 @@ def program(i, want):
     bad = [] if came is None else [r'argument [abc] of', r'variable [xy]\b'] if came == 'way' else [r'\.Link\b', f'argument [a{"c" if came == "b" else "b"}] of']
     locs = [f'argument {lost}'] if void is None and lost in ('p', 'q') else []
     if came in ('b', 'c'): locs += [f'argument {came} of'] + ['variable y'] * (came == 'b')
+    held = {'p': ph, 'q': qh}.get(lost, []) if void is None else []
+    if came in ('b', 'c'): held = held + [f'argument {came} of DumpMiner.CrashPrograms.Shapes.FuzzShapes.F{i}']
     line = f'        Null(nameof(F{i}), () => {{ {" ".join(sets)} F{i}({", ".join("null" if o is None else f"o[{o}]" for o in start)}, {steps or 0}); }}, Field("{key}").AsKey()),'
     code = f'    [MethodImpl(OnTheStack)]\n    private static string F{i}({it} a, {it} b, {it} c, int k)\n    {{\n        {text}\n    }}\n'
     fields = ' '.join(f'public {TYPE[k].replace("IT", it)} {k}{j}x;' for j, k in enumerate(kinds))
@@ -130,7 +137,7 @@ public class {it}(int n) : {face}
 }}
 public {R.choice(["sealed ", ""])}class {jt}(int n) : {it}(n) {{ {" ".join(overrides)} }}
 public static class {ext} {{ {" ".join(statics)} }}'''
-    return line, code, aux, {'key': f'Field("{key}")', 'locals': locs, 'bad': bad, 'body': f'{text} // {" ".join(methods + overrides + statics)} // {" ".join(sets)} F(o{start}, {steps})', 'wrong': []}
+    return line, code, aux, {'key': f'Field("{key}")', 'locals': locs, 'held': held, 'bad': bad, 'body': f'{text} // {" ".join(methods + overrides + statics)} // {" ".join(sets)} F(o{start}, {steps})', 'wrong': []}
 
 
 rows, ms, ax, ks = [], [], [], {}

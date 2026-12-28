@@ -57,7 +57,7 @@ internal sealed class FaultingValueFinder
         _runtime = runtime;
         _stack = stack;
         _zero = zero;
-        _expressions = new ExpressionReader(session, runtime, code);
+        _expressions = new ExpressionReader(session, runtime, code, stack);
         _origins = new OriginMatcher(runtime, _expressions, session.AsyncMethods);
         _possible = new OriginMatcher(runtime, _expressions, session.AsyncMethods, fillsGaps: true);
         _calls = new CallSites(stack, _expressions, _origins);
@@ -308,11 +308,18 @@ internal sealed class FaultingValueFinder
             }
         }
 
-        // An object that is used twice was missing at the first use: what a method gives back of it only says it longer.
+        // An object that is used twice was missing at the first use: what a method gives back of it only says it longer. Where the
+        // code may have left that one out, it was needed at one of them, and only the way that they share is known.
         if (Found is { } found)
         {
             CodePlace same = _expressions.Simplify(found.Place);
-            Found = uses.Concat(Candidates).FirstOrDefault(c => c.Frame == found.Frame && _expressions.Simplify(c.Place).Is(same)) is { } first ? found with { Place = first.Place } : found;
+            FaultingCandidate[] alike = [.. uses.Concat(Candidates).Where(c => c.Frame == found.Frame && _expressions.Simplify(c.Place).Is(same))];
+            FaultingCandidate first = alike.FirstOrDefault(c => IsAlwaysBefore(c, found)) ?? found;
+            FaultingCandidate[] others = [.. alike.Where(c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && !IsAlwaysBefore(first, c))];
+            Found = found with
+            {
+                Place = ExpressionReader.HandedOn(first.Place).Cast<CodePlace?>().FirstOrDefault(p => Array.TrueForAll(others, o => ExpressionReader.HandedOn(o.Place).Any(p!.Value.Is))) ?? same,
+            };
         }
 
         // What else the instruction can be of: a value that another statement, of which the map can have given it to this one, got from
@@ -869,6 +876,46 @@ internal sealed class FaultingValueFinder
             }
 
             return at is not null;
+        }
+    }
+
+    // Whether every way to where a candidate is needed passes where another one is, also through the methods called on it.
+    private static bool IsAlwaysBefore(FaultingCandidate candidate, FaultingCandidate later)
+    {
+        if (candidate.By is not { } by || later.By is not { } last)
+        {
+            return false;
+        }
+
+        (CodeScope scope, int index) = by;
+        int? end;
+        while ((end = IndexIn(scope)) is null)
+        {
+            if (scope.Caller is not { } caller || !scope.Flow.Returns.All(r => scope.Flow.IsPassedBefore(index, r)))
+            {
+                return false;
+            }
+
+            (scope, index) = (caller, scope.CalledAt);
+        }
+
+        return index == end || scope.Flow.IsPassedBefore(index, end.Value);
+
+        // Where a run of a method needs the later one, or calls the method that does.
+        int? IndexIn(CodeScope run)
+        {
+            (CodeScope at, int needed) = last;
+            while (!at.Is(run))
+            {
+                if (at.Caller is not { } caller)
+                {
+                    return null;
+                }
+
+                (at, needed) = (caller, at.CalledAt);
+            }
+
+            return needed;
         }
     }
 

@@ -31,7 +31,7 @@ internal abstract record ILExpression(int At)
         (ILArithmetic a, ILArithmetic b) => a.Operation == b.Operation && Same(a.Left, b.Left) && Same(a.Right, b.Right),
         (ILConstant a, ILConstant b) => Equals(a.Value, b.Value),
         (ILChoice a, ILChoice b) => Same(a.Values, b.Values),
-        (ILFunction a, ILFunction b) => a.Method.Is(b.Method),
+        (ILFunction a, ILFunction b) => a.Method.Is(b.Method) && a.ByObject == b.ByObject,
         (ILWritten a, ILWritten b) => a.At == b.At && a.Argument == b.Argument,
         (ILOther a, ILOther b) => a.At == b.At,
         _ => false,
@@ -93,6 +93,9 @@ internal sealed record ILCall(int At, CodeMember Method, ImmutableArray<ILExpres
     /// <summary>Whether the object decides which override runs.</summary>
     public bool ByObject { get; init; }
 
+    /// <summary>Whether what it runs depends on the object: an override of a virtual method, or the method of a delegate.</summary>
+    public bool IsOpen => ByObject && (Method.IsVirtual || Method.CallsDelegate);
+
     /// <summary>What the call passes as an argument of the method, counting <c>this</c>; null for the object a constructor makes.</summary>
     public ILExpression? Argument(int index) => (Creates ? index - 1 : index) is >= 0 and var at && at < Arguments.Length ? Arguments[at] : null;
 }
@@ -133,7 +136,10 @@ internal sealed record ILConstant(int At, object? Value) : ILExpression(At);
 internal sealed record ILChoice(int At, ImmutableArray<ILExpression> Values, ImmutableArray<int> From) : ILExpression(At);
 
 /// <summary>The address of a method's code, as a delegate is made of.</summary>
-internal sealed record ILFunction(int At, CodeMember Method) : ILExpression(At);
+/// <param name="At">The operation.</param>
+/// <param name="Method">The method that the code names.</param>
+/// <param name="ByObject">Whether it is the method that the object runs, which can be an override of the one named.</param>
+internal sealed record ILFunction(int At, CodeMember Method, bool ByObject) : ILExpression(At);
 
 /// <summary>Anything else: a new array, a caught exception, a token.</summary>
 internal sealed record ILOther(int At) : ILExpression(At);
