@@ -204,10 +204,10 @@ internal sealed class CrashFrame
 
     /// <summary>
     /// Whether the method can have waited for a task after the operation at <paramref name="from"/>, or after its start when that
-    /// is null, and before the one at <paramref name="to"/>, so that the runtime suspended it there.
+    /// is null, and before the one at <paramref name="to"/>, or before any when that is null, so that the runtime suspended it there.
     /// </summary>
-    public bool CanWait(int? from, int to) => TakesContinuation && Flow is { } flow && Enumerable.Range(0, flow.Method.Operations.Count)
-        .Any(i => IsAwait(i) && (from is not { } start || flow.Reaches(start, i)) && flow.Reaches(i, to, without: from ?? -1));
+    public bool CanWait(int? from, int? to) => TakesContinuation && Flow is { } flow && Enumerable.Range(0, flow.Method.Operations.Count)
+        .Any(i => IsAwait(i) && (from is not { } start || flow.Reaches(start, i)) && (to is not { } end || flow.Reaches(i, end, without: from ?? -1)));
 
     /// <summary>
     /// Whether an operation of the statement that the frame stopped in comes before the last task that the statement waited for

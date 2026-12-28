@@ -351,7 +351,7 @@ internal sealed class FaultingValueFinder
                         : only is not null ? Agreement.Agrees
                         : native?.Displacement is { } displacement ? Shape(operation, displacement, size) : Agreement.Unknown;
                     FaultingCandidate candidate = Weigh(operation, pointer, at, shape, Native);
-                    if (candidate.Missing == true || !IsOwnState(operation, pointer) || candidate.Origin >= Told(operation) || (Native is not null && _possible.Match(candidate.Place, Native) >= Told(operation)))
+                    if (candidate.Missing == true || !IsOwnState(operation, pointer) || candidate.Origin >= Told(operation) || (Native is not null && _possible.Match(candidate.Place, Native, operation.Index) >= Told(operation)))
                     {
                         candidates.Add(candidate);
                     }
@@ -629,7 +629,7 @@ internal sealed class FaultingValueFinder
     }));
 
     // Whether the instruction can have got its value from a candidate for all that is known.
-    private bool MayFit(FaultingCandidate candidate) => Native is { } native && _possible.Match(candidate.Place, native) != Agreement.Contradicts;
+    private bool MayFit(FaultingCandidate candidate) => Native is { } native && _possible.Match(candidate.Place, native, candidate.By?.Index) != Agreement.Contradicts;
 
     // Whether code of .NET needs what an object of its own keeps for that code alone. It is there, unless something speaks for it.
     private static bool IsOwnState(ScopedOperation operation, ILExpression needed)

@@ -315,7 +315,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     private Agreement Match(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made, int argument) =>
         Native(caller, called, made, argument) is not { } native || Expression(made.Call, called, argument) is not { } expression ? Agreement.Unknown
             : native.Now is { } now && Got(called, argument) is { } got && (got == 0) != (now == 0) ? Agreement.Contradicts
-            : origins.Match(made.Operation.Place(expression), native);
+            : origins.Match(made.Operation.Place(expression), native, made.Call.At);
 
     // The object that a method got as an argument, when its frame still has what came in the register.
     private static ulong? Got(CrashFrame called, int argument) => called.Flow is { } flow && OriginMatcher.Register(new CodeScope(called, flow), argument) is { } register

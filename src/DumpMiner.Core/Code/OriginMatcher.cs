@@ -71,13 +71,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     /// <summary>Compares an expression with a value.</summary>
     /// <param name="place">The expression.</param>
     /// <param name="value">The value.</param>
-    /// <param name="use">The operation that needs it, in the same method; null when that is not known.</param>
+    /// <param name="use">The operation that needs it, in the same method; null for any that the statement where the method stopped has.</param>
     public Agreement Match(CodePlace place, NativeValue value, int? use = null)
     {
         Agreement found = Match(place, value, 0);
         return found == Agreement.Unknown && IsHeld(place, value) ? Agreement.Agrees
-            : use is { } to ? OrGotBack(found, place.Scope, place.Expression.At, to, value)
-            : found;
+            : OrGotBack(found, place.Scope, place.Expression.At, use ?? place.Scope.Frame.Statement?.End - 1, value);
     }
 
     // Whether the instruction which failed used the register that has the variable.
@@ -150,11 +149,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         switch (place.Expression)
         {
             case ILConversion { Boxes: false, Value: var converted }:
-                return Match(place.With(converted), value, depth + 1);
+                return Part(place, converted, value, depth);
             case ILArgument or ILLocal:
                 return Variable(place, value, depth);
             case ILChoice { Values: var values }:
-                return Best(values.Select(v => Match(place.With(v), value, depth + 1)));
+                return Best(values.Select(v => Part(place, v, value, depth)));
             case ILConstant { Value: null }:
                 return value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees : Agreement.Contradicts;
             case ILConstant { Value: string }:
@@ -166,11 +165,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 // The helper does not tell for which cast it was called.
                 return value.Kind == NativeValueKind.Returned && IsCastHelper(value.Target) ? Agreement.Fits
                     : orNull && value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees
-                    : Match(place.With(inner), value, depth + 1);
+                    : Part(place, inner, value, depth);
             case ILCall { Creates: true, Method: var constructor }:
                 return Created(place.Scope, constructor, value);
             case ILCall { Arguments: [var given] } conversion when ExpressionReader.IsConversion(conversion.Method):
-                return Match(place.With(given), value, depth + 1);
+                return Part(place, given, value, depth);
             case ILCall { Method: { Name: "Await", Type: AsyncHelpers }, Arguments: [var awaited] } when value.Kind == NativeValueKind.Returned && ReturnsResult(value.Target) != false:
                 return Awaited(place.With(awaited), value, depth);
             case ILCall { Method: { Name: "Await", Type: AsyncHelpers } } when IsGotBack(place.Scope, value):
@@ -207,7 +206,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             case ILElement element:
                 return OrStored(Element(place, element, value, depth), place, value, depth);
             case ILLength { Array: var measured }:
-                return value.Kind == NativeValueKind.Loaded ? Loaded(place.With(measured), LengthOffset, value, depth) : Agreement.Unknown;
+                return value.Kind == NativeValueKind.Loaded ? Loaded(place, measured, LengthOffset, value, depth) : Agreement.Unknown;
             default:
                 return Agreement.Unknown;
         }
@@ -284,7 +283,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return Agreement.Unknown;
         }
 
-        Agreement read = Loaded(address, 0, value, depth, LoadBase.Pointer);
+        Agreement read = Loaded(address, address.Expression, 0, value, depth, LoadBase.Pointer);
         return read > Agreement.Unknown || !(address.Scope.Frame.IsOptimized || address.Expression is ILCall { Method.IsIntrinsic: true }) ? read : Best([read, address.Expression switch
         {
             ILLocal => Best(ExpressionReader.Sources(address).Select(s => s is { } source ? Through(source, value, depth + 1) : Agreement.Contradicts)),
@@ -318,14 +317,20 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         return found == Agreement.Contradicts && value.Kind == NativeValueKind.Exposed && place.Scope.Flow.IsAddressed(place.Expression) ? Agreement.Unknown : found;
     }
 
+    // Compares a part of an expression, which the method can have got ready before it waited for a task.
+    private Agreement Part(CodePlace place, ILExpression part, NativeValue value, int depth) =>
+        OrGotBack(Match(place.With(part), value, depth + 1), place.Scope, part.At, place.Expression.At, value);
+
     // What a method that the runtime suspends still needs after an await, it gets back from an object that the runtime kept it
     // in: that it was read from there does not contradict what the code had put into it.
-    private Agreement OrGotBack(Agreement found, CodeScope scope, int? from, int to, NativeValue value) =>
+    private Agreement OrGotBack(Agreement found, CodeScope scope, int? from, int? to, NativeValue value) =>
         found == Agreement.Contradicts && IsGotBack(scope, value) && scope.Frame.CanWait(from, to) ? Gap : found;
 
-    // Whether a value can come from the object that the runtime kept what a method still needs in, and what it had waited for.
+    // Whether a value can come from the object that the runtime kept what a method still needs in, and what it had waited for,
+    // on one of the ways to the instruction at least.
     private static bool IsGotBack(CodeScope scope, NativeValue value) => scope is { Caller: null, Frame.TakesContinuation: true }
-        && value is { Kind: NativeValueKind.Loaded, Index: null, Base: var kept } && (kept is null or { Kind: NativeValueKind.Unknown } || IsContinuation(scope, kept));
+        && (value.Kind == NativeValueKind.Choice ? value.Choices.Any(c => IsGotBack(scope, c))
+            : value is { Kind: NativeValueKind.Loaded, Index: null, Base: var kept } && (kept is null or { Kind: NativeValueKind.Unknown } || IsContinuation(scope, kept)));
 
     // Whether a value is what the runtime gives a method to go on from. The caller passes it after where the method is to put
     // a struct that it returns.
@@ -338,8 +343,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     // The object of a method that a delegate calls is read out of the delegate, also where the code has just put it there.
     private Agreement Target(CodeScope called, NativeValue value, int depth) =>
-        value.Kind == NativeValueKind.Loaded && !called.Flow.Method.Member.IsStatic && called.Caller is { } caller && caller.Flow.CallAt(called.CalledAt) is { ByObject: true, Method.CallsDelegate: true, Arguments: [var function, ..] }
-            ? Loaded(new CodePlace(caller, function), DelegateTarget, value, depth, LoadBase.Object)
+        value.Kind == NativeValueKind.Loaded && !called.Flow.Method.Member.IsStatic && called.Caller is { } caller && caller.Flow.CallAt(called.CalledAt) is { ByObject: true, Method.CallsDelegate: true, Arguments: [var function, ..] } call
+            ? Loaded(new CodePlace(caller, call), function, DelegateTarget, value, depth, LoadBase.Object)
             : Agreement.Contradicts;
 
     // A method that calls itself last starts again with other arguments, and an instruction of it then runs with what each run got.
@@ -585,7 +590,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             if (at.Target is ILArgument passed && place.Scope.Caller is null && place.Scope.Flow.Method.Parameter(passed.Index)?.Type.Kind is null or ClrElementType.ByRef)
             {
                 // The method of a struct has the struct's address, as one that takes it by reference.
-                return value.Kind == NativeValueKind.Loaded ? Loaded(place.With(passed), offset, value, depth) : Agreement.Contradicts;
+                return value.Kind == NativeValueKind.Loaded ? Loaded(place, passed, offset, value, depth) : Agreement.Contradicts;
             }
 
             if (at.Target is ILField { Target: null } kept)
@@ -603,7 +608,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return value.Kind != NativeValueKind.Loaded || (at == field && value.Base?.Now is { } now && expressions.TypeAt(now) is { } type && ExpressionReader.Declares(type, at.Field) == false) ? Agreement.Contradicts
-            : Loaded(place.With(at.Target!), offset + expressions.OffsetOf(place, at) + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object);
+            : Loaded(place, at.Target!, offset + expressions.OffsetOf(place, at) + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object);
     }
 
     // The field of a struct that is an element of an array, also where a local reference leads to it; null when it is of none.
@@ -636,7 +641,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         ILField moved = field with { Target = element };
-        return Holder(place.With(element.Array), start, depth) is not (> Agreement.Contradicts and var held) ? Agreement.Contradicts
+        return Holder(place, element.Array, start, depth) is not (> Agreement.Contradicts and var held) ? Agreement.Contradicts
             : expressions.OffsetOf(place, moved) is not { } inside ? Gap
             : distance - ElementsOffset - offset - inside is not 0 and var away ? expressions.SizeOf(place, moved) is { } size && away % size != 0 ? Agreement.Contradicts : Agreement.Unknown
             : held;
@@ -715,7 +720,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         if (value.Index is null && value.Displacement < ElementsOffset && Start(value.Base) is ({ } array, >= ElementsOffset))
         {
             // A loop moves a pointer from element to element.
-            return Holder(place.With(element.Array), array, depth) == Agreement.Contradicts ? Agreement.Contradicts : Agreement.Fits;
+            return Holder(place, element.Array, array, depth) == Agreement.Contradicts ? Agreement.Contradicts : Agreement.Fits;
         }
 
         if (value.Index is null && value.Displacement < ElementsOffset)
@@ -726,7 +731,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         return value.Base is not { } start || value.Displacement < ElementsOffset ? Agreement.Unknown
             : (start.Now is { } now && expressions.TypeAt(now) is { IsArray: false }) || (value.Index is null && !IsInside(start) && IsOther()) ? Agreement.Contradicts
-            : Holder(place.With(element.Array), start, depth);
+            : Holder(place, element.Array, start, depth);
 
         // Whether the code loads another element than the one whose number the IL has. All are of one size, which only a
         // reference tells here.
@@ -760,9 +765,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         return null;
     }
 
-    // Whether a value was loaded from a distance into the object or struct that an expression reads. A minidump can lack the
-    // distance; that it was loaded from another object then still shows.
-    private Agreement Loaded(CodePlace holder, long? offset, NativeValue value, int depth, LoadBase from = LoadBase.Any)
+    // Whether a value was loaded from a distance into the object or struct that a part of an expression reads. A minidump can
+    // lack the distance; that it was loaded from another object then still shows.
+    private Agreement Loaded(CodePlace place, ILExpression holder, long? offset, NativeValue value, int depth, LoadBase from = LoadBase.Any)
     {
         bool ofObject = from == LoadBase.Object;
         if (value.Base is not { } start || value.Index is not null)
@@ -773,15 +778,15 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         // The compiler may have computed part of the distance before; but optimized code adds all of a field's distance from
         // the start of its object where it loads the field.
         long distance = value.Displacement;
-        while (start is { Kind: NativeValueKind.Computed, Base: { } inner, Index: null } && !(ofObject && holder.Scope.Frame.IsOptimized))
+        while (start is { Kind: NativeValueKind.Computed, Base: { } inner, Index: null } && !(ofObject && place.Scope.Frame.IsOptimized))
         {
             distance += start.Displacement;
             start = inner;
         }
 
         return ofObject && IsInside(start) ? Agreement.Contradicts
-            : offset is null ? ofObject && Holder(holder, start, depth) == Agreement.Contradicts ? Agreement.Contradicts : Gap
-            : distance == offset ? Holder(holder, start, depth, from == LoadBase.Pointer)
+            : offset is null ? ofObject && Holder(place, holder, start, depth) == Agreement.Contradicts ? Agreement.Contradicts : Gap
+            : distance == offset ? Holder(place, holder, start, depth, from == LoadBase.Pointer)
             : ofObject || IsDefinite(start) || (from == LoadBase.Inside && distance > offset) ? Agreement.Contradicts
             : Agreement.Unknown;
 
@@ -794,16 +799,16 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private static bool IsInside(NativeValue from) => from.Kind == NativeValueKind.Choice ? from.Choices.Any(IsInside) : from is { Kind: NativeValueKind.Computed, Slot: null };
 
     // The place inside the object fits: only an object that is certainly another one contradicts it.
-    private Agreement Holder(CodePlace holder, NativeValue value, int depth, bool isPointer = false)
+    private Agreement Holder(CodePlace place, ILExpression holder, NativeValue value, int depth, bool isPointer = false)
     {
         // The address of a variable that refers to an object is read as that object.
-        if (value.Now is { } now && expressions.Read(holder) is { Kind: DumpValueKind.Reference or DumpValueKind.Struct, Bits: not 0 and var address } read && !(isPointer && read.Kind == DumpValueKind.Reference))
+        if (value.Now is { } now && expressions.Read(place.With(holder)) is { Kind: DumpValueKind.Reference or DumpValueKind.Struct, Bits: not 0 and var address } read && !(isPointer && read.Kind == DumpValueKind.Reference))
         {
             // The program may have stored another object there since.
-            return now == address || Match(holder, value, depth + 1) == Agreement.Agrees ? Agreement.Agrees : Agreement.Contradicts;
+            return now == address || Match(place.With(holder), value, depth + 1) == Agreement.Agrees ? Agreement.Agrees : Agreement.Contradicts;
         }
 
-        return Match(holder, value, depth + 1) switch
+        return Part(place, holder, value, depth) switch
         {
             Agreement.Contradicts => Agreement.Contradicts,
             Agreement.Agrees => Agreement.Agrees,
@@ -859,8 +864,11 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             CodePlace given = place.With(arguments[i]);
             CodePlace passed = expressions.Simplify(given);
             Agreement found = passed.Expression is ILConstant { Value: { } constant } ? Constant(constant, got)
-                : Match(given, got) is Agreement.Agrees && got.OfCalls.Any() ? MatchCall(passed, got, depth + 1)
-                : Match(given, got);
+                : Match(given, got, use: call.At) switch
+                {
+                    Agreement.Agrees when got.OfCalls.Any() => MatchCall(passed, got, depth + 1),
+                    var direct => direct,
+                };
             if (found == Agreement.Contradicts)
             {
                 return i >= own && mayShift ? Agreement.Unknown : found;
