@@ -283,6 +283,8 @@ internal sealed class FaultingValueFinder
             Found = null;
             (uses, told) = Uses(method);
             Agreement least = failing.LacksMap ? Agreement.Unknown : Agreement.Fits;
+
+            // Where the code itself puts null there, a method whose code is not read can be what does.
             bool putsNull = Native?.CodeNull is not null;
             List<FaultingCandidate> agreeing = [.. uses.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && (c.Origin == Agreement.Agrees || (putsNull && c.Origin == Agreement.Unknown && IsUnread(c))))];
             Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
@@ -590,7 +592,7 @@ internal sealed class FaultingValueFinder
     }
 
     // Whether the instruction can have got its value from a candidate for all that is known.
-    private bool MayFit(FaultingCandidate candidate) => Native is { } native && _possible.Match(candidate.Place, native) >= Agreement.Fits;
+    private bool MayFit(FaultingCandidate candidate) => Native is { } native && _possible.Match(candidate.Place, native) != Agreement.Contradicts;
 
     // Whether the map gives the code that needs a value to the statement a frame stopped in, or can have done so.
     private static bool MayBeCounted(FaultingCandidate candidate, CrashFrame failing) =>
@@ -686,10 +688,11 @@ internal sealed class FaultingValueFinder
             // That a variable has the object which held the value does not say that no other one had it as well. The same field
             // of an object that is not known can be what was missing, unless the code first came to one that is still missing.
             // Nor does that a method returned the value say which call of it did, where one that the code does not show may call it.
-            // That one can also be what put null there, unless the value of another way is that of the expression.
+            // That one can also be what put null there, also where the value of another way is that of the expression: it can
+            // get the same object.
             if (Found is { } agreeing && (possible.TakeWhile(c => agreeing.Missing != true || !ReferenceEquals(c, agreeing)).Any(c => c.Origin == Agreement.Fits && MayBeSame(c.Place, agreeing.Place))
                 || (failing.IsOptimized && (Native?.OfCalls.Any(r => _returning.MayBeAnother(failing, agreeing.Place, r)) == true
-                    || (none is not null && !Native!.Choices.Any(w => w != none && _origins.Match(agreeing.Place, w) == Agreement.Agrees) && _returning.MayBeFromHidden(failing, agreeing.Place, agreeing.By))))))
+                    || (none is not null && _returning.MayBeFromHidden(failing, agreeing.Place, agreeing.By))))))
             {
                 Found = null;
                 _undecided = true;
@@ -885,8 +888,14 @@ internal sealed class FaultingValueFinder
 
         if (code == OpCodes.Callvirt)
         {
-            // With a type parameter's prefix, the object is behind the address of the variable that holds it.
-            return first is ILAddress { Of: var of } ? IsReference(operation, of) ? of : null : first;
+            // With a type parameter's prefix, the object is behind the address of the variable that holds it, or of a copy that the
+            // compiler makes when the type is one of references.
+            return first switch
+            {
+                ILAddress { Of: var of } => IsReference(operation, of) ? of : null,
+                ILChoice { Values: var ways } choice when ways.All(w => w is ILAddress { Of: var of } && IsReference(operation, of)) => choice with { Values = [.. ways.Select(static w => ((ILAddress)w).Of)] },
+                _ => first,
+            };
         }
 
         return code == OpCodes.Ldlen || code == OpCodes.Ldelema || code == OpCodes.Ldvirtftn || code == OpCodes.Unbox || code == OpCodes.Unbox_Any
@@ -909,8 +918,13 @@ internal sealed class FaultingValueFinder
         return type?.Kind is ClrElementType.Var or ClrElementType.MVar;
     }
 
-    // Whether the field's value can have fields of its own.
-    private static bool CanBeStruct(CodeMember field) => field.ValueType.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.GenericInstantiation;
+    // Whether the value of the field that an operation names can have fields of its own.
+    private static bool CanBeStruct(ScopedOperation operation) => FieldOf(operation)!.ValueType.Kind switch
+    {
+        ClrElementType.Struct or ClrElementType.GenericInstantiation => true,
+        ClrElementType.Var => !ExpressionReader.IsOverReferences(operation.Place(operation.Inputs[0])),
+        _ => false,
+    };
 
     private static CodeMember? FieldOf(ScopedOperation operation) => operation.Scope.Flow.FieldAt(operation.Index);
 
@@ -930,7 +944,7 @@ internal sealed class FaultingValueFinder
 
             long start = offset + sizeof(ulong);
             return displacement == start ? size is > 0 and < sizeof(ulong) && field.ValueType.IsReference ? Agreement.Contradicts : Agreement.Agrees
-                : displacement == 0 || (displacement > start && CanBeStruct(field)) ? Agreement.Unknown
+                : displacement == 0 || (displacement > start && CanBeStruct(operation)) ? Agreement.Unknown
                 : Agreement.Contradicts;
         }
 
@@ -976,7 +990,7 @@ internal sealed class FaultingValueFinder
     private Agreement ThroughCall(ScopedOperation operation, long? displacement)
     {
         OpCode code = operation.Code;
-        bool passes = code == OpCodes.Callvirt || code == OpCodes.Stfld || code == OpCodes.Ldflda || (code == OpCodes.Ldfld && CanBeStruct(FieldOf(operation)!));
+        bool passes = code == OpCodes.Callvirt || code == OpCodes.Stfld || code == OpCodes.Ldflda || (code == OpCodes.Ldfld && CanBeStruct(operation));
         return !passes ? Agreement.Contradicts
             : displacement is null ? Agreement.Unknown
             : displacement == 0 ? code == OpCodes.Callvirt ? Agreement.Agrees : Agreement.Contradicts

@@ -30,6 +30,7 @@ internal sealed class CrashStack
     // The collector makes regions of 1, 2 or 4 MiB, by how much memory it may reserve.
     private const ulong SmallestRegion = 1 << 20;
     private const int FirstVersionWithRegions = 7;
+    private const int FirstVersionThatKeepsStarts = 9;
 
     private CrashStack(IReadOnlyList<CrashFrame> frames, CrashStop stop)
     {
@@ -67,7 +68,7 @@ internal sealed class CrashStack
         string? runtimeFrame = above < 0 ? null : walked[above].FrameName;
 
         NativeCode? native = NativeCode.At(session, runtime, thrower.Type.Module, first.InstructionPointer + 1, returns: true);
-        ulong? refused = Refused(first.InstructionPointer, native, runtimeFrame);
+        ulong? refused = Refused(session, runtime, first.InstructionPointer, native, runtimeFrame);
         if (runtimeFrame == ThreadWalk.FaultFrameName && above + 1 < walked.Length && walked[above + 1].InstructionPointer == live[at].InstructionPointer)
         {
             switch (ThreadWalk.Faulted(walked[above + 1], session.Dac))
@@ -147,8 +148,10 @@ internal sealed class CrashStack
 
     // The runtime's own collector uses regions since .NET 7; clrgc is the one that still has segments.
     private static bool UsesRegions(ClrRuntime runtime) => runtime.ClrInfo is { Flavor: ClrFlavor.Core } clr
-        && ObjectHeaders.MajorVersion(DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version) >= FirstVersionWithRegions
+        && MajorVersion(clr) >= FirstVersionWithRegions
         && !runtime.DataTarget.EnumerateModules().Any(static m => Path.GetFileNameWithoutExtension(m.FileName.Replace('\\', '/')).Equals("clrgc", StringComparison.OrdinalIgnoreCase));
+
+    private static int MajorVersion(ClrInfo clr) => ObjectHeaders.MajorVersion(DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version);
 
     // Whether a collection reports what the method that threw holds. The compiler makes all code of a debug build interruptible.
     private static bool IsInterruptible(DumpSession session, ClrRuntime runtime, CodeReader code, ClrMethod method, ulong address) =>
@@ -158,12 +161,18 @@ internal sealed class CrashStack
     /// The instruction that was refused, by the address that the exception kept; null when that is inside a call. Since
     /// .NET 9 it is where the instruction starts, and before that the byte ahead of it, as it is of the end of a call.
     /// </summary>
-    private static ulong? Refused(ulong kept, NativeCode? native, string? runtimeFrame)
+    private static ulong? Refused(DumpSession session, ClrRuntime runtime, ulong kept, NativeCode? native, string? runtimeFrame)
     {
         // Of a part of the code, only that a call ends there can be seen, and the frame on the stack tells more.
         if (native is null || (!native.IsWhole && runtimeFrame is not null))
         {
             return null;
+        }
+
+        // Of a part that is only read from the next byte on, nothing shows that an instruction starts there.
+        if (!native.IsWhole && native.Instructions[0].IP == kept + 1)
+        {
+            return RefusedInstruction.MayFollowCall(session, kept + 1) ? null : MajorVersion(runtime.ClrInfo) >= FirstVersionThatKeepsStarts ? kept : kept + 1;
         }
 
         // What takes one byte, such as the one that widens a number ahead of its division, is never refused for a value.

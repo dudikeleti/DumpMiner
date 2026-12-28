@@ -113,7 +113,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
 
         if (made.Length == count)
         {
-            return frame.IsOptimized && (StatementOperations.MayLack(statement) || LeftOut(frame, called).Any()) ? [] : [.. Within(made[position]).Reverse()];
+            return frame.IsOptimized && (StatementOperations.MayLack(statement) || LeftOut(frame, called).Count > 0) ? [] : [.. Within(made[position]).Reverse()];
         }
 
         // Each instantiation of a generic method has a token of its own in the code of a method, and a place of its own.
@@ -134,9 +134,20 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
 
     // The calls outside the statement that a frame stopped in which it can have stopped at all the same, each after the calls
     // whose code it is in.
-    private IEnumerable<ScopedOperation> LeftOut(CrashFrame frame, CrashFrame called) => frame is { IsOptimized: true, Stopped: (var start, var end) }
-        ? Stops(frame, called).Where(o => Within(o).Last().Index is var at && (at < start || at >= end) && MayStopAt(frame, called, at))
-        : [];
+    private List<ScopedOperation> LeftOut(CrashFrame frame, CrashFrame called)
+    {
+        if (frame is not { IsOptimized: true, Stopped: (var start, var end) })
+        {
+            return [];
+        }
+
+        List<ScopedOperation> outside = [.. Stops(frame, called).Where(o => Within(o).Last().Index is var at && (at < start || at >= end))];
+        List<ScopedOperation> found = [.. outside.Where(o => MayStopAt(frame, called, Within(o).Last().Index))];
+
+        // The statement has no call of the method, so that the map is wrong about the code there. The compiler can also have made
+        // a second copy of another statement, which the map gives to whatever comes before it.
+        return found.Count > 0 && CallsTo(called, Statement(frame)) is [] ? outside : found;
+    }
 
     // Whether the map can give the call at an operation to another statement. Of what the compiler takes out of a loop, only the
     // question for an object's type calls a method that needs the object.
