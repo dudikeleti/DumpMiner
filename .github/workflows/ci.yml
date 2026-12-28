@@ -495,6 +495,7 @@ jobs:
         run: >-
           dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
           --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests"
+          --filter-class "*.CrashFrameTests" --filter-class "*.ThreadWalkTests"
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
 
