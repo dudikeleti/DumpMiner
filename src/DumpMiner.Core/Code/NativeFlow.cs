@@ -58,6 +58,7 @@ internal sealed class NativeFlow(
     private HashSet<ulong>? _exposed;
     private ulong? _end;
     private Dictionary<int, ulong>? _passed;
+    private IReadOnlyList<ulong?>? _guesses;
     private bool _tracing;
 
     /// <summary>The values that registers had when the method started, of those that a register or the method's stack still holds, by register.</summary>
@@ -208,6 +209,23 @@ internal sealed class NativeFlow(
     public ulong? ComparedWith() =>
         code.Instructions[stop] is { Mnemonic: Mnemonic.Cmp, Op0Kind: OpKind.Memory, Op1Kind: OpKind.Register, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: 0 } compared
             && compared.Op1Register.GetSize() == sizeof(ulong) && NativeCode.Number(compared.Op1Register) is { } register ? Value(register) : null;
+
+    /// <summary>
+    /// The addresses that the code compares something with. Where the compiler only guessed which method a call by an object or
+    /// a delegate reaches, the code compares the type of the object, or the address that the delegate calls, with that of the
+    /// guess before it runs what the guess stands for. An address is null when it is not known; there are none at all when the
+    /// dump lacks a part of the code.
+    /// </summary>
+    public IReadOnlyList<ulong?>? Guesses => _guesses ??= code.Comparisons is { } all ? [.. all.SelectMany(Compared).Distinct()] : null;
+
+    private IEnumerable<ulong?> Compared(int index)
+    {
+        Instruction instruction = code.Instructions[index];
+        return Enumerable.Range(0, instruction.OpCount).Where(i => instruction.GetOpKind(i) != OpKind.Memory || instruction.IsIPRelativeMemoryOperand || instruction.MemoryBase == Iced.Intel.Register.None)
+            .SelectMany(i => Source(instruction, i, index, 0) is { Kind: NativeValueKind.Choice, Choices: var ways } ? ways : [Source(instruction, i, index, 0)])
+            .Where(static v => v is not ({ Kind: NativeValueKind.Passed or NativeValueKind.Returned } or { Kind: NativeValueKind.Loaded, Base: { Kind: not NativeValueKind.Constant } }))
+            .Select(static v => v.Kind == NativeValueKind.Constant ? v.Now : null);
+    }
 
     /// <summary>The divisor of the division the method stopped at, when it is 0; null when it stopped at another instruction.</summary>
     public NativeValue? ZeroDivisor()

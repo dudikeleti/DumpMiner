@@ -30,7 +30,7 @@ internal sealed class CrashFrame
     private readonly Lazy<(int Start, int End)?> _statement;
     private readonly Lazy<(int Start, int End)?> _stopped;
     private readonly Lazy<HashSet<int>> _mapped;
-    private readonly Lazy<bool> _optimized;
+    private readonly Lazy<(CodeTier? Tier, bool? Optimized)> _tier;
     private readonly Lazy<bool> _lacksMap;
     private readonly Lazy<int> _waits;
 
@@ -67,7 +67,7 @@ internal sealed class CrashFrame
         _waits = new(FindWaits, LazyThreadSafetyMode.None);
         _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
         _straight = new(RunsStraight, LazyThreadSafetyMode.None);
-        _optimized = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1).Optimized != false, LazyThreadSafetyMode.None);
+        _tier = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1), LazyThreadSafetyMode.None);
     }
 
     public ClrMethod Method { get; }
@@ -92,7 +92,13 @@ internal sealed class CrashFrame
         : native.IndexBefore(Address);
 
     /// <summary>Whether the compiler optimized the code, and so may have put other methods in it.</summary>
-    public bool IsOptimized => _optimized.Value;
+    public bool IsOptimized => _tier.Value.Optimized != false;
+
+    /// <summary>
+    /// Whether the compiler had no record of what the method's calls reached when it ran before: it optimized the code at once,
+    /// and the runtime makes such a record only of the code that a method starts with when it is compiled in tiers.
+    /// </summary>
+    public bool LacksProfile => _tier.Value.Tier is CodeTier.Untiered or CodeTier.Optimized;
 
     /// <summary>Whether the runtime itself suspends the method, and so gives it the continuation to go on from.</summary>
     public bool TakesContinuation => _session.AsyncMethods?.TakesContinuation(Method.MethodDesc) == true;

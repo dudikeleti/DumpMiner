@@ -60,7 +60,7 @@ internal sealed class NativeCode
     private readonly int[] _reads;
     private readonly Func<Instruction, CallTarget?> _targets;
     private readonly int[] _arguments;
-    private bool? _mayGuess;
+    private IReadOnlyList<int>? _comparisons;
 
     /// <summary>Creates the code from its instructions.</summary>
     /// <param name="instructions">The instructions, by address.</param>
@@ -136,12 +136,12 @@ internal sealed class NativeCode
     public bool HasStart { get; }
 
     /// <summary>
-    /// Whether the code may hold that of a method which the compiler only guessed that a call by an object or a delegate
-    /// reaches: it then first compares the type of the object, or what the delegate calls, with the address of the one it guessed.
+    /// The instructions that compare eight bytes, but for those with a small number; null when these are not all of the method's
+    /// instructions.
     /// </summary>
-    public bool MayGuess => _mayGuess ??= !IsWhole || Instructions.Any(static i => i.Mnemonic == Mnemonic.Cmp
-        && (i.Op0Kind == OpKind.Memory || i.Op1Kind == OpKind.Memory ? i.MemorySize.GetSize() : i.Op0Register.GetSize()) == sizeof(ulong)
-        && !(i.Op1Kind is OpKind.Immediate8to64 or OpKind.Immediate32to64 && i.GetImmediate(1) <= MaxNumber));
+    public IReadOnlyList<int>? Comparisons => _comparisons ??= !IsWhole ? null : [.. Instructions.Index().Where(static i => i.Item.Mnemonic == Mnemonic.Cmp
+        && (i.Item.Op0Kind == OpKind.Memory || i.Item.Op1Kind == OpKind.Memory ? i.Item.MemorySize.GetSize() : i.Item.Op0Register.GetSize()) == sizeof(ulong)
+        && !(i.Item.Op1Kind is OpKind.Immediate8to64 or OpKind.Immediate32to64 && i.Item.GetImmediate(1) <= MaxNumber)).Select(static i => i.Index)];
 
     /// <summary>The registers a call need not preserve, a bit for each of <see cref="X64Registers"/>' numbers.</summary>
     public int Volatile { get; }

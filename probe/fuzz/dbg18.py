@@ -24,3 +24,11 @@ s=s.replace(a,'''    private IEnumerable<ClrMethod> _frames18 => runtime.Threads
 
     private ClrObject? Delegate18(CodePlace place) => Read(place, place.Scope.Depth).Object is''')
 open(p,'w').write(s)
+p='src/DumpMiner.Core/Code/StatementOperations.cs'; s=open(p).read()
+s=s.replace('outer {o.Outermost.Index}"); } }','outer {o.Outermost.Index} by {expressions.By18(o)}"); } }',1); open(p,'w').write(s)
+p='src/DumpMiner.Core/Code/ExpressionReader.cs'; s=open(p).read()
+s=s.replace('''    public bool IsByValueOfFramework(CodeScope scope, ILCall call)
+''','''    public string By18(ScopedOperation o) { var a = o.Call?.Argument(0); var v = a is ILAddress { Of: var z } ? z : a is ILConversion { Value: var y } ? y : a; if (v is null) return "-"; var t = DeclaredTypeOf(new CodePlace(o.Scope, v)); var c = o.Scope.Caller?.Flow.CallAt(o.Scope.CalledAt)?.Method; return $"{a!.GetType().Name} {v.GetType().Name}@{v.At} type {t?.Kind} {t?.Parameter} guessed {IsGuessed(o.Scope, o.Call!)} may {MayGuess(o.Scope, o.Call!.Method)} lacks {o.Scope.Frame.LacksProfile} tier {code.Compiled.Tier(o.Scope.Frame.Method, o.Scope.Frame.Address).Tier} guesses {(o.Scope.Frame.NativeFlow?.Guesses is { } g ? string.Join(",", g.Select(x => x is { } y1 ? $"{y1:x}:{runtime.GetTypeByMethodTable(y1)?.Name}" : "?")) : "null")}"; }
+
+    public bool IsByValueOfFramework(CodeScope scope, ILCall call)
+''',1); open(p,'w').write(s)

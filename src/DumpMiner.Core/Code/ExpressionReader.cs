@@ -694,6 +694,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         {
             ILAddress { Of: var value } => IsOfFramework(value),
             ILConversion { Boxes: true, Value: var value } => IsOfFramework(value),
+            ILCast { Value: var value } => Is(value),
             ILChoice { Values: var values } => values.All(Is),
             _ => false,
         };
@@ -714,6 +715,14 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// object, or has it from one that it was given, so that it can be of any type that is declared so.
     /// </summary>
     public bool IsGuessed(CodeScope scope, ILCall call) => call is { ByObject: true, Creates: false, Arguments: [var by, ..] } && IsGiven(new CodePlace(scope, by), call.Method, 0);
+
+    /// <summary>
+    /// Whether the compiler can have guessed which method a call by an object or a delegate reaches, and put its code there: it
+    /// guesses by what the call reached before, and the code then compares that with what it reaches now.
+    /// </summary>
+    public bool MayGuess(CodeScope scope, CodeMember called) => !(scope is { Caller: null, IsProgram: true, Frame.LacksProfile: true }) && (scope.Frame.NativeFlow?.Guesses is not { } guesses
+        // For a delegate the code compares the address that it calls, and no type.
+        || guesses.Any(g => !called.CallsDelegate || g is not { } address || runtime.GetTypeByMethodTable(address) is null));
 
     private bool IsGiven(CodePlace place, CodeMember? called, int depth)
     {
