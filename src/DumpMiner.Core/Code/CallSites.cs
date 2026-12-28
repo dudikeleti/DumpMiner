@@ -233,7 +233,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         };
 
         // The same object is what the caller passed, also when a run in between passed it on; two nulls need not be the same one.
-        bool MayBePassedOn((ScopedOperation Operation, ILCall Call) by) => expressions.MayPassOn(by.Operation.Scope, by.Call, called.Method)
+        bool MayBePassedOn((ScopedOperation Operation, ILCall Call) by) => expressions.MayPassOn(by.Operation.Scope, by.Call, called.Method, argument)
             && !(Got(called, argument) is > 0 and var got && Native(caller, called, by, argument)?.Now == got);
     }
 
@@ -266,7 +266,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     // The object that a delegate keeps by which the caller of a frame ran its method; null when none did, or it is not known.
     private ulong? FindKept(int frame) => stack.Frames[frame] is { Flow.Method.Member.IsStatic: false } called && stack[stack.CallerOf(frame)] is { } caller
         && Made(caller, called, 0) is (var operation, var call) && IsThroughDelegate(call, called) && !MayComeFromHidden(caller, called, operation)
-            && !expressions.MayPassOn(operation.Scope, call, called.Method)
+            && !expressions.MayPassOn(operation.Scope, call, called.Method, argument: 0)
             ? expressions.KeptFor(operation.Scope, call, called.Method) : null;
 
     // The call in the caller's code that ran the method of a frame; null when more than one may have.
@@ -364,8 +364,8 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             return null;
         }
 
-        // The caller passed these to the method that left the stack.
-        if (IsGone(caller, called) || (made.Operation.Scope.Caller is not null && native.Instructions[stop] is { Op0Kind: OpKind.Memory, IsIPRelativeMemoryOperand: false, MemoryDisplacement64: ClrDelegates.MethodOffset }))
+        // The caller passed these to the method that left the stack, or can have where the dump does not tell which one it called.
+        if (IsGone(caller, called) || (made.Operation.Scope.Caller is not null && origins.Called(caller) is null))
         {
             return null;
         }

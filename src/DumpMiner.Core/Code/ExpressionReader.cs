@@ -32,7 +32,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private readonly FieldSignatures _signatures = new(session);
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
-    private readonly TailCalls _tailCalls = new(code, runtime, stack?.Frames ?? []);
+    private readonly Dictionary<ILFlow, List<(CodeScope, ILCall)>> _again = [];
 
     // Whether an object may compare by a delegate, which the program's code can have made.
     private readonly Lazy<bool> _makesComparisons = new(() => code.IsLoaded("System.Collections.Generic", "DelegateEqualityComparer`1")
@@ -147,19 +147,90 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     }
 
     /// <summary>
-    /// Whether the run of a method that a call seems to have led to can be a later one: the method that the call ran can have
-    /// ended with a call, which optimized code makes with a jump, and passed something else than the call did.
+    /// Whether the run of a method that a call seems to have led to can be a later one, that got something else as one of its
+    /// arguments, counting <c>this</c>: the method that the call ran can have ended with a call, which optimized code makes
+    /// with a jump.
     /// </summary>
-    public bool MayPassOn(CodeScope caller, ILCall call, ClrMethod method)
+    public bool MayPassOn(CodeScope caller, ILCall call, ClrMethod method, int argument)
     {
         IEnumerable<CodeMember>? first = Runs(caller, call, method) == true ? code.Method(method) is { } body ? [body.Member] : null
-            : call.ByObject ? code.Overrides(call.Method) : [call.Method];
-        return first?.Any(f => _tailCalls.MayReach(f, method)) != false;
+            : !call.ByObject ? [call.Method]
+            : !call.Method.CallsDelegate && Reached(caller, call) is { } reached ? [reached]
+            : code.Overrides(call.Method);
+        return first?.Any(f => TailCalls.MayReach(f, method, argument)) != false;
+    }
+
+    /// <summary>
+    /// What an argument of a frame's method can be once the method called itself last: optimized code then only goes back to its
+    /// start, so that the same instructions run for all of them. The other arguments that became this one, and the expressions.
+    /// </summary>
+    public (IReadOnlySet<int> Arguments, IReadOnlyList<CodePlace> Written) Later(CodeScope scope, int index)
+    {
+        HashSet<int> arguments = [index];
+        List<CodePlace> written = [];
+        Queue<int> open = new([index]);
+        while (open.TryDequeue(out int at))
+        {
+            foreach ((CodeScope by, ILCall call) in Again(scope))
+            {
+                if (call.Argument(at) is not { } given)
+                {
+                    continue;
+                }
+
+                CodePlace last = HandedOn(new CodePlace(by, given)).Last();
+                if (last is { Scope.Caller: null, Expression: ILArgument { Index: var other } } && Sources(last) is [null])
+                {
+                    if (arguments.Add(other))
+                    {
+                        open.Enqueue(other);
+                    }
+                }
+                else if (!written.Exists(last.Is))
+                {
+                    written.Add(last);
+                }
+            }
+        }
+
+        return (arguments, written);
+    }
+
+    // The calls that a frame's method can start again by: its own last ones, and those of the methods that the compiler puts there for them.
+    private List<(CodeScope Scope, ILCall Call)> Again(CodeScope scope)
+    {
+        if (!_again.TryGetValue(scope.Flow, out List<(CodeScope, ILCall)>? again))
+        {
+            _again[scope.Flow] = again = [];
+            Add(scope);
+        }
+
+        return again;
+
+        void Add(CodeScope at)
+        {
+            foreach (int last in TailCalls.LastCalls(at.Flow.Method))
+            {
+                if (at.Flow.CallAt(last) is not { } call)
+                {
+                    continue;
+                }
+
+                if (Reached(at, call) is { } reached && code.Method(reached) is { } body && body.Token == scope.Flow.Method.Token && body.Module.Address == scope.Flow.Method.Module.Address)
+                {
+                    again.Add((at, call));
+                }
+                else if (call.Method.MayInline && Enter(at, call) is { } callee)
+                {
+                    Add(callee);
+                }
+            }
+        }
     }
 
     // Where the runtime names no method for a delegate, as in a heap dump of .NET 10 from Windows, the program's code can leave only one.
     private bool? Runs(ClrObject @delegate, CodeMember invoke, ClrMethod method) => ClrDelegates.Method(@delegate) is { } known ? IsSame(known, method)
-        : ClrDelegates.Target(@delegate)?.Type is { } target && _tailCalls.RunsOnly(target, invoke, method) ? true : null;
+        : ClrDelegates.Target(@delegate)?.Type is { } target && TailCalls.RunsOnly(target, invoke, method) ? true : null;
 
     /// <summary>The object that a delegate keeps, by which a call of it runs a method; null when the delegate is not read or does not run that method alone.</summary>
     public ulong? KeptFor(CodeScope caller, ILCall call, ClrMethod method) => call.Argument(0) is { } by && Delegate(new CodePlace(caller, by)) is { } made
@@ -170,6 +241,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         && runtime.Heap.GetObject(address, type) is var made && ClrDelegates.InvocationCount(made, layout) == 1 ? made : null;
 
     private static bool IsSame(ClrMethod one, ClrMethod other) => one.MetadataToken == other.MetadataToken && one.Type.Module.Address == other.Type.Module.Address;
+
+    private TailCalls TailCalls => field ??= new(code, runtime, stack?.Frames ?? [], FlowOf);
 
     private ILFlow? FlowOf(ILMethod body)
     {

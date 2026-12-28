@@ -324,6 +324,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - `stack` could show the line of the statement before the one that failed, or no line,
   for a `NullReferenceException` in optimized code: in 25 of 153 such crashes in the test
   programs. It took the method for one that waits for a call to return.
+- `stack` could show the line after the one that failed, in an x64 dump of Linux or macOS,
+  for a `NullReferenceException` of a call through an interface. Such a call goes through a
+  stub of the runtime once it has run a few times, and outside of Windows the runtime
+  records a failure there as one of the instruction after the call.
 - In a Linux dump, reading near address 0 gave bytes of the dump's list of threads
   instead of nothing: ClrMD's memory-mapped reader takes that list for memory. `stack`
   could show such bytes as the fields of a struct.

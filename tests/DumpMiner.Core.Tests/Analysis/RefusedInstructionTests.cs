@@ -17,6 +17,9 @@ public sealed class RefusedInstructionTests
 
     private const ulong Code = 0x7ffe_4d41_0000, Stack = 0x55_d1af_f500;
 
+    // What a call by an interface has: where the call reads the address of the stub, the stub, and the type that it is for.
+    private const ulong Cell = 0x7ffe_4d50_0018, Stub = 0x7ffe_4d51_0040, Other = 0x7ffe_4d51_0080, Log = 0x7ffe_4d60_1230, Object = 0x7f10_0000_4560;
+
     // Each process has the helper at another distance, whose bytes can look like instructions.
     [Theory]
     [InlineData(true)]
@@ -110,6 +113,57 @@ public sealed class RefusedInstructionTests
 
         Assert.Null(IsOwn(code, refused, Registers(rcx: 0), helper: null));
         Assert.True(IsOwn(code, refused, Registers(rcx: 0), helper: null, start: Code));
+    }
+
+    // Outside of Windows, the runtime marks the registers also when the stub that finds the method of an interface was refused. The
+    // next instruction of the method reads through null as well.
+    [Theory]
+    [InlineData(0, Log, Cell, false)]
+    [InlineData(0, 0, Cell, null)]
+    [InlineData(0, Log, Cell + 8, true)]
+    [InlineData(Object, Log, Cell, true)]
+    public void A_stub_that_was_refused_is_told_by_its_registers(ulong by, ulong type, ulong cell, bool? expected)
+    {
+        Assert.Equal(expected, IsOwnWhenMarked(by, type, cell, a => a.mov(rax, __qword_ptr[rbx + 8])));
+    }
+
+    // The next instruction reads through what no call leaves as it was, or through nothing.
+    [Fact]
+    public void An_instruction_that_needs_a_value_of_its_own_is_told_from_the_stub_before_it()
+    {
+        Assert.True(IsOwnWhenMarked(by: 0, type: 0, Cell, a => a.mov(rax, __qword_ptr[rdi + 8])));
+        Assert.False(IsOwnWhenMarked(by: 0, type: 0, Cell, a => a.cmp(ebx, 2)));
+    }
+
+    // A stub for objects of many types keeps no type to compare with.
+    [Fact]
+    public void A_stub_for_many_types_is_not_told_from_the_next_instruction()
+    {
+        (byte[] stub, _) = Assembled(a =>
+        {
+            a.push(rdx);
+            a.mov(rax, __qword_ptr[rdi]);
+        }, a => a.nop());
+
+        Assert.Null(IsOwnWhenMarked(by: 0, type: 0, Cell, a => a.mov(rax, __qword_ptr[rbx + 8]), stub));
+    }
+
+    private static bool? IsOwnWhenMarked(ulong by, ulong type, ulong cell, Action<Assembler> next, byte[]? stub = null)
+    {
+        (byte[] code, ulong returns) = Assembled(a =>
+        {
+            a.mov(r11, Cell);
+            a.call(__qword_ptr[r11]);
+        }, next);
+        stub ??= Assembled(a =>
+        {
+            a.mov(rax, Log);
+            a.cmp(__qword_ptr[rdi], rax);
+        }, a => a.nop()).Code;
+        (byte[] other, _) = Assembled(a => a.mov(rax, __qword_ptr[rsp + 8]), a => a.ret());
+        var memory = new RangeMemory(new() { [Code] = code, [Cell] = [.. BitConverter.GetBytes(Stub), .. BitConverter.GetBytes(Other)], [Stub] = stub, [Other] = other }, OSPlatform.Linux);
+        X64Registers registers = X64Registers.From(new() { Rdi = by, Rax = type, R11 = cell, Rbx = 0, Rbp = Stack, Rsp = Stack - 0x40 });
+        return RefusedInstruction.IsOwn(memory, returns, Code, registers, static _ => null, marked: true);
     }
 
     private static (byte[] Code, ulong Next) Assembled(Action<Assembler> before, Action<Assembler> next)

@@ -289,6 +289,12 @@ internal sealed class FaultingValueFinder
             bool putsNull = Native?.CodeNull is not null;
             List<FaultingCandidate> agreeing = [.. uses.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && (c.Origin == Agreement.Agrees || (putsNull && c.Origin == Agreement.Unknown && IsUnread(c))))];
             Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
+            if (Found is { } one && MayBeAnother(one, uses.Where(c => MayBeCounted(c, failing))))
+            {
+                Found = null;
+                _undecided = true;
+            }
+
             Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && HasRival(fits, uses, failing)) ? null : fits;
             Found ??= OnlyIn(method, uses);
         }
@@ -518,7 +524,7 @@ internal sealed class FaultingValueFinder
         foreach (IGrouping<CodeScope, ScopedOperation> operations in _calls.Stopped(at).GroupBy(static o => o.Scope))
         {
             CodeScope scope = operations.Key;
-            if (IndexOf(scope.Flow.Method, parameter) is not { } index)
+            if (IndexOf(scope.Flow.Method, parameter) is not { } index || !CanRefuse(scope.Flow))
             {
                 continue;
             }
@@ -548,6 +554,9 @@ internal sealed class FaultingValueFinder
         }
 
         return true;
+
+        // Another method can have a parameter of that name as well, and only test it.
+        static bool CanRefuse(ILFlow flow) => Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.Method.Operations[i].Code == OpCodes.Throw || flow.CallAt(i) is not null);
 
         // Whether the method threw, or called what throws, where the argument was found to be null.
         bool Refuses(IGrouping<CodeScope, ScopedOperation> operations, ILArgument argument)
@@ -602,6 +611,22 @@ internal sealed class FaultingValueFinder
 
         return Distinct([fits, .. uses.Where(c => c.Shape >= fits.Shape && c.Origin >= fits.Origin && c.Missing != false && c.By?.IsMisplaced == true && IsLeftOut(fits, c))]).Count > 1;
     }
+
+    // Whether a value that the instruction agrees with can as well be one that it only fits: the same field of another object, unless
+    // the code always comes to one that is still missing first, or what the same operation needs in another run of the method. Where
+    // a method that calls itself last only goes back to its start, all runs share their instructions.
+    private bool MayBeAnother(FaultingCandidate found, IEnumerable<FaultingCandidate> uses) =>
+        uses.Any(c => c is { Shape: not Agreement.Contradicts, Origin: Agreement.Fits, Missing: not false } && (IsOfOtherRun(c.By, found.By) || (IsOfSame(c.Place, found.Place) && !(found.Missing == true && IsAlwaysBefore(found, c)))));
+
+    private static bool IsOfOtherRun(ScopedOperation? one, ScopedOperation? other) =>
+        one is { } first && other is { } second && first.Index == second.Index && ReferenceEquals(first.Scope.Flow, second.Scope.Flow) && !first.Scope.Is(second.Scope);
+
+    private bool IsOfSame(CodePlace first, CodePlace second) => _expressions.LastRead(first).Any(f => _expressions.LastRead(second).Any(s => (f, s) switch
+    {
+        (ILField one, ILField other) => one.Field.Is(other.Field),
+        (ILElement, ILElement) => true,
+        _ => false,
+    }));
 
     // Whether the instruction can have got its value from a candidate for all that is known.
     private bool MayFit(FaultingCandidate candidate) => Native is { } native && _possible.Match(candidate.Place, native) != Agreement.Contradicts;
@@ -724,7 +749,7 @@ internal sealed class FaultingValueFinder
             // Nor does that a method returned the value say which call of it did, where one that the code does not show may call it.
             // That one can also be what put null there, also where the value of another way is that of the expression: it can
             // get the same object. When the dump shows that object missing, the code did not come past the operation that needs it.
-            if (Found is { } agreeing && (possible.TakeWhile(c => agreeing.Missing != true || !ReferenceEquals(c, agreeing)).Any(c => c.Origin == Agreement.Fits && MayBeSame(c.Place, agreeing.Place))
+            if (Found is { } agreeing && (MayBeAnother(agreeing, possible)
                 || (failing.IsOptimized && (Native?.OfCalls.Any(r => _returning.MayBeAnother(failing, agreeing.Place, r)) == true
                     || (none is not null && _returning.MayBeFromHidden(failing, agreeing.Place, agreeing.By, agreeing.Missing == true))))))
             {
@@ -755,7 +780,9 @@ internal sealed class FaultingValueFinder
             Found = fits;
         }
 
-        if (Found is { Origin: not Agreement.Agrees, Missing: not true } likely && (likely.Origin == Agreement.Fits || proven) && Native is not null && failing.IsOptimized && (proven ? _returning.MayBeHidden(failing, likely.By?.Call?.Method) : _returning.MayBeFromHidden(failing, likely.Place, likely.By)))
+        if (Found is { Origin: not Agreement.Agrees } likely && Native is not null && failing.IsOptimized && (likely.Missing == true
+            ? !proven && likely.By is { } by && _returning.MayBeElsewhere(failing, by)
+            : (likely.Origin == Agreement.Fits || proven) && (proven ? _returning.MayBeHidden(failing, likely.By?.Call?.Method) : _returning.MayBeFromHidden(failing, likely.Place, likely.By))))
         {
             // What only fits can be of a method that the compiler put there and the code does not name, and so can the call that
             // the instruction names.
@@ -765,13 +792,6 @@ internal sealed class FaultingValueFinder
         // Whether the statement always gets to the first one before the others.
         bool IsFirst(FaultingCandidate first, List<FaultingCandidate> later) =>
             !failing.LacksMap && IsReached(first, _calls.Statement(failing)) && later.All(l => IsKept(first, l) && !IsLeftOut(first, l));
-
-        bool MayBeSame(CodePlace first, CodePlace second) => _expressions.LastRead(first).Any(f => _expressions.LastRead(second).Any(s => (f, s) switch
-        {
-            (ILField one, ILField other) => one.Field.Is(other.Field),
-            (ILElement, ILElement) => true,
-            _ => false,
-        }));
 
         // Where a call that is not known gave the instruction its value, each call can be the one, and not only those by an object.
         // Where a check of a type did, each that the compiler can have put the code of here, which is not read, can have made it.

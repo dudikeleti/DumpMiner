@@ -220,6 +220,38 @@ public sealed class FaultingValueTests
         }
     }
 
+    // The same for a minidump that lacks what some of the calls reach, as each does by chance: that the dump does not tell the
+    // method which returned a value is no sign that the value is of another expression.
+    [Theory]
+    [MemberData(nameof(Variants))]
+    public void What_was_null_is_never_named_wrong_without_what_some_of_the_calls_reach(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        (CorpusCase corpusCase, DumpVariant variant) = CorpusCase.LoadVariant(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
+        ulong[] cells;
+        using (DumpSession session = DumpSession.Open(variant.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            cells = [.. CorpusCase.CellsOfCalls(session)];
+        }
+
+        Assert.NotEmpty(cells);
+        for (int half = 0; half < 2; half++)
+        {
+            string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+            try
+            {
+                File.Copy(variant.Path, copy);
+                DumpMemory.Hide(copy, [.. cells.Where((_, i) => i % 2 == half).Select(static c => (c, c + sizeof(ulong)))]);
+                AssertSame(corpusCase, Score(corpusCase, copy));
+            }
+            finally
+            {
+                File.Delete(copy);
+            }
+        }
+    }
+
     private static List<(ulong Start, ulong End)> AwayFromFrames(CorpusCase corpusCase, string dump, bool withMaps)
     {
         using DumpSession session = DumpSession.Open(dump, corpusCase.OpenOptions, TestContext.Current.CancellationToken);

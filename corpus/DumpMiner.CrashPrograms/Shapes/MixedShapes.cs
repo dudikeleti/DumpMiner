@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Runtime.CompilerServices;
+using System.Runtime.ExceptionServices;
 using System.Text;
 using DumpMiner.CrashContract;
 
@@ -15,6 +16,7 @@ public sealed class MixedShapes : ShapeSet
 {
     private static string s_text;
     private static int s_total;
+    private static Node s_latest;
 
     public override IReadOnlyList<CrashShape> All { get; }
 
@@ -167,6 +169,17 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(CriedByDelegate), () => CriedByDelegate(new LoudCrier(), null), Argument("to", "Crier.Cry").AsKey(), Argument("to", "LoudCrier.Cry"), Argument("guest")),
         Null(nameof(TurnedInSecondRun), () => TurnedInSecondRun(new Dial(), Dial.Of(2)[1], null), Argument("first", "Dial.Turn"), Argument("second", "Dial.Turn"), Argument("second").AsKey()),
         Null(nameof(WalkedToEnd), () => WalkedToEnd(new Dial { Next = new Dial() }), Field("Dial.Next").AsKey()),
+        Null(nameof(SpunByDelegate), () => SpunByDelegate(new Dial { Next = new Dial() }, null, new Dial(), 0), Argument("spare").AsKey(), Argument("near", "Dial.Spin")),
+        Null(nameof(ToldByInterface), () => ToldByInterface(new Log(), new Dial(), null, null), Argument("quiet").AsKey(), Argument("log", "MixedShapes.Told")),
+        Null(nameof(ToldAndThrownAgain), () => ToldAndThrownAgain(new Log(), new Dial(), null, null), Argument("quiet").AsKey(), Argument("quiet", "MixedShapes.ToldByInterface"), Argument("log", "MixedShapes.Told")),
+        Null(nameof(TakenByReference), () => TakenByReference(new Node { Next = new Node() }, new Node { Nodes = [new Node()] }), Field("Node.Numbers").AsKey()),
+        Null(nameof(TracedToLast), () => TracedToLast(Dial.Row(), new Dial { Inner = new(), Outer = new() }, Dial.Row()), Field("Dial.Next").AsKey()),
+        Null(nameof(SwungOnce), () => SwungOnce(Dial.Row(), null, new Dial { Next = new() }, 0), Argument("spare").AsKey(), Argument("near", "Dial.Swing")),
+        Null(nameof(DrivenByOther), () => DrivenByOther(new Gear { Next = new BigGear() }, null, 2), Field("Gear.Next").AsKey(), Argument("near", "Gear.Drive"), Argument("near", "BigGear.Drive")),
+        NullArgument(nameof(AskedOfSecond), () => AskedOfSecond(new Node { Pair = new Pair { Right = new Node() } }), Argument("value", nameof(Sure)), Field("Node.Prop").AsKey()),
+        NullArgument(nameof(SearchedAfterSet), () => SearchedAfterSet(new Node { Next = new Node() }, new Node()), Argument("value", "System.String.Contains"), Field("Node.Name").AsKey()),
+        Null(nameof(KeptOverAwait), () => KeptOverAwait(new Node { Next = new Node(), Nodes = [new Node { Numbers = [1] }] }).GetAwaiter().GetResult(), Field("Node.Name").AsKey()),
+        Null(nameof(ReachedFromGetter), () => ReachedFromGetter(new(2) { Partner = new(2) }), Return("Walker.Reach").AsKey()) with { Expression = "walker.Ahead.Reach(\"to\").Reach(\"the\")" },
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -388,6 +401,119 @@ public sealed class MixedShapes : ShapeSet
     // Two ways through the last run need what it lacks, and only the one that it does not take hands that on.
     [MethodImpl(OnTheStack)]
     private static string WalkedToEnd(Dial dial) => "" + Dial.Walk(dial, 1);
+
+    // A method that ends with a call of itself becomes a loop: the last run and the ones before share its code.
+    [MethodImpl(OnTheStack)]
+    private static string TracedToLast(Dial dial, Dial near, Dial far) => "" + Dial.Trace(dial, 2, near, far);
+
+    [MethodImpl(OnTheStack)]
+    private static string SwungOnce(Dial dial, Dial spare, Dial far, int left) => "" + dial.Swing(left, spare, far);
+
+    // The compiler puts the method there that the object is likely to have, for all but the objects of another type.
+    [MethodImpl(OnTheStack)]
+    private static string DrivenByOther(Gear gear, Gear spare, int left)
+    {
+        Gear same = gear;
+        return "" + gear.Turn(left, same, spare);
+    }
+
+    // Both methods name their parameter alike, and only one of them refuses null.
+    [MethodImpl(OnTheStack)]
+    private static string AskedOfSecond(Node node) => "" + Known(node.Next) + Sure(node.Pair.Right.Prop).Small;
+
+    private static int Known(Node value) => value == null ? 0 : 1;
+
+    private static Node Sure(Node value) => value ?? throw new ArgumentNullException(nameof(value));
+
+    [MethodImpl(OnTheStack)]
+    private static string SearchedAfterSet(Node node, Node other)
+    {
+        node.Prop = other.Next;
+        return "" + "abc".Contains(node.Name) + node.Next.Count;
+    }
+
+    // Code that the runtime suspends keeps the address of the static field, and does not work it out again.
+    [MethodImpl(OnTheStack)]
+    private static async Task<string> KeptOverAwait(Node node)
+    {
+        Node first = node.Nodes[0];
+        Func<string> tell = () => "" + first.Numbers[0];
+        node.Count++;
+        s_latest = node.Next;
+        await Task.Yield();
+        s_latest = node.Next;
+        return "" + tell() + s_latest.Name.Length;
+    }
+
+    // The compiler of C# calls a getter, whose field the expression has in place of the call.
+    [MethodImpl(OnTheStack)]
+    private static string ReachedFromGetter(Walker walker)
+    {
+        Func<string> tell = () => "" + walker.Ahead.Reach("to").Reach("the").Reach("near").Reach("lake").Steps;
+        return tell();
+    }
+
+    // The compiler knows what the delegate runs, and calls it by its address: that one passed the next method what it did, and left
+    // the stack.
+    [MethodImpl(OnTheStack)]
+    private static string SpunByDelegate(Dial dial, Dial spare, Dial last, int left)
+    {
+        Func<ISpinning, string> spin = on => on.Spin(left, spare, last);
+        return "" + spin(dial);
+    }
+
+    // The runtime finds the method of an interface by a stub of its own after some calls. When that is refused for null, the
+    // method seems to have stopped at the next instruction, which needs another null.
+    [MethodImpl(OnTheStack)]
+    private static string ToldByInterface(ILog log, Dial dial, ILog quiet, Dial none)
+    {
+        int told = 0;
+        for (int i = 0; i < 40; i++)
+        {
+            told += Told(log, dial);
+        }
+
+        return "" + (told + Told(quiet, none));
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string ToldAndThrownAgain(ILog log, Dial dial, ILog quiet, Dial none)
+    {
+        try
+        {
+            return ToldByInterface(log, dial, quiet, none);
+        }
+        catch (NullReferenceException e)
+        {
+            ExceptionDispatchInfo.Capture(e).Throw();
+            throw;
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Told(ILog log, Dial dial)
+    {
+        log.Write("told");
+        return dial.Count;
+    }
+
+    // The code has the address of the field, which it both reads and writes.
+    [MethodImpl(OnTheStack)]
+    private static string TakenByReference(Node node, Node next)
+    {
+        Node last = node.Next;
+        Func<string> tell = () => "" + last.Nodes[0];
+        last = next;
+        node.Name = "node";
+        return "" + tell() + Taken(ref node.Next, next).Numbers[0];
+    }
+
+    private static Node Taken(ref Node from, Node next)
+    {
+        Node taken = from;
+        from = next;
+        return taken;
+    }
 
     // What is the same in all rounds of a loop is read once before them, and the map gives that to the test of the loop.
     [MethodImpl(OnTheStack)]
@@ -1893,6 +2019,8 @@ public class Walker(int end)
 
     public Walker Other => field ??= new(_end);
 
+    public Walker Ahead => Partner;
+
     public string Sign { get; } = "to the lake";
 
     public static Walker Led(Walker walker, int mark) => mark == walker._end ? null : new Walker(walker._end) { Steps = walker.Steps };
@@ -2092,9 +2220,40 @@ public sealed class LoudCrier : Crier
     public override string Cry(Crier to) => "" + base.Cry(to) + Tag.Length;
 }
 
-public class Dial
+public class Gear
+{
+    public Gear Next;
+
+    public string Tag = "gear";
+
+    public int[] Teeth = [1];
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Turn(int left, Gear near, Gear far) => left > 0 ? Pass(Next, left - 1, this, far) : "" + Tag.ToUpperInvariant() + far.Teeth[0];
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static string Pass(Gear first, int left, Gear near, Gear far) => left > 0 ? near.Drive(left - 1, first.Next, near) : "" + far.Tag.Trim() + far.Teeth.Length;
+
+    public virtual string Drive(int left, Gear near, Gear far) => left > 0 ? near.Next.Turn(left - 1, Next, near.Next) : $"{near.Teeth[0]} {far.Tag.ToUpperInvariant()}";
+}
+
+public sealed class BigGear : Gear
+{
+    public override string Drive(int left, Gear near, Gear far) => base.Drive(left, near, far);
+}
+
+public interface ISpinning
+{
+    string Spin(int left, Dial near, Dial far);
+}
+
+public class Dial : ISpinning
 {
     public Dial Next;
+
+    public Dial Inner;
+
+    public Dial Outer;
 
     public string Tag = "dial";
 
@@ -2113,6 +2272,38 @@ public class Dial
         }
 
         return "" + Tag.Length + first.Count + Tag.Trim();
+    }
+
+    public static Dial Row()
+    {
+        Dial last = new() { Inner = new() };
+        return new Dial { Inner = new(), Next = new Dial { Inner = new(), Next = last } };
+    }
+
+    public static string Trace(Dial from, int left, Dial near, Dial far)
+    {
+        if (left > 0)
+        {
+            Passed += from.Inner.Count;
+            return Trace(from.Next, left - 1, from.Next, near);
+        }
+
+        return "" + near.Next.Inner.Count + from.Outer.Tag;
+    }
+
+    public string Swing(int left, Dial near, Dial far) => left > 0 ? far.Swing(left - 1, Next, far) : "" + near.Tag.Length + Next.Tag.Trim() + Tag.ToUpperInvariant();
+
+    public string Spin(int left, Dial near, Dial far) => left > 0 ? Pass(far, left - 1, far, near) : "" + Tag[0] + near.Tag.Length;
+
+    public static string Pass(Dial first, int left, Dial near, Dial far)
+    {
+        if (left > 0)
+        {
+            Passed += first.Tag.Length;
+            return ((ISpinning)near.Next).Spin(left - 1, first, far);
+        }
+
+        return "" + first.Tag.Length + far.Tag.Length;
     }
 
     public static string Walk(Dial dial, int left)

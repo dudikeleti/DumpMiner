@@ -122,17 +122,14 @@ internal static class ThreadWalk
         }
 
         // For a helper, the runtime has the method stand after the call, and clears the flag.
-        bool x64 = memory.Architecture == Architecture.X64;
+        bool x64 = memory.Architecture == Architecture.X64, windows = memory.TargetPlatform == OSPlatform.Windows;
         int flags = x64 ? (int)Marshal.OffsetOf<AMD64Context>(nameof(AMD64Context.ContextFlags)) : 0;
-        if (context.Length >= flags + sizeof(uint) && (BinaryPrimitives.ReadUInt32LittleEndian(context[flags..]) & ExceptionActive) != 0)
-        {
-            return true;
-        }
+        bool marked = context.Length >= flags + sizeof(uint) && (BinaryPrimitives.ReadUInt32LittleEndian(context[flags..]) & ExceptionActive) != 0;
 
-        // Before .NET 9, the runtime on Windows never has the flag.
-        return x64 && memory.TargetPlatform == OSPlatform.Windows && clr.Version.Major is > 0 and < 9 && context.Length >= Marshal.SizeOf<AMD64Context>()
-            ? RefusedInstruction.IsOwn(frame, X64Registers.From(MemoryMarshal.Read<AMD64Context>(context)), dac)
-            : false;
+        // Before .NET 9, the runtime of Windows never has the flag; that of the others leaves it for a stub.
+        return x64 && (marked ? !windows : windows && clr.Version.Major is > 0 and < 9) && context.Length >= Marshal.SizeOf<AMD64Context>()
+            ? RefusedInstruction.IsOwn(frame, X64Registers.From(MemoryMarshal.Read<AMD64Context>(context)), dac, marked)
+            : marked;
     }
 
     // Where the registers cannot be read, as those of an architecture that DumpMiner does not know, the frame is taken as given.
