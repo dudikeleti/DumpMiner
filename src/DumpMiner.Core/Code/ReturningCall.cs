@@ -130,7 +130,10 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
         for (; steps > 0; steps--)
         {
             yield return place;
-            place = expressions.Simplify(place);
+
+            // A call that stays one is told from others by what the code passes it, where the simple form has an element for list[0].
+            CodePlace simple = expressions.Simplify(place);
+            place = simple.Expression is ILCall && place.Expression is ILCall && simple.Expression.At == place.Expression.At && simple.Scope.Is(place.Scope) ? place : simple;
             if (expressions.StoresOf(place) is [var stored])
             {
                 foreach (CodePlace at in Holder(place) is { } holder ? Holders(holder, steps / 2) : [])
