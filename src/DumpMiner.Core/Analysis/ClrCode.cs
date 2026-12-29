@@ -38,6 +38,15 @@ internal static class ClrCode
 
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> CodeHeaps = new();
 
+    /// <summary>
+    /// The method whose descriptor is at an address that a person gave, which can be any; null when none is there. What an object or
+    /// a stack holds can lead the runtime's library round as a descriptor does, and on Linux and macOS some of it ends this process.
+    /// </summary>
+    public static ClrMethod? MethodDescribedAt(ClrRuntime runtime, ulong address) =>
+        runtime.Heap.GetSegmentByAddress(address) is null && !StackBounds.Read(runtime).Values.Any(s => address >= s.Limit && address < s.Base)
+            ? runtime.GetMethodByHandle(address)
+            : null;
+
     /// <summary>The method whose code or stub is at <paramref name="address"/>; null when the runtime names none.</summary>
     public static ClrMethod? MethodAt(ClrRuntime runtime, ulong address)
     {

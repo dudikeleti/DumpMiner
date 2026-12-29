@@ -6,14 +6,16 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Dumps;
 
 /// <summary>
-/// Whether the runtime's library can be asked about a method table, or about a method. Up to .NET 11 it follows some of the pointers there also
-/// when they are null, and on Linux and macOS that ends this process:
+/// Whether the runtime's library can be asked about a method table, or about a method. Up to .NET 11 it follows some of the
+/// pointers there also when they are null, and on Linux and macOS that ends this process:
 /// <list type="bullet">
 /// <item>Most addresses that a stack or a person gives are no method tables. The library finds that out as it goes there and
 /// back: from the method table to its <c>EEClass</c>, and from that to its method table.</item>
 /// <item>From a method's descriptor it goes to the method table. A function of the runtime's own, read as if it were a stub that
 /// leads to a method, can give an address that is no descriptor.</item>
 /// <item>The method table of the heap's free space has no <c>EEClass</c>, which the library asks for the number of fields.</item>
+/// <item>The types that hold what an async method keeps while it waits, which .NET 11 makes as it compiles the method, have the
+/// number of methods of their base type but none of the methods, and the library looks one up there.</item>
 /// </list>
 /// </summary>
 internal static class MethodTableCheck
@@ -21,6 +23,9 @@ internal static class MethodTableCheck
     // The lowest bits of the pointer say what it leads to: the EEClass, or the method table that has the pointer to it. In the
     // images that .NET Framework precompiles there can be a cell on the way.
     private const ulong Tag = 3, LeadsToTableBefore7 = 2, LeadsToCell = 3;
+
+    // Behind the flags and the size of the type's objects.
+    private const ulong ToVirtualMethodCount = 12;
 
     // Of a method descriptor's byte at offset 3 since .NET 9: its record on the method's code has the address of a precode.
     private const byte HasTemporaryEntry = 0x04;
@@ -77,7 +82,8 @@ internal static class MethodTableCheck
             : memory.ReadPointer(chunk - (ulong)memory.PointerSize, out ulong entries) && IsNull(entries);
 
         // Before .NET 7 the chunk keeps how far away its method table is.
-        return !lacksEntry && IsPossible(memory, memory.ReadPointer(methodTable + ToClass(memory), out _) ? methodTable : chunk + methodTable);
+        ulong table = memory.ReadPointer(methodTable + ToClass(memory), out _) ? methodTable : chunk + methodTable;
+        return !lacksEntry && !LacksMethods(memory, table) && IsPossible(memory, table);
     }
 
     /// <summary>
@@ -93,6 +99,12 @@ internal static class MethodTableCheck
 
     /// <summary>Whether a method table has no <c>EEClass</c>, as that of the heap's free space.</summary>
     public static bool IsWithoutClass(IDataReader memory, ulong methodTable) => memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) && pointer == 0;
+
+    // Whether a method table has a number of virtual methods, but null where the first of its pointers to them is: behind the
+    // EEClass, the type arguments and the interfaces.
+    private static bool LacksMethods(IDataReader memory, ulong methodTable) =>
+        memory.Read(methodTable + ToVirtualMethodCount, out ushort count) && count != 0
+        && memory.ReadPointer(methodTable + ToClass(memory) + (ulong)(3 * memory.PointerSize), out ulong methods) && IsNull(methods);
 
     // The library takes an address of ones only for null as well.
     private static bool IsNull(ulong address) => address is 0 or ulong.MaxValue;

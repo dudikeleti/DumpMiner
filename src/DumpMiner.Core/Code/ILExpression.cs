@@ -96,6 +96,12 @@ internal sealed record ILCall(int At, CodeMember Method, ImmutableArray<ILExpres
     /// <summary>Whether what it runs depends on the object: an override of a virtual method, or the method of a delegate.</summary>
     public bool IsOpen => ByObject && (Method.IsVirtual || Method.CallsDelegate);
 
+    /// <summary>
+    /// The call as what makes an object or a struct; null when it makes none. A struct's constructor can be called on the variable
+    /// that it fills.
+    /// </summary>
+    public ILCall? Making => Creates ? this : Method.IsConstructor && Arguments is [ILAddress, ..] ? this with { Creates = true, Arguments = Arguments.RemoveAt(0) } : null;
+
     /// <summary>What the call passes as an argument of the method, counting <c>this</c>; null for the object a constructor makes.</summary>
     public ILExpression? Argument(int index) => (Creates ? index - 1 : index) is >= 0 and var at && at < Arguments.Length ? Arguments[at] : null;
 }

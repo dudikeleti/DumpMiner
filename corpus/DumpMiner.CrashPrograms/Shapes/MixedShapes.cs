@@ -73,6 +73,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(NameOfOneObjectTwice), () => NameOfOneObjectTwice(new()), Field("Customer.Name").AsKey()),
         NullArgument(nameof(LinkOfCustomer), () => LinkOfCustomer(new()), Argument("uriString", "System.Uri..ctor"), Field("Customer.Name").AsKey()),
         NullArgument(nameof(RefusedAfterAllowed), () => RefusedAfterAllowed(new Tray<Pen>(new()), new Till()), Argument("name", "MixedShapes.Refuse"), Field("Customer.Name").AsKey()),
+        NullArgument(nameof(NamedByItsStart), () => NamedByItsStart(new Pen(), new Customer(), 1), Argument("source", "MixedShapes.Joined"), Field("Customer.Name").AsKey()),
         Null(nameof(CapturedNextToItem), () => CapturedNextToItem(WithoutTitle(), WithCountry()), Captured("title"), Field("Product.Title").AsKey()),
         Null(nameof(ItemOfNewList), () => ItemOfNewList(Node.Full(), 1), Element("MixedShapes.Blank()[0]").AsKey()),
         Null(nameof(CountBeforeProduct), () => CountBeforeProduct(new(), WithoutSecondLine(), new() { Lines = [new(), new()] }, 1), Element("Order.Lines[1]").AsKey()),
@@ -198,6 +199,8 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(SummedInTry), () => SummedInTry(Wreath.Closed(), 1), Field("Wreath.Lost").AsKey()),
         Null(nameof(ItemOfInlineArray), () => ItemOfInlineArray(Trio.Of(new(), new()), 2), Return("System.Span<T>.get_Item").AsKey()) with { Expression = "trio[at]" },
         Null(nameof(LastOfInlineArray), () => LastOfInlineArray(Trio.Of(new(), new())), ValueSource.Return("<PrivateImplementationDetails>.InlineArrayElementRef").AsKey()) with { Expression = "trio[2]" },
+        Null(nameof(ItemOfSegment), () => ItemOfSegment(new Order { Customer = new Customer() }), Return("System.ArraySegment<T>.get_Item").AsKey(), Field("Customer.Name")),
+        Null(nameof(ItemOfKeptArray), () => ItemOfKeptArray(new Node()), Element("Node.Nodes[1]").AsKey(), Field("Node.Next")),
         Null(nameof(CastOfListed), () => CastOfListed(new Order { Customer = new Customer() }, 1), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")),
         Null(nameof(CastOfListedLater), () => CastOfListedLater(new Order { Customer = new Customer() }, 1).GetAwaiter().GetResult(), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")) with { HeldAtThrow = true },
     ];
@@ -1026,6 +1029,22 @@ public sealed class MixedShapes : ShapeSet
         return name;
     }
 
+    // Both are null, and the first characters of the parameter's name, which can be all that a dump has of it, name the other one.
+    [MethodImpl(OnTheStack)]
+    private static string NamedByItsStart(Pen pen, Customer customer, int number) => "" + Joined(pen.Maker, customer.Name, number);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string Joined(string s, string source, int number)
+    {
+        if (number > 9)
+        {
+            ArgumentNullException.ThrowIfNull(s);
+        }
+
+        ArgumentNullException.ThrowIfNull(source);
+        return s + source;
+    }
+
     // The compiler puts the lambda into the method, and reads what it captured out of the delegate.
     [MethodImpl(OnTheStack)]
     private static string CapturedNextToItem(Order order, Customer customer)
@@ -1082,6 +1101,21 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static int FirstOfNewArray(Order order, Customer spare, Table table, int number) =>
         table.Taken.Result.Owner.Level + new[] { order.Customer, spare }[0].Level + number;
+
+    // The compiler does not read back what it has just stored in the array, nor the array from the struct or the object that has it.
+    [MethodImpl(OnTheStack)]
+    private static string ItemOfSegment(Order order)
+    {
+        var names = new ArraySegment<string>(["abc", order.Customer.Name], 1, 1);
+        return "" + names[0].ToUpperInvariant();
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string ItemOfKeptArray(Node node)
+    {
+        node.Nodes = [new Node(), node.Next];
+        return "" + node.Nodes[1].Name;
+    }
 
     // The runtime compiles a task's code for each struct. Only the one of the cards returned the value.
     [MethodImpl(OnTheStack)]

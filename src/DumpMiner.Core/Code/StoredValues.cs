@@ -25,7 +25,7 @@ internal sealed class StoredValues(ExpressionReader expressions)
         {
             // What leads to itself, as in a loop, stores nothing more.
             _found[read] = [];
-            var search = new Search(expressions, read);
+            var search = new Search(expressions, this, read);
             _found[read] = found = search.IsCut ? null : [.. search.Values, .. InStructs(read)];
         }
 
@@ -41,18 +41,28 @@ internal sealed class StoredValues(ExpressionReader expressions)
     private sealed class Search
     {
         private readonly ExpressionReader _expressions;
+        private readonly StoredValues _stored;
         private readonly CodePlace _read;
 
         // The object or the array that is read, and what leads to it.
         private readonly List<CodePlace> _holders = [];
 
-        public Search(ExpressionReader expressions, CodePlace read)
+        // What the code put where it reads that object or array from: a new array in a field of the struct that gives its items.
+        private readonly List<CodePlace> _put = [];
+
+        public Search(ExpressionReader expressions, StoredValues stored, CodePlace read)
         {
             _expressions = expressions;
+            _stored = stored;
             _read = read;
             for (CodePlace? at = HolderOf(read); at is { } holder && _holders.Count < MaxCalls * MaxCalls; at = HolderOf(_holders[^1]))
             {
                 _holders.Add(Origin(holder));
+            }
+
+            for (CodePlace? at = HolderOf(read); at is { } place && _put.Count < MaxCalls && Put(Source(place)) is { } put; at = put)
+            {
+                _put.Add(Origin(put));
             }
 
             int before = Math.Clamp(read.Expression.At, 0, read.Scope.Flow.Method.Operations.Count - 1);
@@ -66,6 +76,14 @@ internal sealed class StoredValues(ExpressionReader expressions)
         public List<CodePlace> Values { get; } = [];
 
         public bool IsCut { get; private set; }
+
+        // What the code stored where an expression is read from, or what the getter reads that it calls.
+        private CodePlace? Put(CodePlace place) => place.Expression switch
+        {
+            ILField or ILElement when _stored.Before(place) is [var only] => only,
+            ILCall { Creates: false } call when _expressions.Enter(place.Scope, call) is { } getter && ExpressionReader.Returned(getter).ToArray() is [var only] => only,
+            _ => null,
+        };
 
         private static CodePlace? HolderOf(CodePlace place) => place.Expression switch
         {
@@ -116,10 +134,13 @@ internal sealed class StoredValues(ExpressionReader expressions)
             _ => null,
         };
 
-        private bool IsHolder(CodeScope scope, ILExpression expression) => _holders is [var holder, ..] && IsSame(holder, Origin(new CodePlace(scope, expression)));
+        private bool IsHolder(CodeScope scope, ILExpression expression) =>
+            _holders is [var holder, ..] && Origin(new CodePlace(scope, expression)) is var origin && (IsSame(holder, origin) || _put.Exists(p => IsSame(p, origin)));
 
         private bool IsGiven(CodeScope scope, ILCall call) => _holders.Count > 0
-            && (call.Creates && _holders.Exists(h => IsSame(h, new CodePlace(scope, call))) || call.Arguments.Any(a => Origin(new CodePlace(scope, a)) is var given && _holders.Exists(h => IsSame(h, given))));
+            && (call.Making is { } made && LeadsToRead(new CodePlace(scope, made)) || call.Arguments.Any(a => LeadsToRead(Origin(new CodePlace(scope, a)))));
+
+        private bool LeadsToRead(CodePlace place) => _holders.Exists(h => IsSame(h, place)) || _put.Exists(p => IsSame(p, place));
 
         private static bool IsSame(CodePlace left, CodePlace right) => (left.Expression, right.Expression) switch
         {
@@ -130,6 +151,13 @@ internal sealed class StoredValues(ExpressionReader expressions)
         // The expression that an object comes from: the operation that makes it, or where it was read.
         private CodePlace Origin(CodePlace place)
         {
+            CodePlace source = Source(place);
+            return source.Expression is ILCall { Creates: true } or ILOther ? source : _expressions.Simplify(source);
+        }
+
+        // The same as the code has it, with a getter that it calls and not what that reads.
+        private CodePlace Source(CodePlace place)
+        {
             for (int step = 0; step < MaxSteps; step++)
             {
                 _expressions.Step();
@@ -138,7 +166,7 @@ internal sealed class StoredValues(ExpressionReader expressions)
                     ILConversion { Boxes: false, Value: var value } => place.With(value),
                     ILCast { Value: var value } => place.With(value),
                     ILAddress { Of: var of } => place.With(of),
-                    ILArgument { Index: 0 } when place.Scope.Caller is { } caller && caller.Flow.CallAt(place.Scope.CalledAt) is { Creates: true } made => new CodePlace(caller, made),
+                    ILArgument { Index: 0 } when place.Scope.Caller is { } caller && caller.Flow.CallAt(place.Scope.CalledAt)?.Making is { } made => new CodePlace(caller, made),
                     ILArgument argument when ExpressionReader.Sources(place) is [null] => place.Scope.Passed(argument.Index),
                     ILLocal when ExpressionReader.Sources(place) is [{ } only] => only,
                     _ => null,
@@ -151,7 +179,7 @@ internal sealed class StoredValues(ExpressionReader expressions)
                 place = next;
             }
 
-            return place.Expression is ILCall { Creates: true } or ILOther ? place : _expressions.Simplify(place);
+            return place;
         }
 
         private const int MaxSteps = 16;

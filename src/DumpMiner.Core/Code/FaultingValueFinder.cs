@@ -106,13 +106,20 @@ internal sealed class FaultingValueFinder
                 break;
             case "System.ArgumentNullException":
                 // Read as an object: ClrMD can describe the field without its type, and ReadStringField then throws. A name
-                // that the dump lacks is not the same as no name.
+                // that the dump lacks, or has only the first characters of, is not the same as no name or another one.
                 if (!exception.AsObject().TryReadObjectField("_paramName", out ClrObject parameter) || parameter is { IsNull: false, Type: not { IsString: true } })
                 {
                     return null;
                 }
 
-                finder.Guarded(parameter.IsNull ? null : parameter.AsString());
+                string? name = parameter.IsNull ? null : parameter.AsString();
+                IMemoryReader memory = session.Target.DataReader;
+                if (!parameter.IsNull && (!memory.Read(parameter.Address + (ulong)memory.PointerSize, out int length) || length != name?.Length))
+                {
+                    return null;
+                }
+
+                finder.Guarded(name);
                 break;
             default:
                 finder.Unwrapped();

@@ -76,6 +76,22 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
             if (text.Type?.IsString == true && ir.DataTarget.DataReader.Read(text.Address + 8, out int length) && length is > 1 and < 4096) { away.Add((text.Address + 14, text.Address + 12 + 2UL * (ulong)length)); texts++; }
         Console.WriteLine($"{texts} texts");
     }
+    if (o.Contains("lengths") || o.Contains("elements") || o.Contains("members") || o.Contains("members2"))
+    {
+        // Objects that a page of memory ends in: without the length of each array, each second element, or a part of each object.
+        int parts = 0;
+        foreach (var held in ir.Heap.EnumerateObjects())
+        {
+            if (parts > 9000 || held.Type is not { IsFree: false, IsString: false, Name: { } called } type) continue;
+            if (!called.Contains("DumpMiner.CrashPrograms") && called is not ("System.Int32[]" or "System.String[]" or "System.Int64[]")) continue;
+            if (held.IsArray && o.Contains("lengths")) { away.Add((held.Address + 8, held.Address + 16)); parts++; }
+            if (held.IsArray && o.Contains("elements") && type.ComponentType?.IsObjectReference == true)
+                for (int i = 1, n = Math.Min(held.AsArray().Length, 16); i < n; i += 2) { ulong at = held.Address + type.ElementsOffset + 8UL * (ulong)i; away.Add((at, at + 8)); parts++; }
+            if (!held.IsArray && held.Size > 24 && o.Contains("members")) { away.Add((held.Address + 16, held.Address + 24)); parts++; }
+            if (!held.IsArray && held.Size >= 24 && o.Contains("members2")) { away.Add((held.Address + 8, held.Address + 16)); parts++; }
+        }
+        Console.WriteLine($"{parts} parts of objects");
+    }
     foreach (string page in o.Where(static x => x.StartsWith("p:"))) { ulong p = Convert.ToUInt64(page[2..], 16); away.Add((p, p + 4096)); }
     if (o.Contains("meta") || o.Contains("metaall")) foreach (var module in rt.EnumerateModules()) if (module.MetadataAddress != 0 && (o.Contains("metaall") || (module.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))) { away.Add((module.MetadataAddress, module.MetadataAddress + module.MetadataLength)); Console.WriteLine($"{module.MetadataAddress:x} {module.MetadataLength:x} {module.Name}"); }
     if (o.Contains("fields"))

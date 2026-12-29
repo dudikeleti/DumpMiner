@@ -172,7 +172,7 @@ public sealed record MethodReport
             };
         }
 
-        (ClrMethod method, MethodFoundBy foundBy) = runtime.GetMethodByHandle(address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
+        (ClrMethod method, MethodFoundBy foundBy) = ClrCode.MethodDescribedAt(runtime, address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
             : ClrCode.MethodAt(runtime, address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
             : throw UnknownMethodException.At(session, address);
         (MethodIL? il, string? ilNote, byte[]? body) = MethodBodyReader.ReadWithBody(session, method);
