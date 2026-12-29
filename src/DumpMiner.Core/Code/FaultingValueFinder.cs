@@ -369,13 +369,19 @@ internal sealed class FaultingValueFinder
 
         // What else the instruction can be of: a value that another statement, of which the map can have given it to this one, got from
         // the same place. Of a statement that the method comes to only after this one the code before the instruction would tell, but not
-        // that the value is of another call of the same method.
+        // that the value is of another call of the same method, nor of one that the compiler put the code of there as well.
         List<FaultingCandidate> Elsewhere(FaultingCandidate agreed)
         {
             bool tellsLater = failing.Native is { IsWhole: true } && Native?.OfCalls.Any(r => !_returning.Is(agreed.Place, r)) != true;
             return uses([.. (_calls.Method(failing) ?? []).Where(o => o.IsMisplaced)]).Candidates
-                .FindAll(c => c.Shape != Agreement.Contradicts && c.Origin == Agreement.Agrees && (!tellsLater || IsLeftOut(agreed, c)));
+                .FindAll(c => c.Shape != Agreement.Contradicts && c.Origin == Agreement.Agrees && (!tellsLater || IsLeftOut(agreed, c) || AreOfCalls(agreed.Place, c.Place)));
         }
+
+        // Whether two values are not the same one, and each is what a call returned, or was read from that.
+        bool AreOfCalls(CodePlace first, CodePlace second) => IsOfCall(first) && IsOfCall(second) && !_expressions.Simplify(first).Is(_expressions.Simplify(second));
+
+        bool IsOfCall(CodePlace place) => _expressions.Simplify(place) is { Expression: var read } simple
+            && (read is ILCall { Creates: false } || (read is ILField { Target: { } target } && IsOfCall(simple.With(target))));
     }
 
     // Whether the value that an operation needs is sure to be there: it was just made, or the way to the operation found that it

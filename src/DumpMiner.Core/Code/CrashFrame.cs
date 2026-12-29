@@ -255,13 +255,18 @@ internal sealed class CrashFrame
     // when the instruction is the one that reads it last.
     private DacVariable? Found(ILExpression variable)
     {
-        if (InFrame(Live, variable) is not { } found || (found.IsEnding && (found.Register is not { } last || Stop < 0 || !Native!.Reads(Stop, last))))
+        if (InFrame(Live, variable) is not { } found || (found.IsEnding && (found.Register is not { } last || Stop < 0 || !Native!.Reads(Stop, last) || !IsBrought(variable, last))))
         {
             return null;
         }
 
         return found.Register is { } register && IsOverwritten(variable, register) ? null : found;
     }
+
+    // Whether the code came to the instruction that failed with a variable in a register. A place can also end there because the
+    // code does that stands before it in memory, such as the way back to the start of a loop, which jumps elsewhere.
+    private bool IsBrought(ILExpression variable, int register) => _marked is null
+        || Native!.Before(Stop).All(b => Native.Instructions[b] is not { Length: > 1, IP: var address } || InFrame(_marked(address), variable)?.Marked == register);
 
     private static DacVariable? InFrame(DacFrame? frame, ILExpression variable) => variable switch
     {
