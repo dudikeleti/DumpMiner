@@ -182,8 +182,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 // Of a register with a small number, only the lowest byte is sure to be what the code put there.
                 return value.Now is { } now && (byte)now != (byte)number ? Agreement.Contradicts : Agreement.Unknown;
             case ILCast { Value: var inner, OrNull: var orNull }:
-                // The helper does not tell for which cast it was called.
-                return value.Kind == NativeValueKind.Returned && IsCastHelper(value.Target) ? Agreement.Fits
+                // The helper does not tell for which cast it was called, and the dump can lack what the call leads to.
+                return value.Kind == NativeValueKind.Returned && (IsCastHelper(value.Target) || value.Target is { Method: null, Helper: null }) ? Agreement.Fits
                     : orNull && value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees
                     : Part(place, inner, value, depth);
             case ILCall { Creates: true, Method: var constructor }:
@@ -334,6 +334,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             : caller.Flow.CallAt(place.Scope.CalledAt) is { Creates: true, Method: { OfStruct: false } constructor } ? Created(caller, constructor, value)
             : Agreement.Unknown));
 
+        // Code that took over from other code has what that left of the variable, whatever wrote it before.
+        if (value is { Kind: NativeValueKind.Passed, Home: { } home } && place.Scope.Caller is null)
+        {
+            found = Best([found, place.Scope.Frame.IsHome(home, place.Expression) switch { true => Agreement.Agrees, false => Agreement.Contradicts, null => Agreement.Unknown }]);
+        }
+
         // A call that has the address of the variable can have written it, or not: which of its values it has now is not told.
         return found == Agreement.Contradicts && value.Kind == NativeValueKind.Exposed && place.Scope.Flow.IsAddressed(place.Expression) ? Agreement.Unknown : found;
     }
@@ -409,9 +415,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     private static Agreement Argument(CodeScope scope, int index, NativeValue value)
     {
-        if (value.Kind != NativeValueKind.Passed)
+        if (value is not { Kind: NativeValueKind.Passed, Home: null })
         {
-            return IsFound(value) ? Agreement.Contradicts : Agreement.Unknown;
+            return IsFound(value) || value.Home is not null ? Agreement.Contradicts : Agreement.Unknown;
         }
 
         if (Register(scope, index) is not { } register)
@@ -1005,7 +1011,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         // A number is written into the code, and so is where the runtime keeps a string of the program's.
         Agreement Constant(object constant, NativeValue got) => got is not { Kind: NativeValueKind.Constant, Now: { } now } ? Agreement.Unknown
-            : (constant is long number ? (int)now == (int)number : (runtime.Heap.GetObject(now) is { IsValid: true, Type.IsString: true } text ? text.AsString() : null) is { } written ? written == (constant as string) : null as bool?) switch
+            : constant switch { long number => (int)now == (int)number, string text => IsText(now, text), _ => null as bool? } switch
             {
                 true => Agreement.Agrees,
                 false => Agreement.Contradicts,
@@ -1015,6 +1021,28 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         static bool MayBeStruct(DeclaredType type) => type.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.MVar;
 
         static bool IsPlain(DeclaredType type) => type.Kind is not (ClrElementType.Struct or ClrElementType.Float or ClrElementType.Double);
+    }
+
+    // Whether the string at an address is a text; null when what the dump has of it does not tell. ClrMD gives the characters that
+    // are there, as if they were all.
+    private bool? IsText(ulong address, string text)
+    {
+        IMemoryReader memory = runtime.DataTarget.DataReader;
+        ulong start = address + (ulong)memory.PointerSize;
+        if (runtime.Heap.GetObject(address) is not { IsValid: true, Type.IsString: true } || !memory.Read(start, out int length))
+        {
+            return null;
+        }
+
+        if (length != text.Length)
+        {
+            return false;
+        }
+
+        ReadOnlySpan<byte> expected = MemoryMarshal.AsBytes(text.AsSpan());
+        Span<byte> there = new byte[expected.Length];
+        int read = memory.Read(start + sizeof(int), there);
+        return !expected[..read].SequenceEqual(there[..read]) ? false : read == there.Length ? true : null;
     }
 
     /// <summary>Whether a call in the native code made an object: one that reached the runtime's own code, and passed it nothing but a type first.</summary>

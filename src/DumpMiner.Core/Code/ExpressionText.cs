@@ -90,6 +90,13 @@ internal sealed partial class ExpressionText(SourceLines sources)
                 return Text(place, converted, depth + 1);
             case ILCall when Awaited(place.With(expression)) is { } awaited:
                 return $"(await {Text(awaited, awaited.Expression, depth + 1)})";
+            // The compiler reads an inline array by methods that it makes for that.
+            case ILCall { Method: { Type: "<PrivateImplementationDetails>", Name: "InlineArrayAsSpan" or "InlineArrayAsReadOnlySpan" }, Arguments: [var buffer, ..] }:
+                return Text(place, buffer, depth + 1);
+            case ILCall { Method: { Type: "<PrivateImplementationDetails>", Name: "InlineArrayElementRef" or "InlineArrayElementRefReadOnly" }, Arguments: [var buffer, var position] }:
+                return $"{Text(place, buffer, depth + 1)}[{Text(place, position, depth + 1)}]";
+            case ILCall { Method: { Type: "<PrivateImplementationDetails>", Name: "InlineArrayFirstElementRef" or "InlineArrayFirstElementRefReadOnly" }, Arguments: [var buffer] }:
+                return $"{Text(place, buffer, depth + 1)}[0]";
             case ILCall { Method: var method, Arguments: var arguments }:
                 string on = method.IsStatic || arguments.IsEmpty ? ShortName(method.Type) : Text(place, arguments[0], depth + 1);
                 IEnumerable<string> rest = arguments.Skip(method.IsStatic ? 0 : 1).Select(a => Text(place, a, depth + 1));

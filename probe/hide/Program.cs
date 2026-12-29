@@ -68,6 +68,14 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
                 if (table != 0 && ir.GetTypeByMethodTable(table) is { } type && (o.Contains("structs") ? type.IsValueType : !running.Contains(table) && at++ % 2 == k)) { away.Add((table, table + 64)); types++; }
         Console.WriteLine($"{types} types");
     }
+    if (o.Contains("texts"))
+    {
+        // All but the first character of each string of the programs' code.
+        int texts = 0;
+        foreach (var segment in ir.Heap.Segments.Where(static x => x.Kind is GCSegmentKind.Frozen or GCSegmentKind.Pinned)) foreach (var text in segment.EnumerateObjects())
+            if (text.Type?.IsString == true && ir.DataTarget.DataReader.Read(text.Address + 8, out int length) && length is > 1 and < 4096) { away.Add((text.Address + 14, text.Address + 12 + 2UL * (ulong)length)); texts++; }
+        Console.WriteLine($"{texts} texts");
+    }
     foreach (string page in o.Where(static x => x.StartsWith("p:"))) { ulong p = Convert.ToUInt64(page[2..], 16); away.Add((p, p + 4096)); }
     if (o.Contains("meta") || o.Contains("metaall")) foreach (var module in rt.EnumerateModules()) if (module.MetadataAddress != 0 && (o.Contains("metaall") || (module.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))) { away.Add((module.MetadataAddress, module.MetadataAddress + module.MetadataLength)); Console.WriteLine($"{module.MetadataAddress:x} {module.MetadataLength:x} {module.Name}"); }
     if (o.Contains("fields"))

@@ -44,9 +44,10 @@ public sealed class CrashShapeTests
         Assert.Equal(shape.Sources.Count == 0 ? 0 : 1, shape.Sources.Count(static s => s.Key));
         Assert.Equal(shape.Sources.Count > 0 || shape.Expression is not null, shape.Value != MissingValue.None);
 
-        // A call has what it passes after the name.
+        // A call has what it passes after the name, and what reads an item is written without one.
         string? expression = shape.Expression is { } full && full.EndsWith(')') ? full[..full.LastIndexOf('(')] : shape.Expression;
-        Assert.True(expression is null || shape.Sources.Where(static s => s.Key).All(s => expression.EndsWith(s.Name[Math.Max(s.Name.LastIndexOf('.'), 0)..], StringComparison.Ordinal)), shape.Expression);
+        Assert.True(expression is null || shape.Sources.Where(static s => s.Key).All(s => s.Kind == SourceKind.Return && expression.EndsWith(']')
+            || expression.EndsWith(s.Name[Math.Max(s.Name.LastIndexOf('.'), 0)..], StringComparison.Ordinal)), shape.Expression);
     }
 
     [Theory]
