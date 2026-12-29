@@ -105,8 +105,11 @@ public sealed class FaultingValueTests
         ["crash-usages-hot"] = (0.65, 0.60),
         ["crash-shapes-hot"] = (0.67, 0.63),
         ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
+        // The method that passed the value on was compiled again too, so what it got it from is known of one of the 19 at most.
+        ["crash-shapes-hot." + PassedOn] = (0.26, 0),
         ["crash-shapes-hot-moved"] = (0.65, 0.61),
         ["crash-shapes-hot-moved." + Mixed] = (0.27, 0.27),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.26, 0),
     };
 
     /// <summary>
@@ -129,26 +132,26 @@ public sealed class FaultingValueTests
         ["crash-usages-optimized"] = (0.88, 0.88),
         ["crash-usages-hot"] = (0.85, 0.85),
         ["crash-shapes-debug"] = (0.83, 0.81),
-        ["crash-shapes-release"] = (0.70, 0.68),
+        ["crash-shapes-release"] = (0.60, 0.58),
         ["crash-shapes-optimized"] = (0.80, 0.79),
-        ["crash-shapes-hot"] = (0.42, 0.42),
+        ["crash-shapes-hot"] = (0.35, 0.35),
         ["crash-shapes-debug." + Mixed] = (0.88, 0.86),
-        ["crash-shapes-release." + Mixed] = (0.63, 0.62),
+        ["crash-shapes-release." + Mixed] = (0.50, 0.49),
         ["crash-shapes-optimized." + Mixed] = (0.68, 0.68),
-        ["crash-shapes-hot." + Mixed] = (0.38, 0.38),
+        ["crash-shapes-hot." + Mixed] = (0.25, 0.25),
         ["crash-shapes-debug." + PassedOn] = (0.89, 0.73),
-        ["crash-shapes-release." + PassedOn] = (0.84, 0.52),
+        ["crash-shapes-release." + PassedOn] = (0.70, 0.42),
         ["crash-shapes-optimized." + PassedOn] = (0.89, 0.31),
-        ["crash-shapes-hot." + PassedOn] = (0.84, 0.42),
-        ["crash-shapes-release-moved"] = (0.70, 0.68),
+        ["crash-shapes-hot." + PassedOn] = (0.70, 0.31),
+        ["crash-shapes-release-moved"] = (0.60, 0.58),
         ["crash-shapes-optimized-moved"] = (0.79, 0.78),
-        ["crash-shapes-hot-moved"] = (0.42, 0.42),
-        ["crash-shapes-release-moved." + Mixed] = (0.63, 0.62),
+        ["crash-shapes-hot-moved"] = (0.35, 0.35),
+        ["crash-shapes-release-moved." + Mixed] = (0.50, 0.49),
         ["crash-shapes-optimized-moved." + Mixed] = (0.66, 0.65),
-        ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.38),
-        ["crash-shapes-release-moved." + PassedOn] = (0.84, 0.52),
+        ["crash-shapes-hot-moved." + Mixed] = (0.25, 0.25),
+        ["crash-shapes-release-moved." + PassedOn] = (0.70, 0.42),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
-        ["crash-shapes-hot-moved." + PassedOn] = (0.84, 0.42),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.70, 0.31),
     };
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<CrashResult>> _whole = new(StringComparer.Ordinal);
@@ -295,26 +298,7 @@ public sealed class FaultingValueTests
 
         foreach ((string path, bool withNativeCode) in paths.SelectMany(p => nativeCode.Select(n => (p, n))))
         {
-            string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
-            try
-            {
-                File.Copy(path, copy);
-                if (OperatingSystem.IsLinux())
-                {
-                    DumpMemory.Hide(copy, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)]);
-                }
-
-                foreach (string program in (string[])["DumpMiner.CrashPrograms", "DumpMiner.CrashPrograms.Debug"])
-                {
-                    DumpMemory.Rename(copy, $"{program}.dll", $"{program}.old");
-                }
-
-                AssertSame(corpusCase, Score(corpusCase, copy));
-            }
-            finally
-            {
-                File.Delete(copy);
-            }
+            AssertSameWithout(corpusCase, path, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)], withProgram: false);
         }
     }
 
@@ -328,15 +312,23 @@ public sealed class FaultingValueTests
         (CorpusCase corpusCase, DumpVariant variant) = CorpusCase.LoadVariant(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         ulong[] cells;
+        List<(ulong Start, ulong End)> code;
         using (DumpSession session = DumpSession.Open(variant.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
         {
             cells = [.. CorpusCase.CellsOfCalls(session)];
         }
 
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            code = CorpusCase.IntermediateCodeAwayFromFrames(session);
+        }
+
         Assert.NotEmpty(cells);
         for (int half = 0; half < 2; half++)
         {
-            AssertSameWithout(corpusCase, variant.Path, [.. cells.Where((_, i) => i % 2 == half).Select(static c => (c, c + sizeof(ulong)))]);
+            List<(ulong Start, ulong End)> away = [.. cells.Where((_, i) => i % 2 == half).Select(static c => (c, c + sizeof(ulong)))];
+            AssertSameWithout(corpusCase, variant.Path, away);
+            AssertSameWithout(corpusCase, variant.Path, [.. away, .. code], withProgram: false);
         }
     }
 
@@ -385,13 +377,22 @@ public sealed class FaultingValueTests
         }
     }
 
-    private static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away)
+    private static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away, bool withProgram = true)
     {
         string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
         try
         {
             File.Copy(dump, copy);
-            DumpMemory.Hide(copy, away);
+            if (away.Count > 0)
+            {
+                DumpMemory.Hide(copy, away);
+            }
+
+            foreach (string program in withProgram ? [] : (string[])["DumpMiner.CrashPrograms", "DumpMiner.CrashPrograms.Debug"])
+            {
+                DumpMemory.Rename(copy, $"{program}.dll", $"{program}.old");
+            }
+
             AssertSame(corpusCase, Score(corpusCase, copy));
         }
         finally

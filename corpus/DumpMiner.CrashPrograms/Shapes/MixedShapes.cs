@@ -143,6 +143,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(TurnedThird), () => TurnedThird(Pair(3)), Return("Walker.Turn").AsKey()) with { Expression = "walker.Turn(1).Turn(2).Turn(3)" },
         Null(nameof(MarkedInLambda), () => MarkedInLambda(new(1)), Return("Walker.Mark").AsKey()) with { Expression = "walker.Mark(1)" },
         Null(nameof(PastOfPartner), () => PastOfPartner(Pair(2)), Return("Walker.Past").AsKey()) with { Expression = "walker.Partner.Past(2)" },
+        Null(nameof(PastPartnerTwice), () => PastPartnerTwice(Pair(2)), Return("Walker.Past").AsKey()) with { Expression = "walker.Partner.Past(2)" },
         Null(nameof(SentFirst), () => SentFirst(new(1)), Return("Walker.Send").AsKey()) with { Expression = "walker.Send(1)" },
         Null(nameof(SentSecond), () => SentSecond(new(2)), Return("Walker.Send").AsKey()) with { Expression = "walker.Send(1).Send(2)" },
         Null(nameof(ReachedFirst), () => ReachedFirst(new(1)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Reach(1)" },
@@ -189,6 +190,9 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
+        Null(nameof(ReadAfterNumberText), () => ReadAfterNumberText(new Node { Next = new Node { Count = 5 } }), Field("Node.Prop").AsKey()),
+        Null(nameof(WithinNextStair), () => WithinNextStair(new Stair(2)), Argument("from", "Stair.Past"), Return("Stair.get_Item").AsKey()),
+        Null(nameof(WithinGetter), () => WithinGetter(new Closet(null)), Field("Closet._latch").AsKey()),
     ];
 
     // Of two calls of one method, one on what the other returned, either can return the null. The compiler can put And and Build
@@ -328,6 +332,10 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static string PastOfPartner(Walker walker) => "" + walker.Partner.Past(2).Count();
 
+    // Where the code puts the null can be far from what reads the number.
+    [MethodImpl(OnTheStack)]
+    private static string PastPartnerTwice(Walker walker) => "" + walker.Partner.Past(2).Past(3).Count();
+
     // The map gives the code of the call to the rest of the line, where nothing but the text is made.
     // Each call that the compiler puts here either makes an object, by a call of the runtime, or gives back null.
     [MethodImpl(OnTheStack)]
@@ -408,6 +416,25 @@ public sealed class MixedShapes : ShapeSet
         var counts = new Dictionary<Badge, int> { { badge, node.Count } };
         return counts.Count;
     }
+
+    // The code for a negative number is behind the rest, right after a call that only throws.
+    [MethodImpl(OnTheStack)]
+    private static string ReadAfterNumberText(Node node)
+    {
+        if (node.Next != null)
+        {
+            s_total += node.Next.Count.ToString().Length;
+        }
+
+        return "" + node.Prop.Name;
+    }
+
+    // Optimized code has these methods in it, and fails there and not on what they returned.
+    [MethodImpl(OnTheStack)]
+    private static string WithinNextStair(Stair stair) => "" + Stair.Past(stair["to"], 7).Number;
+
+    [MethodImpl(OnTheStack)]
+    private static string WithinGetter(Closet closet) => "" + closet.Pin.Name;
 
     private static int Known(Node value) => value == null ? 0 : 1;
 
@@ -2323,6 +2350,37 @@ public class Dial : ISpinning
 
         return "" + dial.Next.Count;
     }
+}
+
+public sealed class Stair(int number)
+{
+    public Stair Above;
+    public int Number = number;
+
+    public Stair this[string name]
+    {
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        get => name.Length == Number ? null : this;
+    }
+
+    public static Stair Past(Stair from, int number) => number == from.Number ? null : from.Above;
+}
+
+public sealed class Closet(Latch latch)
+{
+    private readonly Latch _latch = latch;
+
+    public Pin Pin => _latch.Pin;
+}
+
+public sealed class Latch
+{
+    public Pin Pin;
+}
+
+public sealed class Pin
+{
+    public string Name;
 }
 
 public sealed class Badge

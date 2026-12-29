@@ -103,7 +103,7 @@ internal sealed class NativeFlow(
             if (instruction is { MemoryBase: Iced.Intel.Register.None, MemoryIndex: Iced.Intel.Register.None, MemoryDisplacement64: < NativeFaults.NullPage and var fixedAt })
             {
                 // The compiler knew that the value is null, as of a readonly field that was null when it compiled.
-                return (new NativeValue { Kind = NativeValueKind.Constant, Now = 0 }, (long)fixedAt);
+                return (NativeValue.Null, (long)fixedAt);
             }
 
             if (NativeCode.Number(instruction.MemoryBase) is not { } register)
@@ -395,32 +395,37 @@ internal sealed class NativeFlow(
         List<NativeValue> values = [];
         HashSet<int> seen = [];
         Stack<int> open = new([index]);
+
+        // Calls that may never come back: what the place held on the way through one comes last.
+        Stack<int> thrown = [];
+        bool isUnsure = false;
         bool fromStart = false;
         bool isOwn = !place.IsRegister && place.Address < End;
         bool isCleared = isOwn;
 
         // Of a part of the code, the rest can jump to any of its instructions, with another value.
         bool fromElsewhere = !code.IsWhole && !(place.IsRegister && ownRegisters);
-        while (open.TryPop(out int at))
+        while (open.Count > 0 || thrown.Count > 0)
         {
+            if (!open.TryPop(out int at))
+            {
+                // When no other way leads there, the call returns.
+                isUnsure |= values.Count > 0 || fromStart || fromElsewhere || thrown.Count > 1;
+                Follow(thrown.Pop());
+                continue;
+            }
+
             fromStart |= at == 0 && code.HasStart;
             fromElsewhere |= at == 0 && !code.HasStart;
             foreach (int before in code.Before(at))
             {
-                if (!seen.Add(before))
+                if (!isUnsure && code.MayNotReturn(before, at))
                 {
-                    continue;
-                }
-
-                if (Writes(before, place))
-                {
-                    NativeValue written = Written(before, place, depth + 1);
-                    values.Add(written);
-                    isCleared = isCleared && written is { Kind: NativeValueKind.Constant, Now: 0 } && setsUp?.Invoke(code.Instructions[before].IP) == true;
+                    thrown.Push(before);
                 }
                 else
                 {
-                    open.Push(before);
+                    Follow(before);
                 }
             }
         }
@@ -430,29 +435,48 @@ internal sealed class NativeFlow(
             values.Add(isOwn ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null });
         }
 
-        if (fromElsewhere)
-        {
-            values.Add(NativeValue.Unknown);
-        }
-
         // What a method clears before its own code runs, and never writes, is of a struct that a call gets the address of.
-        NativeValue value = isCleared && Taken.Any(t => t < place.Address && place.Address - t < MaxStructBytes) ? NativeValue.Unknown : Either(values);
-        value = value with { Now = now ?? value.Now };
+        NativeValue shown = isCleared && Taken.Any(t => t < place.Address && place.Address - t < MaxStructBytes) ? NativeValue.Unknown : Either(values);
+        NativeValue value = fromElsewhere ? Either([shown, NativeValue.Unknown]) : shown;
+        value = value with { Now = now ?? value.Now, OnShownWays = now is null ? shown.Now ?? shown.OnShownWays : null };
         _resolved[(place, index)] = value;
         return value;
+
+        void Follow(int before)
+        {
+            if (!seen.Add(before))
+            {
+                return;
+            }
+
+            if (!Writes(before, place))
+            {
+                open.Push(before);
+                return;
+            }
+
+            NativeValue written = Written(before, place, depth + 1);
+            values.Add(isUnsure ? Unsure(written) : written);
+            isCleared = isCleared && written is { Kind: NativeValueKind.Constant, Now: 0 } && setsUp?.Invoke(code.Instructions[before].IP) == true;
+        }
+
+        static NativeValue Unsure(NativeValue value) => value with { IsUnsure = true, Choices = [.. value.Choices.Select(static c => c with { IsUnsure = true })] };
     }
 
     // One of several values, each once: a choice among choices is one among all of theirs.
     private static NativeValue Either(IEnumerable<NativeValue> values)
     {
-        List<NativeValue> distinct = [.. values.SelectMany(static v => v.Kind == NativeValueKind.Choice ? v.Choices : (IEnumerable<NativeValue>)[v])
-            .DistinctBy(static v => (v.Kind, v.At, v.Register, v.Displacement, Fixed: v.Kind == NativeValueKind.Constant ? v.Now : null))];
+        List<NativeValue> distinct = [.. values.SelectMany(static v => v.Kind == NativeValueKind.Choice ? v.Choices : (IEnumerable<NativeValue>)[v]).OrderBy(static v => v.IsUnsure)
+            .GroupBy(static v => (v.Kind, v.At, v.Register, v.Displacement, Fixed: v.Kind == NativeValueKind.Constant ? v.Now : null), static (_, same) => SameNow([.. same]))];
         return distinct switch
         {
             [var only] => only,
             [_, .. { Count: < MaxChoices }] => new NativeValue { Kind = NativeValueKind.Choice, Choices = [.. distinct] },
             _ => NativeValue.Unknown,
         };
+
+        // Of two values that nothing tells apart, what one of them was says nothing of the other.
+        static NativeValue SameNow(NativeValue[] same) => Array.TrueForAll(same, v => v.Now == same[0].Now) ? same[0] : same[0] with { Now = null };
     }
 
     // What the dump shows a place held where the instruction at a position started, when nothing wrote it from there on.
@@ -642,7 +666,7 @@ internal sealed class NativeFlow(
             case Mnemonic.Lea:
                 return Address(instruction, index, depth);
             case Mnemonic.Xor when instruction.Op1Kind == OpKind.Register && instruction.Op0Register == instruction.Op1Register:
-                return new NativeValue { Kind = NativeValueKind.Constant, Now = 0 };
+                return NativeValue.Null;
             case Mnemonic.Add or Mnemonic.Sub when IsImmediate(instruction.Op1Kind):
                 long added = (long)instruction.GetImmediate(1);
                 return Sum(Resolve(place, index, depth), null, 1, instruction.Mnemonic == Mnemonic.Add ? added : -added, index);
@@ -809,6 +833,9 @@ internal sealed record NativeValue
 {
     public static NativeValue Unknown { get; } = new() { Kind = NativeValueKind.Unknown };
 
+    /// <summary>The null that code puts in a register.</summary>
+    public static NativeValue Null { get; } = new() { Kind = NativeValueKind.Constant, Now = 0 };
+
     public required NativeValueKind Kind { get; init; }
 
     /// <summary>
@@ -816,6 +843,12 @@ internal sealed record NativeValue
     /// it when nothing can have written there since. Null when the dump does not show it.
     /// </summary>
     public ulong? Now { get; init; }
+
+    /// <summary>
+    /// The value on the ways to it that the code shows, also when code that the dump lacks can lead there with another one, so
+    /// that <see cref="Now"/> is not known. Null when it is not known there either, and where <see cref="Now"/> was read itself.
+    /// </summary>
+    public ulong? OnShownWays { get; init; }
 
     /// <summary>What an address starts from; null for a fixed one.</summary>
     public NativeValue? Base { get; init; }
@@ -849,6 +882,9 @@ internal sealed record NativeValue
     public int At { get; init; } = -1;
 
     public ImmutableArray<NativeValue> Choices { get; init; } = [];
+
+    /// <summary>Whether, of several values, it is one that only a way through a call leads to which may never return.</summary>
+    public bool IsUnsure { get; init; }
 
     /// <summary>The null that the code itself puts there, on one of the ways or on all; null when it does not.</summary>
     public NativeValue? CodeNull => this is { Kind: NativeValueKind.Constant, Now: 0 } ? this : Choices.FirstOrDefault(static c => c is { Kind: NativeValueKind.Constant, Now: 0 });

@@ -33,6 +33,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
     private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>?> _operations = [];
+    private readonly Dictionary<CrashFrame, bool> _mayThrow = [];
     private readonly Dictionary<ILFlow, List<(CodeScope, ILCall)>> _again = [];
 
     // Whether an object may compare by a delegate, which the program's code can have made.
@@ -316,6 +317,36 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     public static IReadOnlyList<CodePlace?> Sources(CodePlace place, Func<ILExpression, bool, bool>? impossible = null) => place.Expression is ILLocal or ILArgument
         ? [.. place.Scope.Flow.Values(place.Expression, Math.Max(place.Expression.At, 0), impossible).Select(v => v is null ? (CodePlace?)null : place.With(v))]
         : [];
+
+    /// <summary>
+    /// Whether an expression is the same value whichever way the code came to it: nothing in it chooses between values, so that
+    /// a way that the dump does not show brought no other one.
+    /// </summary>
+    public bool IsOneValue(CodePlace place) => IsOneValue(place, 0);
+
+    private bool IsOneValue(CodePlace place, int depth)
+    {
+        if (depth > MaxDepth)
+        {
+            return false;
+        }
+
+        return place.Expression switch
+        {
+            ILArgument or ILLocal => Sources(place) is [var only] && (only ?? Passed()) is { } from ? IsOneValue(from, depth + 1) : IsOwnArgument(),
+            ILField { Target: var target } => target is null || IsOneValue(place.With(target), depth + 1),
+            ILCall { Creates: true } or ILConstant => true,
+            ILOther { At: >= 0 and var made } => place.Scope.Flow.Method.Operations[made].Code == OpCodes.Newarr,
+
+            // The compiler can put the method here, and with it the ways that lead to what it returns.
+            ILCall call => Enter(place.Scope, call) is { } callee ? Returned(callee).ToArray() is [var returned] && IsOneValue(returned, depth + 1) : call is { IsOpen: false, Method.MayInline: false },
+            _ => false,
+        };
+
+        CodePlace? Passed() => place.Expression is ILArgument { Index: var index } ? place.Scope.Passed(index) : null;
+
+        bool IsOwnArgument() => place is { Expression: ILArgument, Scope.Caller: null } && Sources(place) is [null];
+    }
 
     /// <summary>
     /// The values that a field of a struct in a local variable can have: those that the struct's constructor and the methods
@@ -871,6 +902,17 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         }
 
         return found;
+    }
+
+    /// <summary>Whether the native code of a frame has, or may have, a call that only throws.</summary>
+    public bool MayThrow(CrashFrame frame)
+    {
+        if (!_mayThrow.TryGetValue(frame, out bool mayThrow))
+        {
+            _mayThrow[frame] = mayThrow = StatementOperations.MayThrow(Operations(frame), this);
+        }
+
+        return mayThrow;
     }
 
     // What a type parameter stands for, where the code that called its method names that.

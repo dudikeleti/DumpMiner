@@ -239,7 +239,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         int at = stack.Frames.Index().Where(f => ReferenceEquals(f.Item, frame)).Select(static f => f.Index).DefaultIfEmpty(-1).First();
         return at < 0 ? DumpValue.Unknown
             : Passed(at, argument) is not { } passed ? argument == 0 && Kept(at) is { } kept ? DumpValue.Reference(kept) : DumpValue.Unknown
-            : passed.Native?.Now is { } now && frame.Argument(argument, now) is { Kind: not DumpValueKind.Unknown } value ? value
+            : (passed.Native?.Now ?? (expressions.IsOneValue(passed.Place) ? passed.Native?.OnShownWays : null)) is { } now && frame.Argument(argument, now) is { Kind: not DumpValueKind.Unknown } value ? value
             : read(passed.Place);
     }
 

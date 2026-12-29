@@ -103,6 +103,16 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     public bool MayBeElsewhere(CrashFrame failing, ScopedOperation by) => by.Outermost is var (flow, needed)
         && (Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => o.Outermost.Index is var index && index != needed && !flow.Reaches(index, needed) && !flow.Reaches(needed, index))], expressions));
 
+    /// <summary>
+    /// Whether the code can have failed within a call that an expression has its value from: in a method that got the value, or an
+    /// object it was read from, and that the compiler can have put there without its code being read.
+    /// </summary>
+    /// <param name="place">The expression.</param>
+    /// <param name="value">What the failing instruction used.</param>
+    public bool MayBeWithin(CodePlace place, NativeValue value) => Holders(place).Any(h => h.Expression is ILCall { Creates: false } call
+        && (call.IsOpen ? expressions.MayGuess(h.Scope, call.Method) && expressions.Enter(h.Scope, call) is null : expressions.IsUnread(call.Method))
+        && call.Arguments.Any(a => origins.Match(h.With(a), value) >= Agreement.Fits));
+
     /// <summary>The operations that the failing instruction can be of: those of the whole method where the statement lacks what it is of; null when they are not known.</summary>
     /// <param name="failing">The frame whose instruction it is.</param>
     /// <param name="isNeeded">Tells what the instruction is of.</param>

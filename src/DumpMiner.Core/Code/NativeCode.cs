@@ -537,6 +537,21 @@ internal sealed class NativeCode
             || Enumerable.Range(0, instruction.OpCount).Any(o => instruction.GetOpKind(o) == OpKind.Register && instruction.GetOpRegister(o) == Register.RCX);
     }
 
+    /// <summary>
+    /// Whether an instruction is a call that may never come back to the one behind it, where the code can also get in another way.
+    /// The compiler puts any other code right behind the call of the runtime's method that throws, which the dump does not name.
+    /// </summary>
+    public bool MayNotReturn(int call, int next) => next == call + 1 && IsCall(call) && (!IsWhole || _before[next].Count > 1) && IsFixed(call)
+        && Target(call) is null or { Method: null, Helper: null };
+
+    // Whether a call always reaches the same address, and does not find it out by an object.
+    private bool IsFixed(int call)
+    {
+        Instruction instruction = Instructions[call];
+        return (instruction.Op0Kind == OpKind.Memory ? Number(instruction.MemoryBase) : instruction.Op0Kind == OpKind.Register ? Number(instruction.Op0Register) : null) is not { } by
+            || (call > 0 && Instructions[call - 1] is { Mnemonic: Mnemonic.Mov, Op0Kind: OpKind.Register, Op1Kind: OpKind.Immediate64 } loads && Number(loads.Op0Register) == by);
+    }
+
     /// <summary>The register that passes a call's argument, counting from 0 those that are no struct and no fraction; null for one passed on the stack.</summary>
     public int? Argument(int index) => index < _arguments.Length ? _arguments[index] : null;
 
