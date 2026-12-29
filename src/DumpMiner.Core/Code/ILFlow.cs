@@ -631,7 +631,7 @@ internal sealed class ILFlow
                 if (parameter < 0)
                 {
                     // A struct's constructor called on the variable makes its value; other methods of a struct may change it.
-                    return call.Method.IsConstructor ? (true, call with { Creates = true, Arguments = call.Arguments.RemoveAt(0) }, true) : default;
+                    return call.Making is { } made ? (true, made, true) : default;
                 }
 
                 return call.Method.Parameters[parameter] is { IsRef: true } passed ? (true, new ILWritten(index, call, i), passed.IsOut) : default;

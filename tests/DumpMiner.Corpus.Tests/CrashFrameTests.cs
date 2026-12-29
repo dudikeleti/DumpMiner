@@ -68,7 +68,7 @@ public sealed class CrashFrameTests
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers are read on x64 only.");
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         CrashFrame failing = Failing(session, "KeptOnStack");
-        Assert.SkipUnless(failing is { Live.ReadLocals: not null, Native: not null, Stop: >= 0 }, "The dump lacks the code of the method, or what the runtime keeps of it.");
+        Assert.SkipUnless(failing is { Live.ReadLocals: not null, Native.IsWhole: true, Stop: >= 0 }, "The dump lacks code of the method, or what the runtime keeps of it.");
 
         int register = NativeCode.Number(failing.Native!.Instructions[failing.Stop].MemoryBase)!.Value;
         Assert.True(failing.Live!.Registers.TryGet(register, out ulong value) && value == 0);

@@ -332,8 +332,9 @@ public sealed partial class AnalysisTests
         Assert.True(other.Length == 0, other);
         Assert.All(expectedUncounted.Keys.Intersect(actualUncounted.Keys), member =>
         {
-            // Two crashes can have the same member, and one of the runs name the value of one alone.
-            if (!isHot || (expectedUncounted[member].Except(actualUncounted[member]).Any() && actualUncounted[member].Except(expectedUncounted[member]).Any()))
+            // Two crashes can have the same member, and one of the runs find what held the value of one alone: a variable of an
+            // async method is a field of the state machine, and one of the method itself with runtime async.
+            if (expectedUncounted[member].Except(actualUncounted[member]).Any() && actualUncounted[member].Except(expectedUncounted[member]).Any())
             {
                 Assert.Equal(expectedUncounted[member], actualUncounted[member]);
             }

@@ -21,6 +21,10 @@ public sealed class FaultingValueTests
     // stack, and with it what the value was there.
     private const string PassedOn = "PassedOnShapes";
 
+    // And those that crash after a loop which ran so long that the runtime replaced their code meanwhile: the new code holds less of
+    // what was before the loop.
+    private const string LongLoop = "LongLoopShapes";
+
     /// <summary>
     /// The least share of a dump's crashes, by how their code was compiled, whose value must be named right and followed
     /// back to where it came from. Naming a wrong one is never allowed.
@@ -379,16 +383,17 @@ public sealed class FaultingValueTests
         }
     }
 
-    // The same with the first character alone of each text that is written in the code: the others can be on a page that the dump
-    // lacks, and what is there is not the text that a call was given.
+    // The same with the first character alone of each text that is written in the code, and without the length of the program's
+    // arrays: the rest of an object can be on a page that the dump lacks, and what is there is not all of the text.
     [Theory]
     [MemberData(nameof(Cases))]
-    public void What_was_null_is_never_named_wrong_from_the_first_characters_of_the_texts(string id)
+    public void What_was_null_is_never_named_wrong_from_the_start_of_the_texts_and_arrays(string id)
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
         CorpusCase corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         List<(ulong Start, ulong End)> texts = [];
+        List<(ulong Start, ulong End)> lengths = [];
         using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
         {
             foreach (ClrObject text in session.Runtime!.Heap.Segments.Where(static s => s.Kind is GCSegmentKind.Frozen or GCSegmentKind.Pinned).SelectMany(static s => s.EnumerateObjects()))
@@ -400,12 +405,18 @@ public sealed class FaultingValueTests
                     texts.Add((characters + sizeof(char), characters + ((ulong)length * sizeof(char))));
                 }
             }
+
+            foreach (ClrObject array in session.Runtime.Heap.EnumerateObjects().Where(static o => o.IsArray && (o.Type!.Name == "System.Int32[]" || (o.Type.ComponentType is { } type && CodeReader.IsOfProgram(type.Module)))))
+            {
+                lengths.Add((array.Address + sizeof(ulong), array.Address + sizeof(ulong) + sizeof(int)));
+            }
         }
 
         Assert.NotEmpty(texts);
+        Assert.NotEmpty(lengths);
         foreach (string dump in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
         {
-            AssertSameWithout(corpusCase, dump, texts);
+            AssertSameWithout(corpusCase, dump, [.. texts, .. lengths]);
         }
     }
 
@@ -495,7 +506,7 @@ public sealed class FaultingValueTests
     // The first of the tables that has a kind gives its floor; where none does, all must be named.
     private static void AssertNamed(CorpusCase corpusCase, List<CrashResult> crashes, Dictionary<string, (double Right, double Origin)>[] floors)
     {
-        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.Split('.')[0] is (Mixed or PassedOn) and var set ? $"{corpusCase.Scenario}.{set}" : corpusCase.Scenario))
+        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.Split('.')[0] is (Mixed or PassedOn or LongLoop) and var set ? $"{corpusCase.Scenario}.{set}" : corpusCase.Scenario))
         {
             int count = kind.Count();
             // A garbage collection brings what the code of a debug build holds up to date, so that it costs nothing there.

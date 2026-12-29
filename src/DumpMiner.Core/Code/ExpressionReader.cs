@@ -446,8 +446,19 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         int used = type.StartsWith("System.Collections.Generic.List<", StringComparison.Ordinal) ? from.ReadField<int>("_size")
             : type.StartsWith("System.Collections.", StringComparison.Ordinal) ? 0
             : elements.Length;
-        int[] missing = [.. Enumerable.Range(0, Math.Min(used, elements.Length)).Where(i => elements.GetObjectValue(i).IsNull).Take(2)];
-        return missing is [var only] ? only : null;
+        int? only = null;
+        for (int i = 0; i < Math.Min(used, elements.Length); i++)
+        {
+            // An element that the dump lacks can be the one as well.
+            if (!_memory.ReadPointer(array + found.Type.ElementsOffset + ((ulong)i * (ulong)_memory.PointerSize), out ulong element) || (element == 0 && only is not null))
+            {
+                return null;
+            }
+
+            only = element == 0 ? i : only;
+        }
+
+        return only;
     }
 
     /// <summary>What another field of the struct or the object that holds a field holds, by its name.</summary>
@@ -969,8 +980,8 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                 DumpValue held = change == LaterChange.Any ? DumpValue.Unknown : Held(place, depth);
                 return change == LaterChange.None || held is { Kind: DumpValueKind.Reference or DumpValueKind.Number, Bits: 0 } ? held : DumpValue.Unknown;
             case ILLength { Array: var measured }:
-                return Read(place.With(measured), depth + 1).Object is { } length && ObjectAt(length) is { IsArray: true } counted
-                    ? DumpValue.Number(counted.AsArray().Length) : DumpValue.Unknown;
+                return Read(place.With(measured), depth + 1).Object is { } counted && ObjectAt(counted) is { IsArray: true } && _memory.Read(counted + (ulong)_memory.PointerSize, out int length)
+                    ? DumpValue.Number(length) : DumpValue.Unknown;
             case ILCast { Value: var value } cast:
                 return Cast(Read(place.With(value), depth + 1), cast);
             case ILConversion { Value: var converted, Boxes: var boxes }:
