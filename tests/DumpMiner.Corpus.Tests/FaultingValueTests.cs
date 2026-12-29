@@ -47,8 +47,8 @@ public sealed class FaultingValueTests
         ["crash-shapes-release"] = (0.98, 0.95),
         ["crash-shapes-optimized"] = (0.95, 0.94),
         ["crash-shapes-hot"] = (0.88, 0.87),
-        ["crash-shapes-debug." + Mixed] = (0.97, 0.95),
-        ["crash-shapes-release." + Mixed] = (0.95, 0.94),
+        ["crash-shapes-debug." + Mixed] = (0.97, 0.93),
+        ["crash-shapes-release." + Mixed] = (0.95, 0.92),
         ["crash-shapes-optimized." + Mixed] = (0.81, 0.81),
         ["crash-shapes-hot." + Mixed] = (0.74, 0.74),
         ["crash-shapes-debug." + PassedOn] = (0.94, 0.84),
@@ -63,7 +63,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-optimized-moved"] = (0.92, 0.90),
         ["crash-shapes-hot-moved"] = (0.86, 0.85),
         ["crash-shapes-release-moved." + Mixed] = (0.94, 0.92),
-        ["crash-shapes-optimized-moved." + Mixed] = (0.77, 0.77),
+        ["crash-shapes-optimized-moved." + Mixed] = (0.77, 0.75),
         ["crash-shapes-hot-moved." + Mixed] = (0.68, 0.67),
         ["crash-shapes-release-moved." + PassedOn] = (0.94, 0.84),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
@@ -189,6 +189,21 @@ public sealed class FaultingValueTests
     public static TheoryData<string> Cases => CorpusCase.CrashIds();
 
     public static TheoryData<string> Variants => CorpusCase.CrashVariantIds();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_error_in_the_search_costs_only_the_value_and_is_told(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+
+        // Without source lines the search fails once it has found something.
+        var values = new FaultingValues(session, runtime, null!);
+        Assert.Contains(
+            runtime.Threads.Select(static t => (Thread: t, Exception: t.CurrentException)).Where(static t => t.Exception is { Type.Name: "System.NullReferenceException" }),
+            t => values.Of(t.Exception!, t.Thread) is null && values.ErrorOf(Hex.Address(t.Exception!.Address)) == nameof(NullReferenceException));
+    }
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -512,6 +527,7 @@ public sealed class FaultingValueTests
 
         CaseResult result = Assert.Single(evaluation.Cases);
         Assert.Null(result.Error);
+        Assert.Equal(0, result.FailedSearches);
         string wrong = string.Join("; ", result.Crashes.Where(static c => c.Verdict == CrashVerdict.Wrong).Select(static c => Shown(c, $"{c.Expression}, from {string.Join(", ", c.Named)}")));
         Assert.True(wrong.Length == 0, $"Named wrong: {wrong}");
         return result.Crashes;

@@ -215,6 +215,62 @@ public sealed class NativeCodeTests
         Assert.False(code.StepsOn(1, Rdi));
     }
 
+    [Fact]
+    public void Code_that_starts_in_another_frame_took_over_from_other_code()
+    {
+        NativeCode framed = Whole(static a =>
+        {
+            a.mov(rax, __[rbp]);
+            a.push(rax);
+            a.sub(rsp, 0x40);
+            a.mov(__[rsp + 0x118], rbx);
+            a.lea(rbp, __[rsp + 0x40]);
+            a.mov(rbx, __[rbp + 0xd0]);
+            a.ret();
+        });
+        NativeCode frameless = Whole(static a =>
+        {
+            a.sub(rsp, 0x28);
+            a.mov(__[rsp + 0x78], rbx);
+            a.mov(rbx, __[rsp + 0x60]);
+            a.ret();
+        });
+
+        Assert.True(framed.TakesOver);
+        Assert.True(frameless.TakesOver);
+    }
+
+    [Fact]
+    public void Code_that_pushes_what_it_keeps_was_called()
+    {
+        NativeCode framed = Whole(static a =>
+        {
+            a.push(rbp);
+            a.push(rbx);
+            a.push(rax);
+            a.lea(rbp, __[rsp + 0x10]);
+            a.mov(rbx, rdi);
+            a.mov(rax, __[rbp + 0x10]);
+            a.ret();
+        });
+        NativeCode leaf = Whole(static a =>
+        {
+            Label other = a.CreateLabel();
+            a.mov(eax, __dword_ptr[rdi + 8]);
+            a.test(eax, eax);
+            a.je(other);
+            a.mov(rbx, __[rbp + 0x10]);
+            a.Label(ref other);
+            a.ret();
+        });
+
+        Assert.False(framed.TakesOver);
+        Assert.False(leaf.TakesOver);
+
+        // The dump has the first instruction, and then only those from the last push on.
+        Assert.False(new NativeCode([framed.Instructions[0], .. framed.Instructions.Skip(2)], windows: false, static _ => null, isWhole: false, hasStart: true).TakesOver);
+    }
+
     private static NativeCode Whole(Action<Assembler> write)
     {
         (byte[] code, List<ulong> starts) = Assembled(write);

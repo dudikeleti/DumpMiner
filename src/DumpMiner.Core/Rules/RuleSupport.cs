@@ -143,19 +143,36 @@ internal static class RuleSupport
             .Select(static e => (e.Exception, e.Value!));
 
     /// <summary>
-    /// Evidence that what was null or zero for an exception was not looked for, as neither the dump nor this machine has the
-    /// code that would show it; none when it was.
+    /// Evidence that what was null or zero for the exceptions of a finding was not looked for, as neither the dump nor this
+    /// machine has the code that would show it, or that the search ended with an error of DumpMiner; none when it was.
     /// </summary>
-    public static string[] ValueNotSearched(RuleContext context, ExceptionDetail exception) => context.MissingFileOf(exception.Chain().Last()) is not { } file ? [] :
-    [
-        context.AddEvidence(new CounterEvidence
+    public static IEnumerable<string> ValueNotSearched(RuleContext context, params IReadOnlyList<ExceptionDetail> exceptions)
+    {
+        ExceptionDetail[] thrown = [.. exceptions.Select(static e => e.Chain().Last())];
+        string value = thrown[0].Type == "System.DivideByZeroException" ? "zero" : "null";
+        if (context.MissingFileOf(thrown[0]) is { } file)
         {
-            Title = $"What was {(exception.Chain().Last().Type == "System.DivideByZeroException" ? "zero" : "null")} was not looked for: neither the dump nor this machine has the code of {file}, which would show it",
-            Name = "values-not-looked-for",
-            Value = 1,
-            Unit = CounterUnit.Count,
-        }),
-    ];
+            yield return context.AddEvidence(new CounterEvidence
+            {
+                Title = $"What was {value} was not looked for: neither the dump nor this machine has the code of {file}, which would show it",
+                Name = "values-not-looked-for",
+                Value = 1,
+                Unit = CounterUnit.Count,
+            });
+        }
+
+        string[] errors = [.. thrown.Select(context.SearchErrorOf).OfType<string>()];
+        if (errors is [var error, ..])
+        {
+            yield return context.AddEvidence(new CounterEvidence
+            {
+                Title = string.Create(CultureInfo.InvariantCulture, $"What was {value} was not found{(thrown.Length > 1 ? $" for {errors.Length} of {thrown.Length} exceptions" : "")}: the search ended with an error in DumpMiner itself ({error})"),
+                Name = CounterEvidence.FailedSearches,
+                Value = errors.Length,
+                Unit = CounterUnit.Count,
+            });
+        }
+    }
 
     /// <summary>
     /// What to say when threads throw exceptions for a null or a zero and nothing was found out about it, as neither the

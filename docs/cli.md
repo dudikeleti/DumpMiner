@@ -2263,6 +2263,10 @@ exception, and gives for each scenario, OS and runtime the share of crashes wher
 - what it named is true, but not the place that a reader needs (`incomplete`), or
   it named nothing (`silent`).
 
+A search that ended with an error in DumpMiner itself names nothing too. `eval` lists
+the dumps with such an error (`failedSearches`), and its exit code is then 1, as for
+a rule that failed.
+
 When the labels also say of the other objects of the type how many are without the
 value, and what those have in common, `eval` compares that with what
 [DM0015](rules/DM0015.md) says. A comparison is `right` when every number is and it

@@ -175,7 +175,7 @@ internal sealed class ExceptionInFlightRule : IRule
                 .. RuleSupport.ReasonArguments(reason, exceptionIds[0]),
             ],
             subjects: [.. throwing.Select(t => Subject.Thread(t.Thread.ManagedThreadId)), .. new[] { Subject.Type(detail.Type), thrower }.Concat(handledIn).Concat(reason.Subjects).Distinct()],
-            evidenceIds: [threadsId, .. exceptionIds, .. stackIds, .. RuleSupport.ValueNotSearched(context, detail)],
+            evidenceIds: [threadsId, .. exceptionIds, .. stackIds, .. RuleSupport.ValueNotSearched(context, [.. throwing.Select(static t => t.Exception.Exception)])],
             messageFormat: RuleSupport.WithReason(format, reason),
             doubt: handledIn is [] ? Doubt(throwing.Select(static t => t.Exception), "exceptions were") : null);
     }

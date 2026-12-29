@@ -146,6 +146,14 @@ public static class MarkdownReport
                 .. Rows("development", values.Development, static s => s.Development),
                 .. Rows("held out", values.HeldOut, static s => s.HeldOut),
             ]);
+        if (cases.Any(static c => c.FailedSearches > 0))
+        {
+            output.WriteLine("### Failed searches");
+            output.WriteLine();
+            output.WriteLine("The search ended with an error in DumpMiner itself, which counts as silent above.");
+            output.WriteLine();
+            Table(output, ["Case", "Crashes"], cases.Where(static c => c.FailedSearches > 0).Select(static c => (string[])[c.Case, c.FailedSearches.ToString(C)]));
+        }
 
         output.WriteLine("### Not named right");
         output.WriteLine();

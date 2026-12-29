@@ -743,7 +743,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                 return pointed.With(of);
             case ILAddress { Of: var of } address:
                 CodePlace held = Simplify(place.With(of), depth + 1);
-                return held.With(address with { Of = held.Expression });
+                return held.With(address with { At = PositionIn(held.Scope, place), Of = held.Expression });
             // What a state machine's field holds is found in the code of the state machine alone.
             case ILField { Target: { } target, Field.OfStateMachine: false } field:
                 CodePlace holder = Simplify(place.With(target), depth + 1);
@@ -752,13 +752,13 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                 return new CodePlace(scope, element with { At = PositionIn(scope, place), Array = array, Indexes = [.. indexes] });
             case ILLength length:
                 CodePlace measured = Simplify(place.With(length.Array), depth + 1);
-                return measured.With(length with { Array = measured.Expression });
+                return measured.With(length with { At = PositionIn(measured.Scope, place), Array = measured.Expression });
             case ILCast cast:
                 CodePlace inner = Simplify(place.With(cast.Value), depth + 1);
-                return inner.With(cast with { Value = inner.Expression });
+                return inner.With(cast with { At = PositionIn(inner.Scope, place), Value = inner.Expression });
             case ILCall call:
                 CodePlace? given = GivenBack(place, call, depth);
-                return given ?? (Together(place, call.Arguments, depth) is var (from, arguments) ? new CodePlace(from, call with { Arguments = [.. arguments] }) : place);
+                return given ?? (Together(place, call.Arguments, depth) is var (from, arguments) ? new CodePlace(from, call with { At = PositionIn(from, place), Arguments = [.. arguments] }) : place);
             default:
                 return place;
         }
@@ -806,10 +806,10 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         foreach (CodePlace returned in Returned(callee))
         {
             CodePlace simple = Simplify(returned, depth + 1);
-            if (simple.Expression is ILField { Target: null })
+            if (simple.Expression is ILField { Target: null } shared)
             {
                 // A static field is the same wherever it is read.
-                simple = simple with { Scope = place.Scope };
+                simple = place.With(shared with { At = PositionIn(place.Scope, simple) });
             }
 
             if (ReferenceEquals(simple.Scope, callee) || (simple.Expression is not (ILField or ILElement or ILArgument or ILLocal) && returned.Expression.Unconverted is not ILArgument)

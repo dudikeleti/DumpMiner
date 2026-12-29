@@ -69,6 +69,7 @@ internal static class CaseScorer
                 Counts = Applies(r.Outcome) ? CountRule(r, labels, findings, hits, toleratedHits) : new Counts(),
             })],
             Crashes = CrashScorer.Score(labels, report),
+            FailedSearches = (int)report.Evidence.Values.OfType<CounterEvidence>().Where(static e => e.Name == CounterEvidence.FailedSearches).Sum(static e => e.Value),
         };
     }
 
@@ -84,6 +85,7 @@ internal static class CaseScorer
         Expected = [],
         Rules = [],
         Crashes = [],
+        FailedSearches = 0,
     };
 
     /// <summary>

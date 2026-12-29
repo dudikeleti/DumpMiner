@@ -137,6 +137,37 @@ internal sealed class NativeCode
     public bool HasStart { get; }
 
     /// <summary>
+    /// Whether the code starts like code that takes over from other code of the method while that runs a loop: it uses the frame of
+    /// that, and the registers that the method keeps for its caller, without having pushed them itself.
+    /// </summary>
+    public bool TakesOver
+    {
+        get
+        {
+            int pushed = Volatile | 1 << X64Registers.Rsp;
+            for (int i = 0; HasStart && i < Instructions.Count && (i == 0 || Instructions[i].IP == Instructions[i - 1].NextIP); i++)
+            {
+                Instruction instruction = Instructions[i];
+                if (instruction is { Mnemonic: Mnemonic.Push, Op0Kind: OpKind.Register } && Number(instruction.Op0Register) is { } register)
+                {
+                    pushed |= 1 << register;
+                }
+                else if ((_writes[i].Registers & ~pushed) != 0 || (Number(instruction.MemoryBase) is { } by && (pushed & 1 << by) == 0))
+                {
+                    return true;
+                }
+
+                if (instruction.FlowControl != FlowControl.Next)
+                {
+                    return false;
+                }
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
     /// The instructions that compare eight bytes, but for those with a small number; null when these are not all of the method's
     /// instructions.
     /// </summary>
