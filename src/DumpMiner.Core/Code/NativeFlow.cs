@@ -625,7 +625,7 @@ internal sealed class NativeFlow(
         if (code.IsCall(index))
         {
             // A struct of two registers comes back in rax and, but on Windows, in rdx.
-            return place is { IsRegister: true, Register: Rax or Rdx }
+            return place is { IsRegister: true, Register: Rax or Rdx } && !code.ReturnsNothing(index)
                 ? new NativeValue { Kind = NativeValueKind.Returned, Target = code.Target(index), LooksUp = LooksUp(instruction, index, depth), At = index, Displacement = place.Register == Rax ? 0 : sizeof(ulong) }
                 : place.IsRegister ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Exposed, Target = code.Target(index), At = index };
         }

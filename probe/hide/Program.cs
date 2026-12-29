@@ -9,20 +9,22 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
     Console.WriteLine($"version {rt.ClrInfo.Version} n={session.Runtime.ClrInfo.ModuleInfo.FileName}"); var frames = rt.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method is not null).ToArray();
     ulong[] stops = [.. frames.Select(static f => f.InstructionPointer).Distinct().Order()];
     // w:<seed>:<most>: each stop keeps its own number of bytes before and after it.
-    string[] window = o.FirstOrDefault(static x => x.StartsWith("w:"))?.Split(':');
-    ulong Win(ulong stop, int side) => window is null ? Kept : 15 + ((stop * 0x9E3779B97F4A7C15UL + (ulong)(int.Parse(window[1]) * 2 + side) * 0xC2B2AE3D27D4EB4FUL) >> 33) % ulong.Parse(window[2]);
+    string[] window = o.FirstOrDefault(static x => x.StartsWith("w:") || x.StartsWith("f:"))?.Split(':');
+    ulong Win(ulong stop, int side) => window is null ? Kept : window[0] == "f" ? ulong.Parse(window[side]) : 15 + ((stop * 0x9E3779B97F4A7C15UL + (ulong)(int.Parse(window[1]) * 2 + side) * 0xC2B2AE3D27D4EB4FUL) >> 33) % ulong.Parse(window[2]);
     if (o.Contains("code") || window is not null) foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
     {
         ulong from = start;
         foreach (ulong stop in stops.Where(s => s - start < size)) { ulong b = Win(stop, 1), a = Win(stop, 2); if (stop - b > from) away.Add((from, stop - b)); from = Math.Max(from, stop + a); }
         if (from < start + size) away.Add((from, start + size));
     }
+    // A minidump does not tell where the IL and all of the types are: the heap dump of the same process does.
+    using DumpSession whole = Path.GetFileName(args[0]) == "dump.mini.dmp" ? DumpSession.Open(Path.Combine(Path.GetDirectoryName(args[0]), "dump.dmp"), new DumpOpenOptions(), default) : null; var ir = whole?.Runtime ?? rt;
     if (o.Contains("il"))
     {
         HashSet<ulong> run = [.. frames.Select(static f => f.Method.MethodDesc)]; HashSet<(ulong, int)> kept = [.. frames.Where(f => f.Method.Type is not null).Select(static f => (f.Method.Type.Module.Address, f.Method.MetadataToken))]; int bodies = 0;
-        foreach (var module in rt.EnumerateModules().Where(static x => x.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))
+        foreach (var module in ir.EnumerateModules().Where(static x => x.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))
             foreach (var (table, _) in module.EnumerateTypeDefToMethodTableMap())
-                if (rt.GetTypeByMethodTable(table) is { } type) foreach (var method in type.Methods)
+                if (ir.GetTypeByMethodTable(table) is { } type) foreach (var method in type.Methods)
                     if (!kept.Contains((module.Address, method.MetadataToken)) && method.GetILInfo() is { Address: not 0, Length: > 0 } il && il.Length < 100000) { away.Add((il.Address, il.Address + (ulong)il.Length)); bodies++; }
         Console.WriteLine($"il {bodies}");
     }
@@ -59,21 +61,21 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
     }
     if (o.Any(static x => x is "structs" or "todd" or "teven"))
     {
-        // The method tables of the program's structs, or of each second type of it.
-        int at = 0, k = o.Contains("todd") ? 1 : 0, types = 0;
-        foreach (var module in rt.EnumerateModules().Where(static x => x.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))
+        // The method tables of the program's structs, or of each second type of it that has no method on a stack.
+        HashSet<ulong> running = [.. frames.Where(static f => f.Method.Type is not null).Select(static f => f.Method.Type.MethodTable)]; int at = 0, k = o.Contains("todd") ? 1 : 0, types = 0;
+        foreach (var module in ir.EnumerateModules().Where(static x => x.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))
             foreach (var (table, _) in module.EnumerateTypeDefToMethodTableMap())
-                if (table != 0 && rt.GetTypeByMethodTable(table) is { } type && (o.Contains("structs") ? type.IsValueType : at++ % 2 == k)) { away.Add((table, table + 64)); types++; }
+                if (table != 0 && ir.GetTypeByMethodTable(table) is { } type && (o.Contains("structs") ? type.IsValueType : !running.Contains(table) && at++ % 2 == k)) { away.Add((table, table + 64)); types++; }
         Console.WriteLine($"{types} types");
     }
     foreach (string page in o.Where(static x => x.StartsWith("p:"))) { ulong p = Convert.ToUInt64(page[2..], 16); away.Add((p, p + 4096)); }
     if (o.Contains("meta") || o.Contains("metaall")) foreach (var module in rt.EnumerateModules()) if (module.MetadataAddress != 0 && (o.Contains("metaall") || (module.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))) { away.Add((module.MetadataAddress, module.MetadataAddress + module.MetadataLength)); Console.WriteLine($"{module.MetadataAddress:x} {module.MetadataLength:x} {module.Name}"); }
     if (o.Contains("fields"))
     {
-        nint lib = FieldRecords.LibraryOf(rt); int types = 0;
-        foreach (var module in rt.EnumerateModules()) foreach (var (table, _) in module.EnumerateTypeDefToMethodTableMap())
+        nint lib = FieldRecords.LibraryOf(ir); int types = 0;
+        foreach (var module in ir.EnumerateModules()) foreach (var (table, _) in module.EnumerateTypeDefToMethodTableMap())
         {
-            if (table == 0 || rt.GetTypeByMethodTable(table) is not { } type || DacProcess.MethodTableAt(lib, table) is not { FirstField: not 0 and var first }) continue;
+            if (table == 0 || ir.GetTypeByMethodTable(table) is not { } type || DacProcess.MethodTableAt(lib, table) is not { FirstField: not 0 and var first }) continue;
             int count = type.Fields.Count(f => f.ContainingType == type) + type.StaticFields.Length + type.ThreadStaticFields.Length;
             if (count > 0) { away.Add((first, first + 16UL * (ulong)count)); types++; }
         }

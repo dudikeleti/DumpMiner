@@ -19,4 +19,5 @@ for c in e['cases']:
         if any(key in q or g in q for q in named) or any(l in ' '.join(named) or 'captured '+l.split()[0] in named for l in k[m]['locals']): r+=1; continue
         bad.append((m,x.get('expression'),named,k[m]))
 print(f"{sys.argv[3]}: {n} crashes, {r} right, {s} silent, {len(bad)} other")
-for m,x,named,kk in bad[:12]: print('  ',m,'named',x,named,'| key',kk['key'],kk['locals'],'\n      ',kk['body'].replace('\n        ','\n       '))
+# Every wrong name is printed, as many of them can be one difference in wording; what the program does, for the first ones.
+for i,(m,x,named,kk) in enumerate(bad): print('  ',m,'named',x,named,'| key',kk['key'],kk['locals'],'' if i>=12 else '\n       '+kk['body'].replace('\n        ','\n       '))

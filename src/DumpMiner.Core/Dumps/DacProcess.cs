@@ -1015,10 +1015,14 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    private static ulong Mapped(nint sos, ulong module, uint token)
+    /// <summary>
+    /// What a library, an <c>ISOSDacInterface</c>, says that a module maps one of its tokens to: the method descriptor of a
+    /// method, the method table of a type; 0 when the map holds none, or when the dump lacks it.
+    /// </summary>
+    internal static ulong Mapped(nint sos, ulong module, uint token)
     {
-        ulong methodDesc;
-        return ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodDescFromToken])(sos, module, token, &methodDesc) == S_OK ? methodDesc : 0;
+        ulong mapped;
+        return ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodDescFromToken])(sos, module, token, &mapped) == S_OK ? mapped : 0;
     }
 
     /// <summary>

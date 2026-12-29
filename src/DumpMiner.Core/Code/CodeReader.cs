@@ -21,9 +21,12 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
     private readonly Dictionary<ulong, ModuleSources> _sources = [];
     private readonly Dictionary<(ulong Module, int Token), ILMethod?> _methods = [];
     private readonly Dictionary<ulong, ILMethod?> _running = [];
+
+    // The same by the definition: what a small dump has of the methods on the stack, it has nowhere else.
+    private readonly Dictionary<(ulong Module, int Token), ILMethod> _found = [];
     private readonly Dictionary<(ulong Module, int Token, int Method), CodeMember?> _members = [];
     private readonly Dictionary<(ulong Module, int Type, int Token, int Method), CodeMember?> _ofStructs = [];
-    private readonly Dictionary<(ulong Module, int Token), ulong> _loaded = [];
+    private readonly Dictionary<(ulong Module, int Token), ClrType?> _loaded = [];
     private readonly Dictionary<(ulong Module, int Token), bool> _oneLayout = [];
     private readonly Dictionary<(CodeMember Called, ulong Module, TypeDefinitionHandle Type), CodeMember?> _overrides = [];
     private DerivedClasses? _derived;
@@ -41,6 +44,10 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
                     ? Create(method.Type.Module, reader, handle, code)
                     : null;
             _running.Add(method.MethodDesc, read);
+            if (read is not null)
+            {
+                _found.TryAdd((read.Module.Address, read.Token), read);
+            }
         }
 
         return read;
@@ -85,7 +92,7 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
             _methods.Add(key, read);
         }
 
-        return read;
+        return read ?? _found.GetValueOrDefault(key);
     }
 
     /// <summary>Where the parts of a module are read from.</summary>
@@ -414,13 +421,13 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
     private ClrType? Loaded(ClrModule module, TypeDefinitionHandle type)
     {
         var key = (module.Address, MetadataTokens.GetToken(type));
-        if (!_loaded.TryGetValue(key, out ulong methodTable))
+        if (!_loaded.TryGetValue(key, out ClrType? loaded))
         {
-            methodTable = module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(m => m.Token == key.Item2).MethodTable;
-            _loaded.Add(key, methodTable);
+            loaded = ModuleTypes.TypeOf(module, key.Item2);
+            _loaded.Add(key, loaded);
         }
 
-        return methodTable == 0 ? null : runtime.GetTypeByMethodTable(methodTable);
+        return loaded;
     }
 
     /// <summary>

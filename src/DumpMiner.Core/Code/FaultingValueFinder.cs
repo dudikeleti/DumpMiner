@@ -490,12 +490,27 @@ internal sealed class FaultingValueFinder
         _refused = true;
         int program = Program();
         int last = program < 0 ? _stack.Frames.Count - 1 : program;
+        bool known = false;
         for (int i = 0; i <= Math.Min(last + 3, _stack.Frames.Count - 1) && Found is null; i++)
         {
+            // The name is of the first method that has such a parameter. Those that called it can have one too, which is the same
+            // value only where the method called has it as well. The program's own check can name a parameter of the method that
+            // called it, which is one of the program too.
+            if (known && (i > last || !HasParameter(_stack.Frames[i - 1].Flow, parameter)))
+            {
+                return;
+            }
+
+            if (i > last && !CrashStack.IsProgram(_stack.Frames[i]))
+            {
+                continue;
+            }
+
             // The code that throws, or calls what throws, runs where a value was found to be null.
             CrashFrame frame = _stack.Frames[i];
             NativeValue? tested = frame.NativeFlow?.FoundZero().FirstOrDefault()?.WhenMissing();
             bool decided = string.IsNullOrEmpty(parameter) || Named(parameter, i, tested);
+            known |= HasParameter(frame.Flow, parameter) || _calls.Stopped(i).Any(o => HasParameter(o.Scope.Flow, parameter));
             if (Found is null && i <= last)
             {
                 // Up to .NET 9 the runtime itself takes a lock, and its exception names no parameter: a lock has only one.
@@ -503,22 +518,29 @@ internal sealed class FaultingValueFinder
                 List<(ScopedOperation By, ILExpression Passed)> refused = [];
                 foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(i))
                 {
-                    if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && operation.Scope.IsProgram)) is { } passed)
+                    if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && operation.Scope.IsProgram)) is { } passed && !_expressions.IsNumber(operation.Place(passed)))
                     {
                         refused.Add((operation, passed));
                     }
                 }
 
+                known |= refused.Count > 0;
                 Native = tested ??= refused is [var (by, first), ..] ? _calls.Given(i, by, first)?.WhenMissing() : null;
                 Decide([.. refused.Select(r => Weigh(r.By, r.Passed, i, Agreement.Agrees, tested))], i, proven: true, named: !string.IsNullOrEmpty(parameter));
             }
 
+            // A method of the framework that has no such parameter and is not told a name ran one that has, which its code does not tell.
             Native = Found is null ? null : Native ?? tested;
-            if (Found is null && !decided)
+            if (Found is null && (!decided || (!known && i < last && !IsTold(frame) && _calls.MayHide(frame))))
             {
                 return;
             }
         }
+
+        static bool IsTold(CrashFrame frame) => frame.Method.Name?.StartsWith("Throw", StringComparison.Ordinal) == true || frame.Method.Type.Name?.Contains("+<", StringComparison.Ordinal) == true
+            || frame.Flow?.Method.Member.Parameters.Any(static p => p.Type.Kind == ClrElementType.String) == true;
+
+        static bool HasParameter(ILFlow? flow, string? parameter) => flow is not null && parameter is not null && IndexOf(flow.Method.Member, parameter) is not null;
     }
 
     // The parameters of that name of a frame's method and of those whose code can be in it. False when what is known of them
@@ -532,7 +554,7 @@ internal sealed class FaultingValueFinder
         foreach (IGrouping<CodeScope, ScopedOperation> operations in _calls.Stopped(at).GroupBy(static o => o.Scope))
         {
             CodeScope scope = operations.Key;
-            if (IndexOf(scope.Flow.Method, parameter) is not { } index || !CanRefuse(scope.Flow))
+            if (IndexOf(scope.Flow.Method.Member, parameter) is not { } index || !CanRefuse(scope.Flow))
             {
                 continue;
             }
@@ -540,7 +562,14 @@ internal sealed class FaultingValueFinder
             foreach (int use in scope.Caller is not null ? [0] : frame.LacksMap || shared ? operations.Select(static o => o.Index) : [operations.First().Index])
             {
                 var argument = new ILArgument(use, index);
-                FaultingCandidate candidate = Weigh(new CodePlace(scope, argument), at, Agreement.Agrees, tested);
+                var place = new CodePlace(scope, argument);
+                if (_expressions.IsNumber(place))
+                {
+                    // A number is never null, also where the parameter can be of any type.
+                    continue;
+                }
+
+                FaultingCandidate candidate = Weigh(place, at, Agreement.Agrees, tested);
                 if (candidate.Missing == true || candidate.Origin == Agreement.Agrees || (candidate.Missing is null && Refuses(operations, argument)))
                 {
                     candidates.Add(candidate);
@@ -596,8 +625,7 @@ internal sealed class FaultingValueFinder
         if (ofLibrary)
         {
             // A method of the library names its own parameter.
-            int position = call.Method.Parameters.Index().Where(p => p.Item.Name == parameter).Select(static p => p.Index).DefaultIfEmpty(-1).First();
-            return position < 0 ? null : call.Argument(position + (call.Method.IsStatic ? 0 : 1));
+            return IndexOf(call.Method, parameter) is { } position ? call.Argument(position) : null;
         }
 
         // A guard of the program's own is told the name with the value.
@@ -1118,8 +1146,9 @@ internal sealed class FaultingValueFinder
         return -1;
     }
 
-    private static int? IndexOf(ILMethod method, string parameter) =>
-        method.Member.Parameters.Index().Where(p => p.Item.Name == parameter).Select(p => (int?)(p.Index + (method.Member.IsStatic ? 0 : 1))).FirstOrDefault();
+    // The argument, counting this, that a method names so.
+    private static int? IndexOf(CodeMember method, string parameter) =>
+        method.Parameters.Index().Where(p => p.Item.Name == parameter).Select(p => (int?)(p.Index + (method.IsStatic ? 0 : 1))).FirstOrDefault();
 
     private static bool IsHelper(CrashFrame frame, string method) => frame.Method.Name == method && frame.Method.Type.Name == "Internal.Runtime.CompilerHelpers.ThrowHelpers";
 }

@@ -26,8 +26,11 @@ one dump $w,il dump-nofile nofile > "$t/o7" & one dump il whole-nofile nofile > 
 one dump odd dump-odd > "$t/oc" & one dump even dump-even > "$t/od" & one dump.mini odd mini-odd > "$t/oe" & one dump.mini even mini-even > "$t/of" & wait
 one dump metaall dump-meta > "$t/og" & one dump.mini metaall mini-meta > "$t/oh" & one dump structs dump-structs > "$t/oi" & one dump mix mix-other > "$t/oj" & wait
 case $m in release) n=60;; debug) n=120;; optimized) n=200;; *) n=400;; esac
-one dump ${w/code/w:$s:$n} dump-win > "$t/ok" & one dump.mini ${w/code/w:$s:$n} mini-win > "$t/ol" & wait
-cat "$t"/o[1-9a-l]; for d in dump-win mini-win dump-meta mini-meta dump-structs mix-other dump-odd dump-even mini-odd mini-even dump mix dump.mini dump-part mini-part mini-fields mini-basics mini-maps dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
+one dump ${w/code/w:$s:$n} dump-win > "$t/ok" & one dump.mini ${w/code/w:$s:$n} mini-win > "$t/ol" & one dump.mini il mini-il nofile > "$t/om" & one dump.mini $w,il mini-il-part nofile > "$t/on" & wait
+b=$((s * 7 + n / 7)); near() { echo "${w/code/f:$((16 + (b + $1 * 14) % 56)):$((20 + b % 40))}"; } # windows that all start as many bytes before the stop
+one dump.mini $(near 0) mini-near0 > "$t/op" & one dump.mini $(near 1) mini-near1 > "$t/oq" & one dump.mini $(near 2) mini-near2 > "$t/or" & one dump $(near 3) dump-near > "$t/os" & wait
+one dump.mini structs mini-structs > "$t/ot" & one dump.mini todd mini-todd > "$t/ou" & one dump.mini teven mini-teven > "$t/ov" & one dump todd dump-todd > "$t/ow" & wait # without some of the program's types
+cat "$t"/o[1-9a-w]; for d in mini-structs mini-todd mini-teven dump-todd mini-near0 mini-near1 mini-near2 dump-near mini-il mini-il-part dump-win mini-win dump-meta mini-meta dump-structs mix-other dump-odd dump-even mini-odd mini-even dump mix dump.mini dump-part mini-part mini-fields mini-basics mini-maps dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
 for d in dump dump.mini; do [ -f "$t/c/$c/$d.dmp" ] || { echo "no $d of $m"; continue; }; mkdir -p "$t/e/$c"; cp "$t/c/$c/labels.json" "$t/e/$c/"; mv "$t/c/$c/$d.dmp" "$t/e/$c/dump.dmp"
 $cli eval "$t/e" --format json > "$t/$m.$d.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d.json" "$t/k.json" "$g $s $f $m $d" | cut -c1-600; j="$j $t/$m.$d.json"
 $py probe/fuzz/nofile.py "$t/e/$c/dump.dmp"; $cli eval "$t/e" --format json > "$t/$m.$d-nofile.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d-nofile.json" "$t/k.json" "$g $s $f $m $d-nofile" | cut -c1-600; j="$j $t/$m.$d-nofile.json"; rm -r "$t/e"; done; rm -r "$t/c"; done

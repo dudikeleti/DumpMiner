@@ -180,6 +180,10 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(SwungOnce), () => SwungOnce(Dial.Row(), null, new Dial { Next = new() }, 0), Argument("spare").AsKey(), Argument("near", "Dial.Swing")),
         Null(nameof(DrivenByOther), () => DrivenByOther(new Gear { Next = new BigGear() }, null, 2), Field("Gear.Next").AsKey(), Argument("near", "Gear.Drive"), Argument("near", "BigGear.Drive")),
         NullArgument(nameof(AskedOfSecond), () => AskedOfSecond(new Node { Pair = new Pair { Right = new Node() } }), Argument("value", nameof(Sure)), Field("Node.Prop").AsKey()),
+        Null(nameof(ItemBeforeStruct), () => ItemBeforeStruct(new Node { Nodes = new Node[2] }, new Big { Ref = new Node { Name = "a" } }, 1), Element("Node.Nodes[1]").AsKey()),
+        NullArgument(nameof(KeptByBadge), () => KeptByBadge(new Badge { Number = 1 }, new Node()), Argument("value", "System.String.Contains"), Field("Badge.Front").AsKey()),
+        NullArgument(nameof(CountedByBadge), () => CountedByBadge(new Badge { Number = 1 }, new Node()), Argument("value", "System.String.Contains"), Field("Badge.Front").AsKey()),
+        NullArgument(nameof(AskedForBadge), () => AskedForBadge(null, new Badge { Number = 1 }), Argument("value", "System.String.Contains"), Field("Badge.Front").AsKey()),
         NullArgument(nameof(SearchedAfterSet), () => SearchedAfterSet(new Node { Next = new Node() }, new Node()), Argument("value", "System.String.Contains"), Field("Node.Name").AsKey()),
         Null(nameof(KeptOverAwait), () => KeptOverAwait(new Node { Next = new Node(), Nodes = [new Node { Numbers = [1] }] }).GetAwaiter().GetResult(), Field("Node.Name").AsKey()),
         Null(nameof(ReadAfterAwait), () => ReadAfterAwait(new(2), [new Stall { Last = new() }]).GetAwaiter().GetResult(), Field("Walker.Partner").AsKey()),
@@ -202,6 +206,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(PassedToAndFro), () => { Shuttle[] row = Shuttle.Row(6); PassedToAndFro(row[1], row[3], 5); }, Argument("by", "Shuttle.Return"), Field("Shuttle.Next").AsKey()),
         Null(nameof(LappedAfterCheck), () => LappedAfterCheck(Shuttle.Row(3)[0], 1, 100), Argument("from", "MixedShapes.Lap").AsKey(), Field("Shuttle.Next")) with { Expression = "from" },
         Null(nameof(HandedInTurn), () => HandedInTurn(new Shuttle { Next = new() }, null, 1), Argument("by", "Shuttle.Turn").AsKey(), Argument("last", "Shuttle.Turn"), Argument("last")) with { Expression = "by" },
+        Null(nameof(HandedByObject), () => HandedByObject(new BigGear { Next = new BigGear() }, new Gear(), null, 1), Argument("by", "BigGear.Swap").AsKey(), Argument("last", "BigGear.Swap"), Argument("last")) with { Expression = "by" },
         Null(nameof(ClimbedAgain), () => ClimbedAgain(new Ladder(118), 1), Return("Ladder.Climb").AsKey()) with { Expression = "ladder.Climb(\"118\")" },
         Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
@@ -446,6 +451,33 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static string AskedOfSecond(Node node) => "" + Known(node.Next) + Sure(node.Pair.Right.Prop).Small;
 
+    // A minidump can have the code from the check of the index on, but not what that loaded.
+    [MethodImpl(OnTheStack)]
+    private static string ItemBeforeStruct(Node node, Big big, int at) => "" + node.Nodes[at].Count + big.Ref.Name.Length;
+
+    // The method that asks has a parameter of the same name, which may be null.
+    [MethodImpl(OnTheStack)]
+    private static string AskedForBadge(string value, Badge badge)
+    {
+        int code = badge.GetHashCode();
+        return value + code;
+    }
+
+    // What asks the key for its hash code has a parameter named value as well, which may be null, or be zero.
+    [MethodImpl(OnTheStack)]
+    private static int KeptByBadge(Badge badge, Node node)
+    {
+        var kept = new Dictionary<Badge, Node> { { badge, node.Next } };
+        return kept.Count;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static int CountedByBadge(Badge badge, Node node)
+    {
+        var counts = new Dictionary<Badge, int> { { badge, node.Count } };
+        return counts.Count;
+    }
+
     private static int Known(Node value) => value == null ? 0 : 1;
 
     private static Node Sure(Node value) => value ?? throw new ArgumentNullException(nameof(value));
@@ -653,6 +685,10 @@ public sealed class MixedShapes : ShapeSet
     // of one parameter is the other one there.
     [MethodImpl(OnTheStack)]
     private static string HandedInTurn(Shuttle by, Shuttle last, int times) => "" + Shuttle.Turn(times, by, last);
+
+    // The same of a method that runs by the object, which the compiler has seen to be of one type always.
+    [MethodImpl(OnTheStack)]
+    private static string HandedByObject(Gear gear, Gear by, Gear last, int times) => "" + gear.Swap(times, by, last);
 
     // The loop gets its first object in the register that the parameter has, so the place of the parameter ends where the loop
     // starts. What goes back to there, with the object of the next round in that register, is far from it. The new object keeps
@@ -2543,12 +2579,27 @@ public class Gear
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static string Pass(Gear first, int left, Gear near, Gear far) => left > 0 ? near.Drive(left - 1, first.Next, near) : "" + far.Tag.Trim() + far.Teeth.Length;
 
+    public virtual string Swap(int left, Gear by, Gear last) => "" + left + by.Tag + last.Tag;
+
     public virtual string Drive(int left, Gear near, Gear far) => left > 0 ? near.Next.Turn(left - 1, Next, near.Next) : $"{near.Teeth[0]} {far.Tag.ToUpperInvariant()}";
 }
 
 public sealed class BigGear : Gear
 {
     public override string Drive(int left, Gear near, Gear far) => base.Drive(left, near, far);
+
+    public override string Swap(int left, Gear by, Gear last)
+    {
+        if (left > 0)
+        {
+            return Next.Swap(left - 1, last, by);
+        }
+
+        string text = "";
+        text += by.Tag.ToUpperInvariant();
+        text += last.Teeth.Length;
+        return text;
+    }
 }
 
 public interface ISpinning
@@ -2625,4 +2676,15 @@ public class Dial : ISpinning
 
         return "" + dial.Next.Count;
     }
+}
+
+public sealed class Badge
+{
+    public string Front;
+    public string Back;
+    public int Number;
+
+    public override bool Equals(object obj) => ReferenceEquals(this, obj);
+
+    public override int GetHashCode() => (Number > 0 ? "front".Contains(Front) : "back".Contains(Back)) ? 1 : 2;
 }
