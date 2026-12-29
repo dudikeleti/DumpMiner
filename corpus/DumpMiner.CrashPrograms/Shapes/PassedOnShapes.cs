@@ -32,6 +32,7 @@ public sealed class PassedOnShapes : ShapeSet
         Null(nameof(LedExplicitly), () => LedExplicitly(new Scout(), new Guide()), Argument("from", "Scout.DumpMiner.CrashPrograms.Shapes.IGuide.Lead").AsKey(), Field("Guide.Next")),
         Null(nameof(PassedToAndFro), () => { Shuttle[] row = Shuttle.Row(6); PassedToAndFro(row[1], row[3], 5); }, Argument("by", "Shuttle.Return"), Field("Shuttle.Next").AsKey()),
         Null(nameof(HandedInTurn), () => HandedInTurn(new Shuttle { Next = new() }, null, 1), Argument("by", "Shuttle.Turn").AsKey(), Argument("last", "Shuttle.Turn"), Argument("last")) with { Expression = "by" },
+        Null(nameof(HandedOnward), () => HandedOnward(Shuttle.Row(3)[0], new(), new(), 1), Argument("last", "Shuttle.Onward"), Field("Shuttle.Next").AsKey()),
         Null(nameof(HandedByObject), () => HandedByObject(new BigGear { Next = new BigGear() }, new Gear(), null, 1), Argument("by", "BigGear.Swap").AsKey(), Argument("last", "BigGear.Swap"), Argument("last")) with { Expression = "by" },
         Null(nameof(LappedAfterCheck), () => LappedAfterCheck(Shuttle.Row(3)[0], 1, 100), Argument("from", "PassedOnShapes.Lap").AsKey(), Field("Shuttle.Next")) with { Expression = "from" },
         Null(nameof(GreetedByMade), () => GreetedByMade(null, null), Argument("first", nameof(Greeted)).AsKey(), Argument("last")),
@@ -105,6 +106,10 @@ public sealed class PassedOnShapes : ShapeSet
     // of one parameter is the other one there.
     [MethodImpl(OnTheStack)]
     private static string HandedInTurn(Shuttle by, Shuttle last, int times) => "" + Shuttle.Turn(times, by, last);
+
+    // The same with what another parameter has in a field: when it is used, that parameter is another object as well.
+    [MethodImpl(OnTheStack)]
+    private static string HandedOnward(Shuttle first, Shuttle by, Shuttle last, int times) => "" + first.Onward(times, by, last);
 
     // The same of a method that runs by the object, which the compiler has seen to be of one type always.
     [MethodImpl(OnTheStack)]
@@ -213,6 +218,19 @@ public sealed class Shuttle
         string text = "";
         text += by.Other.ToString();
         text += last.Tag.ToUpperInvariant();
+        return text;
+    }
+
+    public string Onward(int left, Shuttle by, Shuttle last)
+    {
+        if (left > 0)
+        {
+            return by.Onward(left - 1, Next, by.Next);
+        }
+
+        string text = "";
+        text += last.Tag.Length;
+        text += by.Other.Next.Size;
         return text;
     }
 

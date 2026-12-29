@@ -298,26 +298,7 @@ public sealed class FaultingValueTests
 
         foreach ((string path, bool withNativeCode) in paths.SelectMany(p => nativeCode.Select(n => (p, n))))
         {
-            string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
-            try
-            {
-                File.Copy(path, copy);
-                if (OperatingSystem.IsLinux())
-                {
-                    DumpMemory.Hide(copy, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)]);
-                }
-
-                foreach (string program in (string[])["DumpMiner.CrashPrograms", "DumpMiner.CrashPrograms.Debug"])
-                {
-                    DumpMemory.Rename(copy, $"{program}.dll", $"{program}.old");
-                }
-
-                AssertSame(corpusCase, Score(corpusCase, copy));
-            }
-            finally
-            {
-                File.Delete(copy);
-            }
+            AssertSameWithout(corpusCase, path, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)], withProgram: false);
         }
     }
 
@@ -331,15 +312,23 @@ public sealed class FaultingValueTests
         (CorpusCase corpusCase, DumpVariant variant) = CorpusCase.LoadVariant(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         ulong[] cells;
+        List<(ulong Start, ulong End)> code;
         using (DumpSession session = DumpSession.Open(variant.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
         {
             cells = [.. CorpusCase.CellsOfCalls(session)];
         }
 
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            code = CorpusCase.IntermediateCodeAwayFromFrames(session);
+        }
+
         Assert.NotEmpty(cells);
         for (int half = 0; half < 2; half++)
         {
-            AssertSameWithout(corpusCase, variant.Path, [.. cells.Where((_, i) => i % 2 == half).Select(static c => (c, c + sizeof(ulong)))]);
+            List<(ulong Start, ulong End)> away = [.. cells.Where((_, i) => i % 2 == half).Select(static c => (c, c + sizeof(ulong)))];
+            AssertSameWithout(corpusCase, variant.Path, away);
+            AssertSameWithout(corpusCase, variant.Path, [.. away, .. code], withProgram: false);
         }
     }
 
@@ -388,13 +377,22 @@ public sealed class FaultingValueTests
         }
     }
 
-    private static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away)
+    private static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away, bool withProgram = true)
     {
         string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
         try
         {
             File.Copy(dump, copy);
-            DumpMemory.Hide(copy, away);
+            if (away.Count > 0)
+            {
+                DumpMemory.Hide(copy, away);
+            }
+
+            foreach (string program in withProgram ? [] : (string[])["DumpMiner.CrashPrograms", "DumpMiner.CrashPrograms.Debug"])
+            {
+                DumpMemory.Rename(copy, $"{program}.dll", $"{program}.old");
+            }
+
             AssertSame(corpusCase, Score(corpusCase, copy));
         }
         finally

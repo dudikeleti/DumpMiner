@@ -14,6 +14,7 @@ public sealed class NativeFlowTests
 {
     private const ulong Start = 0x7f00_0000_1000;
     private const ulong Callee = 0x7f00_0000_8000;
+    private const ulong Unnamed = 0x7f00_0000_8800;
     private const ulong WriteBarrier = 0x7f00_0000_9000;
     private const ulong CopyBarrier = 0x7f00_0000_a000;
     private const ulong Stack = 0x7ffc_0000_0000;
@@ -672,6 +673,70 @@ public sealed class NativeFlowTests
             a.mov(rax, __[rdi + 0x18]);
             a.mov(rcx, __[rax + 0x10]);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Of_part_of_the_code_a_way_that_is_shown_does_not_tell_what_the_value_is_now(bool partial)
+    {
+        NativeValue passed = Stopped(
+            a =>
+            {
+                a.mov(rdi, rbx);
+                a.mov(esi, 1);
+                a.call(Callee);
+                a.mov(rcx, __[rax]);
+            },
+            new() { ["rbx"] = Order },
+            partial: partial).Register(Rdi, 2);
+
+        Assert.Equal((partial ? null : Order, Order), (passed.Now, passed.OnShownWays));
+    }
+
+    [Theory]
+    [InlineData(Callee, false)]
+    [InlineData(Unnamed, true)]
+    public void What_a_way_through_a_call_that_may_never_return_brought_comes_last(ulong called, bool isUnsure)
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                Label throws = a.CreateLabel();
+                Label found = a.CreateLabel();
+                a.test(rsi, rsi);
+                a.je(throws);
+                a.mov(rbx, __[rdi + 8]);
+                a.jmp(found);
+                a.Label(ref throws);
+                a.mov(rbx, __[rdi + 0x10]);
+                a.call(called);
+                a.Label(ref found);
+                a.mov(rcx, __[rbx]);
+            },
+            new() { ["rdi"] = Order },
+            Memory(Order, 0x20));
+
+        NativeValue[] choices = [.. flow.NearNull()!.Value.Pointer.Choices];
+
+        Assert.Equal(isUnsure ? [(8L, false), (0x10L, true)] : [(8L, false), (0x10L, false)], choices.Select(static c => (c.Displacement, c.IsUnsure)).Order());
+        Assert.Equal(isUnsure, choices[^1] is { Displacement: 0x10, IsUnsure: true });
+    }
+
+    [Fact]
+    public void A_call_returns_when_no_other_way_leads_behind_it()
+    {
+        NativeFlow flow = Stopped(
+            a =>
+            {
+                a.mov(rbx, __[rdi + 8]);
+                a.call(Unnamed);
+                a.mov(rcx, __[rbx]);
+            },
+            new() { ["rdi"] = Order },
+            Memory(Order, 0x20));
+
+        Assert.Equal((8L, false), (flow.NearNull()!.Value.Pointer.Displacement, flow.NearNull()!.Value.Pointer.IsUnsure));
     }
 
     [Theory]

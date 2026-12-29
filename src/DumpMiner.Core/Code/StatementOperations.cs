@@ -157,6 +157,16 @@ internal static class StatementOperations
                     && (expressions.MayGuess(o.Scope, called) || !expressions.IsGuessed(o.Scope, call))
                 : expressions.IsUnread(called) || expressions.IsAgain(o.Scope, call)));
 
+    /// <summary>
+    /// Whether the native code of a method can throw, itself or in a method that the compiler put there, or may for all that is
+    /// known. The compiler puts none there that only throws.
+    /// </summary>
+    /// <param name="operations">The method's operations; null when they are not known.</param>
+    /// <param name="expressions">Reads the methods called.</param>
+    public static bool MayThrow(IReadOnlyList<ScopedOperation>? operations, ExpressionReader expressions) => operations is null || MayLack(operations)
+        || operations.Any(static o => o.Code == OpCodes.Throw || o.Code == OpCodes.Rethrow ? o.Scope.Caller is null || o.Scope.Flow.Method.CanReturn : o.Scope.Depth >= MaxInlinedDepth && o.Call is { Method.MayInline: true })
+        || MayHide(operations, expressions);
+
     private static bool TakesBuffer(ILFlow flow) => Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.Method.Operations[i].Code == OpCodes.Localloc
         && !(flow.Inputs(i) is [ILConstant { Value: long and <= MaxInlinedBuffer } or ILConversion { Value: ILConstant { Value: long and <= MaxInlinedBuffer } }]));
 

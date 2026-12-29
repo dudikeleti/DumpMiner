@@ -850,6 +850,12 @@ internal sealed class FaultingValueFinder
             Found = null;
         }
 
+        // A method that got the value, and that the compiler can have put here, may have failed before it returned.
+        if (Found is { Origin: not Agreement.Agrees } last && Native is { } got && failing.IsOptimized && _returning.MayBeWithin(last.Place, got))
+        {
+            Found = null;
+        }
+
         // Whether the statement always gets to the first one before the others.
         bool IsFirst(FaultingCandidate first, List<FaultingCandidate> later) =>
             !failing.LacksMap && IsReached(first, _calls.Statement(failing)) && later.All(l => IsKept(first, l) && !IsLeftOut(first, l));
@@ -915,7 +921,9 @@ internal sealed class FaultingValueFinder
     private List<FaultingCandidate> WithoutCopies(List<FaultingCandidate> agreeing)
     {
         CodePlace[] places = [.. agreeing.Select(c => _expressions.Simplify(c.Place))];
-        NativeValue? none = Native?.CodeNull;
+
+        // Of a part of the code, that can be on a way that is not there.
+        NativeValue? none = Native?.Choices.Any(static c => c.Kind == NativeValueKind.Unknown) == true ? NativeValue.Null : Native?.CodeNull;
         return [.. agreeing.Where((_, i) => places[i].Expression is not ILCall call || Native?.OfCalls.Any(r => _returning.MayMake(places[i], call, r)) == true
             || (none is not null && MayMakeNull(places[i].Scope, call)) || !call.Arguments.Any(a => places.Any(p => p.Is(_expressions.Simplify(places[i].With(a))))))];
 
@@ -1092,7 +1100,7 @@ internal sealed class FaultingValueFinder
         if (code == OpCodes.Ldfld || code == OpCodes.Stfld || code == OpCodes.Ldflda)
         {
             CodeMember field = FieldOf(operation)!;
-            bool isPart = displacement != 0 && size is > 0 and < sizeof(ulong) && field.ValueType.IsReference;
+            bool isPart = displacement != 0 && (field is { Type: "System.String", Name: "_stringLength" } ? size > sizeof(int) : size is > 0 and < sizeof(ulong) && field.ValueType.IsReference);
             if (_expressions.OffsetOf(operation.Place(operation.Inputs[0]), new ILField(operation.Index, operation.Inputs[0], field)) is not { } offset)
             {
                 return isPart ? Agreement.Contradicts : Agreement.Unknown;

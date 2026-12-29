@@ -68,6 +68,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     private readonly StoredValues _stored = new(expressions);
 
+    // Whether what is compared is an expression that an earlier run of a method which starts again had: the variables in it are others by now.
+    private bool _isOfEarlierRun;
+
     // How many bytes a struct has at most that a method returns in registers.
     private readonly int _mostInRegisters = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows ? sizeof(ulong) : 2 * sizeof(ulong);
 
@@ -116,7 +119,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         // A comparison that started deeper had less room, and may know less.
-        var compared = new Compared(place, value);
+        var compared = new Compared(place, value, _isOfEarlierRun);
         if (!_compared.TryGetValue(compared, out (Agreement Found, int Depth) done) || done.Depth > depth)
         {
             done = (OrPutThere(Compare(place, value, depth), place, value), depth);
@@ -133,11 +136,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     // The code can have taken a way that is not followed. Each of the others leads to the instruction as well, so that the
     // expression it uses is one that has all of their values, and one of them alone shows no more than that it can be.
-    private static Agreement OfChoices(NativeValue value, Func<NativeValue, Agreement> match)
+    private Agreement OfChoices(CodePlace place, NativeValue value, Func<NativeValue, Agreement> match)
     {
-        Agreement[] found = [.. value.Choices.Where(static c => c.Kind != NativeValueKind.Unknown).Select(match)];
+        NativeValue[] known = [.. value.Choices.Where(static c => c.Kind != NativeValueKind.Unknown)];
+        Agreement[] found = [.. known.Select(match)];
         Agreement best = Best(found);
-        return best > Agreement.Unknown && Array.IndexOf(found, Agreement.Contradicts) >= 0 ? Agreement.Unknown : best;
+        return (best > Agreement.Unknown && Array.IndexOf(found, Agreement.Contradicts) >= 0) || (known is not [] && Array.TrueForAll(known, static k => k.IsUnsure) && expressions.MayThrow(place.Scope.Frame)) ? Agreement.Unknown : best;
     }
 
     private Agreement Compare(CodePlace place, NativeValue value, int depth)
@@ -146,7 +150,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         if (value.Kind == NativeValueKind.Choice)
         {
-            Agreement found = OfChoices(value, c => Match(place, c, depth + 1));
+            Agreement found = OfChoices(place, value, c => Match(place, c, depth + 1));
             return found == Agreement.Fits && IsOfEachRun(place, value, depth) ? Agreement.Agrees : found;
         }
 
@@ -290,7 +294,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             // The code can have the address of a field, and read by that alone.
             Agreement found = Match(pointed, value, depth + 1);
             return found != Agreement.Contradicts || depth > MaxDepth || value is not { Kind: NativeValueKind.Loaded, Index: null, Base: { } start } ? found
-                : start.Kind == NativeValueKind.Choice ? OfChoices(start, c => Through(address, value with { Base = c }, depth + 1))
+                : start.Kind == NativeValueKind.Choice ? OfChoices(address, start, c => Through(address, value with { Base = c }, depth + 1))
                 : start is { Kind: NativeValueKind.Computed, Index: null, Base: { } inside } ? Match(pointed, value with { Base = inside, Displacement = value.Displacement + start.Displacement }, depth + 1)
                 : found;
         }
@@ -379,9 +383,22 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return arguments.Count > 1 || written.Count > 0 ? Agreement.Fits : found;
         }
 
-        Agreement later = Best([.. arguments.Select(a => Argument(scope, a, value)), .. written.Select(w => Match(w, value, depth + 1))]);
-        return later > Agreement.Fits ? Agreement.Fits : later;
+        bool isOfEarlierRun = _isOfEarlierRun;
+        _isOfEarlierRun = true;
+        try
+        {
+            Agreement later = Best([.. arguments.Select(a => Argument(scope, a, value)), .. written.Select(w => Match(w, value, depth + 1))]);
+            return later > Agreement.Fits ? Agreement.Fits : later;
+        }
+        finally
+        {
+            _isOfEarlierRun = isOfEarlierRun;
+        }
     }
+
+    // Whether what an expression is now can differ from what it was: the run before computed it, from what that got as its arguments.
+    private bool IsOutdated(CodePlace place) => _isOfEarlierRun && !(place.Scope.Caller is null
+        && place.Expression.Variables.All(v => v is ILArgument { Index: var index } && expressions.Later(place.Scope, index) is ({ Count: 1 }, [])));
 
     // Whether the whole code shows both what an argument came as and what it is when the method starts again: then it is the one
     // that has each of the values.
@@ -661,7 +678,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         if (start.Kind == NativeValueKind.Choice)
         {
-            return OfChoices(start, c => InBox(box, offset, value with { Base = c }, depth + 1));
+            return OfChoices(box, start, c => InBox(box, offset, value with { Base = c }, depth + 1));
         }
 
         if (start.Kind == NativeValueKind.Returned && IsUnboxHelper(start.Target))
@@ -909,7 +926,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private Agreement Holder(CodePlace place, ILExpression holder, NativeValue value, int depth, bool isPointer = false)
     {
         // The address of a variable that refers to an object is read as that object.
-        if (value.Now is { } now && expressions.Read(place.With(holder)) is { Kind: DumpValueKind.Reference or DumpValueKind.Struct, Bits: not 0 and var address } read && !(isPointer && read.Kind == DumpValueKind.Reference))
+        if (value.Now is { } now && !IsOutdated(place.With(holder)) && expressions.Read(place.With(holder)) is { Kind: DumpValueKind.Reference or DumpValueKind.Struct, Bits: not 0 and var address } read && !(isPointer && read.Kind == DumpValueKind.Reference))
         {
             // The program may have stored another object there since.
             return now == address || Match(place.With(holder), value, depth + 1) == Agreement.Agrees ? Agreement.Agrees : Agreement.Contradicts;
@@ -1120,14 +1137,16 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     }
 
     // An expression and a value, by identity: their contents can be as large as the method.
-    private readonly struct Compared(CodePlace place, NativeValue value) : IEquatable<Compared>
+    private readonly struct Compared(CodePlace place, NativeValue value, bool isOfEarlierRun) : IEquatable<Compared>
     {
         private readonly CodeScope _scope = place.Scope;
         private readonly ILExpression _expression = place.Expression;
         private readonly NativeValue _value = value;
+        private readonly bool _isOfEarlierRun = isOfEarlierRun;
 
         public bool Equals(Compared other) =>
-            ReferenceEquals(_scope, other._scope) && ReferenceEquals(_expression, other._expression) && ReferenceEquals(_value, other._value);
+            ReferenceEquals(_scope, other._scope) && ReferenceEquals(_expression, other._expression) && ReferenceEquals(_value, other._value)
+            && _isOfEarlierRun == other._isOfEarlierRun;
 
         public override bool Equals(object? obj) => obj is Compared other && Equals(other);
 
