@@ -201,7 +201,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(LedExplicitly), () => LedExplicitly(new Scout(), new Guide()), Argument("from", "Scout.DumpMiner.CrashPrograms.Shapes.IGuide.Lead").AsKey(), Field("Guide.Next")),
         Null(nameof(PassedToAndFro), () => { Shuttle[] row = Shuttle.Row(6); PassedToAndFro(row[1], row[3], 5); }, Argument("by", "Shuttle.Return"), Field("Shuttle.Next").AsKey()),
         Null(nameof(LappedAfterCheck), () => LappedAfterCheck(Shuttle.Row(3)[0], 1, 100), Argument("from", "MixedShapes.Lap").AsKey(), Field("Shuttle.Next")) with { Expression = "from" },
-        Null(nameof(HandedInTurn), () => HandedInTurn(new Shuttle { Next = new() }, null, 1), Argument("last"), Argument("by", "Shuttle.Turn").AsKey()),
+        Null(nameof(HandedInTurn), () => HandedInTurn(new Shuttle { Next = new() }, null, 1), Argument("by", "Shuttle.Turn").AsKey(), Argument("last", "Shuttle.Turn"), Argument("last")) with { Expression = "by" },
         Null(nameof(ClimbedAgain), () => ClimbedAgain(new Ladder(118), 1), Return("Ladder.Climb").AsKey()) with { Expression = "ladder.Climb(\"118\")" },
         Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
