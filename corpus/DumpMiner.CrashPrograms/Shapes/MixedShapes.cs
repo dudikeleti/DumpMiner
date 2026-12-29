@@ -18,6 +18,7 @@ public sealed class MixedShapes : ShapeSet
     private static string s_text;
     private static int s_total;
     private static Node s_latest;
+    private static Shuttle s_made;
     private static readonly Func<Customer, Customer, string> s_turned = ((Expression<Func<Customer, Customer, string>>)((first, second) => "" + Greeted(second, first))).Compile();
 
     public override IReadOnlyList<CrashShape> All { get; }
@@ -199,6 +200,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(LedByInterface), () => { var guide = new Guide(); LedByInterface(guide, guide.Next); }, Argument("from", "Guide.Lead").AsKey(), Argument("from", "MixedShapes.LedByInterface"), Field("Guide.Next")),
         Null(nameof(LedExplicitly), () => LedExplicitly(new Scout(), new Guide()), Argument("from", "Scout.DumpMiner.CrashPrograms.Shapes.IGuide.Lead").AsKey(), Field("Guide.Next")),
         Null(nameof(PassedToAndFro), () => { Shuttle[] row = Shuttle.Row(6); PassedToAndFro(row[1], row[3], 5); }, Argument("by", "Shuttle.Return"), Field("Shuttle.Next").AsKey()),
+        Null(nameof(LappedAfterCheck), () => LappedAfterCheck(Shuttle.Row(3)[0], 1, 100), Argument("from", "MixedShapes.Lap").AsKey(), Field("Shuttle.Next")) with { Expression = "from" },
         Null(nameof(ClimbedAgain), () => ClimbedAgain(new Ladder(118), 1), Return("Ladder.Climb").AsKey()) with { Expression = "ladder.Climb(\"118\")" },
         Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
@@ -645,6 +647,33 @@ public sealed class MixedShapes : ShapeSet
     // its start, with other values in the same registers, can stand right before what fails.
     [MethodImpl(OnTheStack)]
     private static string PassedToAndFro(Shuttle first, Shuttle by, int times) => "" + first.Pass(times, by, by);
+
+    // The loop gets its first object in the register that the parameter has, so the place of the parameter ends where the loop
+    // starts. What goes back to there, with the object of the next round in that register, is far from it. The new object keeps
+    // the parameter in one register from the start of the method.
+    [MethodImpl(OnTheStack)]
+    private static string LappedAfterCheck(Shuttle by, int size, int end) => "" + ((s_made = new Shuttle()).Size + by.Size + Lap(by, size, end));
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Lap(Shuttle from, int size, int end)
+    {
+        do
+        {
+            size += from.Size;
+            Count(size, 1);
+            Count(size, 2);
+            Count(size, 3);
+            Count(size, 4);
+            Count(size, 5);
+            Count(size, 6);
+            from = from.Next;
+        }
+        while (size < end);
+        return size;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static int Count(int size, int step) => size + step;
 
     // What the last statement starts with does nothing, so the JIT's map has no word of it, and its code seems to be of the first
     // one. That calls the same method, whose code the compiler puts here each time.
