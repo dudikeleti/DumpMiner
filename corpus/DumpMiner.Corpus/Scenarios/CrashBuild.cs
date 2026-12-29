@@ -165,7 +165,9 @@ internal static class CrashFacts
         {
             // The runtime keeps the length of an array beside its elements, not in a field.
             "field" when name != "System.Array.Length" => name,
-            "element" => name[..name.LastIndexOf('[')],
+            // No member of the program holds the array of a variable, or one that a method just made or returned: "nodes[1]",
+            // "…[0]", "Shelf.Read()[0]".
+            "element" when name[..name.LastIndexOf('[')] is var array && array.Contains('.') && !array.EndsWith(')') => array,
             _ => null,
         };
     }

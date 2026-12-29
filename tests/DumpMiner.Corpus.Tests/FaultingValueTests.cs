@@ -239,17 +239,44 @@ public sealed class FaultingValueTests
         Assert.NotEmpty(cells);
         for (int half = 0; half < 2; half++)
         {
-            string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
-            try
-            {
-                File.Copy(variant.Path, copy);
-                DumpMemory.Hide(copy, [.. cells.Where((_, i) => i % 2 == half).Select(static c => (c, c + sizeof(ulong)))]);
-                AssertSame(corpusCase, Score(corpusCase, copy));
-            }
-            finally
-            {
-                File.Delete(copy);
-            }
+            AssertSameWithout(corpusCase, variant.Path, [.. cells.Where((_, i) => i % 2 == half).Select(static c => (c, c + sizeof(ulong)))]);
+        }
+    }
+
+    // The same without the metadata of the modules, whose files are there. The runtime's data access library then does not tell
+    // the whole name of a type, such as what a list is of.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_was_null_is_never_named_wrong_without_the_metadata_of_the_modules(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
+        List<(ulong Start, ulong End)> metadata;
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            metadata = [.. session.Runtime!.EnumerateModules().Where(static m => m.MetadataAddress != 0).Select(static m => (m.MetadataAddress, m.MetadataAddress + m.MetadataLength))];
+        }
+
+        Assert.NotEmpty(metadata);
+        foreach (string dump in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        {
+            AssertSameWithout(corpusCase, dump, metadata);
+        }
+    }
+
+    private static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away)
+    {
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(dump, copy);
+            DumpMemory.Hide(copy, away);
+            AssertSame(corpusCase, Score(corpusCase, copy));
+        }
+        finally
+        {
+            File.Delete(copy);
         }
     }
 

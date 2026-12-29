@@ -54,6 +54,17 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
         int at = 0, k = o.Contains("odd") ? 1 : 0; foreach (ulong t in cells) if (at++ % 2 == k) away.Add((t, t + 8));
         Console.WriteLine($"cells {cells.Count}");
     }
+    if (o.Any(static x => x is "structs" or "todd" or "teven"))
+    {
+        // The method tables of the program's structs, or of each second type of it.
+        int at = 0, k = o.Contains("todd") ? 1 : 0, types = 0;
+        foreach (var module in rt.EnumerateModules().Where(static x => x.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))
+            foreach (var (table, _) in module.EnumerateTypeDefToMethodTableMap())
+                if (table != 0 && rt.GetTypeByMethodTable(table) is { } type && (o.Contains("structs") ? type.IsValueType : at++ % 2 == k)) { away.Add((table, table + 64)); types++; }
+        Console.WriteLine($"{types} types");
+    }
+    foreach (string page in o.Where(static x => x.StartsWith("p:"))) { ulong p = Convert.ToUInt64(page[2..], 16); away.Add((p, p + 4096)); }
+    if (o.Contains("meta") || o.Contains("metaall")) foreach (var module in rt.EnumerateModules()) if (module.MetadataAddress != 0 && (o.Contains("metaall") || (module.Name is { } name && (name.Contains("DumpMiner.CrashPrograms") || name.Contains("DumpMiner.CrashContract"))))) { away.Add((module.MetadataAddress, module.MetadataAddress + module.MetadataLength)); Console.WriteLine($"{module.MetadataAddress:x} {module.MetadataLength:x} {module.Name}"); }
     if (o.Contains("fields"))
     {
         nint lib = FieldRecords.LibraryOf(rt); int types = 0;

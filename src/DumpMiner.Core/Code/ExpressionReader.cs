@@ -622,8 +622,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
 
         switch (place.Expression)
         {
-            case ILConversion { Value: var value, Boxes: false }:
-                return Simplify(place.With(value), depth + 1);
+            case ILConversion { Value: var value, Boxes: false } conversion:
+                CodePlace converted = Simplify(place.With(value), depth + 1);
+                return conversion.Unboxes ? converted.With(conversion with { Value = converted.Expression }) : converted;
             case ILArgument argument when place.Scope.Passed(argument.Index) is { } passed && Sources(place) is [null]:
                 return Simplify(passed, depth + 1);
             case ILLocal when place.Scope.Caller is not null && Sources(place) is [{ } only]:
@@ -1062,18 +1063,22 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             return cast.OrNull && value.Kind == DumpValueKind.Something ? DumpValue.Unknown : value;
         }
 
-        // An instantiation may convert to another one, which its name does not tell.
         ClrType? actual = TypeAt(address);
+        ClrType? last = null;
         for (ClrType? type = actual; type is not null; type = type.BaseType)
         {
             if (type.Name == cast.Type.Name)
             {
                 return value;
             }
+
+            last = type;
         }
 
-        return cast.ToPlainClass && actual is not null ? DumpValue.Null
-            : cast.ToPlainInterface && actual?.EnumerateInterfaces().ToList() is { Count: > 0 } implemented ? implemented.Any(i => i.Name == cast.Type.Name) ? value : DumpValue.Null
+        // An instantiation may convert to another one, which its name does not tell, and the dump can lack a base class.
+        return actual is null || last is not { Name: "System.Object" } ? DumpValue.Unknown
+            : cast.ToPlainClass ? DumpValue.Null
+            : cast.ToPlainInterface && actual.EnumerateInterfaces().ToList() is { Count: > 0 } implemented ? implemented.Any(i => i.Name == cast.Type.Name) ? value : DumpValue.Null
             : DumpValue.Unknown;
     }
 

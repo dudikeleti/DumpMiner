@@ -1108,13 +1108,15 @@ internal sealed class ILFlow
 
         if (code == OpCodes.Unbox_Any)
         {
-            // Of a class it is a cast; of a struct it reads the value in the box.
-            return _reader.Type(Method, (int)operation.Operand) is { Kind: ClrElementType.Class } ? Cast(at, inputs[0], (int)operation.Operand, orNull: false) : new ILConversion(at, inputs[0]);
+            // Of a class it is a cast; of a struct it reads the value in the box. A type parameter can stand for either.
+            ClrElementType? kind = _reader.Type(Method, (int)operation.Operand)?.Kind;
+            return kind == ClrElementType.Class ? Cast(at, inputs[0], (int)operation.Operand, orNull: false)
+                : new ILConversion(at, inputs[0]) { Unboxes = kind is not (null or ClrElementType.Var or ClrElementType.MVar) };
         }
 
         if (code == OpCodes.Unbox)
         {
-            return new ILAddress(at, new ILConversion(at, inputs[0]));
+            return new ILAddress(at, new ILConversion(at, inputs[0]) { Unboxes = true });
         }
 
         if (code == OpCodes.Box || name.StartsWith("conv.", StringComparison.Ordinal))
