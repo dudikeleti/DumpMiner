@@ -265,6 +265,29 @@ public sealed class FaultingValueTests
         }
     }
 
+    // The same without what the runtime keeps of the program's structs: the name of a method then does not have the struct that it
+    // is of.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_was_null_is_never_named_wrong_without_the_types_of_the_structs(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
+        List<(ulong Start, ulong End)> structs;
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            structs = [.. session.Runtime!.EnumerateModules().Where(CodeReader.IsOfProgram).SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(static t => t.MethodTable)
+                .Where(t => session.Runtime.GetTypeByMethodTable(t) is { IsValueType: true }).Select(static t => (t, t + LackingBasicTypesTests.MethodTableSize))];
+        }
+
+        Assert.NotEmpty(structs);
+        foreach (string dump in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        {
+            AssertSameWithout(corpusCase, dump, structs);
+        }
+    }
+
     private static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away)
     {
         string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");

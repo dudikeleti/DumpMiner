@@ -32,6 +32,9 @@ internal static class ClrMapping
     /// </summary>
     public static bool IsNamed(ClrMethod method) => method.Name != NoName;
 
+    /// <summary>A method's name without its type and without the types that a generic one is made with; null when neither the dump nor a file has it.</summary>
+    public static string? OwnName(ClrMethod method) => !IsNamed(method) ? MetadataNames.Of(method) : method.Name is { } name ? RuntimeAsyncCalls.WithoutInstantiation(name) : null;
+
     /// <summary>
     /// A method's type and name, or, where the dump lacks its name, what tells it from every other method: <c>Shop.dll!0x060004a2</c>.
     /// A minidump of Windows without the metadata of a module still has the whole name of each method on its stacks.

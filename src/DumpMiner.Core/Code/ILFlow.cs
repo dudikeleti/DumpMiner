@@ -19,6 +19,10 @@ internal sealed class ILFlow
 {
     // A method with more operations is generated code, whose statements nobody reads.
     private const int MaxOperations = 20_000;
+    private const int MaxTests = 4;
+
+    // What reads a field and gives it back.
+    private const int MaxGetter = 4;
 
     private readonly CodeReader _reader;
     private readonly ImmutableArray<ILExpression>[] _inputs;
@@ -116,6 +120,76 @@ internal sealed class ILFlow
         return index;
     }
 
+    /// <summary>
+    /// Whether an operation is of a test that only chooses a value, and the code at another one gives one of those values. The JIT
+    /// makes one statement of the test and the values then, without a branch: that of one of the values, to which its map
+    /// gives the code of the test as well (optIfConvert).
+    /// </summary>
+    public bool IsTestOfValue(int operation, int start)
+    {
+        int value = BlockStart(start);
+        return operation < value && TestFrom(operation) is { } test && Values(test, 0)?.Contains(value) == true;
+
+        // Where the values start that a test chooses from, those of the tests that it leads to among them; null when it decides more.
+        List<int>? Values(int branch, int tests)
+        {
+            List<int> found = [];
+            foreach (int next in After(branch).Where(a => a != MeetingAfter(branch)))
+            {
+                if ((IsValue(next) ? [next] : tests < MaxTests && TestFrom(next) is { } further ? Values(further, tests + 1) : null) is not { } values)
+                {
+                    return null;
+                }
+
+                found.AddRange(values);
+            }
+
+            return found;
+        }
+
+        // The branch at the end of the test that an operation is of.
+        int? TestFrom(int at)
+        {
+            while (Method.Operations[at].Targets.IsEmpty)
+            {
+                at++;
+                if (at == _leaves.Length || !HasStack(at) || IsMeeting(at))
+                {
+                    return null;
+                }
+            }
+
+            return Method.Operations[at].Code is { FlowControl: FlowControl.Cond_Branch } code && code != OpCodes.Switch ? at : null;
+        }
+    }
+
+    // Whether the code from an operation to where ways meet or part does no more than to compute a value, with one field at most.
+    private bool IsValue(int start)
+    {
+        int fields = 0;
+        for (int i = start; ; i++)
+        {
+            ILOperation operation = Method.Operations[i];
+            if (EndsPath(operation.Code))
+            {
+                return operation.Code is { FlowControl: not FlowControl.Throw };
+            }
+
+            bool isField = operation.Code == OpCodes.Ldfld || (CallAt(i) is { Creates: false, Method: { MayInline: true } called }
+                && (_reader.Method(called) is { Operations.Count: var count } ? count <= MaxGetter : called.PropertyName is not null));
+            if (isField ? ++fields > 1 : !operation.Targets.IsEmpty || operation.Code is not { StackBehaviourPop: StackBehaviour.Pop0 or StackBehaviour.Pop1 or StackBehaviour.Pop1_pop1 } code
+                || code == OpCodes.Box || code == OpCodes.Stsfld)
+            {
+                return false;
+            }
+
+            if (IsMeeting(i + 1))
+            {
+                return true;
+            }
+        }
+    }
+
     // Whether something is on the evaluation stack before an operation.
     private bool HasStack(int index) => _leaves[index] || !Inputs(index).IsEmpty;
 
@@ -139,6 +213,9 @@ internal sealed class ILFlow
     /// variables after them.
     /// </summary>
     public ReadOnlySpan<bool> LiveAt(int index) => (_live ??= Live())[index];
+
+    /// <summary>Whether an argument or a local variable is read at an operation, or after it before it gets another value.</summary>
+    public bool IsLiveAt(int index, ILExpression variable) => LiveAt(index)[variable is ILArgument { Index: var argument } ? argument : Method.ArgumentCount + ((ILLocal)variable).Index];
 
     /// <summary>Whether control can reach <paramref name="to"/> from the operation at <paramref name="from"/> without passing it again, nor <paramref name="without"/>.</summary>
     public bool Reaches(int from, int to, int without = -1)
@@ -437,6 +514,13 @@ internal sealed class ILFlow
     /// <summary>Whether the method makes a value of a variable from the one it had, as in <c>node = node.Next</c>.</summary>
     public bool StepsOn(ILExpression variable) => Enumerable.Range(0, Method.Operations.Count)
         .Any(i => Write(i, variable).Value?.Variables.Any(v => ILExpression.Same(v, variable)) == true);
+
+    /// <summary>
+    /// Whether a handler can read a variable that the method writes once at most. The JIT keeps such a one on the stack, and in a
+    /// register as long as it needs that for nothing else.
+    /// </summary>
+    public bool IsKeptForHandlers(ILExpression variable) => Enumerable.Range(0, Method.Operations.Count).Count(i => Writes(i, variable)) <= (variable is ILArgument ? 0 : 1)
+        && Method.Regions.SelectMany(EntriesOf).Any(i => IsLiveAt(i, variable));
 
     /// <summary>Whether an operation writes a variable.</summary>
     public bool Writes(int index, ILExpression variable) => Write(index, variable).Written;

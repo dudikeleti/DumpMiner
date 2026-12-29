@@ -14,7 +14,7 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class LackingBasicTypesTests
 {
-    private const ulong MethodTableSize = 8 * sizeof(ulong);
+    internal const ulong MethodTableSize = 8 * sizeof(ulong);
 
     public static TheoryData<string> Cases => [.. CorpusCase.IdsOf("report-in-progress")];
 

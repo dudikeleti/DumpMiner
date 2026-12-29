@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection.Emit;
 using System.Reflection.Metadata;
@@ -49,6 +50,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     // What stands for a reference type in the names of the code that instantiations over reference types share.
     private const string Canon = "System.__Canon";
+
+    // What the name of an instantiation has in place of a type that the dump lacks.
+    private const char MissingName = '?';
 
     // An object starts with its method table; an array's length comes next, then its elements.
     private const int ObjectHeader = 8;
@@ -188,7 +192,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return Call(place, call, value, depth);
             case ILWritten { Call: var writer, Argument: var argument }:
                 return value.Kind == NativeValueKind.Exposed
-                    ? IsMethod(value.Target, writer.Method) ? Agreement.Agrees : Agreement.Unknown
+                    ? IsMethod(value.Target, writer.Method, place.Scope) ? Agreement.Agrees : Agreement.Unknown
                     : expressions.Enter(place.Scope, writer) is { } writing ? Best(writing.Flow.StoredThrough(writer.Creates ? argument + 1 : argument).Select(s => Match(new CodePlace(writing, s), value, depth + 1)))
                     : Gap;
             case ILIndirect { Address: var address }:
@@ -261,7 +265,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     {
         _ when depth > MaxDepth => Agreement.Unknown,
         ILCall { Method.Name: "ConfigureAwait", Arguments: [var configured, ..] } => Awaited(task.With(configured), value, depth + 1),
-        ILCall call when IsMethod(value.Target, call.Method) => ReturnsResult(value.Target) == true ? Agreement.Agrees : Agreement.Unknown,
+        ILCall call when IsMethod(value.Target, call.Method, task.Scope) => ReturnsResult(value.Target) == true ? Agreement.Agrees : Agreement.Unknown,
         ILCall call when task.Scope.Frame.IsOptimized && expressions.Enter(task.Scope, call) is { } callee => Best(callee.Flow.Method.IsRuntimeAsync
             ? ExpressionReader.Results(callee).Select(r => Match(r, value, depth + 1))
             : ExpressionReader.Returned(callee).Select(r => Awaited(r, value, depth + 1))),
@@ -428,22 +432,22 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         ClrMethod running = scope.Frame.Method;
-        if (scope.Caller is not null || (ofMethod > 0 && running.Name?.Contains('[') != true) || (ofType > 0 && TypeArguments(running.Type.Name) is null))
+        if (scope.Caller is not null || ArgumentsOf(MethodArguments(running.Name), ofMethod) is not { } methodArguments || ArgumentsOf(TypeArguments(running.Type.DisplayName), ofType) is not { } typeArguments)
         {
             return null;
         }
 
-        int sharedOfMethod = ofMethod == 0 ? 0 : Count(running.Name);
-        int sharedOfType = ofType == 0 ? 0 : Count(running.Type.Name);
-        bool context = sharedOfMethod > 0 || (sharedOfType > 0 && (method.Member.IsStatic || method.Member.OfStruct));
-        return (context, sharedOfMethod == ofMethod && sharedOfType == ofType);
+        bool context = methodArguments.Any(IsShared) || (typeArguments.Any(IsShared) && (method.Member.IsStatic || method.Member.OfStruct));
+        return (context, methodArguments.Concat(typeArguments).All(static a => a == Canon));
 
-        static int Count(string? name) => name is null ? 0 : (name.Length - name.Replace(Canon, string.Empty, StringComparison.Ordinal).Length) / Canon.Length;
+        static string[]? ArgumentsOf(string[]? names, int count) => count == 0 ? [] : names?.Length == count && !names.Any(static n => n.Contains(MissingName)) ? names : null;
+
+        static bool IsShared(string argument) => argument.Contains(Canon, StringComparison.Ordinal);
     }
 
     private Agreement Call(CodePlace place, ILCall call, NativeValue value, int depth)
     {
-        if (value.Kind == NativeValueKind.Returned && value.Displacement == 0 && value.Target is not null && IsMethod(value.Target, call.Method))
+        if (value.Kind == NativeValueKind.Returned && value.Displacement == 0 && value.Target is not null && IsMethod(value.Target, call.Method, place.Scope))
         {
             return ReturnsResult(value.Target) switch
             {
@@ -732,13 +736,36 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // Whether what a call reached can have returned the struct where the code calls a method of a generic type: instantiations
     // over structs share no code, so that the name of the type has the struct.
     private bool CanReturn(CallTarget? target, CodeMember called, string type) => called.ValueType.Kind != ClrElementType.Var || type.Contains('<')
-        || target?.Method?.MethodDesc is not { } descriptor || TypeArguments(runtime.GetMethodByHandle(Address(descriptor))?.Type.Name) is not { } arguments
-        || Array.IndexOf(arguments, type) >= 0;
+        || target?.Method?.MethodDesc is not { } descriptor || TypeArguments(runtime.GetMethodByHandle(Address(descriptor))?.Type.DisplayName) is not { } arguments
+        || arguments.Contains(type) || arguments.Any(static a => a.Contains(MissingName));
 
-    // The names between the angle brackets in that of an instantiation. Null when it has none, and when the dump lacks what they
-    // are: ClrMD then numbers them, as in List<T1>.
-    private static string[]? TypeArguments(string? name) => name?.Split(['<', '>', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) is [_, .. { Length: > 0 } arguments]
-        && !Array.Exists(arguments, static a => a is ['T', >= '0' and <= '9', ..]) ? arguments : null;
+    // The types in the name of an instantiation. Null when it has none, and when the dump lacks its module's metadata: ClrMD then
+    // numbers them, as in List<T1>.
+    private static string[]? TypeArguments(string? name) => Arguments(name, 1);
+
+    // Those in the name of a generic method, which has the assembly of each: Find[[Shop.Order, Shop],[System.Int32, System.Private.CoreLib]].
+    private static string[]? MethodArguments(string? name) => Arguments(name, 2);
+
+    private static string[]? Arguments(string? name, int level)
+    {
+        List<string> arguments = [];
+        int depth = 0;
+        int start = -1;
+        for (int i = 0; i < name?.Length; i++)
+        {
+            char at = name[i];
+            if (at is ',' or '>' or ']' && depth == level && start >= 0)
+            {
+                arguments.AddRange(i > start ? [name[start..i].Trim()] : []);
+                start = at == ',' && level == 1 ? i + 1 : -1;
+            }
+
+            depth += at switch { '<' or '[' => 1, '>' or ']' => -1, _ => 0 };
+            start = at is '<' or '[' && depth == level ? i + 1 : start;
+        }
+
+        return arguments.Count > 0 && !arguments.Exists(static a => a is ['T', >= '0' and <= '9', ..]) ? [.. arguments] : null;
+    }
 
     // The field of a struct in a local variable, whose fields the compiler may keep in registers: what was stored there.
     private Agreement InVariable(CodePlace place, long offset, NativeValue value, int depth)
@@ -895,7 +922,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return Agreement.Unknown;
         }
 
-        if (!IsMethod(value.Target, method))
+        if (!IsMethod(value.Target, method, scope))
         {
             // The compiler can have put a method here that gives back what another one returned.
             return scope.Frame.IsOptimized && method.MayInline && expressions.Enter(scope, call) is { } callee
@@ -968,10 +995,28 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         && runtime.ClrInfo.ModuleInfo is var image && Address(address) - image.ImageBase < (ulong)image.ImageSize;
 
     /// <summary>Whether a call in the native code reaches the method that one in the IL names.</summary>
-    public bool IsMethod(CallTarget? target, CodeMember method) => target?.Method is { MethodDesc: { } descriptor } reached
+    /// <param name="target">What the call in the native code reaches.</param>
+    /// <param name="method">The method that the code names.</param>
+    /// <param name="scope">Where the code names it.</param>
+    public bool IsMethod(CallTarget? target, CodeMember method, CodeScope scope) => target?.Method is { MethodDesc: { } descriptor } reached
         && ((method.OfArray && reached.Name.EndsWith("]." + method.Name, StringComparison.Ordinal))
-            || (runtime.GetMethodByHandle(Address(descriptor)) is { } found && method.Is(found))
-            || (method.IsVirtual && reached.Name.EndsWith("." + method.Name, StringComparison.Ordinal)));
+            || (runtime.GetMethodByHandle(Address(descriptor)) is { } found && method.Is(found) ? !IsForOthers(found, method, scope)
+                : method.IsVirtual && RuntimeAsyncCalls.WithoutInstantiation(reached.Name).EndsWith("." + method.Name, StringComparison.Ordinal)));
+
+    // Whether a method runs for other types than the code names. For each struct the runtime makes code of its own, and in the
+    // name of what all classes share it writes System.__Canon for each of them.
+    private static bool IsForOthers(ClrMethod reached, CodeMember method, CodeScope scope)
+    {
+        return AreOthers(TypeArguments(reached.Type.DisplayName), method.OfType) || AreOthers(MethodArguments(reached.Name), method.OfMethod);
+
+        bool AreOthers(string[]? names, ImmutableArray<DeclaredType> types) => names?.Length == types.Length
+            && names.Zip(types).Any(pair => IsOther(pair.First, ExpressionReader.Named(pair.Second, scope), isShared: names.Contains(Canon)));
+
+        static bool IsOther(string name, DeclaredType type, bool isShared) => type.Kind is not (ClrElementType.Var or ClrElementType.MVar)
+            && (name == Canon ? !type.IsReference : (isShared && type.IsReference) || (IsPlain(name) && IsPlain(type.Name) && name != type.Name));
+
+        static bool IsPlain(string name) => !name.AsSpan().ContainsAny([MissingName, '<', '[', '`']);
+    }
 
     /// <summary>The method that the native code of a frame called where the frame stopped; null when it does not tell.</summary>
     public ClrMethod? Called(CrashFrame caller) => caller is not { Faulted: false, Native: { } native, Stop: >= 0 and var stop } || !native.IsCall(stop) ? null

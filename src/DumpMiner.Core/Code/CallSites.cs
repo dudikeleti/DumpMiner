@@ -108,7 +108,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         }
 
         // A method that ends with a call can leave the stack before it, and the one called is then not the one that the frame names.
-        if (frame.Native!.Target(frame.Stop) is { Method: not null } target ? !origins.IsMethod(target, first.Scope.Flow.CallAt(first.Index)!.Method) : calls[false].Any(o => MayEndWith(o, called)))
+        if (frame.Native!.Target(frame.Stop) is { Method: not null } target ? !origins.IsMethod(target, first.Call!.Method, first.Scope) : calls[false].Any(o => MayEndWith(o, called)))
         {
             return [];
         }
@@ -329,15 +329,15 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
 
     // Whether the method that the native code of a frame called is not the one that runs above it, but one that ended with a
     // call of that and left the stack before it.
-    private bool IsGone(CrashFrame caller, CrashFrame called) => origins.Called(caller) is { } first && !IsSame(first, called.Method);
+    private bool IsGone(CrashFrame caller, CrashFrame called) => origins.Called(caller) is { } first && !IsSame(first, called);
 
     // An object's class can have a method of its own in place of the one that the code names.
-    private static bool IsSame(ClrMethod first, ClrMethod second) => (first.MetadataToken == second.MetadataToken && first.Type.Module.Address == second.Type.Module.Address)
-        || (first.Name is { } name && (second.Name == name || second.Name?.EndsWith("." + name, StringComparison.Ordinal) == true));
+    private static bool IsSame(ClrMethod first, CrashFrame second) => (first.MetadataToken == second.Method.MetadataToken && first.Type.Module.Address == second.Method.Type.Module.Address)
+        || (ClrMapping.OwnName(first) is { } name && (second.Flow is { Method: var method } ? method.IsCalled(name) : ClrMapping.OwnName(second.Method) == name));
 
     // Whether a call can be the one that led to the method of a frame, by what the native code called.
     private bool Reaches(CrashFrame caller, CrashFrame called, (ScopedOperation Operation, ILCall Call) made) => expressions.Runs(made.Operation.Scope, made.Call, called.Method) != false
-        && (origins.Called(caller) is not { } first || IsSame(first, called.Method)
+        && (origins.Called(caller) is not { } first || IsSame(first, called)
             || Within(made.Operation).Skip(1).Any(o => expressions.Runs(o.Scope, o.Scope.Flow.CallAt(o.Index)!, first) != false));
 
     // Whether a method that is not read, whose code the compiler put into the caller's, can have made the call that a frame
@@ -385,7 +385,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
 
     private static bool IsCallTo(ILCall call, CrashFrame frame) =>
         call.Method.Is(frame.Method)
-        || (call.ByObject && call.Method.IsVirtual && call.Method.Name == frame.Method.Name && frame.Flow?.Method.Member.Parameters.Length == call.Method.Parameters.Length)
+        || (call.ByObject && call.Method.IsVirtual && frame.Flow is { Method: var method } && method.Member.Parameters.Length == call.Method.Parameters.Length && method.IsCalled(call.Method.Name))
         || IsThroughDelegate(call, frame);
 
     private static bool IsThroughDelegate(ILCall call, CrashFrame frame) => call is { ByObject: true, Method.CallsDelegate: true } && !call.Method.Is(frame.Method)

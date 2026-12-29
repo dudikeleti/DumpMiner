@@ -850,7 +850,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     }
 
     // What a type parameter stands for, where the code that called its method names that.
-    private static DeclaredType Named(DeclaredType type, CodeScope scope)
+    internal static DeclaredType Named(DeclaredType type, CodeScope scope)
     {
         for (CodeScope at = scope; type is { Kind: ClrElementType.Var or ClrElementType.MVar, Parameter: { } position } && at.Caller is { } caller; at = caller)
         {

@@ -425,7 +425,7 @@ internal sealed class FaultingValueFinder
             }
 
             // The object of the call is a field of the one that was null.
-            CodePlace[] holders = [.. operations.Where(o => o.Scope.Flow.CallAt(o.Index) is { Creates: false, Method.IsStatic: false } call && _origins.IsMethod(target, call.Method))
+            CodePlace[] holders = [.. operations.Where(o => o.Scope.Flow.CallAt(o.Index) is { Creates: false, Method.IsStatic: false } call && _origins.IsMethod(target, call.Method, o.Scope))
                 .Select(o => _expressions.Simplify(o.Place(o.Inputs[0]))).Where(static p => p.Expression is ILField { Target: not null, Field.OfStruct: false })
                 .Select(static p => p.With(((ILField)p.Expression).Target!))];
             return c => c.Shape == Agreement.Agrees && c.By is { Code: var code } && code == OpCodes.Ldfld && Array.Exists(holders, h => h.Is(_expressions.Simplify(c.Place)));
@@ -436,7 +436,7 @@ internal sealed class FaultingValueFinder
             : c => c.By is { Code: var code } by && code == OpCodes.Callvirt && by.Scope.Flow.CallAt(by.Index) is { } call && ExpressionReader.Declares(type, call.Method) == true;
 
         // The method itself, or one that the compiler put there, which calls it by its own object.
-        bool IsCalled(CodeScope scope, ILCall call) => _origins.IsMethod(target, call.Method) || (_expressions.Enter(scope, call) is { Flow: var flow } inner
+        bool IsCalled(CodeScope scope, ILCall call) => _origins.IsMethod(target, call.Method, scope) || (_expressions.Enter(scope, call) is { Flow: var flow } inner
             && Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.CallAt(i) is { Creates: false, Method.IsStatic: false, Arguments: [ILArgument { Index: 0 }, ..] } next && IsCalled(inner, next)));
     }
 
@@ -611,7 +611,9 @@ internal sealed class FaultingValueFinder
                 && ((fits.Shape != Agreement.Agrees && c.Origin == Agreement.Fits) || (c.By?.IsMisplaced == true && MayFit(c))))]).Count > 1;
         }
 
-        return Distinct([fits, .. uses.Where(c => c.Shape >= fits.Shape && c.Origin >= fits.Origin && c.Missing != false && c.By?.IsMisplaced == true && IsLeftOut(fits, c))]).Count > 1;
+        // What a method reads of its object is not known where its code is not read, nor is that it does not.
+        return Distinct([fits, .. uses.Where(c => c.Shape != Agreement.Contradicts && c.Origin >= fits.Origin
+            && c.Missing != false && c.By?.IsMisplaced == true && IsLeftOut(fits, c))]).Count > 1;
     }
 
     // Whether a value that the instruction agrees with can as well be one that it only fits: the same field of another object, unless
@@ -1047,13 +1049,15 @@ internal sealed class FaultingValueFinder
 
         if (code == OpCodes.Callvirt || code == OpCodes.Ldvirtftn)
         {
-            CodeMember? called = operation.Scope.Flow.CallAt(operation.Index)?.Method;
+            ILCall? call = operation.Scope.Flow.CallAt(operation.Index);
+            CodeMember? called = call?.Method;
             return displacement == 0 || ReadsAt(called, displacement, size) ? Agreement.Agrees
                 // A method of a string reads its length first, or its first character.
                 : called is { Type: "System.String" } ? called.Name != "get_Length" && (displacement <= FirstCharacter || called.Name == "GetPinnableReference") ? Agreement.Unknown : Agreement.Contradicts
                 : called is null or { Name: "Invoke" } or { Type: "System.Array" } ? Agreement.Unknown
-                : !operation.Scope.Frame.IsOptimized ? Agreement.Contradicts
-                : _expressions.Enter(operation.Scope, operation.Scope.Flow.CallAt(operation.Index)!) is null ? Agreement.Unknown
+                // Where the compiler guessed which method the object runs, the code compares the object's type first.
+                : !operation.Scope.Frame.IsOptimized || called is { MayInline: false, IsVirtual: false } || (call!.IsOpen && _expressions.IsGuessed(operation.Scope, call)) ? Agreement.Contradicts
+                : _expressions.Enter(operation.Scope, call) is null ? Agreement.Unknown
                 // The first field that the method called reads, when the compiler put its code here, is a candidate of its own.
                 : Agreement.Contradicts;
         }

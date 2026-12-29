@@ -42,19 +42,19 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
             var root => returned.Target?.Helper is null && !origins.IsNew(failing, returned) && MayBeHidden(failing, Called() ?? Unnamed(root), returns: true),
         });
 
-        CodeMember? Called() => (calls.Method(failing) ?? []).Select(static o => o.Call?.Method).FirstOrDefault(m => m is not null && origins.IsMethod(returned.Target, m));
+        CodeMember? Called() => (calls.Method(failing) ?? []).Where(o => o.Call is { } call && origins.IsMethod(returned.Target, call.Method, o.Scope)).Select(static o => o.Call!.Method).FirstOrDefault();
 
         static CodeMember? Unnamed(CodePlace root) => root.Expression is ILCall { Method: { Definition: (var module, _, _) } method } && !CodeReader.IsOfProgram(module) ? method : null;
     }
 
     /// <summary>Whether a call in an expression is of the method that returned a value, or of one that calls it.</summary>
-    public bool MayMake(CodePlace place, ILCall call, NativeValue returned) => origins.IsMethod(returned.Target, call.Method)
-        || calls.Method(place.Scope.Frame)?.Any(o => o.Call is { } made && origins.IsMethod(returned.Target, made.Method) && o.IsWithinCall(place)) == true;
+    public bool MayMake(CodePlace place, ILCall call, NativeValue returned) => origins.IsMethod(returned.Target, call.Method, place.Scope)
+        || calls.Method(place.Scope.Frame)?.Any(o => o.Call is { } made && origins.IsMethod(returned.Target, made.Method, o.Scope) && o.IsWithinCall(place)) == true;
 
     // The compiler can put what an earlier statement keeps in a variable to where it is used, and the map then gives the later
     // one all of that code.
     private bool MayBeEarlier(CrashFrame failing, CodePlace place, NativeValue returned) => failing.Stopped is (var start, _)
-        && calls.Method(failing)?.Any(o => o.Outermost.Index < start && o.Call is { } call && origins.IsMethod(returned.Target, call.Method)
+        && calls.Method(failing)?.Any(o => o.Outermost.Index < start && o.Call is { } call && origins.IsMethod(returned.Target, call.Method, o.Scope)
             && origins.MatchCall(o.Place(call), returned) != Agreement.Contradicts && !Holders(place).Any(h => h.Is(o.Place(call)) || o.IsWithin(h))) == true;
 
     /// <summary>
