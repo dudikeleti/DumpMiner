@@ -416,7 +416,11 @@ public sealed class FaultingValueTests
         Assert.NotEmpty(lengths);
         foreach (string dump in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
         {
-            AssertSameWithout(corpusCase, dump, [.. texts, .. lengths]);
+            // A core with more than 10,000 parts is not opened, and each place that is gone makes one more.
+            foreach ((ulong, ulong)[] part in texts.Concat(lengths).Chunk(6_000))
+            {
+                AssertSameWithout(corpusCase, dump, [.. part]);
+            }
         }
     }
 
