@@ -518,7 +518,8 @@ internal sealed class FaultingValueFinder
                 List<(ScopedOperation By, ILExpression Passed)> refused = [];
                 foreach ((ScopedOperation operation, ILCall call) in _calls.Calls(i))
                 {
-                    if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && operation.Scope.IsProgram)) is { } passed && !_expressions.IsNumber(operation.Place(passed)))
+                    if ((lockOfNull ? LockedBy(call) : Refused(call, parameter, byProgram: i == program && operation.Scope.IsProgram)) is { } passed && !_expressions.IsNumber(operation.Place(passed))
+                        && (lockOfNull || MayUse(operation.Scope, call, a => ReferenceEquals(a, passed))))
                     {
                         refused.Add((operation, passed));
                     }
@@ -554,7 +555,7 @@ internal sealed class FaultingValueFinder
         foreach (IGrouping<CodeScope, ScopedOperation> operations in _calls.Stopped(at).GroupBy(static o => o.Scope))
         {
             CodeScope scope = operations.Key;
-            if (IndexOf(scope.Flow.Method.Member, parameter) is not { } index || !CanRefuse(scope.Flow))
+            if (IndexOf(scope.Flow.Method.Member, parameter) is not { } index || !CanRefuse(scope, index))
             {
                 continue;
             }
@@ -592,9 +593,6 @@ internal sealed class FaultingValueFinder
 
         return true;
 
-        // Another method can have a parameter of that name as well, and only test it.
-        static bool CanRefuse(ILFlow flow) => Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.Method.Operations[i].Code == OpCodes.Throw || flow.CallAt(i) is not null);
-
         // Whether the method threw, or called what throws, where the argument was found to be null.
         bool Refuses(IGrouping<CodeScope, ScopedOperation> operations, ILArgument argument)
         {
@@ -605,6 +603,31 @@ internal sealed class FaultingValueFinder
         bool Checks(ScopedOperation operation, ILArgument argument) => operation.Scope.Flow.RunsWhenNull(operation.Index, argument)
             || (at != 0 && operation.Scope.Flow.CallAt(operation.Index) is { } call && Refused(call, parameter, byProgram: false) is { } value && ILExpression.Same(value, argument));
     }
+
+    // Whether a method can refuse a parameter that is null. Another one can have a parameter of that name as well and only test it,
+    // or only keep it, as a dictionary does with a value.
+    private bool CanRefuse(CodeScope scope, int parameter) =>
+        Enumerable.Range(0, scope.Flow.Method.Operations.Count).Any(i => scope.Flow.Method.Operations[i].Code == OpCodes.Throw || scope.Flow.CallAt(i) is not null)
+        && Uses(scope, parameter);
+
+    // Whether a method does more with a parameter than to keep it, or to give it back.
+    private bool Uses(CodeScope scope, int parameter)
+    {
+        ILFlow flow = scope.Flow;
+        return Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.CallAt(i) is { } call ? MayUse(scope, call, IsOfParameter) : !IsKept(i) && flow.Inputs(i).Any(IsOfParameter));
+
+        // What a call returns is something else; the call itself is looked at where it is.
+        bool IsOfParameter(ILExpression expression) => expression is ILArgument { Index: var index } ? index == parameter : expression is not ILCall && expression.Parts.Any(IsOfParameter);
+
+        // The method that makes a state machine only gives it what its body checks.
+        bool IsKept(int at) => flow.Method.Operations[at].Code?.Name is { } name
+            && (name is "ret" or "stsfld" || (name == "stfld" && flow.FieldAt(at) is { OfStateMachine: false }) || name.StartsWith("stelem", StringComparison.Ordinal));
+    }
+
+    // Whether the method that a call runs uses what it is passed: its code is not read, or does.
+    private bool MayUse(CodeScope scope, ILCall call, Func<ILExpression, bool> isPassed) =>
+        Enumerable.Range(0, call.Arguments.Length).Where(i => isPassed(call.Arguments[i])).ToArray() is [_, ..] passed
+        && (_expressions.Enter(scope, call) is not { } entered || Array.Exists(passed, i => Uses(entered, call.Creates ? i + 1 : i)));
 
     private static ILExpression? LockedBy(ILCall call) => call.Method.Type == Monitor ? call.Argument(0) : null;
 

@@ -17,6 +17,10 @@ public sealed class FaultingValueTests
     // The statements that use several values the same way, which the code tells apart less often, are measured on their own.
     private const string Mixed = "MixedShapes";
 
+    // So are those whose value one method passes on to the next: optimized code takes a method that ends with a call off the
+    // stack, and with it what the value was there.
+    private const string PassedOn = "PassedOnShapes";
+
     /// <summary>
     /// The least share of a dump's crashes, by how their code was compiled, whose value must be named right and followed
     /// back to where it came from. Naming a wrong one is never allowed.
@@ -39,16 +43,23 @@ public sealed class FaultingValueTests
         ["crash-shapes-release"] = (0.98, 0.95),
         ["crash-shapes-optimized"] = (0.95, 0.94),
         ["crash-shapes-hot"] = (0.88, 0.87),
-        ["crash-shapes-debug." + Mixed] = (0.95, 0.95),
-        ["crash-shapes-release." + Mixed] = (0.92, 0.92),
-        ["crash-shapes-optimized." + Mixed] = (0.80, 0.80),
-        ["crash-shapes-hot." + Mixed] = (0.70, 0.70),
+        ["crash-shapes-debug." + Mixed] = (0.97, 0.95),
+        ["crash-shapes-release." + Mixed] = (0.95, 0.94),
+        ["crash-shapes-optimized." + Mixed] = (0.81, 0.81),
+        ["crash-shapes-hot." + Mixed] = (0.74, 0.74),
+        ["crash-shapes-debug." + PassedOn] = (0.94, 0.84),
+        ["crash-shapes-release." + PassedOn] = (0.94, 0.84),
+        ["crash-shapes-optimized." + PassedOn] = (0.89, 0.36),
+        ["crash-shapes-hot." + PassedOn] = (0.89, 0.42),
         ["crash-shapes-release-moved"] = (0.96, 0.94),
         ["crash-shapes-optimized-moved"] = (0.92, 0.90),
         ["crash-shapes-hot-moved"] = (0.86, 0.85),
-        ["crash-shapes-release-moved." + Mixed] = (0.90, 0.90),
-        ["crash-shapes-optimized-moved." + Mixed] = (0.76, 0.76),
-        ["crash-shapes-hot-moved." + Mixed] = (0.67, 0.67),
+        ["crash-shapes-release-moved." + Mixed] = (0.94, 0.92),
+        ["crash-shapes-optimized-moved." + Mixed] = (0.77, 0.77),
+        ["crash-shapes-hot-moved." + Mixed] = (0.68, 0.67),
+        ["crash-shapes-release-moved." + PassedOn] = (0.94, 0.84),
+        ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.84, 0.36),
     };
 
     /// <summary>
@@ -67,13 +78,19 @@ public sealed class FaultingValueTests
         ["crash-shapes-release." + Mixed] = (0.60, 0.60),
         ["crash-shapes-optimized." + Mixed] = (0.45, 0.45),
         ["crash-shapes-hot." + Mixed] = (0.40, 0.40),
+        ["crash-shapes-debug." + PassedOn] = (0.84, 0.63),
+        ["crash-shapes-release." + PassedOn] = (0.68, 0.42),
+        ["crash-shapes-optimized." + PassedOn] = (0.57, 0.15),
+        ["crash-shapes-hot." + PassedOn] = (0.52, 0.15),
         ["crash-shapes-release-moved"] = (0.93, 0.91),
         ["crash-shapes-optimized-moved"] = (0.86, 0.84),
         ["crash-shapes-hot-moved"] = (0.80, 0.79),
         ["crash-shapes-release-moved." + Mixed] = (0.60, 0.60),
         ["crash-shapes-optimized-moved." + Mixed] = (0.43, 0.43),
-        // Four of them are named right and cannot be followed back: what passed the value on ended with a call and left the stack.
-        ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.35),
+        ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.38),
+        ["crash-shapes-release-moved." + PassedOn] = (0.68, 0.42),
+        ["crash-shapes-optimized-moved." + PassedOn] = (0.57, 0.15),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.52, 0.10),
     };
 
     /// <summary>
@@ -90,6 +107,48 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
         ["crash-shapes-hot-moved"] = (0.65, 0.61),
         ["crash-shapes-hot-moved." + Mixed] = (0.27, 0.27),
+    };
+
+    /// <summary>
+    /// The floors for the minidumps of Linux, which hold the stacks, the code and what the runtime keeps of some types, and no
+    /// object of the heap. Of the other types they have what lies in a page of memory that is written for another reason. That
+    /// is another part in each run of the same program: a type that many of the statements use can be missing.
+    /// </summary>
+    private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithoutTheHeap = new(StringComparer.Ordinal)
+    {
+        ["crash-programs-debug"] = (0.78, 0.78),
+        ["crash-programs-release"] = (0.75, 0.75),
+        ["crash-programs-optimized"] = (0.73, 0.73),
+        ["crash-programs-hot"] = (0.70, 0.70),
+        ["crash-comparisons-debug"] = (0.90, 0.90),
+        ["crash-comparisons-release"] = (0.90, 0.90),
+        ["crash-comparisons-optimized"] = (0.90, 0.90),
+        ["crash-comparisons-hot"] = (0.90, 0.90),
+        ["crash-usages-debug"] = (0.88, 0.88),
+        ["crash-usages-release"] = (0.85, 0.85),
+        ["crash-usages-optimized"] = (0.88, 0.88),
+        ["crash-usages-hot"] = (0.85, 0.85),
+        ["crash-shapes-debug"] = (0.83, 0.81),
+        ["crash-shapes-release"] = (0.70, 0.68),
+        ["crash-shapes-optimized"] = (0.80, 0.79),
+        ["crash-shapes-hot"] = (0.42, 0.42),
+        ["crash-shapes-debug." + Mixed] = (0.88, 0.86),
+        ["crash-shapes-release." + Mixed] = (0.63, 0.62),
+        ["crash-shapes-optimized." + Mixed] = (0.68, 0.68),
+        ["crash-shapes-hot." + Mixed] = (0.38, 0.38),
+        ["crash-shapes-debug." + PassedOn] = (0.89, 0.73),
+        ["crash-shapes-release." + PassedOn] = (0.84, 0.52),
+        ["crash-shapes-optimized." + PassedOn] = (0.89, 0.31),
+        ["crash-shapes-hot." + PassedOn] = (0.84, 0.42),
+        ["crash-shapes-release-moved"] = (0.70, 0.68),
+        ["crash-shapes-optimized-moved"] = (0.79, 0.78),
+        ["crash-shapes-hot-moved"] = (0.42, 0.42),
+        ["crash-shapes-release-moved." + Mixed] = (0.63, 0.62),
+        ["crash-shapes-optimized-moved." + Mixed] = (0.66, 0.65),
+        ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.38),
+        ["crash-shapes-release-moved." + PassedOn] = (0.84, 0.52),
+        ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.84, 0.42),
     };
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<CrashResult>> _whole = new(StringComparer.Ordinal);
@@ -109,18 +168,25 @@ public sealed class FaultingValueTests
         // Registers and arguments are read on x64 only, so elsewhere much of the code says too little to name a value.
         if (crashes.Count > 0 && corpusCase.Architecture == "x64")
         {
-            AssertNamed(corpusCase, crashes, partOfTheCode: OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion is 8 or 10);
+            AssertNamed(corpusCase, crashes, OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion is 8 or 10 ? WithPartOfTheCode(corpusCase) : [Floors]);
         }
     }
 
-    // Without the heap the dump shows fewer of the values, but what it does show is no other value.
+    // Without the heap the dump shows fewer of the values, but what it does show is no other value. The code and what the runtime
+    // keeps of the types are mostly there, so most crashes are named; Windows leaves more of both out.
     [Theory]
     [MemberData(nameof(Variants))]
     public void What_was_null_is_never_named_wrong_on_a_dump_without_the_heap(string id)
     {
         (CorpusCase corpusCase, DumpVariant variant) = CorpusCase.LoadVariant(id);
 
-        AssertSame(corpusCase, Score(corpusCase, variant.Path));
+        IReadOnlyList<CrashResult> crashes = Score(corpusCase, variant.Path);
+
+        AssertSame(corpusCase, crashes);
+        if (OperatingSystem.IsLinux() && corpusCase.Architecture == "x64")
+        {
+            AssertNamed(corpusCase, [.. crashes.Where(static c => !c.Trap)], [FloorsWithoutTheHeap]);
+        }
     }
 
     // The same for the other dumps, with the code that .NET 10 leaves out of a heap dump on Windows, and every version out of a
@@ -157,7 +223,7 @@ public sealed class FaultingValueTests
                 AssertSame(corpusCase, crashes);
                 if (path == corpusCase.DumpPath)
                 {
-                    AssertNamed(corpusCase, [.. crashes.Where(static c => !c.Trap)], partOfTheCode: true);
+                    AssertNamed(corpusCase, [.. crashes.Where(static c => !c.Trap)], WithPartOfTheCode(corpusCase));
                 }
 
                 // A number is read without the runtime's table of the basic types as well as with it.
@@ -393,23 +459,23 @@ public sealed class FaultingValueTests
             Regex.IsMatch(all, $"^{Regex.Escape(less).Replace(ExpressionText.Unnamed, ".*", StringComparison.Ordinal).Replace(Regex.Escape(ExpressionText.Nameless), ".*", StringComparison.Ordinal)}$", RegexOptions.CultureInvariant);
     }
 
-    private static void AssertNamed(CorpusCase corpusCase, List<CrashResult> crashes, bool partOfTheCode)
+    // The first of the tables that has a kind gives its floor; where none does, all must be named.
+    private static void AssertNamed(CorpusCase corpusCase, List<CrashResult> crashes, Dictionary<string, (double Right, double Origin)>[] floors)
     {
-        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.StartsWith($"{Mixed}.", StringComparison.Ordinal) ? $"{corpusCase.Scenario}.{Mixed}" : corpusCase.Scenario))
+        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.Split('.')[0] is (Mixed or PassedOn) and var set ? $"{corpusCase.Scenario}.{set}" : corpusCase.Scenario))
         {
             int count = kind.Count();
             // A garbage collection brings what the code of a debug build holds up to date, so that it costs nothing there.
-            (double right, double origin) = Floor(kind.Key.Replace("debug-moved", "debug", StringComparison.Ordinal), partOfTheCode, corpusCase.RuntimeMajorVersion);
+            string name = kind.Key.Replace("debug-moved", "debug", StringComparison.Ordinal);
+            (double right, double origin) = floors.FirstOrDefault(f => f.ContainsKey(name))?[name] ?? (1, 1);
             string missed = string.Join("; ", kind.Where(static c => c is not { Verdict: CrashVerdict.Right, OriginFound: true }).Select(static c => Shown(c, $"{c.Verdict}: {c.Expression ?? "nothing"}")));
             Assert.True(kind.Count(static c => c.Verdict == CrashVerdict.Right) >= right * count, $"Too few of {count} named right. {missed}");
             Assert.True(kind.Count(static c => c.OriginFound) >= origin * count, $"Too few of {count} followed back. {missed}");
         }
     }
 
-    private static (double Right, double Origin) Floor(string kind, bool partOfTheCode, int runtimeMajorVersion) =>
-        partOfTheCode && ((runtimeMajorVersion < 9 && FloorsWithoutMaps.TryGetValue(kind, out (double, double) floor)) || FloorsWithPartOfTheCode.TryGetValue(kind, out floor))
-            ? floor
-            : Floors.GetValueOrDefault(kind, (1, 1));
+    private static Dictionary<string, (double Right, double Origin)>[] WithPartOfTheCode(CorpusCase corpusCase) =>
+        corpusCase.RuntimeMajorVersion < 9 ? [FloorsWithoutMaps, FloorsWithPartOfTheCode, Floors] : [FloorsWithPartOfTheCode, Floors];
 
     // A program that is held out measures the analysis only as long as nobody has read what the analysis says of it.
     private static string Shown(CrashResult crash, string found) => crash.HeldOut ? "a program held out" : $"{crash.Program} {found}";

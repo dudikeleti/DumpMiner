@@ -235,6 +235,13 @@ without it, and `faultingValue` is null far more often: in the crashes that
 DumpMiner is tested with, about one in six is named there, and more than nine in
 ten on x64. What follows from it, DM0015 and DM0016, is then missing too.
 
+How often it can tell also depends on what the dump holds. A heap dump tells most.
+Those that .NET 8 and .NET 10 write on Windows lack most of the machine code, so less
+is named there when the code is optimized. A minidump has no objects and only some of
+the types, and one of Windows has little of the code as well: for optimized code it
+leaves `faultingValue` null in most crashes. To see what was null, write a dump with
+the heap.
+
 ### Other objects without the value
 
 When what was null or zero was a field of an object or an element of an array or a
