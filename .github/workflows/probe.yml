@@ -21,6 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { what: progs, part: one, seq: 'crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard', args: 'net10.0 crash-programs-optimized "cded5e0b4de3af73055c157afef1d1a8388d3345 6ff558f425d97a45bfbc7987a04232a2413238e1 2304da92527598d6434b0fd273381e8ee672bf5a" Greeter.Greet' }
+          - { what: progs, part: two, seq: 'crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard', args: 'net10.0 crash-programs-optimized "cded5e0b4de3af73055c157afef1d1a8388d3345 6ff558f425d97a45bfbc7987a04232a2413238e1 2304da92527598d6434b0fd273381e8ee672bf5a" Greeter.Greet' }
           - { what: dist, part: net10.0 small, args: 'net10.0 70 "heap" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
           - { what: dist, part: net10.0 shapes, args: 'net10.0 70 "heap" crash-shapes-hot crash-shapes-optimized crash-shapes-release crash-shapes-debug crash-shapes-hot-moved crash-shapes-optimized-moved crash-shapes-release-moved crash-shapes-debug-moved' }
           - { what: dist, part: net8.0 small, args: 'net8.0 70 "heap" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
@@ -64,6 +66,8 @@ jobs:
       - name: Compare engines
         if: matrix.what == 'progs'
         shell: bash
+        env:
+          SEQ: ${{ matrix.seq }}
         run: bash probe/fuzz/progs.sh ${{ matrix.args }}
       - name: Show what the finder saw
         if: matrix.what == 'seen'
