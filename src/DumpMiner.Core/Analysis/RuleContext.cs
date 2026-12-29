@@ -84,6 +84,9 @@ public sealed class RuleContext
     /// <summary>The file with the code that would show what was null or zero for an exception, when neither the dump nor this machine has it; null otherwise.</summary>
     internal string? MissingFileOf(ExceptionDetail exception) => _state.MissingFileOf(exception);
 
+    /// <summary>The type of the error in DumpMiner that ended the search for what was null or zero for an exception; null when none did.</summary>
+    internal string? SearchErrorOf(ExceptionDetail exception) => _state.SearchErrorOf(exception);
+
     /// <summary>What the code of the dump does with a member that <see cref="OriginOf"/> gave; null when that cannot be read.</summary>
     /// <param name="member">The member.</param>
     /// <param name="top">The most places listed of each kind.</param>

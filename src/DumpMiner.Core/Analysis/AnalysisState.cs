@@ -209,6 +209,9 @@ internal sealed class AnalysisState : IDisposable
     /// <summary>The file with the code that would show what was null or zero for an exception, when neither the dump nor this machine has it; null otherwise.</summary>
     public string? MissingFileOf(ExceptionDetail exception) => exception is { FaultingValue: null, Address: { } address } ? _faultingValues?.MissingFileOf(address) : null;
 
+    /// <summary>The type of the error in DumpMiner that ended the search for what was null or zero for an exception; null when none did.</summary>
+    public string? SearchErrorOf(ExceptionDetail exception) => exception is { FaultingValue: null, Address: { } address } ? _faultingValues?.ErrorOf(address) : null;
+
     /// <summary>The field that the null or the zero of an exception came from, or the method that returned it; null for any other place.</summary>
     public MissingOrigin? OriginOf(FaultingValue value) => _faultingValues?.OriginOf(value);
 

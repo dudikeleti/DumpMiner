@@ -194,6 +194,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
         Null(nameof(ReadAfterNumberText), () => ReadAfterNumberText(new Node { Next = new Node { Count = 5 } }), Field("Node.Prop").AsKey()),
+        Null(nameof(ClimbedInGetter), () => ClimbedInGetter(new Step(6), new Climb(new Step(6))), Return("Step.Up").AsKey()),
         Null(nameof(WithinNextStair), () => WithinNextStair(new Stair(2)), Argument("from", "Stair.Past"), Return("Stair.get_Item").AsKey()),
         Null(nameof(WithinGetter), () => WithinGetter(new Closet(null)), Field("Closet._latch").AsKey()),
         Null(nameof(SummedInTry), () => SummedInTry(Wreath.Closed(), 1), Field("Wreath.Lost").AsKey()),
@@ -460,6 +461,18 @@ public sealed class MixedShapes : ShapeSet
 
         return "" + node.Prop.Name;
     }
+
+    // The getter that is in this code is longer than the code itself.
+    [MethodImpl(OnTheStack)]
+    private static string ClimbedInGetter(Step step, Climb climb)
+    {
+        string text = "";
+        text += Climbed(step);
+        text += climb.Height;
+        return text;
+    }
+
+    private static string Climbed(Step step) => "at " + step.Up(5).Count;
 
     // Optimized code has these methods in it, and fails there and not on what they returned.
     [MethodImpl(OnTheStack)]
@@ -2481,6 +2494,26 @@ public class Dial : ISpinning
 
         return "" + dial.Next.Count;
     }
+}
+
+public sealed class Climb(Step foot)
+{
+    public Step Foot = foot;
+
+    public string Height => "at " + Foot.Up(1).Up(2).Up(3).Up(4).Up(5).Up(6).Count;
+}
+
+public class Step
+{
+    private readonly int _last;
+
+    public Step(int last) => (_last, Next) = (last, this);
+
+    public int Count;
+
+    public Step Next;
+
+    public virtual Step Up(int by) => by == _last ? null : Next;
 }
 
 public sealed class Stair(int number)

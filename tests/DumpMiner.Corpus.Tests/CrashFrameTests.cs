@@ -59,6 +59,39 @@ public sealed class CrashFrameTests
         Assert.True(others.Count == 0, $"{others.Count} of {held}: {string.Join(Environment.NewLine, others)}");
     }
 
+    // Most minidumps lack what the runtime knows of the code, so there only the start tells.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_start_of_the_code_shows_whether_it_took_over_from_other_code_during_a_loop(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Machine code is read on x64 only.");
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        var code = new CodeReader(session, runtime);
+        int called = 0;
+        int tookOver = 0;
+        List<string> others = [];
+        foreach ((ClrMethod method, ulong address) in runtime.Threads.Where(static t => t.CurrentException is not null)
+            .SelectMany(static t => t.EnumerateStackTrace()).Where(static f => f.Method is not null).Select(static f => (f.Method!, f.InstructionPointer)).Distinct())
+        {
+            if (code.Compiled.Tier(method, address - 1).Tier is not { } tier || NativeCode.At(session, runtime, method.Type.Module, address, returns: true) is not { HasStart: true } native)
+            {
+                continue;
+            }
+
+            (called, tookOver) = tier == CodeTier.Tier1Osr ? (called, tookOver + 1) : (called + 1, tookOver);
+            if (native.TakesOver != (tier == CodeTier.Tier1Osr))
+            {
+                others.Add($"{method.Type.Name}.{method.Name}: {tier}, starts with {string.Join("; ", native.Instructions.Take(6))}");
+            }
+        }
+
+        Assert.SkipWhen(called < 100, $"The dump tells of {called} methods only what the runtime knows of their code and how that starts.");
+        Assert.True(others.Count == 0, $"{others.Count} of {called} called and {tookOver} that took over: {string.Join(Environment.NewLine, others)}");
+        Assert.True(tookOver > 0 || !corpusCase.Scenario.StartsWith("crash-shapes-release", StringComparison.Ordinal), $"No code of {called} took over.");
+    }
+
     // The record is planted: the compiler makes such a one only by the profile of a run and for few methods.
     [Theory]
     [MemberData(nameof(Cases))]

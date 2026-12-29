@@ -4,6 +4,7 @@ for c in e['cases']:
     # A rule that failed names nothing, which reads as silence.
     for q in c.get('rules') or [{}]:
         if q=={} or q['ruleId']=='DM0001' and (q['outcome']!='found' or q['counts']['failures']): print('!! DM0001',sys.argv[3],c.get('status'),q.get('outcome'),str(c.get('error'))[:200])
+    if c.get('failedSearches'): print('!! DM0001',sys.argv[3],'searches that ended with an error:',c['failedSearches'])
     for x in c.get('crashes') or []:
         m=x['program'].split('.')[-1]; key=re.search(r'"(.*)"',k[m]['key']).group(1).split('[')[0]; key={'Node.Map':'get_Item'}.get(key,key); n+=1
         named=x.get('named') or []

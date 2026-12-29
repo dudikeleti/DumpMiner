@@ -411,6 +411,9 @@ public sealed record CounterEvidence : Evidence
     /// <summary>The most objects a counter lists.</summary>
     public const int MaxObjects = 20;
 
+    /// <summary>The <see cref="Name"/> of the exceptions whose search for what was null or zero ended with an error in DumpMiner itself.</summary>
+    public const string FailedSearches = "failed-searches";
+
     /// <summary>
     /// The allocations of native memory the counter counts, the first 20 by address; null when it counts no
     /// allocations.

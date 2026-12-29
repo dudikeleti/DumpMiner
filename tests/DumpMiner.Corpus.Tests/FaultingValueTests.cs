@@ -192,6 +192,21 @@ public sealed class FaultingValueTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void An_error_in_the_search_costs_only_the_value_and_is_told(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+
+        // Without source lines the search fails once it has found something.
+        var values = new FaultingValues(session, runtime, null!);
+        Assert.Contains(
+            runtime.Threads.Select(static t => (Thread: t, Exception: t.CurrentException)).Where(static t => t.Exception is { Type.Name: "System.NullReferenceException" }),
+            t => values.Of(t.Exception!, t.Thread) is null && values.ErrorOf(Hex.Address(t.Exception!.Address)) == nameof(NullReferenceException));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void What_was_null_is_never_named_wrong_and_mostly_named_right(string id)
     {
         CorpusCase corpusCase = CorpusCase.Load(id);
@@ -512,6 +527,7 @@ public sealed class FaultingValueTests
 
         CaseResult result = Assert.Single(evaluation.Cases);
         Assert.Null(result.Error);
+        Assert.Equal(0, result.FailedSearches);
         string wrong = string.Join("; ", result.Crashes.Where(static c => c.Verdict == CrashVerdict.Wrong).Select(static c => Shown(c, $"{c.Expression}, from {string.Join(", ", c.Named)}")));
         Assert.True(wrong.Length == 0, $"Named wrong: {wrong}");
         return result.Crashes;

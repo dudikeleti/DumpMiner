@@ -196,6 +196,23 @@ public sealed class CrashScorerTests
     }
 
     [Fact]
+    public void A_search_that_ended_with_an_error_is_no_silent_answer()
+    {
+        CounterEvidence failed = new() { Title = "The search ended with an error", Name = CounterEvidence.FailedSearches, Value = 2, Unit = CounterUnit.Count };
+        AnalysisReport report = Report([], []) with { Evidence = new Dictionary<string, Evidence> { ["E1"] = failed, ["E2"] = failed with { Value = 1 } } };
+        CaseResult result = CaseScorer.Score(Labels("crash-programs-debug.net11.0", []), report) with { Crashes = [CrashScorer.Score(OrderDiscount, null)] };
+
+        Assert.Equal(3, result.FailedSearches);
+        Assert.False(result.Finished());
+        Assert.True((result with { FailedSearches = 0 }).Finished());
+
+        using var output = new StringWriter();
+        MarkdownReport.Write(Evaluator.Summarize([result], [], Tool), output);
+        Assert.Contains("### Failed searches\n", output.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
+        Assert.Contains("| crash-programs-debug.net11.0 | 3 |\n", output.ToString().ReplaceLineEndings("\n"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_report_lists_the_crashes_that_were_not_named_right()
     {
         CaseResult[] cases =

@@ -33,6 +33,7 @@ public sealed class LongLoopShapes : ShapeSet
         Null(nameof(AwaitedBeforeLoop), () => AwaitedBeforeLoop(new Node { Next = new() }, new Node()).GetAwaiter().GetResult(), Field("Node.Next").AsKey()) with { HeldAtThrow = true },
         NullArgument(nameof(RefusedAfterLoop), () => RefusedAfterLoop(new Node { Name = "a" }, new Node()), Argument("value", "System.String.Contains"), Field("Node.Name").AsKey()),
         NoValue(nameof(ValueAfterLoop), () => ValueAfterLoop(new Node { Maybe = 1 }, new Node()), Field("Node.Maybe").AsKey()),
+        Null(nameof(OfUnseenAfterLoop), () => OfUnseenAfterLoop(new Freight { Pallets = [new(), new()] }), Field("Pallet.Seal").AsKey()),
         Zero(nameof(DividedAfterLoop), () => DividedAfterLoop(new Node { Count = 1 }, new Node()), Field("Node.Count").AsKey()),
     ];
 
@@ -210,4 +211,43 @@ public sealed class LongLoopShapes : ShapeSet
 
         return "" + (s_total / mine.Count) + (s_total / other.Count);
     }
+
+    // A minidump lacks the types, so it does not tell where in an object their fields are.
+    [MethodImpl(OnTheStack)]
+    private static string OfUnseenAfterLoop(Freight freight)
+    {
+        for (int turn = 0; turn < Turns; turn++)
+        {
+            s_total ^= turn;
+        }
+
+        return string.Concat(freight.Name + "", freight.Pallets[1].Seal.Price + "", First(new[] { freight }).Weight + "");
+    }
+
+    private static ref T First<T>(T[] row) => ref row[0];
+}
+
+public sealed class Freight
+{
+    public string Name { get; set; }
+
+    public Pallet[] Pallets { get; set; }
+
+    public int Weight { get; set; }
+}
+
+public sealed class Pallet
+{
+    public string Name { get; set; }
+
+    public Seal Seal { get; set; }
+}
+
+public sealed class Seal
+{
+    public string Name { get; set; }
+
+    public string Country { get; set; }
+
+    public int Price { get; set; }
 }
