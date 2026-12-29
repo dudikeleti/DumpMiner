@@ -9,7 +9,8 @@ if [ "$2 ${4:-}" = "none " ]; then ln -s "$t/c/$c/$1.dmp" "$d/$c/dump.dmp"; elif
 elif [ "$2" = mix ]; then cp "$t/c/$c/$1.dmp" "$d/$c/dump.dmp"; p=(2 8 20 45 70 90); o=0; [ $3 = mix ] || o=3; $py probe/fuzz/hr.py "$d/$c/dump.dmp" - plus "$t/c/$c/dump.mini.dmp" $((s + 1000 * o)) ${p[$(((s + o + ${#m} / 2) % 6))]} > "$d.txt" 2>&1 || tail -2 "$d.txt" | cut -c1-300
 else dotnet "$h/DumpMiner.Corpus.Tests.dll" "$t/c/$c/$1.dmp" "$d/$c/dump.dmp" $2 > "$d.txt" 2>&1 || tail -5 "$d.txt" | cut -c1-300; fi
 [ -z "${4:-}" ] || $py probe/fuzz/nofile.py "$d/$c/dump.dmp"
-$cli eval "$d" --format json > "$t/$m.$3.json" 2> "$d.err"; $py probe/fuzz/ev.py "$t/$m.$3.json" "$t/k.json" "$g $s $f $m $3" | cut -c1-600; rm -r "$d"; }
+$cli eval "$d" --format json > "$t/$m.$3.json" 2> "$d.err"; $py probe/fuzz/ev.py "$t/$m.$3.json" "$t/k.json" "$g $s $f $m $3" | cut -c1-600 > "$d.ev"; cat "$d.ev"
+if grep -q '^!! ' "$d.ev"; then $cli analyze "$d/$c/dump.dmp" --rule DM0001 --format json 2> "$d.err2" | $py -c "import json,sys; j=json.load(sys.stdin); print('!! ', j['status'], j['dump']['runtimes'][0].get('threads') if j['dump']['runtimes'] else 'no runtime', [(q['outcome'],q.get('reasonCode'),q.get('message')) for q in j['rules']])" 2>&1 | tail -1 | cut -c1-600; grep -ah RULEEX "$d.err" "$d.err2" | sort -u | head -3 | cut -c1-2500 | sed 's/^/!! /'; fi; rm -r "$d"; }
 while [ $# -ge 3 ]; do g=$1; s=$2; f=$3; shift 3; rm -rf "$t"; mkdir -p "$t"; echo "== $g $s $f $SECONDS"
 gc=0; [ $((s % 2)) = 0 ] || gc=400000 # an odd round collects garbage between the crashes and the dump, also where the processor's cache is large
 $py probe/fuzz/$g.py $s 300 corpus/DumpMiner.CrashPrograms/Shapes/FuzzShapes.cs "$t/k.json"

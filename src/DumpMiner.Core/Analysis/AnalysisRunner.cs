@@ -269,10 +269,12 @@ public sealed class AnalysisRunner
         }
         catch (Exception ex) when (state.Shortfall(descriptor) is (OutcomeReason.DumpDamaged, var why))
         {
+            Console.Error.WriteLine("RULEEX " + ex.ToString().ReplaceLineEndings(" | "));
             return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Inconclusive, $"The check could not go on, because {why}.", OutcomeReason.DumpDamaged) with { Error = ex };
         }
         catch (Exception ex)
         {
+            Console.Error.WriteLine("RULEEX " + ex.ToString().ReplaceLineEndings(" | "));
             return AnalysisRecorder.WithoutFindings(descriptor, RuleOutcome.Failed, $"{ex.GetType().Name}: {ex.Message}") with { Error = ex };
         }
 

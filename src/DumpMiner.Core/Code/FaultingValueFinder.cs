@@ -776,7 +776,23 @@ internal sealed class FaultingValueFinder
         Weigh(by.Place(needed), frame, shape, native, by.Index) with { By = by };
 
     private FaultingCandidate Weigh(CodePlace place, int frame, Agreement shape, NativeValue? native, int? use = null) =>
-        new(place, frame, shape, native is null ? Agreement.Unknown : _origins.Match(place, native, use), _expressions.Read(place).IsMissing(_session.Target.DataReader, _zero));
+        new(place, frame, shape, native is null ? Agreement.Unknown : Origin(place, native, use), _expressions.Read(place).IsMissing(_session.Target.DataReader, _zero));
+
+    // Whether the missing value came from the place. Of x ?? y it did not when it came from x, which the code had found to be there.
+    // A way that the dump's code does not show can have brought y.
+    private Agreement Origin(CodePlace place, NativeValue missing, int? use)
+    {
+        Agreement found = Match(place);
+        if (found < Agreement.Fits || missing.Choices.Any(static c => c.Kind == NativeValueKind.Unknown))
+        {
+            return found;
+        }
+
+        ILookup<bool, CodePlace> ways = _expressions.Ways(place).ToLookup(static w => w.IsRuledOut, static w => w.Value);
+        return ways[true].Any(w => Match(w) >= Agreement.Fits) && ways[false].All(w => Match(w) == Agreement.Contradicts) ? Agreement.Contradicts : found;
+
+        Agreement Match(CodePlace from) => _origins.Match(from, missing, use);
+    }
 
     // Proven: the exception itself says that one of them was missing. Named: it names the parameter that they were passed as.
     private void Decide(List<FaultingCandidate> candidates, int at, bool proven, bool named = false)

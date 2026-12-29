@@ -318,6 +318,62 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         ? [.. place.Scope.Flow.Values(place.Expression, Math.Max(place.Expression.At, 0), impossible).Select(v => v is null ? (CodePlace?)null : place.With(v))]
         : [];
 
+    /// <summary>What a variable or an argument that is null or zero can have come from, as <see cref="Sources"/> gives it.</summary>
+    public IReadOnlyList<CodePlace?> SourcesOfMissing(CodePlace variable) =>
+        Sources(variable, (tested, set) => (set && ILExpression.Same(tested, variable.Expression)) || IsImpossible(variable.With(tested), set));
+
+    /// <summary>
+    /// The values that an expression can be, and of each whether the code shows that it was not null or zero there: of
+    /// <c>x ?? y</c> it can be x, but not when it is null.
+    /// </summary>
+    public IEnumerable<(CodePlace Value, bool IsRuledOut)> Ways(CodePlace place) => Ways(place, 0);
+
+    private IEnumerable<(CodePlace Value, bool IsRuledOut)> Ways(CodePlace place, int depth)
+    {
+        return depth > MaxDepth ? [(place, false)] : place.Expression switch
+        {
+            ILChoice choice => choice.Values.Zip(choice.From).SelectMany(v => Way(place.With(v.First), IsRuledOut(place.With(v.First), choice.At, v.Second))),
+            ILCast { OrNull: false, Value: var value } => Ways(place.With(value), depth + 1),
+            ILLocal or ILArgument when Sources(place) is not [] and var all && SourcesOfMissing(place) is var possible =>
+                all.SelectMany(s => Way(s ?? Passed() ?? place, !possible.Contains(s) || (s is { Expression.At: >= 0 and var at } written && IsRuledOut(written, at, -1)))),
+            _ => [(place, false)],
+        };
+
+        IEnumerable<(CodePlace, bool)> Way(CodePlace value, bool isRuledOut) => isRuledOut || value == place ? [(value, isRuledOut)] : Ways(value, depth + 1);
+
+        CodePlace? Passed() => place.Expression is ILArgument { Index: var index } ? place.Scope.Passed(index) : null;
+    }
+
+    /// <summary>
+    /// Whether the method went another way than the one a value came by, or found on that way that the value was not missing.
+    /// </summary>
+    /// <param name="value">The value.</param>
+    /// <param name="at">Where the ways meet, or what wrote it.</param>
+    /// <param name="from">The operation that the way came from; -1 for the only one.</param>
+    public bool IsRuledOut(CodePlace value, int at, int from)
+    {
+        ILFlow flow = value.Scope.Flow;
+        ILExpression expression = value.Expression.Unconverted;
+        return flow.Conditions(at, from).Any(c => IsImpossible(value.With(c.Value), c.IsSet)
+            || (c.IsSet && ILExpression.Same(c.Value, expression) && (c.Value.At == expression.At || flow.HasOneValue(expression))));
+    }
+
+    // Whether what a branch tested shows in the dump the other way. Only variables that had one value can still tell.
+    private bool IsImpossible(CodePlace tested, bool set)
+    {
+        return IsStable(tested.Expression) && Read(tested) is { Kind: not (DumpValueKind.Unknown or DumpValueKind.Struct) } now
+            && (now.Kind == DumpValueKind.Something || now.Bits != 0) != set;
+
+        bool IsStable(ILExpression expression) => expression switch
+        {
+            ILConstant => true,
+            ILArgument or ILLocal => tested.Scope.Flow.HasOneValue(expression),
+            ILConversion { Value: var value } => IsStable(value),
+            ILArithmetic { Left: var left, Right: { } right } => IsStable(left) && IsStable(right),
+            _ => false,
+        };
+    }
+
     /// <summary>
     /// Whether an expression is the same value whichever way the code came to it: nothing in it chooses between values, so that
     /// a way that the dump does not show brought no other one.

@@ -120,7 +120,7 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
             case ILCall { Method.IsPlainRead: true, Arguments: [var reference] }:
                 return (place.With(reference), frame, reference is ILAddress ? native : null);
             case ILChoice choice:
-                return Pick([.. choice.Values.Zip(choice.From).Where(v => !IsRuledOut(place.With(v.First), choice.At, v.Second)).Select(v => (CodePlace?)place.With(v.First))], native) is { } chosen
+                return Pick([.. choice.Values.Zip(choice.From).Where(v => !expressions.IsRuledOut(place.With(v.First), choice.At, v.Second)).Select(v => (CodePlace?)place.With(v.First))], native) is { } chosen
                     ? (chosen, frame, native) : null;
             case ILArgument argument:
                 return Argument(place, argument, frame, native, found);
@@ -200,33 +200,7 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
     // be what the caller passed, unless that was a value.
     private CodePlace? Written(CodePlace variable, NativeValue? native, bool cameWithValue = false)
     {
-        IReadOnlyList<CodePlace?> written = ExpressionReader.Sources(variable, (tested, set) => (set && ILExpression.Same(tested, variable.Expression)) || IsImpossible(variable.With(tested), set));
-        return Pick([.. written.Where(v => v is not { } value ? !cameWithValue : value.Expression.At < 0 || !IsRuledOut(value, value.Expression.At, -1))], native);
-    }
-
-    // Whether the method went another way than the one a value came by, or found on that way that the value was not missing.
-    private bool IsRuledOut(CodePlace value, int at, int from)
-    {
-        ILFlow flow = value.Scope.Flow;
-        ILExpression expression = value.Expression.Unconverted;
-        return flow.Conditions(at, from).Any(c => IsImpossible(value.With(c.Value), c.IsSet)
-            || (c.IsSet && ILExpression.Same(c.Value, expression) && (c.Value.At == expression.At || flow.HasOneValue(expression))));
-    }
-
-    // Whether what a branch tested shows in the dump the other way. Only variables that had one value can still tell.
-    private bool IsImpossible(CodePlace tested, bool set)
-    {
-        return IsStable(tested.Expression) && expressions.Read(tested) is { Kind: not (DumpValueKind.Unknown or DumpValueKind.Struct) } now
-            && (now.Kind == DumpValueKind.Something || now.Bits != 0) != set;
-
-        bool IsStable(ILExpression expression) => expression switch
-        {
-            ILConstant => true,
-            ILArgument or ILLocal => tested.Scope.Flow.HasOneValue(expression),
-            ILConversion { Value: var value } => IsStable(value),
-            ILArithmetic { Left: var left, Right: { } right } => IsStable(left) && IsStable(right),
-            _ => false,
-        };
+        return Pick([.. expressions.SourcesOfMissing(variable).Where(v => v is not { } value ? !cameWithValue : value.Expression.At < 0 || !expressions.IsRuledOut(value, value.Expression.At, -1))], native);
     }
 
     private (CodePlace, int, NativeValue?)? Returned(CodePlace place, ILCall call, int frame, NativeValue? native, List<ValueSource> found)
