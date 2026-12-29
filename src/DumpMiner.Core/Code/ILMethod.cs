@@ -41,6 +41,11 @@ internal sealed class ILMethod
     /// <summary>Whether it has an operation to return with: a method that only throws has none.</summary>
     public bool CanReturn => _canReturn ??= Operations.Any(static o => o.Code == OpCodes.Ret);
 
+    /// <summary>Whether code that calls by an object can have a name for the method: its own, or that of one which its class says it implements.</summary>
+    public bool IsCalled(string name) => Member.Name == name
+        || Reader.GetTypeDefinition(Reader.GetMethodDefinition(Handle).GetDeclaringType()).GetMethodImplementations().Select(Reader.GetMethodImplementation)
+            .Any(m => m.MethodBody == Handle && Reader.StringComparer.Equals(DerivedClasses.NameOf(Reader, m.MethodDeclaration), name));
+
     /// <summary>How many arguments it has, <c>this</c> included.</summary>
     public int ArgumentCount => Member.Parameters.Length + (Member.IsStatic ? 0 : 1);
 

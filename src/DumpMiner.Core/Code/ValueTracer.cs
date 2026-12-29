@@ -292,6 +292,12 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
             return null;
         }
 
+        // The number in a nullable one came from where that is.
+        if (field is { Field.Type: "System.Nullable<T>", Target: { } nullable })
+        {
+            return (place.With(nullable), frame, null);
+        }
+
         // How the library works inside means nothing to a reader, unless its code is where the value was used.
         if (found.Count > 0 && !IsProgram(field.Field) && !place.Scope.IsProgram && place.Scope.Caller?.IsProgram != true)
         {

@@ -133,6 +133,11 @@ internal sealed class CrashFrame
             return false;
         }
 
+        if (Statement is (var start, _) && flow.IsTestOfValue(operation, start))
+        {
+            return true;
+        }
+
         if (flow.IsStored(operation) && _mapped.Value.Where(o => o > operation).DefaultIfEmpty(-1).Min() == Statement?.Start)
         {
             return true;
@@ -265,12 +270,12 @@ internal sealed class CrashFrame
         _ => null,
     };
 
-    // Whether the code has put something else in the register that the library finds a variable in. The JIT stores a variable
-    // that it sets once on the stack right there, if it needs the register or a handler can read the variable, and records it as
-    // in the register all the same (genSpillLocal), while the register goes to others and the code reads the stack.
+    // Whether the code can have put something else in the register that the library finds a variable in. The JIT stores a
+    // variable that it sets once on the stack right there, if it needs the register or a handler can read the variable, and
+    // records it as in the register all the same (genSpillLocal), while the register goes to others and the code reads the stack.
     private bool IsOverwritten(ILExpression variable, int register)
     {
-        if (_marked is null || Stop is not (>= 0 and var stop) || Native is not { } native || Flow is not { } flow)
+        if (Flow is not { } flow)
         {
             return false;
         }
@@ -278,20 +283,23 @@ internal sealed class CrashFrame
         (bool, int) key = variable is ILArgument { Index: var argument } ? (true, argument) : (false, ((ILLocal)variable).Index);
         if (!_overwritten.TryGetValue(key, out bool overwritten))
         {
-            overwritten = native.Setters(register, stop).Any(IsOther) && !flow.StepsOn(variable);
+            // Without all of its code nothing tells what else the register had. One that no handler reads the JIT stores only
+            // where it runs out of registers.
+            overwritten = _marked is not null && Stop is >= 0 and var stop && Native is { IsWhole: true } native
+                ? native.Setters(register, stop).Any(i => IsOther(native, i)) && !flow.StepsOn(variable)
+                : flow.IsKeptForHandlers(variable);
             _overwritten.Add(key, overwritten);
         }
 
         return overwritten;
 
         // A variable that gets its next value from its own last one is in the register throughout.
-        bool IsOther(int setter) => native.Instructions[setter] is { Length: > 1, IP: var address } && InFrame(_marked(address), variable)?.Marked == register && !native.StepsOn(setter, register);
+        bool IsOther(NativeCode native, int setter) => native.Instructions[setter] is { Length: > 1, IP: var address } && InFrame(_marked!(address), variable)?.Marked == register && !native.StepsOn(setter, register);
     }
 
     // Whether the frame no longer has what the statement read before it waited for a task.
-    private bool IsLeftBehind(ILExpression variable) => _emptied && Statement is (var start, var end) && Flow is { } flow
-        && (variable switch { ILArgument argument => argument.Index, ILLocal local => flow.Method.ArgumentCount + local.Index, _ => -1 }) is >= 0 and var position
-        && Enumerable.Range(start, end - start).Where(IsAwait).Take(_waits.Value).Any(i => !flow.LiveAt(i + 1)[position]);
+    private bool IsLeftBehind(ILExpression variable) => _emptied && variable is ILArgument or ILLocal && Statement is (var start, var end) && Flow is { } flow
+        && Enumerable.Range(start, end - start).Where(IsAwait).Take(_waits.Value).Any(i => !flow.IsLiveAt(i + 1, variable));
 
     /// <summary>What an argument that came in a register was, when the frame still has it in some register or on its stack.</summary>
     public DumpValue Passed(int register, ILArgument argument)

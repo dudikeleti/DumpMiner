@@ -193,6 +193,11 @@ public sealed class MixedShapes : ShapeSet
         Zero(nameof(DividedByBoxed), () => DividedByBoxed(new Node { Count = 4, Boxed = 0 }), Field("Node.Boxed").AsKey()),
         Zero(nameof(DividedByMaybe), () => DividedByMaybe(new Node { Count = 4, Maybe = 0 }), Field("Node.Maybe").AsKey()),
         Null(nameof(OfStructInList), () => OfStructInList([new Node { Name = "a" }], [new Seat { Guest = new() }, new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
+        Null(nameof(OfStructInMap), () => OfStructInMap(new() { ["a"] = new Seat { Number = 1 } }, new Node { Map = { ["a"] = new() } }), Field("Seat.Guest").AsKey()),
+        Null(nameof(LedByInterface), () => { var guide = new Guide(); LedByInterface(guide, guide.Next); }, Argument("from", "Guide.Lead").AsKey(), Argument("from", "MixedShapes.LedByInterface"), Field("Guide.Next")),
+        Null(nameof(LedExplicitly), () => LedExplicitly(new Scout(), new Guide()), Argument("from", "Scout.DumpMiner.CrashPrograms.Shapes.IGuide.Lead").AsKey(), Field("Guide.Next")),
+        Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
+        Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -609,6 +614,37 @@ public sealed class MixedShapes : ShapeSet
     // Both lists are read by the same method, whose code is another one for a list of structs.
     [MethodImpl(OnTheStack)]
     private static string OfStructInList(List<Node> nodes, List<Seat> seats) => "" + nodes[0].Text + seats[1].Guest.ToString();
+
+    // Both maps are read by the same method too, and a dump can lack the name of the struct that one of them holds.
+    [MethodImpl(OnTheStack)]
+    private static string OfStructInMap(Dictionary<string, Seat> seats, Node node) => "" + seats["a"].Guest.ToString() + node.Map["a"].Count;
+
+    // The method that runs calls itself as well, and passes something else then.
+    [MethodImpl(OnTheStack)]
+    private static string LedByInterface(IGuide guide, Guide from) => "" + guide.Lead(0, from);
+
+    // The method that runs has the interface in its own name.
+    [MethodImpl(OnTheStack)]
+    private static string LedExplicitly(IGuide guide, Guide from) => "" + guide.Lead(0, from.Next);
+
+    // Two are null, and the code tested one of them before it would have read it. It reads both as far from their start.
+    [MethodImpl(OnTheStack)]
+    private static string TestedBeforeRead(Node node, string other)
+    {
+        Node kept = node.Prop;
+        return "" + (node.Next != null ? node.Next.Name + "" : other) + kept.Plain() + node.Count;
+    }
+
+    // Without a branch between the two texts, the compiler makes the test a part of the statement that has the first one. The
+    // next case reads as far into an array as this one into an object.
+    [MethodImpl(OnTheStack)]
+    private static string ChosenInCase(Node node, int number) => number switch
+    {
+        0 => "" + node.Prop.Plain(),
+        1 => "" + (node.Prop.Next.Flag ? "y" : "n"),
+        2 => "" + (node.Nodes[0].Long * 2),
+        _ => "z",
+    };
 
     // The program makes the method in between as it runs, and that passes the two on in the other order. A dump does not tell its
     // code, and a minidump not even its name.
@@ -2083,6 +2119,27 @@ public interface IClerk
 public sealed class Clerk : IClerk
 {
     int IClerk.Count(Customer customer, int number) => customer.Level + number;
+}
+
+public interface IGuide
+{
+    string Lead(int left, Guide from);
+}
+
+public sealed class Guide : IGuide
+{
+    public Guide Next;
+
+    public string Tag = "guide";
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string Lead(int left, Guide from) => left > 0 ? "" + Next.Lead(left - 1, this) : Tag + from.Tag;
+}
+
+public sealed class Scout : IGuide
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    string IGuide.Lead(int left, Guide from) => from.Tag + left;
 }
 
 public interface IGreeter
