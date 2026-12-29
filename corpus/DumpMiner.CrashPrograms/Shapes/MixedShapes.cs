@@ -201,6 +201,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(LedExplicitly), () => LedExplicitly(new Scout(), new Guide()), Argument("from", "Scout.DumpMiner.CrashPrograms.Shapes.IGuide.Lead").AsKey(), Field("Guide.Next")),
         Null(nameof(PassedToAndFro), () => { Shuttle[] row = Shuttle.Row(6); PassedToAndFro(row[1], row[3], 5); }, Argument("by", "Shuttle.Return"), Field("Shuttle.Next").AsKey()),
         Null(nameof(LappedAfterCheck), () => LappedAfterCheck(Shuttle.Row(3)[0], 1, 100), Argument("from", "MixedShapes.Lap").AsKey(), Field("Shuttle.Next")) with { Expression = "from" },
+        Null(nameof(HandedInTurn), () => HandedInTurn(new Shuttle { Next = new() }, null, 1), Argument("last"), Argument("by", "Shuttle.Turn").AsKey()),
         Null(nameof(ClimbedAgain), () => ClimbedAgain(new Ladder(118), 1), Return("Ladder.Climb").AsKey()) with { Expression = "ladder.Climb(\"118\")" },
         Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
@@ -647,6 +648,11 @@ public sealed class MixedShapes : ShapeSet
     // its start, with other values in the same registers, can stand right before what fails.
     [MethodImpl(OnTheStack)]
     private static string PassedToAndFro(Shuttle first, Shuttle by, int times) => "" + first.Pass(times, by, by);
+
+    // Of a method that ends with a call of itself the compiler makes a loop, with a round of it before. What came in the register
+    // of one parameter is the other one there.
+    [MethodImpl(OnTheStack)]
+    private static string HandedInTurn(Shuttle by, Shuttle last, int times) => "" + Shuttle.Turn(times, by, last);
 
     // The loop gets its first object in the register that the parameter has, so the place of the parameter ends where the loop
     // starts. What goes back to there, with the object of the next round in that register, is far from it. The new object keeps
@@ -2220,6 +2226,19 @@ public sealed class Shuttle
         string text = "";
         text += by.Other.ToString();
         text += last.Tag.ToUpperInvariant();
+        return text;
+    }
+
+    public static string Turn(int left, Shuttle by, Shuttle last)
+    {
+        if (left > 0)
+        {
+            return Turn(left - 1, last, by);
+        }
+
+        string text = "";
+        text += by.Tag.ToUpperInvariant();
+        text += last.Next.Size;
         return text;
     }
 

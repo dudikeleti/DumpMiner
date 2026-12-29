@@ -146,7 +146,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         if (value.Kind == NativeValueKind.Choice)
         {
-            return OfChoices(value, c => Match(place, c, depth + 1));
+            Agreement found = OfChoices(value, c => Match(place, c, depth + 1));
+            return found == Agreement.Fits && IsOfEachRun(place, value, depth) ? Agreement.Agrees : found;
         }
 
         if (value.Kind == NativeValueKind.Exposed && !place.Scope.Frame.IsOptimized && IsReadInPlace(place.Expression))
@@ -288,8 +289,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         {
             // The code can have the address of a field, and read by that alone.
             Agreement found = Match(pointed, value, depth + 1);
-            return found == Agreement.Contradicts && value is { Kind: NativeValueKind.Loaded, Index: null, Base: { Kind: NativeValueKind.Computed, Index: null, Base: { } inside } computed }
-                ? Match(pointed, value with { Base = inside, Displacement = value.Displacement + computed.Displacement }, depth + 1)
+            return found != Agreement.Contradicts || depth > MaxDepth || value is not { Kind: NativeValueKind.Loaded, Index: null, Base: { } start } ? found
+                : start.Kind == NativeValueKind.Choice ? OfChoices(start, c => Through(address, value with { Base = c }, depth + 1))
+                : start is { Kind: NativeValueKind.Computed, Index: null, Base: { } inside } ? Match(pointed, value with { Base = inside, Displacement = value.Displacement + start.Displacement }, depth + 1)
                 : found;
         }
 
@@ -363,17 +365,30 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             : Agreement.Contradicts;
 
     // A method that calls itself last starts again with other arguments, and an instruction of it then runs with what each run got.
+    // What came as an argument is one of the first run, so where a later one can get something else as that, it only can be this.
     private Agreement OrLater(Agreement found, CodeScope scope, int index, NativeValue value, int depth)
     {
-        if (found != Agreement.Contradicts || !scope.HasFrame || !scope.Frame.IsOptimized)
+        if (found is not (Agreement.Contradicts or Agreement.Agrees) || !scope.HasFrame || !scope.Frame.IsOptimized)
         {
             return found;
         }
 
         (IReadOnlySet<int> arguments, IReadOnlyList<CodePlace> written) = expressions.Later(scope, index);
+        if (found == Agreement.Agrees)
+        {
+            return arguments.Count > 1 || written.Count > 0 ? Agreement.Fits : found;
+        }
+
         Agreement later = Best([.. arguments.Select(a => Argument(scope, a, value)), .. written.Select(w => Match(w, value, depth + 1))]);
         return later > Agreement.Fits ? Agreement.Fits : later;
     }
+
+    // Whether the whole code shows both what an argument came as and what it is when the method starts again: then it is the one
+    // that has each of the values.
+    private bool IsOfEachRun(CodePlace place, NativeValue value, int depth) =>
+        place is { Expression: ILArgument { Index: var index }, Scope: { HasFrame: true, Caller: null, Frame.Native.IsWhole: true } scope }
+        && value.Choices.All(static c => c.Kind != NativeValueKind.Unknown) && value.Choices.Any(c => Argument(scope, index, c) == Agreement.Agrees)
+        && value.Choices.Any(c => Argument(scope, index, c) != Agreement.Agrees && Match(place, c, depth + 1) == Agreement.Fits);
 
     private static Agreement Argument(CodeScope scope, int index, NativeValue value)
     {

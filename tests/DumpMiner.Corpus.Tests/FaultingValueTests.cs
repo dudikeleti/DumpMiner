@@ -176,6 +176,37 @@ public sealed class FaultingValueTests
         }
     }
 
+    // The same with more of the code, for each crash another part of it: the ways that lead to an instruction can be there or not.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_was_null_is_never_named_wrong_from_any_part_of_the_code(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
+        foreach (string path in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        {
+            List<(ulong Start, ulong End)> away;
+            using (DumpSession session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+            {
+                away = CorpusCase.CodeAwayFromFrames(session, most: 200);
+            }
+
+            Assert.NotEmpty(away);
+            string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+            try
+            {
+                File.Copy(path, copy);
+                DumpMemory.Hide(copy, away);
+                AssertSame(corpusCase, Score(corpusCase, copy));
+            }
+            finally
+            {
+                File.Delete(copy);
+            }
+        }
+    }
+
     // The same where the program is gone, as on another machine: the dump then lacks the code of what the compiler put into a
     // caller, such as a getter, and the finder may not take what is left for all there is.
     [Theory]
