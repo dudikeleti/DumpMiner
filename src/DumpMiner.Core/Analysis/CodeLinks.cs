@@ -3,6 +3,7 @@
 
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using DumpMiner.Dumps;
 using ICSharpCode.Decompiler;
 using ICSharpCode.Decompiler.CSharp;
 using ICSharpCode.Decompiler.CSharp.OutputVisitor;
@@ -22,7 +23,6 @@ internal sealed class CodeLinks(ClrRuntime runtime)
     // Modules by assembly name; null where two modules share the name, since a target can't tell them apart.
     private Dictionary<string, ClrModule?>? _modules;
     private readonly HashSet<string> _sharedFileNames = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<ulong, Dictionary<int, ulong>> _methodTables = [];
 
     /// <summary>The C#, with <c>\n</c> between lines, and the names in it that open code.</summary>
     public (string Code, IReadOnlyList<CodeLink> Links) Write(SyntaxTree tree, DecompilerSettings settings, CancellationToken cancellationToken)
@@ -138,27 +138,13 @@ internal sealed class CodeLinks(ClrRuntime runtime)
     }
 
     // The method's descriptor when the runtime loaded its type and made the method; null otherwise.
-    private ulong? Loaded(ClrModule module, IMethod method, int token)
+    private static ulong? Loaded(ClrModule module, IMethod method, int token)
     {
         if (method.DeclaringTypeDefinition is not { } declaring)
         {
             return null;
         }
 
-        if (!_methodTables.TryGetValue(module.ImageBase, out Dictionary<int, ulong>? byToken))
-        {
-            byToken = [];
-            foreach ((ulong methodTable, int typeToken) in module.EnumerateTypeDefToMethodTableMap())
-            {
-                byToken.TryAdd(typeToken, methodTable);
-            }
-
-            _methodTables[module.ImageBase] = byToken;
-        }
-
-        return byToken.TryGetValue(MetadataTokens.GetToken(declaring.MetadataToken), out ulong table)
-            && runtime.GetTypeByMethodTable(table)?.DefinedMethod(token) is { MethodDesc: not 0 } loaded
-            ? loaded.MethodDesc
-            : null;
+        return ModuleTypes.TypeOf(module, MetadataTokens.GetToken(declaring.MetadataToken))?.DefinedMethod(token) is { MethodDesc: not 0 } loaded ? loaded.MethodDesc : null;
     }
 }

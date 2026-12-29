@@ -646,7 +646,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return value.Kind != NativeValueKind.Loaded || (at == field && value.Base?.Now is { } now && expressions.TypeAt(now) is { } type && ExpressionReader.Declares(type, at.Field) == false) ? Agreement.Contradicts
-            : Loaded(place, at.Target!, offset + expressions.OffsetOf(place, at) + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object);
+            : Loaded(place, at.Target!, offset + (expressions.OffsetOf(place, at) ?? expressions.OffsetIn(value.Base?.Now, at.Field)) + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object);
     }
 
     // What is in a box, which the code reads as a field of that object, or by the address that the runtime's own code gave back

@@ -681,6 +681,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - `reproduce` gave a field of a type such as `int?` the value 0 when it had none, and noted
   for one with a value that `System.Int32` has no field `hasValue`. The field now gets what
   it had.
+- In a minidump, most types that the process had loaded counted as not loaded: the
+  runtime's library stops listing the types of a module at the first one that the dump
+  lacks. `metadata` and `whatis` give the method tables of the others now, and `decompile`
+  links the methods that the process had loaded.
 
 ## [2.2.0] - 2026-12-23
 

@@ -92,9 +92,7 @@ internal sealed class FieldSignatures(DumpSession session)
             }
 
             return code == ValueType && _lookup.Definition(module, metadata, signature.ReadTypeHandle()) is (var defining, var token)
-                && defining.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == token).MethodTable is not 0 and var methodTable
-                    ? containing.Heap.GetTypeByMethodTable(methodTable)
-                    : null;
+                ? ModuleTypes.TypeOf(defining, token) : null;
         }
         catch (Exception ex) when (ex is BadImageFormatException or InvalidCastException)
         {

@@ -22,7 +22,6 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 
     private readonly ObjectReader _objects = new(runtime.Heap, new FieldSignatures(session), cancellationToken);
     private readonly Dictionary<ulong, MetadataReaderProvider?> _metadata = [];
-    private readonly Dictionary<ulong, Dictionary<int, ulong>> _loaded = [];
     private readonly Dictionary<string, ClrType?> _byName = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -238,18 +237,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             return null;
         }
 
-        if (!_loaded.TryGetValue(type.Module.Address, out Dictionary<int, ulong>? tokens))
-        {
-            tokens = [];
-            foreach ((ulong methodTable, int token) in type.Module.EnumerateTypeDefToMethodTableMap().Concat(type.Module.EnumerateTypeRefToMethodTableMap()))
-            {
-                tokens.TryAdd(token, methodTable);
-            }
-
-            _loaded.Add(type.Module.Address, tokens);
-        }
-
-        if (tokens.TryGetValue(type.Token, out ulong found) && runtime.GetTypeByMethodTable(found) is { } loaded)
+        if (ModuleTypes.TypeOf(type.Module, type.Token) is { } loaded)
         {
             return loaded;
         }

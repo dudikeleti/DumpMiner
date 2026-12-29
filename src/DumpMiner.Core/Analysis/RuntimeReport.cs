@@ -332,7 +332,7 @@ public sealed record RuntimeReport
 
     // Whether a type is the generic definition: the method table its module maps its metadata token to.
     private static bool IsDefinition(ClrType type) =>
-        type.Module?.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable;
+        type.Module is { } module && ModuleTypes.MethodTableOf(module, type.MetadataToken) == type.MethodTable;
 
     // The interfaces of the type and of its base types, with those each interface extends, as the metadata names them:
     // the runtime's map holds the same set, but the library gives only its size.

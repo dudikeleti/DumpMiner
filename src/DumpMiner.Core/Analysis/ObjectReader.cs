@@ -369,7 +369,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         _definitions[type] = true;
         other = type is { MethodTable: not 0, Module: { } module }
             && type.EnumerateGenericParameters().Any()
-            && module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable
+            && ModuleTypes.MethodTableOf(module, type.MetadataToken) == type.MethodTable
             && (type.Fields.Any(DependsOnTypeArguments) || IsReordered(type));
         _definitions[type] = other;
         return other;

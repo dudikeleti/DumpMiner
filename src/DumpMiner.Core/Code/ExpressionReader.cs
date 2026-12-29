@@ -476,6 +476,12 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         return (Field(holder, field.Field) ?? (field.Target is { } from ? Field(LayoutOf(place.With(from), field.Field), field.Field) : null))?.Offset;
     }
 
+    /// <summary>
+    /// How far into an object a field is by the type that the object at an address has; null when that one does not have the
+    /// field, or the runtime does not say.
+    /// </summary>
+    public int? OffsetIn(ulong? address, CodeMember field) => address is { } at ? Field(TypeAt(at), field)?.Offset : null;
+
     /// <summary>How many bytes the struct has that holds the field an expression reads; null when the runtime does not say.</summary>
     public int? SizeOf(CodePlace place, ILField field) => field is { Field.OfStruct: true, Target: { } target } && LayoutOf(place.With(target), field.Field) is { StaticSize: > ObjectOverhead and var size } ? size - ObjectOverhead : null;
 

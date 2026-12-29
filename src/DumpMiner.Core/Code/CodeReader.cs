@@ -26,7 +26,7 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
     private readonly Dictionary<(ulong Module, int Token), ILMethod> _found = [];
     private readonly Dictionary<(ulong Module, int Token, int Method), CodeMember?> _members = [];
     private readonly Dictionary<(ulong Module, int Type, int Token, int Method), CodeMember?> _ofStructs = [];
-    private readonly Dictionary<(ulong Module, int Token), ulong> _loaded = [];
+    private readonly Dictionary<(ulong Module, int Token), ClrType?> _loaded = [];
     private readonly Dictionary<(ulong Module, int Token), bool> _oneLayout = [];
     private readonly Dictionary<(CodeMember Called, ulong Module, TypeDefinitionHandle Type), CodeMember?> _overrides = [];
     private DerivedClasses? _derived;
@@ -421,13 +421,13 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
     private ClrType? Loaded(ClrModule module, TypeDefinitionHandle type)
     {
         var key = (module.Address, MetadataTokens.GetToken(type));
-        if (!_loaded.TryGetValue(key, out ulong methodTable))
+        if (!_loaded.TryGetValue(key, out ClrType? loaded))
         {
-            methodTable = module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(m => m.Token == key.Item2).MethodTable;
-            _loaded.Add(key, methodTable);
+            loaded = ModuleTypes.TypeOf(module, key.Item2);
+            _loaded.Add(key, loaded);
         }
 
-        return methodTable == 0 ? null : runtime.GetTypeByMethodTable(methodTable);
+        return loaded;
     }
 
     /// <summary>
