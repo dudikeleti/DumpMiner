@@ -47,7 +47,10 @@ internal sealed partial class ExpressionText(SourceLines sources)
         switch (expression)
         {
             case ILArgument argument:
-                return place.Scope.Passed(argument.Index) is { } passed ? Text(passed, passed.Expression, depth + 1) : ILNames.Identifier(place.Scope.Flow.Method.ArgumentName(argument.Index));
+                // A method that the compiler put there can have given its parameter another value than the one that was passed.
+                return place.Scope.Passed(argument.Index) is { } passed && ExpressionReader.Sources(place.With(argument)) is [null]
+                    ? Text(passed, passed.Expression, depth + 1)
+                    : ILNames.Identifier(place.Scope.Flow.Method.ArgumentName(argument.Index));
             case ILLocal local:
                 return LocalName(place.With(local), local) is { } declared ? ILNames.Identifier(declared) : (ExpressionReader.Sources(place.With(local)) is [{ } only] ? Text(only, only.Expression, depth + 1) : Nameless);
             case ILAddress { Of: var of }:

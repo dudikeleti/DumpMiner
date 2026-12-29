@@ -46,7 +46,7 @@ public sealed class CrashShapeTests
 
         // A call has what it passes after the name.
         string? expression = shape.Expression is { } full && full.EndsWith(')') ? full[..full.LastIndexOf('(')] : shape.Expression;
-        Assert.True(expression is null || shape.Sources.Where(static s => s.Key).All(s => expression.EndsWith(s.Name[s.Name.LastIndexOf('.')..], StringComparison.Ordinal)), shape.Expression);
+        Assert.True(expression is null || shape.Sources.Where(static s => s.Key).All(s => expression.EndsWith(s.Name[Math.Max(s.Name.LastIndexOf('.'), 0)..], StringComparison.Ordinal)), shape.Expression);
     }
 
     [Theory]

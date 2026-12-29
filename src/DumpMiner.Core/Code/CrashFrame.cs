@@ -264,9 +264,13 @@ internal sealed class CrashFrame
     }
 
     // Whether the code came to the instruction that failed with a variable in a register. A place can also end there because the
-    // code does that stands before it in memory, such as the way back to the start of a loop, which jumps elsewhere.
+    // code does that stands before it in memory, such as the way back to the start of a loop, which jumps elsewhere. Where a part
+    // of the code is missing, so can a way to the instruction be, on which another variable that got the value of this one has the
+    // register. The instruction is then the last to read the variable only if nothing after the read of the program does.
     private bool IsBrought(ILExpression variable, int register) => _marked is null
-        || Native!.Before(Stop).All(b => Native.Instructions[b] is not { Length: > 1, IP: var address } || InFrame(_marked(address), variable)?.Marked == register);
+        || (Native!.Before(Stop) is { Count: > 0 } before
+            && before.All(b => Native.Instructions[b] is not { Length: > 1, IP: var address } || InFrame(_marked(address), variable)?.Marked == register)
+            && (Native.IsWhole || (variable.At >= 0 && Flow?.IsLiveAt(variable.At + 1, variable) == false)));
 
     private static DacVariable? InFrame(DacFrame? frame, ILExpression variable) => variable switch
     {

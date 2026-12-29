@@ -233,11 +233,13 @@ public sealed class CorpusCase
 
     /// <summary>
     /// The code of each method that a thread's frame stopped in, but for the bytes next to where: as many as .NET 8 and
-    /// .NET 10 write into a heap dump on Windows.
+    /// .NET 10 write into a heap dump on Windows, or for each frame a number of its own.
     /// </summary>
-    internal static List<(ulong Start, ulong End)> CodeAwayFromFrames(DumpSession session)
+    /// <param name="session">The dump that has the code.</param>
+    /// <param name="most">How many bytes each frame has at most on either side, chosen at random; null for as many as on Windows.</param>
+    internal static List<(ulong Start, ulong End)> CodeAwayFromFrames(DumpSession session, int? most = null)
     {
-        const ulong Kept = 15;
+        const int Kept = 15;
         ulong[] stops = [.. session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method is not null).Select(static f => f.InstructionPointer).Distinct().Order()];
         List<(ulong, ulong)> away = [];
         foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
@@ -245,12 +247,16 @@ public sealed class CorpusCase
             ulong from = start;
             foreach (ulong stop in stops.Where(s => s - start < size))
             {
-                if (stop - Kept > from)
+                // The same for each dump of a program, wherever its code is.
+                var random = new Random((int)(stop - start));
+                ulong before = (ulong)(most is { } b ? random.Next(Kept, b) : Kept);
+                ulong after = (ulong)(most is { } a ? random.Next(Kept, a) : Kept);
+                if (stop - before > from)
                 {
-                    away.Add((from, stop - Kept));
+                    away.Add((from, stop - before));
                 }
 
-                from = stop + Kept;
+                from = Math.Max(from, stop + after);
             }
 
             if (from < start + size)

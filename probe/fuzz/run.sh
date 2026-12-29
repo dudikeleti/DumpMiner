@@ -25,7 +25,9 @@ one dump.mini $w mini-part > "$t/o4" & one dump.mini $w,cells,fields mini-fields
 one dump $w,il dump-nofile nofile > "$t/o7" & one dump il whole-nofile nofile > "$t/o8" & one dump.mini none mini-nofile nofile > "$t/o9" & one dump.mini $w,maps mini-maps > "$t/oa" & wait
 one dump odd dump-odd > "$t/oc" & one dump even dump-even > "$t/od" & one dump.mini odd mini-odd > "$t/oe" & one dump.mini even mini-even > "$t/of" & wait
 one dump metaall dump-meta > "$t/og" & one dump.mini metaall mini-meta > "$t/oh" & one dump structs dump-structs > "$t/oi" & one dump mix mix-other > "$t/oj" & wait
-cat "$t"/o[1-9a-j]; for d in dump-meta mini-meta dump-structs mix-other dump-odd dump-even mini-odd mini-even dump mix dump.mini dump-part mini-part mini-fields mini-basics mini-maps dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
+case $m in release) n=60;; debug) n=120;; optimized) n=200;; *) n=400;; esac
+one dump ${w/code/w:$s:$n} dump-win > "$t/ok" & one dump.mini ${w/code/w:$s:$n} mini-win > "$t/ol" & wait
+cat "$t"/o[1-9a-l]; for d in dump-win mini-win dump-meta mini-meta dump-structs mix-other dump-odd dump-even mini-odd mini-even dump mix dump.mini dump-part mini-part mini-fields mini-basics mini-maps dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
 for d in dump dump.mini; do [ -f "$t/c/$c/$d.dmp" ] || { echo "no $d of $m"; continue; }; mkdir -p "$t/e/$c"; cp "$t/c/$c/labels.json" "$t/e/$c/"; mv "$t/c/$c/$d.dmp" "$t/e/$c/dump.dmp"
 $cli eval "$t/e" --format json > "$t/$m.$d.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d.json" "$t/k.json" "$g $s $f $m $d" | cut -c1-600; j="$j $t/$m.$d.json"
 $py probe/fuzz/nofile.py "$t/e/$c/dump.dmp"; $cli eval "$t/e" --format json > "$t/$m.$d-nofile.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d-nofile.json" "$t/k.json" "$g $s $f $m $d-nofile" | cut -c1-600; j="$j $t/$m.$d-nofile.json"; rm -r "$t/e"; done; rm -r "$t/c"; done

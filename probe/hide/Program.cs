@@ -8,10 +8,13 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
     var m = session.Target.DataReader; var rt = session.Runtime;
     Console.WriteLine($"version {rt.ClrInfo.Version} n={session.Runtime.ClrInfo.ModuleInfo.FileName}"); var frames = rt.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method is not null).ToArray();
     ulong[] stops = [.. frames.Select(static f => f.InstructionPointer).Distinct().Order()];
-    if (o.Contains("code")) foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
+    // w:<seed>:<most>: each stop keeps its own number of bytes before and after it.
+    string[] window = o.FirstOrDefault(static x => x.StartsWith("w:"))?.Split(':');
+    ulong Win(ulong stop, int side) => window is null ? Kept : 15 + ((stop * 0x9E3779B97F4A7C15UL + (ulong)(int.Parse(window[1]) * 2 + side) * 0xC2B2AE3D27D4EB4FUL) >> 33) % ulong.Parse(window[2]);
+    if (o.Contains("code") || window is not null) foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
     {
         ulong from = start;
-        foreach (ulong stop in stops.Where(s => s - start < size)) { if (stop - Kept > from) away.Add((from, stop - Kept)); from = stop + Kept; }
+        foreach (ulong stop in stops.Where(s => s - start < size)) { ulong b = Win(stop, 1), a = Win(stop, 2); if (stop - b > from) away.Add((from, stop - b)); from = Math.Max(from, stop + a); }
         if (from < start + size) away.Add((from, start + size));
     }
     if (o.Contains("il"))
