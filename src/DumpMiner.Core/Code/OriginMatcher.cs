@@ -123,17 +123,22 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private Agreement OrPutThere(Agreement found, CodePlace place, NativeValue value) =>
         found == Agreement.Contradicts && place.Scope.Frame is { IsOptimized: true } frame && value is { Kind: NativeValueKind.Loaded, Base: { } made } && IsNew(frame, made) ? Gap : found;
 
+    // The code can have taken a way that is not followed. Each of the others leads to the instruction as well, so that the
+    // expression it uses is one that has all of their values, and one of them alone shows no more than that it can be.
+    private static Agreement OfChoices(NativeValue value, Func<NativeValue, Agreement> match)
+    {
+        Agreement[] found = [.. value.Choices.Where(static c => c.Kind != NativeValueKind.Unknown).Select(match)];
+        Agreement best = Best(found);
+        return best > Agreement.Unknown && Array.IndexOf(found, Agreement.Contradicts) >= 0 ? Agreement.Unknown : best;
+    }
+
     private Agreement Compare(CodePlace place, NativeValue value, int depth)
     {
         expressions.Step();
 
         if (value.Kind == NativeValueKind.Choice)
         {
-            // The code can have taken a way that is not followed. Each of the others leads to the instruction as well, so that
-            // the expression it uses is one that has all of their values, and one of them alone shows no more than that it can be.
-            Agreement[] found = [.. value.Choices.Where(static c => c.Kind != NativeValueKind.Unknown).Select(c => Match(place, c, depth + 1))];
-            Agreement best = Best(found);
-            return best > Agreement.Unknown && Array.IndexOf(found, Agreement.Contradicts) >= 0 ? Agreement.Unknown : best;
+            return OfChoices(value, c => Match(place, c, depth + 1));
         }
 
         if (value.Kind == NativeValueKind.Exposed && !place.Scope.Frame.IsOptimized && IsReadInPlace(place.Expression))
@@ -148,6 +153,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         switch (place.Expression)
         {
+            case ILConversion { Unboxes: true, Value: var box }:
+                return InBox(place.With(box), 0, value, depth);
             case ILConversion { Boxes: false, Value: var converted }:
                 return Part(place, converted, value, depth);
             case ILArgument or ILLocal:
@@ -420,13 +427,14 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return (false, false);
         }
 
-        if (scope.Caller is not null)
+        ClrMethod running = scope.Frame.Method;
+        if (scope.Caller is not null || (ofMethod > 0 && running.Name?.Contains('[') != true) || (ofType > 0 && TypeArguments(running.Type.Name) is null))
         {
             return null;
         }
 
-        int sharedOfMethod = ofMethod == 0 ? 0 : Count(scope.Frame.Method.Name);
-        int sharedOfType = ofType == 0 ? 0 : Count(scope.Frame.Method.Type.Name);
+        int sharedOfMethod = ofMethod == 0 ? 0 : Count(running.Name);
+        int sharedOfType = ofType == 0 ? 0 : Count(running.Type.Name);
         bool context = sharedOfMethod > 0 || (sharedOfType > 0 && (method.Member.IsStatic || method.Member.OfStruct));
         return (context, sharedOfMethod == ofMethod && sharedOfType == ofType);
 
@@ -599,6 +607,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                     ? Agreement.Agrees : Agreement.Unknown;
             }
 
+            if (at.Target is ILConversion { Unboxes: true, Value: var box })
+            {
+                // The box of a nullable value has the value alone.
+                return at.Field.Type.StartsWith("System.Nullable<", StringComparison.Ordinal) ? Agreement.Unknown : InBox(place.With(box), offset, value, depth);
+            }
+
             if (at.Target is not ILField { Target: not null } outer)
             {
                 return InVariable(place.With(at), offset, value, depth);
@@ -610,6 +624,47 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         return value.Kind != NativeValueKind.Loaded || (at == field && value.Base?.Now is { } now && expressions.TypeAt(now) is { } type && ExpressionReader.Declares(type, at.Field) == false) ? Agreement.Contradicts
             : Loaded(place, at.Target!, offset + expressions.OffsetOf(place, at) + ObjectHeader, value, depth, at != field ? LoadBase.Inside : field.Field.ValueType.Kind == ClrElementType.Struct ? LoadBase.Any : LoadBase.Object);
     }
+
+    // What is in a box, which the code reads as a field of that object, or by the address that the runtime's own code gave back
+    // when it checked the type.
+    private Agreement InBox(CodePlace box, long offset, NativeValue value, int depth)
+    {
+        if (value is not { Kind: NativeValueKind.Loaded, Index: null, Base: { Slot: null } start })
+        {
+            // The code can have copied the struct before.
+            return value.Kind == NativeValueKind.Passed ? Gap : Agreement.Unknown;
+        }
+
+        if (start.Kind == NativeValueKind.Choice)
+        {
+            return OfChoices(start, c => InBox(box, offset, value with { Base = c }, depth + 1));
+        }
+
+        if (start.Kind == NativeValueKind.Returned && IsUnboxHelper(start.Target))
+        {
+            return value.Displacement != offset ? Agreement.Contradicts
+                : box.Scope.Frame is { Native: { } native, NativeFlow: { } flow } && native.Argument(1) is { } register
+                    && Match(box, flow.Register(register, start.At), depth + 1) is var passed and not Agreement.Unknown ? passed
+                : Agreement.Fits;
+        }
+
+        // The dump can lack the name of the method that was called.
+        Agreement read = Loaded(box, box.Expression, offset + ObjectHeader, value, depth, LoadBase.Inside);
+        return read == Agreement.Contradicts && ((start is { Kind: NativeValueKind.Returned, Target: null or { Method: null } } && value.Displacement == offset) || (box.Scope.Frame.IsOptimized && MayMakeBox(box, depth)))
+            ? Agreement.Unknown : read;
+    }
+
+    // Whether an object can be a box that the code has made itself: optimized code then goes on with what it has put there.
+    private bool MayMakeBox(CodePlace place, int depth) => depth > MaxDepth || place.Expression switch
+    {
+        ILConversion { Boxes: var boxes, Value: var value } => boxes || MayMakeBox(place.With(value), depth + 1),
+        ILCast { Value: var value } => MayMakeBox(place.With(value), depth + 1),
+        ILChoice { Values: var values } => values.Any(v => MayMakeBox(place.With(v), depth + 1)),
+        ILLocal or ILArgument => ExpressionReader.Sources(place).Any(s => (s ?? (place.Expression is ILArgument given ? place.Scope.Passed(given.Index) : null)) is { } from && MayMakeBox(from, depth + 1)),
+        ILField or ILElement => _stored.Before(place) is not { } values || values.Any(v => MayMakeBox(v, depth + 1)),
+        ILCall { Method: var method } => method.MayInline,
+        _ => true,
+    };
 
     // The field of a struct that is an element of an array, also where a local reference leads to it; null when it is of none.
     private Agreement? InElements(CodePlace place, ILField field, long offset, NativeValue value, int depth) => field.Target switch
@@ -677,8 +732,13 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // Whether what a call reached can have returned the struct where the code calls a method of a generic type: instantiations
     // over structs share no code, so that the name of the type has the struct.
     private bool CanReturn(CallTarget? target, CodeMember called, string type) => called.ValueType.Kind != ClrElementType.Var || type.Contains('<')
-        || target?.Method?.MethodDesc is not { } descriptor || runtime.GetMethodByHandle(Address(descriptor))?.Type.Name is not { } name
-        || !name.Contains('<') || Array.IndexOf(name.Split(['<', '>', ','], StringSplitOptions.TrimEntries), type) >= 0;
+        || target?.Method?.MethodDesc is not { } descriptor || TypeArguments(runtime.GetMethodByHandle(Address(descriptor))?.Type.Name) is not { } arguments
+        || Array.IndexOf(arguments, type) >= 0;
+
+    // The names between the angle brackets in that of an instantiation. Null when it has none, and when the dump lacks what they
+    // are: ClrMD then numbers them, as in List<T1>.
+    private static string[]? TypeArguments(string? name) => name?.Split(['<', '>', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries) is [_, .. { Length: > 0 } arguments]
+        && !Array.Exists(arguments, static a => a is ['T', >= '0' and <= '9', ..]) ? arguments : null;
 
     // The field of a struct in a local variable, whose fields the compiler may keep in registers: what was stored there.
     private Agreement InVariable(CodePlace place, long offset, NativeValue value, int depth)
@@ -925,6 +985,10 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     /// <summary>Whether a call is of the runtime's own code that checks which type an object is of.</summary>
     public static bool IsCastHelper(CallTarget? target) => target?.Method?.Name.StartsWith("System.Runtime.CompilerServices.CastHelpers.", StringComparison.Ordinal) == true
         || (target?.Helper is { } helper && (helper.Contains("ISINSTANCEOF", StringComparison.OrdinalIgnoreCase) || helper.Contains("CHKCAST", StringComparison.OrdinalIgnoreCase)));
+
+    // Of those, the one that gives the address of the struct in a box.
+    private static bool IsUnboxHelper(CallTarget? target) => target is { Method.Name: "System.Runtime.CompilerServices.CastHelpers.Unbox" }
+        || target?.Helper?.EndsWith("UNBOX", StringComparison.OrdinalIgnoreCase) == true;
 
     private static Agreement Best(IEnumerable<Agreement> found)
     {

@@ -186,6 +186,12 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(GreetedByMade), () => GreetedByMade(null, null), Argument("first", nameof(Greeted)).AsKey(), Argument("last")),
         Null(nameof(KeptOnStack), () => KeptOnStack([new Scale()], 1, 2, 3, 4, 5), Field("Scale.Pans").AsKey()),
         Zero(nameof(DividedBefore), () => DividedBefore(new Scale { Width = 4 }), Return("Scale.Weighed"), Field("Scale.Weight").AsKey()),
+        Null(nameof(BoxedAfterAwait), () => BoxedAfterAwait(new Node { List = [new Node { List = [new(), new()] }] }).GetAwaiter().GetResult(), Field("System.ValueTuple<T1, T2>.Item1").AsKey(), Field("Node.Prop")) with { HeldAtThrow = true },
+        Null(nameof(OutOfBox), () => OutOfBox(new Node { Boxed = new Booking { Number = 1 } }, new Booking { Porter = new() }), Field("Booking.Host").AsKey()),
+        Null(nameof(OutOfNullableBox), () => OutOfNullableBox(new Node { Boxed = new Booking { Number = 1 } }, new Booking { Porter = new() }), Field("Booking.Host").AsKey()),
+        Null(nameof(OutOfBoxInArray), () => OutOfBoxInArray(new Node { List = [new()] }, [1, new Booking { Number = 1 }], 1), Field("Booking.Host").AsKey()),
+        Zero(nameof(DividedByBoxed), () => DividedByBoxed(new Node { Count = 4, Boxed = 0 }), Field("Node.Boxed").AsKey()),
+        Null(nameof(OfStructInList), () => OfStructInList([new Node { Name = "a" }], [new Seat { Guest = new() }, new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
 
@@ -572,6 +578,33 @@ public sealed class MixedShapes : ShapeSet
     // The map gives the first division to the next statement, where its code comes after a call, and that one divides as well.
     [MethodImpl(OnTheStack)]
     private static string DividedBefore(Scale scale) => "" + (100L / scale.Weighed()) + (7 % scale.Width);
+
+    // The pair is in a box, which the method keeps in a field of its own: the pair starts behind the start of that object. Code
+    // that is not optimized gets the address of the pair from the runtime.
+    [MethodImpl(OnTheStack)]
+    private static async Task<string> BoxedAfterAwait(Node node)
+    {
+        await Task.Yield();
+        object kept = (node.List[0].List[1].Prop, node.Count);
+        return "" + ((ValueTuple<Node, int>)kept).Item1.ToString() + node.List.Count;
+    }
+
+    // The host in the box is as far from the start of the object as the porter is from that of the struct.
+    [MethodImpl(OnTheStack)]
+    private static string OutOfBox(Node node, Booking other) => "" + other.Porter.ToString() + ((Booking)node.Boxed).Host.ToString();
+
+    [MethodImpl(OnTheStack)]
+    private static string OutOfNullableBox(Node node, Booking other) => "" + other.Porter.ToString() + ((Booking?)node.Boxed).Value.Host.ToString();
+
+    [MethodImpl(OnTheStack)]
+    private static string OutOfBoxInArray(Node node, object[] items, int number) => "" + node.List[0].Count + ((Booking)items[number]).Host.Level;
+
+    [MethodImpl(OnTheStack)]
+    private static int DividedByBoxed(Node node) => (node.Count / (int)node.Boxed) + node.Count;
+
+    // Both lists are read by the same method, whose code is another one for a list of structs.
+    [MethodImpl(OnTheStack)]
+    private static string OfStructInList(List<Node> nodes, List<Seat> seats) => "" + nodes[0].Text + seats[1].Guest.ToString();
 
     // The program makes the method in between as it runs, and that passes the two on in the other order. A dump does not tell its
     // code, and a minidump not even its name.

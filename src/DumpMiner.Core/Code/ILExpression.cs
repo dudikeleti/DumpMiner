@@ -121,6 +121,9 @@ internal sealed record ILConversion(int At, ILExpression Value) : ILExpression(A
 {
     /// <summary>Whether it makes an object of a struct's value.</summary>
     public bool Boxes { get; init; }
+
+    /// <summary>Whether it reads a struct out of such an object.</summary>
+    public bool Unboxes { get; init; }
 }
 
 /// <summary>The result of an arithmetic operation or a comparison; <paramref name="Right"/> is null for one that takes a single value.</summary>
