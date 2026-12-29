@@ -685,6 +685,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   runtime's library stops listing the types of a module at the first one that the dump
   lacks. `metadata` and `whatis` give the method tables of the others now, and `decompile`
   links the methods that the process had loaded.
+- On Linux and macOS, `method` and `disasm` could end with a segmentation fault when they were
+  given the address of a method table in place of a method's: the runtime's data access
+  library crashes on an address that holds no method. In a few heap dumps of .NET 8, DM0001
+  gave it one for a call of the runtime's own code, and then decided nothing about the
+  dump's exceptions. What an address holds is checked first now.
 
 ## [2.2.0] - 2026-12-23
 

@@ -103,6 +103,7 @@ public sealed class FaultingValueTests
         ["crash-programs-hot"] = (0.40, 0.36),
         ["crash-usages-optimized"] = (0.85, 0.60),
         ["crash-usages-hot"] = (0.65, 0.60),
+        ["crash-shapes-debug"] = (0.94, 0.92),
         ["crash-shapes-hot"] = (0.67, 0.63),
         ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
         // The method that passed the value on was compiled again too, so what it got it from is known of one of the 19 at most.
@@ -115,12 +116,13 @@ public sealed class FaultingValueTests
     /// <summary>
     /// The floors for the minidumps of Linux, which hold the stacks, the code and what the runtime keeps of some types, and no
     /// object of the heap. Of the other types they have what lies in a page of memory that is written for another reason. That
-    /// is another part in each run of the same program: a type that many of the statements use can be missing.
+    /// is another part in each run of the same program: a type that many of the statements use can be missing. So each floor is a few
+    /// points below the least of 41 dumps of the shapes, or 81 of the other programs, made with .NET 8, 10 and 11.
     /// </summary>
     private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithoutTheHeap = new(StringComparer.Ordinal)
     {
         ["crash-programs-debug"] = (0.78, 0.78),
-        ["crash-programs-release"] = (0.75, 0.75),
+        ["crash-programs-release"] = (0.58, 0.58),
         ["crash-programs-optimized"] = (0.73, 0.73),
         ["crash-programs-hot"] = (0.70, 0.70),
         ["crash-comparisons-debug"] = (0.90, 0.90),
@@ -138,7 +140,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-debug." + Mixed] = (0.88, 0.86),
         ["crash-shapes-release." + Mixed] = (0.50, 0.49),
         ["crash-shapes-optimized." + Mixed] = (0.68, 0.68),
-        ["crash-shapes-hot." + Mixed] = (0.25, 0.25),
+        ["crash-shapes-hot." + Mixed] = (0.22, 0.22),
         ["crash-shapes-debug." + PassedOn] = (0.89, 0.73),
         ["crash-shapes-release." + PassedOn] = (0.70, 0.42),
         ["crash-shapes-optimized." + PassedOn] = (0.89, 0.31),
@@ -148,7 +150,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot-moved"] = (0.35, 0.35),
         ["crash-shapes-release-moved." + Mixed] = (0.50, 0.49),
         ["crash-shapes-optimized-moved." + Mixed] = (0.66, 0.65),
-        ["crash-shapes-hot-moved." + Mixed] = (0.25, 0.25),
+        ["crash-shapes-hot-moved." + Mixed] = (0.22, 0.22),
         ["crash-shapes-release-moved." + PassedOn] = (0.70, 0.42),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
         ["crash-shapes-hot-moved." + PassedOn] = (0.70, 0.31),
