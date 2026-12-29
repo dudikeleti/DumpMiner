@@ -23,6 +23,10 @@ public sealed class MethodTableCheckTests
 
     private const int WordsOfModule = 256;
 
+    private const int WordsOfObject = 12;
+
+    private const int Stacks = 3, WordsOfStack = 100;
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     [Theory]
@@ -57,7 +61,9 @@ public sealed class MethodTableCheckTests
         IDataReader memory = runtime.DataTarget.DataReader;
         uint pointer = (uint)memory.PointerSize;
 
-        ulong[] tables = [.. Types(runtime).Take(MaxTypes).Select(static t => t.MethodTable)];
+        // The runtime makes some types that no assembly has, such as those for what async methods keep while they wait.
+        ClrObject[] objects = [.. runtime.Heap.EnumerateObjects().Where(static o => o.IsValid).DistinctBy(static o => o.Type!.MethodTable)];
+        ulong[] tables = [.. Types(runtime).Take(MaxTypes).Concat(objects.Select(static o => o.Type!)).Select(static t => t.MethodTable).Distinct()];
         ulong[] classes = [.. tables.Select(t => memory.ReadPointer(t + 16 + (3 * pointer), out ulong eeClass) ? eeClass : 0).Where(static c => c != 0 && (c & 3) == 0)];
         ulong[] modules = [.. runtime.EnumerateModules().Select(static m => m.Address)];
         Assert.All((ulong[])[.. tables, .. modules, ulong.MaxValue], a => Assert.Null(runtime.GetMethodByHandle(a)));
@@ -65,6 +71,10 @@ public sealed class MethodTableCheckTests
         // The descriptors of a type's methods can come right behind its method table, so what is there can name one, but no other.
         IEnumerable<ulong> words = [.. Words(tables, WordsOfTable), .. Words(classes, WordsOfClass), .. Words(modules, WordsOfModule)];
         Assert.All(words.Distinct(), a => Assert.Equal(a, runtime.GetMethodByHandle(a)?.MethodDesc ?? a));
+
+        // Two objects that lead to each other can look like a descriptor and its method table.
+        ulong[] stacks = [.. StackBounds.Read(runtime).Values.Take(Stacks).Select(s => s.Base - (WordsOfStack * pointer))];
+        Assert.All((ulong[])[.. Words([.. objects.Select(static o => o.Address)], WordsOfObject), .. Words(stacks, WordsOfStack)], a => Assert.Null(ClrCode.MethodDescribedAt(runtime, a)));
 
         IEnumerable<ulong> Words(ulong[] starts, int count) => starts.SelectMany(s => Enumerable.Range(0, count).Select(i => s + ((ulong)i * pointer)));
     }

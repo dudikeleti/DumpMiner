@@ -61,7 +61,7 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   comparison are right and what the objects have in common was found, and how much of
   the code that fails without the value was found, and how much of what was found does
   not ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 117 programs and
-  411 more kinds of statement, each compiled in four ways.
+  415 more kinds of statement, each compiled in four ways.
 
 - DM0003 finds deadlocks that do not pass through locks alone. It now follows a
   thread that waits for a `ReaderWriterLockSlim`, for a task that another thread runs
@@ -650,6 +650,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   library follows null pointers there: for the thread-static fields of a module that keeps
   no object in one, for the heap's free space, and for some addresses that are no objects.
   It is no longer asked for these.
+- On Linux and macOS, `method`, and what else takes a method's address, could end without a
+  word when no method is there: at a method table, inside an object, on a thread's stack, or
+  next to one of the types that .NET 11 makes for async methods. The same library follows
+  null pointers there, on .NET 6 to 11. DumpMiner now says that no method is there.
 - A program's own class named `System.Threading.Lock`, which packages bring for .NET 8, was
   taken for the one that .NET has since version 9, so that `locks` and the checks could not
   always tell which lock a thread waits for.
