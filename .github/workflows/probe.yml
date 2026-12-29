@@ -21,8 +21,20 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: luck, args: 'net10.0 crash-programs-optimized 25 user-greeting Greeter.Greet', part: 1 }
-          - { what: luck, args: 'net10.0 crash-programs-optimized 25 user-greeting Greeter.Greet', part: 2 }
+          - { what: dist, part: net10.0 small, args: 'net10.0 70 "heap" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
+          - { what: dist, part: net10.0 shapes, args: 'net10.0 70 "heap" crash-shapes-hot crash-shapes-optimized crash-shapes-release crash-shapes-debug crash-shapes-hot-moved crash-shapes-optimized-moved crash-shapes-release-moved crash-shapes-debug-moved' }
+          - { what: dist, part: net8.0 small, args: 'net8.0 70 "heap" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
+          - { what: dist, part: net8.0 shapes, args: 'net8.0 70 "heap" crash-shapes-hot crash-shapes-optimized crash-shapes-release crash-shapes-debug crash-shapes-hot-moved crash-shapes-optimized-moved crash-shapes-release-moved crash-shapes-debug-moved' }
+          - { what: dist, part: net11.0 small, args: 'net11.0 70 "heap" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
+          - { what: dist, part: net11.0 shapes, args: 'net11.0 70 "heap" crash-shapes-hot crash-shapes-optimized crash-shapes-release crash-shapes-debug crash-shapes-hot-moved crash-shapes-optimized-moved crash-shapes-release-moved crash-shapes-debug-moved' }
+          - { what: dist, part: net10.0 small, os: ubuntu-latest, args: 'net10.0 70 "heap mini" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
+          - { what: dist, part: net10.0 shapes, os: ubuntu-latest, args: 'net10.0 70 "heap mini" crash-shapes-hot crash-shapes-optimized crash-shapes-release crash-shapes-debug crash-shapes-hot-moved crash-shapes-optimized-moved crash-shapes-release-moved crash-shapes-debug-moved' }
+          - { what: dist, part: net8.0 small, os: ubuntu-latest, args: 'net8.0 70 "heap mini" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
+          - { what: dist, part: net8.0 shapes, os: ubuntu-latest, args: 'net8.0 70 "heap mini" crash-shapes-hot crash-shapes-optimized crash-shapes-release crash-shapes-debug crash-shapes-hot-moved crash-shapes-optimized-moved crash-shapes-release-moved crash-shapes-debug-moved' }
+          - { what: dist, part: net11.0 small, os: ubuntu-latest, args: 'net11.0 70 "heap mini" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
+          - { what: dist, part: net11.0 shapes, os: ubuntu-latest, args: 'net11.0 70 "heap mini" crash-shapes-hot crash-shapes-optimized crash-shapes-release crash-shapes-debug crash-shapes-hot-moved crash-shapes-optimized-moved crash-shapes-release-moved crash-shapes-debug-moved' }
+          - { what: dist, part: net11.0-runtime-async small, os: ubuntu-latest, args: 'net11.0-runtime-async 70 "heap mini" crash-programs-optimized crash-programs-hot crash-programs-release crash-programs-debug crash-usages-optimized crash-usages-hot crash-usages-release crash-usages-debug crash-comparisons-optimized crash-comparisons-hot crash-comparisons-release crash-comparisons-debug' }
+          - { what: dist, part: net11.0-runtime-async shapes, os: ubuntu-latest, args: 'net11.0-runtime-async 70 "heap mini" crash-shapes-hot crash-shapes-optimized crash-shapes-release crash-shapes-debug crash-shapes-hot-moved crash-shapes-optimized-moved crash-shapes-release-moved crash-shapes-debug-moved' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -57,6 +69,10 @@ jobs:
         if: matrix.what == 'seen'
         shell: bash
         run: bash probe/fuzz/look.sh ${{ matrix.args }}
+      - name: Count what is named in dump after dump
+        if: matrix.what == 'dist'
+        shell: bash
+        run: bash probe/fuzz/dist.sh ${{ matrix.args }}
       - name: Find what a dump lacks by chance
         if: matrix.what == 'luck'
         shell: bash
