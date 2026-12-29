@@ -43,7 +43,7 @@ internal static class ClrCode
     /// a stack holds can lead the runtime's library round as a descriptor does, and on Linux and macOS some of it ends this process.
     /// </summary>
     public static ClrMethod? MethodDescribedAt(ClrRuntime runtime, ulong address) =>
-        runtime.Heap.GetSegmentByAddress(address) is null && !StackBounds.Read(runtime).Values.Any(s => address >= s.Limit && address < s.Base)
+        !runtime.Heap.Segments.Any(s => s.CommittedMemory.Contains(address) || s.ReservedMemory.Contains(address)) && !StackBounds.Read(runtime).Values.Any(s => address >= s.Limit && address < s.Base)
             ? runtime.GetMethodByHandle(address)
             : null;
 

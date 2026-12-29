@@ -72,9 +72,10 @@ public sealed class MethodTableCheckTests
         IEnumerable<ulong> words = [.. Words(tables, WordsOfTable), .. Words(classes, WordsOfClass), .. Words(modules, WordsOfModule)];
         Assert.All(words.Distinct(), a => Assert.Equal(a, runtime.GetMethodByHandle(a)?.MethodDesc ?? a));
 
-        // Two objects that lead to each other can look like a descriptor and its method table.
+        // Two objects that lead to each other can look like a descriptor and its method table, and so can the last one with what is behind it.
         ulong[] stacks = [.. StackBounds.Read(runtime).Values.Take(Stacks).Select(s => s.Base - (WordsOfStack * pointer))];
-        Assert.All((ulong[])[.. Words([.. objects.Select(static o => o.Address)], WordsOfObject), .. Words(stacks, WordsOfStack)], a => Assert.Null(ClrCode.MethodDescribedAt(runtime, a)));
+        ulong[] ends = [.. runtime.Heap.Segments.Select(static s => s.ObjectRange.End)];
+        Assert.All((ulong[])[.. Words([.. objects.Select(static o => o.Address), .. ends], WordsOfObject), .. Words(stacks, WordsOfStack)], a => Assert.Null(ClrCode.MethodDescribedAt(runtime, a)));
 
         IEnumerable<ulong> Words(ulong[] starts, int count) => starts.SelectMany(s => Enumerable.Range(0, count).Select(i => s + ((ulong)i * pointer)));
     }
