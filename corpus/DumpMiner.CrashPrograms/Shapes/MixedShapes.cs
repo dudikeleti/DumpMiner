@@ -191,6 +191,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(OutOfNullableBox), () => OutOfNullableBox(new Node { Boxed = new Booking { Number = 1 } }, new Booking { Porter = new() }), Field("Booking.Host").AsKey()),
         Null(nameof(OutOfBoxInArray), () => OutOfBoxInArray(new Node { List = [new()] }, [1, new Booking { Number = 1 }], 1), Field("Booking.Host").AsKey()),
         Zero(nameof(DividedByBoxed), () => DividedByBoxed(new Node { Count = 4, Boxed = 0 }), Field("Node.Boxed").AsKey()),
+        Zero(nameof(DividedByMaybe), () => DividedByMaybe(new Node { Count = 4, Maybe = 0 }), Field("Node.Maybe").AsKey()),
         Null(nameof(OfStructInList), () => OfStructInList([new Node { Name = "a" }], [new Seat { Guest = new() }, new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
     ];
@@ -601,6 +602,9 @@ public sealed class MixedShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static int DividedByBoxed(Node node) => (node.Count / (int)node.Boxed) + node.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static int DividedByMaybe(Node node) => (node.Count / node.Maybe.Value) + node.Count;
 
     // Both lists are read by the same method, whose code is another one for a list of structs.
     [MethodImpl(OnTheStack)]
