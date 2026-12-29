@@ -19,7 +19,6 @@ internal readonly record struct PassedValue(CodePlace Place, int Frame, NativeVa
 internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, OriginMatcher origins)
 {
     private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>> _statements = [];
-    private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>?> _methods = [];
     private readonly Dictionary<(CrashFrame, CrashFrame?), IReadOnlyList<ScopedOperation>> _stops = [];
     private readonly Dictionary<(int Frame, int Argument, bool IsNow), PassedValue?> _passed = [];
     private readonly Dictionary<(int Frame, bool IsNow), ulong?> _kept = [];
@@ -37,16 +36,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     }
 
     /// <summary>The operations of the whole method of a frame; null when its IL is not read.</summary>
-    public IReadOnlyList<ScopedOperation>? Method(CrashFrame frame)
-    {
-        if (!_methods.TryGetValue(frame, out IReadOnlyList<ScopedOperation>? found))
-        {
-            found = StatementOperations.OfMethod(frame, expressions);
-            _methods.Add(frame, found);
-        }
-
-        return found;
-    }
+    public IReadOnlyList<ScopedOperation>? Method(CrashFrame frame) => expressions.Operations(frame);
 
     /// <summary>
     /// The operations of the statement that the frame at a position called or threw from. When the call can stand for others,

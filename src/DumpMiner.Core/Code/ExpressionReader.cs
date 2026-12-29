@@ -32,6 +32,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     private readonly FieldSignatures _signatures = new(session);
     private readonly Dictionary<ILMethod, ILFlow?> _flows = [];
     private readonly Dictionary<ulong, ClrObject?> _objects = [];
+    private readonly Dictionary<CrashFrame, IReadOnlyList<ScopedOperation>?> _operations = [];
     private readonly Dictionary<ILFlow, List<(CodeScope, ILCall)>> _again = [];
 
     // Whether an object may compare by a delegate, which the program's code can have made.
@@ -847,6 +848,18 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         };
 
         bool IsOpen() => called is null || (DeclaredTypeOf(place) is { } type && code.IsOpen(Named(type, place.Scope), called));
+    }
+
+    /// <summary>The operations of the whole method of a frame; null when its IL is not read.</summary>
+    public IReadOnlyList<ScopedOperation>? Operations(CrashFrame frame)
+    {
+        if (!_operations.TryGetValue(frame, out IReadOnlyList<ScopedOperation>? found))
+        {
+            found = StatementOperations.OfMethod(frame, this);
+            _operations.Add(frame, found);
+        }
+
+        return found;
     }
 
     // What a type parameter stands for, where the code that called its method names that.

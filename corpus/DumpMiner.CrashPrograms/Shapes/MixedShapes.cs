@@ -194,8 +194,12 @@ public sealed class MixedShapes : ShapeSet
         Zero(nameof(DividedByMaybe), () => DividedByMaybe(new Node { Count = 4, Maybe = 0 }), Field("Node.Maybe").AsKey()),
         Null(nameof(OfStructInList), () => OfStructInList([new Node { Name = "a" }], [new Seat { Guest = new() }, new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
         Null(nameof(OfStructInMap), () => OfStructInMap(new() { ["a"] = new Seat { Number = 1 } }, new Node { Map = { ["a"] = new() } }), Field("Seat.Guest").AsKey()),
+        Null(nameof(OfStructPicked), () => OfStructPicked([new Node { Name = "a" }], [new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
+        Null(nameof(OfStructStocked), () => OfStructStocked([new Node { Name = "a" }], [new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
         Null(nameof(LedByInterface), () => { var guide = new Guide(); LedByInterface(guide, guide.Next); }, Argument("from", "Guide.Lead").AsKey(), Argument("from", "MixedShapes.LedByInterface"), Field("Guide.Next")),
         Null(nameof(LedExplicitly), () => LedExplicitly(new Scout(), new Guide()), Argument("from", "Scout.DumpMiner.CrashPrograms.Shapes.IGuide.Lead").AsKey(), Field("Guide.Next")),
+        Null(nameof(PassedToAndFro), () => { Shuttle[] row = Shuttle.Row(6); PassedToAndFro(row[1], row[3], 5); }, Argument("by", "Shuttle.Return"), Field("Shuttle.Next").AsKey()),
+        Null(nameof(ClimbedAgain), () => ClimbedAgain(new Ladder(118), 1), Return("Ladder.Climb").AsKey()) with { Expression = "ladder.Climb(\"118\")" },
         Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
@@ -619,6 +623,16 @@ public sealed class MixedShapes : ShapeSet
     [MethodImpl(OnTheStack)]
     private static string OfStructInMap(Dictionary<string, Seat> seats, Node node) => "" + seats["a"].Guest.ToString() + node.Map["a"].Count;
 
+    // The same of a generic method, whose own types are in question, and of a static one in a generic type.
+    [MethodImpl(OnTheStack)]
+    private static string OfStructPicked(Node[] nodes, Seat[] seats) => "" + LastOf(nodes).Text + LastOf(seats).Guest.ToString();
+
+    [MethodImpl(OnTheStack)]
+    private static string OfStructStocked(Node[] nodes, Seat[] seats) => "" + Stock<Node>.Last(nodes).Text + Stock<Seat>.Last(seats).Guest.ToString();
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static T LastOf<T>(T[] from) => from[^1];
+
     // The method that runs calls itself as well, and passes something else then.
     [MethodImpl(OnTheStack)]
     private static string LedByInterface(IGuide guide, Guide from) => "" + guide.Lead(0, from);
@@ -626,6 +640,29 @@ public sealed class MixedShapes : ShapeSet
     // The method that runs has the interface in its own name.
     [MethodImpl(OnTheStack)]
     private static string LedExplicitly(IGuide guide, Guide from) => "" + guide.Lead(0, from.Next);
+
+    // Each of the two methods ends with a call of the other, and the compiler makes one loop of them. The code that goes back to
+    // its start, with other values in the same registers, can stand right before what fails.
+    [MethodImpl(OnTheStack)]
+    private static string PassedToAndFro(Shuttle first, Shuttle by, int times) => "" + first.Pass(times, by, by);
+
+    // What the last statement starts with does nothing, so the JIT's map has no word of it, and its code seems to be of the first
+    // one. That calls the same method, whose code the compiler puts here each time.
+    [MethodImpl(OnTheStack)]
+    private static string ClimbedAgain(Ladder ladder, int number)
+    {
+        Ladder first = ladder.Climb("109").Climb("113");
+        if (number > 90)
+        {
+            return "none";
+        }
+
+        string text = "";
+        text += first.Text.Length;
+        text += ladder.Climb("118").Text;
+        text += ladder.Climb("125").Climb("129").Text.Length;
+        return text;
+    }
 
     // Two are null, and the code tested one of them before it would have read it. It reads both as far from their start.
     [MethodImpl(OnTheStack)]
@@ -2119,6 +2156,72 @@ public interface IClerk
 public sealed class Clerk : IClerk
 {
     int IClerk.Count(Customer customer, int number) => customer.Level + number;
+}
+
+public sealed class Shuttle
+{
+    public int Size = 3;
+
+    public Shuttle Next;
+
+    public Shuttle Other;
+
+    public string Tag = "tag";
+
+    public string Shown => "shuttle " + Size;
+
+    public static Shuttle[] Row(int count)
+    {
+        var row = new Shuttle[count];
+        for (int i = count - 1; i >= 0; i--)
+        {
+            row[i] = new Shuttle { Next = i + 1 < count ? row[i + 1] : null, Other = new Shuttle() };
+        }
+
+        return row;
+    }
+
+    public string Pass(int left, Shuttle by, Shuttle last)
+    {
+        if (left > 0)
+        {
+            return Return(by.Next, left - 1, Next, Next);
+        }
+
+        string text = "";
+        text += by.Other.ToString();
+        text += last.Tag.ToUpperInvariant();
+        return text;
+    }
+
+    public override string ToString() => "shuttle " + Size;
+
+    private static string Return(Shuttle from, int left, Shuttle by, Shuttle last)
+    {
+        if (left > 0)
+        {
+            return by.Next.Pass(left - 1, by, by.Next);
+        }
+
+        return "" + by.Other.Shown + from.Tag.ToUpperInvariant();
+    }
+}
+
+public class Ladder(int broken)
+{
+    public int Broken = broken;
+
+    public string Text = "ladder";
+
+    public Ladder Climb(string to) => ClimbTo(to);
+
+    private Ladder ClimbTo(string to) => int.Parse(to) == Broken ? null : this;
+}
+
+internal static class Stock<T>
+{
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static T Last(T[] from) => from[^1];
 }
 
 public interface IGuide

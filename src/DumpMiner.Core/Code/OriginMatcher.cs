@@ -54,6 +54,10 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // What the name of an instantiation has in place of a type that the dump lacks.
     private const char MissingName = '?';
 
+    // The bits of a method table's first number that tell what the instantiation of a generic type is, and their value for one that
+    // is not made for the code of others, such as List<int> (methodtable.h).
+    private const uint InstantiationKind = 0x30, OwnInstantiation = 0x10;
+
     // An object starts with its method table; an array's length comes next, then its elements.
     private const int ObjectHeader = 8;
     private const int LengthOffset = 8;
@@ -447,11 +451,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     private Agreement Call(CodePlace place, ILCall call, NativeValue value, int depth)
     {
-        if (value.Kind == NativeValueKind.Returned && value.Displacement == 0 && value.Target is not null && IsMethod(value.Target, call.Method, place.Scope))
+        if (value.Kind == NativeValueKind.Returned && value.Displacement == 0 && value.Target is not null
+            && Reaches(value.Target, call.Method, place.Scope) is not Agreement.Contradicts and var reaches)
         {
             return ReturnsResult(value.Target) switch
             {
-                false => Agreement.Agrees,
+                false => reaches,
                 true => Agreement.Contradicts,
                 null => Agreement.Unknown,
             };
@@ -998,22 +1003,60 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     /// <param name="target">What the call in the native code reaches.</param>
     /// <param name="method">The method that the code names.</param>
     /// <param name="scope">Where the code names it.</param>
-    public bool IsMethod(CallTarget? target, CodeMember method, CodeScope scope) => target?.Method is { MethodDesc: { } descriptor } reached
-        && ((method.OfArray && reached.Name.EndsWith("]." + method.Name, StringComparison.Ordinal))
-            || (runtime.GetMethodByHandle(Address(descriptor)) is { } found && method.Is(found) ? !IsForOthers(found, method, scope)
-                : method.IsVirtual && RuntimeAsyncCalls.WithoutInstantiation(reached.Name).EndsWith("." + method.Name, StringComparison.Ordinal)));
+    public bool IsMethod(CallTarget? target, CodeMember method, CodeScope scope) => Reaches(target, method, scope) != Agreement.Contradicts;
 
-    // Whether a method runs for other types than the code names. For each struct the runtime makes code of its own, and in the
+    private Agreement Reaches(CallTarget? target, CodeMember method, CodeScope scope) =>
+        target?.Method is not { MethodDesc: { } descriptor } reached ? Agreement.Contradicts
+        : method.OfArray && reached.Name.EndsWith("]." + method.Name, StringComparison.Ordinal) ? Agreement.Agrees
+        : runtime.GetMethodByHandle(Address(descriptor)) is { } found && method.Is(found) ? IsForSame(found, method, scope)
+        : method.IsVirtual && RuntimeAsyncCalls.WithoutInstantiation(reached.Name).EndsWith("." + method.Name, StringComparison.Ordinal) ? Agreement.Agrees
+        : Agreement.Contradicts;
+
+    // Whether a method runs for the types that the code names. For each struct the runtime makes code of its own, and in the
     // name of what all classes share it writes System.__Canon for each of them.
-    private static bool IsForOthers(ClrMethod reached, CodeMember method, CodeScope scope)
+    private Agreement IsForSame(ClrMethod reached, CodeMember method, CodeScope scope)
     {
-        return AreOthers(TypeArguments(reached.Type.DisplayName), method.OfType) || AreOthers(MethodArguments(reached.Name), method.OfMethod);
+        Agreement ofType = Compare(TypeArguments(reached.Type.DisplayName), method.OfType, IsOfStructs());
+        Agreement ofMethod = Compare(MethodArguments(reached.Name), method.OfMethod, areStructs: false);
+        return ofType < ofMethod ? ofType : ofMethod;
 
-        bool AreOthers(string[]? names, ImmutableArray<DeclaredType> types) => names?.Length == types.Length
-            && names.Zip(types).Any(pair => IsOther(pair.First, ExpressionReader.Named(pair.Second, scope), isShared: names.Contains(Canon)));
+        // The code that an object runs belongs to the type that is shared, when it is, so this tells structs whose names the dump
+        // lacks. A static method, and one of a struct or an interface, which has no base class, can be reached through a stub of
+        // the very type that the code names.
+        bool IsOfStructs() => !method.OfType.IsEmpty && !method.IsStatic && !method.OfStruct && reached.Type is { BaseType: not null, MethodTable: var type }
+            && runtime.DataTarget.DataReader.Read(type, out uint flags) && (flags & InstantiationKind) == OwnInstantiation;
 
-        static bool IsOther(string name, DeclaredType type, bool isShared) => type.Kind is not (ClrElementType.Var or ClrElementType.MVar)
-            && (name == Canon ? !type.IsReference : (isShared && type.IsReference) || (IsPlain(name) && IsPlain(type.Name) && name != type.Name));
+        Agreement Compare(string[]? names, ImmutableArray<DeclaredType> types, bool areStructs)
+        {
+            bool isKnown = true;
+            for (int i = 0; i < types.Length; i++)
+            {
+                DeclaredType type = ExpressionReader.Named(types[i], scope);
+                if (type.Kind is ClrElementType.Var or ClrElementType.MVar)
+                {
+                    continue;
+                }
+
+                string? name = names?.Length == types.Length ? names[i] : null;
+                if ((areStructs && type.IsReference) || (name is not null && IsOther(name, type, isShared: names!.Contains(Canon))))
+                {
+                    return Agreement.Contradicts;
+                }
+
+                isKnown &= name?.Contains(MissingName) == false;
+            }
+
+            return isKnown || !IsCalledForOthers() ? Agreement.Agrees : Gap;
+        }
+
+        // Whether the frame's method can call the same one for other types as well.
+        bool IsCalledForOthers() => expressions.Operations(scope.Frame)?.Any(o => o.Call is { Method: var called } && called.Is(method)
+            && !(Names(called.OfType, o.Scope).SequenceEqual(Names(method.OfType, scope)) && Names(called.OfMethod, o.Scope).SequenceEqual(Names(method.OfMethod, scope)))) == true;
+
+        static IEnumerable<string> Names(ImmutableArray<DeclaredType> types, CodeScope scope) => types.Select(t => ExpressionReader.Named(t, scope).Name);
+
+        static bool IsOther(string name, DeclaredType type, bool isShared) =>
+            name == Canon ? !type.IsReference : (isShared && type.IsReference) || (IsPlain(name) && IsPlain(type.Name) && name != type.Name);
 
         static bool IsPlain(string name) => !name.AsSpan().ContainsAny([MissingName, '<', '[', '`']);
     }
