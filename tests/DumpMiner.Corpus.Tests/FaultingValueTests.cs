@@ -22,7 +22,7 @@ public sealed class FaultingValueTests
     private const string PassedOn = "PassedOnShapes";
 
     // And those that crash after a loop which ran so long that the runtime replaced their code meanwhile: the new code holds less of
-    // what was before the loop.
+    // what was before the loop. They are 14, and each floor leaves one more of them out than the least of the measured dumps.
     private const string LongLoop = "LongLoopShapes";
 
     /// <summary>
@@ -55,6 +55,10 @@ public sealed class FaultingValueTests
         ["crash-shapes-release." + PassedOn] = (0.94, 0.84),
         ["crash-shapes-optimized." + PassedOn] = (0.89, 0.36),
         ["crash-shapes-hot." + PassedOn] = (0.89, 0.42),
+        ["crash-shapes-debug." + LongLoop] = (0.85, 0.85),
+        ["crash-shapes-release." + LongLoop] = (0.85, 0.85),
+        ["crash-shapes-optimized." + LongLoop] = (0.64, 0.64),
+        ["crash-shapes-hot." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-release-moved"] = (0.96, 0.94),
         ["crash-shapes-optimized-moved"] = (0.92, 0.90),
         ["crash-shapes-hot-moved"] = (0.86, 0.85),
@@ -64,6 +68,9 @@ public sealed class FaultingValueTests
         ["crash-shapes-release-moved." + PassedOn] = (0.94, 0.84),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
         ["crash-shapes-hot-moved." + PassedOn] = (0.84, 0.36),
+        ["crash-shapes-release-moved." + LongLoop] = (0.71, 0.71),
+        ["crash-shapes-optimized-moved." + LongLoop] = (0.50, 0.50),
+        ["crash-shapes-hot-moved." + LongLoop] = (0.50, 0.50),
     };
 
     /// <summary>
@@ -72,6 +79,7 @@ public sealed class FaultingValueTests
     /// </summary>
     private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithPartOfTheCode = new(StringComparer.Ordinal)
     {
+        ["crash-programs-optimized"] = (0.85, 0.60),
         // A copy of the Linux dump names one of the 35 less.
         ["crash-usages-optimized"] = (OperatingSystem.IsWindows() ? 0.90 : 0.88, 0.60),
         ["crash-shapes-debug"] = (0.96, 0.94),
@@ -86,6 +94,10 @@ public sealed class FaultingValueTests
         ["crash-shapes-release." + PassedOn] = (0.68, 0.42),
         ["crash-shapes-optimized." + PassedOn] = (0.57, 0.15),
         ["crash-shapes-hot." + PassedOn] = (0.52, 0.15),
+        ["crash-shapes-debug." + LongLoop] = (0.85, 0.85),
+        ["crash-shapes-release." + LongLoop] = (0.64, 0.64),
+        ["crash-shapes-optimized." + LongLoop] = (0.64, 0.64),
+        ["crash-shapes-hot." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-release-moved"] = (0.93, 0.91),
         ["crash-shapes-optimized-moved"] = (0.86, 0.84),
         ["crash-shapes-hot-moved"] = (0.80, 0.79),
@@ -95,6 +107,9 @@ public sealed class FaultingValueTests
         ["crash-shapes-release-moved." + PassedOn] = (0.68, 0.42),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.57, 0.15),
         ["crash-shapes-hot-moved." + PassedOn] = (0.52, 0.10),
+        ["crash-shapes-release-moved." + LongLoop] = (0.64, 0.64),
+        ["crash-shapes-optimized-moved." + LongLoop] = (0.14, 0.14),
+        ["crash-shapes-hot-moved." + LongLoop] = (0.14, 0.14),
     };
 
     /// <summary>
@@ -103,7 +118,6 @@ public sealed class FaultingValueTests
     /// </summary>
     private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithoutMaps = new(StringComparer.Ordinal)
     {
-        ["crash-programs-optimized"] = (0.85, 0.60),
         ["crash-programs-hot"] = (0.40, 0.36),
         ["crash-usages-optimized"] = (0.85, 0.60),
         ["crash-usages-hot"] = (0.65, 0.60),
@@ -112,9 +126,12 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
         // The method that passed the value on was compiled again too, so what it got it from is known of one of the 19 at most.
         ["crash-shapes-hot." + PassedOn] = (0.26, 0),
+        ["crash-shapes-release." + LongLoop] = (0.57, 0.57),
+        ["crash-shapes-hot." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-hot-moved"] = (0.65, 0.61),
         ["crash-shapes-hot-moved." + Mixed] = (0.27, 0.27),
         ["crash-shapes-hot-moved." + PassedOn] = (0.26, 0),
+        ["crash-shapes-release-moved." + LongLoop] = (0.57, 0.57),
     };
 
     /// <summary>
@@ -149,6 +166,10 @@ public sealed class FaultingValueTests
         ["crash-shapes-release." + PassedOn] = (0.70, 0.42),
         ["crash-shapes-optimized." + PassedOn] = (0.89, 0.31),
         ["crash-shapes-hot." + PassedOn] = (0.70, 0.31),
+        ["crash-shapes-debug." + LongLoop] = (0.78, 0.78),
+        ["crash-shapes-release." + LongLoop] = (0.42, 0.42),
+        ["crash-shapes-optimized." + LongLoop] = (0.50, 0.50),
+        ["crash-shapes-hot." + LongLoop] = (0.21, 0.21),
         ["crash-shapes-release-moved"] = (0.60, 0.58),
         ["crash-shapes-optimized-moved"] = (0.79, 0.78),
         ["crash-shapes-hot-moved"] = (0.35, 0.35),
@@ -158,6 +179,9 @@ public sealed class FaultingValueTests
         ["crash-shapes-release-moved." + PassedOn] = (0.70, 0.42),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
         ["crash-shapes-hot-moved." + PassedOn] = (0.70, 0.31),
+        ["crash-shapes-release-moved." + LongLoop] = (0.07, 0.07),
+        ["crash-shapes-optimized-moved." + LongLoop] = (0.50, 0.50),
+        ["crash-shapes-hot-moved." + LongLoop] = (0.21, 0.21),
     };
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<CrashResult>> _whole = new(StringComparer.Ordinal);
