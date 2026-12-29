@@ -21,6 +21,7 @@ public sealed class NativeFlowTests
     private const ulong Order = 0x7f10_0000_0100;
 
     private const int Rcx = 1;
+    private const int Rbx = 3;
     private const int Rsi = 6;
     private const int Rdi = 7;
 
@@ -750,6 +751,45 @@ public sealed class NativeFlowTests
     }
 
     [Fact]
+    public void Code_that_took_over_from_other_code_finds_the_variables_where_that_left_them()
+    {
+        NativeFlow flow = Stopped(a => { a.mov(rbx, __[rsp + 0x40]); a.mov(rcx, __[rbx]); }, new() { ["rsp"] = Stack }, mayPointTo: static _ => false);
+
+        NativeValue pointer = flow.NearNull()!.Value.Pointer;
+
+        Assert.Equal((NativeValueKind.Passed, null, Stack + 0x40), (pointer.Kind, pointer.Register, pointer.Home));
+        Assert.Equal([(0, Rbx, Stack + 0x40)], flow.StackLoads);
+    }
+
+    [Theory]
+    [InlineData(false, nameof(NativeValueKind.Passed))]
+    [InlineData(true, nameof(NativeValueKind.Unknown))]
+    public void Code_that_took_over_from_other_code_gets_nothing_in_registers(bool tookOver, string expected)
+    {
+        NativeFlow flow = Stopped(static a => a.mov(rcx, __[rdi]), mayPointTo: tookOver ? static _ => false : null);
+
+        Assert.Equal(expected, flow.NearNull()!.Value.Pointer.Kind.ToString());
+    }
+
+    [Theory]
+    [InlineData(false, nameof(NativeValueKind.Constant))]
+    [InlineData(true, nameof(NativeValueKind.Exposed))]
+    public void A_call_can_write_a_variable_that_the_other_code_took_the_address_of(bool isPointedTo, string expected)
+    {
+        NativeFlow flow = Stopped(
+            static a =>
+            {
+                a.mov(__qword_ptr[rsp + 0x40], 0);
+                a.call(Callee);
+                a.mov(rbx, __[rsp + 0x40]);
+                a.mov(rcx, __[rbx]);
+            },
+            mayPointTo: place => isPointedTo && place == Stack + 0x40);
+
+        Assert.Equal(expected, flow.NearNull()!.Value.Pointer.Kind.ToString());
+    }
+
+    [Fact]
     public void Of_part_of_the_code_no_test_shows_what_was_found_to_be_null()
     {
         NativeFlow flow = Stopped(
@@ -840,7 +880,7 @@ public sealed class NativeFlowTests
 
     // The flow of code that stopped at an instruction, the last one unless said otherwise. Registers not given hold 0.
     private static NativeFlow Stopped(Action<Assembler> write, Dictionary<string, ulong>? holding = null, RangeMemory? memory = null, bool windows = false, int? stop = null,
-        bool partial = false, bool hasStart = false, bool ownRegisters = false, StaleObjects stale = StaleObjects.None, Func<ulong, bool>? setsUp = null)
+        bool partial = false, bool hasStart = false, bool ownRegisters = false, StaleObjects stale = StaleObjects.None, Func<ulong, bool>? setsUp = null, Func<ulong, bool>? mayPointTo = null)
     {
         var assembler = new Assembler(64);
         write(assembler);
@@ -862,7 +902,7 @@ public sealed class NativeFlowTests
 
         registers.Set(X64Registers.Rsp, Stack);
         var code = new NativeCode(instructions, windows, Target, isWhole: !partial, hasStart);
-        return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1, ownRegisters: !partial || ownRegisters, stale, setsUp);
+        return new NativeFlow(code, memory ?? new RangeMemory([]), registers, NativeFlow.AllRegisters, stop ?? instructions.Count - 1, ownRegisters: !partial || ownRegisters, stale, setsUp, mayPointTo);
     }
 
     private static CallTarget? Target(Instruction instruction) => instruction.NearBranchTarget switch

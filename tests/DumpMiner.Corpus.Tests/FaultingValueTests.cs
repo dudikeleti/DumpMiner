@@ -379,6 +379,36 @@ public sealed class FaultingValueTests
         }
     }
 
+    // The same with the first character alone of each text that is written in the code: the others can be on a page that the dump
+    // lacks, and what is there is not the text that a call was given.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_was_null_is_never_named_wrong_from_the_first_characters_of_the_texts(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
+        List<(ulong Start, ulong End)> texts = [];
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            foreach (ClrObject text in session.Runtime!.Heap.Segments.Where(static s => s.Kind is GCSegmentKind.Frozen or GCSegmentKind.Pinned).SelectMany(static s => s.EnumerateObjects()))
+            {
+                // A string is its method table, its length, then its characters.
+                ulong characters = text.Address + sizeof(ulong) + sizeof(int);
+                if (text.Type?.IsString == true && session.Runtime.DataTarget.DataReader.Read(text.Address + sizeof(ulong), out int length) && length > 1)
+                {
+                    texts.Add((characters + sizeof(char), characters + ((ulong)length * sizeof(char))));
+                }
+            }
+        }
+
+        Assert.NotEmpty(texts);
+        foreach (string dump in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        {
+            AssertSameWithout(corpusCase, dump, texts);
+        }
+    }
+
     private static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away, bool withProgram = true)
     {
         string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");

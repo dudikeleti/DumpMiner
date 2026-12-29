@@ -15,8 +15,12 @@ internal sealed class CrashFrame
 {
     private const long MaxSampledBytes = 1 << 16;
 
-    // What the runtime's map has for the instructions that set up the method's part of the stack.
+    // Of how many loads from the stack the library is asked which variable is there.
+    private const int MostLoads = 64;
+
+    // What the runtime's map has for the instructions that set up the method's part of the stack, and for others that are of no IL.
     private const int BeforeCode = -2;
+    private const int NoCode = -1;
 
     private readonly DumpSession _session;
     private readonly StaleObjects _stale;
@@ -35,6 +39,7 @@ internal sealed class CrashFrame
     private readonly Lazy<(CodeTier? Tier, bool? Optimized)> _tier;
     private readonly Lazy<bool> _lacksMap;
     private readonly Lazy<int> _waits;
+    private readonly Lazy<Dictionary<ulong, (bool IsArgument, int Index)>> _homes;
 
     /// <summary>Creates the frame.</summary>
     /// <param name="session">The open dump.</param>
@@ -69,6 +74,7 @@ internal sealed class CrashFrame
         _stopped = new(FindStopped, LazyThreadSafetyMode.None);
         _mapped = new(FindMapped, LazyThreadSafetyMode.None);
         _waits = new(FindWaits, LazyThreadSafetyMode.None);
+        _homes = new(FindHomes, LazyThreadSafetyMode.None);
         _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
         _straight = new(RunsStraight, LazyThreadSafetyMode.None);
         _tier = new(() => reader.Compiled.Tier(method, faulted ? address : address - 1), LazyThreadSafetyMode.None);
@@ -103,6 +109,12 @@ internal sealed class CrashFrame
     /// and the runtime makes such a record only of the code that a method starts with when it is compiled in tiers.
     /// </summary>
     public bool LacksProfile => _tier.Value.Tier is CodeTier.Untiered or CodeTier.Optimized;
+
+    /// <summary>
+    /// Whether the code took over from slower code of the method while that ran a loop. It starts at the loop, and finds the
+    /// method's variables on the stack where the other code left them.
+    /// </summary>
+    public bool TookOver => _tier.Value.Tier == CodeTier.Tier1Osr;
 
     /// <summary>Whether the runtime itself suspends the method, and so gives it the continuation to go on from.</summary>
     public bool TakesContinuation => _session.AsyncMethods?.TakesContinuation(Method.MethodDesc) == true;
@@ -251,6 +263,12 @@ internal sealed class CrashFrame
     /// </summary>
     public int? RegisterOf(ILExpression variable) => Found(variable) is { IsEnding: false, Register: var register } ? register : null;
 
+    /// <summary>
+    /// Whether a place on the stack where the code before this one left a variable (<see cref="TookOver"/>) is that of an argument
+    /// or a local variable; null when the place is not known to be one's.
+    /// </summary>
+    public bool? IsHome(ulong place, ILExpression variable) => !_homes.Value.TryGetValue(place, out (bool, int) kept) ? null : kept == Key(variable);
+
     // An argument or a local variable as the library found it. One whose place ends at the instruction that failed is there only
     // when the instruction is the one that reads it last.
     private DacVariable? Found(ILExpression variable)
@@ -272,6 +290,52 @@ internal sealed class CrashFrame
             && before.All(b => Native.Instructions[b] is not { Length: > 1, IP: var address } || InFrame(_marked(address), variable)?.Marked == register)
             && (Native.IsWhole || (variable.At >= 0 && Flow?.IsLiveAt(variable.At + 1, variable) == false)));
 
+    private static (bool IsArgument, int Index) Key(ILExpression variable) => variable is ILArgument { Index: var argument } ? (true, argument) : (false, ((ILLocal)variable).Index);
+
+    // Where the code before this one left the variables. This one loads those that it keeps in registers when it starts, so after
+    // that the runtime's record of them says which is which. It has any other where that was, until it loads that too.
+    private Dictionary<ulong, (bool IsArgument, int Index)> FindHomes()
+    {
+        Dictionary<ulong, (bool, int)> homes = [];
+        if (!TookOver || _marked is null || Native is not { } native || _nativeFlow.Value is not { } flow)
+        {
+            return homes;
+        }
+
+        int first = native.HasStart ? native.Instructions.Index().FirstOrDefault(i => i.Item.Length > 1 && !SetsUp(i.Item.IP), (-1, default)).Index : -1;
+        if (first >= 0 && _marked(native.Instructions[first].IP) is { } start)
+        {
+            Dictionary<int, ulong> loaded = [];
+            foreach ((_, int register, ulong place) in flow.StackLoads.TakeWhile(l => l.At < first))
+            {
+                loaded[register] = place;
+            }
+
+            foreach (((bool, int) key, DacVariable variable) in Variables(start))
+            {
+                if ((variable.Home ?? (variable.Marked is { } register && loaded.TryGetValue(register, out ulong place) ? place : null)) is { } home)
+                {
+                    homes.TryAdd(home, key);
+                }
+            }
+        }
+
+        foreach ((int at, _, ulong place) in flow.StackLoads.SkipWhile(l => l.At < first).DistinctBy(static l => l.Place).Where(l => !homes.ContainsKey(l.Place)).Take(MostLoads).ToList())
+        {
+            if (_marked(native.Instructions[at].IP) is { } frame && Variables(frame).FirstOrDefault(v => v.Variable.Home == place) is { Variable: not null } found)
+            {
+                homes.TryAdd(place, found.Key);
+            }
+        }
+
+        return homes;
+
+        static IEnumerable<((bool, int) Key, DacVariable Variable)> Variables(DacFrame frame) =>
+            (frame.ReadArguments ?? []).Select(static (v, i) => ((true, i), v!)).Concat((frame.ReadLocals ?? []).Select(static (v, i) => ((false, i), v!))).Where(static v => v.Item2 is not null);
+    }
+
+    private bool SetsUp(ulong address) => _session.Dac?.IlOffsets(address, 1, Kept) is [(_, BeforeCode)];
+
     private static DacVariable? InFrame(DacFrame? frame, ILExpression variable) => variable switch
     {
         ILArgument argument => frame?.ReadArguments?.ElementAtOrDefault(argument.Index),
@@ -289,7 +353,7 @@ internal sealed class CrashFrame
             return false;
         }
 
-        (bool, int) key = variable is ILArgument { Index: var argument } ? (true, argument) : (false, ((ILLocal)variable).Index);
+        (bool, int) key = Key(variable);
         if (!_overwritten.TryGetValue(key, out bool overwritten))
         {
             // Without all of its code nothing tells what else the register had. One that no handler reads the JIT stores only
@@ -377,11 +441,13 @@ internal sealed class CrashFrame
     // Whether the method only calls another that the runtime can suspend.
     private bool IsWrapper => _session.AsyncMethods?.IsWrapper(Method.MethodDesc) == true;
 
+    private bool IsAddressed((bool IsArgument, int Index) variable) => Flow?.IsAddressed(variable.IsArgument ? new ILArgument(0, variable.Index) : new ILLocal(0, variable.Index)) != false;
+
     private NativeFlow? Follow(bool allRegisters)
     {
         return Native is { } native && Stop is >= 0 and var stop
             ? new NativeFlow(native, _session.Target.DataReader, Live?.Registers, allRegisters ? NativeFlow.AllRegisters : NativeFlow.AllRegisters & ~native.Volatile, stop, native.IsWhole || !IsOptimized, Stale,
-                _session.Dac is { } dac ? at => dac.IlOffsets(at, 1, Kept) is [(_, BeforeCode)] : null)
+                SetsUp, TookOver ? place => !_homes.Value.TryGetValue(place, out (bool IsArgument, int Index) kept) || IsAddressed(kept) : null)
             : null;
     }
 
@@ -442,8 +508,38 @@ internal sealed class CrashFrame
 
     // The operations that the runtime's map has machine code of, by position. The code that suspends the method, at the end of
     // its native code, has entries too, each in the middle of a statement.
-    private HashSet<int> FindMapped() =>
-        Flow is { Method: var method } && _session.Dac is { } dac ? [.. MappedOffsets(dac).Select(method.IndexOf).Where(i => i >= 0 && !IsAwait(i))] : [];
+    private HashSet<int> FindMapped()
+    {
+        if (Flow is not { Method: var method } flow || _session.Dac is not { } dac)
+        {
+            return [];
+        }
+
+        // The prolog has no operation, and nor has the epilog, behind which comes what the JIT put there.
+        List<int?> entries = [.. MappedOffsets(dac).Where(static o => o != NoCode).Select(o => o == BeforeCode ? null as int? : o < 0 ? -1 : method.IndexOf(o))];
+        HashSet<int> mapped = [];
+        bool isBehind = false;
+        foreach (int? entry in entries)
+        {
+            isBehind = entry is { } at && (at < 0 || (isBehind && IsPartOfOther(at)));
+            if (entry is { } operation && !isBehind && !IsAwait(operation))
+            {
+                mapped.Add(operation);
+            }
+        }
+
+        if (dac.IlOffset(Kept) is >= 0 and var stopped && method.IndexOf(stopped) is var own && !IsAwait(own))
+        {
+            mapped.Add(own);
+        }
+
+        return mapped;
+
+        // The JIT puts code that hardly ever runs, such as what throws in a method that it put into this one, behind the end of the
+        // rest, with an entry of its own. A statement does not start there when it follows on another one in the IL and that has code
+        // before the end: its own has too then, and no entry when nothing was left of the other one, since only one of them gets that.
+        bool IsPartOfOther(int operation) => IsOptimized && flow.BlockStart(operation) is var block && entries.Exists(e => e >= block && e < operation);
+    }
 
     // Whether an operation waits for a task in a method that the runtime itself suspends.
     private bool IsAwait(int operation) => TakesContinuation

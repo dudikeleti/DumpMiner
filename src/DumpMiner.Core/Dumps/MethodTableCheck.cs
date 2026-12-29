@@ -6,7 +6,7 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Dumps;
 
 /// <summary>
-/// Whether the runtime's library can be asked about a method table, or about a method. Before .NET 10 it follows some of the pointers there also
+/// Whether the runtime's library can be asked about a method table, or about a method. Up to .NET 11 it follows some of the pointers there also
 /// when they are null, and on Linux and macOS that ends this process:
 /// <list type="bullet">
 /// <item>Most addresses that a stack or a person gives are no method tables. The library finds that out as it goes there and

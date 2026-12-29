@@ -128,6 +128,8 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(FirstAndBuilt), () => FirstAndBuilt(new("t"), "long text", "b"), Return("Filter.And").AsKey()) with { Expression = "filter.And(first)" },
         Null(nameof(OrBesideHelper), () => OrBesideHelper(new("t"), "a", "long text"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(second)" },
         Null(nameof(OrAfterHelper), () => OrAfterHelper(new("t"), "a", "long text"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(second)" },
+        Null(nameof(OrOfWrittenText), () => OrOfWrittenText(new("t")), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(first).Or(\"long text\")" },
+        Null(nameof(KeptOfWrittenText), () => KeptOfWrittenText(new("t")), Return("Filter.Keep").AsKey()) with { Expression = "filter.Keep(first).Keep(\"long text\")" },
         Null(nameof(OrOfOther), () => OrOfOther(new("t"), new("u"), "a", "long text"), Return("Filter.Or").AsKey()) with { Expression = "other.Or(second)" },
         NullArgument(nameof(RequiredHere), () => RequiredHere(new("a"), "none", "b"), Argument("argument", "System.ArgumentNullException.ThrowIfNull"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(first)" },
         NullArgument(nameof(RequiredInHelper), () => RequiredInHelper(new("a"), "b", "none"), Argument("argument", "System.ArgumentNullException.ThrowIfNull"), Return("Filter.Or").AsKey()) with { Expression = "filter.Or(more)" },
@@ -193,6 +195,11 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ReadAfterNumberText), () => ReadAfterNumberText(new Node { Next = new Node { Count = 5 } }), Field("Node.Prop").AsKey()),
         Null(nameof(WithinNextStair), () => WithinNextStair(new Stair(2)), Argument("from", "Stair.Past"), Return("Stair.get_Item").AsKey()),
         Null(nameof(WithinGetter), () => WithinGetter(new Closet(null)), Field("Closet._latch").AsKey()),
+        Null(nameof(SummedInTry), () => SummedInTry(Wreath.Closed(), 1), Field("Wreath.Lost").AsKey()),
+        Null(nameof(ItemOfInlineArray), () => ItemOfInlineArray(Trio.Of(new(), new()), 2), Return("System.Span<T>.get_Item").AsKey()) with { Expression = "trio[at]" },
+        Null(nameof(LastOfInlineArray), () => LastOfInlineArray(Trio.Of(new(), new())), ValueSource.Return("<PrivateImplementationDetails>.InlineArrayElementRef").AsKey()) with { Expression = "trio[2]" },
+        Null(nameof(CastOfListed), () => CastOfListed(new Order { Customer = new Customer() }, 1), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")),
+        Null(nameof(CastOfListedLater), () => CastOfListedLater(new Order { Customer = new Customer() }, 1).GetAwaiter().GetResult(), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")) with { HeldAtThrow = true },
     ];
 
     // Of two calls of one method, one on what the other returned, either can return the null. The compiler can put And and Build
@@ -262,6 +269,26 @@ public sealed class MixedShapes : ShapeSet
     {
         ArgumentNullException.ThrowIfNull(filter.Or(more), "part");
         return more;
+    }
+
+    // What tells the calls apart is the text that each got, of which a dump can have the first characters only. The calls of the
+    // delegate can be in this method's code too.
+    [MethodImpl(OnTheStack)]
+    private static string KeptOfWrittenText(Filter filter)
+    {
+        string first = s_total < 0 ? null : "a";
+        Func<string> built = () => "" + filter.Keep("b").Keep("c").Build();
+        var text = new StringBuilder();
+        text.Append(filter.Keep(first).Keep("long text").Keep("lone text").Keep("d").Build().Length);
+        text.Append(built());
+        return text.ToString();
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string OrOfWrittenText(Filter filter)
+    {
+        string first = s_total < 0 ? null : "a";
+        return "" + filter.Or(first).Or("long text").Or("abc").Build();
     }
 
     // Only the object tells the two calls apart.
@@ -435,6 +462,53 @@ public sealed class MixedShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static string WithinGetter(Closet closet) => "" + closet.Pin.Name;
+
+    // Nothing is left of the first statement in optimized code, and the runtime's map gives it the code up to the end of the try.
+    // What throws in the indexer is behind all of that, as if the second statement started there.
+    [MethodImpl(OnTheStack)]
+    private static string SummedInTry(Wreath ring, int at)
+    {
+        int total = 0;
+        string text = "";
+        Note("x", ring.Row[at].First.Sum());
+        try
+        {
+            total += ring.First.Second.Lost.Sum();
+            total += ring.Third.Sum();
+        }
+        finally
+        {
+            s_total++;
+        }
+
+        total = ring.Second.First.Third.Sum() + total;
+        return text + total;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void Note(string text, int number) => s_text = text + number;
+
+    // The compiler reads an array that is a struct by methods that it makes for that, whose names are not the program's.
+    [MethodImpl(OnTheStack)]
+    private static string ItemOfInlineArray(Trio trio, int at) => "" + trio[at - 1].Count + trio[at].Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string LastOfInlineArray(Trio trio) => "" + trio[0].Count + trio[1].Count + trio[2].Count;
+
+    // A minidump can lack what the call of the cast leads to, so that it could be any call.
+    [MethodImpl(OnTheStack)]
+    private static string CastOfListed(Order order, int at)
+    {
+        IReadOnlyList<object> row = new List<string>(["abc", order.Customer.Name]);
+        return "" + ((string)row[at]).ToUpperInvariant();
+    }
+
+    private static async Task<string> CastOfListedLater(Order order, int at)
+    {
+        await Task.Yield();
+        IReadOnlyList<object> row = new List<string>(["abc", order.Customer.Name]);
+        return "" + ((string)row[at]).ToUpperInvariant();
+    }
 
     private static int Known(Node value) => value == null ? 0 : 1;
 
@@ -2175,6 +2249,9 @@ public sealed class Filter(string text)
 
     public Filter And(string more) => more.Length > 3 ? null : new(_text + "&" + more);
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Filter Keep(string more) => more.Length > 3 ? null : this;
+
     public string Build() => _text.Trim();
 
     [MethodImpl(MethodImplOptions.NoInlining)]
@@ -2392,4 +2469,43 @@ public sealed class Badge
     public override bool Equals(object obj) => ReferenceEquals(this, obj);
 
     public override int GetHashCode() => (Number > 0 ? "front".Contains(Front) : "back".Contains(Back)) ? 1 : 2;
+}
+
+public sealed class Wreath
+{
+    public Wreath Lost { get; set; }
+
+    public Wreath First;
+    public int Number = 1;
+
+    public List<Wreath> Row { get; } = [];
+
+    public Wreath Second { get; set; }
+
+    public Wreath Third { get; set; }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int Sum() => Number;
+
+    public static Wreath Closed()
+    {
+        var ring = new Wreath();
+        (ring.First, ring.Second, ring.Third) = (ring, ring, ring);
+        ring.Row.AddRange([ring, ring]);
+        return ring;
+    }
+}
+
+[InlineArray(3)]
+public struct Trio
+{
+    public Node First;
+
+    public static Trio Of(Node first, Node second)
+    {
+        Trio trio = default;
+        trio[0] = first;
+        trio[1] = second;
+        return trio;
+    }
 }

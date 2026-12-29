@@ -27,8 +27,12 @@ namespace DumpMiner.Code;
 /// </param>
 /// <param name="stale">Where addresses of objects are from before a garbage collection.</param>
 /// <param name="setsUp">Whether the instruction at an address sets up the method's part of the stack, before the code of its IL; null when that is not known.</param>
+/// <param name="mayPointTo">
+/// For code that took over from other code of the method while that ran, whether there can be a pointer to a place that the other
+/// code left on the stack; null for code that starts with the method.
+/// </param>
 internal sealed class NativeFlow(
-    NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop, bool ownRegisters = true, StaleObjects stale = StaleObjects.None, Func<ulong, bool>? setsUp = null)
+    NativeCode code, IDataReader memory, X64Registers? registers, int known, int stop, bool ownRegisters = true, StaleObjects stale = StaleObjects.None, Func<ulong, bool>? setsUp = null, Func<ulong, bool>? mayPointTo = null)
 {
     /// <summary>Every register is the method's own: where an instruction faulted.</summary>
     public const int AllRegisters = (1 << X64Registers.Count) - 1;
@@ -60,6 +64,12 @@ internal sealed class NativeFlow(
     private Dictionary<int, ulong>? _passed;
     private IReadOnlyList<ulong?>? _guesses;
     private bool _tracing;
+
+    /// <summary>The instructions that load a register from the method's stack, by position, with the register and the place.</summary>
+    public IEnumerable<(int At, int Register, ulong Place)> StackLoads => code.Instructions.Index()
+        .Where(static i => i.Item is { Mnemonic: Mnemonic.Mov, Op0Kind: OpKind.Register, Op1Kind: OpKind.Memory } && i.Item.MemorySize.GetSize() == sizeof(ulong))
+        .Select(i => (i.Index, Register: NativeCode.Number(i.Item.Op0Register), Place: StackAddress(i.Item)))
+        .Where(static l => l is { Register: not null, Place: not null }).Select(static l => (l.Index, l.Register!.Value, l.Place!.Value));
 
     /// <summary>The values that registers had when the method started, of those that a register or the method's stack still holds, by register.</summary>
     public IReadOnlyDictionary<int, ulong> Passed => _passed ??= FindPassed();
@@ -432,7 +442,9 @@ internal sealed class NativeFlow(
 
         if (fromStart)
         {
-            values.Add(isOwn ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null });
+            // Code that took over from other code gets nothing in registers, and finds the method's variables where that left them.
+            values.Add(isOwn || (mayPointTo is not null && place.IsRegister) ? NativeValue.Unknown
+                : new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null, Home = mayPointTo is null ? null : place.Address });
         }
 
         // What a method clears before its own code runs, and never writes, is of a struct that a call gets the address of.
@@ -467,7 +479,7 @@ internal sealed class NativeFlow(
     private static NativeValue Either(IEnumerable<NativeValue> values)
     {
         List<NativeValue> distinct = [.. values.SelectMany(static v => v.Kind == NativeValueKind.Choice ? v.Choices : (IEnumerable<NativeValue>)[v]).OrderBy(static v => v.IsUnsure)
-            .GroupBy(static v => (v.Kind, v.At, v.Register, v.Displacement, Fixed: v.Kind == NativeValueKind.Constant ? v.Now : null), static (_, same) => SameNow([.. same]))];
+            .GroupBy(static v => (v.Kind, v.At, v.Register, v.Home, v.Displacement, Fixed: v.Kind == NativeValueKind.Constant ? v.Now : null), static (_, same) => SameNow([.. same]))];
         return distinct switch
         {
             [var only] => only,
@@ -575,7 +587,7 @@ internal sealed class NativeFlow(
     // know where a pointer came from can ask what other instructions write, which is not followed further.
     private bool IsPassed(Instruction instruction, int index)
     {
-        if (instruction.IsStringInstruction || NativeCode.Number(instruction.MemoryBase) is not { } by || _tracing)
+        if (instruction.IsStringInstruction || NativeCode.Number(instruction.MemoryBase) is not { } by || _tracing || mayPointTo is not null)
         {
             return false;
         }
@@ -592,7 +604,7 @@ internal sealed class NativeFlow(
     }
 
     // Whether the method takes the address of a place on its stack, so that a call may write there.
-    private bool Exposed(ulong address) => Taken.Contains(address);
+    private bool Exposed(ulong address) => Taken.Contains(address) || (mayPointTo is not null && address >= End && mayPointTo(address));
 
     // The places on its stack that the method takes the address of.
     private HashSet<ulong> Taken => _exposed ??= [.. code.Instructions.Where(static i => i.Mnemonic == Mnemonic.Lea).Select(i => StackAddress(i)).OfType<ulong>()];
@@ -874,6 +886,9 @@ internal sealed record NativeValue
 
     /// <summary>The register a passed value came in; null when it came on the stack.</summary>
     public int? Register { get; init; }
+
+    /// <summary>The place on the stack where the code that this one took over from had left a passed value; null for any other.</summary>
+    public ulong? Home { get; init; }
 
     /// <summary>The register that the instruction which failed had it in; null when that is not known, and for any other value.</summary>
     public int? HeldIn { get; init; }
