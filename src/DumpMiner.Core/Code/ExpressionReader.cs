@@ -217,7 +217,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
                     continue;
                 }
 
-                if (Reached(at, call) is { } reached && code.Method(reached) is { } body && body.Token == scope.Flow.Method.Token && body.Module.Address == scope.Flow.Method.Module.Address)
+                // Each run can have another object, so that of the last one does not tell which method a call by an object ran before.
+                if ((call.ByObject && call.Method.IsVirtual ? scope.Flow.Method.IsCalled(call.Method.Name) && call.Method.Parameters.Length == scope.Flow.Method.Member.Parameters.Length
+                    : call.Method.Definition is (var module, _, var handle) && module.Address == scope.Flow.Method.Module.Address && handle == scope.Flow.Method.Handle))
                 {
                     again.Add((at, call));
                 }
@@ -504,6 +506,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         null when place is { Expression: ILArgument { Index: 0 }, Scope: { Caller: null, Flow.Method.Member: { IsStatic: false, Type: var type } } } && !type.Contains('<') => type,
         _ => null,
     };
+
+    /// <summary>Whether the code declares an expression, or what it is passed on from, as a number, a character or a <c>bool</c>.</summary>
+    public bool IsNumber(CodePlace place) => DeclaredTypeOf(place) is { IsNumber: true } || DeclaredTypeOf(Simplify(place)) is { IsNumber: true };
 
     // What the code declares the type of an expression as; null for one whose type it does not say.
     private static DeclaredType? DeclaredTypeOf(CodePlace place) => place.Expression switch

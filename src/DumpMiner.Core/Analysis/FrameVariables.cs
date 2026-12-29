@@ -310,6 +310,9 @@ internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule 
 
     /// <summary>Whether a value of the type is a reference to an object.</summary>
     public bool IsReference => Kind is ClrElementType.Class or ClrElementType.Object or ClrElementType.String or ClrElementType.SZArray or ClrElementType.Array;
+
+    /// <summary>Whether it is a number, a character or a <c>bool</c>.</summary>
+    public bool IsNumber => Kind is >= ClrElementType.Boolean and <= ClrElementType.Double;
 }
 
 /// <summary>Decodes signatures into the types they declare.</summary>

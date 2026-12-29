@@ -583,6 +583,36 @@ public sealed class NativeFlowTests
     }
 
     [Theory]
+    [InlineData("nothing", true)]
+    [InlineData("an index", false)]
+    [InlineData("an index set there", true)]
+    [InlineData("the continuation", true)]
+    public void A_call_returns_nothing_when_the_code_behind_it_reads_a_register_that_no_call_keeps(string read, bool returns)
+    {
+        NativeFlow flow = Stopped(a =>
+        {
+            a.call(Callee);
+            switch (read)
+            {
+                case "an index":
+                    a.mov(edx, ecx);
+                    break;
+                case "an index set there":
+                    a.mov(ecx, 1);
+                    a.mov(edx, ecx);
+                    break;
+                case "the continuation":
+                    a.mov(rdx, rcx);
+                    break;
+            }
+
+            a.mov(rcx, __[rax + 8]);
+        });
+
+        Assert.Equal(returns ? NativeValueKind.Returned : NativeValueKind.Unknown, flow.NearNull()!.Value.Pointer.Kind);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void A_store_through_a_pointer_can_reach_an_exposed_variable_unless_the_caller_passed_the_pointer(bool passed)

@@ -953,7 +953,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         // method goes on from. A struct or a fraction shifts what follows it, and so does the place for a struct that is returned,
         // which a small one does not need. Then only that all is the same tells something.
         int own = method.IsStatic ? 0 : 1;
-        int? added = (!method.MayTakeTypes || (method.OfType.AddRange(method.OfMethod) is [_, ..] types && types.All(IsNumber)) ? 0
+        int? added = (!method.MayTakeTypes || (method.OfType.AddRange(method.OfMethod) is [_, ..] types && types.All(static t => t.IsNumber)) ? 0
                 : value.Target!.Method!.Name.Contains("System.__Canon", StringComparison.Ordinal) ? 1 : null as int?)
             + ReturnsResult(value.Target) switch { true => 1, false => 0, null => null as int? };
         int known = added is null ? own : own + method.NamedParameters.TakeWhile(IsPlain).Count();
@@ -994,9 +994,6 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 false => Agreement.Contradicts,
                 null => Agreement.Unknown,
             };
-
-        // Of these the runtime makes code of its own for each type.
-        static bool IsNumber(DeclaredType type) => type.Kind is >= ClrElementType.Boolean and <= ClrElementType.Double;
 
         static bool MayBeStruct(DeclaredType type) => type.Kind is ClrElementType.Struct or ClrElementType.Var or ClrElementType.MVar;
 

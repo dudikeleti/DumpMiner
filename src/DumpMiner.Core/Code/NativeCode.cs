@@ -507,6 +507,36 @@ internal sealed class NativeCode
         return false;
     }
 
+    /// <summary>
+    /// Whether the code right behind a call reads a register that no method keeps for its caller. Then the method called does not
+    /// come back there, such as the one that throws for an index out of range, or it is one of the runtime's that returns nothing.
+    /// </summary>
+    public bool ReturnsNothing(int call)
+    {
+        int set = 1 << Rax | 1 << Rdx;
+        for (int i = call + 1; i < Instructions.Count && !IsCall(i) && Instructions[i].IP == Instructions[i - 1].NextIP; i++)
+        {
+            int read = _reads[i] & Volatile & ~set;
+            if (read != 0 && !(read == 1 << Rcx && ReadsReference(Instructions[i])))
+            {
+                return true;
+            }
+
+            if (Instructions[i].FlowControl != FlowControl.Next)
+            {
+                return false;
+            }
+
+            set |= _writes[i].Registers;
+        }
+
+        return false;
+
+        // A method that can suspend its caller returns an object there as well.
+        static bool ReadsReference(Instruction instruction) => instruction.MemoryBase == Register.RCX || instruction.MemoryIndex == Register.RCX
+            || Enumerable.Range(0, instruction.OpCount).Any(o => instruction.GetOpKind(o) == OpKind.Register && instruction.GetOpRegister(o) == Register.RCX);
+    }
+
     /// <summary>The register that passes a call's argument, counting from 0 those that are no struct and no fraction; null for one passed on the stack.</summary>
     public int? Argument(int index) => index < _arguments.Length ? _arguments[index] : null;
 
