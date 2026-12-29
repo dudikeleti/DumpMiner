@@ -14,7 +14,7 @@ env:
 
 jobs:
   older:
-    name: ${{ matrix.what }} ${{ matrix.part }} ${{ matrix.os }}
+    name: ${{ matrix.what }} ${{ matrix.part }} ${{ matrix.os }} ${{ matrix.set }}
     runs-on: ${{ matrix.os || 'windows-latest' }}
     timeout-minutes: 170
     strategy:
@@ -27,40 +27,46 @@ jobs:
           - { what: crashes, part: net10.0, os: ubuntu-latest }
           - { what: crashes, part: net8.0, os: ubuntu-latest }
           - { what: crashes, part: net11.0, os: ubuntu-latest }
-          - { what: fuzz, part: 1, rounds: gen11 203 net8.0 gen12 160 net8.0 gen4 314 net8.0 gen13 146 net8.0 }
-          - { what: fuzz, part: 2, rounds: gen9 479 net8.0 gen7 358 net8.0 gen3 88 net8.0 gen16 116 net8.0 }
-          - { what: fuzz, part: 3, rounds: gen2 314 net8.0 gen5 336 net8.0 gen6 342 net8.0 gen14 149 net8.0 gen15 122 net8.0 }
-          - { what: fuzz, part: 4, rounds: gen8 368 net8.0 gen10 117 net8.0 gen 252 net8.0 gen17 606 net8.0 }
-          - { what: fuzz, part: 5, rounds: genbig 116 net8.0 gen11 204 net8.0 gen18 705 net8.0 }
-          - { what: fuzz, part: 6, rounds: gen11 205 net10.0 gen12 161 net10.0 gen4 315 net10.0 gen13 147 net10.0 }
-          - { what: fuzz, part: 7, rounds: gen9 480 net10.0 gen7 359 net10.0 gen3 89 net10.0 gen16 117 net10.0 }
-          - { what: fuzz, part: 8, rounds: gen2 315 net10.0 gen5 337 net10.0 gen6 343 net10.0 gen14 150 net10.0 gen15 123 net10.0 }
-          - { what: fuzz, part: 9, rounds: gen8 369 net10.0 gen10 118 net10.0 gen 253 net10.0 gen17 607 net10.0 }
-          - { what: fuzz, part: 10, rounds: genbig 117 net10.0 gen11 206 net10.0 gen18 706 net10.0 }
-          - { what: fuzz, part: 11, rounds: gen11 207 net11.0 gen12 162 net11.0 gen4 316 net11.0 gen13 148 net11.0 }
-          - { what: fuzz, part: 12, rounds: gen9 481 net11.0 gen7 360 net11.0 gen3 90 net11.0 gen16 118 net11.0 }
-          - { what: fuzz, part: 13, rounds: gen2 316 net11.0 gen5 338 net11.0 gen6 344 net11.0 gen14 151 net11.0 gen15 124 net11.0 }
-          - { what: fuzz, part: 14, rounds: gen8 370 net11.0 gen10 119 net11.0 gen 254 net11.0 gen17 608 net11.0 }
-          - { what: fuzz, part: 15, rounds: genbig 118 net11.0 gen11 208 net11.0 gen18 707 net11.0 }
-          - { what: fuzz, part: 16, rounds: gen12 163 net11.0-runtime-async gen14 152 net11.0-runtime-async gen15 125 net11.0-runtime-async }
-          - { what: fuzz, part: 17, rounds: gen13 149 net11.0-runtime-async gen17 609 net11.0-runtime-async gen18 708 net11.0-runtime-async }
-          - { what: fuzz, part: 18, os: ubuntu-latest, rounds: gen11 209 net8.0 gen12 164 net8.0 gen4 317 net8.0 gen13 150 net8.0 }
-          - { what: fuzz, part: 19, os: ubuntu-latest, rounds: gen9 482 net8.0 gen7 361 net8.0 gen3 91 net8.0 gen16 119 net8.0 }
-          - { what: fuzz, part: 20, os: ubuntu-latest, rounds: gen2 317 net8.0 gen5 339 net8.0 gen6 345 net8.0 gen14 153 net8.0 gen15 126 net8.0 }
-          - { what: fuzz, part: 21, os: ubuntu-latest, rounds: gen8 371 net8.0 gen10 120 net8.0 gen 255 net8.0 gen17 610 net8.0 }
-          - { what: fuzz, part: 22, os: ubuntu-latest, rounds: genbig 119 net8.0 gen11 210 net8.0 gen18 709 net8.0 }
-          - { what: fuzz, part: 23, os: ubuntu-latest, rounds: gen11 211 net10.0 gen12 165 net10.0 gen4 318 net10.0 gen13 151 net10.0 }
-          - { what: fuzz, part: 24, os: ubuntu-latest, rounds: gen9 483 net10.0 gen7 362 net10.0 gen3 92 net10.0 gen16 120 net10.0 }
-          - { what: fuzz, part: 25, os: ubuntu-latest, rounds: gen2 318 net10.0 gen5 340 net10.0 gen6 346 net10.0 gen14 154 net10.0 gen15 127 net10.0 }
-          - { what: fuzz, part: 26, os: ubuntu-latest, rounds: gen8 372 net10.0 gen10 121 net10.0 gen 256 net10.0 gen17 611 net10.0 }
-          - { what: fuzz, part: 27, os: ubuntu-latest, rounds: genbig 120 net10.0 gen11 212 net10.0 gen18 710 net10.0 }
-          - { what: fuzz, part: 28, os: ubuntu-latest, rounds: gen11 213 net11.0 gen12 166 net11.0 gen4 319 net11.0 gen13 152 net11.0 }
-          - { what: fuzz, part: 29, os: ubuntu-latest, rounds: gen9 484 net11.0 gen7 363 net11.0 gen3 93 net11.0 gen16 121 net11.0 }
-          - { what: fuzz, part: 30, os: ubuntu-latest, rounds: gen2 319 net11.0 gen5 341 net11.0 gen6 347 net11.0 gen14 155 net11.0 gen15 128 net11.0 }
-          - { what: fuzz, part: 31, os: ubuntu-latest, rounds: gen8 373 net11.0 gen10 122 net11.0 gen 257 net11.0 gen17 612 net11.0 }
-          - { what: fuzz, part: 32, os: ubuntu-latest, rounds: genbig 121 net11.0 gen11 214 net11.0 gen18 711 net11.0 }
-          - { what: fuzz, part: 33, os: ubuntu-latest, rounds: gen12 167 net11.0-runtime-async gen14 156 net11.0-runtime-async gen15 129 net11.0-runtime-async }
-          - { what: fuzz, part: 34, os: ubuntu-latest, rounds: gen13 153 net11.0-runtime-async gen17 613 net11.0-runtime-async gen18 712 net11.0-runtime-async }
+          - { what: crashes, part: net8.0, set: moved }
+          - { what: crashes, part: net10.0, set: moved }
+          - { what: crashes, part: net11.0, set: moved }
+          - { what: crashes, part: net10.0, os: ubuntu-latest, set: moved }
+          - { what: crashes, part: net8.0, os: ubuntu-latest, set: moved }
+          - { what: crashes, part: net11.0, os: ubuntu-latest, set: moved }
+          - { what: fuzz, part: 1, rounds: gen11 215 net8.0 gen12 168 net8.0 gen4 320 net8.0 gen13 154 net8.0 }
+          - { what: fuzz, part: 2, rounds: gen9 485 net8.0 gen7 364 net8.0 gen3 94 net8.0 gen16 122 net8.0 }
+          - { what: fuzz, part: 3, rounds: gen2 320 net8.0 gen5 342 net8.0 gen6 348 net8.0 gen14 157 net8.0 gen15 130 net8.0 }
+          - { what: fuzz, part: 4, rounds: gen8 374 net8.0 gen10 123 net8.0 gen 258 net8.0 gen17 614 net8.0 }
+          - { what: fuzz, part: 5, rounds: genbig 122 net8.0 gen11 216 net8.0 gen18 713 net8.0 }
+          - { what: fuzz, part: 6, rounds: gen11 217 net10.0 gen12 169 net10.0 gen4 321 net10.0 gen13 155 net10.0 }
+          - { what: fuzz, part: 7, rounds: gen9 486 net10.0 gen7 365 net10.0 gen3 95 net10.0 gen16 123 net10.0 }
+          - { what: fuzz, part: 8, rounds: gen2 321 net10.0 gen5 343 net10.0 gen6 349 net10.0 gen14 158 net10.0 gen15 131 net10.0 }
+          - { what: fuzz, part: 9, rounds: gen8 375 net10.0 gen10 124 net10.0 gen 259 net10.0 gen17 615 net10.0 }
+          - { what: fuzz, part: 10, rounds: genbig 123 net10.0 gen11 218 net10.0 gen18 714 net10.0 }
+          - { what: fuzz, part: 11, rounds: gen11 219 net11.0 gen12 170 net11.0 gen4 322 net11.0 gen13 156 net11.0 }
+          - { what: fuzz, part: 12, rounds: gen9 487 net11.0 gen7 366 net11.0 gen3 96 net11.0 gen16 124 net11.0 }
+          - { what: fuzz, part: 13, rounds: gen2 322 net11.0 gen5 344 net11.0 gen6 350 net11.0 gen14 159 net11.0 gen15 132 net11.0 }
+          - { what: fuzz, part: 14, rounds: gen8 376 net11.0 gen10 125 net11.0 gen 260 net11.0 gen17 616 net11.0 }
+          - { what: fuzz, part: 15, rounds: genbig 124 net11.0 gen11 220 net11.0 gen18 715 net11.0 }
+          - { what: fuzz, part: 16, rounds: gen12 171 net11.0-runtime-async gen14 160 net11.0-runtime-async gen15 133 net11.0-runtime-async }
+          - { what: fuzz, part: 17, rounds: gen13 157 net11.0-runtime-async gen17 617 net11.0-runtime-async gen18 716 net11.0-runtime-async }
+          - { what: fuzz, part: 18, os: ubuntu-latest, rounds: gen11 221 net8.0 gen12 172 net8.0 gen4 323 net8.0 gen13 158 net8.0 }
+          - { what: fuzz, part: 19, os: ubuntu-latest, rounds: gen9 488 net8.0 gen7 367 net8.0 gen3 97 net8.0 gen16 125 net8.0 }
+          - { what: fuzz, part: 20, os: ubuntu-latest, rounds: gen2 323 net8.0 gen5 345 net8.0 gen6 351 net8.0 gen14 161 net8.0 gen15 134 net8.0 }
+          - { what: fuzz, part: 21, os: ubuntu-latest, rounds: gen8 377 net8.0 gen10 126 net8.0 gen 261 net8.0 gen17 618 net8.0 }
+          - { what: fuzz, part: 22, os: ubuntu-latest, rounds: genbig 125 net8.0 gen11 222 net8.0 gen18 717 net8.0 }
+          - { what: fuzz, part: 23, os: ubuntu-latest, rounds: gen11 223 net10.0 gen12 173 net10.0 gen4 324 net10.0 gen13 159 net10.0 }
+          - { what: fuzz, part: 24, os: ubuntu-latest, rounds: gen9 489 net10.0 gen7 368 net10.0 gen3 98 net10.0 gen16 126 net10.0 }
+          - { what: fuzz, part: 25, os: ubuntu-latest, rounds: gen2 324 net10.0 gen5 346 net10.0 gen6 352 net10.0 gen14 162 net10.0 gen15 135 net10.0 }
+          - { what: fuzz, part: 26, os: ubuntu-latest, rounds: gen8 378 net10.0 gen10 127 net10.0 gen 262 net10.0 gen17 619 net10.0 }
+          - { what: fuzz, part: 27, os: ubuntu-latest, rounds: genbig 126 net10.0 gen11 224 net10.0 gen18 718 net10.0 }
+          - { what: fuzz, part: 28, os: ubuntu-latest, rounds: gen11 225 net11.0 gen12 174 net11.0 gen4 325 net11.0 gen13 160 net11.0 }
+          - { what: fuzz, part: 29, os: ubuntu-latest, rounds: gen9 490 net11.0 gen7 369 net11.0 gen3 99 net11.0 gen16 127 net11.0 }
+          - { what: fuzz, part: 30, os: ubuntu-latest, rounds: gen2 325 net11.0 gen5 347 net11.0 gen6 353 net11.0 gen14 163 net11.0 gen15 136 net11.0 }
+          - { what: fuzz, part: 31, os: ubuntu-latest, rounds: gen8 379 net11.0 gen10 128 net11.0 gen 263 net11.0 gen17 620 net11.0 }
+          - { what: fuzz, part: 32, os: ubuntu-latest, rounds: genbig 127 net11.0 gen11 226 net11.0 gen18 719 net11.0 }
+          - { what: fuzz, part: 33, os: ubuntu-latest, rounds: gen12 175 net11.0-runtime-async gen14 164 net11.0-runtime-async gen15 137 net11.0-runtime-async }
+          - { what: fuzz, part: 34, os: ubuntu-latest, rounds: gen13 161 net11.0-runtime-async gen17 621 net11.0-runtime-async gen18 720 net11.0-runtime-async }
           - { what: fuzz, part: 35, rounds: gen11 17 net10.0 gen11 18 net11.0 gen12 25 net10.0 gen12 27 net11.0-runtime-async }
           - { what: fuzz, part: 36, rounds: gen12 29 net11.0-runtime-async gen5 239 net10.0 gen4 217 net10.0 gen13 21 net10.0 }
           - { what: fuzz, part: 37, os: ubuntu-latest, rounds: gen13 30 net8.0 gen15 6 net8.0 gen16 24 net8.0 gen15 9 net11.0-runtime-async }
@@ -175,17 +181,12 @@ jobs:
         if: matrix.what == 'crashes'
         run: >-
           dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
-          generate --out "${{ runner.temp }}/crashes" --framework ${{ matrix.part }} ${{ matrix.part == 'net11.0' && 'net11.0-runtime-async' || '' }} --scenario
-          crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot
-          crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot
-          crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot
-          crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
-          crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard
+          generate --out "${{ runner.temp }}/crashes" --framework ${{ matrix.part }} ${{ matrix.part == 'net11.0' && 'net11.0-runtime-async' || '' }} --scenario ${{ matrix.set == 'moved' && 'crash-shapes-debug-moved crash-shapes-release-moved crash-shapes-optimized-moved crash-shapes-hot-moved' || 'crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard' }}
       - name: Test the crashes
         if: matrix.what == 'crashes' && !cancelled()
         run: >-
           dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
-          --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests" --filter-class "*.ThreadWalkTests"
+          --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests" --filter-class "*.ThreadWalkTests" --filter-class "*.MethodTableCheckTests" --filter-class "*.CrashFrameTests"
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
       - name: Measure

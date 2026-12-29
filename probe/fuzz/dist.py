@@ -13,6 +13,8 @@ names = ['FloorsWithoutTheHeap'] if kind == 'mini' else ['Floors'] if system == 
 tables = [table(n) for n in names]
 for c in json.load(open(sys.argv[1], encoding='utf-8'))['cases']:
     scenario = c['case'].split('.')[0]; kinds = {}
+    for q in c.get('rules') or [{}]:
+        if q == {} or q['ruleId'] == 'DM0001' and (q['outcome'] != 'found' or q['counts']['failures']): print('!! DM0001', f, kind, scenario, c.get('status'), q.get('outcome'))
     for x in c['crashes']:
         if x['trap']: continue
         s = x['program'].split('.')[0]; k = f'{scenario}.{s}' if s in ('MixedShapes', 'PassedOnShapes') else scenario

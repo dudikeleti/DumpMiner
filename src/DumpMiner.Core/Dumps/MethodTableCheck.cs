@@ -1,17 +1,18 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
-using System.Buffers.Binary;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Dumps;
 
 /// <summary>
-/// Whether the runtime's library can be asked about a method table. Before .NET 10 it follows some of the pointers there also
+/// Whether the runtime's library can be asked about a method table, or about a method. Before .NET 10 it follows some of the pointers there also
 /// when they are null, and on Linux and macOS that ends this process:
 /// <list type="bullet">
 /// <item>Most addresses that a stack or a person gives are no method tables. The library finds that out as it goes there and
 /// back: from the method table to its <c>EEClass</c>, and from that to its method table.</item>
+/// <item>From a method's descriptor it goes to the method table. A function of the runtime's own, read as if it were a stub that
+/// leads to a method, can give an address that is no descriptor.</item>
 /// <item>The method table of the heap's free space has no <c>EEClass</c>, which the library asks for the number of fields.</item>
 /// </list>
 /// </summary>
@@ -19,10 +20,10 @@ internal static class MethodTableCheck
 {
     // The lowest bits of the pointer say what it leads to: the EEClass, or the method table that has the pointer to it. In the
     // images that .NET Framework precompiles there can be a cell on the way.
-    private const ulong Tag = 3, LeadsToCell = 3;
+    private const ulong Tag = 3, LeadsToTableBefore7 = 2, LeadsToCell = 3;
 
-    // The EEClass's first words: what it keeps for COM, a pointer to what few types have, and its method table.
-    private const int ClassWords = 3;
+    // Of a method descriptor's byte at offset 3 since .NET 9: its record on the method's code has the address of a precode.
+    private const byte HasTemporaryEntry = 0x04;
 
     /// <summary>
     /// False when the memory at <paramref name="methodTable"/> cannot be a method table. True also when the dump lacks memory on
@@ -30,51 +31,82 @@ internal static class MethodTableCheck
     /// </summary>
     public static bool IsPossible(IDataReader memory, ulong methodTable)
     {
-        if (!TryGetClass(memory, methodTable, out ulong eeClass) || (eeClass == 0 && IsWithoutClass(memory, methodTable)))
+        if (!memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) || pointer == 0 || (pointer & Tag) == LeadsToCell)
         {
             return true;
         }
 
-        Span<byte> words = stackalloc byte[ClassWords * sizeof(ulong)];
-        words = words[..(ClassWords * memory.PointerSize)];
-        if (eeClass != 0 && memory.Read(eeClass, words) != words.Length)
+        ulong? eeClass = ClassAt(memory, pointer);
+        if (eeClass is { } known && IsNull(known))
+        {
+            return false;
+        }
+
+        if (eeClass is not { } start || !memory.ReadPointer(start + ToTable(memory), out ulong canonical))
+        {
+            // From .NET 7 on no pointer has this tag, and the library, which takes it for a part of the address, looks elsewhere.
+            return (pointer & Tag) != LeadsToTableBefore7;
+        }
+
+        return memory.ReadPointer(canonical + ToClass(memory), out ulong back) && ClassAt(memory, back) == eeClass;
+    }
+
+    /// <summary>
+    /// False when the memory at <paramref name="methodDesc"/> cannot be the descriptor of a method. The library takes it for one, and
+    /// checks the method table that it gets to from there as it does any other. Then it reads where a call to the method goes until
+    /// the method is compiled, which the runtime has for all of them.
+    /// </summary>
+    /// <param name="memory">The memory of the dump.</param>
+    /// <param name="methodDesc">The address that was given for a descriptor.</param>
+    /// <param name="keepsCodeData">Whether each descriptor leads to a record of its own on the method's code, as in .NET 9 and later.</param>
+    public static bool IsPossibleMethod(IDataReader memory, ulong methodDesc, bool keepsCodeData)
+    {
+        if (IsNull(methodDesc))
+        {
+            return false;
+        }
+
+        if (ChunkOf(memory, methodDesc) is not { } chunk || !memory.ReadPointer(chunk, out ulong methodTable))
         {
             return true;
         }
 
-        for (; eeClass != 0 && !words.IsEmpty; words = words[memory.PointerSize..])
-        {
-            ulong word = memory.PointerSize == sizeof(uint) ? BinaryPrimitives.ReadUInt32LittleEndian(words) : BinaryPrimitives.ReadUInt64LittleEndian(words);
-            if (TryGetClass(memory, word, out ulong back) && back == eeClass)
-            {
-                return true;
-            }
-        }
+        bool lacksEntry = keepsCodeData
+            ? memory.Read(methodDesc + 3, out byte flags) && (flags & HasTemporaryEntry) != 0 && memory.ReadPointer(methodDesc + sizeof(ulong), out ulong codeData) && IsNull(codeData)
+            // One address for all methods of the chunk, right before it.
+            : memory.ReadPointer(chunk - (ulong)memory.PointerSize, out ulong entries) && IsNull(entries);
 
-        return false;
+        // Before .NET 7 the chunk keeps how far away its method table is.
+        return !lacksEntry && IsPossible(memory, memory.ReadPointer(methodTable + ToClass(memory), out _) ? methodTable : chunk + methodTable);
+    }
+
+    /// <summary>
+    /// Where the chunk that the descriptor at <paramref name="methodDesc"/> is in starts, with its method table; null when the dump
+    /// lacks the descriptor. The chunk's header (its method table, the next chunk, and four bytes, aligned to a pointer) comes as
+    /// many pointers before the descriptor as the descriptor's byte at offset 2 says.
+    /// </summary>
+    public static ulong? ChunkOf(IDataReader memory, ulong methodDesc)
+    {
+        ulong pointer = (ulong)memory.PointerSize;
+        return memory.Read(methodDesc + 2, out byte index) ? methodDesc - (((2 * pointer) + 4 + pointer - 1) / pointer * pointer) - (index * pointer) : null;
     }
 
     /// <summary>Whether a method table has no <c>EEClass</c>, as that of the heap's free space.</summary>
     public static bool IsWithoutClass(IDataReader memory, ulong methodTable) => memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) && pointer == 0;
 
-    // 0 for a pointer to nothing.
-    private static bool TryGetClass(IDataReader memory, ulong methodTable, out ulong eeClass)
-    {
-        if (!memory.ReadPointer(methodTable + ToClass(memory), out eeClass) || (eeClass & Tag) == LeadsToCell)
-        {
-            return false;
-        }
+    // The library takes an address of ones only for null as well.
+    private static bool IsNull(ulong address) => address is 0 or ulong.MaxValue;
 
-        ulong canonical = eeClass & ~Tag;
-        if ((eeClass & Tag) == 0 || canonical == 0)
-        {
-            eeClass = canonical;
-            return true;
-        }
-
-        return memory.ReadPointer(canonical + ToClass(memory), out eeClass);
-    }
+    // The EEClass that a method table's pointer leads to: 0 for a pointer to nothing, null when that is not known.
+    private static ulong? ClassAt(IDataReader memory, ulong pointer) =>
+        (pointer & Tag) == LeadsToCell ? null
+        : (pointer & Tag) == 0 || pointer <= Tag ? pointer & ~Tag
+        : memory.ReadPointer((pointer & ~Tag) + ToClass(memory), out ulong eeClass) ? eeClass
+        : null;
 
     // What comes before the pointer: 16 bytes of numbers, and the base type, the module and what the runtime writes to.
     private static ulong ToClass(IDataReader memory) => (ulong)(16 + (3 * memory.PointerSize));
+
+    // What an EEClass has before the pointer to its method table: what it keeps for COM, and a pointer to what few types have.
+    private static ulong ToTable(IDataReader memory) => (ulong)(2 * memory.PointerSize);
 }
