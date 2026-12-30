@@ -80,8 +80,7 @@ internal sealed class AsyncCircleScenario : Scenario
         }).Join();
 
         // The calls resume on the thread pool, each until it reaches the await it stays at.
-        ScenarioContext.WaitUntil(static () => ThreadPool.PendingWorkItemCount == 0, "every call on the thread pool waits");
-        Thread.Sleep(500);
+        ScenarioContext.WaitUntilPoolIsIdle("every call on the thread pool waits");
         if (InFlight.Exists(static t => t.IsCompleted))
         {
             throw new InvalidOperationException("A call that must wait has completed.");

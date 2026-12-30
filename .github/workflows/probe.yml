@@ -21,6 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { what: seen, part: 901, args: gen22 2 net10.0 optimized PassedOnShapes.FoundByOther:FoundByOther PassedOnShapes.PricedByBase:PricedByBase }
+          - { what: seen, part: 902, os: ubuntu-latest, args: gen22 2 net10.0 optimized PassedOnShapes.FoundByOther:FoundByOther }
           - { what: crashes, part: net8.0 }
           - { what: crashes, part: net10.0 }
           - { what: crashes, part: net11.0 }

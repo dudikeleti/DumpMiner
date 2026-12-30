@@ -172,5 +172,18 @@ internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
             },
             "the thread pool has finished no work item for a while");
     }
+
+    /// <summary>
+    /// Waits until no work item is queued and no thread of the pool runs one: each call that went on there has then
+    /// reached the await it stays at, however slowly this machine runs it.
+    /// </summary>
+    public static void WaitUntilPoolIsIdle(string what) => WaitUntil(
+        static () =>
+        {
+            ThreadPool.GetAvailableThreads(out int available, out _);
+            ThreadPool.GetMaxThreads(out int most, out _);
+            return ThreadPool.PendingWorkItemCount == 0 && available == most;
+        },
+        $"{what}, and no thread of the pool runs anything");
 #endif
 }
