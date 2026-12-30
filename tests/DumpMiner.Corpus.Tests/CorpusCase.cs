@@ -212,6 +212,20 @@ public sealed class CorpusCase
     }
 
     /// <summary>
+    /// Whether the dump of a slow finalizer caught its thread between two finalizers. The thread's next instruction is then
+    /// the runtime's own or managed code, and not in the system's library, where it waits in each of them.
+    /// </summary>
+    public bool IsBetweenFinalizers()
+    {
+        using OpenDump dump = Open();
+        ClrRuntime runtime = dump.Runtime;
+        uint finalizer = Assert.Single(runtime.Threads, static t => t.IsFinalizer).OSThreadId;
+        ModuleInfo clr = runtime.ClrInfo.ModuleInfo;
+        return ThreadRegisters.Pointers(runtime.DataTarget.DataReader, finalizer, new byte[ThreadRegisters.ContextSize]) is { InstructionPointer: var next }
+            && (next - clr.ImageBase < (ulong)clr.ImageSize || runtime.GetMethodByInstructionPointer(next) is not null);
+    }
+
+    /// <summary>
     /// Whether the dump can lack what the runtime keeps about the code that a thread runs. Up to .NET 10 a heap dump of
     /// Windows holds that for the methods that the runtime's own walk of the stacks lists, and for some others, but not for
     /// generic methods compiled while the process ran. The walk lists none of a thread that stopped in native code which
