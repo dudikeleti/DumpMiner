@@ -54,7 +54,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-debug." + PassedOn] = (0.94, 0.80),
         ["crash-shapes-release." + PassedOn] = (0.94, 0.80),
         ["crash-shapes-optimized." + PassedOn] = (0.89, 0.36),
-        ["crash-shapes-hot." + PassedOn] = (0.89, 0.38),
+        ["crash-shapes-hot." + PassedOn] = (0.89, 0.42),
         ["crash-shapes-debug." + LongLoop] = (0.85, 0.85),
         ["crash-shapes-release." + LongLoop] = (0.85, 0.85),
         ["crash-shapes-optimized." + LongLoop] = (0.64, 0.64),
