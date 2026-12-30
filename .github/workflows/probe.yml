@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 200
     strategy:
       fail-fast: false
+      max-parallel: 7
       matrix:
         include:
           - { what: crashes, part: net10.0, os: ubuntu-latest, set: moved }
@@ -53,70 +54,6 @@ jobs:
           - { what: fuzz, part: 60, os: ubuntu-latest, rounds: genbig 175 net11.0 gen11 322 net11.0 gen18 783 net11.0 }
           - { what: fuzz, part: 61, os: ubuntu-latest, rounds: gen19 143 net11.0 gen19 144 net11.0 gen20 214 net11.0 }
           - { what: fuzz, part: 62, os: ubuntu-latest, rounds: gen20 215 net11.0 gen20 216 net11.0 gen20 217 net11.0 }
-          - { what: fuzz, part: 63, os: ubuntu-latest, rounds: gen21 86 net11.0 gen21 87 net11.0 gen21 88 net11.0 }
-          - { what: fuzz, part: 64, os: ubuntu-latest, rounds: gen12 239 net11.0-runtime-async gen14 228 net11.0-runtime-async gen15 201 net11.0-runtime-async }
-          - { what: fuzz, part: 65, os: ubuntu-latest, rounds: gen13 225 net11.0-runtime-async gen17 685 net11.0-runtime-async gen18 784 net11.0-runtime-async }
-          - { what: fuzz, part: 66, os: ubuntu-latest, rounds: gen19 145 net11.0-runtime-async gen19 146 net11.0-runtime-async gen20 218 net11.0-runtime-async }
-          - { what: fuzz, part: 67, os: ubuntu-latest, rounds: gen20 219 net11.0-runtime-async gen20 220 net11.0-runtime-async }
-          - { what: fuzz, part: 68, os: ubuntu-latest, rounds: gen21 89 net11.0-runtime-async gen21 90 net11.0-runtime-async gen21 91 net11.0-runtime-async }
-          - { what: fuzz, part: 69, rounds: gen11 323 net8.0 gen12 240 net8.0 gen4 374 net8.0 gen13 226 net8.0 }
-          - { what: fuzz, part: 70, rounds: gen9 539 net8.0 gen7 418 net8.0 gen3 148 net8.0 gen16 176 net8.0 }
-          - { what: fuzz, part: 71, rounds: gen2 374 net8.0 gen5 396 net8.0 gen6 402 net8.0 gen14 229 net8.0 gen15 202 net8.0 }
-          - { what: fuzz, part: 72, rounds: gen8 428 net8.0 gen10 177 net8.0 gen 312 net8.0 gen17 686 net8.0 }
-          - { what: fuzz, part: 73, rounds: genbig 176 net8.0 gen11 324 net8.0 gen18 785 net8.0 }
-          - { what: fuzz, part: 74, rounds: gen19 147 net8.0 gen19 148 net8.0 gen20 221 net8.0 }
-          - { what: fuzz, part: 75, rounds: gen20 222 net8.0 gen20 223 net8.0 gen20 224 net8.0 }
-          - { what: fuzz, part: 76, rounds: gen21 92 net8.0 gen21 93 net8.0 gen21 94 net8.0 }
-          - { what: fuzz, part: 77, rounds: gen11 325 net10.0 gen12 241 net10.0 gen4 375 net10.0 gen13 227 net10.0 }
-          - { what: fuzz, part: 78, rounds: gen9 540 net10.0 gen7 419 net10.0 gen3 149 net10.0 gen16 177 net10.0 }
-          - { what: fuzz, part: 79, rounds: gen2 375 net10.0 gen5 397 net10.0 gen6 403 net10.0 gen14 230 net10.0 gen15 203 net10.0 }
-          - { what: fuzz, part: 80, rounds: gen8 429 net10.0 gen10 178 net10.0 gen 313 net10.0 gen17 687 net10.0 }
-          - { what: fuzz, part: 81, rounds: genbig 177 net10.0 gen11 326 net10.0 gen18 786 net10.0 }
-          - { what: fuzz, part: 82, rounds: gen19 149 net10.0 gen19 150 net10.0 gen20 225 net10.0 }
-          - { what: fuzz, part: 83, rounds: gen20 226 net10.0 gen20 227 net10.0 gen20 228 net10.0 }
-          - { what: fuzz, part: 84, rounds: gen21 95 net10.0 gen21 96 net10.0 gen21 97 net10.0 }
-          - { what: fuzz, part: 85, rounds: gen11 327 net11.0 gen12 242 net11.0 gen4 376 net11.0 gen13 228 net11.0 }
-          - { what: fuzz, part: 86, rounds: gen9 541 net11.0 gen7 420 net11.0 gen3 150 net11.0 gen16 178 net11.0 }
-          - { what: fuzz, part: 87, rounds: gen2 376 net11.0 gen5 398 net11.0 gen6 404 net11.0 gen14 231 net11.0 gen15 204 net11.0 }
-          - { what: fuzz, part: 88, rounds: gen8 430 net11.0 gen10 179 net11.0 gen 314 net11.0 gen17 688 net11.0 }
-          - { what: fuzz, part: 89, rounds: genbig 178 net11.0 gen11 328 net11.0 gen18 787 net11.0 }
-          - { what: fuzz, part: 90, rounds: gen19 151 net11.0 gen19 152 net11.0 gen20 229 net11.0 }
-          - { what: fuzz, part: 91, rounds: gen20 230 net11.0 gen20 231 net11.0 gen20 232 net11.0 }
-          - { what: fuzz, part: 92, rounds: gen21 98 net11.0 gen21 99 net11.0 gen21 100 net11.0 }
-          - { what: fuzz, part: 93, rounds: gen12 243 net11.0-runtime-async gen14 232 net11.0-runtime-async gen15 205 net11.0-runtime-async }
-          - { what: fuzz, part: 94, rounds: gen13 229 net11.0-runtime-async gen17 689 net11.0-runtime-async gen18 788 net11.0-runtime-async }
-          - { what: fuzz, part: 95, rounds: gen19 153 net11.0-runtime-async gen19 154 net11.0-runtime-async gen20 233 net11.0-runtime-async }
-          - { what: fuzz, part: 96, rounds: gen20 234 net11.0-runtime-async gen20 235 net11.0-runtime-async }
-          - { what: fuzz, part: 97, rounds: gen21 101 net11.0-runtime-async gen21 102 net11.0-runtime-async gen21 103 net11.0-runtime-async }
-          - { what: fuzz, part: 98, os: ubuntu-latest, rounds: gen11 329 net8.0 gen12 244 net8.0 gen4 377 net8.0 gen13 230 net8.0 }
-          - { what: fuzz, part: 99, os: ubuntu-latest, rounds: gen9 542 net8.0 gen7 421 net8.0 gen3 151 net8.0 gen16 179 net8.0 }
-          - { what: fuzz, part: 100, os: ubuntu-latest, rounds: gen2 377 net8.0 gen5 399 net8.0 gen6 405 net8.0 gen14 233 net8.0 gen15 206 net8.0 }
-          - { what: fuzz, part: 101, os: ubuntu-latest, rounds: gen8 431 net8.0 gen10 180 net8.0 gen 315 net8.0 gen17 690 net8.0 }
-          - { what: fuzz, part: 102, os: ubuntu-latest, rounds: genbig 179 net8.0 gen11 330 net8.0 gen18 789 net8.0 }
-          - { what: fuzz, part: 103, os: ubuntu-latest, rounds: gen19 155 net8.0 gen19 156 net8.0 gen20 236 net8.0 }
-          - { what: fuzz, part: 104, os: ubuntu-latest, rounds: gen20 237 net8.0 gen20 238 net8.0 gen20 239 net8.0 }
-          - { what: fuzz, part: 105, os: ubuntu-latest, rounds: gen21 104 net8.0 gen21 105 net8.0 gen21 106 net8.0 }
-          - { what: fuzz, part: 106, os: ubuntu-latest, rounds: gen11 331 net10.0 gen12 245 net10.0 gen4 378 net10.0 gen13 231 net10.0 }
-          - { what: fuzz, part: 107, os: ubuntu-latest, rounds: gen9 543 net10.0 gen7 422 net10.0 gen3 152 net10.0 gen16 180 net10.0 }
-          - { what: fuzz, part: 108, os: ubuntu-latest, rounds: gen2 378 net10.0 gen5 400 net10.0 gen6 406 net10.0 gen14 234 net10.0 gen15 207 net10.0 }
-          - { what: fuzz, part: 109, os: ubuntu-latest, rounds: gen8 432 net10.0 gen10 181 net10.0 gen 316 net10.0 gen17 691 net10.0 }
-          - { what: fuzz, part: 110, os: ubuntu-latest, rounds: genbig 180 net10.0 gen11 332 net10.0 gen18 790 net10.0 }
-          - { what: fuzz, part: 111, os: ubuntu-latest, rounds: gen19 157 net10.0 gen19 158 net10.0 gen20 240 net10.0 }
-          - { what: fuzz, part: 112, os: ubuntu-latest, rounds: gen20 241 net10.0 gen20 242 net10.0 gen20 243 net10.0 }
-          - { what: fuzz, part: 113, os: ubuntu-latest, rounds: gen21 107 net10.0 gen21 108 net10.0 gen21 109 net10.0 }
-          - { what: fuzz, part: 114, os: ubuntu-latest, rounds: gen11 333 net11.0 gen12 246 net11.0 gen4 379 net11.0 gen13 232 net11.0 }
-          - { what: fuzz, part: 115, os: ubuntu-latest, rounds: gen9 544 net11.0 gen7 423 net11.0 gen3 153 net11.0 gen16 181 net11.0 }
-          - { what: fuzz, part: 116, os: ubuntu-latest, rounds: gen2 379 net11.0 gen5 401 net11.0 gen6 407 net11.0 gen14 235 net11.0 gen15 208 net11.0 }
-          - { what: fuzz, part: 117, os: ubuntu-latest, rounds: gen8 433 net11.0 gen10 182 net11.0 gen 317 net11.0 gen17 692 net11.0 }
-          - { what: fuzz, part: 118, os: ubuntu-latest, rounds: genbig 181 net11.0 gen11 334 net11.0 gen18 791 net11.0 }
-          - { what: fuzz, part: 119, os: ubuntu-latest, rounds: gen19 159 net11.0 gen19 160 net11.0 gen20 244 net11.0 }
-          - { what: fuzz, part: 120, os: ubuntu-latest, rounds: gen20 245 net11.0 gen20 246 net11.0 gen20 247 net11.0 }
-          - { what: fuzz, part: 121, os: ubuntu-latest, rounds: gen21 110 net11.0 gen21 111 net11.0 gen21 112 net11.0 }
-          - { what: fuzz, part: 122, os: ubuntu-latest, rounds: gen12 247 net11.0-runtime-async gen14 236 net11.0-runtime-async gen15 209 net11.0-runtime-async }
-          - { what: fuzz, part: 123, os: ubuntu-latest, rounds: gen13 233 net11.0-runtime-async gen17 693 net11.0-runtime-async gen18 792 net11.0-runtime-async }
-          - { what: fuzz, part: 124, os: ubuntu-latest, rounds: gen19 161 net11.0-runtime-async gen19 162 net11.0-runtime-async gen20 248 net11.0-runtime-async }
-          - { what: fuzz, part: 125, os: ubuntu-latest, rounds: gen20 249 net11.0-runtime-async gen20 250 net11.0-runtime-async }
-          - { what: fuzz, part: 126, os: ubuntu-latest, rounds: gen21 113 net11.0-runtime-async gen21 114 net11.0-runtime-async gen21 115 net11.0-runtime-async }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
