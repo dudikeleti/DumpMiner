@@ -35,7 +35,9 @@ internal sealed class CrashFrame
     private readonly Lazy<NativeFlow?> _nativeFlow;
     private readonly Lazy<(int Start, int End)?> _statement;
     private readonly Lazy<(int Start, int End)?> _stopped;
+    private readonly Lazy<(ulong Start, int Offset)[]> _map;
     private readonly Lazy<HashSet<int>> _mapped;
+    private readonly Lazy<int> _next;
     private readonly Lazy<(CodeTier? Tier, bool? Optimized)> _tier;
     private readonly Lazy<bool> _lacksMap;
     private readonly Lazy<int> _waits;
@@ -72,7 +74,9 @@ internal sealed class CrashFrame
         _nativeFlow = new(() => Follow(allRegisters), LazyThreadSafetyMode.None);
         _statement = new(FindStatement, LazyThreadSafetyMode.None);
         _stopped = new(FindStopped, LazyThreadSafetyMode.None);
+        _map = new(() => _session.Dac is { } dac ? [.. ReadMap(dac)] : [], LazyThreadSafetyMode.None);
         _mapped = new(FindMapped, LazyThreadSafetyMode.None);
+        _next = new(() => _map.Value.FirstOrDefault(m => m.Start > Kept) is { Start: not 0, Offset: >= 0 and var offset } && Flow is { Method: var method } ? method.IndexOf(offset) : -1, LazyThreadSafetyMode.None);
         _waits = new(FindWaits, LazyThreadSafetyMode.None);
         _homes = new(FindHomes, LazyThreadSafetyMode.None);
         _lacksMap = new(() => Flow is not null && _session.Dac?.IlOffset(Kept) is null && !IsWrapper, LazyThreadSafetyMode.None);
@@ -156,8 +160,13 @@ internal sealed class CrashFrame
         }
 
         int before = _mapped.Value.Where(o => o <= operation).DefaultIfEmpty(-1).Max();
-        return (flow.IsOfOpenStatement(operation) || before < flow.BlockStart(operation)) && !IsCodeBefore(operation);
+        return (flow.IsOfOpenStatement(operation) || before < flow.BlockStart(operation) || IsCopied(operation, flow)) && !IsCodeBefore(operation);
     }
+
+    // Whether the code that the map gives to the statement can be of what comes after it, though that has an entry elsewhere: the
+    // JIT copies the code behind a condition to where each of the ways there ends. When a way does nothing before that, such as giving
+    // a variable what is in its register already, the map keeps one entry for both, that of the first.
+    private bool IsCopied(int operation, ILFlow flow) => Statement is (var start, var end) && (operation < start || operation >= end) && flow.RunsOnTo(start, operation, without: _next.Value);
 
     /// <summary>
     /// Whether no instruction that the map gives to the statement up to where the frame stopped can be of an operation: that is of
@@ -516,15 +525,17 @@ internal sealed class CrashFrame
         }
 
         // The prolog has no operation, and nor has the epilog, behind which comes what the JIT put there.
-        List<int?> entries = [.. MappedOffsets(dac).Where(static o => o != NoCode).Select(o => o == BeforeCode ? null as int? : o < 0 ? -1 : method.IndexOf(o))];
+        List<int?> entries = [.. _map.Value.Select(static m => m.Offset).Where(static o => o != NoCode).Select(o => o == BeforeCode ? null as int? : o < 0 ? -1 : method.IndexOf(o))];
         HashSet<int> mapped = [];
         bool isBehind = false;
+        int? last = null;
         foreach (int? entry in entries)
         {
-            isBehind = entry is { } at && (at < 0 || (isBehind && IsPartOfOther(at)));
-            if (entry is { } operation && !isBehind && !IsAwait(operation))
+            isBehind = entry is { } at && (at < 0 || isBehind);
+            last = entry is >= 0 and var operation && (!isBehind || !IsPartOfOther(operation) || (last < operation && last >= flow.BlockStart(operation))) ? operation : null;
+            if (last is { } start && !IsAwait(start))
             {
-                mapped.Add(operation);
+                mapped.Add(start);
             }
         }
 
@@ -537,7 +548,8 @@ internal sealed class CrashFrame
 
         // The JIT puts code that hardly ever runs, such as what throws in a method that it put into this one, behind the end of the
         // rest, with an entry of its own. A statement does not start there when it follows on another one in the IL and that has code
-        // before the end: its own has too then, and no entry when nothing was left of the other one, since only one of them gets that.
+        // before the end: its own has too then, and no entry when nothing was left of the other one, since only one of them gets that. It
+        // does where it comes straight after one that starts there.
         bool IsPartOfOther(int operation) => IsOptimized && flow.BlockStart(operation) is var block && entries.Exists(e => e >= block && e < operation);
     }
 
@@ -549,11 +561,11 @@ internal sealed class CrashFrame
 
     // The IL offsets that the runtime's map has of the code that ran. The map it gives for the method as a whole can be of
     // another version of its code, or lacking, but asking for each byte of very large code takes long.
-    private IEnumerable<int> MappedOffsets(DacProcess dac)
+    private IEnumerable<(ulong Start, int Offset)> ReadMap(DacProcess dac)
     {
         IReadOnlyList<(ulong Start, ulong Size)> regions = NativeCode.Regions(_session, Kept);
         return regions.Sum(static r => (long)r.Size) <= MaxSampledBytes
-            ? regions.SelectMany(r => dac.IlOffsets(r.Start, r.Size, Kept)).Select(static m => m.Offset)
-            : ClrCode.ILMapOf(Method).Select(static m => m.ILOffset);
+            ? regions.SelectMany(r => dac.IlOffsets(r.Start, r.Size, Kept))
+            : ClrCode.ILMapOf(Method).Select(static m => (m.StartAddress, m.ILOffset));
     }
 }
