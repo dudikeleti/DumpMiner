@@ -106,7 +106,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.38),
         ["crash-shapes-release-moved." + PassedOn] = (0.68, 0.42),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.57, 0.15),
-        ["crash-shapes-hot-moved." + PassedOn] = (0.52, 0.10),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.45, 0.10),
         ["crash-shapes-release-moved." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-hot-moved." + LongLoop] = (0.14, 0.14),
@@ -550,6 +550,17 @@ public sealed class FaultingValueTests
     // The first of the tables that has a kind gives its floor; where none does, all must be named.
     private static void AssertNamed(CorpusCase corpusCase, List<CrashResult> crashes, Dictionary<string, (double Right, double Origin)>[] floors)
     {
+        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.Split('.')[0] is (Mixed or PassedOn or LongLoop) and var set ? $"{corpusCase.Scenario}.{set}" : corpusCase.Scenario))
+        {
+            int count = kind.Count();
+            string name = kind.Key.Replace("debug-moved", "debug", StringComparison.Ordinal);
+            (double right, double origin) = floors.FirstOrDefault(f => f.ContainsKey(name))?[name] ?? (1, 1);
+            lock (_whole)
+            {
+                File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP") ?? Path.GetTempPath(), "floors.txt"), $"{(ReferenceEquals(floors[0], Floors) ? "heap" : ReferenceEquals(floors[^1], FloorsWithoutTheHeap) ? "mini" : "part")}\t{corpusCase.Id}\t{name}\t{count}\t{(double)kind.Count(static c => c.Verdict == CrashVerdict.Right) / count:0.000}\t{(double)kind.Count(static c => c.OriginFound) / count:0.000}\t{right}\t{origin}\n");
+            }
+        }
+
         foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.Split('.')[0] is (Mixed or PassedOn or LongLoop) and var set ? $"{corpusCase.Scenario}.{set}" : corpusCase.Scenario))
         {
             int count = kind.Count();

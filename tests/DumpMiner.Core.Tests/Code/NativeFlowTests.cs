@@ -149,6 +149,7 @@ public sealed class NativeFlowTests
         NativeFlow flow = Stopped(
             a =>
             {
+                a.lea(rbp, __[rsp + 0x40]);
                 a.mov(__[rbp - 8], rdi);
                 a.call(Callee);
                 a.mov(rax, __[rbp - 8]);
@@ -163,6 +164,31 @@ public sealed class NativeFlowTests
         Assert.Equal((NativeValueKind.Loaded, 8L), (pointer.Kind, pointer.Displacement));
         Assert.Equal((NativeValueKind.Passed, Rdi, Order), (pointer.Base!.Kind, pointer.Base.Register, pointer.Base.Now));
         Assert.Equal(Order, flow.Passed[Rdi]);
+    }
+
+    // Without a frame pointer, the code uses the register like any other: here for a struct on the stack of the caller.
+    [Fact]
+    public void What_the_frame_pointer_leads_to_is_no_variable_where_the_code_keeps_something_else_in_it()
+    {
+        const ulong Struct = Stack + 0x200;
+        NativeFlow flow = Stopped(
+            static a =>
+            {
+                a.push(rbp);
+                a.push(rbx);
+                a.sub(rsp, 0x28);
+                a.mov(rbp, __[rsp + 0x70]);
+                a.mov(rdx, __[rbp + 0x18]);
+                a.cmp(__[rdx], dl);
+            },
+            new() { ["rbp"] = Struct },
+            new RangeMemory(new() { [Stack + 0x70] = BitConverter.GetBytes(Struct), [Struct] = new byte[0x20] }),
+            windows: true);
+
+        NativeValue pointer = flow.NearNull()!.Value.Pointer;
+
+        Assert.Equal((NativeValueKind.Loaded, 0x18L, 0UL), (pointer.Kind, pointer.Displacement, pointer.Now));
+        Assert.Equal((NativeValueKind.Passed, null, Struct), (pointer.Base!.Kind, pointer.Base.Register, pointer.Base.Now));
     }
 
     [Fact]

@@ -106,6 +106,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(OrderOfAwaited), () => OrderOfAwaited(new() { Orders = { new() { Customer = new() { Orders = { null } } } } }).GetAwaiter().GetResult(), Element("Customer.Orders[0]").AsKey()) with { HeldAtThrow = true },
         Null(nameof(NoteOverAwaits), () => NoteOverAwaits(WithoutNote(), Order.Sample(), 1).GetAwaiter().GetResult(), Local("note"), Field("Line.Note").AsKey()) with { HeldAtThrow = true },
         Null(nameof(Pouch<int>.NoteInCapitals), () => new Pouch<int>().NoteInCapitals(1, Order.Sample(), new() { Product = new() { Title = "p" } }), Field("Line.Note").AsKey()),
+        Null(nameof(Pouch<string>.FoundInStruct), () => new Pouch<string>().FoundInStruct(1, new() { Left = new() { Prop = new() } }, new Node[1, 1], new()), Field("Big.Ref").AsKey()),
         Null(nameof(NameInSpan), () => NameInSpan(new(), new() { Customer = new() }, 1), Return("System.Span<T>.get_Item").Or(Field("Customer.Name")).AsKey()),
         Null(nameof(LevelReadVolatile), () => LevelReadVolatile(new(), new()), Local("last"), Field("Order.Customer").AsKey()),
         Null(nameof(CapturedNextToKey), () => Drain(CapturedNextToKey(new(), 1)), Captured("last"), Field("Order.Customer").AsKey()),
@@ -203,6 +204,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ItemOfSegment), () => ItemOfSegment(new Order { Customer = new Customer() }), Return("System.ArraySegment<T>.get_Item").AsKey(), Field("Customer.Name")),
         Null(nameof(ItemOfKeptArray), () => ItemOfKeptArray(new Node()), Element("Node.Nodes[1]").AsKey(), Field("Node.Next")),
         Null(nameof(ItemOfArrayMadeWithin), () => ItemOfArrayMadeWithin(new Order { Customer = new Customer() }), Element("Bay.Row[1]").AsKey(), Field("Customer.Name")),
+        Null(nameof(GroupedByNote), () => GroupedByNote(new Customer { Orders = { new Order { Lines = [new(), null] } } }), Element("Order.Lines[1]").AsKey()),
         Null(nameof(ItemAfterStandIn), () => ItemAfterStandIn(new Node { List = [Lost()], Map = Lost().Map }), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").AsKey()) with { Expression = "node.List[0].Map[\"a\"]" },
         Null(nameof(ItemAfterReplaced), () => ItemAfterReplaced(new Node { List = [Lost()], Map = Lost().Map }), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").AsKey()) with { Expression = "node.List[0].Map[\"a\"]" },
         Null(nameof(CastOfListed), () => CastOfListed(new Order { Customer = new Customer() }, 1), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")),
@@ -1132,6 +1134,11 @@ public sealed class MixedShapes : ShapeSet
         node.Nodes = [new Node(), node.Next];
         return "" + node.Nodes[1].Name;
     }
+
+    // By the profile, the compiler can put the delegate into the method that groups. That passes what the delegate returned on to
+    // a method, and reads a field of what that one returned.
+    [MethodImpl(OnTheStack)]
+    private static string GroupedByNote(Customer customer) => string.Join(",", customer.Orders.GroupBy(static order => "" + order.Lines[1].Note)) + customer.Name;
 
     // Here a constructor makes the array, and what fails reads the length of the text, which is where an array has its own.
     [MethodImpl(OnTheStack)]
@@ -2140,6 +2147,12 @@ public sealed class Pouch<T>
         MixedShapes.Keep("" + line.Product.Title.Replace("a", "b"), number);
         return typeof(T).Name + "" + order.Customer.Level + order.Customer.Address.City + line.Note.ToUpperInvariant();
     }
+
+    // On Windows, the last argument comes as an address on the stack, to a place there. Where the code needs no frame pointer, it
+    // can keep that address in the register for one.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public string FoundInStruct(float weight, Pair pair, Node[,] nodes, in Big big) =>
+        typeof(T).Name + "" + pair.Left.Prop.Count + "" + big.Ref.Find(1).Count;
 }
 
 public sealed class Sheet

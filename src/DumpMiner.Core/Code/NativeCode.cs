@@ -62,6 +62,7 @@ internal sealed class NativeCode
     private readonly int[] _arguments;
     private IReadOnlyList<int>? _comparisons;
     private bool? _mayJumpOut;
+    private bool? _hasFramePointer;
 
     /// <summary>Creates the code from its instructions.</summary>
     /// <param name="instructions">The instructions, by address.</param>
@@ -135,6 +136,12 @@ internal sealed class NativeCode
 
     /// <summary>Whether the first instruction is the method's own first.</summary>
     public bool HasStart { get; }
+
+    /// <summary>
+    /// Whether the register for it holds the frame pointer. On Windows, code can do without one and use the register like any
+    /// other. True also where the instructions that the dump has do not tell.
+    /// </summary>
+    public bool HasFramePointer => _hasFramePointer ??= FindFramePointer();
 
     /// <summary>
     /// The instructions that compare eight bytes, but for those with a small number; null when these are not all of the method's
@@ -611,6 +618,29 @@ internal sealed class NativeCode
         // and the other arguments, each in one place.
         frame += sizeof(ulong) * (1 + Math.Max(count, _arguments.Length) + Instructions.Skip(at).Count(static i => i.Mnemonic == Mnemonic.Push));
         return Instructions.Any(i => i.MemoryBase == Register.RSP && (long)i.MemoryDisplacement64 >= frame);
+    }
+
+    private bool FindFramePointer()
+    {
+        bool isOther = IsWhole;
+        for (int i = 0; i < Instructions.Count; i++)
+        {
+            if ((_writes[i].Registers & (1 << X64Registers.Rbp)) == 0)
+            {
+                continue;
+            }
+
+            Instruction instruction = Instructions[i];
+            if (instruction is { Mnemonic: Mnemonic.Lea, MemoryBase: Register.RSP } or { Mnemonic: Mnemonic.Mov, Op1Register: Register.RSP })
+            {
+                return true;
+            }
+
+            // The code of a handler gets the frame pointer of its method from the runtime, and any code gives back its caller's.
+            isOther |= instruction is not ({ Mnemonic: Mnemonic.Pop } or { Mnemonic: Mnemonic.Lea, MemoryBase: Register.RBP } or { Mnemonic: Mnemonic.Mov, MemoryBase: Register.RCX, MemoryDisplacement64: 0x20 });
+        }
+
+        return !isOther;
     }
 
     /// <summary>What the call at a position reaches; null when that is not known.</summary>

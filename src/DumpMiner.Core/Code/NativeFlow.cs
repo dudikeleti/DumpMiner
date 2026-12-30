@@ -365,7 +365,7 @@ internal sealed class NativeFlow(
             return passed;
         }
 
-        foreach (int register in Enumerable.Range(0, X64Registers.Count).Where(static r => r is not (X64Registers.Rsp or X64Registers.Rbp)))
+        foreach (int register in Enumerable.Range(0, X64Registers.Count).Where(r => !IsFrame(r)))
         {
             Keep(Register(register, stop));
         }
@@ -567,7 +567,7 @@ internal sealed class NativeFlow(
             return Exposed(place.Address);
         }
 
-        if (instruction.IsStringInstruction || (instruction is { OpCount: > 0, Op0Kind: OpKind.Memory } && NativeCode.Number(instruction.MemoryBase) is not (null or X64Registers.Rsp or X64Registers.Rbp)))
+        if (instruction.IsStringInstruction || (instruction is { OpCount: > 0, Op0Kind: OpKind.Memory } && NativeCode.Number(instruction.MemoryBase) is { } by && !IsFrame(by)))
         {
             return Exposed(place.Address) && instruction.Mnemonic is not (Mnemonic.Cmp or Mnemonic.Test or Mnemonic.Nop) && !IsPassed(instruction, index);
         }
@@ -759,7 +759,7 @@ internal sealed class NativeFlow(
     // The place on the method's stack that a memory operand names; null when it names other memory.
     private ulong? StackAddress(in Instruction instruction)
     {
-        if (instruction.MemoryIndex != Iced.Intel.Register.None || NativeCode.Number(instruction.MemoryBase) is not ((X64Registers.Rsp or X64Registers.Rbp) and var register))
+        if (instruction.MemoryIndex != Iced.Intel.Register.None || NativeCode.Number(instruction.MemoryBase) is not { } register || !IsFrame(register))
         {
             return null;
         }
@@ -775,6 +775,9 @@ internal sealed class NativeFlow(
             : registers is null || frame - top < MaxFrameBytes ? frame + instruction.MemoryDisplacement64
             : null;
     }
+
+    // Whether a register holds a place on the method's own stack, wherever the code uses it.
+    private bool IsFrame(int register) => register == X64Registers.Rsp || (register == X64Registers.Rbp && code.HasFramePointer);
 
     private ulong? Read(ulong address, int size)
     {

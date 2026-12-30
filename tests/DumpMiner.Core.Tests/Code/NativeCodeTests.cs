@@ -283,6 +283,47 @@ public sealed class NativeCodeTests
     }
 
     [Fact]
+    public void The_register_for_the_frame_pointer_holds_one_only_where_the_code_puts_it_there()
+    {
+        NativeCode framed = Whole(static a =>
+        {
+            a.push(rbp);
+            a.sub(rsp, 0x10);
+            a.lea(rbp, __[rsp + 0x10]);
+            a.mov(rax, __[rbp - 8]);
+            a.ret();
+        });
+        NativeCode other = Whole(static a =>
+        {
+            a.push(rbp);
+            a.mov(rbp, rcx);
+            a.mov(rax, __[rbp + 8]);
+            a.pop(rbp);
+            a.ret();
+        });
+        NativeCode handler = Whole(static a =>
+        {
+            a.push(rbp);
+            a.mov(rbp, __[rcx + 0x20]);
+            a.lea(rbp, __[rbp + 0x50]);
+            a.mov(rax, __[rbp - 8]);
+            a.pop(rbp);
+            a.ret();
+        });
+
+        Assert.True(framed.HasFramePointer);
+        Assert.False(other.HasFramePointer);
+
+        // Of a part of the code, only another use of the register tells.
+        Assert.True(Part(framed, 3).HasFramePointer);
+        Assert.False(Part(other, 1).HasFramePointer);
+        Assert.True(Part(other, 2).HasFramePointer);
+        Assert.True(Part(handler, 0).HasFramePointer);
+
+        static NativeCode Part(NativeCode code, int from) => new([.. code.Instructions.Skip(from)], windows: true, static _ => null, isWhole: false);
+    }
+
+    [Fact]
     public void Code_that_pushes_what_it_keeps_was_called()
     {
         NativeCode framed = Whole(static a =>
