@@ -154,6 +154,23 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         return (best > Agreement.Unknown && Array.IndexOf(found, Agreement.Contradicts) >= 0) || (known is not [] && Array.TrueForAll(known, static k => k.IsUnsure) && expressions.MayThrow(place.Scope.Frame)) ? Agreement.Unknown : best;
     }
 
+    // The same for what the code has read from.
+    private Agreement OfBases(CodePlace place, NativeValue start, Func<NativeValue, Agreement> match)
+    {
+        Agreement found = OfChoices(place, start, match);
+        return found <= Agreement.Unknown || WithoutNull(start) is not { } followed ? found
+            : followed.Kind == NativeValueKind.Choice ? OfChoices(place, followed, match)
+            : match(followed);
+    }
+
+    // The object that the code has read from, without the ways that give null: it did not come by one of those. That an expression
+    // has such a way too tells nothing of the object. Null where the code shows no such way, or no other one.
+    private static NativeValue? WithoutNull(NativeValue start) => start.Choices.RemoveAll(IsNull) is [_, ..] others && others.Length < start.Choices.Length
+        ? others is [var only] ? only : start with { Choices = others }
+        : null;
+
+    private static bool IsNull(NativeValue value) => value is { Kind: NativeValueKind.Constant, Now: 0 };
+
     private Agreement Compare(CodePlace place, NativeValue value, int depth)
     {
         expressions.Step();
@@ -187,7 +204,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             case ILChoice { Values: var values }:
                 return Best(values.Select(v => Part(place, v, value, depth)));
             case ILConstant { Value: null }:
-                return value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees : Agreement.Contradicts;
+                return IsNull(value) ? Agreement.Agrees : Agreement.Contradicts;
             case ILConstant { Value: string }:
                 return value.Now is 0 ? Agreement.Contradicts : Agreement.Unknown;
             case ILConstant { Value: long number }:
@@ -196,10 +213,13 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             case ILCast { Value: var inner, OrNull: var orNull }:
                 // The helper does not tell for which cast it was called, and the dump can lack what the call leads to.
                 return value.Kind == NativeValueKind.Returned && (IsCastHelper(value.Target) || value.Target is { Method: null, Helper: null }) ? Agreement.Fits
-                    : orNull && value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees
+                    : orNull && IsNull(value) ? Agreement.Agrees
                     : Part(place, inner, value, depth);
             case ILCall { Creates: true, Method: var constructor }:
                 return Created(place.Scope, constructor, value);
+            case ILCall { Method: { Type: "System.Activator", Name: "CreateInstance" }, Arguments: [] } when IsNull(value):
+                // new T() for a class: only the part of the method that is for structs starts from null.
+                return Agreement.Contradicts;
             case ILCall { Arguments: [var given] } conversion when ExpressionReader.IsConversion(conversion.Method):
                 return Part(place, given, value, depth);
             case ILCall { Method: { Name: "Await", Type: AsyncHelpers }, Arguments: [var awaited] } when value.Kind == NativeValueKind.Returned && ReturnsResult(value.Target) != false:
@@ -309,7 +329,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             // The code can have the address of a field, and read by that alone.
             Agreement found = Match(pointed, value, depth + 1);
             return found != Agreement.Contradicts || depth > MaxDepth || value is not { Kind: NativeValueKind.Loaded, Index: null, Base: { } start } ? found
-                : start.Kind == NativeValueKind.Choice ? OfChoices(address, start, c => Through(address, value with { Base = c }, depth + 1))
+                : start.Kind == NativeValueKind.Choice ? OfBases(address, start, c => Through(address, value with { Base = c }, depth + 1))
                 : start is { Kind: NativeValueKind.Computed, Index: null, Base: { } inside } ? Match(pointed, value with { Base = inside, Displacement = value.Displacement + start.Displacement }, depth + 1)
                 : found;
         }
@@ -343,7 +363,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     private Agreement Variable(CodePlace place, NativeValue value, int depth)
     {
         Agreement found = Best(ExpressionReader.Sources(place).Select(source => source is { } written ? OrGotBack(Match(written, value, depth + 1), written.Scope, written.Expression.At, place.Expression.At, value)
-            : place.Expression is not ILArgument argument ? (value is { Kind: NativeValueKind.Constant, Now: 0 } ? Agreement.Agrees : Agreement.Contradicts)
+            : place.Expression is not ILArgument argument ? (IsNull(value) ? Agreement.Agrees : Agreement.Contradicts)
             : place.Scope.Passed(argument.Index) is { } passed ? Best([OrGotBack(Match(passed, value, depth + 1), passed.Scope, passed.Expression.At, place.Scope.CalledAt, value), argument.Index == 0 ? Target(place.Scope, value, depth) : Agreement.Contradicts])
             : place.Scope.Caller is not { } caller ? OrGotBack(OrLater(Argument(place.Scope, argument.Index, value), place.Scope, argument.Index, value, depth), place.Scope, null, place.Expression.At, value)
             : caller.Flow.CallAt(place.Scope.CalledAt) is { Creates: true, Method: { OfStruct: false } constructor } ? Created(caller, constructor, value)
@@ -716,7 +736,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         if (start.Kind == NativeValueKind.Choice)
         {
-            return OfChoices(box, start, c => InBox(box, offset, value with { Base = c }, depth + 1));
+            return OfBases(box, start, c => InBox(box, offset, value with { Base = c }, depth + 1));
         }
 
         if (start.Kind == NativeValueKind.Returned && IsUnboxHelper(start.Target))
@@ -970,12 +990,13 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return now == address || Match(place.With(holder), value, depth + 1) == Agreement.Agrees ? Agreement.Agrees : Agreement.Contradicts;
         }
 
-        return Part(place, holder, value, depth) switch
+        Agreement held = Part(place, holder, value, depth);
+        if (held == Agreement.Agrees && WithoutNull(value) is { } followed)
         {
-            Agreement.Contradicts => Agreement.Contradicts,
-            Agreement.Agrees => Agreement.Agrees,
-            _ => Agreement.Fits,
-        };
+            held = Part(place, holder, followed, depth);
+        }
+
+        return held is Agreement.Unknown ? Agreement.Fits : held;
     }
 
     private static ulong? Address(NativeValue loaded) => loaded.Base is null && loaded.Index is null ? (ulong)loaded.Displacement

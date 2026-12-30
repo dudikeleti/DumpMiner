@@ -28,6 +28,8 @@ public sealed class CallShapes : ShapeSet
         Null(nameof(CallWithOwnObjectWithin), () => CallWithOwnObjectWithin(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectUsedWithin), () => CallWithOwnObjectUsedWithin(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectAsType), () => CallWithOwnObjectAsType(new Stride()), Field("Fluent<T>.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectOrNull), () => CallWithOwnObjectOrNull(new Node(), false), Return("Node.SelfOrNull").AsKey()),
+        Null(nameof(CallWithOwnObjectOrNullInLoop), () => CallWithOwnObjectOrNullInLoop(new Node(), new Node { Name = "ab" }, false), Return("Node.SelfOrNull").AsKey()),
         Null(nameof(CallWithOwnObjectInStruct), () => CallWithOwnObjectInStruct(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectInTuple), () => CallWithOwnObjectInTuple(new Node(), 1), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectInStructInTuple), () => CallWithOwnObjectInStructInTuple(new Node(), 1), Field("Node.Next").AsKey()),
@@ -124,6 +126,23 @@ public sealed class CallShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static string CallWithOwnObjectAsType(Stride stride) => "" + stride.Next.Named("a").Length;
+
+    // The first method gives its object back on one way and null on the other, so that what the next one stores in can be either.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOrNull(Node node, bool self) => "" + node.SelfOrNull(self).Marked("a").Count;
+
+    // The JIT's map gives the code of the loop to what comes before it.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOrNullInLoop(Node node, Node other, bool self)
+    {
+        string all = "";
+        for (int i = 0; i < 2; i++)
+        {
+            all += "" + node.SelfOrNull(self).Marked("a").Count + other.Name.Substring(1);
+        }
+
+        return all;
+    }
 
     [MethodImpl(OnTheStack)]
     private static string CallWithOwnObjectInStruct(Node node) => "" + node.Next.Held().Node.Count;

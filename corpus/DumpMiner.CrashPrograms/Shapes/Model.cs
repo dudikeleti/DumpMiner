@@ -73,6 +73,14 @@ public class Node
 
     public Node Checked(string name) => name.Length > 0 ? this : throw new ArgumentException(name);
 
+    public Node SelfOrNull(bool self) => self ? this : null;
+
+    public Node Marked(object mark)
+    {
+        Boxed = mark;
+        return this;
+    }
+
     public Node Found(int i) => Find(i);
 
     public int CountOfFound(int i) => Find(i).Count;

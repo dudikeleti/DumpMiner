@@ -192,6 +192,8 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(OfStructStocked), () => OfStructStocked([new Node { Name = "a" }], [new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
         Null(nameof(ClimbedAgain), () => ClimbedAgain(new Ladder(118), 1), Return("Ladder.Climb").AsKey()) with { Expression = "ladder.Climb(\"118\")" },
         Null(nameof(NameInLaterRun), () => NameInLaterRun(new Baton { Name = "a", Next = new() }, new Baton { Next = new() { Name = "b", Next = new() { Note = "c" } } }, 1), Field("Baton.Name").AsKey()),
+        Null(nameof(BehindOneOrNull), () => BehindOneOrNull(new Quay { Berth = new() }, 1), Field("Berth.Owner").AsKey()),
+        Null(nameof(BehindOneOrNew), () => BehindOneOrNew(new Quay { Berth = new() }, 1), Field("Berth.Owner").AsKey()),
         Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
@@ -734,6 +736,25 @@ public sealed class MixedShapes : ShapeSet
     {
         Func<int, Baton, Baton, string> hand = baton.Hand;
         return "" + hand(count, other, baton);
+    }
+
+    // The two fields are as far into their objects, and the code reads both from what a method gave or null. That it read there says
+    // that it did not come by the null, so the null does not tell which of the methods it was.
+    [MethodImpl(OnTheStack)]
+    private static string BehindOneOrNull(Quay quay, int count) => "" + quay.OrNone(count).Berth.OrNone(count).Owner.OrNone(count).Number;
+
+    [MethodImpl(OnTheStack)]
+    private static string BehindOneOrNew(Quay quay, int count) => "" + OrNew(quay, count).Berth.OrNone(count).Owner.OrNone(count).Number;
+
+    private static T OrNew<T>(T value, int count)
+        where T : class, new()
+    {
+        if (count > 90)
+        {
+            value = new();
+        }
+
+        return value;
     }
 
     // What the last statement starts with does nothing, so the JIT's map has no word of it, and its code seems to be of the first
@@ -2732,6 +2753,28 @@ public struct Trio
         trio[1] = second;
         return trio;
     }
+}
+
+public sealed class Quay
+{
+    public string Name;
+    public Berth Berth;
+    public int Number;
+
+    public Quay OrNone(int count) => count > 90 ? null : this;
+}
+
+public class Berth
+{
+    public string Name;
+    public Quay Owner;
+
+    public virtual Berth OrNone(int count) => count > 90 ? null : this;
+}
+
+public sealed class Mooring : Berth
+{
+    public override Berth OrNone(int count) => null;
 }
 
 public sealed class Baton

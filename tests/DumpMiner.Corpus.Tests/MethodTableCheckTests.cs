@@ -3,6 +3,7 @@
 
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
@@ -25,7 +26,7 @@ public sealed class MethodTableCheckTests
 
     private const int WordsOfObject = 12;
 
-    private const int Stacks = 3, WordsOfStack = 100;
+    private const int Stacks = 3, FreeRegions = 3, WordsOfStack = 100;
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
@@ -75,7 +76,10 @@ public sealed class MethodTableCheckTests
         // Two objects that lead to each other can look like a descriptor and its method table, and so can the last one with what is behind it.
         ulong[] stacks = [.. StackBounds.Read(runtime).Values.Take(Stacks).Select(s => s.Base - (WordsOfStack * pointer))];
         ulong[] ends = [.. runtime.Heap.Segments.Select(static s => s.ObjectRange.End)];
-        Assert.All((ulong[])[.. Words([.. objects.Select(static o => o.Address), .. ends], WordsOfObject), .. Words(stacks, WordsOfStack)], a => Assert.Null(ClrCode.MethodDescribedAt(runtime, a)));
+        // Memory that the garbage collector keeps for later still holds what was there.
+        ulong[] free = [.. runtime.EnumerateClrNativeHeaps().Where(MemoryComposition.IsFreeRegion).Select(static h => h.MemoryRange.Start).Take(FreeRegions)];
+        Assert.All((ulong[])[.. Words([.. objects.Select(static o => o.Address), .. ends], WordsOfObject), .. Words([.. stacks, .. free], WordsOfStack)],
+            a => Assert.Null(ClrCode.MethodDescribedAt(runtime, a)));
 
         IEnumerable<ulong> Words(ulong[] starts, int count) => starts.SelectMany(s => Enumerable.Range(0, count).Select(i => s + ((ulong)i * pointer)));
     }

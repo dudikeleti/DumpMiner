@@ -5,6 +5,7 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -38,12 +39,16 @@ internal static class ClrCode
 
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> CodeHeaps = new();
 
+    private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> FreeRegions = new();
+
     /// <summary>
     /// The method whose descriptor is at an address that a person gave, which can be any; null when none is there. What an object or
     /// a stack holds can lead the runtime's library round as a descriptor does, and on Linux and macOS some of it ends this process.
+    /// So can what the garbage collector left in memory that it keeps for later.
     /// </summary>
     public static ClrMethod? MethodDescribedAt(ClrRuntime runtime, ulong address) =>
         !runtime.Heap.Segments.Any(s => s.CommittedMemory.Contains(address) || s.ReservedMemory.Contains(address)) && !StackBounds.Read(runtime).Values.Any(s => address >= s.Limit && address < s.Base)
+            && !In(FreeRegions.GetValue(runtime, static r => [.. r.EnumerateClrNativeHeaps().Where(MemoryComposition.IsFreeRegion).Select(static h => h.MemoryRange)]), address)
             ? runtime.GetMethodByHandle(address)
             : null;
 
