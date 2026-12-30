@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Runtime.InteropServices;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 
@@ -181,8 +182,9 @@ internal sealed class HeapGraph
     }
 
     /// <summary>
-    /// Live threads whose registers or stack the dump does not hold. Their references are not counted: an object only
-    /// they hold is missed, and an object they share can look owned by its other referrer.
+    /// Live threads whose registers or stack the dump does not hold, or that run on another stack than their own from
+    /// where the way back to it was not found. Their references are not all counted: an object only they hold is missed,
+    /// and an object they share can look owned by its other referrer.
     /// </summary>
     internal IReadOnlyList<ClrThread> UnscannedThreads => _unscannedThreads;
 
@@ -1045,8 +1047,10 @@ internal sealed class HeapGraph
     /// Counts references from the registers and stack of every thread that can hold references, and follows the objects
     /// only they reference. Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for
     /// words that hold the address of an object, from the thread's stack pointer up to the end of its stack (see
-    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. A Windows dump can lack
-    /// the registers of a thread that runs (see <see cref="ReadUnlisted"/>). A stale word, one that
+    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. The own stack of
+    /// a thread that handles its crash on another (see <see cref="OtherThanOwnStack"/>) is scanned too, from where the
+    /// crash interrupted it, or from the innermost frame there that the runtime's walk lists. A Windows dump can lack the
+    /// registers of a thread that runs (see <see cref="ReadUnlisted"/>). A stale word, one that
     /// earlier work left behind, makes the object it points to look live and shared, so whatever owns that object seems
     /// to keep less alive: the stack of a thread that holds no references (see <see cref="HoldsNoReferences"/>) has only
     /// such words, and is not scanned.
@@ -1102,7 +1106,8 @@ internal sealed class HeapGraph
         {
             foreach ((ClrThread thread, ulong stackPointer, ulong[] registers, bool listed) in stacks)
             {
-                if (listed && HoldsNoReferences(thread, thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth), protectedObjectsOffset))
+                ClrStackFrame[] frames = listed ? [.. thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth)] : [];
+                if (listed && HoldsNoReferences(thread, frames, protectedObjectsOffset))
                 {
                     continue;
                 }
@@ -1117,36 +1122,22 @@ internal sealed class HeapGraph
 
                 ulong address = stackPointer & ~(ulong)(_pointerSize - 1);
                 ulong stackEnd = StackEnd(thread, cachedBounds, address);
-                bool knownBase = stackEnd != 0;
-                ulong end = knownBase ? stackEnd : address + Math.Min(MaxStackBytes, ulong.MaxValue - address);
-                ulong scanned = 0;
-                while (address < end)
+                bool scanned;
+                if (OtherThanOwnStack(thread, cachedBounds, address) is var (ownLimit, ownBase))
                 {
-                    ThrowIfCancellationDue();
-                    int wanted = (int)Math.Min((ulong)buffer.Length, end - address);
-                    int read = _reader.Read(address, buffer.AsSpan(0, wanted)) / _pointerSize * _pointerSize;
-                    if (read == 0)
-                    {
-                        if (!knownBase)
-                        {
-                            break;
-                        }
-
-                        address = (address & ~(ulong)(PageSize - 1)) + PageSize;
-                        continue;
-                    }
-
-                    for (int offset = 0; offset < read; offset += _pointerSize)
-                    {
-                        ReadOnlySpan<byte> bytes = buffer.AsSpan(offset, _pointerSize);
-                        AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, pending, referenced);
-                    }
-
-                    address += (ulong)read;
-                    scanned += (ulong)read;
+                    // The registers of the code that was interrupted are among the words of the stack its handler runs on.
+                    SignalStack? handler = SignalStack.Find(_reader, _reader.Architecture, address, ownBase, MaxStackBytes);
+                    Scan(address, handler?.End ?? stackEnd, rootName);
+                    ulong interruptedAt = handler?.InterruptedAt
+                        ?? frames.Select(static f => f.StackPointer).Where(sp => sp >= ownLimit && sp < ownBase).DefaultIfEmpty(ownBase).Min();
+                    scanned = Scan(interruptedAt & ~(ulong)(_pointerSize - 1), ownBase, rootName);
+                }
+                else
+                {
+                    scanned = Scan(address, stackEnd, rootName);
                 }
 
-                if (scanned == 0 && !_unscannedThreads.Contains(thread))
+                if (!scanned && !_unscannedThreads.Contains(thread))
                 {
                     _unscannedThreads.Add(thread);
                 }
@@ -1155,6 +1146,42 @@ internal sealed class HeapGraph
         finally
         {
             ArrayPool<byte>.Shared.Return(buffer);
+        }
+
+        // Reads a stack from an address up to its end, or, where that is not known (0), up to the first page the dump lacks.
+        // Whether the dump held any of it.
+        bool Scan(ulong address, ulong stackEnd, string rootName)
+        {
+            bool knownBase = stackEnd != 0;
+            ulong end = knownBase ? stackEnd : address + Math.Min(MaxStackBytes, ulong.MaxValue - address);
+            bool held = false;
+            while (address < end)
+            {
+                ThrowIfCancellationDue();
+                int wanted = (int)Math.Min((ulong)buffer.Length, end - address);
+                int read = _reader.Read(address, buffer.AsSpan(0, wanted)) / _pointerSize * _pointerSize;
+                if (read == 0)
+                {
+                    if (!knownBase)
+                    {
+                        break;
+                    }
+
+                    address = (address & ~(ulong)(PageSize - 1)) + PageSize;
+                    continue;
+                }
+
+                for (int offset = 0; offset < read; offset += _pointerSize)
+                {
+                    ReadOnlySpan<byte> bytes = buffer.AsSpan(offset, _pointerSize);
+                    AddStackWord(_pointerSize == sizeof(ulong) ? BinaryPrimitives.ReadUInt64LittleEndian(bytes) : BinaryPrimitives.ReadUInt32LittleEndian(bytes), rootName, pending, referenced);
+                }
+
+                address += (ulong)read;
+                held = true;
+            }
+
+            return held;
         }
     }
 
@@ -1240,6 +1267,18 @@ internal sealed class HeapGraph
 
         bool IsStackEnd(ulong value) => value > stackPointer && value - stackPointer <= MaxStackBytes;
     }
+
+    /// <summary>
+    /// The lowest address and the end of the own stack of <paramref name="thread"/> when <paramref name="stackPointer"/> is
+    /// on another; null when it is not, or the bounds are not known. On Linux the runtime handles a fault in native code on
+    /// a stack for signals (see <see cref="SignalStack"/>) and a stack overflow on one that it allocates for it, and writes
+    /// the crash dump from there.
+    /// </summary>
+    private (ulong Limit, ulong Base)? OtherThanOwnStack(ClrThread thread, CachedStackBounds? cachedBounds, ulong stackPointer) =>
+        _reader.TargetPlatform == OSPlatform.Linux && cachedBounds is { } bounds &&
+        _reader.ReadPointer(thread.Address + (ulong)bounds.BaseOffset, out ulong ownBase) && ownBase != 0 &&
+        _reader.ReadPointer(thread.Address + (ulong)bounds.LimitOffset, out ulong ownLimit) &&
+        (stackPointer < ownLimit || stackPointer >= ownBase) ? (ownLimit, ownBase) : null;
 
     /// <summary>
     /// Where the runtime keeps the stack bounds it cached for each thread in its native thread object: where its data

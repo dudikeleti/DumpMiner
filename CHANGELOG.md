@@ -162,6 +162,11 @@ and this project adheres to
   type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
   or a handler without `leave`, and no longer reports a method that works as broken
   because its local variables' signature, or a method it calls, was added too.
+- In a Linux dump of a crash in native code, or of a stack overflow, what only the stack
+  of the crashed thread holds counted as garbage: `roots` said that a collection would free
+  it, and it was missing from the live heap. The runtime handles such a crash on another
+  stack, and writes the dump from there. The thread's own stack is now read too, from where
+  the crash interrupted it.
 
 ## [2.2.0] - 2026-12-23
 
