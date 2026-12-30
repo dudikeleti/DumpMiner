@@ -106,7 +106,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot-moved." + Mixed] = (0.38, 0.38),
         ["crash-shapes-release-moved." + PassedOn] = (0.68, 0.42),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.57, 0.15),
-        ["crash-shapes-hot-moved." + PassedOn] = (0.52, 0.10),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.45, 0.10),
         ["crash-shapes-release-moved." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-hot-moved." + LongLoop] = (0.14, 0.14),

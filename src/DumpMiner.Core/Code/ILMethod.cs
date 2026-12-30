@@ -49,6 +49,10 @@ internal sealed class ILMethod
     /// <summary>How many arguments it has, <c>this</c> included.</summary>
     public int ArgumentCount => Member.Parameters.Length + (Member.IsStatic ? 0 : 1);
 
+    /// <summary>How many arguments its code may get, with those that the compiler adds: where to put a struct that it returns, the types that it runs for, and what to go on from.</summary>
+    public int NativeArgumentCount => ArgumentCount + (Member.ValueType is { Kind: ClrElementType.Struct } or { Parameter: not null } ? 1 : 0)
+        + (Member.MayTakeTypes ? 1 : 0) + (IsRuntimeAsync ? 1 : 0);
+
     /// <summary>The name of an argument, counting <c>this</c>.</summary>
     public string ArgumentName(int index) => Parameter(index) is { } parameter ? parameter.Name : "this";
 

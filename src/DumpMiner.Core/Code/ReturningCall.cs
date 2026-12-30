@@ -86,7 +86,7 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     {
         CodePlace[] own = [.. Holders(place)];
         int? failed = isMissing && by is { Scope: { Caller: null, Flow: var flow }, Index: var index } && place.Expression is ILArgument or ILLocal && flow.HasOneValue(place.Expression) ? index : null;
-        return Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => !own.Any(h => o.Scope.Is(h.Scope) && h.Expression.NeedsCall(o.Index))
+        return Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => !own.Any(h => h.Expression is ILCall && h.Expression.At == o.Index && o.Scope.Is(h.Scope))
             && !(failed is { } at && IsAfter(o, at)) && (o.Scope.IsProgram || o.Call?.Method.CallsDelegate == true || !own.Any(o.IsWithin)))], expressions);
 
         // Whether the code comes to an operation only past the one that failed.

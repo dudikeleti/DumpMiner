@@ -75,21 +75,26 @@ public sealed class CrashFrameTests
         foreach ((ClrMethod method, ulong address) in runtime.Threads.Where(static t => t.CurrentException is not null)
             .SelectMany(static t => t.EnumerateStackTrace()).Where(static f => f.Method is not null).Select(static f => (f.Method!, f.InstructionPointer)).Distinct())
         {
-            if (code.Compiled.Tier(method, address - 1).Tier is not { } tier || NativeCode.At(session, runtime, method.Type.Module, address, returns: true) is not { HasStart: true } native)
+            // The first instruction of a method can be the one that failed. What is before it belongs to another method.
+            if (NativeCode.Regions(session, address - 1) is not [var before, ..] || NativeCode.Regions(session, address) is not [var at, ..] || before != at
+                || code.Compiled.Tier(method, address - 1).Tier is not { } tier || code.Method(method) is not { } il
+                || NativeCode.At(session, runtime, method.Type.Module, address, returns: true) is not { HasStart: true } native)
             {
                 continue;
             }
 
             (called, tookOver) = tier == CodeTier.Tier1Osr ? (called, tookOver + 1) : (called + 1, tookOver);
-            if (native.TakesOver != (tier == CodeTier.Tier1Osr))
+            if (native.TakesOver(il.NativeArgumentCount) != (tier == CodeTier.Tier1Osr))
             {
-                others.Add($"{method.Type.Name}.{method.Name}: {tier}, starts with {string.Join("; ", native.Instructions.Take(6))}");
+                others.Add($"{method.Type.Name}.{method.Name}: {tier}, starts with {string.Join("; ", native.Instructions.Take(8))}");
             }
         }
 
         Assert.SkipWhen(called < 100, $"The dump tells of {called} methods only what the runtime knows of their code and how that starts.");
         Assert.True(others.Count == 0, $"{others.Count} of {called} called and {tookOver} that took over: {string.Join(Environment.NewLine, others)}");
-        Assert.True(tookOver > 0 || !corpusCase.Scenario.StartsWith("crash-shapes-release", StringComparison.Ordinal), $"No code of {called} took over.");
+
+        // Of some dumps of Windows, only the code next to where the frames stopped is there.
+        Assert.True(tookOver > 0 || called < 300 || !corpusCase.Scenario.StartsWith("crash-shapes-release", StringComparison.Ordinal), $"No code of {called} took over.");
     }
 
     // The record is planted: the compiler makes such a one only by the profile of a run and for few methods.
