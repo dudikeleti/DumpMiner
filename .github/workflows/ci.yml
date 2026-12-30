@@ -507,7 +507,7 @@ jobs:
       - *show-crashes
 
   corpus-tool-tests:
-    name: Tool tests on the corpus (${{ matrix.os }}, part ${{ matrix.part }})
+    name: Tool tests on the corpus (${{ matrix.os }}, ${{ matrix.framework || format('part {0}', matrix.part) }})
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
@@ -515,16 +515,33 @@ jobs:
     timeout-minutes: 110
     env:
       CORPUS_PART: ${{ matrix.part }}
+      CORPUS_FRAMEWORK: ${{ matrix.framework }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        part: [1/2, 2/2]
+        include:
+          - os: ubuntu-latest
+            part: 1/2
+          - os: ubuntu-latest
+            part: 2/2
+          - os: windows-latest
+            part: 1/2
+          - os: windows-latest
+            part: 2/2
+          - os: macos-latest
+            part: 1/2
+          - os: macos-latest
+            part: 2/2
+          # The runtime's library lists less for this runtime, and DumpMiner finds the rest itself, as SOS does.
+          - os: ubuntu-latest
+            framework: net8.0
 
     steps:
       - *checkout
 
       - *setup-dotnet
+
+      - *setup-older-dotnet
 
       - *restore
 

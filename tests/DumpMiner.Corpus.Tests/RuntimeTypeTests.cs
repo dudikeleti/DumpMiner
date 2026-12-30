@@ -1,0 +1,42 @@
+// Copyright (c) Dudi Keleti and DumpMiner contributors.
+// SPDX-License-Identifier: Apache-2.0
+
+using System.Globalization;
+using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
+
+namespace DumpMiner.Tests.Corpus;
+
+/// <summary>
+/// The slots of a type's method table. Most lead to a stub, which jumps to the method's code or has it compiled first, and the
+/// runtime's library names no method there before .NET 9.
+/// </summary>
+public sealed class RuntimeTypeTests
+{
+    public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Each_slot_of_a_type_names_the_method_that_a_call_gets_to(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        ClrType text = runtime.Heap.StringType;
+
+        RuntimeType type = RuntimeReport.ReadType(session, text.Name!, TestContext.Current.CancellationToken).Type!;
+
+        // A dump can leave out the stubs, as some of Windows do.
+        RuntimeSlot[] called = [.. type.Slots!.Where(s => s.Entry is not null && runtime.DataTarget.DataReader.Read(Address(s.Entry), out byte _))];
+        Assert.SkipWhen(called.Length == 0, $"{id} lacks the code that the slots lead to.");
+        Assert.All(called, slot =>
+        {
+            ClrMethod? method = slot.MethodDesc is null ? null : runtime.GetMethodByHandle(Address(slot.MethodDesc));
+            Assert.Equal(method?.Signature, slot.Method);
+            Assert.True(method?.Type == text || method?.Type == text.BaseType, $"Slot {slot.Slot} at {slot.Entry} leads to {slot.Method ?? "no method"}.");
+        });
+    }
+
+    private static ulong Address(string text) => ulong.Parse(text.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture);
+}

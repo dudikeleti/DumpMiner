@@ -47,6 +47,9 @@ public sealed partial class SosAgreementTests
     // ehinfo for this many methods of the stacks per dump at most.
     private const int MaxMethods = 30;
 
+    // What a shell says of a process that signal 11 ended.
+    private const int EndedByNullPointer = 139;
+
     // dumparray for this many elements of each array of structs.
     private const int StructElements = 4;
 
@@ -1064,6 +1067,9 @@ public sealed partial class SosAgreementTests
         Task<string> error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         string output = process.StandardOutput.ReadToEnd();
         Assert.True(process.WaitForExit(TimeSpan.FromMinutes(5)), "dotnet-dump did not finish in 5 minutes.");
+        Assert.SkipWhen(
+            process.ExitCode == EndedByNullPointer && Version.TryParse(Path.GetFileName(runtimeDirectory), out Version? runtime) && runtime.Major < 9,
+            $"SOS ended on {dump}: outside of Windows, the library of .NET 8 follows null pointers that later ones look out for.");
         Assert.True(process.ExitCode == 0, $"dotnet-dump exited with {process.ExitCode}: {error.Result}\n{output}");
 
         string marker = $"Set load path for DAC/DBI to '{runtimeDirectory}'";

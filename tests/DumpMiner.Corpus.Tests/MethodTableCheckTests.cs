@@ -34,6 +34,8 @@ public sealed class MethodTableCheckTests
 
     private const int RandomAddresses = 500;
 
+    private const ulong PlacesOfMethods = 0x1000;
+
     private const ulong StackBytes = 0x4000;
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
@@ -171,6 +173,40 @@ public sealed class MethodTableCheckTests
         {
             Directory.Delete(folder, recursive: true);
         }
+    }
+
+    /// <summary>
+    /// The runtime makes places for many DynamicMethods at once, and uses that of one that is gone again. The library follows null in
+    /// those that no method has.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_place_for_a_dynamic_method_that_no_method_has_is_no_method(string id)
+    {
+        using DumpSession session = Open(CorpusCase.Load(id));
+        ClrRuntime runtime = session.Runtime!;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        ulong[] methods = [.. runtime.Heap.EnumerateObjects().Where(static o => o.Type?.Name == "System.Reflection.Emit.DynamicMethod")
+            .Select(static o => o.ReadObjectField("_methodHandle")).Where(static h => !h.IsNull)
+            .Select(h => memory.ReadPointer(h.ReadValueTypeField("m_value").Address)).Distinct()];
+        Assert.SkipWhen(methods.Length == 0, $"{id} has no dynamic method that has code.");
+        var library = new LibraryMemory(runtime);
+        Assert.All(methods, m => Assert.True(MethodTableCheck.IsPossibleMethod(library, m)));
+
+        int unused = 0;
+        foreach (ulong chunk in methods.Select(m => MethodTableCheck.ChunkOf(memory, m)!.Value).Distinct())
+        {
+            for (ulong place = chunk; place < chunk + PlacesOfMethods; place += (ulong)memory.PointerSize)
+            {
+                if (MethodTableCheck.ChunkOf(memory, place) == chunk && !MethodTableCheck.IsPossibleMethod(library, place))
+                {
+                    unused++;
+                    Assert.Null(runtime.GetMethodByHandle(place));
+                }
+            }
+        }
+
+        Assert.NotEqual(0, unused);
     }
 
     /// <summary>

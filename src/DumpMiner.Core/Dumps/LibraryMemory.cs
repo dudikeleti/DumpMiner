@@ -17,8 +17,6 @@ internal sealed unsafe class LibraryMemory : IMemoryReader
 {
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
-    private const int FirstMajorVersionWithOneBit = 7;
-
     private readonly IMemoryReader _dump;
 
     // Where the runtime's file is in memory, and whether an object that is known to be the runtime's own starts with an address there.
@@ -36,7 +34,7 @@ internal sealed unsafe class LibraryMemory : IMemoryReader
         ModuleInfo image = runtime.ClrInfo.ModuleInfo;
         _runtime = [new(image.ImageBase, image.ImageBase + (ulong)Math.Max(image.ImageSize, 0)), .. image.Kind == ModuleKind.MachO ? MemoryComposition.LoadedSegments(_dump.Read, image.ImageBase)?.Segments ?? [] : []];
         _knowsObjects = runtime.ClrInfo.Flavor == ClrFlavor.Core && HasObjectOfRuntime(runtime.BaseClassLibrary.Address);
-        ClassTag = runtime.ClrInfo.Flavor == ClrFlavor.Core && DumpSession.MajorVersion(runtime.ClrInfo) >= FirstMajorVersionWithOneBit ? 1UL : 3;
+        MajorVersion = runtime.ClrInfo.Flavor == ClrFlavor.Core ? DumpSession.MajorVersion(runtime.ClrInfo) : null;
         KeepsCodeData = FieldRecords.LibraryOf(runtime) is not 0 and var instance && DacProcess.HasStaticsByType(instance);
         object? library = FieldRecords.Services(runtime) is { } services ? services.GetType().GetField("_dac", Hidden)?.GetValue(services) : null;
         _target = library?.GetType().GetProperty("DacDataTarget", Hidden)?.GetValue(library);
@@ -50,10 +48,8 @@ internal sealed unsafe class LibraryMemory : IMemoryReader
     /// <summary>Whether each method's descriptor leads to a record of its own on the method's code, as in .NET 9 and later.</summary>
     public bool KeepsCodeData { get; }
 
-    /// <summary>
-    /// The lowest bits of a method table's pointer to its <c>EEClass</c> that say what it leads to. Up to .NET 6 there are two of them.
-    /// </summary>
-    public ulong ClassTag { get; }
+    /// <summary>The major version of the runtime; null when that is not known, and for .NET Framework.</summary>
+    public int? MajorVersion { get; }
 
     public int PointerSize => _dump.PointerSize;
 
