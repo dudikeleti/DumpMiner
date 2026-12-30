@@ -362,9 +362,9 @@ jobs:
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
     # macOS runners take about 12 minutes to build and generate the corpus and took over 48 for the tests in one part, so
-    # macOS runs them in two: the first the test classes that walk whole heaps, which take about half of the time, and the
-    # second every other class.
-    timeout-minutes: 60
+    # macOS runs them in two: the first the test classes that walk whole heaps, and the second every other class, which takes
+    # about an hour by itself.
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
