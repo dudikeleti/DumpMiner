@@ -650,10 +650,6 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   library follows null pointers there: for the thread-static fields of a module that keeps
   no object in one, for the heap's free space, and for some addresses that are no objects.
   It is no longer asked for these.
-- On Linux and macOS, `method`, and what else takes a method's address, could end without a
-  word when no method is there: at a method table, inside an object, on a thread's stack, or
-  next to one of the types that .NET 11 makes for async methods. The same library follows
-  null pointers there, on .NET 6 to 11. DumpMiner now says that no method is there.
 - A program's own class named `System.Threading.Lock`, which packages bring for .NET 8, was
   taken for the one that .NET has since version 9, so that `locks` and the checks could not
   always tell which lock a thread waits for.
@@ -689,10 +685,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   runtime's library stops listing the types of a module at the first one that the dump
   lacks. `metadata` and `whatis` give the method tables of the others now, and `decompile`
   links the methods that the process had loaded.
-- On Linux and macOS, `method` and `disasm` could end with a segmentation fault when they were
-  given the address of a method table in place of a method's: the runtime's data access
-  library crashes on an address that holds no method. In a few heap dumps of .NET 8, DM0001
-  gave it one for a call of the runtime's own code, and then decided nothing about the
+- On Linux and macOS, `method`, `disasm` and what else takes a method's address could end
+  without a word when no method is there: at a method table, inside an object, on a
+  thread's stack, in memory that the garbage collector keeps free, or next to one of the
+  types that .NET 11 makes for async methods. The runtime's data access library follows
+  null pointers there, on .NET 6 to 11. In a few heap dumps of .NET 8, DM0001 gave it such
+  an address for a call of the runtime's own code, and then decided nothing about the
   dump's exceptions. What an address holds is checked first now.
 
 ## [2.2.0] - 2026-12-23
