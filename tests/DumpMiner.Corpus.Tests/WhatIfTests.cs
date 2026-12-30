@@ -65,7 +65,7 @@ public sealed class WhatIfTests
 
     /// <summary>
     /// Removing the holder a retention label names frees the objects of the type it names, unless the case names another
-    /// holder that keeps them. When other collections hold them too, they stay alive until all of those let go: then
+    /// holder that keeps them. When the label names several, such as two events, only removing all of them does. When other collections hold them too, they stay alive until all of those let go: then
     /// removing every collection that the finding matching the label names does, once no thread's stack holds them
     /// either, as the finding counts them.
     /// </summary>
@@ -80,16 +80,23 @@ public sealed class WhatIfTests
         AnalysisReport? analysis = null;
         bool alone = !corpusCase.Facts.ContainsKey("alsoHeldBy");
 
-        foreach ((LabelledFinding label, string holder, string type) in Held(corpusCase))
+        foreach ((LabelledFinding label, string[] holders, string type) in Held(corpusCase))
         {
-            List<HeapCut> cuts = [Cut(roots, holder)];
+            List<HeapCut> cuts = [.. holders.Select(holder => Cut(roots, holder))];
+            if (cuts.Count > 1)
+            {
+                Assert.All(cuts, left => Assert.DoesNotContain(
+                    WhatIfAnalysis.Measure(session, [.. cuts.Where(c => c != left)], All, TestContext.Current.CancellationToken).Freed!.Types.Items,
+                    t => t.Type == type));
+            }
+
             WhatIfReport report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
             bool freesType = report.Freed!.Types.Items.Any(t => t.Type == type);
             if (alone && !freesType)
             {
                 analysis ??= Analyze(corpusCase, "DM0101");
                 Finding together = Assert.Single(analysis.Findings, label.IsMatchedBy);
-                Assert.True(HoldsWithOthers(together), $"{cuts[0]} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
+                Assert.True(HoldsWithOthers(together), $"{string.Join(", ", cuts)} frees {string.Join(", ", report.Freed.Types.Items.Take(5).Select(t => t.Type))}, not {type}, and {together.Id} names no other collection that holds them.");
                 HeapCut[] stacks = [.. retained.Roots.Items.Where(r => r.Kind == RootKind.Stack).Select(r => r.Name).Distinct().Select(name => new HeapCut(HeapCutKind.Root, name))];
                 cuts = [.. Fields(together).Select(field => Cut(roots, field)), .. stacks];
                 report = WhatIfAnalysis.Measure(session, cuts, All, TestContext.Current.CancellationToken);
@@ -228,10 +235,11 @@ public sealed class WhatIfTests
     }
 
     // The field and type subjects of each expected retention label that names both.
-    private static IEnumerable<(LabelledFinding Label, string Holder, string Type)> Held(CorpusCase corpusCase) =>
+    private static IEnumerable<(LabelledFinding Label, string[] Holders, string Type)> Held(CorpusCase corpusCase) =>
         from label in corpusCase.Expected
         where label.Problem is "memory-leak" or "memory-growth" or "large-retention"
-        from field in label.Subjects.Where(s => s.Kind == SubjectKind.Field)
+        let fields = label.Subjects.Where(s => s.Kind == SubjectKind.Field).Select(s => s.Id).ToArray()
+        where fields.Length > 0
         from type in label.Subjects.Where(s => s.Kind == SubjectKind.Type)
-        select (label, field.Id, type.Id);
+        select (label, fields, type.Id);
 }

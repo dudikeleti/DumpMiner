@@ -63,7 +63,7 @@ internal sealed class SynchronizationContexts
 {
     private const int MaxQueued = 1024;
     private const int MaxVisited = 4096;
-    private const string ContinuationWrapper = "System.Runtime.CompilerServices.AsyncMethodBuilderCore+ContinuationWrapper";
+    internal const string ContinuationWrapper = "System.Runtime.CompilerServices.AsyncMethodBuilderCore+ContinuationWrapper";
 
     // Callbacks that the task library posts to a context, kept in static fields. Some are static methods, whose
     // delegates have no target to tell them by.

@@ -35,6 +35,9 @@ internal static class ClrDelegates
     /// <summary>How many methods the delegate calls; 1 for a delegate that is not multicast.</summary>
     public static long InvocationCount(ClrObject @delegate, DelegateLayout layout) => List(@delegate, layout) is { } list ? list.Count : 1;
 
+    /// <summary>The address of the array that holds a multicast delegate's invocation list; null when it is not multicast.</summary>
+    public static ulong? InvocationList(ClrObject @delegate, DelegateLayout layout) => List(@delegate, layout)?.Array.Address;
+
     /// <summary>The delegates a multicast delegate calls, in order; the delegate itself when it is not multicast.</summary>
     public static IEnumerable<ClrObject> Invocations(ClrObject @delegate, DelegateLayout layout) =>
         Entries(@delegate, layout, offset: 0).Select(e => e.Delegate).Where(d => d.IsValid);
