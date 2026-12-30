@@ -10,7 +10,7 @@ distributed and are not listed.
 | ICSharpCode.Decompiler | 11.3.0.10298 | MIT | AlphaSierraPapa for the SharpDevelop Team | https://github.com/icsharpcode/ILSpy |
 | Iced | 1.22.0 | MIT | iced project and contributors | https://github.com/icedland/iced |
 | Microsoft.ILVerification | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/runtime |
-| Microsoft.Diagnostics.NETCore.Client | 0.2.750501 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/diagnostics |
+| Microsoft.Diagnostics.NETCore.Client | 0.2.756701 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/diagnostics |
 | System.CommandLine | 3.0.1 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/command-line-api |
 | Microsoft.Bcl.AsyncInterfaces | 10.0.3 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
 | System.Memory.Data | 10.0.10 | MIT | .NET Foundation and Contributors | https://github.com/dotnet/dotnet |
@@ -27,8 +27,8 @@ distributed and are not listed.
 | Microsoft.Extensions.AI.OpenAI | 11.1.0 | MIT | Microsoft Corporation | https://github.com/dotnet/extensions |
 | System.Numerics.Tensors | 11.0.1 | MIT | Microsoft Corporation | https://github.com/dotnet/dotnet |
 | OpenAI | 2.15.0 | MIT | OpenAI | https://github.com/openai/openai-dotnet |
-| OllamaSharp | 5.5.2 | MIT | Andreas Wäscher | https://github.com/awaescher/OllamaSharp |
-| ModelContextProtocol.Core | 2.4.1 | Apache-2.0 | Model Context Protocol a Series of LF Projects, LLC. | https://github.com/modelcontextprotocol/csharp-sdk |
+| OllamaSharp | 5.5.7 | MIT | Andreas Wäscher | https://github.com/awaescher/OllamaSharp |
+| ModelContextProtocol.Core | 2.5.0 | Apache-2.0 | Model Context Protocol a Series of LF Projects, LLC. | https://github.com/modelcontextprotocol/csharp-sdk |
 
 The Azure and identity packages are dependencies of ClrMD, which uses them to
 authenticate to private symbol servers.
@@ -64,7 +64,7 @@ npm packages and fonts bundled into the page, each with its license text.
 | Schibsted Grotesk (font, packaged by Fontsource) | 5.3.1 | OFL-1.1 | The Schibsted-Grotesk Project Authors | https://github.com/schibsted/schibsted-grotesk |
 | Newsreader (font, packaged by Fontsource) | 5.3.1 | OFL-1.1 | The Newsreader Project Authors | https://github.com/productiontype/Newsreader |
 | Atkinson Hyperlegible Next (font, packaged by Fontsource) | 5.3.1 | OFL-1.1 | The Atkinson Hyperlegible Next Project Authors | https://github.com/googlefonts/atkinson-hyperlegible-next |
-| Tauri, @tauri-apps/api | 2.13.0 | Apache-2.0 OR MIT | The Tauri Programme within The Commons Conservancy | https://github.com/tauri-apps/tauri |
+| Tauri, @tauri-apps/api | 2.13.1, 2.13.0 | Apache-2.0 OR MIT | The Tauri Programme within The Commons Conservancy | https://github.com/tauri-apps/tauri |
 | tauri-plugin-dialog, @tauri-apps/plugin-dialog | 2.9.0 | Apache-2.0 OR MIT | The Tauri Programme within The Commons Conservancy | https://github.com/tauri-apps/plugins-workspace |
 | serde | 1.0.230 | MIT OR Apache-2.0 | Erick Tryzelaar and David Tolnay | https://github.com/serde-rs/serde |
 
