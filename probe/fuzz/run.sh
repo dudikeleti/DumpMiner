@@ -5,7 +5,7 @@ cli="dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"; h=$t.hide
 [ "$RUNNER_OS" != Linux ] || dotnet build probe/hide -c Release -o "$h" -v q 2>&1 | grep -E " error |rror\(s\)" | sort -u | head -5
 why() { # <dump> <what the evaluation printed> <its errors>: why the rule failed
 if grep -q '^!! ' "$2"; then $cli analyze "$1" --rule DM0001 --format json > "$2.json" 2> "$2.err" || true; $py -c "import json,sys; j=json.load(open(sys.argv[1],encoding='utf-8')); print('!! ', j['status'], [(q['ruleId'],q['outcome'],q.get('reasonCode'),q.get('message')) for q in j['rules']], [f.get('confidence') for f in j['findings']][:3])" "$2.json" 2>&1 | tail -1 | cut -c1-900 | sed '/^!! /!s/^/!! /'
-tail -3 "$2.err" | cut -c1-600 | sed 's/^/!! err: /'; grep -ah RULEEX "$3" "$2.err" | sort -u | head -3 | cut -c1-2500 | sed 's/^/!! /'; fi; }
+{ head -14 "$2.err"; tail -3 "$2.err"; } | cut -c1-300 | sed 's/^/!! err: /'; grep -ah RULEEX "$3" "$2.err" | sort -u | head -3 | cut -c1-2500 | sed 's/^/!! /'; fi; }
 saw() { # <folder of one dump> <what the evaluation printed>: what the finder saw where it gave a wrong name, eight times a job and once a round
 local w; for w in $(sed -n 's/^ *\(F[0-9]*\) named.*/\1/p' "$2" | head -2); do mkdir -p "$t.saw"; [ "$(ls "$t.saw" | wc -l)" -lt 9 ] && mkdir "$t.saw/$g.$s.$f.$m.$w" 2> /dev/null || continue
 while ! mkdir "$t.lock" 2> /dev/null; do sleep 1; done
@@ -36,11 +36,11 @@ one dump odd dump-odd > "$t/oc" & one dump even dump-even > "$t/od" & one dump.m
 one dump metaall dump-meta > "$t/og" & one dump.mini metaall mini-meta > "$t/oh" & one dump structs dump-structs > "$t/oi" & one dump mix mix-other > "$t/oj" & wait
 case $m in release) n=60;; debug) n=120;; optimized) n=200;; *) n=400;; esac
 one dump ${w/code/w:$s:$n} dump-win > "$t/ok" & one dump.mini ${w/code/w:$s:$n} mini-win > "$t/ol" & one dump.mini il mini-il nofile > "$t/om" & one dump.mini $w,il mini-il-part nofile > "$t/on" & wait
-b=$((s * 7 + n / 7)); near() { echo "${w/code/f:$((16 + (b + $1 * 14) % 56)):$((20 + b % 40))}"; } # windows that all start as many bytes before the stop
+b=$((s * 7 + n / 7)); near() { echo "${w/code/f:$((16 + (b + $1 * 14) % 56)):$((8 + b % 52))}"; } # windows that all start as many bytes before the stop
 one dump.mini $(near 0) mini-near0 > "$t/op" & one dump.mini $(near 1) mini-near1 > "$t/oq" & one dump.mini $(near 2) mini-near2 > "$t/or" & one dump $(near 3) dump-near > "$t/os" & wait
 one dump.mini structs mini-structs > "$t/ot" & one dump.mini todd mini-todd > "$t/ou" & one dump.mini teven mini-teven > "$t/ov" & one dump todd dump-todd > "$t/ow" & wait # without some of the program's types
 one dump $(near 1) dump-near1 > "$t/ox" & one dump $(near 2) dump-near2 > "$t/oy" & one dump ${w/code/w:$((s + 5000)):$n} dump-win2 > "$t/oz" & one dump.mini ${w/code/w:$((s + 5000)):$n} mini-win2 > "$t/oza" & wait
-tiny=${w/code/f:$((1 + (s * 3 + n / 60) % 15)):$((20 + b % 40))} # hardly any code before the stop
+tiny=${w/code/f:$((1 + (s * 3 + n / 60) % 15)):$((8 + b % 52))} # hardly any code before the stop
 one dump texts dump-texts > "$t/ozb" & one dump.mini texts mini-texts > "$t/ozc" & one dump $tiny dump-tiny > "$t/ozd" & one dump.mini $tiny mini-tiny > "$t/oze" & wait
 cat "$t"/o[1-9a-z] "$t"/oz[a-e]; for d in dump-texts mini-texts dump-tiny mini-tiny dump-near1 dump-near2 dump-win2 mini-win2 mini-structs mini-todd mini-teven dump-todd mini-near0 mini-near1 mini-near2 dump-near mini-il mini-il-part dump-win mini-win dump-meta mini-meta dump-structs mix-other dump-odd dump-even mini-odd mini-even dump mix dump.mini dump-part mini-part mini-fields mini-basics mini-maps dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
 for d in dump dump.mini; do [ -f "$t/c/$c/$d.dmp" ] || { echo "no $d of $m"; continue; }; mkdir -p "$t/e/$c"; cp "$t/c/$c/labels.json" "$t/e/$c/"; mv "$t/c/$c/$d.dmp" "$t/e/$c/dump.dmp"

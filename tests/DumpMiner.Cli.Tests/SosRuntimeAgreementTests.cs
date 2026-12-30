@@ -65,7 +65,7 @@ public sealed partial class SosAgreementTests
         {
             AssertSameMethodTable(types[i], outputs[1 + (2 * i)]);
             AssertSameLayout(types[i], outputs[1 + (2 * i)]);
-            AssertSameClass(types[i], outputs[2 + (2 * i)]);
+            AssertSameClass(types[i], outputs[2 + (2 * i)], isByModule: Version.TryParse(Path.GetFileName(runtimeDirectory), out Version? runtime) && runtime.Major < 9);
         }
     }
 
@@ -111,7 +111,7 @@ public sealed partial class SosAgreementTests
 
     // dumpclass: the class attributes and field counts, then one row per field: MT Field Offset Type VT Attr Value Name, a
     // thread-static one followed by its value on each thread, as OS thread ID:value.
-    private static void AssertSameClass(RuntimeType type, string output)
+    private static void AssertSameClass(RuntimeType type, string output, bool isByModule)
     {
         Assert.Equal(Address(type.AttributeFlags!), Address(SosField(output, "Class Attributes")));
         Assert.Equal(type.InstanceFields, int.Parse(SosField(output, "NumInstanceFields"), CultureInfo.InvariantCulture));
@@ -158,14 +158,17 @@ public sealed partial class SosAgreementTests
             }
         }
 
-        // A reference's value on each thread that has room for it.
+        // A reference's value on each thread that has room for it. Up to .NET 8 a thread has room for all types of a module once
+        // it used one of them; SOS leaves out the thread where it did not use this one, where the value is still null.
         foreach (StaticField field in type.ThreadStatics!)
         {
             (string attr, _, List<(ulong Thread, ulong Value)> values) = rows[Address(field.Token!)];
             Assert.Equal("TLstatic", attr);
             if (field.Type is null)
             {
-                Assert.Equal(values.Order(), field.Values.Select(v => ((ulong)v.OSThreadId!.Value, Address(v.Address ?? "0"))).Order());
+                Assert.Equal(
+                    values.Order(),
+                    field.Values.Select(static v => (Thread: (ulong)v.OSThreadId!.Value, Value: Address(v.Address ?? "0"))).Where(v => !isByModule || v.Value != 0 || values.Contains(v)).Order());
             }
         }
     }

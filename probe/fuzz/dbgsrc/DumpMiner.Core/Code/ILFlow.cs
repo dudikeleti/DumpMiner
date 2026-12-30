@@ -241,6 +241,40 @@ internal sealed class ILFlow
         return false;
     }
 
+    /// <summary>
+    /// Whether control can go from the operation at <paramref name="from"/> on to the statement of the one at <paramref name="to"/>
+    /// through nothing that is sure to need machine code of its own, nor through <paramref name="without"/>.
+    /// </summary>
+    public bool RunsOnTo(int from, int to, int without)
+    {
+        int start = StatementStart(to);
+        HashSet<int> seen = [without];
+        Stack<int> open = new(start == without ? [] : [start]);
+        while (open.TryPop(out int at))
+        {
+            foreach (int before in _before[at])
+            {
+                if (seen.Add(before) && !NeedsCode(before))
+                {
+                    if (before == from)
+                    {
+                        return true;
+                    }
+
+                    open.Push(before);
+                }
+            }
+        }
+
+        return false;
+
+        // A write to an object, a test, or a call that the JIT cannot put into the method. What anything else computes can turn out
+        // to be there already, or not to be needed.
+        bool NeedsCode(int index) => Method.Operations[index].Code is not { } code
+            || (code.FlowControl == FlowControl.Call ? CallAt(index) is not { Creates: false, Method.MayInline: true } : code.FlowControl is not (FlowControl.Next or FlowControl.Branch or FlowControl.Meta))
+            || code.Name is ['s', 't', 'f' or 's' or 'e' or 'i' or 'o', ..] or "cpobj" or "cpblk" or "initblk";
+    }
+
     /// <summary>Whether every way to <paramref name="to"/> passes the operation at <paramref name="at"/> before.</summary>
     public bool IsPassedBefore(int at, int to) => at == 0 || !Reaches(0, to, without: at);
 

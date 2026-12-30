@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
@@ -204,11 +205,12 @@ public sealed record MethodReport
         // and so has the stub that calls a native method, which has no IL at all.
         bool wrapper = session.AsyncMethods?.IsWrapper(method.MethodDesc) == true;
         bool native = FatalErrors.IsPInvoke(method);
-        ILToNativeMap[] map = wrapper || native ? [] : [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
+        ImmutableArray<ILToNativeMap> kept = wrapper || native ? [] : ClrCode.ILMapOf(method);
+        ILToNativeMap[] map = [.. kept.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
         string? mapNote = code.Length == 0 || map.Length > 0 ? null
             : wrapper ? "This code is the wrapper that the runtime writes around an async method, for callers that want its task. It is not compiled from the method's IL: the method has another descriptor, whose code is."
             : native ? "This code is the stub that the runtime writes to call the native method. It is not compiled from IL of the module."
-            : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
+            : kept.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
             : "The runtime kept no IL-to-native map of this code.";
         (MethodDisassembly? disassembly, string? disassemblyNote) = NativeDisassembler.Disassemble(session, runtime, method, code);
         JitRecords jit = JitRecords.Read(session, runtime, method, regions, foundBy == MethodFoundBy.InstructionPointer ? address : null);

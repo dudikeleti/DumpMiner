@@ -270,6 +270,10 @@ internal sealed class FaultingValueFinder
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
         int size = at == 0 && frame.NativeFlow is { } stopped ? stopped.AccessSize : 0;
         List<FaultingCandidate> uses = Search(failing, at, native is not null, Uses);
+            if (Environment.GetEnvironmentVariable("DMCOUNT") is not null && Found is { Origin: Agreement.Agrees, By: { } dby } dfound && failing.IsOptimized && !failing.LacksMap)
+            {
+                Console.Error.WriteLine($"COUNTED {MayBeCounted(dfound, failing)} {failing.Method.Type.Name}.{failing.Method.Name} at {at} op {dby.Outermost.Index} statement {failing.Statement} stopped {failing.Stopped} own {dby.Scope.Caller is null} misplaced {dby.IsMisplaced} shape {dfound.Shape}");
+            }
 
         // Whatever the method uses the pointer for: an argument that came in the register is null.
         if (Found is null && !throughCall && Native is { Kind: NativeValueKind.Passed, Register: { } passed } && failing.Flow is { } called)

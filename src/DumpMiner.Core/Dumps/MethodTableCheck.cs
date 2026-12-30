@@ -19,13 +19,18 @@ namespace DumpMiner.Dumps;
 /// <item>From a method's descriptor it goes to the record on the method's code, from there to that on the versions of the code,
 /// and for each version back to a descriptor. What follows a type in the runtime's memory can look like a descriptor and lead
 /// to records of others.</item>
+/// <item>The runtime keeps the descriptor of a <c>DynamicMethod</c> that the program has let go of for the next one. What the library
+/// asks for the method's object has no handle to one then.</item>
+/// <item>From an address in a method's code it goes to the method's code in each type made of the same generic one, and looks there for
+/// the slot that the method has. What the runtime writes to call a delegate that has several targets is of the delegate's type and
+/// has no slot.</item>
 /// </list>
 /// </summary>
 internal static class MethodTableCheck
 {
     // The lowest bits of the pointer say what it leads to: the EEClass, or the method table that has the pointer to it. In the
-    // images that .NET Framework precompiles there can be a cell on the way.
-    private const ulong Tag = 3, LeadsToTableBefore7 = 2, LeadsToCell = 3;
+    // images that .NET Framework precompiles there can be a cell on the way. Since .NET 7 it is one bit (TagOf).
+    private const ulong LeadsToTableBefore7 = 2, LeadsToCell = 3;
 
     // Behind the flags and the size of the type's objects.
     private const ulong ToVirtualMethodCount = 12;
@@ -33,13 +38,23 @@ internal static class MethodTableCheck
     // Of a method descriptor's byte at offset 3 since .NET 9: its record on the method's code has the address of a precode.
     private const byte HasTemporaryEntry = 0x04;
 
+    // Of the two bytes behind a method descriptor's slot: the kind of method, and the kind that no metadata describes.
+    private const ulong ToMethodKind = 6;
+    private const ushort Kinds = 0x7, Dynamic = 0x7;
+
+    // Of a method table's flags, for a type whose objects all have one size: whether it is made of a generic type.
+    private const uint Instantiated = 0x30;
+
+    // Of a dynamic method's flags: it is a DynamicMethod, and not code that the runtime makes for its own use.
+    private const uint OfProgram = 0x4000, OfProgramBefore7 = 0x20000;
+
     /// <summary>
     /// False when the memory at <paramref name="methodTable"/> cannot be a method table. True also when the dump lacks memory on
     /// the way, which the library says itself.
     /// </summary>
-    public static bool IsPossible(IDataReader memory, ulong methodTable)
+    public static bool IsPossible(LibraryMemory memory, ulong methodTable)
     {
-        if (!memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) || pointer == 0 || (pointer & Tag) == LeadsToCell)
+        if (!memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) || pointer == 0 || (pointer & TagOf(memory)) == LeadsToCell)
         {
             return true;
         }
@@ -53,7 +68,7 @@ internal static class MethodTableCheck
         if (eeClass is not { } start || !memory.ReadPointer(start + ToTable(memory), out ulong canonical))
         {
             // From .NET 7 on no pointer has this tag, and the library, which takes it for a part of the address, looks elsewhere.
-            return (pointer & Tag) != LeadsToTableBefore7;
+            return (pointer & TagOf(memory)) != LeadsToTableBefore7;
         }
 
         return memory.ReadPointer(canonical + ToClass(memory), out ulong back) && ClassAt(memory, back) == eeClass;
@@ -64,12 +79,9 @@ internal static class MethodTableCheck
     /// checks the method table that it gets to from there as it does any other. Then it reads where a call to the method goes until
     /// the method is compiled, which the runtime has for all of them, and the versions of its code, whose record names the method.
     /// </summary>
-    /// <param name="memory">The memory of the dump.</param>
-    /// <param name="methodDesc">The address that was given for a descriptor.</param>
-    /// <param name="keepsCodeData">Whether each descriptor leads to a record of its own on the method's code, as in .NET 9 and later.</param>
-    public static bool IsPossibleMethod(IDataReader memory, ulong methodDesc, bool keepsCodeData)
+    public static bool IsPossibleMethod(LibraryMemory memory, ulong methodDesc)
     {
-        if (IsNull(methodDesc))
+        if (IsNull(methodDesc) || memory.HasObjectOfRuntime(methodDesc))
         {
             return false;
         }
@@ -79,16 +91,19 @@ internal static class MethodTableCheck
             return true;
         }
 
-        bool isOther = keepsCodeData
-            ? memory.ReadPointer(methodDesc + sizeof(ulong), out ulong codeData) && (IsNull(codeData)
-                ? memory.Read(methodDesc + 3, out byte flags) && (flags & HasTemporaryEntry) != 0
-                : memory.ReadPointer(codeData, out ulong versions) && !IsNull(versions) && memory.ReadPointer(versions, out ulong owner) && owner != methodDesc)
+        bool isOther = memory.KeepsCodeData
+            ? memory.ReadPointer(methodDesc + sizeof(ulong), out ulong codeData) && codeData switch
+            {
+                0 => memory.Read(methodDesc + 3, out byte flags) && (flags & HasTemporaryEntry) != 0,
+                // The library looks for null alone here, and does not read what it takes for null elsewhere.
+                ulong.MaxValue => true,
+                _ => memory.ReadPointer(codeData, out ulong versions) && versions != 0 && (IsNull(versions) || (memory.ReadPointer(versions, out ulong owner) && owner != methodDesc)),
+            }
             // One address for all methods of the chunk, right before it.
             : memory.ReadPointer(chunk - (ulong)memory.PointerSize, out ulong entries) && IsNull(entries);
 
-        // Before .NET 7 the chunk keeps how far away its method table is.
-        ulong table = memory.ReadPointer(methodTable + ToClass(memory), out _) ? methodTable : chunk + methodTable;
-        return !isOther && !LacksMethods(memory, table) && IsPossible(memory, table);
+        ulong table = TableOf(memory, chunk, methodTable);
+        return !isOther && !IsUnusedDynamicMethod(memory, methodDesc) && !LacksMethods(memory, table) && IsPossible(memory, table);
     }
 
     /// <summary>
@@ -96,18 +111,48 @@ internal static class MethodTableCheck
     /// lacks the descriptor. The chunk's header (its method table, the next chunk, and four bytes, aligned to a pointer) comes as
     /// many pointers before the descriptor as the descriptor's byte at offset 2 says.
     /// </summary>
-    public static ulong? ChunkOf(IDataReader memory, ulong methodDesc)
+    public static ulong? ChunkOf(IMemoryReader memory, ulong methodDesc)
     {
         ulong pointer = (ulong)memory.PointerSize;
         return memory.Read(methodDesc + 2, out byte index) ? methodDesc - (((2 * pointer) + 4 + pointer - 1) / pointer * pointer) - (index * pointer) : null;
     }
 
+    /// <summary>
+    /// False when the library cannot go through a method's code in each instantiation of its type, which it does to map the code to IL.
+    /// </summary>
+    public static bool HasInstances(IMemoryReader memory, ulong methodDesc) =>
+        !(memory.Read(methodDesc + ToMethodKind, out ushort kind) && (kind & Kinds) == Dynamic
+            && ChunkOf(memory, methodDesc) is { } chunk && memory.ReadPointer(chunk, out ulong methodTable)
+            && memory.Read(TableOf(memory, chunk, methodTable), out uint flags) && (flags & Instantiated) != 0);
+
     /// <summary>Whether a method table has no <c>EEClass</c>, as that of the heap's free space.</summary>
-    public static bool IsWithoutClass(IDataReader memory, ulong methodTable) => memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) && pointer == 0;
+    public static bool IsWithoutClass(IMemoryReader memory, ulong methodTable) => memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) && pointer == 0;
+
+    // Before .NET 7 the chunk keeps how far away its method table is.
+    private static ulong TableOf(IMemoryReader memory, ulong chunk, ulong methodTable) =>
+        memory.ReadPointer(methodTable + ToClass(memory), out _) ? methodTable : chunk + methodTable;
+
+    // Whether a descriptor is one that the runtime keeps for the next DynamicMethod: it leads to what has the method's IL, and that has
+    // no handle to the method's object. Behind the descriptor are the signature, its length, the flags, the name and that pointer.
+    private static bool IsUnusedDynamicMethod(LibraryMemory memory, ulong methodDesc)
+    {
+        ulong pointer = (ulong)memory.PointerSize;
+        ulong signature = methodDesc + sizeof(ulong) + (memory.KeepsCodeData ? pointer : 0);
+        if (!memory.Read(methodDesc + ToMethodKind, out ushort kind) || (kind & Kinds) != Dynamic
+            || !memory.Read(signature + pointer + sizeof(uint), out uint flags) || (flags & (memory.MajorVersion < 7 ? OfProgramBefore7 : OfProgram)) == 0
+            || !memory.ReadPointer(signature + (2 * pointer) + sizeof(ulong), out ulong resolver) || IsNull(resolver))
+        {
+            return false;
+        }
+
+        // Its class's methods, the descriptor, since .NET 10 the table of dynamic methods, and the handle.
+        bool hasTable = memory.MajorVersion is { } version ? version >= 10 : memory.KeepsCodeData;
+        return memory.ReadPointer(resolver + ((hasTable ? 3UL : 2) * pointer), out ulong handle) && IsNull(handle);
+    }
 
     // Whether a method table has a number of virtual methods, but null where the first of its pointers to them is: behind the
     // EEClass, the type arguments and the interfaces.
-    private static bool LacksMethods(IDataReader memory, ulong methodTable) =>
+    private static bool LacksMethods(LibraryMemory memory, ulong methodTable) =>
         memory.Read(methodTable + ToVirtualMethodCount, out ushort count) && count != 0
         && memory.ReadPointer(methodTable + ToClass(memory) + (ulong)(3 * memory.PointerSize), out ulong methods) && IsNull(methods);
 
@@ -115,15 +160,17 @@ internal static class MethodTableCheck
     private static bool IsNull(ulong address) => address is 0 or ulong.MaxValue;
 
     // The EEClass that a method table's pointer leads to: 0 for a pointer to nothing, null when that is not known.
-    private static ulong? ClassAt(IDataReader memory, ulong pointer) =>
-        (pointer & Tag) == LeadsToCell ? null
-        : (pointer & Tag) == 0 || pointer <= Tag ? pointer & ~Tag
-        : memory.ReadPointer((pointer & ~Tag) + ToClass(memory), out ulong eeClass) ? eeClass
+    private static ulong? ClassAt(LibraryMemory memory, ulong pointer) =>
+        (pointer & TagOf(memory)) == LeadsToCell ? null
+        : (pointer & TagOf(memory)) == 0 || pointer <= TagOf(memory) ? pointer & ~TagOf(memory)
+        : memory.ReadPointer((pointer & ~TagOf(memory)) + ToClass(memory), out ulong eeClass) ? eeClass
         : null;
 
+    private static ulong TagOf(LibraryMemory memory) => memory.MajorVersion >= 7 ? 1UL : 3;
+
     // What comes before the pointer: 16 bytes of numbers, and the base type, the module and what the runtime writes to.
-    private static ulong ToClass(IDataReader memory) => (ulong)(16 + (3 * memory.PointerSize));
+    private static ulong ToClass(IMemoryReader memory) => (ulong)(16 + (3 * memory.PointerSize));
 
     // What an EEClass has before the pointer to its method table: what it keeps for COM, and a pointer to what few types have.
-    private static ulong ToTable(IDataReader memory) => (ulong)(2 * memory.PointerSize);
+    private static ulong ToTable(LibraryMemory memory) => (ulong)(2 * memory.PointerSize);
 }

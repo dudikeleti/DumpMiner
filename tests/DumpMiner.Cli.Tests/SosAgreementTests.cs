@@ -47,6 +47,9 @@ public sealed partial class SosAgreementTests
     // ehinfo for this many methods of the stacks per dump at most.
     private const int MaxMethods = 30;
 
+    // What a shell says of a process that signal 11 ended.
+    private const int EndedByNullPointer = 139;
+
     // dumparray for this many elements of each array of structs.
     private const int StructElements = 4;
 
@@ -622,8 +625,6 @@ public sealed partial class SosAgreementTests
         MethodReport[] described = [.. reports.Where(static r => r.Code.Count > 0)];
         string[] gcInfos = described.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. described.Select(static r => $"gcinfo {r.Code[0].Start}")]);
         string[] outputs = withClauses.Length == 0 ? [] : Sos(sos, dump, runtimeDirectory, [.. withClauses.Select(static r => $"ehinfo {r.Address}")]);
-        // Runtimes before .NET 10 store a safe point at the byte before the return address, which the report gives.
-        bool returnKind = Version.Parse(session.Summary.Runtimes[0].Version!.Split('-', 2)[0]).Major < 10;
         int stopPoints = 0;
         foreach ((MethodReport report, string gcInfo) in described.Zip(gcInfos))
         {
@@ -636,13 +637,13 @@ public sealed partial class SosAgreementTests
                 continue;
             }
 
-            // Then "00000032 is a safepoint:" for each safe point, as stored: versions 2 and 3 store the byte before the
-            // return address. An interruptible range starts at "00000033 interruptible" and ends at "00000233 not
+            // Then "00000032 is a safepoint:" for each safe point, the return address also where the runtime stores the byte
+            // before it, as versions up to 3 do. An interruptible range starts at "00000033 interruptible" and ends at "00000233 not
             // interruptible"; ranges that touch print as one.
             string method = report.Method!.Name;
             Assert.Equal(
                 [.. SafePointRow().Matches(gcInfo).Select(static m => (uint)Parse(m.Groups[1].Value))],
-                stops.SafePoints.Select(p => CodeOffset(report, p) - (returnKind ? 1u : 0u)).ToArray());
+                stops.SafePoints.Select(p => CodeOffset(report, p)).ToArray());
             uint[] transitions = [.. InterruptibleRow().Matches(gcInfo).Select(static m => (uint)Parse(m.Groups[1].Value))];
             uint[] ranges = MergeTouching([.. stops.InterruptibleRanges.SelectMany(r => new[] { CodeOffset(report, r.Start), CodeOffset(report, r.End) })]);
             Assert.True(transitions.SequenceEqual(ranges), $"{method}: SOS prints the transitions [{string.Join(' ', transitions.Select(static t => t.ToString("x")))}], DumpMiner read the ranges [{string.Join(' ', stops.InterruptibleRanges.Select(static r => $"{r.Start}-{r.End}"))}]:\n{gcInfo}");
@@ -1066,6 +1067,9 @@ public sealed partial class SosAgreementTests
         Task<string> error = process.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken);
         string output = process.StandardOutput.ReadToEnd();
         Assert.True(process.WaitForExit(TimeSpan.FromMinutes(5)), "dotnet-dump did not finish in 5 minutes.");
+        Assert.SkipWhen(
+            process.ExitCode == EndedByNullPointer && Version.TryParse(Path.GetFileName(runtimeDirectory), out Version? runtime) && runtime.Major < 9,
+            $"SOS ended on {dump}: outside of Windows, the library of .NET 8 follows null pointers that later ones look out for.");
         Assert.True(process.ExitCode == 0, $"dotnet-dump exited with {process.ExitCode}: {error.Result}\n{output}");
 
         string marker = $"Set load path for DAC/DBI to '{runtimeDirectory}'";
@@ -1178,7 +1182,7 @@ public sealed partial class SosAgreementTests
 
     // ehinfo: "EHHandler 0: TYPED catch(System.FormatException) ", then the protected code, the handler and a filter.
     [GeneratedRegex(
-        @"^EHHandler \d+: (?<kind>[A-Z]+) (?:catch\((?<type>.*?)\) )?(?<copy>\((?:duplicate|cloned finally)\))?\s*\n" +
+        @"^EHHandler \d+: (?<kind>[A-Z]+) (?:catch\((?<type>(?s:.*?))\) )?(?<copy>\((?:duplicate|cloned finally)\))?\s*\n" +
         @"Clause:\s+\[(?<tryStart>[0-9a-fA-F`]+), (?<tryEnd>[0-9a-fA-F`]+)\].*\n" +
         @"Handler:\s+\[(?<handlerStart>[0-9a-fA-F`]+), (?<handlerEnd>[0-9a-fA-F`]+)\].*\n" +
         @"(?:Filter:\s+\[(?<filter>[0-9a-fA-F`]+)\])?",

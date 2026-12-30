@@ -202,6 +202,8 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(WithinNextStair), () => WithinNextStair(new Stair(2)), Argument("from", "Stair.Past"), Return("Stair.get_Item").AsKey()),
         Null(nameof(WithinGetter), () => WithinGetter(new Closet(null)), Field("Closet._latch").AsKey()),
         Null(nameof(SummedInTry), () => SummedInTry(Wreath.Closed(), 1), Field("Wreath.Lost").AsKey()),
+        Null(nameof(AfterEither), () => AfterEither(new Wreath { First = new Wreath(), Third = new Wreath() }, null, 1), Argument("other").AsKey()),
+        Null(nameof(AfterEitherOfField), () => AfterEitherOfField(new Wreath { First = new Wreath(), Second = new Wreath() }, 1), Field("Wreath.Lost").AsKey()),
         Null(nameof(ItemOfInlineArray), () => ItemOfInlineArray(Trio.Of(new(), new()), 2), Return("System.Span<T>.get_Item").AsKey()) with { Expression = "trio[at]" },
         Null(nameof(LastOfInlineArray), () => LastOfInlineArray(Trio.Of(new(), new())), ValueSource.Return("<PrivateImplementationDetails>.InlineArrayElementRef").AsKey()) with { Expression = "trio[2]" },
         Null(nameof(ItemOfSegment), () => ItemOfSegment(new Order { Customer = new Customer() }), Return("System.ArraySegment<T>.get_Item").AsKey(), Field("Customer.Name")),
@@ -512,6 +514,30 @@ public sealed class MixedShapes : ShapeSet
 
         total = ring.Second.First.Third.Sum() + total;
         return text + total;
+    }
+
+    // The compiler copies what comes after a condition to the end of each way through it. Nothing is left of the way itself, and the
+    // runtime's map gives the copy to it, as if the way failed.
+    [MethodImpl(OnTheStack)]
+    private static string AfterEither(Wreath ring, Wreath other, int at)
+    {
+        s_text = "" + (at > 5 || ring.First.Number == 7) + other.Sum() + ring.Third.Number;
+        s_text = "" + ring.Lost.Sum();
+        s_text = "" + ring.Lost.Sum();
+        return s_text;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string AfterEitherOfField(Wreath ring, int at)
+    {
+        s_total += ring.Second.Number;
+        s_text = "" + (at > 5 || ring.First.Number == 7) + ring.Lost.Sum() + ring.Second.Number;
+        if (ring.Row is { Count: > 3 })
+        {
+            s_text = "" + ring.Third.Sum();
+        }
+
+        return s_text;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

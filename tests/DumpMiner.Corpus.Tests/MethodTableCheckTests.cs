@@ -28,7 +28,21 @@ public sealed class MethodTableCheckTests
 
     private const int Stacks = 3, FreeRegions = 3, WordsOfStack = 100;
 
+    private const int MaxFiles = 20, WordsOfFile = 1_000;
+
+    private const int MaxObjects = 20_000;
+
+    private const int RandomAddresses = 500;
+
+    private const ulong PlacesOfMethods = 0x1000;
+
+    private const ulong StackBytes = 0x4000;
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
+
+    public static TheoryData<string> CasesOfDelegates => CorpusCase.Ids(static c => c.Scenario == "delegate-kinds");
+
+    public static TheoryData<string> CasesOfOneProgram => CorpusCase.Ids(static c => c.Scenario == "null-callback");
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -38,13 +52,13 @@ public sealed class MethodTableCheckTests
         Assert.SkipWhen(corpusCase.IsNetFramework, "The check is made for the libraries of .NET, on Linux and macOS.");
         using DumpSession session = Open(corpusCase);
         ClrRuntime runtime = session.Runtime!;
-        IDataReader memory = runtime.DataTarget.DataReader;
+        var memory = new LibraryMemory(runtime);
 
         ClrMethod[] methods = [.. Types(runtime).SelectMany(static t => t.Methods).Concat(runtime.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Select(static f => f.Method).OfType<ClrMethod>())
             .Where(static m => m.MethodDesc != 0).DistinctBy(static m => m.MethodDesc)];
 
         Assert.NotEmpty(methods);
-        Assert.Empty(methods.Where(m => !MethodTableCheck.IsPossibleMethod(memory, m.MethodDesc, corpusCase.RuntimeMajorVersion >= 9)).Select(static m => $"{m.MethodDesc:x} {m.Signature}"));
+        Assert.Empty(methods.Where(m => !MethodTableCheck.IsPossibleMethod(memory, m.MethodDesc)).Select(static m => $"{m.MethodDesc:x} {m.Signature}"));
         Assert.Empty(Types(runtime).Where(t => !MethodTableCheck.IsPossible(memory, t.MethodTable)).Select(static t => $"{t.MethodTable:x} {t.DisplayName}"));
     }
 
@@ -69,6 +83,10 @@ public sealed class MethodTableCheckTests
         ulong[] modules = [.. runtime.EnumerateModules().Select(static m => m.Address)];
         Assert.All((ulong[])[.. tables, .. modules, ulong.MaxValue], a => Assert.Null(runtime.GetMethodByHandle(a)));
 
+        // What the library puts first in its copy of these is another address in each process, and leads to a null pointer only at times.
+        var library = new LibraryMemory(runtime);
+        Assert.All(modules, a => Assert.True(library.HasObjectOfRuntime(a)));
+
         // The descriptors of a type's methods can come right behind its method table, so what is there can name one, but no other.
         IEnumerable<ulong> words = [.. Words(tables, WordsOfTable), .. Words(classes, WordsOfClass), .. Words(modules, WordsOfModule)];
         Assert.All(words.Distinct(), a => Assert.Equal(a, runtime.GetMethodByHandle(a)?.MethodDesc ?? a));
@@ -82,6 +100,192 @@ public sealed class MethodTableCheckTests
             a => Assert.Null(ClrCode.MethodDescribedAt(runtime, a)));
 
         IEnumerable<ulong> Words(ulong[] starts, int count) => starts.SelectMany(s => Enumerable.Range(0, count).Select(i => s + ((ulong)i * pointer)));
+    }
+
+    /// <summary>Where the dump lacks what a module's file was mapped to, the library reads the file.</summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void An_address_in_a_modules_file_names_no_method_and_no_type(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, "An image that ngen made has records of the runtime.");
+        using DumpSession session = Open(corpusCase);
+        ClrRuntime runtime = session.Runtime!;
+        IDataReader dump = runtime.DataTarget.DataReader;
+        var memory = new LibraryMemory(runtime);
+        Assert.True(memory.ReadsFiles);
+
+        ulong[] addresses = [.. from module in runtime.EnumerateModules().Where(static m => m.ImageBase != 0 && m.Size != 0).Take(MaxFiles)
+            from word in Enumerable.Range(0, WordsOfFile)
+            let address = (module.ImageBase + (module.Size / WordsOfFile * (ulong)word)) & ~(ulong)(dump.PointerSize - 1)
+            where !dump.ReadPointer(address, out _) && memory.ReadPointer(address, out _)
+            select address];
+
+        Assert.SkipWhen(addresses.Length == 0, "The dump has all of its modules' files, or this machine none of them.");
+        Assert.All(addresses, a => Assert.Null(runtime.GetMethodByHandle(a)));
+        Assert.All(addresses, a => Assert.Null(runtime.GetTypeByMethodTable(a)));
+    }
+
+    /// <summary>
+    /// ClrMD goes from each type to its base type, and would end the process at one that leads back to itself. An object whose fields all
+    /// hold the object looks like the method table of such a type.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void No_object_is_taken_for_a_type_that_is_its_own_base_type(string id)
+    {
+        using DumpSession session = Open(CorpusCase.Load(id));
+        ClrRuntime runtime = session.Runtime!;
+
+        Assert.All(runtime.Heap.EnumerateObjects().Take(MaxObjects).Select(static o => o.Address).ToArray(), a => Assert.NotEqual(a, runtime.GetTypeByMethodTable(a)?.BaseType?.MethodTable));
+    }
+
+    [Theory]
+    [MemberData(nameof(CasesOfOneProgram))]
+    public void A_type_whose_base_types_lead_back_to_it_is_none(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        string folder = Directory.CreateTempSubdirectory("dumpminer-types-").FullName;
+        try
+        {
+            string copy = Path.Combine(folder, "dump.dmp");
+            File.Copy(corpusCase.DumpPath, copy);
+            ulong[] tables, chosen;
+            using (DumpSession session = Open(corpusCase))
+            {
+                ClrType[] types = [.. Types(session.Runtime!)];
+                HashSet<ulong> bases = [.. types.Select(static t => t.BaseType?.MethodTable ?? 0)];
+                tables = [.. types.Select(static t => t.MethodTable)];
+                chosen = [.. types.Where(t => t.BaseType is not null && !bases.Contains(t.MethodTable)).Select(static t => t.MethodTable).Take(3)];
+            }
+
+            // The first is its own base type, and the other two are each other's. The pointer comes behind 16 bytes of numbers.
+            ulong[] parents = [chosen[0], chosen[2], chosen[1]];
+            foreach ((ulong table, ulong parent) in chosen.Zip(parents))
+            {
+                DumpMemory.Write(copy, table + 16, parent);
+            }
+
+            using DumpSession changed = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+            Assert.Equal(chosen, tables.Where(t => changed.Runtime!.GetTypeByMethodTable(t) is null));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// The runtime makes places for many DynamicMethods at once, and uses that of one that is gone again. The library follows null in
+    /// those that no method has.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_place_for_a_dynamic_method_that_no_method_has_is_no_method(string id)
+    {
+        using DumpSession session = Open(CorpusCase.Load(id));
+        ClrRuntime runtime = session.Runtime!;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        ulong[] methods = [.. runtime.Heap.EnumerateObjects().Where(static o => o.Type?.Name == "System.Reflection.Emit.DynamicMethod")
+            .Select(static o => o.ReadObjectField("_methodHandle")).Where(static h => !h.IsNull)
+            .Select(h => memory.ReadPointer(h.ReadValueTypeField("m_value").Address)).Distinct()];
+        Assert.SkipWhen(methods.Length == 0, $"{id} has no dynamic method that has code.");
+        var library = new LibraryMemory(runtime);
+        Assert.All(methods, m => Assert.True(MethodTableCheck.IsPossibleMethod(library, m)));
+
+        int unused = 0;
+        foreach (ulong chunk in methods.Select(m => MethodTableCheck.ChunkOf(memory, m)!.Value).Distinct())
+        {
+            for (ulong place = chunk; place < chunk + PlacesOfMethods; place += (ulong)memory.PointerSize)
+            {
+                if (MethodTableCheck.ChunkOf(memory, place) == chunk && !MethodTableCheck.IsPossibleMethod(library, place))
+                {
+                    unused++;
+                    Assert.Null(runtime.GetMethodByHandle(place));
+                }
+            }
+        }
+
+        Assert.NotEqual(0, unused);
+    }
+
+    /// <summary>
+    /// What the runtime writes to call a delegate that has several targets is on the stack of each event that is being raised. To map
+    /// it to IL, the library looks for a slot that it has not got.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CasesOfDelegates))]
+    public void The_code_that_calls_several_targets_has_no_map_to_IL(string id)
+    {
+        using DumpSession session = Open(CorpusCase.Load(id));
+        ClrRuntime runtime = session.Runtime!;
+        ClrMethod[] callers = [.. runtime.Heap.EnumerateObjects().Where(static o => o.Type is { } type && ClrDelegates.Layout(type) is { } layout && ClrDelegates.InvocationCount(o, layout) > 1)
+            .Select(o => ClrCode.MethodAt(runtime, (ulong)o.ReadField<nint>("_methodPtr"))).OfType<ClrMethod>().Where(static m => m.NativeCode != 0).DistinctBy(static m => m.MethodDesc)];
+        Assert.SkipWhen(callers.Length == 0, $"{id} lacks what the delegates lead to.");
+        Assert.Contains(callers, static m => !ClrCode.HasInstances(m));
+
+        Assert.All(callers, m =>
+        {
+            Assert.Null(session.Dac!.IlOffset(m.NativeCode));
+            Assert.Empty(ClrCode.ILMapOf(m));
+            Assert.Empty(MethodReport.Read(session, m.NativeCode).ILToNative);
+        });
+
+        // A method of a generic type that the program wrote has one.
+        Assert.All(runtime.Threads.SelectMany(static t => t.EnumerateStackTrace()).Select(static f => f.Method).OfType<ClrMethod>().Where(static m => (m.MetadataToken & 0xFFFFFF) != 0),
+            static m => Assert.True(ClrCode.HasInstances(m)));
+    }
+
+    /// <summary>
+    /// A person can give any address, and so can a word that is read for one. Each process has its records elsewhere, so each new corpus
+    /// asks for others.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Any_address_can_be_asked_for(string id)
+    {
+        using DumpSession session = Open(CorpusCase.Load(id));
+        ClrRuntime runtime = session.Runtime!;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        var lookup = new AddressLookup(runtime, session.Dac, session.MemoryMap);
+        var random = new Random(RandomAddresses);
+
+        // As many of each kind: the runtime has a hundred heaps, and few stacks.
+        MemoryRange[][] kinds = [.. runtime.EnumerateClrNativeHeaps().Select(static h => (Kind: h.Kind.ToString(), h.MemoryRange))
+            .Concat(runtime.Heap.Segments.Select(static s => (Kind: nameof(ClrSegment), s.ObjectRange)))
+            .Concat(StackBounds.Read(runtime).Values.Select(static s => (Kind: nameof(StackBounds), new MemoryRange(s.Base - StackBytes, s.Base))))
+            .Concat(memory.EnumerateModules().Where(static m => m.ImageSize > 0).Select(static m => (Kind: nameof(ModuleInfo), new MemoryRange(m.ImageBase, m.ImageBase + (ulong)m.ImageSize))))
+            .Where(static a => a.Item2.Length > (ulong)sizeof(ulong)).GroupBy(static a => a.Kind, static (_, areas) => areas.Select(static a => a.Item2).ToArray())];
+
+        for (int i = 0; i < RandomAddresses; i++)
+        {
+            MemoryRange[] areas = kinds[random.Next(kinds.Length)];
+            MemoryRange area = areas[random.Next(areas.Length)];
+            ulong address = (area.Start + (ulong)random.NextInt64((long)area.Length)) & ~(ulong)(memory.PointerSize - 1);
+
+            // What is there can lead to something else, and that again.
+            for (int steps = random.Next(3); steps > 0 && memory.ReadPointer(address, out ulong next) && next != 0; steps--)
+            {
+                address = next;
+            }
+
+            _ = lookup.At(address).Count();
+            Ask<UnknownMethodException>(() => MethodReport.Read(session, address));
+            Ask<UnknownObjectException>(() => ObjectReport.Read(session, address, new ObjectOptions(), TestContext.Current.CancellationToken));
+            Ask<UnknownTypeException>(() => RuntimeReport.ReadType(session, Hex.Address(address), TestContext.Current.CancellationToken));
+        }
+
+        // Most are none of these.
+        static void Ask<TUnknown>(Action read)
+            where TUnknown : Exception
+        {
+            if (Record.Exception(read) is { } exception)
+            {
+                Assert.IsAssignableFrom<TUnknown>(exception);
+            }
+        }
     }
 
     private static DumpSession Open(CorpusCase corpusCase) => DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);

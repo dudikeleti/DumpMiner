@@ -324,7 +324,7 @@ internal sealed unsafe class DacProcess : IDisposable
     {
         lock (_lock)
         {
-            if (_process == 0)
+            if (_process == 0 || !HasInstances(known))
             {
                 return [];
             }
@@ -1606,10 +1606,31 @@ internal sealed unsafe class DacProcess : IDisposable
         return ((delegate* unmanaged<nint, ulong, FieldDescData*, int>)(*(nint**)sos)[GetFieldDescData])(sos, field, &data) == S_OK ? data : null;
     }
 
+    // Whether the library can go through the instances of the method whose code is at an address: see MethodTableCheck.
+    private bool HasInstances(ulong address)
+    {
+        if (Interface(ISOSDacInterface) is not (not 0 and var sos))
+        {
+            return true;
+        }
+
+        try
+        {
+            ulong methodDesc;
+            return ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)sos)[GetMethodDescPtrFromIP])(sos, address, &methodDesc) != S_OK
+                || methodDesc == 0 || MethodTableCheck.HasInstances(_reader, methodDesc);
+        }
+        finally
+        {
+            ReleaseInstance(sos);
+        }
+    }
+
     /// <summary>
     /// The slots of the method table at <paramref name="methodTable"/>, as SOS's <c>dumpmt -md</c> lists them: those of
     /// its virtual table, then the methods it introduces, each with the method descriptor and the address the runtime
-    /// calls; null when the library cannot list them.
+    /// calls; null when the library cannot list them. Libraries before .NET 9 give the descriptor only where the address is
+    /// in compiled code; <see cref="WithMethod"/> takes one that is found another way.
     /// </summary>
     /// <param name="methodTable">The method table.</param>
     /// <param name="methods">How many methods the method table has, which libraries before .NET 9 list by slot number.</param>
@@ -1662,6 +1683,27 @@ internal sealed unsafe class DacProcess : IDisposable
                 }
 
                 return slots;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>A slot whose method descriptor the library did not give, with what it tells of the method at <paramref name="methodDesc"/>.</summary>
+    public DacSlot WithMethod(DacSlot slot, ulong methodDesc)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return slot;
+            }
+
+            try
+            {
+                return Described(sos, slot.Slot, slot.Entry, methodDesc, slot.Token);
             }
             finally
             {
@@ -1875,7 +1917,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
     // DacpMethodTableData.
     [StructLayout(LayoutKind.Sequential)]
-    private struct MethodTableData
+    internal struct MethodTableData
     {
         public int IsFree;
         public ulong Module;

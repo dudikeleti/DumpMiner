@@ -263,9 +263,11 @@ public sealed record RuntimeReport
         ModuleInfo self = runtime.ClrInfo.ModuleInfo;
         ulong selfSize = ModuleImage.Size(self, runtime.DataTarget.DataReader, map: null);
         List<RuntimeSlot> listed = new(slots.Count);
-        foreach (DacSlot slot in slots)
+        foreach (DacSlot given in slots)
         {
-            ClrMethod? method = slot.MethodDesc == 0 ? null : runtime.GetMethodByHandle(slot.MethodDesc);
+            // An entry can lead to a stub, which jumps to the method or has it compiled first.
+            ClrMethod? method = given.MethodDesc != 0 ? runtime.GetMethodByHandle(given.MethodDesc) : ClrCode.MethodAt(runtime, given.Entry);
+            DacSlot slot = given.MethodDesc == 0 && method is not null ? dac.WithMethod(given, method.MethodDesc) : given;
             listed.Add(new RuntimeSlot(
                 slot.Slot is { } number ? (int)number : null,
                 slot.Entry == 0 ? null : Hex.Address(slot.Entry),

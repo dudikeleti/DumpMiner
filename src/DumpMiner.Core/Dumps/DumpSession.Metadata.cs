@@ -135,7 +135,7 @@ public sealed partial class DumpSession
     }
 
     // ClrMD reads the file version of a Linux runtime as 0.0; the shared framework folder names the product version.
-    private static int? MajorVersion(ClrInfo clr) =>
+    internal static int? MajorVersion(ClrInfo clr) =>
         Version.TryParse(ProductVersion(clr.ModuleInfo.FileName)?.Split('-', 2)[0], out Version? product) ? product.Major
         : clr.Version is { Major: > 0 } file ? file.Major
         : null;
