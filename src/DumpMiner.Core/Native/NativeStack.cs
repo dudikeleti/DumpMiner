@@ -50,15 +50,14 @@ internal static class NativeStack
     {
         var stack = new StackMemory(memory);
         HashSet<ulong> managedStackPointers = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.StackPointer)];
-        // ClrMD finds no method for the code of a dynamic method, such as a compiled regular expression's, which lies
-        // outside every module; the runtime's walk lists its frames all the same, at that code.
         HashSet<ulong> managedInstructions = [.. frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).Select(f => f.InstructionPointer)];
-        // A call to a method goes through its precode, a stub of the runtime in no module that jumps to the method's code,
-        // or to the runtime to compile it, and keeps nothing on the stack. ClrMD names the method at a precode's address
-        // as if it were the method's code, and its lookup there can crash the runtime's library, so a precode is told
-        // apart first.
-        bool IsManaged(ulong address) =>
-            managedInstructions.Contains(address) || runtime is not null && !ClrCode.InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null;
+        bool IsManaged(ulong address) => managedInstructions.Contains(address) || runtime is not null && ClrCode.IsCompiledCode(runtime, address);
+
+        // A thread stops in the runtime's write barrier as managed code stores a reference in an object: the barrier has
+        // no unwind information and keeps nothing on the stack, so the code that called it is on top of it.
+        bool InWriteBarrier(X64Registers registers) =>
+            runtime is not null && registers.RipIsExact
+            && stack.TryReadPointer(registers.StackPointer, out ulong caller) && IsManaged(caller) && ClrCode.InRuntimeCopy(runtime, memory, registers.Rip);
 
         List<(X64Registers Registers, NativeFrameSource Source, int After)> starts = [];
         byte[] buffer = new byte[Marshal.SizeOf<AMD64Context>()];
@@ -156,10 +155,10 @@ internal static class NativeStack
                 }
 
                 UnwindStep step;
-                if (module is null && (runtime is not null && ClrCode.InPrecodeHeap(runtime, ip) || modules.InImageExtension(ip)))
+                if (module is null && (runtime is not null && ClrCode.InPrecodeHeap(runtime, ip) || modules.InImageExtension(ip) || InWriteBarrier(registers)))
                 {
-                    // A thread stopped in a precode, as when it called a method that was not compiled yet, or in Control
-                    // Flow Guard's check of an indirect call.
+                    // A thread stopped in a precode, as when it called a method that was not compiled yet, in Control Flow
+                    // Guard's check of an indirect call, or in the runtime's write barrier.
                     step = UnwindStep.ReturnAddress(registers.Clone(), stack, NativeFrameSource.LeafFunction);
                 }
                 else if (module is null)

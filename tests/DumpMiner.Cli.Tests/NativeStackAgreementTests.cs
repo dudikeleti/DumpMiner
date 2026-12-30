@@ -74,14 +74,16 @@ public sealed partial class NativeStackAgreementTests
         // runtime's stub that a call to a method goes through, is in no module, and the runtime names the method at its
         // address as if it were the method's code; it keeps nothing on the stack, so debuggers unwind it. Neither is the
         // page Windows maps right after ntdll's image, with Control Flow Guard's check of an indirect call.
-        MemoryRange[] precodes = [.. session.Runtime?.EnumerateClrNativeHeaps()
-            .Where(h => h.Kind is NativeHeapKind.FixupPrecodeHeap or NativeHeapKind.NewStubPrecodeHeap).Select(h => h.MemoryRange) ?? []];
+        MemoryRange[] Heaps(params NativeHeapKind[] kinds) => [.. session.Runtime?.EnumerateClrNativeHeaps().Where(h => kinds.Contains(h.Kind)).Select(h => h.MemoryRange) ?? []];
+        MemoryRange[] precodes = Heaps(NativeHeapKind.FixupPrecodeHeap, NativeHeapKind.NewStubPrecodeHeap);
+        MemoryRange[] dynamicCode = Heaps(NativeHeapKind.HostCodeHeap);
         ulong afterNtdll = modules.FirstOrDefault(m => windows && m.FileName.EndsWith("ntdll.dll", StringComparison.OrdinalIgnoreCase)) is { } ntdll ? ntdll.ImageBase + (ulong)ntdll.ImageSize : ulong.MaxValue;
+        bool IsManaged(ulong address) => dynamicCode.Any(h => h.Contains(address)) || session.Runtime?.GetMethodByInstructionPointer(address) is not null;
         bool IsNative(ulong address) =>
             precodes.Any(p => p.Contains(address))
             || address >= afterNtdll && address - afterNtdll < 0x1000
             || (modules.Any(m => address >= m.ImageBase && address < m.ImageBase + (ulong)m.ImageSize) || threads.Any(t => t.KnownCode.Contains(address)))
-                && session.Runtime?.GetMethodByInstructionPointer(address) is null;
+                && !IsManaged(address);
 
         int compared = 0;
         byte[] context = new byte[Marshal.SizeOf<AMD64Context>()];
@@ -95,9 +97,14 @@ public sealed partial class NativeStackAgreementTests
                 thread.Frames[0] = (MemoryMarshal.Read<AMD64Context>(context).Rip, thread.Frames[0].StackPointer);
             }
 
+            // The runtime runs its write barrier in memory of no module, where a debugger takes the return address on top of
+            // the stack for the caller. It calls nothing, so only the frame a thread stopped in can be there.
+            bool IsNativeFrame((ulong InstructionPointer, ulong StackPointer) frame) =>
+                IsNative(frame.InstructionPointer) || frame == thread.Frames[0] && !IsManaged(frame.InstructionPointer);
+
             // Where the runtime's walk lists no managed frame, as for a thread whose stack overflowed on Windows or that
-            // stopped in a precode, native unwinding ends at the first managed code: DumpMiner does not unwind code the
-            // runtime compiled, and the runtime gives no registers past it.
+            // stopped in a precode or in the write barrier, native unwinding ends at the first managed code: DumpMiner does
+            // not unwind code the runtime compiled, and the runtime gives no registers past it.
             bool listsManagedCode = frames.Any(f => f.Kind == FrameKind.Managed);
             bool endsAtManagedCode = !listsManagedCode && frames.Any(f => f.UnwindNote == UnwindNote.ManagedCodeNotListed);
             (ulong, ulong)[] expected;
@@ -107,13 +114,13 @@ public sealed partial class NativeStackAgreementTests
             {
                 // Every native frame up to the managed frame, if any, past which DumpMiner says it finds no caller.
                 ulong end = frames.FirstOrDefault(f => f.UnwindNote == UnwindNote.NoCallerRegisters) is { } last ? Convert.ToUInt64(last.StackPointer, 16) : ulong.MaxValue;
-                expected = [.. thread.Frames.Where(f => f.StackPointer < end && IsNative(f.InstructionPointer))];
+                expected = [.. thread.Frames.Where(f => f.StackPointer < end && IsNativeFrame(f))];
                 actual = [.. frames.Where(f => f.Kind == FrameKind.Native).Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
                 scope = end == ulong.MaxValue ? "every frame" : $"up to managed frame at 0x{end:x}";
             }
             else
             {
-                expected = [.. thread.Frames.TakeWhile(f => IsNative(f.InstructionPointer))];
+                expected = [.. thread.Frames.TakeWhile(IsNativeFrame)];
                 bool whole = thread.Outermost && expected.Length == thread.Frames.Count;
                 actual = [.. frames.TakeWhile(f => whole || f.Kind != FrameKind.Managed).Where(f => f.Kind == FrameKind.Native)
                     .Select(f => (Convert.ToUInt64(f.InstructionPointer, 16), Convert.ToUInt64(f.StackPointer, 16)))];
@@ -128,10 +135,11 @@ public sealed partial class NativeStackAgreementTests
             // Every walk ends where the thread started, at managed code the runtime lists, or at a managed frame native
             // code called: on the corpus, nothing stops it early. Only where the runtime's walk lists no managed frame
             // can unwinding reach managed code the runtime does not list: the code that overflowed, the exception
-            // dispatcher's caller, or the code that called a precode. The debugger's next frame is that code too.
+            // dispatcher's caller, or the code that called a precode or the write barrier. The debugger's next frame is that
+            // code too.
             bool CallsManagedCode(ThreadFrame frame) =>
                 thread.Frames.IndexOf((Convert.ToUInt64(frame.InstructionPointer, 16), Convert.ToUInt64(frame.StackPointer, 16))) is var at and >= 0
-                && at + 1 < thread.Frames.Count && session.Runtime?.GetMethodByInstructionPointer(thread.Frames[at + 1].InstructionPointer) is not null;
+                && at + 1 < thread.Frames.Count && IsManaged(thread.Frames[at + 1].InstructionPointer);
             Assert.All(frames, f => Assert.True(
                 f.UnwindNote is null or UnwindNote.NoCallerRegisters || f.UnwindNote == UnwindNote.ManagedCodeNotListed && !listsManagedCode && CallsManagedCode(f),
                 $"OS thread {thread.Id}, frame {f.Index} ({f.Name}): {f.UnwindNote}"));

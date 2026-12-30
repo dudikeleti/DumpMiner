@@ -364,8 +364,7 @@ internal sealed class CrashSite(DumpSession? session, HeapState heap)
     }
 
     // Code the JIT compiler made lies in no module; a crash there is not in native code.
-    private bool IsManaged(ulong address) =>
-        session?.Runtime is { } runtime && !ClrCode.InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null;
+    private bool IsManaged(ulong address) => session?.Runtime is { } runtime && ClrCode.IsCompiledCode(runtime, address);
 
     private static NativeCodeLocation Location(ulong address, NativeModule? module, NativeSymbol? symbol)
     {
