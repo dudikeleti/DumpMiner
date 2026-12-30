@@ -20,15 +20,18 @@ else dotnet "$h/DumpMiner.Corpus.Tests.dll" "$t/c/$c/$1.dmp" "$d/$c/dump.dmp" $2
 $cli eval "$d" --format json > "$t/$m.$3.json" 2> "$d.err"; $py probe/fuzz/ev.py "$t/$m.$3.json" "$t/k.json" "$g $s $f $m $3" | cut -c1-600 > "$d.ev"; cat "$d.ev"
 why "$d/$c/dump.dmp" "$d.ev" "$d.err"; [ -n "${4:-}" ] || saw "$d" "$d.ev"; rm -r "$d"; }
 while [ $# -ge 3 ]; do g=$1; s=$2; f=$3; shift 3; rm -rf "$t"; mkdir -p "$t"; echo "== $g $s $f $SECONDS"
+rt=; [ $f != net9.0 ] || { f=net8.0; rt=9; } # the build for .NET 8 on the runtime of .NET 9
 gc=0; [ $((s % 2)) = 0 ] || gc=400000 # an odd round collects garbage between the crashes and the dump, also where the processor's cache is large
 $py probe/fuzz/$g.py $s 300 corpus/DumpMiner.CrashPrograms/Shapes/FuzzShapes.cs "$t/k.json"
 b="-f $f"; [ $f != net11.0-runtime-async ] || b="-f net11.0 -p:RuntimeAsyncBuild=true"; dotnet build corpus/DumpMiner.Corpus -c Release --no-restore $b -v q -p:TreatWarningsAsErrors=false -p:LangVersion=preview -p:RunAnalyzers=false -p:EnforceCodeStyleInBuild=false > "$t/build.txt" 2>&1 || { grep " error " "$t/build.txt" | sort -u | head -5 | cut -c1-300; continue; }
+[ -z "$rt" ] || sed -i 's/"version": "8.0.0"/"version": "9.0.0"/' corpus/DumpMiner.Corpus/bin/Release/net8.0/*.runtimeconfig.json
 j=
 for m in release debug optimized hot; do c=crash-shapes-$m.$f
 DOTNET_GCgen0size=$gc DOTNET_DefaultStackSize=40000 dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$t/c" --framework $f --scenario crash-shapes-$m > "$t/gen.txt" 2>&1 || head -5 "$t/gen.txt" | cut -c1-300
+[ -z "$rt" ] || echo "runtime $($cli analyze "$t/c/$c/dump.dmp" --rule DM0013 --format json 2> /dev/null | grep '"version"' | sed -n 2p)"
 if [ "$RUNNER_OS" = Linux ]; then
 [ -f "$t/c/$c/dump.mini.dmp" ] || { echo "no dump of $m"; continue; }
-case $f in net8.0) w=code,later;; *) w=code;; esac
+case $f$rt in net8.0) w=code,later;; *) w=code;; esac
 one dump none dump > "$t/o1" & one dump.mini none dump.mini > "$t/o2" & one dump $w dump-part > "$t/o3" & wait
 one dump.mini $w mini-part > "$t/o4" & one dump.mini $w,cells,fields mini-fields > "$t/o5" & one dump.mini $w,basics mini-basics > "$t/o6" & one dump mix mix > "$t/ob" & wait
 one dump $w,il dump-nofile nofile > "$t/o7" & one dump il whole-nofile nofile > "$t/o8" & one dump.mini none mini-nofile nofile > "$t/o9" & one dump.mini $w,maps mini-maps > "$t/oa" & wait
