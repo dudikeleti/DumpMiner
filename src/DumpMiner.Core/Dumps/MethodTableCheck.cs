@@ -16,6 +16,9 @@ namespace DumpMiner.Dumps;
 /// <item>The method table of the heap's free space has no <c>EEClass</c>, which the library asks for the number of fields.</item>
 /// <item>The types that hold what an async method keeps while it waits, which .NET 11 makes as it compiles the method, have the
 /// number of methods of their base type but none of the methods, and the library looks one up there.</item>
+/// <item>From a method's descriptor it goes to the record on the method's code, from there to that on the versions of the code,
+/// and for each version back to a descriptor. What follows a type in the runtime's memory can look like a descriptor and lead
+/// to records of others.</item>
 /// </list>
 /// </summary>
 internal static class MethodTableCheck
@@ -59,7 +62,7 @@ internal static class MethodTableCheck
     /// <summary>
     /// False when the memory at <paramref name="methodDesc"/> cannot be the descriptor of a method. The library takes it for one, and
     /// checks the method table that it gets to from there as it does any other. Then it reads where a call to the method goes until
-    /// the method is compiled, which the runtime has for all of them.
+    /// the method is compiled, which the runtime has for all of them, and the versions of its code, whose record names the method.
     /// </summary>
     /// <param name="memory">The memory of the dump.</param>
     /// <param name="methodDesc">The address that was given for a descriptor.</param>
@@ -76,14 +79,16 @@ internal static class MethodTableCheck
             return true;
         }
 
-        bool lacksEntry = keepsCodeData
-            ? memory.Read(methodDesc + 3, out byte flags) && (flags & HasTemporaryEntry) != 0 && memory.ReadPointer(methodDesc + sizeof(ulong), out ulong codeData) && IsNull(codeData)
+        bool isOther = keepsCodeData
+            ? memory.ReadPointer(methodDesc + sizeof(ulong), out ulong codeData) && (IsNull(codeData)
+                ? memory.Read(methodDesc + 3, out byte flags) && (flags & HasTemporaryEntry) != 0
+                : memory.ReadPointer(codeData, out ulong versions) && !IsNull(versions) && memory.ReadPointer(versions, out ulong owner) && owner != methodDesc)
             // One address for all methods of the chunk, right before it.
             : memory.ReadPointer(chunk - (ulong)memory.PointerSize, out ulong entries) && IsNull(entries);
 
         // Before .NET 7 the chunk keeps how far away its method table is.
         ulong table = memory.ReadPointer(methodTable + ToClass(memory), out _) ? methodTable : chunk + methodTable;
-        return !lacksEntry && !LacksMethods(memory, table) && IsPossible(memory, table);
+        return !isOther && !LacksMethods(memory, table) && IsPossible(memory, table);
     }
 
     /// <summary>
