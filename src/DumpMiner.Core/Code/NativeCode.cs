@@ -457,21 +457,19 @@ internal sealed class NativeCode
     }
 
     /// <summary>
-    /// Whether what an instruction puts in a register can be used after it. Code that leaves the method, for another one or
-    /// for a part that is not known, can use what any register holds.
+    /// Whether the code that is known uses what an instruction puts in a register. Where it leaves the method, for another one or
+    /// for a part that is not known, no use is seen.
     /// </summary>
-    public bool IsUsed(int index, int register)
+    /// <param name="index">The instruction.</param>
+    /// <param name="register">The register.</param>
+    /// <param name="returns">Whether the method returns something in a register that holds no fraction.</param>
+    public bool IsUsed(int index, int register, bool returns)
     {
         HashSet<int> seen = [index];
         Stack<int> next = new([index]);
         while (next.TryPop(out int at))
         {
-            if (Instructions[at].FlowControl == FlowControl.Return && register is not (Rax or Rdx))
-            {
-                continue;
-            }
-
-            if (_after[at].Count == 0 || (!IsWhole && Instructions[at].FlowControl == FlowControl.ConditionalBranch && _after[at].Count == 1))
+            if (Instructions[at].FlowControl == FlowControl.Return && returns && register is (Rax or Rdx))
             {
                 return true;
             }

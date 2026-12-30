@@ -267,7 +267,8 @@ internal sealed class FaultingValueFinder
 
         Native = native?.Pointer.WhenMissing();
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
-        int size = at == 0 && frame.NativeFlow is { } stopped ? stopped.AccessSize : 0;
+        bool returns = frame.Flow?.Method.Member is not ({ ReturnsNothing: true } or { ValueType.Kind: ClrElementType.Float or ClrElementType.Double });
+        int size = at == 0 && frame.NativeFlow is { } stopped ? stopped.AccessSize(returns) : 0;
         List<FaultingCandidate> uses = Search(failing, at, native is not null, Uses);
 
         // Whatever the method uses the pointer for: an argument that came in the register is null.

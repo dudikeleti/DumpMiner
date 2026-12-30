@@ -792,7 +792,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         ILField moved = field with { Target = element };
         return Holder(place, element.Array, start, depth) is not (> Agreement.Contradicts and var held) ? Agreement.Contradicts
             : expressions.OffsetOf(place, moved) is not { } inside ? Gap
-            : distance - ElementsOffset - offset - inside is not 0 and var away ? expressions.SizeOf(place, moved) is { } size && away % size != 0 ? Agreement.Contradicts : Agreement.Unknown
+            : distance - StartOf(element) - offset - inside is not 0 and var away ? expressions.SizeOf(place, moved) is { } size && away % size != 0 ? Agreement.Contradicts : Agreement.Unknown
             : held;
     }
 
@@ -900,7 +900,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             return Holder(place, element.Array, array, depth) == Agreement.Contradicts ? Agreement.Contradicts : Agreement.Fits;
         }
 
-        if (value.Index is null && value.Displacement < ElementsOffset)
+        if (value.Index is null && value.Displacement < StartOf(element))
         {
             // A field of an object; but a loop may move a pointer from element to element.
             return value is { Displacement: > 0, Base.Kind: NativeValueKind.Loaded or NativeValueKind.Passed or NativeValueKind.Returned } ? Agreement.Contradicts : Agreement.Unknown;
@@ -915,6 +915,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         bool IsOther() => element.Indexes is [var index] && expressions.Simplify(place.With(index)).Expression is ILConstant { Value: long number } && value.Displacement - ElementsOffset is var distance
             && (place.Scope.Flow.Method.Operations[element.At].Code == OpCodes.Ldelem_Ref ? distance != number * sizeof(ulong) : number == 0 ? distance != 0 : distance == 0 || distance % number != 0);
     }
+
+    // How far into an array its elements start: one of several dimensions has the length and the first number of each before them.
+    private static int StartOf(ILElement element) => ElementsOffset + (element.Indexes.Length > 1 ? element.Indexes.Length * 2 * sizeof(int) : 0);
 
     // Where a pointer that a loop moves started: an object and how far into it.
     private static (NativeValue From, long Distance)? Start(NativeValue? pointer)
