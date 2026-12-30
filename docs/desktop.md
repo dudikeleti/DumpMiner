@@ -92,10 +92,12 @@ status says "Partly measured." and the parts are listed, the empty ones as
 empty. The second part names the owner that keeps the most alive and its share
 of the live heap, then draws the owners as a treemap: each a rectangle as large
 as the bytes it keeps alive, inside the owner that holds it, beside that owner's
-own objects and what owners not listed keep alive through it, next to the bytes
-several roots keep alive together and those of owners not listed. Every rectangle
+own objects and what owners not listed keep alive through it. What the other owners
+not listed keep alive has two rectangles, one for what only several roots together
+keep alive, so that every live byte is drawn once. Every rectangle
 is named, in it or, when it is too small, in a line under the drawing; an
-owner at the top also names its root, such as a static field, and a name lists the
+owner at the top also names its root, such as a static field, or says that several
+roots keep it, and a name lists the
 objects of its type. When one chain of owners keeps nearly everything alive,
 the drawing is only as high as the chain's names, rather than a block inside
 a block. The bar's parts, the list's bars and the treemap are drawn in colors of

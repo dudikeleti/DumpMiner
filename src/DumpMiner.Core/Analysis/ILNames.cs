@@ -20,7 +20,7 @@ internal sealed class ILNames(MetadataReader? metadata, int methodToken) : ISign
 
     public static string Token(int token) => $"0x{token:x8}";
 
-    /// <summary>Names the type a type definition, reference or specification token names.</summary>
+    /// <summary>Names the type a type definition, reference or specification token names; the token when the metadata lacks it.</summary>
     public string Type(EntityHandle handle)
     {
         if (metadata is null || handle.IsNil)
@@ -28,13 +28,20 @@ internal sealed class ILNames(MetadataReader? metadata, int methodToken) : ISign
             return Token(MetadataTokens.GetToken(handle));
         }
 
-        return handle.Kind switch
+        try
         {
-            HandleKind.TypeDefinition => DefinitionName((TypeDefinitionHandle)handle),
-            HandleKind.TypeReference => ReferenceName((TypeReferenceHandle)handle),
-            HandleKind.TypeSpecification => metadata.GetTypeSpecification((TypeSpecificationHandle)handle).DecodeSignature(this, null),
-            _ => Token(MetadataTokens.GetToken(handle)),
-        };
+            return handle.Kind switch
+            {
+                HandleKind.TypeDefinition => DefinitionName((TypeDefinitionHandle)handle),
+                HandleKind.TypeReference => ReferenceName((TypeReferenceHandle)handle),
+                HandleKind.TypeSpecification => metadata.GetTypeSpecification((TypeSpecificationHandle)handle).DecodeSignature(this, null),
+                _ => Token(MetadataTokens.GetToken(handle)),
+            };
+        }
+        catch (BadImageFormatException)
+        {
+            return Token(MetadataTokens.GetToken(handle));
+        }
     }
 
     /// <summary>Names the operand of an instruction that takes a token, as IL assembly writes it.</summary>

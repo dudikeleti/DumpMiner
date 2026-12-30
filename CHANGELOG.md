@@ -75,6 +75,12 @@ and this project adheres to
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
   the method that awaits it, and named the thread that blocks 100 times.
+- The desktop app's Memory page drew what several roots together keep alive twice
+  in the graph of what keeps the objects alive: in the owners listed for it, and
+  again in a rectangle of its own. So every other rectangle was too small, and the
+  one for owners not listed could be missing. That rectangle now stands only for
+  what is not listed, and an owner that several roots keep says so. The list, the
+  command-line tool and the MCP server were right.
 - A symbol download that failed for a moment, because the connection was refused
   or cut or the server was busy, is tried a second time. Until now the report
   went on without that file, and could miss what only the file tells.
@@ -91,6 +97,11 @@ and this project adheres to
   now says that managed code called it, which .NET's own walk of the thread does
   not list. Code of a dynamic method, such as a compiled regular expression's, is
   taken for managed code there too, and no longer for native code.
+- DM0014 and `method` failed on a dump of .NET 10 or earlier when a profiler had
+  given a method a `catch` of a type it added to the module. They now show such a
+  type by its token. On these dumps DM0014 also finds a branch that leaves a `try`
+  or a handler without `leave`, and no longer reports a method that works as broken
+  because its local variables' signature, or a method it calls, was added too.
 
 ## [2.2.0] - 2026-12-23
 

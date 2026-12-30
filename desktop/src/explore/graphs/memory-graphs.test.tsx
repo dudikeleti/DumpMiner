@@ -6,7 +6,7 @@ import goldenMemory from '../../../../tests/golden/1.3/memory-report.json';
 import goldenRetained from '../../../../tests/golden/1.3/retained-report.json';
 import { compositionBlocks } from './composition';
 import { OwnerTreemap } from './OwnerTreemap';
-import { HEADER, LINE, ownerTiles, squarify, treemapHeight, type Rect } from './treemap';
+import { FRAME, HEADER, LINE, ownerTiles, squarify, treemapHeight, type Rect } from './treemap';
 import { textOf } from '../../testing/text';
 
 const memory = () => structuredClone(goldenMemory) as unknown as MemoryReport;
@@ -109,20 +109,20 @@ describe('ownerTiles', () => {
         // The golden report: 99% of the heap in one owner, 99% of it in the next, 96% of that in the last, which holds no owner.
         const chain = retained();
         const height = treemapHeight(chain, 960);
-        expect(height).toBe(2 * LINE + 2 + 2 * (HEADER + 3) + LINE);
+        expect(height).toBe(2 * LINE + FRAME + 2 * (HEADER + 3) + LINE);
         const tiles = ownerTiles(chain, 960, height);
         const [first, second, last] = ['092af16a80b750c4', '48b922710edcdf2c', 'a347159348721205'].map((key) => tiles.find((t) => t.key === key));
         expect([first?.header, second?.header]).toEqual([true, true]);
-        expect(last?.rect.h).toBeGreaterThanOrEqual(2 * LINE + 2);
+        expect(last?.rect.h).toBeGreaterThanOrEqual(2 * LINE + FRAME);
         expect(renderToStaticMarkup(<OwnerTreemap report={chain} />)).toContain('<span class="tile-size mute">9.3\u00a0MiB, 94% · 9,000 objects</span>');
 
         // An owner that holds owners worth a tile, or a top that no owner dominates, keeps the drawing's usual height.
         expect(treemapHeight(report([owner('a', null, 900), owner('b', 'a', 450), owner('c', 'a', 400)], 1000, 0), 960)).toBe(432);
         expect(treemapHeight(report([owner('a', null, 600), owner('b', null, 300)], 1000, 0), 960)).toBe(432);
-        expect(treemapHeight(report([owner('a', null, 950), owner('b', 'a', 20)], 1000, 0), 960)).toBe(2 * LINE + 2 + LINE);
+        expect(treemapHeight(report([owner('a', null, 950), owner('b', 'a', 20)], 1000, 0), 960)).toBe(2 * LINE + FRAME + LINE);
     });
 
-    it('puts the owners a root holds, what several roots keep together and the rest of the heap at the top, by their bytes', () => {
+    it('puts the owners a root holds and the two parts of what owners not listed keep alive at the top, by their bytes', () => {
         const tiles = ownerTiles(report([owner('a', null, 600), owner('b', null, 300), owner('c', 'a', 400)], 1000, 40), 500, 300);
         const top = tiles.filter((t) => t.parent === null);
         expect(top.map((t) => [t.key, t.bytes])).toEqual([
@@ -134,6 +134,41 @@ describe('ownerTiles', () => {
         for (const tile of top) {
             expect(area(tile.rect)).toBeCloseTo((tile.bytes / 1000) * 500 * 300, 3);
         }
+    });
+
+    // A cache that a static field and a running thread both hold, two arrays of the thread's, and small things that both hold.
+    const heldByTwo = (): RetainedReport => {
+        const several = { kind: 'multiple', name: null } as const;
+        return report(
+            [
+                { ...owner('cache', null, 5_000_000), root: several, shallowBytes: 1_000_000 },
+                { ...owner('entries', 'cache', 4_000_000), root: several, shallowBytes: 4_000_000 },
+                { ...owner('arrays', null, 2_500_000), root: { kind: 'stack', name: null } },
+                { ...owner('index', null, 1_200_000), root: several },
+            ],
+            10_000_000,
+            6_500_000,
+        );
+    };
+
+    it('draws every live byte once: what several roots keep together is in the owners listed for it, and only the rest of it has a tile of its own', () => {
+        const top = ownerTiles(heldByTwo(), 960, 432).filter((t) => t.parent === null);
+        expect(top.map((t) => [t.key, t.kind, t.bytes])).toEqual([
+            ['cache', 'owner', 5_000_000],
+            ['arrays', 'owner', 2_500_000],
+            ['index', 'owner', 1_200_000],
+            ['rest', 'unlisted', 1_000_000],
+            ['shared', 'shared', 300_000],
+        ]);
+        expect(top.reduce((sum, t) => sum + t.bytes, 0)).toBe(10_000_000);
+        for (const tile of top) {
+            expect(area(tile.rect)).toBeCloseTo((tile.bytes / 10_000_000) * 960 * 432, 3);
+        }
+
+        // With every shared byte in a listed owner, nothing is left for a tile of its own.
+        const all = heldByTwo();
+        Object.assign(all, { heap: { ...all.heap, sharedBytes: 6_200_000 } });
+        expect(ownerTiles(all, 960, 432).some((t) => t.key === 'shared')).toBe(false);
     });
 
     it('draws an owner inside the owner that keeps it alive, beside the holder’s own objects and what owners not listed keep alive through it', () => {
@@ -245,7 +280,9 @@ describe('ownerTiles', () => {
         expect(boxes.filter((b) => !b.named && !under.includes(b.key))).toEqual([]);
         expect(boxes.map((b) => b.key)).toEqual(['pending', 'buffers', 'pending/own', 'rest', 'shared']);
         expect(boxes.filter((b) => b.named).map((b) => b.key)).toEqual(['pending', 'buffers', 'pending/own']);
-        expect(line).toBe('Too small to name in the drawing: owners not listed 80.1\u00a0KiB, 5%; several roots together 2.0\u00a0KiB, 0%.');
+        expect(line).toBe(
+            'Too small to name in the drawing: owners not listed 80.1\u00a0KiB, 5%; owners not listed, kept by several roots together 2.0\u00a0KiB, 0%.',
+        );
     });
 
     it('never colors an owner as the owner it sits in, however deep the chain', () => {
@@ -278,7 +315,7 @@ describe('ownerTiles', () => {
         expect(titles.slice(2)).toEqual([
             'The 10,000 PendingFinalizable objects themselves: 312.5\u00a0KiB, 19% of the live heap',
             'Kept alive by owners that are not listed, as each keeps less than 1.0\u00a0MiB alive: 80.1\u00a0KiB, 5% of the live heap',
-            'Kept alive only by several roots together: 2.0\u00a0KiB, 0% of the live heap',
+            'Kept alive only by several roots together, in owners that are not listed, as each keeps less than 1.0\u00a0MiB alive: 2.0\u00a0KiB, 0% of the live heap',
         ]);
     });
 
@@ -303,6 +340,30 @@ describe('ownerTiles', () => {
         } finally {
             setExpert(false);
         }
+    });
+
+    it('says of an owner at the top that several roots keep it, where another owner names its root', () => {
+        const markup = renderToStaticMarkup(<OwnerTreemap report={heldByTwo()} />);
+        const labels = [...markup.matchAll(/data-key="([^"]+)"[^>]*><div class="tile-label[^"]*">(.*?)<\/div>/g)].map((m) => [m[1], textOf(m[2] ?? '')]);
+        expect(labels.find(([key]) => key === 'cache')?.[1]).toMatch(/^Several roots: cache 4\.8/);
+        // Only the owner at the top names the root, as those inside it have the same one.
+        expect(labels.find(([key]) => key === 'entries')?.[1]).toMatch(/^entries/);
+    });
+
+    it('writes in a tile only the lines that fit between its borders, whatever its height', () => {
+        // The lines of the lower of two tiles in one column, by its height as it grows a quarter of a pixel at a time.
+        const lines: { height: number; count: number }[] = [];
+        for (let small = 20; small <= 60; small += 0.25) {
+            const markup = renderToStaticMarkup(
+                <OwnerTreemap report={report([owner('a', null, 1000), owner('b', null, 400 - small), owner('c', null, small)], 1400, 0)} />,
+            );
+            const [, height = '', label = ''] = /data-key="c"[^>]*;height:([\d.]+)px"[^>]*>(?:<div class="tile-label">(.*?)<\/div>)?<\/div>/.exec(markup) ?? [];
+            lines.push({ height: Number(height), count: label === '' ? 0 : label.includes('tile-size') ? 2 : 1 });
+        }
+
+        // The border is a pixel at the top and one at the bottom.
+        expect(lines.map((l) => l.count)).toEqual(lines.map((l) => Math.min(2, Math.floor((l.height - 2) / LINE))));
+        expect(new Set(lines.map((l) => l.count))).toEqual(new Set([0, 1, 2]));
     });
 
     it('keeps the size on the strip of a tile with tiles inside, naming it shorter when its full name and size do not fit', () => {

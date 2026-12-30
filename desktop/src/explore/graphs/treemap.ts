@@ -9,7 +9,8 @@ export interface Rect {
 
 /**
  * What a tile stands for: an owner; the objects of the owner it sits in, themselves; the bytes that owners not listed
- * keep alive, at the top or under the owner it sits in; or the bytes several roots keep alive together.
+ * keep alive, at the top or under the owner it sits in; or those of owners not listed that only several roots together
+ * keep alive.
  */
 export type TileKind = 'owner' | 'own' | 'unlisted' | 'shared';
 
@@ -47,6 +48,8 @@ const SMALLEST = 12;
 
 /** Height of a line of a tile's label. */
 export const LINE = 24;
+/** What the gap between tiles and a tile's border take of its height, so that its label has the rest. */
+export const FRAME = 4;
 /** The share of its holder's bytes past which an owner is the whole story at its level. */
 const DOMINANT = 0.9;
 
@@ -79,7 +82,7 @@ export function treemapHeight(report: RetainedReport, width: number): number {
         const inside = under(largest.signature);
         if (inside.reduce((sum, o) => sum + o.retainedBytes, 0) < (1 - DOMINANT) * largest.retainedBytes) {
             // The last owner of the chain, whose tile shows its name and size, under a strip for each holder's name.
-            return Math.min(usual, 2 * LINE + 2 + holders * (HEADER + INSET) + LINE);
+            return Math.min(usual, 2 * LINE + FRAME + holders * (HEADER + INSET) + LINE);
         }
 
         holders++;
@@ -147,10 +150,10 @@ export function squarify(values: readonly number[], rect: Rect): Rect[] {
 
 /**
  * The tiles of a retained report in a width by height area: at the top the owners a root holds directly (or whose
- * holder was left out of the list), the bytes only several roots together keep alive, and the rest of the live heap,
- * which owners not listed keep alive; inside each owner the owners it keeps alive, beside its own objects and the bytes
- * that owners not listed keep alive through it, so that every tile's area is proportional to its bytes within its
- * parent and the tiles inside a tile fill it. Parents come before their tiles.
+ * holder was left out of the list), and what owners not listed keep alive, in two tiles: what only several roots
+ * together keep alive, and the rest. Together they are the live heap. Inside each owner are the owners it keeps alive,
+ * beside its own objects and the bytes that owners not listed keep alive through it. So every tile's area is
+ * proportional to its bytes within its parent, and the tiles inside a tile fill it. Parents come before their tiles.
  */
 export function ownerTiles(report: RetainedReport, width: number, height: number): Tile[] {
     const heap = report.heap;
@@ -204,12 +207,15 @@ export function ownerTiles(report: RetainedReport, width: number, height: number
         });
     };
 
-    const top = (below.get(null) ?? []).map((o): Entry => ({ key: o.signature, kind: 'owner', owner: o, bytes: o.retainedBytes }));
+    const top = below.get(null) ?? [];
+    const kept = (all: readonly Owner[]): number => all.reduce((sum, o) => sum + o.retainedBytes, 0);
+    // Every byte that several roots share belongs to an owner that has several roots, and those listed have tiles.
+    const shared = heap.sharedBytes - kept(top.filter((o) => o.root.kind === 'multiple'));
     place(
         [
-            ...top,
-            { key: 'shared', kind: 'shared', owner: null, bytes: heap.sharedBytes },
-            { key: 'rest', kind: 'unlisted', owner: null, bytes: heap.liveBytes - heap.sharedBytes - top.reduce((sum, e) => sum + e.bytes, 0) },
+            ...top.map((o): Entry => ({ key: o.signature, kind: 'owner', owner: o, bytes: o.retainedBytes })),
+            { key: 'shared', kind: 'shared', owner: null, bytes: shared },
+            { key: 'rest', kind: 'unlisted', owner: null, bytes: heap.liveBytes - shared - kept(top) },
         ],
         { x: 0, y: 0, w: width, h: height },
         null,
