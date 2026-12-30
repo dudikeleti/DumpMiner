@@ -10,144 +10,41 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
-  XUNIT_PRINT_MAX_STRING_LENGTH: 0
 
 jobs:
-  older:
-    name: ${{ matrix.what }} ${{ matrix.part }} ${{ matrix.os }} ${{ matrix.set }}
-    runs-on: ${{ matrix.os || 'windows-latest' }}
-    timeout-minutes: 200
+  page:
+    name: page ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 7
       matrix:
-        include:
-          - { what: crashes, part: net10.0, os: ubuntu-latest, set: moved }
-          - { what: fuzz, part: 4, os: ubuntu-latest, rounds: gen21 20 net8.0 gen21 23 net10.0 gen21 5 net11.0-runtime-async }
-          - { what: fuzz, part: 6, os: ubuntu-latest, rounds: genbig 162 net10.0 gen18 766 net10.0 gen18 766 net11.0 }
-          - { what: fuzz, part: 8, os: ubuntu-latest, rounds: gen20 117 net8.0 gen20 33 net10.0 gen12 212 net8.0 }
-          - { what: fuzz, part: 9, os: ubuntu-latest, rounds: gen16 135 net10.0 gen10 137 net10.0 gen19 20 net11.0-runtime-async }
-          - { what: fuzz, part: 21, rounds: gen2 369 net10.0 gen5 391 net10.0 gen6 397 net10.0 gen14 222 net10.0 gen15 195 net10.0 }
-          - { what: fuzz, part: 25, rounds: gen20 196 net10.0 gen20 197 net10.0 gen20 198 net10.0 }
-          - { what: fuzz, part: 29, rounds: gen2 370 net11.0 gen5 392 net11.0 gen6 398 net11.0 gen14 223 net11.0 gen15 196 net11.0 }
-          - { what: fuzz, part: 34, rounds: gen21 74 net11.0 gen21 75 net11.0 gen21 76 net11.0 }
-          - { what: fuzz, part: 40, os: ubuntu-latest, rounds: gen11 317 net8.0 gen12 236 net8.0 gen4 371 net8.0 gen13 222 net8.0 }
-          - { what: fuzz, part: 41, os: ubuntu-latest, rounds: gen9 536 net8.0 gen7 415 net8.0 gen3 145 net8.0 gen16 173 net8.0 }
-          - { what: fuzz, part: 42, os: ubuntu-latest, rounds: gen2 371 net8.0 gen5 393 net8.0 gen6 399 net8.0 gen14 225 net8.0 gen15 198 net8.0 }
-          - { what: fuzz, part: 43, os: ubuntu-latest, rounds: gen8 425 net8.0 gen10 174 net8.0 gen 309 net8.0 gen17 682 net8.0 }
-          - { what: fuzz, part: 44, os: ubuntu-latest, rounds: genbig 173 net8.0 gen11 318 net8.0 gen18 781 net8.0 }
-          - { what: fuzz, part: 45, os: ubuntu-latest, rounds: gen19 139 net8.0 gen19 140 net8.0 gen20 206 net8.0 }
-          - { what: fuzz, part: 46, os: ubuntu-latest, rounds: gen20 207 net8.0 gen20 208 net8.0 gen20 209 net8.0 }
-          - { what: fuzz, part: 47, os: ubuntu-latest, rounds: gen21 80 net8.0 gen21 81 net8.0 gen21 82 net8.0 }
-          - { what: fuzz, part: 48, os: ubuntu-latest, rounds: gen11 319 net10.0 gen12 237 net10.0 gen4 372 net10.0 gen13 223 net10.0 }
-          - { what: fuzz, part: 49, os: ubuntu-latest, rounds: gen9 537 net10.0 gen7 416 net10.0 gen3 146 net10.0 gen16 174 net10.0 }
-          - { what: fuzz, part: 50, os: ubuntu-latest, rounds: gen2 372 net10.0 gen5 394 net10.0 gen6 400 net10.0 gen14 226 net10.0 gen15 199 net10.0 }
-          - { what: fuzz, part: 51, os: ubuntu-latest, rounds: gen8 426 net10.0 gen10 175 net10.0 gen 310 net10.0 gen17 683 net10.0 }
-          - { what: fuzz, part: 52, os: ubuntu-latest, rounds: genbig 174 net10.0 gen11 320 net10.0 gen18 782 net10.0 }
-          - { what: fuzz, part: 53, os: ubuntu-latest, rounds: gen19 141 net10.0 gen19 142 net10.0 gen20 210 net10.0 }
-          - { what: fuzz, part: 54, os: ubuntu-latest, rounds: gen20 211 net10.0 gen20 212 net10.0 gen20 213 net10.0 }
-          - { what: fuzz, part: 55, os: ubuntu-latest, rounds: gen21 83 net10.0 gen21 84 net10.0 gen21 85 net10.0 }
-          - { what: fuzz, part: 56, os: ubuntu-latest, rounds: gen11 321 net11.0 gen12 238 net11.0 gen4 373 net11.0 gen13 224 net11.0 }
-          - { what: fuzz, part: 57, os: ubuntu-latest, rounds: gen9 538 net11.0 gen7 417 net11.0 gen3 147 net11.0 gen16 175 net11.0 }
-          - { what: fuzz, part: 58, os: ubuntu-latest, rounds: gen2 373 net11.0 gen5 395 net11.0 gen6 401 net11.0 gen14 227 net11.0 gen15 200 net11.0 }
-          - { what: fuzz, part: 59, os: ubuntu-latest, rounds: gen8 427 net11.0 gen10 176 net11.0 gen 311 net11.0 gen17 684 net11.0 }
-          - { what: fuzz, part: 60, os: ubuntu-latest, rounds: genbig 175 net11.0 gen11 322 net11.0 gen18 783 net11.0 }
-          - { what: fuzz, part: 61, os: ubuntu-latest, rounds: gen19 143 net11.0 gen19 144 net11.0 gen20 214 net11.0 }
-          - { what: fuzz, part: 62, os: ubuntu-latest, rounds: gen20 215 net11.0 gen20 216 net11.0 gen20 217 net11.0 }
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: probe
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 50b93a0917a2065ef78e739e7d31d3cbc58eea72
+          path: dm
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
-          global-json-file: global.json
+          global-json-file: dm/global.json
           dotnet-version: 10.0.x
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          dotnet-version: 8.0.x
-      - run: dotnet restore --locked-mode
-      - run: dotnet build --no-restore --configuration Release
-      - name: Compare runs of the hot shapes
-        if: matrix.what == 'hot'
+          node-version: 22
+      - name: Look for what is wider than the window
         shell: bash
+        working-directory: dm
+        env:
+          DUMPMINER_HOST: ${{ github.workspace }}/dm/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.exe
         run: |
-          mkdir -p "$RUNNER_TEMP/j"; end=$((SECONDS+1200)); n=0
-          while [ $SECONDS -lt $end ] && [ $n -lt 14 ]; do n=$((n+1)); for f in net11.0 net11.0-runtime-async; do
-            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/h" --framework $f --scenario crash-shapes-hot | cut -c1-200
-            dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll analyze "$RUNNER_TEMP/h/crash-shapes-hot.$f/dump.dmp" --rule DM0001 --rule DM0015 --rule DM0016 --format json > "$RUNNER_TEMP/j/$f.$n.json"
-            rm -r "$RUNNER_TEMP/h"
-          done; done
-          python3 probe/hot/cmp.py "$RUNNER_TEMP/j"
-      - name: Run random crashes
-        if: matrix.what == 'fuzz'
-        shell: bash
-        run: bash probe/fuzz/run.sh ${{ matrix.rounds }}
-      - name: Compare engines
-        if: matrix.what == 'progs'
-        shell: bash
-        run: bash probe/fuzz/progs.sh ${{ matrix.args }}
-      - name: Show what the finder saw
-        if: matrix.what == 'seen'
-        shell: bash
-        run: bash probe/fuzz/look.sh ${{ matrix.args }}
-      - name: Make the same dump again and again
-        if: matrix.what == 'rep'
-        shell: bash
-        run: bash probe/rep/run.sh ${{ matrix.args }}
-      - name: Show the waits
-        if: matrix.what == 'waits'
-        shell: bash
-        run: |
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/w" --framework ${{ matrix.part }} --scenario deadlock-through-signals
-          dotnet build probe/waits -c Release -o "$RUNNER_TEMP/l" -v q
-          dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/w/deadlock-through-signals.${{ matrix.part }}/dump.dmp"
-      - name: Generate what to look at
-        if: matrix.what == 'look'
-        shell: bash
-        run: |
-          g() { dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/look$1" --framework $2 --scenario ${@:3}; }
-          dotnet build probe/look -c Release -o "$RUNNER_TEMP/l" -v q
-          end=$((SECONDS+900)); n=0; while [ $SECONDS -lt $end ]; do n=$((n+1)); g $n net8.0 finalizer-short-call finalizer-native-sleep > /dev/null; for c in finalizer-short-call finalizer-native-sleep; do dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/look$n/$c.net8.0/dump.dmp" caller > o.txt 2>&1; if grep -q "  last " o.txt || ! grep -q "^caller" o.txt || [ $n = 1 ]; then echo "#### $c $n"; tr -d '\r' < o.txt | cut -c1-900; fi; done; rm -r "$RUNNER_TEMP/look$n"; done; echo "#### dumps $n"
-      - name: Look at one program
-        if: matrix.what == 'program'
-        shell: bash
-        run: |
-          set +e
-          dotnet build probe/values -c Release -o "$RUNNER_TEMP/v" -v q
-          for f in net8.0 net10.0; do
-            dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/p" --framework $f --scenario crash-programs-optimized
-            for d in "$RUNNER_TEMP/p/crash-programs-optimized.$f/"*.dmp; do echo "#### $f $(basename "$d")"; ONLY=InvoiceMailer dotnet "$RUNNER_TEMP/v/DumpMiner.Corpus.Tests.dll" "$d" 2>&1 | tr -d '\r' | cut -c1-900; done
+          dotnet build -v q --configuration Release src/DumpMiner.Cli && dotnet build -v q --configuration Release corpus/DumpMiner.Corpus
+          for i in 1 2 3 4; do
+            dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/c$i" --framework net11.0 --scenario memory-cache-size-limit | tail -1
           done
-      - name: Generate the corpus
-        if: matrix.what == 'corpus'
-        shell: bash
-        run: |
-          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" --framework net8.0
-          df -h "$RUNNER_TEMP"
-      - name: Test the corpus
-        if: matrix.what == 'corpus' && !cancelled()
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
-        env:
-          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
-      - name: Generate the crashes
-        if: matrix.what == 'crashes'
-        run: >-
-          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
-          generate --out "${{ runner.temp }}/crashes" --framework ${{ matrix.part }} ${{ matrix.part == 'net11.0' && 'net11.0-runtime-async' || '' }} --scenario ${{ matrix.set == 'moved' && 'crash-shapes-debug-moved crash-shapes-release-moved crash-shapes-optimized-moved crash-shapes-hot-moved' || 'crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard' }}
-      - name: Test the crashes
-        if: matrix.what == 'crashes' && !cancelled()
-        run: >-
-          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
-          --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests" --filter-class "*.ThreadWalkTests" --filter-class "*.MethodTableCheckTests" --filter-class "*.CrashFrameTests"
-        env:
-          DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
-      - name: Shares by kind
-        if: always() && matrix.what == 'crashes'
-        shell: bash
-        run: sort "$RUNNER_TEMP/floors.txt" | sed 's/^/FLOOR /' || true
-      - name: Measure
-        if: matrix.what == 'crashes' && !cancelled()
-        shell: bash
-        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" --format json > "$RUNNER_TEMP/eval.json" || true; jq -r -f probe/sums.jq "$RUNNER_TEMP/eval.json"
-      - name: Measure the corpus
-        if: matrix.what == 'corpus' && !cancelled()
-        shell: bash
-        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/corpus" --format json > "$RUNNER_TEMP/eval.json" || true; jq -r -f probe/sums.jq "$RUNNER_TEMP/eval.json"
+          cd desktop; cp ../../probe/probe/page/zz.spec.ts e2e/; grep -q "export async function checkWithAxe" e2e/support.ts || sed -i 's/^async function checkWithAxe/export async function checkWithAxe/' e2e/support.ts
+          npm ci > /dev/null; npx playwright install --with-deps chromium > /dev/null; npm run build | tail -1
+          for i in 1 2 3 4; do DUMPMINER_CORPUS="$RUNNER_TEMP/c$i" npx playwright test zz.spec.ts --trace off || true; done
