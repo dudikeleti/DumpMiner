@@ -295,31 +295,73 @@ internal sealed class FaultingValueFinder
 
         (List<FaultingCandidate> Candidates, bool Told) Uses(IReadOnlyList<ScopedOperation> operations)
         {
-            List<FaultingCandidate> candidates = [];
-            foreach (ScopedOperation operation in operations)
+            List<FaultingCandidate> candidates = [.. operations.Select(o => Candidate(o)).OfType<FaultingCandidate>()];
+            Func<FaultingCandidate, bool>? told = at != 0 || throughCall || frame.NativeFlow is not { } flow ? null : Told(flow, operations);
+            bool isTold = told is not null && candidates.Exists(c => told(c));
+            if (isTold)
             {
-                // What the framework gets by itself is there, or it would not work.
-                if ((only is null || only(operation.Code)) && Pointer(operation) is { } pointer && !_expressions.IsOfFramework(operation.Place(pointer)))
+                // The compiler can have put the method that a call by an object reaches there, when it knew the object's type.
+                candidates = [.. candidates.Select(c => c with { Shape = told!(c) ? Agreement.Agrees : c.By is { } by && StatementOperations.MayHide([by], _expressions) ? Agreement.Unknown : Agreement.Contradicts })];
+            }
+
+            if (failing.IsOptimized)
+            {
+                AddHandedOn(candidates);
+            }
+
+            return (candidates, isTold);
+        }
+
+        // What an operation needs, if that can be what the instruction found missing.
+        FaultingCandidate? Candidate(ScopedOperation operation, Agreement? known = null)
+        {
+            // What the framework gets by itself is there, or it would not work.
+            if (only?.Invoke(operation.Code) == false || Pointer(operation) is not { } pointer || _expressions.IsOfFramework(operation.Place(pointer)))
+            {
+                return null;
+            }
+
+            Agreement shape = known ?? (IsThere(operation.Scope, operation.Index, pointer) || (operation.Scope.Caller is null && failing.IsBeforeWait(operation.Index)) ? Agreement.Contradicts
+                : throughCall ? ThroughCall(operation, native?.Displacement)
+                : only is not null ? Agreement.Agrees
+                : native?.Displacement is { } displacement ? Shape(operation, displacement, size) : Agreement.Unknown);
+            FaultingCandidate candidate = Weigh(operation, pointer, at, shape, Native);
+            return candidate.Missing == true || !IsOwnState(operation, pointer) || candidate.Origin >= Told(operation) || (Native is not null && _possible.Match(candidate.Place, Native, operation.Index) >= Told(operation)) ? candidate : null;
+        }
+
+        // The code after a method can be what needs the object first that the method handed on, also through several of them and in the
+        // next statement: the instruction then fits the call that was made on it, though it reads for what the method gave.
+        void AddHandedOn(List<FaultingCandidate> candidates)
+        {
+            var open = new Stack<FaultingCandidate>(candidates.Where(static c => c.Shape != Agreement.Contradicts));
+            var asked = new HashSet<ScopedOperation>();
+            while (open.TryPop(out FaultingCandidate? user))
+            {
+                foreach (CodePlace call in _returning.CallsBefore(user.Place, user.By).Where(static c => c.Expression is ILCall { ByObject: true }))
                 {
-                    Agreement shape = IsThere(operation.Scope, operation.Index, pointer) || (operation.Scope.Caller is null && failing.IsBeforeWait(operation.Index)) ? Agreement.Contradicts
-                        : throughCall ? ThroughCall(operation, native?.Displacement)
-                        : only is not null ? Agreement.Agrees
-                        : native?.Displacement is { } displacement ? Shape(operation, displacement, size) : Agreement.Unknown;
-                    FaultingCandidate candidate = Weigh(operation, pointer, at, shape, Native);
-                    if (candidate.Missing == true || !IsOwnState(operation, pointer) || candidate.Origin >= Told(operation) || (Native is not null && _possible.Match(candidate.Place, Native, operation.Index) >= Told(operation)))
+                    var operation = new ScopedOperation(call.Scope, call.Expression.At);
+                    int listed = candidates.FindIndex(c => c.By is { } by && by.Index == operation.Index && by.Scope.Is(operation.Scope));
+                    if ((listed < 0 || candidates[listed].Shape == Agreement.Contradicts) && asked.Add(operation) && _expressions.HandsOnUnread(call)
+                        && (listed < 0 ? Candidate(operation, Agreement.Fits) : candidates[listed] with { Shape = Agreement.Fits }) is { } handed && IsAlways(handed.Place, operation.Index))
                     {
-                        candidates.Add(candidate);
+                        if (listed < 0)
+                        {
+                            candidates.Insert(candidates.FindIndex(c => ReferenceEquals(c, user)), handed);
+                        }
+                        else
+                        {
+                            candidates[listed] = handed;
+                        }
+
+                        open.Push(handed);
                     }
                 }
             }
 
-            if (at != 0 || throughCall || frame.NativeFlow is not { } flow || Told(flow, operations) is not { } told || !candidates.Exists(c => told(c)))
-            {
-                return (candidates, false);
-            }
-
-            // The compiler can have put the method that a call by an object reaches there, when it knew the object's type.
-            return ([.. candidates.Select(c => c with { Shape = told(c) ? Agreement.Agrees : c.By is { } by && StatementOperations.MayHide([by], _expressions) ? Agreement.Unknown : Agreement.Contradicts })], true);
+            // Whether an expression can be what the instruction used on all ways that lead there. The compiler leaves no check to
+            // code that uses the object on one of them only.
+            bool IsAlways(CodePlace place, int use) =>
+                Native is not { Kind: NativeValueKind.Choice, Choices: var ways } || ways.All(w => _possible.Match(place, w, use) >= Agreement.Fits);
         }
     }
 
@@ -1032,9 +1074,9 @@ internal sealed class FaultingValueFinder
     }
 
     // Whether the method can come to where another candidate is needed without passing where this one is: a test that found this
-    // one to be null can go on in the middle of the statement.
+    // one to be null can go on in the middle of the statement, or in the middle of a method that the statement calls.
     private static bool IsLeftOut(FaultingCandidate candidate, FaultingCandidate later) =>
-        candidate.By?.Outermost is (var flow, var at) && later.By?.Outermost is (var other, var index) && ReferenceEquals(flow, other) && at != index && flow.Reaches(0, index, without: at);
+        candidate.By?.Outermost is (var flow, var at) && later.By?.Outermost is (var other, var index) && ReferenceEquals(flow, other) && at != index && !IsAlwaysBefore(candidate, later);
 
     // Whether what a candidate was read as is of the value that it had, and not of the one that another candidate got later in
     // the same variable: the compiler uses one for several values, and what the dump has of it is the last.

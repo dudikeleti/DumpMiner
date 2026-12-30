@@ -71,6 +71,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // Whether what is compared is an expression that an earlier run of a method which starts again had: the variables in it are others by now.
     private bool _isOfEarlierRun;
 
+    // Whether what is compared is what a method that was called gave its caller.
+    private bool _isHandedOn;
+
     // How many bytes a struct has at most that a method returns in registers.
     private readonly int _mostInRegisters = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows ? sizeof(ulong) : 2 * sizeof(ulong);
 
@@ -119,10 +122,10 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         // A comparison that started deeper had less room, and may know less.
-        var compared = new Compared(place, value, _isOfEarlierRun);
+        var compared = new Compared(place, value, _isOfEarlierRun, _isHandedOn && value.WasMissing);
         if (!_compared.TryGetValue(compared, out (Agreement Found, int Depth) done) || done.Depth > depth)
         {
-            done = (OrPutThere(Compare(place, value, depth), place, value), depth);
+            done = (OrPutThere(Compare(place, value, depth), place, value, depth), depth);
             _compared[compared] = done;
         }
 
@@ -131,8 +134,10 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     // What optimized code reads from an object that it has just made is what it has put there itself, wherever it had that from:
     // the object that a new delegate calls its method on, for one.
-    private Agreement OrPutThere(Agreement found, CodePlace place, NativeValue value) =>
-        found == Agreement.Contradicts && place.Scope.Frame is { IsOptimized: true } frame && value is { Kind: NativeValueKind.Loaded, Base: { } made } && IsNew(frame, made) ? Gap : found;
+    // That object itself is not in one of its own fields.
+    private Agreement OrPutThere(Agreement found, CodePlace place, NativeValue value, int depth) =>
+        found == Agreement.Contradicts && place.Scope.Frame is { IsOptimized: true } frame && value is { Kind: NativeValueKind.Loaded, Base: { } made } && IsNew(frame, made)
+            && Match(place, made, depth + 1) != Agreement.Agrees ? Gap : found;
 
     // The code can have taken a way that is not followed. Each of the others leads to the instruction as well, so that the
     // expression it uses is one that has all of their values, and one of them alone shows no more than that it can be.
@@ -170,6 +175,8 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return InBox(place.With(box), 0, value, depth);
             case ILConversion { Boxes: false, Value: var converted }:
                 return Part(place, converted, value, depth);
+            case ILArgument when _isHandedOn && value.WasMissing && expressions.WasCalledOn(place):
+                return Agreement.Contradicts;
             case ILArgument or ILLocal:
                 return Variable(place, value, depth);
             case ILChoice { Values: var values }:
@@ -199,10 +206,10 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                 return Best([Through(place.With(reference), value, depth), value.Kind == NativeValueKind.Returned ? Call(place, given, value, depth) : Agreement.Contradicts]);
             case ILCall call:
                 return Call(place, call, value, depth);
-            case ILWritten { Call: var writer, Argument: var argument }:
+            case ILWritten { Call: var writer } stored:
                 return value.Kind == NativeValueKind.Exposed
                     ? IsMethod(value.Target, writer.Method, place.Scope) ? Agreement.Agrees : Agreement.Unknown
-                    : expressions.Enter(place.Scope, writer) is { } writing ? Best(writing.Flow.StoredThrough(writer.Creates ? argument + 1 : argument).Select(s => Match(new CodePlace(writing, s), value, depth + 1)))
+                    : expressions.Enter(place.Scope, writer) is { } writing ? MatchHandedOn(ExpressionReader.Written(writing, stored), value, depth)
                     : Gap;
             case ILIndirect { Address: var address }:
                 return Through(place.With(address), value, depth);
@@ -266,7 +273,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         read != Agreement.Contradicts || !place.Scope.Frame.IsOptimized ? read
             : _stored.Before(place) is not { } values ? Gap
             : values.Count == 0 ? read
-            : Best(values.Select(v => Match(v, value, depth + 1)));
+            : MatchHandedOn(values, value, depth);
 
     // Code that the runtime suspends calls the form of a method that returns the result, not the task: the call returned
     // what was awaited.
@@ -521,8 +528,25 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
         }
 
         return !inlined ? Agreement.Contradicts
-            : expressions.Enter(place.Scope, call) is { } callee ? Best(ExpressionReader.Returned(callee).Select(r => Match(r, value, depth + 1)))
-            : Unread(place.Scope, call.Method);
+            : expressions.Enter(place.Scope, call) is not { } callee ? Unread(place.Scope, call.Method)
+            : value.WasMissing && expressions.Simplify(place.With(call)).Expression is ILCall { Method: var simple } && simple.Is(call.Method) ? MatchHandedOn(ExpressionReader.Returned(callee), value, depth)
+            : Best(ExpressionReader.Returned(callee).Select(r => Match(r, value, depth + 1)));
+    }
+
+    // What a method called gave its caller. That is not the object it was called on, if it was missing: the call fails then, and
+    // what the compiler leaves of the check can be the first use of what the caller got.
+    private Agreement MatchHandedOn(IEnumerable<CodePlace> values, NativeValue value, int depth)
+    {
+        bool isHandedOn = _isHandedOn;
+        _isHandedOn |= value.WasMissing;
+        try
+        {
+            return Best([.. values.Select(v => Match(v, value, depth + 1))]);
+        }
+        finally
+        {
+            _isHandedOn = isHandedOn;
+        }
     }
 
     // What a method that is not read returns can come from anywhere. What the framework's own code gets from its static methods is there.
@@ -1165,16 +1189,17 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     }
 
     // An expression and a value, by identity: their contents can be as large as the method.
-    private readonly struct Compared(CodePlace place, NativeValue value, bool isOfEarlierRun) : IEquatable<Compared>
+    private readonly struct Compared(CodePlace place, NativeValue value, bool isOfEarlierRun, bool isHandedOn) : IEquatable<Compared>
     {
         private readonly CodeScope _scope = place.Scope;
         private readonly ILExpression _expression = place.Expression;
         private readonly NativeValue _value = value;
         private readonly bool _isOfEarlierRun = isOfEarlierRun;
+        private readonly bool _isHandedOn = isHandedOn;
 
         public bool Equals(Compared other) =>
             ReferenceEquals(_scope, other._scope) && ReferenceEquals(_expression, other._expression) && ReferenceEquals(_value, other._value)
-            && _isOfEarlierRun == other._isOfEarlierRun;
+            && _isOfEarlierRun == other._isOfEarlierRun && _isHandedOn == other._isHandedOn;
 
         public override bool Equals(object? obj) => obj is Compared other && Equals(other);
 

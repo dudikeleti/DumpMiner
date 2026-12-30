@@ -205,6 +205,11 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ItemOfKeptArray), () => ItemOfKeptArray(new Node()), Element("Node.Nodes[1]").AsKey(), Field("Node.Next")),
         Null(nameof(ItemOfArrayMadeWithin), () => ItemOfArrayMadeWithin(new Order { Customer = new Customer() }), Element("Bay.Row[1]").AsKey(), Field("Customer.Name")),
         Null(nameof(GroupedByNote), () => GroupedByNote(new Customer { Orders = { new Order { Lines = [new(), null] } } }), Element("Order.Lines[1]").AsKey()),
+        Null(nameof(ItemKeptInTuple), () => ItemKeptInTuple(new() { Nodes = [new(), Lost()], Pair = new() { Left = new() }, Next = new() { Map = { ["a"] = new() } } }, new() { Quantity = 3 }, 3), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").Or(Field("System.ValueTuple<T1>.Item1")).AsKey()),
+        Null(nameof(ItemOfPropKeptInTuple), () => ItemOfPropKeptInTuple(new() { Prop = new() { Nodes = [new(), Lost()] }, Pair = new() { Left = new() }, Next = new() { Map = { ["a"] = new() } } }, new() { Quantity = 3 }, 3), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").Or(Field("System.ValueTuple<T1>.Item1")).AsKey()),
+        Null(nameof(FirstInLine), () => FirstInLine(new() { Lines = [new()] }, 2), Return("System.Collections.Generic.PriorityQueue<TElement, TPriority>.Dequeue").Or(Field("System.ValueTuple<T1, T2>.Item1")).AsKey()),
+        Null(nameof(SecondInLine), () => SecondInLine(new() { Lines = [new()] }, 2), Return("System.Collections.Generic.PriorityQueue<TElement, TPriority>.Dequeue").Or(Field("System.ValueTuple<T1, T2>.Item1")).AsKey()),
+        Null(nameof(NameAfterStep), () => NameAfterStep(1), Field("Node.Name").AsKey()),
         Null(nameof(ItemAfterStandIn), () => ItemAfterStandIn(new Node { List = [Lost()], Map = Lost().Map }), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").AsKey()) with { Expression = "node.List[0].Map[\"a\"]" },
         Null(nameof(ItemAfterReplaced), () => ItemAfterReplaced(new Node { List = [Lost()], Map = Lost().Map }), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").AsKey()) with { Expression = "node.List[0].Map[\"a\"]" },
         Null(nameof(CastOfListed), () => CastOfListed(new Order { Customer = new Customer() }, 1), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")),
@@ -1149,6 +1154,96 @@ public sealed class MixedShapes : ShapeSet
     }
 
     private static Node Lost() => new() { Map = { ["a"] = null } };
+
+    // The map gives the last statement the code of both, and both look the same key up, each in another node.
+    [MethodImpl(OnTheStack)]
+    private static string ItemKeptInTuple(Node node, Order order, int i)
+    {
+        s_total += ("" + i).Length;
+        var kept = (1, 2, "c", 4L, 5, 6.5, 7, node.Nodes[1].Map["a"]);
+        return new StringBuilder().Append(node.Pair.Left.Count).Append(order.Quantity).Append(kept.Item8.GetHashCode()).Append(node.Next.Mapped.Count).ToString();
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string ItemOfPropKeptInTuple(Node node, Order order, int i)
+    {
+        s_total += ("" + node.Name).Length + i;
+        var kept = (1, 2, "c", 4L, 5, 6.5, 7, node.Prop.Nodes[1].Map["a"]);
+        return new StringBuilder().Append(node.Pair.Left.Count).Append(order.Quantity).Append(kept.Item8.GetHashCode()).Append(node.Next.Mapped.Count).ToString();
+    }
+
+    // The queue has the product in its array, and reads a field of its own for the comparer before it gives the product back.
+    [MethodImpl(OnTheStack)]
+    private static string FirstInLine(Order order, int count)
+    {
+        var line = new PriorityQueue<Product, int>();
+        line.Enqueue(order.Lines[0].Product, 1);
+        line.Enqueue(new(), 2);
+        string text = "";
+        for (int i = 0; i < count; i++)
+        {
+            text += "" + Math.Max(i, order.Quantity) + line.Dequeue().Stock;
+        }
+
+        return text;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string SecondInLine(Order order, int count)
+    {
+        var line = new PriorityQueue<Product, int>();
+        line.Enqueue(new(), 1);
+        line.Enqueue(order.Lines[0].Product, 2);
+        string text = "";
+        for (int i = 0; i < count; i++)
+        {
+            text += line.Dequeue().Stock;
+        }
+
+        return text;
+    }
+
+    // The iterator goes on with the next node in the variable that it was given, and its caller stored in each node which is the
+    // next.
+    [MethodImpl(OnTheStack)]
+    private static string NameAfterStep(int i)
+    {
+        var nodes = new Node[4];
+        for (int n = 0; n < nodes.Length; n++)
+        {
+            nodes[n] = new() { Name = "t" };
+        }
+
+        for (int n = 0; n < nodes.Length; n++)
+        {
+            nodes[n].Next = nodes[(n + 1) % nodes.Length];
+        }
+
+        nodes[2].Prop = new() { Next = nodes[0], Prop = new() };
+        nodes[3].Prop = new() { Next = nodes[0] };
+        var other = new Node { Prop = nodes[2], Next = nodes[i], Nodes = [nodes[0], nodes[3]] };
+        string text = "";
+        foreach (string name in NamesOfStepped(nodes[0], other))
+        {
+            text += name;
+        }
+
+        return text;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static IEnumerable<string> NamesOfStepped(Node node, Node other)
+    {
+        Node first = other.Next;
+        node = node.Next;
+        yield return first.Name.Length + NameOfSecond(other.Prop) + node.Name.Trim();
+    }
+
+    private static string NameOfSecond(Node node)
+    {
+        node.Count++;
+        return "" + node.Prop.Next.Count + node.Prop.Prop.Name.Length;
+    }
 
     // Nothing was found, so the code went on with the node, which is there. What was null came from the same method.
     [MethodImpl(OnTheStack)]

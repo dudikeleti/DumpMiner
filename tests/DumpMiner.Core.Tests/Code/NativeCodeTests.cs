@@ -304,7 +304,8 @@ public sealed class NativeCodeTests
         NativeCode handler = Whole(static a =>
         {
             a.push(rbp);
-            a.mov(rbp, __[rcx + 0x20]);
+            a.mov(rbp, __[rcx + 0x30]);
+            a.mov(__[rsp + 0x30], rbp);
             a.lea(rbp, __[rbp + 0x50]);
             a.mov(rax, __[rbp - 8]);
             a.pop(rbp);
@@ -318,9 +319,12 @@ public sealed class NativeCodeTests
         Assert.True(Part(framed, 3).HasFramePointer);
         Assert.False(Part(other, 1).HasFramePointer);
         Assert.True(Part(other, 2).HasFramePointer);
-        Assert.True(Part(handler, 0).HasFramePointer);
+        Assert.All(Enumerable.Range(0, 5), i => Assert.True(Part(handler, i).HasFramePointer));
 
-        static NativeCode Part(NativeCode code, int from) => new([.. code.Instructions.Skip(from)], windows: true, static _ => null, isWhole: false);
+        // What a handler gets is passed in another register outside of Windows.
+        Assert.False(Part(handler, 0, windows: false).HasFramePointer);
+
+        static NativeCode Part(NativeCode code, int from, bool windows = true) => new([.. code.Instructions.Skip(from)], windows, static _ => null, isWhole: false);
     }
 
     [Fact]

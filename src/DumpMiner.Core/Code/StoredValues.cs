@@ -19,7 +19,7 @@ internal sealed class StoredValues(ExpressionReader expressions)
     // In how many ways the object or the array that is read can have come to where it is.
     private const int MaxPut = 8;
 
-    private readonly Dictionary<CodePlace, IReadOnlyList<CodePlace>?> _found = [];
+    private readonly Dictionary<CodePlace, IReadOnlyList<CodePlace>?> _found = new(new InSameRun());
 
     /// <summary>The values that a field or an element can have from there; null when code that is not read may have stored one.</summary>
     public IReadOnlyList<CodePlace>? Before(CodePlace read)
@@ -40,6 +40,14 @@ internal sealed class StoredValues(ExpressionReader expressions)
         read.Expression is ILField { Field.OfStruct: true, Target: { } target } field && (target is ILAddress { Of: var of } ? of : target) is (ILField or ILElement) and var holder && Before(read.With(holder)) is { } stored
             ? stored.Select(s => s.With(field with { At = s.Expression.At, Target = s.Expression }))
             : [];
+
+    // Every reading of a method that is called makes a new scope for the same run of it.
+    private sealed class InSameRun : IEqualityComparer<CodePlace>
+    {
+        public bool Equals(CodePlace x, CodePlace y) => x.Scope.Is(y.Scope) && x.Expression.Equals(y.Expression);
+
+        public int GetHashCode(CodePlace place) => HashCode.Combine(place.Scope.Flow, place.Scope.CalledAt, place.Expression.At, place.Expression.GetType());
+    }
 
     private sealed class Search
     {
