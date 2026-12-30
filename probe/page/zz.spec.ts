@@ -27,7 +27,7 @@ for (const id of corpusCases()) {
                         inside ||= getComputedStyle(p).overflowX !== 'visible';
                     }
                     if (!inside) {
-                        out.push(`${e.tagName}.${e.getAttribute('class') ?? ''}:${String(Math.round(r.left))}-${String(Math.round(r.right))} len ${String((e.textContent ?? "").length)} longest word ${String(Math.max(...(e.textContent ?? "").split(/\\s+/).map((w) => w.length)))}`);
+                        out.push(`${e.tagName}.${e.getAttribute('class') ?? ''}:${String(Math.round(r.left))}-${String(Math.round(r.right))} len ${String((e.textContent ?? "").length)} longest word ${String(Math.max(...(e.textContent ?? "").split(/\s+/).map((w) => w.length)))}`);
                     }
                 }
                 return `${String(d.scrollWidth)}/${String(d.clientWidth)} x${String(out.length)} ${out.slice(0, 6).join(' | ')} LAST ${out.at(-1) ?? ''}`;
