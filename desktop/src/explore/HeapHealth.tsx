@@ -94,7 +94,7 @@ function StringTable({ report }: { report: StringReport }) {
                     value take <b>{said(strings.wastedBytes)}</b>.
                 </p>
             )}
-            {values !== null && values.total === 0 && <p>No text is kept more than once.</p>}
+            {values?.total === 0 && <p>No text is kept more than once.</p>}
             {values !== null && values.items.length > 0 && (
                 <div className="table-wrap" role="region" aria-label="The strings kept more than once" tabIndex={0}>
                     <table className="changes explore-table strings">

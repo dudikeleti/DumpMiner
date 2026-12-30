@@ -110,7 +110,7 @@ function ExceptionTable({ report }: { report: ExceptionListReport }) {
     return (
         <>
             <Incomplete status={report.status} reasonCode={report.reasonCode} />
-            {exceptions !== null && exceptions.total === 0 && <p>The heap holds no exception object.</p>}
+            {exceptions?.total === 0 && <p>The heap holds no exception object.</p>}
             {exceptions !== null && exceptions.items.length > 0 && (
                 <p className="verdict-line">
                     {exceptionsSummary(exceptions.items, exceptions.skip === 0 && exceptions.items.length === exceptions.total, names)}
