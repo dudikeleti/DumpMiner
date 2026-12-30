@@ -13,9 +13,13 @@ env:
 
 jobs:
   corpus-tests:
-    name: Corpus tests (macos-latest, part 2/2)
+    name: Corpus tests (macos-latest, part 2/2) ${{ matrix.copy }}
     runs-on: macos-latest
     timeout-minutes: 110
+    strategy:
+      fail-fast: false
+      matrix:
+        copy: [1, 2]
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -38,9 +42,19 @@ jobs:
           dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
           generate --out "${{ runner.temp }}/corpus"
 
+      # One run stopped in the middle, with the machine gone. This shows what the machine had left.
       - name: Check corpus labels against the dumps
-        run: >-
-          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
-          --filter-not-class "*.WhatIfTests" "*.HeapDominatorTests" "*.ObjectReportTests" "*.ReferrerReportTests"
+        shell: bash
+        run: |
+          (while sleep 20; do
+            echo "machine $(date -u +%T) load $(sysctl -n vm.loadavg) swap $(sysctl -n vm.swapusage) free $(vm_stat | awk '/Pages free/ { print $3 * 16 / 1024 }') MB disk $(df -m / | awk 'END { print $4 }') MB"
+            ps -Axo rss=,%cpu=,comm= | sort -rn | head -3 | cut -c1-110 | sed 's/^/machine /'
+          done) &
+          sampler=$!
+          status=0
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --output Detailed \
+            --filter-not-class "*.WhatIfTests" "*.HeapDominatorTests" "*.ObjectReportTests" "*.ReferrerReportTests" || status=$?
+          kill $sampler
+          exit $status
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
