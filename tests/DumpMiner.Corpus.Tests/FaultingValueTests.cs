@@ -138,7 +138,7 @@ public sealed class FaultingValueTests
     /// The floors for the minidumps of Linux, which hold the stacks, the code and what the runtime keeps of some types, and no
     /// object of the heap. Of the other types they have what lies in a page of memory that is written for another reason. That
     /// is another part in each run of the same program: a type that many of the statements use can be missing. So each floor is a few
-    /// points below the least of 41 dumps of the shapes, or 81 of the other programs, made with .NET 8, 10 and 11.
+    /// points below the least of more than 200 dumps, made with .NET 8, 10 and 11.
     /// </summary>
     private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithoutTheHeap = new(StringComparer.Ordinal)
     {
@@ -173,7 +173,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-release-moved"] = (0.60, 0.58),
         ["crash-shapes-optimized-moved"] = (0.79, 0.78),
         ["crash-shapes-hot-moved"] = (0.35, 0.35),
-        ["crash-shapes-release-moved." + Mixed] = (0.50, 0.49),
+        ["crash-shapes-release-moved." + Mixed] = (0.43, 0.42),
         ["crash-shapes-optimized-moved." + Mixed] = (0.61, 0.59),
         ["crash-shapes-hot-moved." + Mixed] = (0.22, 0.22),
         ["crash-shapes-release-moved." + PassedOn] = (0.70, 0.42),
