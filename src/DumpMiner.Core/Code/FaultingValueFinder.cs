@@ -950,6 +950,12 @@ internal sealed class FaultingValueFinder
             Found = null;
         }
 
+        // The call that refused what it was passed can be one that the known call came to.
+        if (proven && Found is { Origin: not Agreement.Agrees, Missing: not true, By: { } refused } && _calls.MayComeFromHidden(at, refused))
+        {
+            Found = null;
+        }
+
         // A method that got the value, and that the compiler can have put here, may have failed before it returned.
         if (Found is { Origin: not Agreement.Agrees } last && Native is { } got && failing.IsOptimized && _returning.MayBeWithin(last.Place, got))
         {
