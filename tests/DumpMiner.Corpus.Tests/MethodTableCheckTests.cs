@@ -32,6 +32,10 @@ public sealed class MethodTableCheckTests
 
     private const int MaxObjects = 20_000;
 
+    private const int RandomAddresses = 500;
+
+    private const ulong StackBytes = 0x4000;
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     public static TheoryData<string> CasesOfOneProgram => CorpusCase.Ids(static c => c.Scenario == "null-callback");
@@ -166,6 +170,56 @@ public sealed class MethodTableCheckTests
         finally
         {
             Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A person can give any address, and so can a word that is read for one. Each process has its records elsewhere, so each new corpus
+    /// asks for others.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Any_address_can_be_asked_for(string id)
+    {
+        using DumpSession session = Open(CorpusCase.Load(id));
+        ClrRuntime runtime = session.Runtime!;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        var lookup = new AddressLookup(runtime, session.Dac, session.MemoryMap);
+        var random = new Random(RandomAddresses);
+
+        // As many of each kind: the runtime has a hundred heaps, and few stacks.
+        MemoryRange[][] kinds = [.. runtime.EnumerateClrNativeHeaps().Select(static h => (Kind: h.Kind.ToString(), h.MemoryRange))
+            .Concat(runtime.Heap.Segments.Select(static s => (Kind: nameof(ClrSegment), s.ObjectRange)))
+            .Concat(StackBounds.Read(runtime).Values.Select(static s => (Kind: nameof(StackBounds), new MemoryRange(s.Base - StackBytes, s.Base))))
+            .Concat(memory.EnumerateModules().Where(static m => m.ImageSize > 0).Select(static m => (Kind: nameof(ModuleInfo), new MemoryRange(m.ImageBase, m.ImageBase + (ulong)m.ImageSize))))
+            .Where(static a => a.Item2.Length > (ulong)sizeof(ulong)).GroupBy(static a => a.Kind, static (_, areas) => areas.Select(static a => a.Item2).ToArray())];
+
+        for (int i = 0; i < RandomAddresses; i++)
+        {
+            MemoryRange[] areas = kinds[random.Next(kinds.Length)];
+            MemoryRange area = areas[random.Next(areas.Length)];
+            ulong address = (area.Start + (ulong)random.NextInt64((long)area.Length)) & ~(ulong)(memory.PointerSize - 1);
+
+            // What is there can lead to something else, and that again.
+            for (int steps = random.Next(3); steps > 0 && memory.ReadPointer(address, out ulong next) && next != 0; steps--)
+            {
+                address = next;
+            }
+
+            _ = lookup.At(address).Count();
+            Ask<UnknownMethodException>(() => MethodReport.Read(session, address));
+            Ask<UnknownObjectException>(() => ObjectReport.Read(session, address, new ObjectOptions(), TestContext.Current.CancellationToken));
+            Ask<UnknownTypeException>(() => RuntimeReport.ReadType(session, Hex.Address(address), TestContext.Current.CancellationToken));
+        }
+
+        // Most are none of these.
+        static void Ask<TUnknown>(Action read)
+            where TUnknown : Exception
+        {
+            if (Record.Exception(read) is { } exception)
+            {
+                Assert.IsAssignableFrom<TUnknown>(exception);
+            }
         }
     }
 

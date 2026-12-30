@@ -3,6 +3,7 @@
 
 using System.Reflection;
 using System.Runtime.InteropServices;
+using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Dumps;
@@ -16,9 +17,13 @@ internal sealed unsafe class LibraryMemory : IMemoryReader
 {
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
+    private const int FirstMajorVersionWithOneBit = 7;
+
     private readonly IMemoryReader _dump;
 
-    private readonly ModuleInfo _runtime;
+    // Where the runtime's file is in memory, and whether an object that is known to be the runtime's own starts with an address there.
+    private readonly AddressRange[] _runtime;
+    private readonly bool _knowsObjects;
 
     // What ClrMD answers the library's reads with, the method for it, and what makes an address of the type that it takes.
     private readonly object? _target;
@@ -28,7 +33,10 @@ internal sealed unsafe class LibraryMemory : IMemoryReader
     public LibraryMemory(ClrRuntime runtime)
     {
         _dump = runtime.DataTarget.DataReader;
-        _runtime = runtime.ClrInfo.ModuleInfo;
+        ModuleInfo image = runtime.ClrInfo.ModuleInfo;
+        _runtime = [new(image.ImageBase, image.ImageBase + (ulong)Math.Max(image.ImageSize, 0)), .. image.Kind == ModuleKind.MachO ? MemoryComposition.LoadedSegments(_dump.Read, image.ImageBase)?.Segments ?? [] : []];
+        _knowsObjects = runtime.ClrInfo.Flavor == ClrFlavor.Core && HasObjectOfRuntime(runtime.BaseClassLibrary.Address);
+        ClassTag = runtime.ClrInfo.Flavor == ClrFlavor.Core && DumpSession.MajorVersion(runtime.ClrInfo) >= FirstMajorVersionWithOneBit ? 1UL : 3;
         KeepsCodeData = FieldRecords.LibraryOf(runtime) is not 0 and var instance && DacProcess.HasStaticsByType(instance);
         object? library = FieldRecords.Services(runtime) is { } services ? services.GetType().GetField("_dac", Hidden)?.GetValue(services) : null;
         _target = library?.GetType().GetProperty("DacDataTarget", Hidden)?.GetValue(library);
@@ -42,6 +50,11 @@ internal sealed unsafe class LibraryMemory : IMemoryReader
     /// <summary>Whether each method's descriptor leads to a record of its own on the method's code, as in .NET 9 and later.</summary>
     public bool KeepsCodeData { get; }
 
+    /// <summary>
+    /// The lowest bits of a method table's pointer to its <c>EEClass</c> that say what it leads to. Up to .NET 6 there are two of them.
+    /// </summary>
+    public ulong ClassTag { get; }
+
     public int PointerSize => _dump.PointerSize;
 
     /// <summary>
@@ -49,7 +62,10 @@ internal sealed unsafe class LibraryMemory : IMemoryReader
     /// runtime's file. Of such an object the library reads a copy in which it has put an address of its own there, another one
     /// each time that it is loaded.
     /// </summary>
-    public bool HasObjectOfRuntime(ulong address) => ReadPointer(address, out ulong methods) && methods - _runtime.ImageBase < (ulong)_runtime.ImageSize;
+    public bool HasObjectOfRuntime(ulong address) => ReadPointer(address, out ulong methods) && _runtime.Any(r => r.Contains(methods));
+
+    /// <summary>Whether no module's record can be at an address: something else is there.</summary>
+    public bool HasNoModule(ulong address) => _knowsObjects && ReadPointer(address, out _) && !HasObjectOfRuntime(address);
 
     public int Read(ulong address, Span<byte> buffer)
     {

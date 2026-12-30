@@ -24,8 +24,8 @@ namespace DumpMiner.Dumps;
 internal static class MethodTableCheck
 {
     // The lowest bits of the pointer say what it leads to: the EEClass, or the method table that has the pointer to it. In the
-    // images that .NET Framework precompiles there can be a cell on the way.
-    private const ulong Tag = 3, LeadsToTableBefore7 = 2, LeadsToCell = 3;
+    // images that .NET Framework precompiles there can be a cell on the way. Since .NET 7 it is one bit (LibraryMemory.ClassTag).
+    private const ulong LeadsToTableBefore7 = 2, LeadsToCell = 3;
 
     // Behind the flags and the size of the type's objects.
     private const ulong ToVirtualMethodCount = 12;
@@ -37,9 +37,9 @@ internal static class MethodTableCheck
     /// False when the memory at <paramref name="methodTable"/> cannot be a method table. True also when the dump lacks memory on
     /// the way, which the library says itself.
     /// </summary>
-    public static bool IsPossible(IMemoryReader memory, ulong methodTable)
+    public static bool IsPossible(LibraryMemory memory, ulong methodTable)
     {
-        if (!memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) || pointer == 0 || (pointer & Tag) == LeadsToCell)
+        if (!memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) || pointer == 0 || (pointer & memory.ClassTag) == LeadsToCell)
         {
             return true;
         }
@@ -53,7 +53,7 @@ internal static class MethodTableCheck
         if (eeClass is not { } start || !memory.ReadPointer(start + ToTable(memory), out ulong canonical))
         {
             // From .NET 7 on no pointer has this tag, and the library, which takes it for a part of the address, looks elsewhere.
-            return (pointer & Tag) != LeadsToTableBefore7;
+            return (pointer & memory.ClassTag) != LeadsToTableBefore7;
         }
 
         return memory.ReadPointer(canonical + ToClass(memory), out ulong back) && ClassAt(memory, back) == eeClass;
@@ -77,9 +77,13 @@ internal static class MethodTableCheck
         }
 
         bool isOther = memory.KeepsCodeData
-            ? memory.ReadPointer(methodDesc + sizeof(ulong), out ulong codeData) && (IsNull(codeData)
-                ? memory.Read(methodDesc + 3, out byte flags) && (flags & HasTemporaryEntry) != 0
-                : memory.ReadPointer(codeData, out ulong versions) && !IsNull(versions) && memory.ReadPointer(versions, out ulong owner) && owner != methodDesc)
+            ? memory.ReadPointer(methodDesc + sizeof(ulong), out ulong codeData) && codeData switch
+            {
+                0 => memory.Read(methodDesc + 3, out byte flags) && (flags & HasTemporaryEntry) != 0,
+                // The library looks for null alone here, and does not read what it takes for null elsewhere.
+                ulong.MaxValue => true,
+                _ => memory.ReadPointer(codeData, out ulong versions) && versions != 0 && (IsNull(versions) || (memory.ReadPointer(versions, out ulong owner) && owner != methodDesc)),
+            }
             // One address for all methods of the chunk, right before it.
             : memory.ReadPointer(chunk - (ulong)memory.PointerSize, out ulong entries) && IsNull(entries);
 
@@ -112,10 +116,10 @@ internal static class MethodTableCheck
     private static bool IsNull(ulong address) => address is 0 or ulong.MaxValue;
 
     // The EEClass that a method table's pointer leads to: 0 for a pointer to nothing, null when that is not known.
-    private static ulong? ClassAt(IMemoryReader memory, ulong pointer) =>
-        (pointer & Tag) == LeadsToCell ? null
-        : (pointer & Tag) == 0 || pointer <= Tag ? pointer & ~Tag
-        : memory.ReadPointer((pointer & ~Tag) + ToClass(memory), out ulong eeClass) ? eeClass
+    private static ulong? ClassAt(LibraryMemory memory, ulong pointer) =>
+        (pointer & memory.ClassTag) == LeadsToCell ? null
+        : (pointer & memory.ClassTag) == 0 || pointer <= memory.ClassTag ? pointer & ~memory.ClassTag
+        : memory.ReadPointer((pointer & ~memory.ClassTag) + ToClass(memory), out ulong eeClass) ? eeClass
         : null;
 
     // What comes before the pointer: 16 bytes of numbers, and the base type, the module and what the runtime writes to.

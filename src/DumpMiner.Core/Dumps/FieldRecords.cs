@@ -136,11 +136,15 @@ internal sealed unsafe class FieldRecords : IDisposable
     [UnmanagedCallersOnly]
     private static int DescribeTable(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>
         AskOfTable(library, methodTable, data) is not Done and var refused ? refused
-            : IsBasedOnItself(library, methodTable, data->ParentMethodTable) ? InvalidArgument
+            : IsOfNoModule(library, data) || IsBasedOnItself(library, methodTable, data->ParentMethodTable) ? InvalidArgument
             : Done;
 
     private static int AskOfTable(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>
         AskOfTable(GetMethodTableData, library, methodTable, data, static (records, table) => OperatingSystem.IsWindows() || MethodTableCheck.IsPossible(records._libraryMemory, table));
+
+    // The library looks up the name of a type in its module, also where what it took for a method table has none.
+    private static bool IsOfNoModule(nint library, DacProcess.MethodTableData* data) =>
+        data->IsFree == 0 && OfLibraries.TryGetValue(library, out FieldRecords? records) && (data->Module == 0 || records._libraryMemory.HasNoModule(data->Module));
 
     /// <summary>
     /// Whether the base type of a method table's type is that type, or leads back to it. Where a dump lacks a type of the heap, what
