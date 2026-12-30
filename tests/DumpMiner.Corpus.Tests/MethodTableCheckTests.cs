@@ -40,6 +40,8 @@ public sealed class MethodTableCheckTests
 
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    public static TheoryData<string> CasesOfDelegates => CorpusCase.Ids(static c => c.Scenario == "delegate-kinds");
+
     public static TheoryData<string> CasesOfOneProgram => CorpusCase.Ids(static c => c.Scenario == "null-callback");
 
     [Theory]
@@ -207,6 +209,33 @@ public sealed class MethodTableCheckTests
         }
 
         Assert.NotEqual(0, unused);
+    }
+
+    /// <summary>
+    /// What the runtime writes to call a delegate that has several targets is on the stack of each event that is being raised. To map
+    /// it to IL, the library looks for a slot that it has not got.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CasesOfDelegates))]
+    public void The_code_that_calls_several_targets_has_no_map_to_IL(string id)
+    {
+        using DumpSession session = Open(CorpusCase.Load(id));
+        ClrRuntime runtime = session.Runtime!;
+        ClrMethod[] callers = [.. runtime.Heap.EnumerateObjects().Where(static o => o.Type is { } type && ClrDelegates.Layout(type) is { } layout && ClrDelegates.InvocationCount(o, layout) > 1)
+            .Select(o => ClrCode.MethodAt(runtime, (ulong)o.ReadField<nint>("_methodPtr"))).OfType<ClrMethod>().Where(static m => m.NativeCode != 0).DistinctBy(static m => m.MethodDesc)];
+        Assert.SkipWhen(callers.Length == 0, $"{id} lacks what the delegates lead to.");
+        Assert.Contains(callers, static m => !ClrCode.HasInstances(m));
+
+        Assert.All(callers, m =>
+        {
+            Assert.Null(session.Dac!.IlOffset(m.NativeCode));
+            Assert.Empty(ClrCode.ILMapOf(m));
+            Assert.Empty(MethodReport.Read(session, m.NativeCode).ILToNative);
+        });
+
+        // A method of a generic type that the program wrote has one.
+        Assert.All(runtime.Threads.SelectMany(static t => t.EnumerateStackTrace()).Select(static f => f.Method).OfType<ClrMethod>().Where(static m => (m.MetadataToken & 0xFFFFFF) != 0),
+            static m => Assert.True(ClrCode.HasInstances(m)));
     }
 
     /// <summary>

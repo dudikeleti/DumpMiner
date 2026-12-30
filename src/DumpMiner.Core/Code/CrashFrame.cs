@@ -554,6 +554,6 @@ internal sealed class CrashFrame
         IReadOnlyList<(ulong Start, ulong Size)> regions = NativeCode.Regions(_session, Kept);
         return regions.Sum(static r => (long)r.Size) <= MaxSampledBytes
             ? regions.SelectMany(r => dac.IlOffsets(r.Start, r.Size, Kept)).Select(static m => m.Offset)
-            : Method.ILOffsetMap.Select(static m => m.ILOffset);
+            : ClrCode.ILMapOf(Method).Select(static m => m.ILOffset);
     }
 }

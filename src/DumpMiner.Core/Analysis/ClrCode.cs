@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using DumpMiner.Dumps;
@@ -51,6 +52,12 @@ internal static class ClrCode
             && !In(FreeRegions.GetValue(runtime, static r => [.. r.EnumerateClrNativeHeaps().Where(MemoryComposition.IsFreeRegion).Select(static h => h.MemoryRange)]), address)
             ? runtime.GetMethodByHandle(address)
             : null;
+
+    /// <summary>The runtime's map of a method's current code to IL; empty when it has none, and where its library cannot be asked for it.</summary>
+    public static ImmutableArray<ILToNativeMap> ILMapOf(ClrMethod method) => HasInstances(method) ? method.ILOffsetMap : [];
+
+    /// <summary>Whether the runtime's library can go through the instances of a method: see <see cref="MethodTableCheck.HasInstances"/>.</summary>
+    public static bool HasInstances(ClrMethod method) => MethodTableCheck.HasInstances(method.Type.Heap.Runtime.DataTarget.DataReader, method.MethodDesc);
 
     /// <summary>The method whose code or stub is at <paramref name="address"/>; null when the runtime names none.</summary>
     public static ClrMethod? MethodAt(ClrRuntime runtime, ulong address)

@@ -694,6 +694,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   heap dumps of .NET 8, DM0001 gave it such an address for a call of the runtime's own
   code, and then decided nothing about the dump's exceptions. What an address holds is
   checked first now.
+- On Linux and macOS, `method` could end without a word at the code that the runtime
+  writes to call the handlers of an event that has several. The runtime's data access
+  library looks for a map to IL there as if the code were a method of the program.
 - `runtime --type` and the desktop app's view of a type named no method for the slots of a
   method table on .NET 8 and earlier: the runtime's library says there only which method
   compiled code is of, and most slots lead to a stub.

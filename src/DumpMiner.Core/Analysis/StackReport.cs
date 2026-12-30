@@ -453,7 +453,7 @@ public sealed record StackReport
             return (null, IlOffsetNote.AsyncWrapper);
         }
 
-        if (FatalErrors.IsStub(method.Type.DisplayName, method.Name) || FatalErrors.IsPInvoke(method))
+        if (FatalErrors.IsStub(method.Type.DisplayName, method.Name) || FatalErrors.IsPInvoke(method) || !ClrCode.HasInstances(method))
         {
             return (null, IlOffsetNote.NoMap);
         }

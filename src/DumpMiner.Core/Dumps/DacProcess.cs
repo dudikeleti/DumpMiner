@@ -324,7 +324,7 @@ internal sealed unsafe class DacProcess : IDisposable
     {
         lock (_lock)
         {
-            if (_process == 0)
+            if (_process == 0 || !HasInstances(known))
             {
                 return [];
             }
@@ -1603,6 +1603,26 @@ internal sealed unsafe class DacProcess : IDisposable
     {
         FieldDescData data;
         return ((delegate* unmanaged<nint, ulong, FieldDescData*, int>)(*(nint**)sos)[GetFieldDescData])(sos, field, &data) == S_OK ? data : null;
+    }
+
+    // Whether the library can go through the instances of the method whose code is at an address: see MethodTableCheck.
+    private bool HasInstances(ulong address)
+    {
+        if (Interface(ISOSDacInterface) is not (not 0 and var sos))
+        {
+            return true;
+        }
+
+        try
+        {
+            ulong methodDesc;
+            return ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)sos)[GetMethodDescPtrFromIP])(sos, address, &methodDesc) != S_OK
+                || methodDesc == 0 || MethodTableCheck.HasInstances(_reader, methodDesc);
+        }
+        finally
+        {
+            ReleaseInstance(sos);
+        }
     }
 
     /// <summary>
