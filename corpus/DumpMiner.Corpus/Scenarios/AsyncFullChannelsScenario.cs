@@ -85,8 +85,7 @@ internal sealed class AsyncFullChannelsScenario : Scenario
         }).Join();
 
         ScenarioContext.WaitUntil(static () => MeterLog.Current!.Failed && PictureLine.Current!.Failed, "the calls that read two of the channels have failed");
-        ScenarioContext.WaitUntil(static () => ThreadPool.PendingWorkItemCount == 0, "every call on the thread pool waits");
-        Thread.Sleep(500);
+        ScenarioContext.WaitUntilPoolIsIdle("every call on the thread pool waits");
         InFlight.RemoveAll(static t => t.IsCompleted);
         if (InFlight.Count != Meters + 1 + 1 + 2 + 3 + 1 + 4 + 3 + 4 + 4 + 8)
         {

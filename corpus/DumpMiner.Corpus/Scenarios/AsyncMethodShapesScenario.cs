@@ -78,8 +78,8 @@ internal sealed class AsyncMethodShapesScenario : Scenario
         }).Join();
 
         // The failed transmissions resume on the thread pool, and each send then waits in its catch block.
-        ScenarioContext.WaitUntil(static () => Uplink.BackingOff == 8 && ThreadPool.PendingWorkItemCount == 0, "every send backs off");
-        Thread.Sleep(100);
+        ScenarioContext.WaitUntil(static () => Uplink.BackingOff == 8, "every transmission has failed");
+        ScenarioContext.WaitUntilPoolIsIdle("every send backs off");
         GC.Collect();
 
         return new JsonObject

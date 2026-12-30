@@ -305,7 +305,10 @@ public sealed class AsyncCommandTests
         Assert.Contains(runtime.Methods, m => onlyRuntimeAsync is null || m.Method == onlyRuntimeAsync);
         Dictionary<string, (int, int, AsyncWaitCounts?)> expected = OfTheProgram(machines);
         Assert.NotEmpty(expected);
-        Assert.Equal(expected, OfTheProgram(runtime).Where(m => m.Key != onlyRuntimeAsync).ToDictionary());
+        Dictionary<string, (int, int, AsyncWaitCounts?)> actual = OfTheProgram(runtime).Where(m => m.Key != onlyRuntimeAsync).ToDictionary();
+
+        // Only the methods that differ: of the whole lists, a failure would show the first five.
+        Assert.Equal(expected.Except(actual), actual.Except(expected));
         Assert.Equal(ChainsOfTheProgram(machines) + (onlyRuntimeAsync is null ? 0 : 1), ChainsOfTheProgram(runtime));
 
         // The program's async methods have no state machine in the second form, but for the iterators and async void.

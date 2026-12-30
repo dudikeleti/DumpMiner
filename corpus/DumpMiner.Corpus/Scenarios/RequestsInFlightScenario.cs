@@ -106,7 +106,7 @@ internal sealed class RequestsInFlightScenario : Scenario
         // Two clients drop their connection and one its HTTP/2 stream; the app goes on with what they asked.
         s_leaving.ForEach(static leave => leave());
         ScenarioContext.WaitUntil(() => office.Serving.Count(static r => r.ClientGone.IsCancellationRequested) == Gone, $"the box office learns that {Gone} clients are gone");
-        ScenarioContext.WaitUntil(IsPoolIdle, "every request waits, and no thread still runs one");
+        ScenarioContext.WaitUntilPoolIsIdle("every request waits");
         return new JsonObject
         {
             ["answered"] = Answers,
@@ -114,13 +114,6 @@ internal sealed class RequestsInFlightScenario : Scenario
             ["halfSentRequests"] = Unsent,
             ["queries"] = Questions(office.Serving),
         };
-    }
-
-    private static bool IsPoolIdle()
-    {
-        ThreadPool.GetAvailableThreads(out int available, out _);
-        ThreadPool.GetMaxThreads(out int most, out _);
-        return ThreadPool.PendingWorkItemCount == 0 && available == most;
     }
 
     private static JsonArray Questions(ServedRequest[] serving)
