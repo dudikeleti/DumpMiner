@@ -422,6 +422,10 @@ function Sizes({ live, composition }: { live: number; composition: MemoryReport 
 }
 
 const rootWords = (root: Owner['root'], names: Names): string => {
+    if (root.kind === 'multiple') {
+        return 'several roots together';
+    }
+
     const name = rootName(root);
     return root.name === null ? `a ${rootKind(root.kind)}` : `the ${rootKind(root.kind)}${name === null ? '' : ` ${names.member(name)}`}`;
 };
@@ -458,8 +462,8 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
                             <b className="owner-root" title={top.root.name ?? undefined}>
                                 {rootWords(top.root, names).replace(/^./, (c) => c.toUpperCase())}
                             </b>{' '}
-                            keeps <b>{bytes(top.retainedBytes)}</b> alive: {share(top.retainedBytes, heap.liveBytes)} of the {bytes(heap.liveBytes)} in{' '}
-                            {plural(heap.liveObjects, 'live object')}.
+                            {top.root.kind === 'multiple' ? 'keep' : 'keeps'} <b>{bytes(top.retainedBytes)}</b> alive:{' '}
+                            {share(top.retainedBytes, heap.liveBytes)} of the {bytes(heap.liveBytes)} in {plural(heap.liveObjects, 'live object')}.
                         </>
                     )}
                 </p>
@@ -483,7 +487,9 @@ export function Owners({ report, composition = null }: { report: RetainedReport;
             )}
             {!treemap && owners !== null && owners.items.length > 0 && heap !== null && <OwnerTree items={owners.items} live={heap.liveBytes} />}
             {heap !== null && heap.sharedBytes > 0 && (
-                <p className="small mute">{bytes(heap.sharedBytes)} is kept alive only by several roots together, so no single owner holds it.</p>
+                <p className="small mute">
+                    {bytes(heap.sharedBytes)} is kept alive only by several roots together, so letting go of one of them frees none of it.
+                </p>
             )}
             {owners !== null && (
                 <p className="small mute">

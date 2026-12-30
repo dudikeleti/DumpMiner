@@ -4,7 +4,7 @@ import { bytes, count, plural, rootKind, rootName, share, type Names } from '../
 import { TypeName, useNames } from '../../report/names';
 import { PlaceLink } from '../links';
 import { typePlace } from '../places';
-import { HEADER, LINE, ownerTiles, treemapHeight, type Tile } from './treemap';
+import { FRAME, HEADER, LINE, ownerTiles, treemapHeight, type Tile } from './treemap';
 import './graphs.css';
 
 /** Width of a character of a tile's label, a little more than the font's average, so that a label said to fit does. */
@@ -36,8 +36,8 @@ export function OwnerTreemap({ report }: { report: RetainedReport }) {
         <figure className="graph treemap-figure" data-graph="owners">
             <figcaption className="small">
                 Each rectangle is an owner, as large as the bytes it keeps alive, with how many objects of its type it holds; inside it are the owners it keeps
-                alive and its own objects. A dashed rectangle is what owners not listed keep alive, or several roots together. A name lists the objects of its
-                type.
+                alive and its own objects. A dashed rectangle is what owners not listed keep alive; those that only several roots together keep have a separate
+                one. A name lists the objects of its type.
             </figcaption>
             <div ref={box} className="treemap" style={{ blockSize: `${String(height)}px` }}>
                 {tiles.map((tile) => (
@@ -59,7 +59,7 @@ function boxName(tile: Tile, names: Names): string {
         case 'unlisted':
             return 'Owners not listed';
         case 'shared':
-            return 'Several roots together';
+            return 'Owners not listed, several roots';
     }
 }
 
@@ -76,9 +76,10 @@ function tileText(tile: Tile, report: RetainedReport, names: Names) {
     const title = `${measured} of the live heap${objects}`;
     const last = tile.kind === 'owner' ? tile.owner?.steps.at(-1) : undefined;
     const typeName = boxName(tile, names);
-    // An owner at the top names the root that keeps it, such as a static field: with its type when there is room, else
-    // the type alone, else the root alone.
-    const root = tile.kind === 'owner' && tile.depth === 0 && tile.owner?.root.name != null ? names.member(tile.owner.root.name) : null;
+    // An owner at the top names the root that keeps it, such as a static field, or says that several do: with its type
+    // when there is room, else the type alone, else the root alone.
+    const top = tile.kind === 'owner' && tile.depth === 0 ? tile.owner?.root : undefined;
+    const root = top?.kind === 'multiple' ? 'Several roots' : top?.name == null ? null : names.member(top.name);
     const { w, h } = tile.rect;
     const labels = (root === null ? [] : [{ root: `${root}: `, type: true }]).concat([{ root: '', type: true }], root === null ? [] : [{ root, type: false }]);
     const text = (l: { root: string; type: boolean }): string => `${l.root}${l.type ? typeName : ''}`;
@@ -87,8 +88,8 @@ function tileText(tile: Tile, report: RetainedReport, names: Names) {
     const label = (tile.header ? labels.find((l) => fits(`${text(l)}  ${size}`, w)) : undefined) ?? labels.find((l) => fits(text(l), w)) ?? null;
     const name = label === null ? typeName : `${label.root}${label.type ? typeName : ''}`;
     // A tile with tiles inside it but no strip for its name has nowhere to show it.
-    const showName = label !== null && (tile.header || !tile.holds) && h >= (tile.header ? HEADER : LINE + 2);
-    const showSize = showName && (tile.header ? fits(`${name}  ${size}`, w) : h >= 2 * LINE + 2 && fits(size, w));
+    const showName = label !== null && (tile.header || !tile.holds) && h >= (tile.header ? HEADER : LINE + FRAME);
+    const showSize = showName && (tile.header ? fits(`${name}  ${size}`, w) : h >= 2 * LINE + FRAME && fits(size, w));
     return { size, title, last, typeName, label, name, showName, showSize };
 }
 
@@ -191,7 +192,7 @@ function LineName({ tile, report }: { tile: Tile; report: RetainedReport }) {
         case 'unlisted':
             return tile.parent === null ? 'owners not listed' : `owners not listed under ${holderType(tile, report, names)}`;
         case 'shared':
-            return 'several roots together';
+            return 'owners not listed, kept by several roots together';
     }
 }
 
@@ -208,7 +209,7 @@ function describe(tile: Tile, report: RetainedReport, names: Names): string {
     }`;
     switch (tile.kind) {
         case 'shared':
-            return 'Kept alive only by several roots together';
+            return `Kept alive only by several roots together, in ${unlisted}`;
         case 'unlisted':
             return tile.parent === null ? `Kept alive by ${unlisted}` : `Kept alive through ${holderType(tile, report, names)} by ${unlisted}`;
         case 'own':
