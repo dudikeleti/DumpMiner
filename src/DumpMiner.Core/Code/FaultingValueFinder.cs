@@ -404,7 +404,7 @@ internal sealed class FaultingValueFinder
             FaultingCandidate[] others = [.. uses(whole).Candidates.Where(c => c.Shape == Agreement.Agrees && (Found is null ? c.Origin == Agreement.Agrees : c.By?.IsMisplaced == true))];
             if (others.Length > 0)
             {
-                List<FaultingCandidate> alike = Found is { } named ? [named, .. others] : [.. others];
+                List<FaultingCandidate> alike = Found is { } named ? [.. others.Append(named).OrderBy(static c => c.By?.Outermost.Index)] : [.. others];
                 Found = null;
                 Decide(alike, at, proven: true);
             }
@@ -431,11 +431,15 @@ internal sealed class FaultingValueFinder
                 _undecided = true;
             }
 
-            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && (isCut || HasRival(fits, candidates, failing))) ? null : fits;
+            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || fits is null || isCut || HasRival(fits, candidates, failing) ? null : First(fits);
             Found ??= OnlyIn(method, candidates);
         }
 
         return candidates;
+
+        // Where the code first needs the same value: it does not come past a call by an object that is missing.
+        FaultingCandidate First(FaultingCandidate fits) => candidates.Where(c => c is { Shape: Agreement.Agrees, Missing: not false, By: { } by } && MayBeCounted(c, failing)
+            && fits.By?.IsBeside(by) == false && Distinct([fits, c]).Count == 1).MinBy(static c => c.By!.Value.Outermost.Index) ?? fits;
 
         // What else the instruction can be of: a value that another statement, of which the map can have given it to this one, got from
         // the same place. Of a statement that the method comes to only after this one the code before the instruction would tell, but not
@@ -561,6 +565,7 @@ internal sealed class FaultingValueFinder
         int program = Program();
         int last = program < 0 ? _stack.Frames.Count - 1 : program;
         bool known = false;
+        bool isHidden = false;
         for (int i = 0; i <= Math.Min(last + 3, _stack.Frames.Count - 1) && Found is null; i++)
         {
             // The name is of the first method that has such a parameter. Those that called it can have one too, which is the same
@@ -579,7 +584,8 @@ internal sealed class FaultingValueFinder
             // The code that throws, or calls what throws, runs where a value was found to be null.
             CrashFrame frame = _stack.Frames[i];
             NativeValue? tested = frame.NativeFlow?.FoundZero().FirstOrDefault()?.WhenMissing();
-            bool decided = string.IsNullOrEmpty(parameter) || Named(parameter, i, tested);
+            bool? decided = string.IsNullOrEmpty(parameter) ? true : Named(parameter, i, tested);
+            isHidden |= decided is null;
             known |= HasParameter(frame.Flow, parameter) || _calls.Stopped(i).Any(o => HasParameter(o.Scope.Flow, parameter));
             if (Found is null && i <= last)
             {
@@ -600,9 +606,17 @@ internal sealed class FaultingValueFinder
                 Decide([.. refused.Select(r => Weigh(r.By, r.Passed, i, Agreement.Agrees, tested))], i, proven: true, named: !string.IsNullOrEmpty(parameter));
             }
 
+            // What a run that no frame shows was passed is not what the frame's caller passed to the first one, unless that is missing too.
+            if (isHidden && Found is { Missing: not true })
+            {
+                Found = null;
+                Native = null;
+                return;
+            }
+
             // A method of the framework that has no such parameter and is not told a name ran one that has, which its code does not tell.
             Native = Found is null ? null : Native ?? tested;
-            if (Found is null && (!decided || (!known && i < last && !IsTold(frame) && _calls.MayHide(frame))))
+            if (Found is null && (decided == false || (!known && i < last && !IsTold(frame) && _calls.MayHide(frame))))
             {
                 return;
             }
@@ -615,8 +629,8 @@ internal sealed class FaultingValueFinder
     }
 
     // The parameters of that name of a frame's method and of those whose code can be in it. False when what is known of them
-    // does not tell which one was refused.
-    private bool Named(string parameter, int at, NativeValue? tested)
+    // does not tell which one was refused; null when it can have been that of a run that the frame does not show.
+    private bool? Named(string parameter, int at, NativeValue? tested)
     {
         CrashFrame frame = _stack.Frames[at];
         bool shared = _calls.IsShared(at);
@@ -661,7 +675,7 @@ internal sealed class FaultingValueFinder
             return false;
         }
 
-        return true;
+        return Found is not null || !shared || !candidates.Exists(static c => c.Missing != false && c.Origin != Agreement.Contradicts) ? true : null;
 
         // Whether the method threw, or called what throws, where the argument was found to be null.
         bool Refuses(IGrouping<CodeScope, ScopedOperation> operations, ILArgument argument)

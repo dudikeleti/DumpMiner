@@ -182,7 +182,7 @@ internal static class StatementOperations
     /// </summary>
     /// <param name="operations">The operations.</param>
     /// <param name="expressions">Reads the methods called.</param>
-    /// <param name="byProgram">Whether only the calls that the program's own code makes count.</param>
+    /// <param name="byProgram">Whether only the calls that the program's own code makes count, and those by which .NET's comes back to it.</param>
     public static bool MayHide(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions, bool byProgram = false)
     {
         if (Environment.GetEnvironmentVariable("DMDBG9") is { } shape && operations.Any(o => o.Outermost.Flow.Method.Member.Name == shape))
@@ -196,7 +196,7 @@ internal static class StatementOperations
     private static bool MayHide1(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions, bool byProgram = false) =>
         // The end of a foreach disposes a struct, which has no object that decides what runs. What the framework calls with nothing
         // but its own values works.
-        operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { Method: { Name: var name } called } call && (!byProgram || o.Scope.IsProgram)
+        operations.Any(o => o.Scope.Flow.CallAt(o.Index) is { Method: { Name: var name } called } call && (!byProgram || o.Scope.IsProgram || expressions.MayCallProgram(call))
             && (call.IsOpen
                 ? !(name == "Dispose" && call.Arguments is [ILAddress]) && !expressions.IsComparisonOfFramework(o.Scope, call) && !expressions.IsByValueOfFramework(o.Scope, call) && !expressions.IsOfEnumerator(o.Scope, call) && expressions.Enter(o.Scope, call) is null && !call.Arguments.All(a => expressions.IsOfFramework(o.Place(a)))
                     && (expressions.MayGuess(o.Scope, called) || !expressions.IsGuessed(o.Scope, call))

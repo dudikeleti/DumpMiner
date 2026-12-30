@@ -25,6 +25,9 @@ public sealed class FaultingValueTests
     // what was before the loop. They are 15, and each floor leaves one more of them out than the least of the measured dumps.
     private const string LongLoop = "LongLoopShapes";
 
+    // A boxed number ends where its type says. Where the dump lacks that type, the object behind the number is not found.
+    private const string BehindBoxedNumber = "MixedShapes.OutOfBoxInArray";
+
     /// <summary>
     /// The least share of a dump's crashes, by how their code was compiled, whose value must be named right and followed
     /// back to where it came from. Naming a wrong one is never allowed.
@@ -54,7 +57,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-debug." + PassedOn] = (0.94, 0.80),
         ["crash-shapes-release." + PassedOn] = (0.94, 0.80),
         ["crash-shapes-optimized." + PassedOn] = (0.89, 0.36),
-        ["crash-shapes-hot." + PassedOn] = (0.89, 0.38),
+        ["crash-shapes-hot." + PassedOn] = (0.89, 0.42),
         ["crash-shapes-debug." + LongLoop] = (0.85, 0.85),
         ["crash-shapes-release." + LongLoop] = (0.85, 0.85),
         ["crash-shapes-optimized." + LongLoop] = (0.64, 0.64),
@@ -302,10 +305,10 @@ public sealed class FaultingValueTests
                     AssertNamed(corpusCase, [.. crashes.Where(static c => !c.Trap)], WithPartOfTheCode(corpusCase));
                 }
 
-                // A number is read without the runtime's table of the basic types as well as with it.
+                // A number is read without the runtime's table of the basic types as well as with it, but where the crash needs what is behind one.
                 if (!withBasicTypes && withSegments)
                 {
-                    string other = string.Join("; ", crashes.Zip(before).Where(static c => c.First.Verdict != c.Second.Verdict).Select(static c => Shown(c.First, $"{c.First.Verdict}, and with the basic types {c.Second.Verdict}")));
+                    string other = string.Join("; ", crashes.Zip(before).Where(static c => c.First.Verdict != c.Second.Verdict && c.First is not { Program: BehindBoxedNumber, Verdict: CrashVerdict.Silent }).Select(static c => Shown(c.First, $"{c.First.Verdict}, and with the basic types {c.Second.Verdict}")));
                     Assert.True(other.Length == 0, other);
                 }
 

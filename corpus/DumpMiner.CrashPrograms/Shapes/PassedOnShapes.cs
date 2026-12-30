@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using DumpMiner.CrashContract;
@@ -43,6 +44,11 @@ public sealed class PassedOnShapes : ShapeSet
         Null(nameof(TossedBack), () => { Juggler[] ring = Juggler.Ring(); TossedBack(ring[2], ring[1], null, 2); }, Argument("to", "Juggler.Toss").Or(Argument("last", "Juggler.Toss")).AsKey(), Argument("to", "Juggler.Catch"), Captured("third"), Argument("third")),
         Null(nameof(TossedBackInside), () => { Juggler[] ring = Juggler.Ring(); TossedBackInside(ring[2], ring[1], null, 2); }, Argument("to", "Juggler.TossInside").Or(Argument("last", "Juggler.TossInside")).AsKey(), Argument("to", "Juggler.CatchInside"), Captured("third"), Argument("third")),
         Null(nameof(TossedFromCase), () => { Juggler[] ring = Juggler.Ring(); TossedFromCase(ring[2], ring[1], new(), 2); }, Argument("to", "Juggler.TossOut").Or(Field("JugglerCase.Kept")).AsKey()),
+        NullArgument(nameof(PricedByBase), () => PricedByBase(PriceDictionary.Row()[1], 1), Argument("dictionary", "System.Collections.Generic.CollectionExtensions.GetValueOrDefault"), Field("PriceDictionary.Base").AsKey()),
+        NullArgument(nameof(CountedByInner), () => CountedByInner(CrowdCollection.Row()[1], 1), Argument("source", "System.Linq.Enumerable.Any"), Field("CrowdCollection.Inner").AsKey()),
+        NullArgument(nameof(FoundByOther), () => FoundByOther(new CodeDictionary(), CodeDictionary.Codes()[1], 1), Argument("key", "System.Collections.Generic.Dictionary<TKey, TValue>.TryGetValue"), Field("CodeDictionary.Other").AsKey()),
+        NullArgument(nameof(FilledByInner), () => FilledByInner(CrowdCollection.Row()[0], 1), Argument("collection", "System.Collections.Generic.List<T>.AddRange"), Field("CrowdCollection.Inner").AsKey()),
+        Null(nameof(StrapInRack), () => StrapInRack(LuggageDictionary.Row()[1], 1), Field("LuggageDictionary.Strap").AsKey()),
     ];
 
     // A method that ends with a call of itself by another object leaves the stack: the last run seems to have got what the first did.
@@ -203,6 +209,28 @@ public sealed class PassedOnShapes : ShapeSet
         Func<Juggler, string> toss = juggler => juggler.TossInside(count, second, third);
         return "" + toss(first);
     }
+
+    // One of .NET's own methods comes back to the program by an interface, too.
+    [MethodImpl(OnTheStack)]
+    private static string PricedByBase(PriceDictionary prices, int item) => "" + prices.GetValueOrDefault(item, 1);
+
+    [MethodImpl(OnTheStack)]
+    private static string CountedByInner(IEnumerable<int> crowd, int number) => "" + crowd.Any() + number;
+
+    [MethodImpl(OnTheStack)]
+    private static string FoundByOther(CodeDictionary catalog, string code, int number) => "" + catalog.GetValueOrDefault(code, number);
+
+    [MethodImpl(OnTheStack)]
+    private static string FilledByInner(CrowdCollection crowd, int number)
+    {
+        List<int> all = [];
+        all.AddRange(crowd);
+        return "" + all.Count + number;
+    }
+
+    // What the program's own method needs is as far into its object as what the caller needs of the one that it gives.
+    [MethodImpl(OnTheStack)]
+    private static string StrapInRack(IReadOnlyDictionary<int, Luggage> rack, int number) => "" + rack.GetValueOrDefault(number).Strap.Length;
 
     // What the second run got was read as far into its object as what the first one did, from an object of another type.
     [MethodImpl(OnTheStack)]
@@ -468,6 +496,140 @@ public sealed class Juggler
     public string CatchOut(int count, JugglerCase from, Juggler last) => count > 0 ? "catch " + last.TossOut(count - 1, from.Kept, from) : "" + Name.Length + from.Kept.Name.ToUpperInvariant();
 
     public string CatchInside(int count, Juggler to, Juggler last) => count > 0 ? "catch " + last.TossInside(count - 1, to, this) : "" + Name.Length + to.Name.ToUpperInvariant();
+}
+
+public sealed class PriceDictionary : IReadOnlyDictionary<int, int>
+{
+    public PriceDictionary Base;
+
+    public Dictionary<int, int> Own = [];
+
+    public static PriceDictionary[] Row() => [new(), new()];
+
+    public int Count => Own.Count;
+
+    public IEnumerable<int> Keys => Own.Keys;
+
+    public IEnumerable<int> Values => Own.Values;
+
+    public int this[int key] => Own[key];
+
+    public bool ContainsKey(int key) => Own.ContainsKey(key);
+
+    public bool TryGetValue(int key, out int value)
+    {
+        value = Base.GetValueOrDefault(key, 2);
+        return true;
+    }
+
+    public IEnumerator<KeyValuePair<int, int>> GetEnumerator() => Own.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+public sealed class CodeDictionary : IReadOnlyDictionary<string, int>
+{
+    public Dictionary<string, int> Own = [];
+
+    public string Other;
+
+    public static string[] Codes() => ["first", "second"];
+
+    public int Count => Own.Count;
+
+    public IEnumerable<string> Keys => Own.Keys;
+
+    public IEnumerable<int> Values => Own.Values;
+
+    public int this[string key] => Own[key];
+
+    public bool ContainsKey(string key) => Own.ContainsKey(key);
+
+    public bool TryGetValue(string key, out int value) => Own.TryGetValue(Other, out value);
+
+    public IEnumerator<KeyValuePair<string, int>> GetEnumerator() => Own.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+public sealed class CrowdCollection : ICollection<int>
+{
+    public IEnumerable<int> Inner;
+
+    public List<int> Added;
+
+    public static CrowdCollection[] Row() => [new() { Added = [] }, new()];
+
+    public bool IsReadOnly => true;
+
+    public int Count
+    {
+        get
+        {
+            if (Added is { } added)
+            {
+                added.AddRange(Inner);
+                return 1;
+            }
+
+            return Inner.Any() ? 1 : 0;
+        }
+    }
+
+    public void Add(int item) => Count.ToString();
+
+    public void Clear() => Inner = null;
+
+    public bool Contains(int item) => false;
+
+    public void CopyTo(int[] array, int arrayIndex) => array[arrayIndex] = 1;
+
+    public bool Remove(int item) => false;
+
+    public IEnumerator<int> GetEnumerator() => Enumerable.Empty<int>().GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+public sealed class Luggage
+{
+    public Strap Strap = new();
+}
+
+public sealed class LuggageDictionary : IReadOnlyDictionary<int, Luggage>
+{
+    public Strap Strap;
+
+    public Dictionary<int, Luggage> Own = [];
+
+    public Luggage Last = new();
+
+    public static LuggageDictionary[] Row() => [new() { Strap = new() }, new()];
+
+    public int Count => Own.Count;
+
+    public IEnumerable<int> Keys => Own.Keys;
+
+    public IEnumerable<Luggage> Values => Own.Values;
+
+    public Luggage this[int key] => Own[key];
+
+    public bool ContainsKey(int key) => Own.ContainsKey(key);
+
+    public bool TryGetValue(int key, out Luggage value)
+    {
+        value = Last;
+        return Strap.Length < key;
+    }
+
+    public IEnumerator<KeyValuePair<int, Luggage>> GetEnumerator() => Own.GetEnumerator();
+
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
+public sealed class Strap
+{
+    public int Length;
 }
 
 public sealed class JugglerCase

@@ -987,6 +987,10 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// <summary>Whether a call by an object may run a method that a class of the program has of its own.</summary>
     public bool MayOverride(CodeMember called) => called.IsVirtual && code.MayOverride(called);
 
+    /// <summary>Whether a call can run a method of the program: one that it names, or one that a delegate or an object of a class of the program leads to.</summary>
+    public bool MayCallProgram(ILCall call) =>
+        call.Method is not { CallsDelegate: false, Definition: (var module, _, _) } called || CodeReader.IsOfProgram(module) || (call.ByObject && MayOverride(called));
+
     /// <summary>
     /// Whether a call compares strings or numbers by .NET's own code, which works whatever the values are: no class of the
     /// program has a comparison of its own, and no comparison was made of a method of the program.
