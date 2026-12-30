@@ -45,6 +45,7 @@ jobs:
           for i in 1 2 3 4; do
             dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/c$i" --framework net11.0 --scenario memory-cache-size-limit | tail -1
           done
-          cd desktop; cp ../../probe/probe/page/zz.spec.ts e2e/; grep -q "export async function checkWithAxe" e2e/support.ts || sed -i 's/^async function checkWithAxe/export async function checkWithAxe/' e2e/support.ts
+          cd desktop; grep -q "export async function checkWithAxe" e2e/support.ts || sed -i 's/^async function checkWithAxe/export async function checkWithAxe/' e2e/support.ts
           npm ci > /dev/null; npx playwright install --with-deps chromium > /dev/null; npm run build | tail -1
+          cp ../../probe/probe/page/zz.spec.ts e2e/
           for i in 1 2 3 4; do DUMPMINER_CORPUS="$RUNNER_TEMP/c$i" npx playwright test zz.spec.ts --trace off || true; done
