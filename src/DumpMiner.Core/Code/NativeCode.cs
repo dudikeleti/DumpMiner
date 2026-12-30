@@ -622,25 +622,19 @@ internal sealed class NativeCode
 
     private bool FindFramePointer()
     {
-        bool isOther = IsWhole;
-        for (int i = 0; i < Instructions.Count; i++)
+        Instruction[] writes = [.. Instructions.Where((_, i) => (_writes[i].Registers & (1 << X64Registers.Rbp)) != 0)];
+        if (writes.Where((w, i) => w is { Mnemonic: Mnemonic.Lea, MemoryBase: Register.RSP } or { Mnemonic: Mnemonic.Mov, Op1Register: Register.RSP } || IsHandler(i)).Any())
         {
-            if ((_writes[i].Registers & (1 << X64Registers.Rbp)) == 0)
-            {
-                continue;
-            }
-
-            Instruction instruction = Instructions[i];
-            if (instruction is { Mnemonic: Mnemonic.Lea, MemoryBase: Register.RSP } or { Mnemonic: Mnemonic.Mov, Op1Register: Register.RSP })
-            {
-                return true;
-            }
-
-            // The code of a handler gets the frame pointer of its method from the runtime, and any code gives back its caller's.
-            isOther |= instruction is not ({ Mnemonic: Mnemonic.Pop } or { Mnemonic: Mnemonic.Lea, MemoryBase: Register.RBP } or { Mnemonic: Mnemonic.Mov, MemoryBase: Register.RCX, MemoryDisplacement64: 0x20 });
+            return true;
         }
 
-        return !isOther;
+        // Any code gives back its caller's.
+        return !IsWhole && !writes.Where((w, i) => w is not ({ Mnemonic: Mnemonic.Pop } or { Mnemonic: Mnemonic.Lea, MemoryBase: Register.RBP }) && !(i == writes.Length - 1 && IsPassed(w))).Any();
+
+        // The code of a handler gets the frame pointer of its method from the runtime.
+        bool IsHandler(int at) => IsPassed(writes[at]) && writes.ElementAtOrDefault(at + 1) is { Mnemonic: Mnemonic.Lea, MemoryBase: Register.RBP };
+
+        bool IsPassed(Instruction write) => write is { Mnemonic: Mnemonic.Mov, Op1Kind: OpKind.Memory, MemoryIndex: Register.None } && Number(write.MemoryBase) == FirstArgument;
     }
 
     /// <summary>What the call at a position reaches; null when that is not known.</summary>

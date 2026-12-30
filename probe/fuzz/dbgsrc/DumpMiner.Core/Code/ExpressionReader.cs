@@ -5,6 +5,7 @@ using System.Collections.Immutable;
 using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using System.Runtime.CompilerServices;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -59,10 +60,10 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     public LaterChanges Changes => field ??= new LaterChanges(code, FlowOf, Read);
 
     /// <summary>Counts one more expression that the search looks at.</summary>
-    /// <exception cref="SearchTooLongException">There were too many.</exception>
+    /// <exception cref="SearchTooLongException">There were too many, or they lead too deep into each other.</exception>
     public void Step()
     {
-        if (++Steps > MaxSteps)
+        if (++Steps > MaxSteps || !RuntimeHelpers.TryEnsureSufficientExecutionStack())
         {
             throw new SearchTooLongException();
         }
@@ -296,6 +297,10 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// </summary>
     public static IEnumerable<CodePlace> Returned(CodeScope scope) => scope.Flow.Method.IsRuntimeAsync ? [] : Results(scope);
 
+    /// <summary>The expressions that a method called puts in the variable whose address it is passed.</summary>
+    public static IEnumerable<CodePlace> Written(CodeScope called, ILWritten written) =>
+        called.Flow.StoredThrough(written.Call.Creates ? written.Argument + 1 : written.Argument).Select(s => new CodePlace(called, s));
+
     /// <summary>The expressions a method returns: for one that the runtime suspends, the result of its task.</summary>
     public static IEnumerable<CodePlace> Results(CodeScope scope)
     {
@@ -307,6 +312,73 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
             }
         }
     }
+
+    /// <summary>
+    /// Whether an expression is the object that the method which has it was called on, or one that this method was called by. The
+    /// object was there then: the call fails without one.
+    /// </summary>
+    public bool WasCalledOn(CodePlace place)
+    {
+        CodePlace simple = Simplify(place);
+        for (CodeScope scope = place.Scope; scope.Caller is { } caller; scope = caller)
+        {
+            if (caller.Flow.CallAt(scope.CalledAt) is { ByObject: true, Method.CallsDelegate: false } && scope.Passed(0) is { } passed && Simplify(passed).Is(simple))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether a method that is called can give its object back, or put it somewhere, without having read from it. Whoever gets
+    /// the object can be the first to need it then. False for a method that does nothing else, whose call is the same expression.
+    /// </summary>
+    public bool HandsOnUnread(CodePlace call) => call.Expression is ILCall made && Enter(call.Scope, made) is { } called && HandsOnUnread(called)
+        && called.Passed(0) is { } passed && !Simplify(call).Is(Simplify(passed));
+
+    private bool HandsOnUnread(CodeScope called)
+    {
+        ILFlow flow = called.Flow;
+        int[]? reads = null;
+        return Enumerable.Range(0, flow.Method.Operations.Count).Any(i => HandsOn(i) && !Reads().Any(r => r < i && flow.IsPassedBefore(r, i)));
+
+        bool HandsOn(int index)
+        {
+            if (flow.Method.Operations[index].Code is not { } code || flow.Inputs(index) is not { IsDefaultOrEmpty: false } inputs)
+            {
+                return false;
+            }
+
+            return flow.CallAt(index) is { } call
+                ? inputs.Skip(call is { Creates: false, Method.IsStatic: false } ? 1 : 0).Any(v => CanBeOwn(called, v, 0)) || (EnterOwn(called, index) is { } inner && HandsOnUnread(inner))
+                : code == OpCodes.Ret ? CanBeOwn(called, inputs[0], 0)
+                : (code == OpCodes.Stfld || code == OpCodes.Stsfld || code == OpCodes.Stobj || code == OpCodes.Stind_Ref || code == OpCodes.Stelem || code == OpCodes.Stelem_Ref) && CanBeOwn(called, inputs[^1], 0);
+        }
+
+        int[] Reads() => reads ??= [.. Enumerable.Range(0, flow.Method.Operations.Count).Where(i => ReadsOwn(called, i))];
+    }
+
+    // Whether an operation of a method reads a field of the method's object, itself or by another method of the object.
+    private bool ReadsOwn(CodeScope called, int index) => called.Flow.Method.Operations[index].Code is { } code
+        && (code == OpCodes.Ldfld || code == OpCodes.Stfld ? called.Flow.Inputs(index) is [var target, ..] && IsOwn(target)
+            : EnterOwn(called, index) is { Flow: var flow } inner && flow.Returns.All(end => Enumerable.Range(0, end).Any(i => flow.IsPassedBefore(i, end) && ReadsOwn(inner, i))));
+
+    // The run of a method that another one calls on its own object; null for any other operation, and where that method is not read.
+    private CodeScope? EnterOwn(CodeScope called, int index) =>
+        called.Flow.CallAt(index) is { Creates: false, Method.IsStatic: false, Arguments: [var target, ..] } own && IsOwn(target) ? Enter(called, own) : null;
+
+    // Whether a value in a method can be the object that the method runs on.
+    private static bool CanBeOwn(CodeScope called, ILExpression value, int depth) => depth < MaxDepth && value.Unconverted switch
+    {
+        ILCast { Value: var cast } => CanBeOwn(called, cast, depth + 1),
+        ILChoice { Values: var values } => values.Any(v => CanBeOwn(called, v, depth + 1)),
+        ILLocal local => Sources(new CodePlace(called, local)).Any(s => s is { Expression: var written } && CanBeOwn(called, written, depth + 1)),
+        var own => IsOwn(own),
+    };
+
+    private static bool IsOwn(ILExpression expression) => expression is ILArgument { Index: 0 };
 
     /// <summary>The fields and the elements of arrays that a value can have been read from last, whatever variables and methods it came through since.</summary>
     public IEnumerable<ILExpression> LastRead(CodePlace place) => LastRead(place, 0);

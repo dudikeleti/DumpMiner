@@ -901,6 +901,9 @@ internal sealed record NativeValue
 
     public ImmutableArray<NativeValue> Choices { get; init; } = [];
 
+    /// <summary>Whether it is the value that the instruction which failed found null or zero, and not one of several which are known that can be it.</summary>
+    public bool WasMissing { get; init; }
+
     /// <summary>Whether, of several values, it is one that only a way through a call leads to which may never return.</summary>
     public bool IsUnsure { get; init; }
 
@@ -918,7 +921,7 @@ internal sealed record NativeValue
     {
         if (Kind != NativeValueKind.Choice)
         {
-            return this;
+            return this with { WasMissing = true };
         }
 
         // What memory holds can have been written since.
@@ -926,8 +929,8 @@ internal sealed record NativeValue
         return left switch
         {
             [] => Unknown with { HeldIn = HeldIn },
-            [var only] => only with { HeldIn = HeldIn },
-            _ => this with { Choices = left },
+            [var only] => only with { HeldIn = HeldIn, WasMissing = true },
+            _ => this with { Choices = left.Count(static c => c.Kind != NativeValueKind.Unknown) == 1 ? [.. left.Select(static c => c with { WasMissing = true })] : left },
         };
     }
 }

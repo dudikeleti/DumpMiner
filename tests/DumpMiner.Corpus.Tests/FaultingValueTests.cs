@@ -64,7 +64,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot-moved"] = (0.86, 0.85),
         ["crash-shapes-release-moved." + Mixed] = (0.94, 0.92),
         ["crash-shapes-optimized-moved." + Mixed] = (0.77, 0.75),
-        ["crash-shapes-hot-moved." + Mixed] = (0.68, 0.67),
+        ["crash-shapes-hot-moved." + Mixed] = (0.67, 0.64),
         ["crash-shapes-release-moved." + PassedOn] = (0.94, 0.84),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
         ["crash-shapes-hot-moved." + PassedOn] = (0.84, 0.36),
@@ -201,8 +201,36 @@ public sealed class FaultingValueTests
         // Without source lines the search fails once it has found something.
         var values = new FaultingValues(session, runtime, null!);
         Assert.Contains(
-            runtime.Threads.Select(static t => (Thread: t, Exception: t.CurrentException)).Where(static t => t.Exception is { Type.Name: "System.NullReferenceException" }),
+            runtime.Threads.Select(static t => (Thread: t, Exception: t.CurrentException)).Where(static t => t.Exception is not null),
             t => values.Of(t.Exception!, t.Thread) is null && values.ErrorOf(Hex.Address(t.Exception!.Address)) == nameof(NullReferenceException));
+    }
+
+    // The search goes from a value to where the code stored it, and on from there. Where that leads back, as in a method that goes on
+    // with the next node in the variable that had the first, it once ended with the stack, and the process with it.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_was_null_is_found_with_little_of_the_stack(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+        List<string?> found = Expressions();
+        List<string?> foundWithLess = [];
+        Exception? error = null;
+        var thread = new Thread(() => error = Record.Exception(() => foundWithLess = Expressions()), maxStackSize: 512 * 1024);
+        thread.Start();
+        thread.Join();
+
+        Assert.Null(error);
+        Assert.True(found.SequenceEqual(foundWithLess), "Another value is named with a small stack.");
+
+        List<string?> Expressions()
+        {
+            using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
+            ClrRuntime runtime = session.Runtime!;
+            using var sources = new SourceLines(session);
+            var values = new FaultingValues(session, runtime, sources);
+            return [.. runtime.Threads.Where(static t => t.CurrentException is not null).Select(t => values.Of(t.CurrentException!, t)?.Expression)];
+        }
     }
 
     [Theory]

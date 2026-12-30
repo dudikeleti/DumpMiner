@@ -38,6 +38,8 @@ public class Node
 
     public string Text => Name.ToUpperInvariant();
 
+    public Node Mapped => Map["a"];
+
     /// <summary>A node whose collections have nulls in them.</summary>
     public static Node Full() => new()
     {
@@ -67,7 +69,55 @@ public class Node
         return i == 2 ? null : this;
     }
 
+    public Node Pick(bool other) => other ? Others.Node : this;
+
+    public Node Checked(string name) => name.Length > 0 ? this : throw new ArgumentException(name);
+
+    public Node Found(int i) => Find(i);
+
+    public int CountOfFound(int i) => Find(i).Count;
+
+    public Holding Held() => new(this);
+
+    public void Give(out Node own) => own = this;
+
+    public Node[] Row() => [this, Others.Node];
+
+    public Counting Each() => new(this);
+
     public void Raise() => Changed();
+}
+
+public readonly struct Holding(Node node)
+{
+    public Node Node { get; } = node;
+
+    public Holding Step(int i) => i > 3 ? default : new(Node);
+}
+
+public struct Counting(Node node)
+{
+    public int Current { get; private set; }
+
+    public readonly Counting GetEnumerator() => this;
+
+    public bool MoveNext() => ++Current < node.Count;
+}
+
+public abstract class Fluent<T>
+    where T : Fluent<T>
+{
+    public int Length;
+    public T Next;
+
+    public T Named(string name) => name.Length > 0 ? (T)this : null;
+}
+
+public sealed class Stride : Fluent<Stride>;
+
+public static class Others
+{
+    public static Node Node { get; } = new();
 }
 
 public sealed class Leaf : Node

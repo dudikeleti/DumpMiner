@@ -3,6 +3,14 @@
 set -u; t=$(cygpath -m "$RUNNER_TEMP" 2>/dev/null || echo "$RUNNER_TEMP")/fz; py=$(command -v python3 || command -v python); $py probe/fuzz/patch.py
 cli="dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"; h=$t.hide
 [ "$RUNNER_OS" != Linux ] || dotnet build probe/hide -c Release -o "$h" -v q 2>&1 | grep -E " error |rror\(s\)" | sort -u | head -5
+why() { # <dump> <what the evaluation printed> <its errors>: why the rule failed
+if grep -q '^!! ' "$2"; then $cli analyze "$1" --rule DM0001 --format json > "$2.json" 2> "$2.err" || true; $py -c "import json,sys; j=json.load(open(sys.argv[1],encoding='utf-8')); print('!! ', j['status'], [(q['ruleId'],q['outcome'],q.get('reasonCode'),q.get('message')) for q in j['rules']], [f.get('confidence') for f in j['findings']][:3])" "$2.json" 2>&1 | tail -1 | cut -c1-900 | sed '/^!! /!s/^/!! /'
+tail -3 "$2.err" | cut -c1-600 | sed 's/^/!! err: /'; grep -ah RULEEX "$3" "$2.err" | sort -u | head -3 | cut -c1-2500 | sed 's/^/!! /'; fi; }
+saw() { # <folder of one dump> <what the evaluation printed>: what the finder saw where it gave a wrong name, eight times a job and once a round
+local w; for w in $(sed -n 's/^ *\(F[0-9]*\) named.*/\1/p' "$2" | head -2); do mkdir -p "$t.saw"; [ "$(ls "$t.saw" | wc -l)" -lt 9 ] && mkdir "$t.saw/$g.$s.$f.$m.$w" 2> /dev/null || continue
+while ! mkdir "$t.lock" 2> /dev/null; do sleep 1; done
+if [ ! -d "$t.dbg" ]; then git worktree add --detach "$t.dbg" HEAD > /dev/null 2>&1; cp -r probe/fuzz/dbgsrc/. "$t.dbg/src/"; (cd "$t.dbg" && dotnet build src/DumpMiner.Cli -c Release -v q -p:RunAnalyzers=false -p:EnforceCodeStyleInBuild=false -p:TreatWarningsAsErrors=false 2>&1 | grep " error " | sort -u | head -3 | cut -c1-300); fi
+rmdir "$t.lock"; echo "SAW $(basename "$1") $g $s $f $m $w"; ONLY=$w DMDBG4= dotnet "$t.dbg/src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll" eval "$1" --format json 2>&1 > /dev/null | tr -d '\r' | sed "s/^crash-[a-z.0-9-]*: //;s/DumpMiner.CrashPrograms.Shapes.//g" | awk '!s[$0]++' | cut -c1-900 | head -90 | sed 's/^/SAW /'; done; }
 one() { # <dump of the round> <options or none> <tag> [nofile]
 d=$t/e_$3; mkdir -p "$d/$c"; cp "$t/c/$c/labels.json" "$d/$c/"
 if [ "$2 ${4:-}" = "none " ]; then ln -s "$t/c/$c/$1.dmp" "$d/$c/dump.dmp"; elif [ "$2" = none ]; then cp "$t/c/$c/$1.dmp" "$d/$c/dump.dmp"
@@ -10,7 +18,7 @@ elif [ "$2" = mix ]; then cp "$t/c/$c/$1.dmp" "$d/$c/dump.dmp"; p=(2 8 20 45 70 
 else dotnet "$h/DumpMiner.Corpus.Tests.dll" "$t/c/$c/$1.dmp" "$d/$c/dump.dmp" $2 > "$d.txt" 2>&1 || tail -5 "$d.txt" | cut -c1-300; fi
 [ -z "${4:-}" ] || $py probe/fuzz/nofile.py "$d/$c/dump.dmp"
 $cli eval "$d" --format json > "$t/$m.$3.json" 2> "$d.err"; $py probe/fuzz/ev.py "$t/$m.$3.json" "$t/k.json" "$g $s $f $m $3" | cut -c1-600 > "$d.ev"; cat "$d.ev"
-if grep -q '^!! ' "$d.ev"; then $cli analyze "$d/$c/dump.dmp" --rule DM0001 --format json 2> "$d.err2" | $py -c "import json,sys; j=json.load(sys.stdin); print('!! ', j['status'], j['dump']['runtimes'][0].get('threads') if j['dump']['runtimes'] else 'no runtime', [(q['outcome'],q.get('reasonCode'),q.get('message')) for q in j['rules']])" 2>&1 | tail -1 | cut -c1-600; grep -ah RULEEX "$d.err" "$d.err2" | sort -u | head -3 | cut -c1-2500 | sed 's/^/!! /'; fi; rm -r "$d"; }
+why "$d/$c/dump.dmp" "$d.ev" "$d.err"; [ -n "${4:-}" ] || saw "$d" "$d.ev"; rm -r "$d"; }
 while [ $# -ge 3 ]; do g=$1; s=$2; f=$3; shift 3; rm -rf "$t"; mkdir -p "$t"; echo "== $g $s $f $SECONDS"
 gc=0; [ $((s % 2)) = 0 ] || gc=400000 # an odd round collects garbage between the crashes and the dump, also where the processor's cache is large
 $py probe/fuzz/$g.py $s 300 corpus/DumpMiner.CrashPrograms/Shapes/FuzzShapes.cs "$t/k.json"
@@ -36,6 +44,6 @@ tiny=${w/code/f:$((1 + (s * 3 + n / 60) % 15)):$((20 + b % 40))} # hardly any co
 one dump texts dump-texts > "$t/ozb" & one dump.mini texts mini-texts > "$t/ozc" & one dump $tiny dump-tiny > "$t/ozd" & one dump.mini $tiny mini-tiny > "$t/oze" & wait
 cat "$t"/o[1-9a-z] "$t"/oz[a-e]; for d in dump-texts mini-texts dump-tiny mini-tiny dump-near1 dump-near2 dump-win2 mini-win2 mini-structs mini-todd mini-teven dump-todd mini-near0 mini-near1 mini-near2 dump-near mini-il mini-il-part dump-win mini-win dump-meta mini-meta dump-structs mix-other dump-odd dump-even mini-odd mini-even dump mix dump.mini dump-part mini-part mini-fields mini-basics mini-maps dump-nofile whole-nofile mini-nofile; do j="$j $t/$m.$d.json"; done; rm -r "$t/c"; continue; fi
 for d in dump dump.mini; do [ -f "$t/c/$c/$d.dmp" ] || { echo "no $d of $m"; continue; }; mkdir -p "$t/e/$c"; cp "$t/c/$c/labels.json" "$t/e/$c/"; mv "$t/c/$c/$d.dmp" "$t/e/$c/dump.dmp"
-$cli eval "$t/e" --format json > "$t/$m.$d.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d.json" "$t/k.json" "$g $s $f $m $d" | cut -c1-600; j="$j $t/$m.$d.json"
+$cli eval "$t/e" --format json > "$t/$m.$d.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d.json" "$t/k.json" "$g $s $f $m $d" | cut -c1-600 > "$t/ev.txt"; cat "$t/ev.txt"; why "$t/e/$c/dump.dmp" "$t/ev.txt" "$t/err.txt"; saw "$t/e" "$t/ev.txt"; j="$j $t/$m.$d.json"
 $py probe/fuzz/nofile.py "$t/e/$c/dump.dmp"; $cli eval "$t/e" --format json > "$t/$m.$d-nofile.json" 2> "$t/err.txt"; $py probe/fuzz/ev.py "$t/$m.$d-nofile.json" "$t/k.json" "$g $s $f $m $d-nofile" | cut -c1-600; j="$j $t/$m.$d-nofile.json"; rm -r "$t/e"; done; rm -r "$t/c"; done
 $py probe/fuzz/samex.py "$t/k.json" $j | cut -c1-600; [ ! -f "$t/debug.dump.json" ] || $py probe/fuzz/chainx.py "$t/k.json" "$t/debug.dump.json" $j | cut -c1-500 | head -30; done; echo "end $SECONDS"

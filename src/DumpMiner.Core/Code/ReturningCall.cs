@@ -52,10 +52,13 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
         || calls.Method(place.Scope.Frame)?.Any(o => o.Call is { } made && origins.IsMethod(returned.Target, made.Method, o.Scope) && o.IsWithinCall(place)) == true;
 
     // The compiler can put what an earlier statement keeps in a variable to where it is used, and the map then gives the later
-    // one all of that code.
-    private bool MayBeEarlier(CrashFrame failing, CodePlace place, NativeValue returned) => failing.Stopped is (var start, _)
-        && calls.Method(failing)?.Any(o => o.Outermost.Index < start && o.Call is { } call && origins.IsMethod(returned.Target, call.Method, o.Scope)
-            && origins.MatchCall(o.Place(call), returned) != Agreement.Contradicts && !Holders(place).Any(h => h.Is(o.Place(call)) || o.IsWithin(h))) == true;
+    // one all of that code. It can also give the code of several statements to one of them.
+    private bool MayBeEarlier(CrashFrame failing, CodePlace place, NativeValue returned) => failing.Stopped is (var stopped, _)
+        && calls.Method(failing) is { } method && Math.Max(stopped, Outermost(place) is (var flow, var at) ? flow.StatementStart(at) : 0) is var start
+        && method.Any(o => o.Outermost.Index < start && o.Call is { } call && origins.IsMethod(returned.Target, call.Method, o.Scope)
+            && origins.MatchCall(o.Place(call), returned) != Agreement.Contradicts && !Holders(place).Any(h => h.Is(o.Place(call)) || o.IsWithin(h)));
+
+    private static (ILFlow Flow, int At) Outermost(CodePlace place) => new ScopedOperation(place.Scope, Math.Max(place.Expression.At, 0)).Outermost;
 
     /// <summary>
     /// Whether a call that is not known can call a method as well which the native code calls, so that what that one runs is not
@@ -113,6 +116,51 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
         && (call.IsOpen ? expressions.MayGuess(h.Scope, call.Method) && expressions.Enter(h.Scope, call) is null : expressions.IsUnread(call.Method))
         && call.Arguments.Any(a => origins.Match(h.With(a), value) >= Agreement.Fits));
 
+    /// <summary>
+    /// The calls that an expression has its value from, those before them which these have it from where their code can be part of
+    /// the method's, and those that run the operation which needs the expression.
+    /// </summary>
+    public IEnumerable<CodePlace> CallsBefore(CodePlace place, ScopedOperation? by)
+    {
+        foreach (CodePlace call in CallsBefore(place, MaxHolders))
+        {
+            yield return call;
+        }
+
+        for (CodeScope? scope = by?.Scope; scope?.Caller is { } caller; scope = caller)
+        {
+            if (caller.Flow.CallAt(scope.CalledAt) is { } call)
+            {
+                yield return new CodePlace(caller, call);
+            }
+        }
+    }
+
+    private IEnumerable<CodePlace> CallsBefore(CodePlace place, int steps)
+    {
+        foreach (CodePlace holder in Holders(place, steps, isSame: true))
+        {
+            var written = holder.Expression as ILWritten;
+            if ((written?.Call ?? holder.Expression) is not ILCall call)
+            {
+                continue;
+            }
+
+            yield return holder.With(call);
+            if (steps > 1 && expressions.Enter(holder.Scope, call) is { } called)
+            {
+                // What a struct is made of can be in it.
+                IEnumerable<CodePlace> given = written is not null ? ExpressionReader.Written(called, written)
+                    : call.Creates ? call.Arguments.Select(holder.With)
+                    : ExpressionReader.Returned(called);
+                foreach (CodePlace before in given.SelectMany(g => CallsBefore(g, steps / 2)))
+                {
+                    yield return before;
+                }
+            }
+        }
+    }
+
     /// <summary>The operations that the failing instruction can be of: those of the whole method where the statement lacks what it is of; null when they are not known.</summary>
     /// <param name="failing">The frame whose instruction it is.</param>
     /// <param name="isNeeded">Tells what the instruction is of.</param>
@@ -124,8 +172,8 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
 
     // A value and the objects that it was read from, one from the other. The last is a static field, what a call returned, or a
     // variable that the code gives more than one value, after those of each of its values. The value of a struct's field also
-    // leads to the call that returned the struct.
-    private IEnumerable<CodePlace> Holders(CodePlace place, int steps = MaxHolders)
+    // leads to the call that returned the struct. Those that are the same object end where a value was read from another one.
+    private IEnumerable<CodePlace> Holders(CodePlace place, int steps = MaxHolders, bool isSame = false)
     {
         for (; steps > 0; steps--)
         {
@@ -136,7 +184,7 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
             place = simple.Expression is ILCall && place.Expression is ILCall && simple.Expression.At == place.Expression.At && simple.Scope.Is(place.Scope) ? place : simple;
             if (expressions.StoresOf(place) is [var stored])
             {
-                foreach (CodePlace at in Holder(place) is { } holder ? Holders(holder, steps / 2) : [])
+                foreach (CodePlace at in Holder(place, isSame) is { } holder ? Holders(holder, steps / 2, isSame) : [])
                 {
                     yield return at;
                 }
@@ -144,7 +192,7 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
                 place = expressions.Simplify(stored);
             }
 
-            if (Holder(place) is not { } next)
+            if (Holder(place, isSame) is not { } next)
             {
                 break;
             }
@@ -154,7 +202,7 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
 
         foreach (CodePlace? value in ExpressionReader.Sources(place))
         {
-            foreach (CodePlace at in value is { } written ? Holders(written, steps / 2) : [])
+            foreach (CodePlace at in value is { } written ? Holders(written, steps / 2, isSame) : [])
             {
                 yield return at;
             }
@@ -164,8 +212,9 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     }
 
     // What a value was read from, or where the code gives a variable its only value.
-    private static CodePlace? Holder(CodePlace place) => place.Expression switch
+    private static CodePlace? Holder(CodePlace place, bool isSame) => place.Expression switch
     {
+        ILField { Field: { OfStruct: false, Definition: not null } } or ILElement or ILLength when isSame => null,
         ILField { Target: { } target } => place.With(target),
         ILElement { Array: var array } => place.With(array),
         ILLength { Array: var array } => place.With(array),
