@@ -52,11 +52,14 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
         || calls.Method(place.Scope.Frame)?.Any(o => o.Call is { } made && origins.IsMethod(returned.Target, made.Method, o.Scope) && o.IsWithinCall(place)) == true;
 
     // The compiler can put what an earlier statement keeps in a variable to where it is used, and the map then gives the later
-    // one all of that code. It can also give the code of several statements to one of them.
-    private bool MayBeEarlier(CrashFrame failing, CodePlace place, NativeValue returned) => failing.Stopped is (var stopped, _)
-        && calls.Method(failing) is { } method && Math.Max(stopped, Outermost(place) is (var flow, var at) ? flow.StatementStart(at) : 0) is var start
-        && method.Any(o => o.Outermost.Index < start && o.Call is { } call && origins.IsMethod(returned.Target, call.Method, o.Scope)
-            && origins.MatchCall(o.Place(call), returned) != Agreement.Contradicts && !Holders(place).Any(h => h.Is(o.Place(call)) || o.IsWithin(h)));
+    // one all of that code. It can also give the code of several statements to one of them, and where the dump has no map, it
+    // can be any of them that ran.
+    private bool MayBeEarlier(CrashFrame failing, CodePlace place, NativeValue returned)
+    {
+        int start = failing.LacksMap ? int.MaxValue : Math.Max(failing.Stopped?.Start ?? 0, Outermost(place) is (var flow, var at) ? flow.StatementStart(at) : 0);
+        return calls.Method(failing)?.Any(o => o.Outermost.Index < start && o.Call is { } call && origins.IsMethod(returned.Target, call.Method, o.Scope)
+            && origins.MatchCall(o.Place(call), returned) != Agreement.Contradicts && !Holders(place).Any(h => h.Is(o.Place(call)) || o.IsWithin(h))) == true;
+    }
 
     private static (ILFlow Flow, int At) Outermost(CodePlace place) => new ScopedOperation(place.Scope, Math.Max(place.Expression.At, 0)).Outermost;
 

@@ -56,8 +56,8 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot." + Mixed] = (0.72, 0.69),
         ["crash-shapes-debug." + PassedOn] = (0.94, 0.80),
         ["crash-shapes-release." + PassedOn] = (0.94, 0.80),
-        ["crash-shapes-optimized." + PassedOn] = (0.89, 0.36),
-        ["crash-shapes-hot." + PassedOn] = (0.89, 0.42),
+        ["crash-shapes-optimized." + PassedOn] = (0.82, 0.36),
+        ["crash-shapes-hot." + PassedOn] = (0.82, 0.39),
         ["crash-shapes-debug." + LongLoop] = (0.85, 0.85),
         ["crash-shapes-release." + LongLoop] = (0.85, 0.85),
         ["crash-shapes-optimized." + LongLoop] = (0.64, 0.64),
@@ -69,8 +69,8 @@ public sealed class FaultingValueTests
         ["crash-shapes-optimized-moved." + Mixed] = (0.75, 0.72),
         ["crash-shapes-hot-moved." + Mixed] = (0.66, 0.63),
         ["crash-shapes-release-moved." + PassedOn] = (0.94, 0.80),
-        ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
-        ["crash-shapes-hot-moved." + PassedOn] = (0.84, 0.36),
+        ["crash-shapes-optimized-moved." + PassedOn] = (0.82, 0.31),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.67, 0.32),
         ["crash-shapes-release-moved." + LongLoop] = (0.71, 0.71),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.50, 0.50),
         ["crash-shapes-hot-moved." + LongLoop] = (0.50, 0.50),
@@ -95,21 +95,21 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot." + Mixed] = (0.40, 0.40),
         ["crash-shapes-debug." + PassedOn] = (0.84, 0.63),
         ["crash-shapes-release." + PassedOn] = (0.68, 0.42),
-        ["crash-shapes-optimized." + PassedOn] = (0.57, 0.15),
-        ["crash-shapes-hot." + PassedOn] = (0.52, 0.15),
+        ["crash-shapes-optimized." + PassedOn] = (0.53, 0.15),
+        ["crash-shapes-hot." + PassedOn] = (0.46, 0.15),
         ["crash-shapes-debug." + LongLoop] = (0.85, 0.85),
         ["crash-shapes-release." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-optimized." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-hot." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-release-moved"] = (0.93, 0.91),
-        ["crash-shapes-optimized-moved"] = (0.86, 0.84),
+        ["crash-shapes-optimized-moved"] = (0.85, 0.83),
         ["crash-shapes-hot-moved"] = (0.80, 0.79),
         ["crash-shapes-release-moved." + Mixed] = (0.60, 0.60),
         ["crash-shapes-optimized-moved." + Mixed] = (0.43, 0.43),
         ["crash-shapes-hot-moved." + Mixed] = (0.34, 0.34),
         ["crash-shapes-release-moved." + PassedOn] = (0.68, 0.42),
-        ["crash-shapes-optimized-moved." + PassedOn] = (0.57, 0.10),
-        ["crash-shapes-hot-moved." + PassedOn] = (0.45, 0.10),
+        ["crash-shapes-optimized-moved." + PassedOn] = (0.53, 0.10),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.42, 0.10),
         ["crash-shapes-release-moved." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-hot-moved." + LongLoop] = (0.14, 0.14),
@@ -127,13 +127,13 @@ public sealed class FaultingValueTests
         ["crash-shapes-debug"] = (0.94, 0.92),
         ["crash-shapes-hot"] = (0.67, 0.63),
         ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
-        // The method that passed the value on was compiled again too, so what it got it from is known of one of the 19 at most.
-        ["crash-shapes-hot." + PassedOn] = (0.26, 0),
+        // The method that passed the value on was compiled again too, so what it got it from is known of hardly any.
+        ["crash-shapes-hot." + PassedOn] = (0.21, 0),
         ["crash-shapes-release." + LongLoop] = (0.57, 0.57),
         ["crash-shapes-hot." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-hot-moved"] = (0.65, 0.61),
         ["crash-shapes-hot-moved." + Mixed] = (0.27, 0.27),
-        ["crash-shapes-hot-moved." + PassedOn] = (0.26, 0),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.21, 0),
         ["crash-shapes-release-moved." + LongLoop] = (0.57, 0.57),
     };
 
@@ -165,9 +165,9 @@ public sealed class FaultingValueTests
         ["crash-shapes-release." + Mixed] = (0.43, 0.42),
         ["crash-shapes-optimized." + Mixed] = (0.58, 0.56),
         ["crash-shapes-hot." + Mixed] = (0.22, 0.22),
-        ["crash-shapes-debug." + PassedOn] = (0.89, 0.73),
+        ["crash-shapes-debug." + PassedOn] = (0.74, 0.57),
         ["crash-shapes-release." + PassedOn] = (0.70, 0.42),
-        ["crash-shapes-optimized." + PassedOn] = (0.89, 0.31),
+        ["crash-shapes-optimized." + PassedOn] = (0.70, 0.28),
         ["crash-shapes-hot." + PassedOn] = (0.70, 0.31),
         ["crash-shapes-debug." + LongLoop] = (0.78, 0.78),
         ["crash-shapes-release." + LongLoop] = (0.42, 0.42),
@@ -180,7 +180,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-optimized-moved." + Mixed] = (0.58, 0.56),
         ["crash-shapes-hot-moved." + Mixed] = (0.22, 0.22),
         ["crash-shapes-release-moved." + PassedOn] = (0.70, 0.42),
-        ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
+        ["crash-shapes-optimized-moved." + PassedOn] = (0.70, 0.28),
         ["crash-shapes-hot-moved." + PassedOn] = (0.70, 0.31),
         ["crash-shapes-release-moved." + LongLoop] = (0.07, 0.07),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.50, 0.50),
@@ -427,6 +427,31 @@ public sealed class FaultingValueTests
         foreach (string dump in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
         {
             AssertSameWithout(corpusCase, dump, metadata);
+        }
+    }
+
+    // The same with all of the code, and without one of the other things that dumps of Windows lack: the maps, or the basic types.
+    // The code then tells what a value is of, and not which statement needed it, or which method a frame is of.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void What_was_null_is_never_named_wrong_without_the_maps_or_the_basic_types(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
+        List<(ulong Start, ulong End)> maps;
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            maps = [.. Maps(session, all: true)];
+        }
+
+        List<(ulong Start, ulong End)> basicTypes = [.. LackingBasicTypesTests.Memory(corpusCase)];
+        Assert.NotEmpty(maps);
+        Assert.NotEmpty(basicTypes);
+        foreach (string dump in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        {
+            AssertSameWithout(corpusCase, dump, maps);
+            AssertSameWithout(corpusCase, dump, basicTypes);
         }
     }
 

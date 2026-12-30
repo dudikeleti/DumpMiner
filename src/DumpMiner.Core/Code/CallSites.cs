@@ -330,6 +330,9 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         && (origins.Called(caller) is not { } first || IsSame(first, called)
             || Within(made.Operation).Skip(1).Any(o => expressions.Runs(o.Scope, o.Scope.Flow.CallAt(o.Index)!, first) != false));
 
+    /// <summary>Whether the call that the frame at a position stopped at can be of a method whose code is not known, and not of the operation that seems to make it.</summary>
+    public bool MayComeFromHidden(int frame, ScopedOperation made) => stack[frame] is { } caller && stack[frame - 1] is { } called && MayComeFromHidden(caller, called, made);
+
     // Whether a method that is not read, whose code the compiler put into the caller's, can have made the call that a frame
     // stopped at, and not the one that is known: one that does not run with what that call returned. The compiler can have put
     // the method called there as well, which then ran without a frame, and led to another run of it. One of .NET's own comes
