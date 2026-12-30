@@ -509,7 +509,7 @@ public sealed partial class DumpSession : IDisposable
             }
 
             HeapCoverageResult heap = HeapCoverage.Measure(target.DataReader, gcHeap, fileRanges, cancellationToken);
-            var summary = new RuntimeSummary(kind, version, fileVersion, modulePath, found, lookup.Notes, runtime.Threads.Length, heapBytes, heap.Coverage, heap.Walkable, gcHeap.IsServer, Error: null, ErrorCode: null);
+            var summary = new RuntimeSummary(kind, version, fileVersion, modulePath, found, lookup.Notes, runtime.Threads.Count(static t => t.IsAlive), heapBytes, heap.Coverage, heap.Walkable, gcHeap.IsServer, Error: null, ErrorCode: null);
             ClrRuntime opened = runtime;
             runtime = null;
             return (summary, opened);

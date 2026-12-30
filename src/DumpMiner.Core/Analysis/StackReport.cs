@@ -948,8 +948,8 @@ internal sealed record StackWalk(
     public static StackWalk Read(DumpSession session, ClrRuntime runtime, ClrThread thread, bool withRegisters = false)
     {
         IDataReader memory = runtime.DataTarget.DataReader;
-        // A stack is walked from the registers the dump saved for the thread. Without them the runtime's library walks
-        // nothing, yet reports references for the thread from whatever registers it last read.
+        // A stack is walked from the registers the dump saved for the thread. Without them the runtime's library walks no
+        // frame, though it reports what the thread holds from its last call to native code outwards.
         bool hasRegisters = ThreadRegisters.Read(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
         // A stack that overflowed holds hundreds of thousands of frames; the innermost show the recursion.
         ClrStackFrame[] walked = hasRegisters ? [.. thread.EnumerateStackTrace(includeContext: withRegisters, maxFrames: ClrMapping.MaxStackDepth + 1)] : [];

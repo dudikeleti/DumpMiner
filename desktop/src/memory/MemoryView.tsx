@@ -318,7 +318,7 @@ function Part({
     total: number;
     /** Whether it is a part of the whole, which the bar draws, rather than a part of a part. */
     top?: boolean;
-    /** How many threads .NET knows, which the Report counts. */
+    /** How many live .NET threads there are, which the Report counts. */
     dotnetThreads?: number | null;
     os?: MemoryReport['dump']['os'];
     /** The share of the private memory the Report gives native memory, where the list gives a share of the committed memory. */
@@ -376,7 +376,7 @@ function Part({
                 <p className="small mute">
                     The room the threads set aside for their calls. Each thread has its own size, which the program or the runtime chose when the thread
                     started, so this total does not tell what one thread costs. It counts every thread of the process, native ones too
-                    {dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'thread')} .NET knows`}.
+                    {dotnetThreads !== null && `, where the Report counts the ${plural(dotnetThreads, 'live .NET thread')}`}.
                     {os === 'linux' && ' On Linux a stack counts in full, as the room it was given, though a thread writes only the part it uses.'} It grows
                     with the number of threads, not with the data the program keeps.
                 </p>

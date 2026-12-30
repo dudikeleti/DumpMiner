@@ -241,7 +241,7 @@ function Summary({ report }: { report: AnalysisReport }) {
         }
 
         if (runtime.threads !== null) {
-            parts.push(plural(runtime.threads, 'thread'));
+            parts.push(plural(runtime.threads, '.NET thread'));
         }
     }
 

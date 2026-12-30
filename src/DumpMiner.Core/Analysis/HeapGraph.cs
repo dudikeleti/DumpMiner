@@ -61,6 +61,7 @@ internal sealed class HeapGraph
     private readonly int _pointerSize;
     private readonly ObjectMarks _marks;
     private readonly ulong[] _staticSlots;
+    private readonly HashSet<ulong> _dependentKeys;
     private readonly ulong[] _chunk = new ulong[ArrayChunk];
     private readonly List<HeapRoot> _roots = [];
     private readonly List<HeapRoot> _rootReferences = [];
@@ -117,6 +118,7 @@ internal sealed class HeapGraph
         _pointerSize = _reader.PointerSize;
         _cancellationToken = cancellationToken;
         _marks = new ObjectMarks(_heap.Segments.Select(static s => s.ObjectRange), _pointerSize);
+        _dependentKeys = [.. runtime.EnumerateHandles().Where(static h => h.HandleKind == ClrHandleKind.Dependent).Select(static h => h.Object.Address)];
 
         _threadStatics = new ThreadStaticDefinitions([], [], []);
         List<(HeapRoot Root, ulong Slot)> statics = [.. StaticRoots(runtime, _threadStatics, cancellationToken)];
@@ -208,8 +210,9 @@ internal sealed class HeapGraph
     internal IReadOnlyList<HeapCollection> Collections => _collections;
 
     /// <summary>
-    /// True when exactly one reference to the object exists: from one field or array element of a live object, from
-    /// one static field, GC handle or stack word, or from the finalization queue.
+    /// True when exactly one reference to the object exists: from one field or array element of a live object, from a
+    /// dependent handle whose key is live, from one static field, GC handle or stack word, or from the finalization
+    /// queue.
     /// </summary>
     internal bool HasSingleReferrer(ulong address) => _marks.IsSingle(address);
 
@@ -286,7 +289,7 @@ internal sealed class HeapGraph
                 long size = (long)obj.Size;
                 CollectionsMarshal.GetValueRefOrAddDefault(bytesByType, type, out _) += size;
                 frame.Bytes = size;
-                if (!type.ContainsPointers)
+                if (!HasReferences(obj, type))
                 {
                     stack[index] = frame with { Next = Done };
                     continue;
@@ -328,7 +331,7 @@ internal sealed class HeapGraph
         while (pending.TryDequeue(out ulong current))
         {
             ClrObject obj = _heap.GetObject(current);
-            if (obj.Type is not { ContainsPointers: true })
+            if (obj.Type is not { } type || !HasReferences(obj, type))
             {
                 continue;
             }
@@ -374,7 +377,7 @@ internal sealed class HeapGraph
         while (found == 0 && pending.TryDequeue(out ulong current))
         {
             ClrObject obj = _heap.GetObject(current);
-            if (obj.Type is not { ContainsPointers: true })
+            if (obj.Type is not { } type || !HasReferences(obj, type))
             {
                 continue;
             }
@@ -811,7 +814,7 @@ internal sealed class HeapGraph
                 }
 
                 Record(obj, size, type, root, frame.Referrer);
-                if (!type.ContainsPointers)
+                if (!HasReferences(obj, type))
                 {
                     continue;
                 }
@@ -848,7 +851,7 @@ internal sealed class HeapGraph
     internal void VisitChildren<TVisitor>(ClrObject obj, ref TVisitor visitor)
         where TVisitor : struct, IChildVisitor
     {
-        if (obj.Type is not { IsFree: false, ContainsPointers: true } type)
+        if (obj.Type is not { IsFree: false } type || !HasReferences(obj, type))
         {
             return;
         }
@@ -890,9 +893,13 @@ internal sealed class HeapGraph
         return _chunk.AsSpan(0, count);
     }
 
-    // Null for an array of references, whose elements ReadElements reads directly.
+    // The key of a dependent handle, such as that of a ConditionalWeakTable entry, keeps the handle's other object alive
+    // as a field of its own would, also when its type has no reference fields, as a plain object made to be a key.
+    private bool HasReferences(ClrObject obj, ClrType type) => type.ContainsPointers || _dependentKeys.Contains(obj.Address);
+
+    // Null for an array of references, whose elements ReadElements reads directly, unless a dependent handle adds one.
     private IEnumerator<ulong>? ReferencesOf(ClrObject obj, ClrType type) =>
-        ShapeOf(type).ReferenceArray ? null : obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true).GetEnumerator();
+        ShapeOf(type).ReferenceArray && !_dependentKeys.Contains(obj.Address) ? null : obj.EnumerateReferenceAddresses(carefully: true, considerDependantHandles: true).GetEnumerator();
 
     /// <summary>
     /// The next references at <paramref name="cursor"/>, at most a chunk, and moves it past them: every reference, null
@@ -906,7 +913,7 @@ internal sealed class HeapGraph
         if (cursor.Next == Unvisited)
         {
             ClrObject obj = _heap.GetObject(cursor.Address);
-            cursor = obj.Type is { IsFree: false, ContainsPointers: true } type
+            cursor = obj.Type is { IsFree: false } type && HasReferences(obj, type)
                 ? ReferenceCursor.At(obj, ReferencesOf(obj, type))
                 : ReferenceCursor.After(obj.Address);
         }
@@ -1014,7 +1021,8 @@ internal sealed class HeapGraph
     /// Counts references from the registers and stack of every thread that can hold references, and follows the objects
     /// only they reference. Reading precise stack roots can crash the DAC on some dumps, so each stack is scanned for
     /// words that hold the address of an object, from the thread's stack pointer up to the end of its stack (see
-    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. A stale word, one that
+    /// <see cref="StackEnd"/>), or, where that is not known, up to the first page the dump lacks. A Windows dump can lack
+    /// the registers of a thread that runs (see <see cref="ReadUnlisted"/>). A stale word, one that
     /// earlier work left behind, makes the object it points to look live and shared, so whatever owns that object seems
     /// to keep less alive: the stack of a thread that holds no references (see <see cref="HoldsNoReferences"/>) has only
     /// such words, and is not scanned.
@@ -1023,7 +1031,7 @@ internal sealed class HeapGraph
     {
         byte[] context = new byte[ThreadRegisters.ContextSize];
         HashSet<uint>? osThreads = _reader is IThreadReader threadReader && threadReader.EnumerateOSThreadIds().ToHashSet() is { Count: > 0 } ids ? ids : null;
-        List<(ClrThread Thread, ulong StackPointer, ulong[] Registers)> stacks = [];
+        List<(ClrThread Thread, ulong StackPointer, ulong[] Registers, bool Listed)> stacks = [];
         foreach (ClrThread thread in runtime.Threads)
         {
             if (!thread.IsAlive || thread.OSThreadId == 0)
@@ -1033,20 +1041,33 @@ internal sealed class HeapGraph
 
             if (ThreadRegisters.Read(_reader, thread.OSThreadId, context) is not var (stackPointer, registers))
             {
-                // A thread the dump holds no OS thread for had exited, and its stack is gone with it, unless its registers were hidden.
-                if (osThreads?.Contains(thread.OSThreadId) == false && !MachOThreadStates.HidRegisters(runtime.DataTarget, thread.OSThreadId))
+                if (osThreads?.Contains(thread.OSThreadId) != false || MachOThreadStates.HidRegisters(runtime.DataTarget, thread.OSThreadId))
                 {
+                    _unscannedThreads.Add(thread);
+                }
+                else if (_reader.TargetPlatform != OSPlatform.Windows)
+                {
+                    // A Linux or macOS dump lists the threads of a process that is stopped: this one had exited.
                     ExitedThreads++;
                 }
                 else
                 {
-                    _unscannedThreads.Add(thread);
+                    (ulong StackPointer, ulong[] Objects)? read = ReadUnlisted(thread);
+                    if (read is var (innermost, objects))
+                    {
+                        stacks.Add((thread, innermost, objects, Listed: false));
+                    }
+
+                    if (read is null || thread.GCMode != GCMode.Preemptive)
+                    {
+                        _unscannedThreads.Add(thread);
+                    }
                 }
 
                 continue;
             }
 
-            stacks.Add((thread, stackPointer, registers));
+            stacks.Add((thread, stackPointer, registers, Listed: true));
         }
 
         CachedStackBounds? cachedBounds = FindCachedStackBounds(_reader, runtime, [.. stacks.Select(static s => (s.Thread.Address, s.StackPointer))]);
@@ -1055,9 +1076,9 @@ internal sealed class HeapGraph
         HashSet<ulong> referenced = [];
         try
         {
-            foreach ((ClrThread thread, ulong stackPointer, ulong[] registers) in stacks)
+            foreach ((ClrThread thread, ulong stackPointer, ulong[] registers, bool listed) in stacks)
             {
-                if (HoldsNoReferences(thread, thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth), protectedObjectsOffset))
+                if (listed && HoldsNoReferences(thread, thread.EnumerateStackTrace(includeContext: false, maxFrames: ClrMapping.MaxStackDepth), protectedObjectsOffset))
                 {
                     continue;
                 }
@@ -1101,7 +1122,7 @@ internal sealed class HeapGraph
                     scanned += (ulong)read;
                 }
 
-                if (scanned == 0)
+                if (scanned == 0 && !_unscannedThreads.Contains(thread))
                 {
                     _unscannedThreads.Add(thread);
                 }
@@ -1111,6 +1132,31 @@ internal sealed class HeapGraph
         {
             ArrayPool<byte>.Shared.Return(buffer);
         }
+    }
+
+    /// <summary>
+    /// Where the innermost frame that holds references is on the stack of a thread that a Windows dump does not list, and
+    /// the objects its frames hold; null when they are not known. The writer of such a dump lists the process's threads,
+    /// stops them, and then copies its memory, so a thread that starts in between, such as a worker that a starved thread
+    /// pool adds, is in the memory but has no registers. The runtime's data access library reads its references all the
+    /// same: it starts from the frame that managed code leaves on the stack before it calls native code. A thread in
+    /// cooperative mode has managed code inside that frame, whose references it does not report. It does not report those
+    /// of a frame whose GC information the dump lacks either, so the stack is scanned from here on as others are. A thread
+    /// that throws is not read, since that can crash the library.
+    /// <para>
+    /// A frame of the runtime's own, which has no instruction pointer, can be the first that the library meets, before it
+    /// worked out any register: its stack pointer is then whatever the library's memory held. Such a frame is where the
+    /// references it reports are, as when a thread of .NET Framework waits in <c>Monitor.Enter</c>.
+    /// </para>
+    /// </summary>
+    private (ulong StackPointer, ulong[] Objects)? ReadUnlisted(ClrThread thread)
+    {
+        ClrStackRoot[] roots = thread.CurrentException is null
+            ? [.. thread.EnumerateStackRoots().Where(r => r.StackFrame is not null && !StackReport.RefersToStack(r, _heap, _reader))]
+            : [];
+        return roots.Length == 0
+            ? null
+            : (roots.Min(static r => r.StackFrame is { InstructionPointer: not 0 } managed ? managed.StackPointer : r.Address), [.. roots.Select(static r => r.Object.Address)]);
     }
 
     /// <summary>
