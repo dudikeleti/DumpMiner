@@ -220,6 +220,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ItemAfterReplaced), () => ItemAfterReplaced(new Node { List = [Lost()], Map = Lost().Map }), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").AsKey()) with { Expression = "node.List[0].Map[\"a\"]" },
         Null(nameof(CastOfListed), () => CastOfListed(new Order { Customer = new Customer() }, 1), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")),
         Null(nameof(CastOfListedLater), () => CastOfListedLater(new Order { Customer = new Customer() }, 1).GetAwaiter().GetResult(), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")) with { HeldAtThrow = true },
+        Null(nameof(HeldByHook), () => HeldByHook(new Hook { Next = new() }, new Hook(), 1), Field("Hook.Below").AsKey()),
     ];
 
     // Of two calls of one method, one on what the other returned, either can return the null. The compiler can put And and Build
@@ -2101,6 +2102,10 @@ public sealed class MixedShapes : ShapeSet
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void Fail(Pen pen) => throw new ArgumentException($"A pen with {pen.Ink} drops.");
+
+    // The compiler leaves the check of the first call to the second one, whose object is the same: only the first one needed it.
+    [MethodImpl(OnTheStack)]
+    private static string HeldByHook(Hook hook, Hook other, int count) => "" + hook.Next.Below.Held(count).Held.OrNone(count > 0).Weigh(count) + other.Weigh(count);
 }
 
 public sealed class Terms
@@ -2834,6 +2839,28 @@ public sealed class Ledger
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Count(int pages) => s_pages += pages;
+}
+
+public sealed class Hook
+{
+    public Hook Next;
+    public Hook Below;
+
+    public Grip Held(int count) => new(this, count);
+
+    public Hook OrNone(bool isFree) => isFree ? this : null;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public int Weigh(int count) => Below is null ? count : 2 * count;
+}
+
+public readonly struct Grip(Hook hook, int count)
+{
+    private readonly Hook _hook = hook;
+
+    public readonly int Count = count;
+
+    public Hook Held => _hook;
 }
 
 public sealed class Baton

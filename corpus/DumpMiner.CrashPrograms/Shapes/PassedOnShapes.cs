@@ -554,7 +554,7 @@ public sealed class CodeDictionary : IReadOnlyDictionary<string, int>
 
 public sealed class CrowdCollection : ICollection<int>
 {
-    public CrowdCollection Inner;
+    public IEnumerable<int> Inner;
 
     public List<int> Added;
 
@@ -582,7 +582,7 @@ public sealed class CrowdCollection : ICollection<int>
 
     public bool Contains(int item) => false;
 
-    public void CopyTo(int[] array, int index) => array[index] = 1;
+    public void CopyTo(int[] array, int arrayIndex) => array[arrayIndex] = 1;
 
     public bool Remove(int item) => false;
 
