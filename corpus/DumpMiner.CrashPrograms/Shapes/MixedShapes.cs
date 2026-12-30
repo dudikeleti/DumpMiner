@@ -265,11 +265,12 @@ public sealed class MixedShapes : ShapeSet
         return Required(filter, second);
     }
 
+    // The argument has the name that the helper has for it: the compiler can put the helper's code here, and does so in some runs only.
     [MethodImpl(OnTheStack)]
-    private static string RequiredInHelper(Filter filter, string first, string second)
+    private static string RequiredInHelper(Filter filter, string first, string more)
     {
         ArgumentNullException.ThrowIfNull(filter.Or(first), "part");
-        return Required(filter, second);
+        return Required(filter, more);
     }
 
     // The check in the lambda, which the code does not tell, calls the method that the checks before it call.
