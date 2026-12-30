@@ -40,9 +40,9 @@ public sealed class PassedOnShapes : ShapeSet
         Null(nameof(GreetedByLambda), () => GreetedByLambda(new(), null, 1), Argument("customer", nameof(Greeting)).AsKey(), Captured("host"), Argument("host")),
         Null(nameof(GreetedByAnother), () => GreetedByAnother(GreeterOf(null), null, 1), Argument("customer", nameof(Greeting)).AsKey(), Argument("host", nameof(GreeterOf)), Captured("host")),
         Null(nameof(GreetedByChosen), () => GreetedByChosen(new() { Orders = { new() } }, 1), Argument("customer", nameof(Greeting)).AsKey(), Field("Order.Customer")),
-        Null(nameof(TossedBack), () => { Juggler[] ring = Juggler.Ring(); TossedBack(ring[2], ring[1], null, 2); }, Argument("to", "Juggler.Toss").AsKey(), Argument("last", "Juggler.Toss"), Argument("to", "Juggler.Catch"), Argument("third")) with { Expression = "to" },
-        Null(nameof(TossedBackInside), () => { Juggler[] ring = Juggler.Ring(); TossedBackInside(ring[2], ring[1], null, 2); }, Argument("to", "Juggler.TossInside").AsKey(), Argument("last", "Juggler.TossInside"), Argument("to", "Juggler.CatchInside"), Argument("third")) with { Expression = "to" },
-        Null(nameof(TossedFromCase), () => { Juggler[] ring = Juggler.Ring(); TossedFromCase(ring[2], ring[1], new(), 2); }, Argument("to", "Juggler.TossOut").AsKey(), Field("JugglerCase.Kept")) with { Expression = "to" },
+        Null(nameof(TossedBack), () => { Juggler[] ring = Juggler.Ring(); TossedBack(ring[2], ring[1], null, 2); }, Argument("to", "Juggler.Toss").Or(Argument("last", "Juggler.Toss")).AsKey(), Argument("to", "Juggler.Catch"), Captured("third"), Argument("third")),
+        Null(nameof(TossedBackInside), () => { Juggler[] ring = Juggler.Ring(); TossedBackInside(ring[2], ring[1], null, 2); }, Argument("to", "Juggler.TossInside").Or(Argument("last", "Juggler.TossInside")).AsKey(), Argument("to", "Juggler.CatchInside"), Captured("third"), Argument("third")),
+        Null(nameof(TossedFromCase), () => { Juggler[] ring = Juggler.Ring(); TossedFromCase(ring[2], ring[1], new(), 2); }, Argument("to", "Juggler.TossOut").Or(Field("JugglerCase.Kept")).AsKey()),
     ];
 
     // A method that ends with a call of itself by another object leaves the stack: the last run seems to have got what the first did.
