@@ -200,14 +200,23 @@ public sealed class MethodTableCheckTests
         {
             for (ulong place = chunk; place < chunk + PlacesOfMethods; place += (ulong)memory.PointerSize)
             {
-                if (MethodTableCheck.ChunkOf(memory, place) == chunk && !MethodTableCheck.IsPossibleMethod(library, place))
+                if (MethodTableCheck.ChunkOf(memory, place) != chunk)
+                {
+                    continue;
+                }
+
+                ClrMethod? method = runtime.GetMethodByHandle(place);
+                if (!MethodTableCheck.IsPossibleMethod(library, place))
                 {
                     unused++;
-                    Assert.Null(runtime.GetMethodByHandle(place));
+                    Assert.Null(method);
                 }
             }
         }
 
+        // Dumps of Windows have the places, but nothing of what they lead to, so the library finds no null to follow.
+        ulong toResolver = (library.KeepsCodeData ? 5UL : 4) * (ulong)memory.PointerSize;
+        Assert.SkipWhen(unused == 0 && methods.All(m => !memory.ReadPointer(memory.ReadPointer(m + toResolver), out _)), $"{id} lacks what the places lead to.");
         Assert.NotEqual(0, unused);
     }
 
