@@ -18,7 +18,10 @@ namespace DumpMiner.Dumps;
 /// </para>
 /// The runtime's own record of a field says all but the field's name and its declared type
 /// (<see cref="FieldRecordLayout"/>), so ClrMD gets the field from there.
-/// <para>What ClrMD asks the library about a method table or a method goes through here as well, for <see cref="MethodTableCheck"/>.</para>
+/// <para>
+/// What ClrMD asks the library about a method table or a method goes through here as well, for <see cref="MethodTableCheck"/> and
+/// for method tables that ClrMD would not come back from (<see cref="IsBasedOnItself"/>).
+/// </para>
 /// </summary>
 internal sealed unsafe class FieldRecords : IDisposable
 {
@@ -32,6 +35,9 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     private const BindingFlags Hidden = BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public;
 
+    // No type has as many.
+    private const int MaxBaseTypes = 1_000;
+
     private const int Done = 0, Failed = unchecked((int)0x80004005), InvalidArgument = unchecked((int)0x80070057);
 
     private static readonly ConcurrentDictionary<nint, FieldRecords> OfLibraries = [];
@@ -43,7 +49,10 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     private readonly nint _library;
     private readonly IDataReader _memory;
-    private readonly bool _keepsCodeData;
+    private readonly LibraryMemory _libraryMemory;
+
+    // The method tables that lead to one without a base type.
+    private readonly ConcurrentDictionary<ulong, bool> _based = [];
 
     // Most dumps never ask for it: the library describes every field.
     private readonly Lazy<FieldRecordLayout?> _layout;
@@ -52,7 +61,7 @@ internal sealed unsafe class FieldRecords : IDisposable
     {
         _library = library;
         _memory = runtime.DataTarget.DataReader;
-        _keepsCodeData = DacProcess.HasStaticsByType(library);
+        _libraryMemory = new LibraryMemory(runtime);
         _layout = new(() => FieldRecordLayout.Of(runtime, library));
     }
 
@@ -86,10 +95,10 @@ internal sealed unsafe class FieldRecords : IDisposable
         nint* copy = (nint*)NativeMemory.Alloc(Methods, (nuint)sizeof(nint));
         Of(original).CopyTo(new Span<nint>(copy, Methods));
         copy[GetFieldDescData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.FieldDescData*, int>)&Describe;
+        copy[GetMethodTableData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.MethodTableData*, int>)&DescribeTable;
         if (!OperatingSystem.IsWindows())
         {
             copy[GetMethodDescData] = (nint)(delegate* unmanaged<nint, ulong, ulong, void*, uint, void*, uint*, int>)&DescribeMethod;
-            copy[GetMethodTableData] = (nint)(delegate* unmanaged<nint, ulong, void*, int>)&DescribeTable;
             copy[GetMethodTableFieldData] = (nint)(delegate* unmanaged<nint, ulong, void*, int>)&CountFields;
         }
 
@@ -125,12 +134,44 @@ internal sealed unsafe class FieldRecords : IDisposable
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));
 
     [UnmanagedCallersOnly]
-    private static int DescribeTable(nint library, ulong methodTable, void* data) =>
-        AskOfTable(GetMethodTableData, library, methodTable, data, static (records, table) => MethodTableCheck.IsPossible(records._memory, table));
+    private static int DescribeTable(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>
+        AskOfTable(library, methodTable, data) is not Done and var refused ? refused
+            : IsBasedOnItself(library, methodTable, data->ParentMethodTable) ? InvalidArgument
+            : Done;
+
+    private static int AskOfTable(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>
+        AskOfTable(GetMethodTableData, library, methodTable, data, static (records, table) => OperatingSystem.IsWindows() || MethodTableCheck.IsPossible(records._libraryMemory, table));
+
+    /// <summary>
+    /// Whether the base type of a method table's type is that type, or leads back to it. Where a dump lacks a type of the heap, what
+    /// follows its objects is read as objects too, and a word there can look like the address of such a method table. ClrMD
+    /// asks for each type's base type until there is none, and the process ends when the stack does.
+    /// </summary>
+    private static bool IsBasedOnItself(nint library, ulong methodTable, ulong baseTable)
+    {
+        if (!OfLibraries.TryGetValue(library, out FieldRecords? records))
+        {
+            return false;
+        }
+
+        DacProcess.MethodTableData data;
+        int count = 0;
+        // ClrMD takes the lowest bit off, which marks an object that the garbage collector has come to.
+        for (ulong next = baseTable & ~1UL; next != 0 && !records._based.ContainsKey(next) && AskOfTable(library, next, &data) == Done; next = data.ParentMethodTable & ~1UL)
+        {
+            if (++count > MaxBaseTypes)
+            {
+                return true;
+            }
+        }
+
+        records._based.TryAdd(methodTable, true);
+        return false;
+    }
 
     [UnmanagedCallersOnly]
     private static int CountFields(nint library, ulong methodTable, void* data) =>
-        AskOfTable(GetMethodTableFieldData, library, methodTable, data, static (records, table) => !MethodTableCheck.IsWithoutClass(records._memory, table) && MethodTableCheck.IsPossible(records._memory, table));
+        AskOfTable(GetMethodTableFieldData, library, methodTable, data, static (records, table) => !MethodTableCheck.IsWithoutClass(records._libraryMemory, table) && MethodTableCheck.IsPossible(records._libraryMemory, table));
 
     private static int AskOfTable(int method, nint library, ulong methodTable, void* data, Func<FieldRecords, ulong, bool> check) =>
         Refused(library, methodTable, check) is not Done and var refused ? refused
@@ -138,7 +179,7 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     [UnmanagedCallersOnly]
     private static int DescribeMethod(nint library, ulong methodDesc, ulong address, void* data, uint count, void* earlier, uint* needed) =>
-        Refused(library, methodDesc, static (records, method) => MethodTableCheck.IsPossibleMethod(records._memory, method, records._keepsCodeData)) is not Done and var refused ? refused
+        Refused(library, methodDesc, static (records, method) => MethodTableCheck.IsPossibleMethod(records._libraryMemory, method)) is not Done and var refused ? refused
             : ((delegate* unmanaged<nint, ulong, ulong, void*, uint, void*, uint*, int>)(*(nint**)library)[GetMethodDescData])(library, methodDesc, address, data, count, earlier, needed);
 
     // What to answer in place of the library, or Done when it can be asked about the address.

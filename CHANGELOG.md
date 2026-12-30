@@ -687,11 +687,15 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   links the methods that the process had loaded.
 - On Linux and macOS, `method`, `disasm` and what else takes a method's address could end
   without a word when no method is there: at a method table, inside an object, on a
-  thread's stack, in memory that the garbage collector keeps free, or next to one of the
-  types that .NET 11 makes for async methods. The runtime's data access library follows
+  thread's stack, in memory that the garbage collector keeps free, at an object of the
+  runtime itself, in the file of an assembly, or next to one of the types that .NET 11
+  makes for async methods. The runtime's data access library follows
   null pointers there, on .NET 6 to 11. In a few heap dumps of .NET 8, DM0001 gave it such
   an address for a call of the runtime's own code, and then decided nothing about the
   dump's exceptions. What an address holds is checked first now.
+- An object whose fields all hold the object itself looks like a type that is its own
+  base type. A command that came to one as a type, as the walk through a heap of which the
+  dump lacks parts can, ended without a word. It is no type now.
 
 ## [2.2.0] - 2026-12-23
 

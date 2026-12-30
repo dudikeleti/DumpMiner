@@ -1874,7 +1874,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
     // DacpMethodTableData.
     [StructLayout(LayoutKind.Sequential)]
-    private struct MethodTableData
+    internal struct MethodTableData
     {
         public int IsFree;
         public ulong Module;
