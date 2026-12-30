@@ -244,55 +244,6 @@ internal sealed class JointRetention
     private static bool Get(ulong[] bits, int node) => (bits[node >> 6] & (1UL << (node & 63))) != 0;
 
     private static void Set(ulong[] bits, int node) => bits[node >> 6] |= 1UL << (node & 63);
-
-    /// <summary>A set of nodes that clears in time proportional to what was added, until that is more than the set's words.</summary>
-    private sealed class NodeSet(int words)
-    {
-        private readonly ulong[] _bits = new ulong[words];
-        private readonly List<int> _added = [];
-        private bool _overflow;
-
-        public bool Contains(int node) => Get(_bits, node);
-
-        public void Add(int node)
-        {
-            Set(_bits, node);
-            if (_overflow)
-            {
-                return;
-            }
-
-            if (_added.Count < _bits.Length)
-            {
-                _added.Add(node);
-            }
-            else
-            {
-                _overflow = true;
-                _added.Clear();
-            }
-        }
-
-        public void Remove(int node) => _bits[node >> 6] &= ~(1UL << (node & 63));
-
-        public void Clear()
-        {
-            if (_overflow)
-            {
-                Array.Clear(_bits);
-            }
-            else
-            {
-                foreach (int node in _added)
-                {
-                    Remove(node);
-                }
-            }
-
-            _added.Clear();
-            _overflow = false;
-        }
-    }
 }
 
 /// <param name="Bytes">What a holder keeps alive, alone or with its co-holders, among the objects it reaches.</param>

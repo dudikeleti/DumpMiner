@@ -22,12 +22,6 @@ internal sealed class TimerLeakRule : IRule
     // Delegates and closures nest this deep at most in practice; a deeper chain is damage.
     private const int MaxDepth = 8;
 
-    // The compiler-generated class of a lambda that captures variables; its fields hold what it captured.
-    private const string Closure = "+<>c__DisplayClass";
-
-    // A closure that captures the object whose method it calls keeps the object in this field.
-    private const string CapturedThis = "<>4__this";
-
     private const string Incomplete = "Some lists of timers could not be read to their end, so there can be more.";
 
     public RuleDescriptor Descriptor { get; } = new()
@@ -135,7 +129,7 @@ internal sealed class TimerLeakRule : IRule
     /// </summary>
     private static (ClrObject Owner, string Method)? Starter(HeapGraph heap, ClrObject obj, ClrObject state, ulong handle, bool unheld, string? method, int depth)
     {
-        if (depth == MaxDepth || obj.Type is not { DisplayName: { } typeName } type)
+        if (depth == MaxDepth || obj.Type is not { DisplayName: not null } type)
         {
             return null;
         }
@@ -161,7 +155,7 @@ internal sealed class TimerLeakRule : IRule
             return null;
         }
 
-        if (!typeName.Contains(Closure, StringComparison.Ordinal))
+        if (!ClrClosures.IsClosure(type))
         {
             return unheld || heap.OwnsReferenceTo(obj.Address, handle, MaxOwnedReferences) ? (obj, method) : null;
         }
@@ -174,7 +168,7 @@ internal sealed class TimerLeakRule : IRule
             }
 
             // A captured variable is the object a lambda runs for only when it holds the timer.
-            bool runsFor = field.Name == CapturedThis || captured.IsDelegate || captured.Type?.DisplayName?.Contains(Closure, StringComparison.Ordinal) == true;
+            bool runsFor = field.Name == ClrClosures.This || captured.IsDelegate || (captured.Type is { } capturedType && ClrClosures.IsClosure(capturedType));
             if (Starter(heap, captured, state: default, handle, unheld && runsFor, method, depth + 1) is { } starter)
             {
                 return starter;
