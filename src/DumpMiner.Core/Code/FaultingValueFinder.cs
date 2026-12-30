@@ -439,7 +439,7 @@ internal sealed class FaultingValueFinder
 
         // Where the code first needs the same value: it does not come past a call by an object that is missing.
         FaultingCandidate First(FaultingCandidate fits) => candidates.Where(c => c is { Shape: Agreement.Agrees, Missing: not false, By: { } by } && MayBeCounted(c, failing)
-            && fits.By?.IsBeside(by) == false && Distinct([fits, c]).Count == 1).MinBy(static c => c.By!.Value.Outermost.Index) ?? fits;
+            && fits.By?.IsBeside(by) == false && Distinct([fits, c]).Count == 1).Prepend(fits).MinBy(static c => c.By?.Outermost.Index)!;
 
         // What else the instruction can be of: a value that another statement, of which the map can have given it to this one, got from
         // the same place. Of a statement that the method comes to only after this one the code before the instruction would tell, but not
