@@ -571,7 +571,7 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "lock-held-over-task":
+            case "deadlock-lock-and-tasks" or "lock-held-over-task":
                 {
                     var owner = facts["owner"]!;
                     int ownerId = owner["managedThreadId"]!.GetValue<int>();
@@ -580,15 +580,73 @@ public sealed class CorpusLabelTests
                     Assert.Contains("System.Threading.Tasks.Task.WaitAll", ownerFrames);
                     Assert.Empty(dump.LockWaits(dump.Thread(ownerId)));
 
-                    // The threads that wait for the lock run no task that its owner could wait for.
+                    // The threads that wait for the lock run the tasks that its owner waits for, or none at all.
+                    bool tasks = corpusCase.Scenario == "deadlock-lock-and-tasks";
                     Assert.All(facts["waiters"]!.AsArray(), waiter =>
                     {
                         ClrThread thread = dump.Thread(waiter!["managedThreadId"]!.GetValue<int>());
                         IReadOnlyList<string> frames = OpenDump.Frames(thread);
                         Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), frames);
-                        Assert.DoesNotContain("System.Threading.Tasks.Task.ExecuteWithThreadLocal", frames);
+                        Assert.Equal(tasks, frames.Contains("System.Threading.Tasks.Task.ExecuteWithThreadLocal"));
                         AssertWaitsFor(dump, thread, ownerId, facts["lockType"]!.GetValue<string>());
                     });
+                    break;
+                }
+
+            case "deadlock-mixed-waits" or "mixed-waits-in-progress":
+                {
+                    bool deadlocked = corpusCase.Scenario == "deadlock-mixed-waits";
+                    Dictionary<string, int> ids = facts["circles"]!.AsArray().SelectMany(c => c!["threads"]!.AsArray()).ToDictionary(t => t!["name"]!.GetValue<string>(), t => t!["managedThreadId"]!.GetValue<int>());
+                    void Calls(string thread, string method) => Assert.Contains(method, OpenDump.Frames(dump.Thread(ids[thread])));
+                    void WaitsForLock(string thread, string owner, string lockType) => AssertWaitsFor(dump, dump.Thread(ids[thread]), ids[owner], lockType);
+
+                    // These wait in both programs.
+                    Calls("PriceChange", "DumpMiner.Corpus.Scenarios.PrintShop.AuditLog.Record");
+                    WaitsForLock("PriceChange", "AuditClose", "System.Collections.Generic.List<System.String>");
+                    Calls("PressFinish", "DumpMiner.Corpus.Scenarios.PrintShop.Press.Finish");
+                    Calls("CourierStop", "DumpMiner.Corpus.Scenarios.PrintShop.Courier.Stop");
+                    Calls("LedgerClose", "DumpMiner.Corpus.Scenarios.PrintShop.SalesLedger.CloseDay");
+                    Calls("ListPrint", "DumpMiner.Corpus.Scenarios.PrintShop.PriceList.Print");
+                    Calls("ListChange", "DumpMiner.Corpus.Scenarios.PrintShop.PriceList.Change");
+                    Calls("StockCount", "DumpMiner.Corpus.Scenarios.PrintShop.PaperStock.Count");
+
+                    // One lock has a writer, which waits for the log; the other has a reader and a writer in the queue.
+                    List<ClrObject> gates = [.. dump.Objects("DumpMiner.Corpus.Scenarios.PrintShop.PriceList").Select(p => p.ReadObjectField("_gate"))];
+                    Assert.Single(gates, g => g.ReadField<int>("_writeLockOwnerId") == ids["PriceChange"]);
+                    Assert.Single(gates, g => g.ReadField<int>("_writeLockOwnerId") == -1 && g.ReadField<uint>("_numWriteWaiters") == 1);
+
+                    // These close the circles, or work instead.
+                    if (deadlocked)
+                    {
+                        Calls("AuditClose", "DumpMiner.Corpus.Scenarios.PrintShop.PriceList.Of");
+                        Calls("ListCover", "DumpMiner.Corpus.Scenarios.PrintShop.PriceList.Of");
+                        WaitsForLock("PressCancel", "PressFinish", "System.Object");
+                        WaitsForLock("CourierWorker", "CourierStop", "System.Collections.Generic.Queue<System.String>");
+                        WaitsForLock("LedgerWrite", "LedgerClose", "System.Collections.Generic.List<System.Decimal>");
+                        WaitsForLock("StockCounter", "StockCount", "System.Collections.Generic.Dictionary<System.String, System.Int32>");
+                    }
+                    else
+                    {
+                        Assert.All((string[])["AuditClose", "ListCover", "PressCancel", "CourierWorker", "LedgerWrite", "StockCounter"], thread =>
+                        {
+                            Assert.Contains(OpenDump.Frames(dump.Thread(ids[thread])), f => f.StartsWith("DumpMiner.Corpus.Scenarios.PrintShopScenario.DoWork", StringComparison.Ordinal));
+                            Assert.Empty(dump.LockWaits(dump.Thread(ids[thread])));
+                        });
+                    }
+
+                    break;
+                }
+
+            case "writer-lock-contention":
+                {
+                    var owner = facts["owner"]!;
+                    int writer = owner["managedThreadId"]!.GetValue<int>();
+                    Assert.Contains(owner["method"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(writer)));
+                    ClrObject gate = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.DepartureBoard")).ReadObjectField("_gate");
+                    Assert.Equal(writer, gate.ReadField<int>("_writeLockOwnerId"));
+                    JsonArray readers = facts["waiters"]!.AsArray();
+                    Assert.Equal((uint)readers.Count, gate.ReadField<uint>("_numReadWaiters"));
+                    Assert.All(readers, reader => Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(reader!["managedThreadId"]!.GetValue<int>()))));
                     break;
                 }
 

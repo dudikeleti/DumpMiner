@@ -1,13 +1,15 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
 
-/// <summary>DM0003: threads wait for each other's locks in a cycle.</summary>
+/// <summary>DM0003: threads wait for each other in a cycle, through locks, tasks, reader-writer locks and more.</summary>
 internal sealed class DeadlockRule : IRule
 {
     public RuleDescriptor Descriptor { get; } = new()
@@ -18,18 +20,30 @@ internal sealed class DeadlockRule : IRule
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.Objects,
         Description =
-            "Reports threads that wait for each other's locks in a cycle, so that none of them can continue. It covers "
-            + "Monitor, which the C# lock statement uses, and System.Threading.Lock: owners come from the sync block "
-            + "table up to .NET 10 and on .NET Framework, and from the lock's owner field and the runtime's data "
-            + "descriptor from .NET 11. Events, semaphores, tasks and reader-writer locks do not record an owner, so a cycle that "
-            + "passes through one of them is not found.",
+            "Reports threads that wait for each other in a cycle, so that none of them can continue. A thread can wait "
+            + "for a lock that another one holds: Monitor, which the C# lock statement uses, System.Threading.Lock and, on "
+            + ".NET, ReaderWriterLockSlim. It can also wait for a task that another one runs or that continues such a task, for "
+            + "another thread to end, or for a cancellation callback that another one runs. Events and semaphores do not "
+            + "record who gives the signal, so a cycle that passes through one of them is not found.",
         MessageFormat = CompositeFormat.Parse("Threads {0} wait for each other's locks on {1} in a cycle, so none of them can continue."),
+        OtherMessageFormats = [Circle, CircleUnlessEnded],
     };
+
+    /// <summary>For a cycle with a wait that is not for a monitor or a <c>Lock</c>: the threads, and what each one waits for.</summary>
+    private static readonly CompositeFormat Circle =
+        CompositeFormat.Parse("Threads {0} wait for each other in a cycle, so none of them can continue: {1}.");
+
+    private static readonly CompositeFormat CircleUnlessEnded =
+        CompositeFormat.Parse("Threads {0} wait for each other in a cycle, so none of them can continue unless a wait times out or is canceled: {1}.");
+
+    /// <summary>The most waits of a cycle that its message spells out.</summary>
+    private const int MaxWaitsInMessage = 6;
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
         LockTable locks = context.Locks;
-        if (locks.Deadlocks.Count == 0)
+        IReadOnlyList<IReadOnlyList<ThreadWait>> circles = context.Waits.Circles;
+        if (locks.Deadlocks.Count == 0 && circles.Count == 0)
         {
             return RuleOut(context, locks);
         }
@@ -66,15 +80,98 @@ internal sealed class DeadlockRule : IRule
                 evidenceIds: [tableId, .. context.AddStacksOf(deadlock.Threads)]));
         }
 
+        foreach (IReadOnlyList<ThreadWait> circle in circles)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            findings.Add(Report(context, circle));
+        }
+
         return new Detected(findings);
+    }
+
+    /// <summary>A cycle that passes through a wait for something other than a monitor or a <c>Lock</c>.</summary>
+    private static Finding Report(RuleContext context, IReadOnlyList<ThreadWait> circle)
+    {
+        ClrThread[] waiters = [.. circle.Select(static w => w.Waiter)];
+        string threads = RuleSupport.List([.. waiters.Select(RuleSupport.Id)]);
+        ContendedLock[] locks = [.. circle.Select(static w => w.Lock).OfType<ContendedLock>()];
+        string? tableId = locks.Length == 0 ? null : context.AddEvidence(new LockTableEvidence
+        {
+            Title = $"Locks in the cycle of threads {threads}",
+            Locks = [.. locks.Select(static l => l.ToEntry())],
+        });
+        List<string> stackIds = context.AddStacksOf(waiters);
+        string[] chainIds = [.. circle.Where(static w => w.Chain.Count > 1).Select(w => context.AddEvidence(DescribeChain(w)))];
+        bool forGood = circle.All(static w => w.ForGood);
+        List<string> waits = [.. circle.Take(MaxWaitsInMessage).Select(Describe)];
+        if (circle.Count > MaxWaitsInMessage)
+        {
+            waits.Add(string.Create(CultureInfo.InvariantCulture, $"and so on through {RuleSupport.Count(circle.Count - MaxWaitsInMessage, "more thread", "more threads")}"));
+        }
+
+        string[] types = [.. circle.Select(static w => w.Lock?.LockObject.Type ?? (w.Kind is WaitKind.Task ? null : w.Object?.Type?.DisplayName)).OfType<string>().Distinct(StringComparer.Ordinal)];
+        return context.CreateFinding(
+            FindingRole.Cause,
+            Severity.Critical,
+            forGood ? Confidence.High : Confidence.Medium,
+            arguments:
+            [
+                new MessageArgument { Text = threads, EvidenceId = tableId ?? stackIds[0] },
+                new MessageArgument { Text = string.Join("; ", waits), EvidenceId = chainIds.FirstOrDefault() ?? stackIds[0] },
+            ],
+            subjects:
+            [
+                .. waiters.Select(static t => Subject.Thread(t.ManagedThreadId)),
+                .. types.Select(Subject.Type),
+                .. context.CallerSubjects(waiters),
+            ],
+            evidenceIds: [.. tableId is null ? Array.Empty<string>() : [tableId], .. stackIds, .. chainIds],
+            messageFormat: forGood ? Circle : CircleUnlessEnded,
+            doubt: forGood ? null : "One of the waits has, or may have, a timeout or a cancellation token, which would end it.");
+    }
+
+    /// <summary>One wait of a cycle, as its message says it.</summary>
+    private static string Describe(ThreadWait wait)
+    {
+        string on = RuleSupport.Id(wait.On);
+        string what = wait.Kind switch
+        {
+            WaitKind.Lock => $"the lock on {wait.Lock?.LockObject.Type} that thread {on} holds",
+            WaitKind.ReaderWriterLock => $"a ReaderWriterLockSlim that thread {on} holds",
+            WaitKind.WaitingWriter => $"a ReaderWriterLockSlim that lets thread {on} write first",
+            WaitKind.Task => wait.Chain.Count > 1 ? $"a task that continues one that thread {on} runs" : $"a task that thread {on} runs",
+            WaitKind.Thread => $"thread {on} to end",
+            WaitKind.CancellationCallback => $"a cancellation callback that thread {on} runs",
+            _ => throw new UnreachableException(),
+        };
+        return $"thread {RuleSupport.Id(wait.Waiter)} waits for {what}";
+    }
+
+    private static ObjectPathEvidence DescribeChain(ThreadWait wait)
+    {
+        // Without the threads, so that the same defect has the same signature in another dump.
+        var root = new PathRoot { Kind = RootKind.Stack, Name = "task that a thread runs" };
+        List<PathStep> steps = [.. wait.Chain.Select(static link => new PathStep { Address = Hex.Address(link.Object.Address), Type = link.Object.Type?.DisplayName ?? "?", Field = link.Field })];
+        return new ObjectPathEvidence
+        {
+            Title = $"From the task that thread {RuleSupport.Id(wait.On)} runs to the task that thread {RuleSupport.Id(wait.Waiter)} waits for",
+            Root = root with { Name = $"task that thread {RuleSupport.Id(wait.On)} runs" },
+            Steps = steps,
+            Signature = OwnerSignature.Compute(root, steps),
+        };
     }
 
     private static RuledOut RuleOut(RuleContext context, LockTable locks)
     {
         int waiters = locks.Locks.Sum(l => l.Waiters.Count);
-        string reason = waiters == 0
-            ? locks.UnknownWaiters.Count == 0 ? "No thread waits for a lock, so no threads are deadlocked on locks." : "No thread waits for a lock that could be identified."
-            : WhyNoCycle(context, locks, waiters);
+        int others = context.Waits.All.Where(static w => w.Kind != WaitKind.Lock).Select(static w => w.Waiter.Address).Distinct().Count();
+        string reason = (waiters, others, locks.UnknownWaiters.Count) switch
+        {
+            (0, > 0, _) => $"{RuleSupport.Count(others, "thread waits", "threads wait")} for another thread, but following each wait to the thread it is for never comes back to the same thread.",
+            (0, _, 0) => "No thread waits for a lock, so no threads are deadlocked on locks.",
+            (0, _, _) => "No thread waits for a lock that could be identified.",
+            _ => WhyNoCycle(context, locks, waiters),
+        };
         reason += RuleSupport.UnidentifiedLockWaits(locks, more: waiters > 0);
 
         if (locks.Locks.Count == 0)
@@ -129,7 +226,7 @@ internal sealed class DeadlockRule : IRule
         {
             // The owner of a lock can wait for a task that needs the lock: no lock shows that circle.
             string held = RuleSupport.List([.. endsThatWait.Select(e => string.Create(CultureInfo.InvariantCulture, $"thread {e.Key}, which itself waits for {e.Value}"))]);
-            return $"{waiting} for a lock, and no circle of locks holds them, but the waits lead to {held}. If what ends that wait needs one of the locks, the threads are deadlocked, which this rule does not check.";
+            return $"{waiting} for a lock, and no circle of locks holds them, but the waits lead to {held}. The dump does not show that what ends that wait needs one of the locks; if it does, the threads are deadlocked.";
         }
 
         string holders = ends.Count == 1

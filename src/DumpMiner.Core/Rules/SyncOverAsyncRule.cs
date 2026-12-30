@@ -148,7 +148,7 @@ internal sealed class SyncOverAsyncRule : IRule
         };
         CompositeFormat? message = notChecked is not null ? QueueNotChecked
             : search?.Outcome == ContinuationSearch.CanEndOtherwise ? CanEndOtherwise
-            : search?.Outcome == ContinuationSearch.NotQueued ? NothingQueued
+            : search?.Outcome == ContinuationSearch.NotQueued ? InDeadlock(context, activity.Thread) ? null : NothingQueued
             : chainId is null ? null
             : deadlock ? Deadlock
             : DeadlockUnlessTimedOut;
@@ -173,6 +173,10 @@ internal sealed class SyncOverAsyncRule : IRule
             notChecked: notChecked is { Code: var code } ? [new NotCheckedProblem { Problem = "deadlock", ReasonCode = code }] : [],
             messageFormat: message);
     }
+
+    /// <summary>Whether DM0003 reports the thread: it waits for a task that another thread runs, which waits for it.</summary>
+    private static bool InDeadlock(RuleContext context, ClrThread thread) =>
+        context.Waits.Circles.Any(c => c.Any(w => w.Waiter.Address == thread.Address));
 
     private static bool RunsMessageLoop(ThreadActivity activity) =>
         activity.Frames.Skip(activity.CallerIndex + 1).Any(f =>
