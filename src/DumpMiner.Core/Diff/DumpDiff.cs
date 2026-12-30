@@ -462,7 +462,7 @@ public static class DumpDiff
             > 100.5 => "more than the whole live heap grew, as other objects were freed",
             >= 99.5 => "all of the live heap's growth",
             < 1 => "under 1% of the live heap's growth",
-            _ => string.Create(CultureInfo.InvariantCulture, $"{percent:0}% of the live heap's growth"),
+            _ => $"{HeapFindings.Share(gained, grew)} of the live heap's growth",
         };
     }
 

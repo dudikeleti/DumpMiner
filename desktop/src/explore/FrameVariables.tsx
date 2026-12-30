@@ -51,7 +51,7 @@ export function FrameVariables({ frame, open: initiallyOpen }: { frame: StackFra
         .join(' and ');
     const unnamedArgs = unnamedArgumentWords(args);
     const unnamed = unnamedWords(frame, locals);
-    const gone = [...args, ...locals].some((v) => !v.available);
+    const unrecorded = [...args, ...locals].some((v) => !v.available);
     return (
         <div className="frame-variables small">
             <Button className="react-aria-Button link" aria-expanded={open} onPress={() => setOpen((o) => !o)}>
@@ -60,7 +60,12 @@ export function FrameVariables({ frame, open: initiallyOpen }: { frame: StackFra
             {open && (
                 <>
                     <VariableTable frame={frame} args={args} locals={locals} />
-                    {gone && <p className="mute">Not kept here: optimized code keeps a variable only while it still needs it.</p>}
+                    {unrecorded && (
+                        <p className="mute">
+                            No location recorded: the JIT compiler did not record where the variable is at this point. Optimized code may no longer need it, or
+                            may keep the parts of a struct in several registers.
+                        </p>
+                    )}
                     {notRead !== null && <p className="mute">{notRead}</p>}
                     {unnamedArgs !== null && <p className="mute">{unnamedArgs}</p>}
                     {unnamed !== null && <p className="mute">{unnamed}</p>}
@@ -156,7 +161,7 @@ function VariableTable({ frame, args, locals }: { frame: StackFrame; args: reado
 /** Where a variable lives where the frame stands: a stack address, a register, or more than one place. */
 export function whereItLives(variable: FrameVariable): string {
     if (!variable.available) {
-        return 'nowhere here';
+        return 'not recorded';
     }
 
     return variable.home ?? (variable.inRegister ? 'a register' : 'more than one place');
@@ -164,7 +169,7 @@ export function whereItLives(variable: FrameVariable): string {
 
 function VariableValue({ variable }: { variable: FrameVariable }) {
     if (!variable.available) {
-        return <span className="mute">not kept here</span>;
+        return <span className="mute">no location recorded</span>;
     }
 
     switch (variable.kind) {

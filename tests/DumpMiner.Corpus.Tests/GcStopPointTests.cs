@@ -85,13 +85,13 @@ public sealed class GcStopPointTests
                 // A frame that waits for a call is not the one the thread runs, whose report the note is about.
                 Assert.True(frame.RootsNote is null, $"A frame that waits for a call is marked: {where}");
 
-                // Code compiled to be interruptible can be stopped at any of its calls. Code stopped only at calls records the
-                // return address of a call only where a register or a slot the compiler tracks holds a reference across it, and
-                // the runtime reports only the slots it does not track at the others; so a frame of such code can wait at a call
-                // that is no safe point.
+                // Code compiled to be interruptible can be stopped where it faulted or at any of its calls, whose return address
+                // can be the end of the range. Code stopped only at calls records the return address of a call only where a
+                // register or a slot the compiler tracks holds a reference across it, and the runtime reports only the slots it
+                // does not track at the others; so a frame of such code can wait at a call that is no safe point.
                 bool atSafePoint = Array.BinarySearch(gc.SafePoints, offset) >= 0;
                 Assert.True(
-                    atSafePoint || gc.InterruptibleRanges.Length == 0 || gc.InterruptibleRanges.Any(r => offset >= r.Start && offset < r.End),
+                    atSafePoint || gc.InterruptibleRanges.Length == 0 || gc.InterruptibleRanges.Any(r => offset >= r.Start && offset <= r.End),
                     $"A frame waits for a call outside the interruptible code of its method: {where}");
                 atSafePoints += atSafePoint ? 1 : 0;
             }

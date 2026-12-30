@@ -63,9 +63,11 @@ public sealed class MemberUsageReportTests
         MemberUsage subject = Named(Programs + "OrderContacts.Labels.Copied");
         MemberUsage field = Named(Contact);
 
-        // A property that gives back a field, a member that a type inherits, a type as the source and as the metadata write
-        // it, a method and a field by its token, and spaces that were pasted along.
+        // A property that gives back a field, a parameter that a primary constructor keeps in one, a member that a type
+        // inherits, a type as the source and as the metadata write it, a method and a field by its token, and spaces that were
+        // pasted along.
         Assert.Equal(Text(Programs + "HelperChecks.Parcel._carrier"), Text(Programs + "HelperChecks.Parcel.Carrier"));
+        Assert.Equal(Text(Programs + "Connections.QueryRunner.<pool>P"), Text(Programs + "Connections.QueryRunner.pool"));
         Assert.Equal(Text(Programs + "DriverLogs.Vehicle.Log"), Text(Programs + "DriverLogs.Truck.Log"));
         Assert.Equal(Text("System.Collections.Generic.List`1._items"), Text("System.Private.CoreLib.dll!System.Collections.Generic.List<T>._items"));
         Assert.Equal(Json(subject), Text($"{subject.Module}!{subject.MetadataToken}"));

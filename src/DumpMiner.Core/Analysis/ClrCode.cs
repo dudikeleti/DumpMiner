@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -172,6 +173,16 @@ internal static class ClrCode
 
         return [.. heaps];
     }
+
+    /// <summary>
+    /// The heaps the JIT compiler keeps code in. The runtime's data access library walks a loader code heap by its kind;
+    /// ClrMD walks it at an address it adjusts by the runtime's version, which it reads as 0.0 from a dump of Linux: there
+    /// it reads one empty heap at 0 for .NET 10. It is asked only where <paramref name="dac"/> cannot tell.
+    /// </summary>
+    internal static IEnumerable<ClrNativeHeapInfo> Heaps(ClrJitManager manager, DacProcess? dac) =>
+        dac?.CodeHeaps(manager.Address) is { } heaps
+            ? heaps.Select(static h => new ClrNativeHeapInfo(new MemoryRange(h.Start, h.Start + h.Size), h.Host ? NativeHeapKind.HostCodeHeap : NativeHeapKind.LoaderCodeHeap, ClrNativeHeapState.Active))
+            : manager.EnumerateNativeHeaps().Where(static h => h.MemoryRange.Start != 0);
 
     private static bool In(MemoryRange[] heaps, ulong address)
     {

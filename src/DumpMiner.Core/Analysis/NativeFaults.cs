@@ -723,10 +723,10 @@ internal static class NativeFaults
         }
 
         // The managed frame nearest the fault is the one that most likely passed the pointer: its pointer variables
-        // that optimized code no longer keeps may have held it.
+        // that the JIT compiler recorded no location for may have held it.
         int managedFrames = 0;
         ThreadFrame? nearest = null;
-        List<string> notKept = [];
+        List<string> notRecorded = [];
         foreach (ThreadFrame frame in stack.Frames?.Items ?? [])
         {
             if (frame.Method is not { } method)
@@ -750,7 +750,7 @@ internal static class NativeFaults
                 {
                     if (frame == nearest)
                     {
-                        notKept.Add(VariableText(variable.Name, variable.Index, isArgument));
+                        notRecorded.Add(VariableText(variable.Name, variable.Index, isArgument));
                     }
 
                     continue;
@@ -787,8 +787,8 @@ internal static class NativeFaults
         string notFound = $"No pointer argument or local in {read} holds {values} where its value was read, so where the pointer came from is not known.";
         limits.Add(nearest is { Arguments: null }
             ? $"{notFound} The arguments and locals of {nearest.Method!.Name} (frame {nearest.Index}), the managed code nearest the fault, were not read: {NotReadReason(nearest.VariablesNote, stack.VariablesNote)}"
-            : notKept.Count > 0
-            ? $"{notFound} {nearest!.Method!.Name} (frame {nearest.Index}), the managed code nearest the fault, no longer keeps {Joined(notKept)}: optimized code keeps a variable only while it still needs it, so the pointer may have come from there."
+            : notRecorded.Count > 0
+            ? $"{notFound} The JIT compiler did not record where {nearest!.Method!.Name} (frame {nearest.Index}), the managed code nearest the fault, has {Joined(notRecorded)} at that point, so the pointer may have come from there."
             : $"{notFound} Native code may have computed it or read it from memory, or managed code passed a constant or a value of another type.");
         return null;
     }

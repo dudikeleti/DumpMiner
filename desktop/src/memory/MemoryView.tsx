@@ -368,7 +368,7 @@ function Part({
                 <p className="small mute">
                     {bytes(category.writtenBytes)} of it holds data{category.missingBytes ? ', or more: the dump lacks some of its pages' : ''}.
                     {nativeShare !== null &&
-                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${String(nativeShare.percent)}% of ${bytes(nativeShare.privateBytes)} of private memory${privateBytes !== null && nativeShare.privateBytes < privateBytes ? `, which, like the ${bytes(nativeShare.nativeBytes)}, leaves out native pages that hold no data${category.missingBytes ? ' or that the dump lacks' : ''}` : ''}. The ${share(size, total)} above is of all the memory the process committed.`}{' '}
+                        ` The Report counts ${nativeShare.nativeBytes === category.writtenBytes ? 'that part' : nativeShare.nativeBytes === size ? 'all of it' : `${bytes(nativeShare.nativeBytes)} of it`}: ${share(nativeShare.nativeBytes, nativeShare.privateBytes)} of ${bytes(nativeShare.privateBytes)} of private memory${privateBytes !== null && nativeShare.privateBytes < privateBytes ? `, which, like the ${bytes(nativeShare.nativeBytes)}, leaves out native pages that hold no data${category.missingBytes ? ' or that the dump lacks' : ''}` : ''}. The ${share(size, total)} above is of all the memory the process committed.`}{' '}
                     A native leak or a native cache shows up here while the .NET heap stays small.
                 </p>
             )}
@@ -415,8 +415,10 @@ function Sizes({ live, composition }: { live: number; composition: MemoryReport 
         <p className="small mute">
             Sizes of the heap count different things: the live objects, {bytes(live)}, are those still in use
             {gc !== null && gc > live && `; the GC holds ${bytes(gc)}, with objects it has not freed yet, free space and its own tables`}. An owner&apos;s size
-            counts every object that only it keeps alive. Where a check of the Report says &ldquo;at least&rdquo;, it counts only objects that a single
-            reference holds, so an object that two of the owner&apos;s own objects reference, such as a dictionary&apos;s key, counts here but not there.
+            counts every object that one of its objects alone keeps alive. An owner of several objects can free more when all of them go, as what-if shows,
+            since what only several of them together keep alive is not in its size. Where a check of the Report says &ldquo;at least&rdquo;, it counts only
+            objects that a single reference holds, so an object that two of the owner&apos;s own objects reference, such as a dictionary&apos;s key, counts here
+            but not there.
         </p>
     );
 }

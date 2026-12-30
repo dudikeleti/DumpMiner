@@ -302,6 +302,9 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
         sum === 0 ? [] : [...known, ...(others > 0 ? [`other ${String(others)}`] : []), ...(committed > sum ? [`unmeasured ${String(committed - sum)}`] : [])],
     );
     await expectGraphTextFits(page.locator('[data-graph="composition"]'));
+    if (sum > 0) {
+        await expectBarToScale(page, committed);
+    }
 
     const items = retained.owners?.items ?? [];
     const switcher = page.getByRole('radiogroup', { name: 'Show what keeps the objects alive as' });
@@ -357,6 +360,7 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
             ).toBe(drawn.find((t) => t.key === holder)?.bytes);
         }
 
+        await expectTreemapToScale(page, retained.heap.liveBytes);
         await expectTreemapNamesItsParts(page);
         for (const colorScheme of schemes) {
             await emulateScheme(page, colorScheme);
@@ -384,6 +388,59 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
         await expect(page.locator('.owner-root')).toHaveCount(0);
     } else if (top.root.name !== null) {
         await expect(page.locator('.owner-root')).toHaveAttribute('title', top.root.name);
+    }
+}
+
+/** The whole percents a part takes of the whole, in exact arithmetic, as the page prints them: rounded down, and never to nothing. */
+function wholePercents(part: number, whole: number): string {
+    const percents = (BigInt(part) * 100n) / BigInt(whole);
+    return percents === 0n && part > 0 ? '<1%' : `${String(percents)}%`;
+}
+
+/** The first share a title gives, such as 19% in "312.5 KiB, 19% of the live heap". */
+const shareIn = (title: string): string => /<?\d+%/.exec(title)?.[0] ?? '';
+
+/** Each part of the memory's bar takes as many of its pixels as its share of the committed memory, to the pixel, and prints that share. */
+async function expectBarToScale(page: Page, committed: number): Promise<void> {
+    const parts = await page.locator('[data-graph="composition"] .segment').evaluateAll((items) =>
+        items.map((item) => ({
+            name: item.getAttribute('data-category') ?? '',
+            bytes: Number(item.getAttribute('data-bytes')),
+            width: item.getBoundingClientRect().width,
+            title: item.getAttribute('title') ?? '',
+            label: item.textContent,
+        })),
+    );
+    const drawn = parts.reduce((total, part) => total + part.width, 0);
+    for (const part of parts) {
+        expect(Math.abs(part.width - (drawn * part.bytes) / committed), `the width of ${part.name}`).toBeLessThan(1);
+        expect([shareIn(part.title), part.label], `the share of ${part.name}`).toEqual(Array(2).fill(wholePercents(part.bytes, committed)));
+    }
+}
+
+/**
+ * Each tile at the top of the treemap covers as much of the drawing as its share of the live heap, to a pixel along its
+ * edges, and says that share. A tile leaves a pixel free on each side, so one under 3 px across or down has no size to measure.
+ */
+async function expectTreemapToScale(page: Page, live: number): Promise<void> {
+    const treemap = page.locator('[data-graph="owners"] .treemap');
+    const whole = await treemap.evaluate((e) => e.getBoundingClientRect().width * e.getBoundingClientRect().height);
+    const tiles = await treemap.locator('.tile').evaluateAll((items) =>
+        items.map((item) => ({
+            key: item.getAttribute('data-key') ?? '',
+            top: item.getAttribute('data-parent') === '',
+            bytes: Number(item.getAttribute('data-bytes')),
+            width: item.getBoundingClientRect().width,
+            height: item.getBoundingClientRect().height,
+            title: item.getAttribute('title') ?? '',
+        })),
+    );
+    for (const tile of tiles) {
+        expect(shareIn(tile.title), `the share of ${tile.key}`).toBe(wholePercents(tile.bytes, live));
+        if (tile.top && Math.min(tile.width, tile.height) >= 3) {
+            const area = (tile.width + 2) * (tile.height + 2);
+            expect(Math.abs(area - (whole * tile.bytes) / live), `the area of ${tile.key}`).toBeLessThan(tile.width + tile.height + 4);
+        }
     }
 }
 

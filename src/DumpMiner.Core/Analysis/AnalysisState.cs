@@ -81,7 +81,7 @@ internal sealed class AnalysisState : IDisposable
         _memoryMap = new(() => DumpMemoryMap.Read(dump.Path), LazyThreadSafetyMode.None);
 
         // Rules read sizes only, so free space between objects, which takes a heap walk, is left unmeasured.
-        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap, runtime.DataTarget, runtime, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
+        _memory = new(() => MemoryComposition.Measure(dump, MemoryMap, runtime.DataTarget, runtime, Session?.Dac, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
     }
 
     public DumpSummary Dump { get; }

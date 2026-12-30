@@ -215,8 +215,8 @@ internal sealed class FrameStateReader
                 continue;
             }
 
-            // Optimized code keeps an argument only while it needs it, but its value often stays where the frame or the
-            // methods it called left it: in a stack slot, or in a register a callee saved on the stack.
+            // The JIT compiler records few locations of arguments in optimized code, but the value often stays where the
+            // frame or the methods it called left it: in a stack slot, or in a register a callee saved on the stack.
             List<string>? candidates = null;
             if (declared is not null && FindType(declared) is { IsObjectReference: true } && !(parameter < 0 && method.Type is { IsValueType: true }))
             {

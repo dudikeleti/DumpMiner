@@ -196,7 +196,7 @@ function FrameItem({ frame, sharedReason }: { frame: ReproducedFrame; sharedReas
                     'It has no arguments.'
                 ) : args.every((a) => a.available) ? (
                     <>
-                        {args.length === 1 ? 'Its argument' : 'Its arguments'} {listed(args.map(argumentName))}: {args.length === 1 ? 'held' : 'all held'} by
+                        {args.length === 1 ? 'Its argument' : 'Its arguments'} {listed(args.map(argumentName))}: {args.length === 1 ? 'read' : 'all read'} from
                         the dump.
                     </>
                 ) : (
@@ -248,17 +248,17 @@ export function sharedReason(frames: readonly ReproducedFrame[]): string | null 
 
 function ArgumentWords({ argument }: { argument: Argument }) {
     if (argument.available) {
-        return <>held by the dump</>;
+        return <>read from the dump</>;
     }
 
     if (argument.guessed === null) {
-        return <span className="mute">not held by the dump, and no object could stand for it</span>;
+        return <span className="mute">not read from the dump, and no object could stand for it</span>;
     }
 
     const of = argument.candidates !== null && argument.candidates > 1 ? ` of ${String(argument.candidates)} candidates` : '';
     return (
         <>
-            not held by the dump, guessed as <ObjectLink address={argument.guessed} />
+            not read from the dump, guessed as <ObjectLink address={argument.guessed} />
             {of}
         </>
     );
@@ -269,7 +269,7 @@ const OUTCOMES: Record<ReproducedFrame['outcome'], string> = {
     'other-exception': 'Threw another exception',
     returned: 'Returned without throwing',
     'timed-out': 'Did not end within the time limit',
-    'arguments-unavailable': 'Not run: the dump does not hold its arguments',
+    'arguments-unavailable': 'Not run: its arguments could not be read',
     'not-on-stack': 'Not run: the frame is not on the thread’s stack any more',
     'setup-failed': 'Could not be set up',
     crashed: 'Crashed the rerun',

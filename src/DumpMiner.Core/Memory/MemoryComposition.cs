@@ -46,7 +46,7 @@ public static class MemoryComposition
     public static MemoryReport Measure(DumpSession session, MemoryOptions? options = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, options ?? new MemoryOptions(), cancellationToken).Report;
+        return Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, session.Dac, options ?? new MemoryOptions(), cancellationToken).Report;
     }
 
     /// <summary>
@@ -54,10 +54,10 @@ public static class MemoryComposition
     /// claims, or null when the dump cannot tell them apart.
     /// </summary>
     internal static (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Measure(
-        DumpSummary summary, DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, MemoryOptions options, CancellationToken cancellationToken)
+        DumpSummary summary, DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, DacProcess? dac, MemoryOptions options, CancellationToken cancellationToken)
     {
         var stopwatch = Stopwatch.StartNew();
-        var composer = new Composer(map, target, runtime, HeapState.Of(summary), cancellationToken);
+        var composer = new Composer(map, target, runtime, dac, HeapState.Of(summary), cancellationToken);
         (IReadOnlyList<MemoryCategoryNode> categories, IReadOnlyList<NativeBlock>? unclaimed, long walkMs) = composer.Compose(options.MeasureFreeSpace);
         MemoryTotals totals = composer.Totals;
         var report = new MemoryReport
@@ -105,6 +105,7 @@ public static class MemoryComposition
         private readonly DumpMemoryMap? _map;
         private readonly DataTarget _target;
         private readonly ClrRuntime? _runtime;
+        private readonly DacProcess? _dac;
         private readonly HeapState _heap;
         private readonly CancellationToken _cancellationToken;
         private readonly List<MachOImage> _machOImages;
@@ -113,11 +114,12 @@ public static class MemoryComposition
         private AddressRanges _unclaimed;
         private List<ClrNativeHeapInfo>? _nativeHeaps;
 
-        public Composer(DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, HeapState heap, CancellationToken cancellationToken)
+        public Composer(DumpMemoryMap? map, DataTarget target, ClrRuntime? runtime, DacProcess? dac, HeapState heap, CancellationToken cancellationToken)
         {
             _map = map;
             _target = target;
             _runtime = runtime;
+            _dac = dac;
             _heap = heap;
             _cancellationToken = cancellationToken;
             Source = map?.Source ?? MemoryMapKind.None;
@@ -487,7 +489,11 @@ public static class MemoryComposition
         private IEnumerable<AddressRange> NativeHeaps(Func<ClrNativeHeapInfo, bool> predicate) =>
             AllNativeHeaps().Where(predicate).Select(static h => Range(h.MemoryRange));
 
-        private List<ClrNativeHeapInfo> AllNativeHeaps() => _nativeHeaps ??= _runtime is null ? [] : [.. _runtime.EnumerateClrNativeHeaps()];
+        private List<ClrNativeHeapInfo> AllNativeHeaps() => _nativeHeaps ??= _runtime is null ? [] :
+        [
+            .. _runtime.EnumerateClrNativeHeaps().Where(static h => h.Kind is not (NativeHeapKind.LoaderCodeHeap or NativeHeapKind.HostCodeHeap)),
+            .. _runtime.EnumerateJitManagers().SelectMany(m => ClrCode.Heaps(m, _dac)),
+        ];
 
         /// <summary>Takes the unclaimed committed part of <paramref name="ranges"/> and returns its size.</summary>
         private ulong Claim(IEnumerable<AddressRange> ranges)

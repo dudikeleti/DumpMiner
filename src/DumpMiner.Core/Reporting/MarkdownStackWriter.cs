@@ -293,14 +293,14 @@ public static class MarkdownStackWriter
         _ => $"{Words(note)}.",
     };
 
-    // "amount (System.Int32) = 25, in a register", "1 (System.Boolean): not kept here by the code".
+    // "amount (System.Int32) = 25, in a register", "1 (System.Boolean): no location recorded here by the JIT compiler".
     private static string VariableText(FrameVariable variable)
     {
         string name = variable.Name is { } known ? Escape(known) : variable.Index.ToString(Invariant);
         string type = variable.Type is { } declared ? $" ({Escape(declared)})" : string.Empty;
         if (!variable.Available)
         {
-            return $"{name}{type}: not kept here by the code";
+            return $"{name}{type}: no location recorded here by the JIT compiler";
         }
 
         string value = variable switch

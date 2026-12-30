@@ -59,7 +59,10 @@ export const TIMER_KIND: Readonly<Record<TimerKind, string>> = {
 
 const decimal = new Intl.NumberFormat('en-US', { maximumFractionDigits: 1 });
 
-/** A time in milliseconds, in the largest unit that keeps it a whole number or one decimal: 1.5 min, 2 h. */
+/**
+ * A time in milliseconds, exactly, in the largest unit that needs at most one decimal for it: 2 h, 1.5 min, but 100 s, as
+ * HttpClient's timeout is set in code, since 1.7 min would be another time.
+ */
 export function duration(ms: number): string {
     const units: readonly [number, string][] = [
         [3_600_000, 'h'],
@@ -67,7 +70,7 @@ export function duration(ms: number): string {
         [1_000, 's'],
     ];
     for (const [size, unit] of units) {
-        if (ms >= size) {
+        if (ms >= size && (ms * 10) % size === 0) {
             return `${decimal.format(ms / size)}${NBSP}${unit}`;
         }
     }

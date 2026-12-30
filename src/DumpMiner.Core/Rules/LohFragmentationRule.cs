@@ -56,7 +56,7 @@ internal sealed class LohFragmentationRule : IRule
         {
             string Reason(Func<long, string> size) => string.Create(
                 CultureInfo.InvariantCulture,
-                $"The large object heap has {size(loh.FreeBytes)} free, {Percent(loh.FreeBytes, loh.Bytes)}% of its {size(loh.Bytes)}; a finding needs more than {MinFreePercent}% and {SignificantBytesReason(loh.ManagedHeapBytes, "managed heap", size)}.");
+                $"The large object heap has {size(loh.FreeBytes)} free, {Share(loh.FreeBytes, loh.Bytes)} of its {size(loh.Bytes)}; a finding needs more than {MinFreePercent}% and {SignificantBytesReason(loh.ManagedHeapBytes, "managed heap", size)}.");
             return new RuledOut(Reason(Bytes)) { ExactReason = Reason(ExactBytes) };
         }
 

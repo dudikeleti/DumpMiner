@@ -131,7 +131,7 @@ public sealed class MarkdownStackWriterTests
             + "  - Local 1 (System.Boolean) = true, at 0x7f3a24ffdbf0\n"
             + "  - Local state (Shop.Banking.TransferState) = 1 (Debited), at 0x7f3a24ffdbec\n"
             + "  - Local startedAt (System.DateTime) = struct { \\_dateData = 5249301628419072000 }, at 0x7f3a24ffdbe0\n"
-            + "  - Local fee (System.Decimal): not kept here by the code\n"
+            + "  - Local fee (System.Decimal): no location recorded here by the JIT compiler\n"
             + "\n"
             + "- Frame 3, System.Threading.Thread.StartCallback:\n"
             + "  - Locals not read: the dump lacks the method's IL header, which lists them.\n",
