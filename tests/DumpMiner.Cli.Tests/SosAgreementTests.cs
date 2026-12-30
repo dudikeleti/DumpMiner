@@ -1182,7 +1182,7 @@ public sealed partial class SosAgreementTests
 
     // ehinfo: "EHHandler 0: TYPED catch(System.FormatException) ", then the protected code, the handler and a filter.
     [GeneratedRegex(
-        @"^EHHandler \d+: (?<kind>[A-Z]+) (?:catch\((?<type>.*?)\) )?(?<copy>\((?:duplicate|cloned finally)\))?\s*\n" +
+        @"^EHHandler \d+: (?<kind>[A-Z]+) (?:catch\((?<type>(?s:.*?))\) )?(?<copy>\((?:duplicate|cloned finally)\))?\s*\n" +
         @"Clause:\s+\[(?<tryStart>[0-9a-fA-F`]+), (?<tryEnd>[0-9a-fA-F`]+)\].*\n" +
         @"Handler:\s+\[(?<handlerStart>[0-9a-fA-F`]+), (?<handlerEnd>[0-9a-fA-F`]+)\].*\n" +
         @"(?:Filter:\s+\[(?<filter>[0-9a-fA-F`]+)\])?",
