@@ -98,7 +98,8 @@ public static class MemoryComposition
 
     private static AddressRange Range(MemoryRange range) => new(range.Start, range.End);
 
-    private static bool IsFreeRegion(ClrNativeHeapInfo heap) =>
+    /// <summary>Whether the garbage collector keeps the memory for later, and no object is in it.</summary>
+    internal static bool IsFreeRegion(ClrNativeHeapInfo heap) =>
         heap.Kind is NativeHeapKind.GCFreeRegion or NativeHeapKind.GCFreeGlobalHugeRegion or NativeHeapKind.GCFreeGlobalRegion
             or NativeHeapKind.GCFreeSohSegment or NativeHeapKind.GCFreeUohSegment;
 
