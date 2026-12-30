@@ -895,7 +895,7 @@ internal sealed class FaultingValueFinder
             // Nor does that a method returned the value say which call of it did, where one that the code does not show may call it.
             // That one can also be what put null there, also where the value of another way is that of the expression: it can
             // get the same object. When the dump shows that object missing, the code did not come past the operation that needs it.
-            if (Found is { } agreeing && (MayBeAnother(agreeing, possible)
+            if (Found is { } agreeing && (IsOpen(agreeing) || MayBeAnother(agreeing, possible)
                 || (failing.IsOptimized && (Native?.OfCalls.Any(r => _returning.MayBeAnother(failing, agreeing.Place, r)) == true
                     || (none is not null && _returning.MayBeFromHidden(failing, agreeing.Place, agreeing.By, agreeing.Missing == true))))))
             {
@@ -941,7 +941,7 @@ internal sealed class FaultingValueFinder
             Found = null;
         }
 
-        if (Found is { IsUnsure: true, Missing: not true })
+        if (Found is { } found && IsOpen(found))
         {
             Found = null;
         }
@@ -956,6 +956,9 @@ internal sealed class FaultingValueFinder
             w is { Kind: NativeValueKind.Returned, LooksUp: false, Target: null or { Method: null, Helper: null } } ? _expressions.Simplify(candidate.Place).Expression is ILCall
                 : w is { Kind: NativeValueKind.Returned, Target: var target } && OriginMatcher.IsCastHelper(target) && IsUnread(candidate));
     }
+
+    // Whether what a candidate needed can as well be there, and something that was got from it be what is missing.
+    private static bool IsOpen(FaultingCandidate candidate) => candidate is { IsUnsure: true, Missing: not true };
 
     // The call that threw stands for several of the method, so the statement it is mapped to says nothing. A way to it that
     // found another value than the one there now is not the one taken, and what the last way left found is what was missing.
@@ -975,7 +978,7 @@ internal sealed class FaultingValueFinder
         {
             // The parameter that an exception names is one of what the program called, so only the program's own calls can hide it.
             bool isCertain = ways is [var one] && only.Origin == Agreement.Agrees && !(failing.IsOptimized && one.OfCalls.Any(r => _returning.MayBeAnother(failing, only.Place, r)));
-            Found = only.Missing == true || isCertain || !_calls.MayHide(failing, byProgram: named) ? only : null;
+            Found = only.Missing == true || (!only.IsUnsure && (isCertain || !_calls.MayHide(failing, byProgram: named))) ? only : null;
         }
         else if (distinct is [{ Missing: true } first, .. var later] && _calls.Method(failing) is { } method && IsReached(first, method) && later.All(l => IsKept(first, l)))
         {
