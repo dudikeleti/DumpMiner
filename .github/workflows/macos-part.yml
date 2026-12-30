@@ -1,0 +1,46 @@
+name: Corpus tests on macOS, second part
+
+on:
+  push:
+    branches: [claude/project-thread-w6wn9a-first]
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  corpus-tests:
+    name: Corpus tests (macos-latest, part 2/2)
+    runs-on: macos-latest
+    timeout-minutes: 110
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up .NET
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+          # The dump corpus also runs its scenarios on .NET 10.
+          dotnet-version: 10.0.x
+
+      - name: Restore
+        run: dotnet restore --locked-mode
+
+      - name: Build
+        run: dotnet build --no-restore --configuration Release
+
+      - name: Generate dump corpus
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/corpus"
+
+      - name: Check corpus labels against the dumps
+        run: >-
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+          --filter-not-class "*.WhatIfTests" "*.HeapDominatorTests" "*.ObjectReportTests" "*.ReferrerReportTests"
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
