@@ -70,6 +70,15 @@ internal sealed record FatalError(FatalErrorKind Kind, uint OSThreadId, ThreadAc
     /// </summary>
     public bool NoHandler { get; init; }
 
+    /// <summary>
+    /// Whether the thread holds the exception that the runtime makes for a fatal error, not one that it had caught, or was
+    /// throwing, when something else ended the process.
+    /// </summary>
+    public bool HoldsRuntimesOwn => FatalErrors.IsRuntimesOwn(Exception?.Exception);
+
+    /// <summary>The type of the exception given to <c>Environment.FailFast</c>; null when none was, or the dump does not show it.</summary>
+    public string? GivenException { get; init; }
+
     /// <summary>What ended the process, as a sentence says it after "with": "a stack overflow".</summary>
     public string What => Kind switch
     {
@@ -178,17 +187,18 @@ internal static class FatalErrors
     /// </summary>
     private static FatalErrorKind? Classify(ThreadActivity activity, ExceptionEvidence? exception, CrashRecord? crash)
     {
-        bool runtimesOwn = IsRuntimesOwn(exception?.Exception);
-
-        // Managed code that a C++ exception passes through sees it as an SEHException.
-        if (exception is not null && !runtimesOwn && !(crash is not null && IsCxx(crash) && exception.Exception.Type == SehExceptionType))
-        {
-            return null;
-        }
-
-        if ((crash is not null || runtimesOwn) && CallsFailFast(activity.Frames))
+        // It never returns, so a thread in it is ending the process, whatever exception the thread holds: programs often call
+        // it from the catch block of the exception that they cannot go on after.
+        if (CallsFailFast(activity.Frames))
         {
             return FatalErrorKind.FailFast;
+        }
+
+        // Managed code that a C++ exception passes through sees it as an SEHException.
+        bool runtimesOwn = IsRuntimesOwn(exception?.Exception);
+        if (exception is not null && !runtimesOwn && !EndedByAnother(crash, activity.Frames) && !(crash is not null && IsCxx(crash) && exception.Exception.Type == SehExceptionType))
+        {
+            return null;
         }
 
         if (exception?.Exception.Type == StackOverflowType || crash is { Kind: CrashRecordKind.Exception, Code: StackOverflowCode })
@@ -196,11 +206,29 @@ internal static class FatalErrors
             return FatalErrorKind.StackOverflow;
         }
 
-        // A fault in managed code becomes a managed exception, such as a NullReferenceException, which code can catch. Only
-        // native code raises a C++ exception, whatever frames the runtime's walk lists.
-        bool inManagedCode = activity.Frames is [{ Kind: ClrStackFrameKind.ManagedMethod }, ..];
-        return runtimesOwn || (crash is not null && (IsCrash(crash) && !inManagedCode || IsCxx(crash))) ? FatalErrorKind.NativeCrash : null;
+        // A fault in managed code becomes a managed exception, such as a NullReferenceException, which code can catch, so a
+        // Windows record of one alone does not say that the process ended: a tool can write the dump when the exception is
+        // raised. A Linux core records a pending signal only when that signal ended the process, also where the walk lists a
+        // managed frame. Only native code raises a C++ exception, whatever frames the runtime's walk lists.
+        bool ended = crash is { Kind: CrashRecordKind.Signal } || activity.Frames is not [{ Kind: ClrStackFrameKind.ManagedMethod }, ..];
+        return runtimesOwn || (crash is not null && (IsCrash(crash) && ended || IsCxx(crash))) ? FatalErrorKind.NativeCrash : null;
     }
+
+    /// <summary>
+    /// Whether the signal that ended the process is not the one of the exception that the thread holds, as when native code
+    /// crashes in a catch block. An exception that no code caught ends the process with SIGABRT, from the runtime's own
+    /// dispatch of it. So another signal is of another error, and so is a SIGABRT inside a call to native code, unless the
+    /// runtime's dispatch made the call.
+    /// </summary>
+    private static bool EndedByAnother(CrashRecord? crash, IReadOnlyList<ClrStackFrame> frames) =>
+        crash is { Kind: CrashRecordKind.Signal } && IsCrash(crash)
+        && (crash.Code != SigAbrt || NativeMethod(frames) is not null && Caller(frames, FatalErrorKind.NativeCrash) is not { Type.DisplayName: "System.Runtime.EH" });
+
+    /// <summary>
+    /// Whether the thread's innermost frame is a managed method that has a name. A walk that starts in the runtime's own
+    /// code can list a managed frame without a method, which is no managed code.
+    /// </summary>
+    internal static bool RunsManagedCode(ThreadActivity activity) => activity.Frames is [{ Kind: ClrStackFrameKind.ManagedMethod, Method: not null }, ..];
 
     /// <summary>
     /// Whether the record is of a C++ exception that Microsoft's C++ runtime threw: native code threw it, and code can
@@ -318,7 +346,14 @@ internal static class FatalErrors
         {
             RecordedIn = crash is null ? CrashRecordSource.ThreadStack : CrashRecordSource.DumpFile,
         };
-        return new FatalError(kind, osThreadId, activity, recorded, exception, evidence) { Record = record, NoHandler = noHandler };
+        return new FatalError(kind, osThreadId, activity, recorded, exception, evidence)
+        {
+            Record = record,
+            NoHandler = noHandler,
+            GivenException = kind != FatalErrorKind.FailFast ? null
+                : IsRuntimesOwn(exception?.Exception) ? exception!.Exception.InnerException?.Type
+                : activity is null ? null : FailFastException(activity.Thread),
+        };
     }
 
     /// <summary>
@@ -335,19 +370,22 @@ internal static class FatalErrors
 
     /// <summary>
     /// The managed method that called <c>Environment.FailFast</c>, or the native code that crashed: the innermost managed
-    /// frame outside <c>Environment.FailFast</c> and outside the stubs the runtime makes, such as the IL stub of a
-    /// P/Invoke, which run no code of the program.
+    /// frame outside <c>Environment.FailFast</c>, outside the stubs the runtime makes, such as the IL stub of a P/Invoke,
+    /// which run no code of the program, and other than a P/Invoke itself.
     /// </summary>
     private static ClrMethod? Caller(IReadOnlyList<ClrStackFrame> frames, FatalErrorKind kind) => frames
-        .FirstOrDefault(f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } m } && !IsStub(m) && !(kind == FatalErrorKind.FailFast && IsFailFast(m)))?.Method;
+        .FirstOrDefault(f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } m } && !IsStub(m) && !IsPInvoke(m) && !(kind == FatalErrorKind.FailFast && IsFailFast(m)))?.Method;
 
     /// <summary>
     /// The method through which managed code called the native code that crashed: the method of the first
-    /// <c>InlinedCallFrame</c> above the innermost managed frame of the program, other than a stub.
+    /// <c>InlinedCallFrame</c> above the innermost managed frame of the program, other than a stub, or, from .NET 11 on,
+    /// the P/Invoke that is that frame, since its marshalling code runs as the method itself.
     /// </summary>
     private static ClrMethod? NativeMethod(IReadOnlyList<ClrStackFrame> frames) => frames
-        .TakeWhile(f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is { } m && IsStub(m))
-        .FirstOrDefault(f => f is { FrameName: "InlinedCallFrame", Method: { } m } && !IsStub(m))?.Method;
+        .TakeWhile(f => f.Kind != ClrStackFrameKind.ManagedMethod || f.Method is { } m && (IsStub(m) || IsPInvoke(m)))
+        .FirstOrDefault(f => f.Method is { } m && !IsStub(m) && (f.FrameName == "InlinedCallFrame" || IsPInvoke(m)))?.Method;
+
+    private static bool IsPInvoke(ClrMethod method) => (method.Attributes & System.Reflection.MethodAttributes.PinvokeImpl) != 0;
 
     private static bool IsStub(ClrMethod method) => IsStub(method.Type.DisplayName, method.Name);
 
@@ -439,6 +477,19 @@ internal static class FatalErrors
         }
 
         return pinned?.AsString(MaxMessageLength) is { } message ? ObjectReader.Sanitize(message) : null;
+    }
+
+    /// <summary>
+    /// The type of the exception given to <c>Environment.FailFast</c>, which its frames reference; null when they reference
+    /// none, or several.
+    /// </summary>
+    private static string? FailFastException(ClrThread thread)
+    {
+        ClrObject[] given = [.. thread.EnumerateStackRoots()
+            .Where(static r => r is { StackFrame.Method: { } method, Object: { IsValid: true, IsException: true } } && IsFailFast(method))
+            .Select(static r => r.Object)
+            .DistinctBy(static o => o.Address)];
+        return given is [{ Type.DisplayName: { } type }] ? type : null;
     }
 
     /// <summary>

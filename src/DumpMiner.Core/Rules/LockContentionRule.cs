@@ -27,14 +27,44 @@ internal sealed class LockContentionRule : IRule
             "Reports a Monitor or System.Threading.Lock held by a live thread that three or more threads wait for at "
             + "once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows "
             + "one moment, so the finding has medium confidence: a second dump a few seconds later with the same owner "
-            + "and waiters confirms it.",
+            + "and waiters confirms it. When the owner itself waits for a task, a signal or another thread, the finding says "
+            + "so: if what ends that wait needs the lock, the threads are deadlocked, and the locks alone do not show it.",
         // Readers who see threads queued on a lock ask whether it is a deadlock first; the message answers when it can.
-        MessageFormat = CompositeFormat.Parse("{0} wait for the lock on {1}, held by thread {2}. The dump shows no deadlock: that thread waits for no lock, so they continue once it releases this one."),
-        OtherMessageFormats = [OwnerWaits],
+        MessageFormat = CompositeFormat.Parse(Queue + " The dump shows no deadlock: that thread waits for no other, so they continue once it releases the lock."),
+        OtherMessageFormats = [OwnerWaitsForLock, OwnerWaitsForTask, OwnerWaitsForSignal, OwnerWaitsForThread, OwnerInIo, OwnerInNativeCode],
     };
 
+    private const string Queue = "{0} wait for the lock on {1}, held by thread {2}.";
+
     /// <summary>For an owner that itself waits for another lock, or for a lock that could not be identified.</summary>
-    private static readonly CompositeFormat OwnerWaits = CompositeFormat.Parse("{0} wait for the lock on {1}, held by thread {2}.");
+    private static readonly CompositeFormat OwnerWaitsForLock = CompositeFormat.Parse(Queue);
+
+    // An owner that waits for something other than a lock can be part of a deadlock that no lock's owner shows: the task it
+    // waits for can need the lock it holds. These say what the dump shows, and what would make it a deadlock.
+    private static readonly CompositeFormat OwnerWaitsForTask = CompositeFormat.Parse(Queue + " That thread itself waits for a task, in {3}: if the task needs this lock, the threads are deadlocked.");
+    private static readonly CompositeFormat OwnerWaitsForSignal = CompositeFormat.Parse(Queue + " That thread itself waits for a signal, in {3}: if the code that gives it needs this lock, the threads are deadlocked.");
+    private static readonly CompositeFormat OwnerWaitsForThread = CompositeFormat.Parse(Queue + " That thread itself waits for another thread to end, in {3}: if that one needs this lock, the threads are deadlocked.");
+    private static readonly CompositeFormat OwnerInIo = CompositeFormat.Parse(Queue + " That thread is in a synchronous I/O call, in {3}: they wait at least until it ends.");
+    private static readonly CompositeFormat OwnerInNativeCode = CompositeFormat.Parse(Queue + " That thread is in native code that {3} called: they wait at least until it returns.");
+
+    /// <summary>The message for what the owner does while it holds the lock; null when it waits for nothing.</summary>
+    private static CompositeFormat? FormatFor(ClrThread owner, LockTable locks, ThreadActivity? activity) =>
+        locks.WaitedBy(owner) is not null || locks.UnknownWaiters.Any(t => t.Address == owner.Address) ? OwnerWaitsForLock : activity?.WaitsFor switch
+        {
+            WaitTarget.Lock => OwnerWaitsForLock,
+            WaitTarget.Task => OwnerWaitsForTask,
+            WaitTarget.Signal => OwnerWaitsForSignal,
+            WaitTarget.Thread => OwnerWaitsForThread,
+            WaitTarget.Io => OwnerInIo,
+            WaitTarget.NativeCode => OwnerInNativeCode,
+            _ => null,
+        };
+
+    /// <summary>The method in which the owner waits, for the messages that name it.</summary>
+    private static MessageArgument[] WaitPlace(ThreadActivity? activity, CompositeFormat? format, string evidenceId) =>
+        format?.MinimumArgumentCount == 4
+            ? [new MessageArgument { Text = activity?.Caller is { } caller ? ClrMapping.MethodName(caller) : "code of .NET", EvidenceId = evidenceId }]
+            : [];
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
     {
@@ -61,7 +91,8 @@ internal sealed class LockContentionRule : IRule
             List<string> evidenceIds = [tableId, .. ownerStack];
             evidenceIds.AddRange(context.AddStacksOf(contended.Waiters).Except(evidenceIds));
 
-            bool ownerFree = locks.WaitedBy(owner) is null && !locks.UnknownWaiters.Any(t => t.Address == owner.Address);
+            string ownerId = ownerStack is [var ownerStackId] ? ownerStackId : tableId;
+            CompositeFormat? format = FormatFor(owner, locks, context.Stacks.ActivityOf(owner));
             findings.Add(context.CreateFinding(
                 FindingRole.Cause,
                 Severity.Medium,
@@ -70,11 +101,12 @@ internal sealed class LockContentionRule : IRule
                 [
                     new MessageArgument { Text = RuleSupport.Count(contended.Waiters.Count, "thread", "threads"), EvidenceId = tableId },
                     new MessageArgument { Text = contended.LockObject.Type, EvidenceId = tableId },
-                    new MessageArgument { Text = RuleSupport.Id(owner), EvidenceId = ownerStack is [var ownerStackId] ? ownerStackId : tableId },
+                    new MessageArgument { Text = RuleSupport.Id(owner), EvidenceId = ownerId },
+                    .. WaitPlace(context.Stacks.ActivityOf(owner), format, ownerId),
                 ],
                 subjects: subjects,
                 evidenceIds: evidenceIds,
-                messageFormat: ownerFree ? null : OwnerWaits,
+                messageFormat: format,
                 doubt: "One dump shows one moment, so it cannot show whether threads queue for this lock over time or only at this instant."));
         }
 

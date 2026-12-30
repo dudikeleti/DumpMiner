@@ -359,6 +359,45 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "fail-fast-in-catch":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                    Assert.Equal("System.Environment.FailFast", frames[0]);
+                    Assert.Equal(facts["caller"]!.GetValue<string>(), frames.First(f => f != "System.Environment.FailFast"));
+
+                    // Up to .NET 10 the thread holds the runtime's own exception, with the one given inside; from .NET 11 on
+                    // it still holds the one it caught.
+                    ClrException? held = thread.CurrentException;
+                    Assert.Equal(facts["innerExceptionType"]!.GetValue<string>(), held?.Type.DisplayName == "System.ExecutionEngineException" ? held.Inner?.Type.DisplayName : held?.Type.DisplayName);
+                    AssertSignal(corpusCase, thread, signal: 6);
+                    break;
+                }
+
+            case "native-crash-in-catch":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                    Assert.Contains(facts["caller"]!.GetValue<string>(), frames);
+                    Assert.Contains("DumpMiner.Corpus.Scenarios.Uploads.PhotoStore.WritePhoto", frames);
+                    Assert.Equal(facts["caughtExceptionType"]!.GetValue<string>(), thread.CurrentException?.Type.DisplayName);
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]!.GetValue<int>());
+                    break;
+                }
+
+            case "damaged-reference":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    if (!OnWindows(corpusCase))
+                    {
+                        // The runtime faulted in its own code, so no managed exception was thrown.
+                        Assert.Null(thread.CurrentException);
+                    }
+
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
+                    break;
+                }
+
             case "handled-exception":
                 {
                     // Caught and done: the exception is only in the job's log, and nothing is in flight on the thread.
@@ -529,6 +568,27 @@ public sealed class CorpusLabelTests
                     long heapBytes = dump.Heap.Segments.Sum(s => (long)s.ObjectRange.Length);
                     long requested = facts["heapBytesRequested"]!.GetValue<long>();
                     Assert.True(heapBytes >= requested, $"the heap holds {heapBytes:N0} bytes, less than the {requested:N0} requested");
+                    break;
+                }
+
+            case "lock-held-over-task":
+                {
+                    var owner = facts["owner"]!;
+                    int ownerId = owner["managedThreadId"]!.GetValue<int>();
+                    IReadOnlyList<string> ownerFrames = OpenDump.Frames(dump.Thread(ownerId));
+                    Assert.Contains(owner["method"]!.GetValue<string>(), ownerFrames);
+                    Assert.Contains("System.Threading.Tasks.Task.WaitAll", ownerFrames);
+                    Assert.Empty(dump.LockWaits(dump.Thread(ownerId)));
+
+                    // The threads that wait for the lock run no task that its owner could wait for.
+                    Assert.All(facts["waiters"]!.AsArray(), waiter =>
+                    {
+                        ClrThread thread = dump.Thread(waiter!["managedThreadId"]!.GetValue<int>());
+                        IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                        Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), frames);
+                        Assert.DoesNotContain("System.Threading.Tasks.Task.ExecuteWithThreadLocal", frames);
+                        AssertWaitsFor(dump, thread, ownerId, facts["lockType"]!.GetValue<string>());
+                    });
                     break;
                 }
 

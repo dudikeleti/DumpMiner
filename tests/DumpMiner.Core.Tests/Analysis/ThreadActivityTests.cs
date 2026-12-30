@@ -63,6 +63,42 @@ public sealed class ThreadActivityTests
     }
 
     [Fact]
+    public void A_wait_for_a_task_is_for_the_task_not_for_the_event_inside_it() =>
+        Assert.Equal(WaitTarget.Task, TargetOf([Transition, Core("System.Threading.ManualResetEventSlim", "Wait"), Core("System.Threading.Tasks.Task", "SpinThenBlockingWait"), App("Ledger", "Close")]));
+
+    [Fact]
+    public void A_wait_on_an_event_is_for_a_signal() =>
+        Assert.Equal(WaitTarget.Signal, TargetOf([Transition, Core("System.Threading.WaitHandle", "WaitOneNoCheck"), App("Ledger", "Close")]));
+
+    [Fact]
+    public void A_join_is_for_a_thread() =>
+        Assert.Equal(WaitTarget.Thread, TargetOf([Transition, Core("System.Threading.Thread", "Join"), App("Ledger", "Close")]));
+
+    [Fact]
+    public void A_program_that_sleeps_waits_for_nothing() =>
+        Assert.Equal(WaitTarget.None, TargetOf([Transition, Core("System.Threading.Thread", "SleepInternal"), Core("System.Threading.Thread", "Sleep"), App("Ledger", "Close")]));
+
+    [Fact]
+    public void Library_code_that_sleeps_between_two_looks_waits_for_a_signal() =>
+        Assert.Equal(
+            WaitTarget.Signal,
+            TargetOf([Transition, Core("System.Threading.Thread", "Sleep"), Core("System.Threading.SpinWait", "SpinOnceCore"), Core("System.Threading.CancellationTokenSource+Registrations", "WaitForCallbackToComplete"), App("Ledger", "Close")]));
+
+    [Fact]
+    public void Only_a_thread_with_no_blocking_call_is_in_native_code_or_runs()
+    {
+        Assert.Equal(WaitTarget.NativeCode, TargetOf([Transition, App("Ledger", "Close")], inNativeCode: true));
+        Assert.Equal(WaitTarget.None, TargetOf([App("Ledger", "Close")]));
+        Assert.Equal(WaitTarget.None, TargetOf([Core("System.String", "Concat")]));
+    }
+
+    private static WaitTarget TargetOf(FrameDescription[] frames, bool inNativeCode = false)
+    {
+        var (blocking, waitsForTask, caller) = ThreadActivity.Classify(frames);
+        return ThreadActivity.WaitTargetOf(blocking, waitsForTask, frames, caller, inNativeCode);
+    }
+
+    [Fact]
     public void Get_result_on_an_unfinished_task_waits_for_the_task()
     {
         var result = ThreadActivity.Classify(
