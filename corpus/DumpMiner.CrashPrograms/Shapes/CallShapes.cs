@@ -29,6 +29,9 @@ public sealed class CallShapes : ShapeSet
         Null(nameof(CallWithOwnObjectUsedWithin), () => CallWithOwnObjectUsedWithin(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectAsType), () => CallWithOwnObjectAsType(new Stride()), Field("Fluent<T>.Next").AsKey()),
         Null(nameof(CallWithOwnObjectInStruct), () => CallWithOwnObjectInStruct(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInTuple), () => CallWithOwnObjectInTuple(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInStructInTuple), () => CallWithOwnObjectInStructInTuple(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInBox), () => CallWithOwnObjectInBox(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectInArray), () => CallWithOwnObjectInArray(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectInLoop), () => CallWithOwnObjectInLoop(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectAsOut), () => CallWithOwnObjectAsOut(new Node(), 3), Field("Node.Next").AsKey()),
@@ -124,6 +127,15 @@ public sealed class CallShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static string CallWithOwnObjectInStruct(Node node) => "" + node.Next.Held().Node.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInTuple(Node node, int i) => "" + node.Next.Paired(i).Node.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInStructInTuple(Node node, int i) => "" + node.Next.Packed(i).Holding.Node.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInBox(Node node) => "" + node.Next.InBox().Value.Count;
 
     [MethodImpl(OnTheStack)]
     private static string CallWithOwnObjectInArray(Node node) => "" + node.Next.Row()[0].Count;

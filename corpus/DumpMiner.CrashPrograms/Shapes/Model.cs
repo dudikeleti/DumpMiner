@@ -79,6 +79,12 @@ public class Node
 
     public Holding Held() => new(this);
 
+    public (Node Node, int Number) Paired(int number) => (this, number);
+
+    public (Holding Holding, int Number) Packed(int number) => (new(this), number);
+
+    public StrongBox<Node> InBox() => new(this);
+
     public void Give(out Node own) => own = this;
 
     public Node[] Row() => [this, Others.Node];

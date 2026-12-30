@@ -360,6 +360,25 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         int[] Reads() => reads ??= [.. Enumerable.Range(0, flow.Method.Operations.Count).Where(i => ReadsOwn(called, i))];
     }
 
+    /// <summary>Whether an expression is the same object as another one on all ways through the methods that handed it on.</summary>
+    public bool IsAlways(CodePlace place, CodePlace other) => IsAlways(place, Simplify(other), 0);
+
+    private bool IsAlways(CodePlace place, CodePlace other, int depth)
+    {
+        Step();
+        CodePlace simple = Simplify(place);
+        return simple.Is(other) || (depth < MaxDepth && (StoresOf(simple) ?? simple.Expression switch
+        {
+            ILCast { Value: var value } => [simple.With(value)],
+            ILConversion { Value: var value } => [simple.With(value)],
+            ILChoice { Values: var values } => [.. values.Select(simple.With)],
+            ILCall { Creates: false } call when Enter(simple.Scope, call) is { } called => [.. Returned(called)],
+            ILWritten { Call: var writer } written when Enter(simple.Scope, writer) is { } called => [.. Written(called, written)],
+            ILLocal when Sources(simple).OfType<CodePlace>().ToList() is var sources && sources.Count == Sources(simple).Count => sources,
+            _ => [],
+        }) is { Count: > 0 } from && from.All(f => IsAlways(f, other, depth + 1)));
+    }
+
     // Whether an operation of a method reads a field of the method's object, itself or by another method of the object.
     private bool ReadsOwn(CodeScope called, int index) => called.Flow.Method.Operations[index].Code is { } code
         && (code == OpCodes.Ldfld || code == OpCodes.Stfld ? called.Flow.Inputs(index) is [var target, ..] && IsOwn(target)

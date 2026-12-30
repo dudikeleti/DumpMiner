@@ -103,8 +103,8 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     /// </summary>
     /// <param name="failing">The frame whose code it is.</param>
     /// <param name="by">The operation that needs the value.</param>
-    public bool MayBeElsewhere(CrashFrame failing, ScopedOperation by) => by.Outermost is var (flow, needed)
-        && (Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => o.Outermost.Index is var index && index != needed && !flow.Reaches(index, needed) && !flow.Reaches(needed, index))], expressions));
+    public bool MayBeElsewhere(CrashFrame failing, ScopedOperation by) =>
+        Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => o.IsBeside(by))], expressions);
 
     /// <summary>
     /// Whether the code can have failed within a call that an expression has its value from: in a method that got the value, or an
@@ -165,10 +165,14 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     /// <param name="failing">The frame whose instruction it is.</param>
     /// <param name="isNeeded">Tells what the instruction is of.</param>
     /// <param name="withMisplaced">Whether to add those of other statements that the map can have given to this one.</param>
-    public IReadOnlyList<ScopedOperation>? Possible(CrashFrame failing, Func<ScopedOperation, bool> isNeeded, bool withMisplaced = false) =>
-        calls.Statement(failing) is not { } statement || !statement.Any(isNeeded) ? calls.Method(failing)
-            : withMisplaced ? [.. statement, .. (calls.Method(failing) ?? []).Where(static o => o.IsMisplaced)]
-            : statement;
+    public IReadOnlyList<ScopedOperation>? Possible(CrashFrame failing, Func<ScopedOperation, bool> isNeeded, bool withMisplaced = false)
+    {
+        IReadOnlyList<ScopedOperation> statement = calls.Statement(failing);
+        bool isOfStatement = statement.Any(isNeeded);
+        return (isOfStatement && !withMisplaced ? statement : calls.Method(failing)) is not { } known || StatementOperations.LacksCalled(known, expressions) ? null
+            : isOfStatement && withMisplaced ? [.. statement, .. known.Where(static o => o.IsMisplaced)]
+            : known;
+    }
 
     // A value and the objects that it was read from, one from the other. The last is a static field, what a call returned, or a
     // variable that the code gives more than one value, after those of each of its values. The value of a struct's field also

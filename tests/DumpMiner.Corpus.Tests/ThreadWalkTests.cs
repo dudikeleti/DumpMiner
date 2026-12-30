@@ -72,6 +72,7 @@ public sealed class ThreadWalkTests
     {
         var corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(OperatingSystem.IsLinux() && corpusCase.Architecture == "x64", "Memory is taken out of an x64 Linux core only.");
+        Assert.SkipWhen(corpusCase.IsBetweenFinalizers(), $"{id} was written between two finalizers.");
         (string? caller, string? message, ulong end) = Finalizer(corpusCase.DumpPath);
         Assert.NotNull(caller);
 
@@ -111,6 +112,7 @@ public sealed class ThreadWalkTests
     {
         var corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(OperatingSystem.IsLinux() && corpusCase.Architecture == "x64", "Memory is taken out of an x64 Linux core only.");
+        Assert.SkipWhen(corpusCase.IsBetweenFinalizers(), $"{id} was written between two finalizers.");
         ulong caller;
         using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
         {
@@ -145,6 +147,7 @@ public sealed class ThreadWalkTests
     {
         var corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Only the native stacks of x64 are read, which lead to the caller.");
+        Assert.SkipWhen(corpusCase.IsBetweenFinalizers(), $"{id} was written between two finalizers.");
         Assert.NotEqual(UnwindNote.NoCallerRegisters, NoteOfNativeCall(corpusCase, corpusCase.DumpPath));
     }
 

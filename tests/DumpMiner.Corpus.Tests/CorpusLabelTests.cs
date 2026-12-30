@@ -1434,8 +1434,12 @@ public sealed class CorpusLabelTests
                         }
                     }
 
-                    // The walk can end at the method that the finalizer called, where the dump lacks what leads on.
-                    Assert.Contains(OpenDump.Frames(finalizer), f => f == facts["finalizerMethod"]!.GetValue<string>() || (CorpusCase.LacksItsCode(finalizer) && f == facts["nativeMethod"]!.GetValue<string>()));
+                    if (!corpusCase.IsBetweenFinalizers())
+                    {
+                        // The walk can end at the method that the finalizer called, where the dump lacks what leads on.
+                        Assert.Contains(OpenDump.Frames(finalizer), f => f == facts["finalizerMethod"]!.GetValue<string>() || (CorpusCase.LacksItsCode(finalizer) && f == facts["nativeMethod"]!.GetValue<string>()));
+                    }
+
                     int queued = AssertQueuedForFinalization(dump, facts["wrapperType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
 
                     // Every wrapper entered the queue at once, so a shorter queue proves the finalizer finished some.

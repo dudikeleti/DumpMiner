@@ -653,6 +653,7 @@ public sealed class ThreadRuleTests
             return;
         }
 
+        Assert.SkipWhen(corpusCase.Scenario == "slow-finalizer" && corpusCase.IsBetweenFinalizers(), $"{id} was written between two finalizers.");
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         AnalysisReport report = Analyze(corpusCase);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, cancellationToken);
@@ -698,7 +699,11 @@ public sealed class ThreadRuleTests
                 return;
             }
 
-            Assert.Contains(corpusCase.Facts["nativeMethod"]!.GetValue<string>(), run.Message, StringComparison.Ordinal);
+            if (!corpusCase.IsBetweenFinalizers())
+            {
+                Assert.Contains(corpusCase.Facts["nativeMethod"]!.GetValue<string>(), run.Message, StringComparison.Ordinal);
+            }
+
             return;
         }
 

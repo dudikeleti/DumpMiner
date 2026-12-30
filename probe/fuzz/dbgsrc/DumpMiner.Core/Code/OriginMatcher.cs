@@ -273,6 +273,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
     // that has the method's code in it can read the struct where the method has it.
     private static bool IsOfReturned(ILExpression expression) => expression is ILField { Field.OfStruct: true, Target: { } target } && (target is ILCall { Creates: false } || IsOfReturned(target));
 
+    /// <summary>What the code can have put where an expression reads a field or an element, and go on with; empty when it put nothing there, or that is not known.</summary>
+    public IReadOnlyList<CodePlace> StoredBefore(CodePlace place) => expressions.Simplify(place) is { Expression: ILField or ILElement } read ? _stored.Before(read) ?? [] : [];
+
     // Optimized code need not load what it has just stored: it goes on with the value from where that came.
     private Agreement OrStored(Agreement read, CodePlace place, NativeValue value, int depth) =>
         read != Agreement.Contradicts || !place.Scope.Frame.IsOptimized ? read

@@ -54,6 +54,23 @@ internal readonly record struct ScopedOperation(CodeScope Scope, int Index)
         }
     }
 
+    /// <summary>Whether no way leads to both this operation and another one: they part in the innermost method that has or calls both.</summary>
+    public bool IsBeside(ScopedOperation other)
+    {
+        for ((CodeScope? scope, int index) = (Scope, Index); scope is not null; (index, scope) = (scope.CalledAt, scope.Caller))
+        {
+            for ((CodeScope? at, int there) = (other.Scope, other.Index); at is not null; (there, at) = (at.CalledAt, at.Caller))
+            {
+                if (at.Is(scope))
+                {
+                    return index != there && !scope.Flow.Reaches(index, there) && !scope.Flow.Reaches(there, index);
+                }
+            }
+        }
+
+        return false;
+    }
+
     public CodePlace Place(ILExpression expression) => new(Scope, expression);
 
     /// <summary>The call that the operation is; null when it is none.</summary>
@@ -140,6 +157,24 @@ internal static class StatementOperations
     public static bool MayLack(IReadOnlyList<ScopedOperation> operations) => operations.Count > MaxOperations - MaxInlinedOperations;
 
     /// <summary>
+    /// Whether a method that the program calls is not listed, since there were too many before it: the compiler may have put it into
+    /// the code. What the methods of .NET call in turn is not counted, as they give those what they have checked.
+    /// </summary>
+    /// <param name="operations">The operations.</param>
+    /// <param name="expressions">Reads the methods called.</param>
+    public static bool LacksCalled(IReadOnlyList<ScopedOperation> operations, ExpressionReader expressions)
+    {
+        if (!MayLack(operations) || !operations[0].Scope.Frame.IsOptimized)
+        {
+            return false;
+        }
+
+        HashSet<ScopedOperation> listed = [.. operations.Select(static o => o.Scope).Distinct().Where(static s => s.Caller is not null).Select(static s => new ScopedOperation(s.Caller!, s.CalledAt))];
+        return operations.Any(o => o.Scope is { IsProgram: true, Depth: < MaxInlinedDepth } && o.Call is { Method.MayInline: true } call && !listed.Contains(o)
+            && expressions.Enter(o.Scope, call) is { } called && MayInline(called));
+    }
+
+    /// <summary>
     /// Whether the native code can hold a method that is not among the operations listed of it: one that a call reaches by an
     /// object whose type the code does not tell, or by a delegate, which the compiler can have learned while the program ran, or
     /// one whose IL is not there to list, or another run of a method that calls itself. What the compiler could only guess, it
@@ -167,6 +202,8 @@ internal static class StatementOperations
         || operations.Any(static o => o.Code == OpCodes.Throw || o.Code == OpCodes.Rethrow ? o.Scope.Caller is null || o.Scope.Flow.Method.CanReturn : o.Scope.Depth >= MaxInlinedDepth && o.Call is { Method.MayInline: true })
         || MayHide(operations, expressions);
 
+    private static bool MayInline(CodeScope called) => called.Flow.Method.Operations.Count <= MaxInlinedOperations && !TakesBuffer(called.Flow);
+
     private static bool TakesBuffer(ILFlow flow) => Enumerable.Range(0, flow.Method.Operations.Count).Any(i => flow.Method.Operations[i].Code == OpCodes.Localloc
         && !(flow.Inputs(i) is [ILConstant { Value: long and <= MaxInlinedBuffer } or ILConversion { Value: ILConstant { Value: long and <= MaxInlinedBuffer } }]));
 
@@ -181,8 +218,8 @@ internal static class StatementOperations
         {
             for (int i = at.Start; i < at.End && at.Scope.Depth - scope.Depth < depth; i++)
             {
-                if (at.Scope.Flow.CallAt(i) is { } call && call.Method.MayInline && expressions.Enter(at.Scope, call) is { Flow.Method.Operations.Count: <= MaxInlinedOperations and var length } callee
-                    && !TakesBuffer(callee.Flow) && count + length <= MaxOperations)
+                if (at.Scope.Flow.CallAt(i) is { } call && call.Method.MayInline && expressions.Enter(at.Scope, call) is { } callee && MayInline(callee)
+                    && callee.Flow.Method.Operations.Count is var length && count + length <= MaxOperations)
                 {
                     count += length;
                     within.Add(new ScopedOperation(at.Scope, i), callee);

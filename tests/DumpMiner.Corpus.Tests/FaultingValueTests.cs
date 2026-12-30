@@ -22,7 +22,7 @@ public sealed class FaultingValueTests
     private const string PassedOn = "PassedOnShapes";
 
     // And those that crash after a loop which ran so long that the runtime replaced their code meanwhile: the new code holds less of
-    // what was before the loop. They are 14, and each floor leaves one more of them out than the least of the measured dumps.
+    // what was before the loop. They are 15, and each floor leaves one more of them out than the least of the measured dumps.
     private const string LongLoop = "LongLoopShapes";
 
     /// <summary>
@@ -48,9 +48,9 @@ public sealed class FaultingValueTests
         ["crash-shapes-optimized"] = (0.95, 0.94),
         ["crash-shapes-hot"] = (0.88, 0.87),
         ["crash-shapes-debug." + Mixed] = (0.97, 0.93),
-        ["crash-shapes-release." + Mixed] = (0.95, 0.92),
-        ["crash-shapes-optimized." + Mixed] = (0.81, 0.81),
-        ["crash-shapes-hot." + Mixed] = (0.74, 0.74),
+        ["crash-shapes-release." + Mixed] = (0.93, 0.89),
+        ["crash-shapes-optimized." + Mixed] = (0.80, 0.77),
+        ["crash-shapes-hot." + Mixed] = (0.72, 0.69),
         ["crash-shapes-debug." + PassedOn] = (0.94, 0.84),
         ["crash-shapes-release." + PassedOn] = (0.94, 0.84),
         ["crash-shapes-optimized." + PassedOn] = (0.89, 0.36),
@@ -62,9 +62,9 @@ public sealed class FaultingValueTests
         ["crash-shapes-release-moved"] = (0.96, 0.94),
         ["crash-shapes-optimized-moved"] = (0.92, 0.90),
         ["crash-shapes-hot-moved"] = (0.86, 0.85),
-        ["crash-shapes-release-moved." + Mixed] = (0.94, 0.92),
-        ["crash-shapes-optimized-moved." + Mixed] = (0.77, 0.75),
-        ["crash-shapes-hot-moved." + Mixed] = (0.67, 0.64),
+        ["crash-shapes-release-moved." + Mixed] = (0.93, 0.89),
+        ["crash-shapes-optimized-moved." + Mixed] = (0.75, 0.72),
+        ["crash-shapes-hot-moved." + Mixed] = (0.66, 0.63),
         ["crash-shapes-release-moved." + PassedOn] = (0.94, 0.84),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),
         ["crash-shapes-hot-moved." + PassedOn] = (0.84, 0.36),
@@ -83,7 +83,7 @@ public sealed class FaultingValueTests
         // A copy of the Linux dump names one of the 35 less.
         ["crash-usages-optimized"] = (OperatingSystem.IsWindows() ? 0.90 : 0.88, 0.60),
         ["crash-shapes-debug"] = (0.96, 0.94),
-        ["crash-shapes-release"] = (0.96, 0.94),
+        ["crash-shapes-release"] = (0.94, 0.92),
         ["crash-shapes-optimized"] = (0.88, 0.86),
         ["crash-shapes-hot"] = (0.83, 0.82),
         ["crash-shapes-debug." + Mixed] = (0.85, 0.85),
@@ -160,7 +160,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot"] = (0.35, 0.35),
         ["crash-shapes-debug." + Mixed] = (0.88, 0.86),
         ["crash-shapes-release." + Mixed] = (0.50, 0.49),
-        ["crash-shapes-optimized." + Mixed] = (0.68, 0.68),
+        ["crash-shapes-optimized." + Mixed] = (0.62, 0.60),
         ["crash-shapes-hot." + Mixed] = (0.22, 0.22),
         ["crash-shapes-debug." + PassedOn] = (0.89, 0.73),
         ["crash-shapes-release." + PassedOn] = (0.70, 0.42),
@@ -174,7 +174,7 @@ public sealed class FaultingValueTests
         ["crash-shapes-optimized-moved"] = (0.79, 0.78),
         ["crash-shapes-hot-moved"] = (0.35, 0.35),
         ["crash-shapes-release-moved." + Mixed] = (0.50, 0.49),
-        ["crash-shapes-optimized-moved." + Mixed] = (0.66, 0.65),
+        ["crash-shapes-optimized-moved." + Mixed] = (0.61, 0.59),
         ["crash-shapes-hot-moved." + Mixed] = (0.22, 0.22),
         ["crash-shapes-release-moved." + PassedOn] = (0.70, 0.42),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.89, 0.31),

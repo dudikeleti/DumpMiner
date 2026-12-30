@@ -191,6 +191,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(OfStructPicked), () => OfStructPicked([new Node { Name = "a" }], [new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
         Null(nameof(OfStructStocked), () => OfStructStocked([new Node { Name = "a" }], [new Seat { Number = 1 }]), Field("Seat.Guest").AsKey()),
         Null(nameof(ClimbedAgain), () => ClimbedAgain(new Ladder(118), 1), Return("Ladder.Climb").AsKey()) with { Expression = "ladder.Climb(\"118\")" },
+        Null(nameof(NameInLaterRun), () => NameInLaterRun(new Baton { Name = "a", Next = new() }, new Baton { Next = new() { Name = "b", Next = new() { Note = "c" } } }, 1), Field("Baton.Name").AsKey()),
         Null(nameof(TestedBeforeRead), () => TestedBeforeRead(new Node(), "none"), Local("kept"), Field("Node.Prop").AsKey()),
         Null(nameof(ChosenInCase), () => ChosenInCase(new Node { Prop = new(), Nodes = [new()] }, 1), Field("Node.Next").AsKey()),
         Null(nameof(ReachedInSecondLambda), () => ReachedInSecondLambda(new(3)), Return("Walker.Reach").AsKey()) with { Expression = "walker.Other.Reach(3)" },
@@ -725,6 +726,15 @@ public sealed class MixedShapes : ShapeSet
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static T LastOf<T>(T[] from) => from[^1];
+
+    // The method calls itself, and the compiler can put two of its runs here: the second one failed, for what the first one got. A
+    // text that the first run would only need on its other way is missing as well.
+    [MethodImpl(OnTheStack)]
+    private static string NameInLaterRun(Baton baton, Baton other, int count)
+    {
+        Func<int, Baton, Baton, string> hand = baton.Hand;
+        return "" + hand(count, other, baton);
+    }
 
     // What the last statement starts with does nothing, so the JIT's map has no word of it, and its code seems to be of the first
     // one. That calls the same method, whose code the compiler puts here each time.
@@ -2721,5 +2731,22 @@ public struct Trio
         trio[0] = first;
         trio[1] = second;
         return trio;
+    }
+}
+
+public sealed class Baton
+{
+    public Baton Next;
+    public string Name;
+    public string Note;
+
+    public string Hand(int count, Baton last, Baton before)
+    {
+        if (count > 0)
+        {
+            return last.Next.Hand(count - 1, this, last);
+        }
+
+        return "" + before.Name.Length + Next.Note.Length;
     }
 }

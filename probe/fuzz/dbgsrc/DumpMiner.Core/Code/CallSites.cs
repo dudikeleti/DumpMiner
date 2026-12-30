@@ -58,7 +58,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     private static bool Returns(CrashFrame called) => called.Flow is { Method: var method } ? method.CanReturn : called.Method.Name?.StartsWith("Throw", StringComparison.Ordinal) != true;
 
     /// <summary>Whether the code of a frame can hold a method that is not known from its IL; optionally, only one that the program's own code calls.</summary>
-    public bool MayHide(CrashFrame frame, bool byProgram = false) => Method(frame) is not { } method || StatementOperations.MayHide(method, expressions, byProgram);
+    public bool MayHide(CrashFrame frame, bool byProgram = false) => Method(frame) is not { } method || StatementOperations.LacksCalled(method, expressions) || StatementOperations.MayHide(method, expressions, byProgram);
 
     private IReadOnlyList<ScopedOperation> Stopped(CrashFrame frame, CrashFrame? called)
     {

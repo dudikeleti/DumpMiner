@@ -19,6 +19,12 @@ internal sealed record FaultingCandidate(CodePlace Place, int Frame, Agreement S
 {
     /// <summary>The operation that needed the value; null when it is not known.</summary>
     public ScopedOperation? By { get; init; }
+
+    /// <summary>
+    /// Whether the code of a method that handed the object on can have failed for it, or not: the dump lacks some of the code that
+    /// led to the instruction, and a method that gives something else on one way keeps the check of its object.
+    /// </summary>
+    public bool IsUnsure { get; init; }
 }
 
 /// <summary>
@@ -338,13 +344,22 @@ internal sealed class FaultingValueFinder
             var asked = new HashSet<ScopedOperation>();
             while (open.TryPop(out FaultingCandidate? user))
             {
-                foreach (CodePlace call in _returning.CallsBefore(user.Place, user.By).Where(static c => c.Expression is ILCall { ByObject: true }))
+                // The method can also have put its object where the code reads it.
+                IReadOnlyList<CodePlace> stored = _origins.StoredBefore(user.Place);
+                CodePlace used = stored is [var only] ? only : user.Place;
+                foreach (CodePlace call in _returning.CallsBefore(user.Place, user.By).Concat(stored.SelectMany(s => _returning.CallsBefore(s, new ScopedOperation(s.Scope, s.Expression.At))))
+                    .Where(static c => c.Expression is ILCall { ByObject: true }))
                 {
                     var operation = new ScopedOperation(call.Scope, call.Expression.At);
                     int listed = candidates.FindIndex(c => c.By is { } by && by.Index == operation.Index && by.Scope.Is(operation.Scope));
                     if ((listed < 0 || candidates[listed].Shape == Agreement.Contradicts) && asked.Add(operation) && _expressions.HandsOnUnread(call)
-                        && (listed < 0 ? Candidate(operation, Agreement.Fits) : candidates[listed] with { Shape = Agreement.Fits }) is { } handed && IsAlways(handed.Place, operation.Index))
+                        && (listed < 0 ? Candidate(operation, Agreement.Fits) : candidates[listed] with { Shape = Agreement.Fits }) is { } handed && IsAlways(handed.Place, operation.Index, used) is not false and var isAlways)
                     {
+                        if (isAlways is null || user.IsUnsure)
+                        {
+                            handed = handed with { Shape = Agreement.Agrees, IsUnsure = true };
+                        }
+
                         if (listed < 0)
                         {
                             candidates.Insert(candidates.FindIndex(c => ReferenceEquals(c, user)), handed);
@@ -360,9 +375,13 @@ internal sealed class FaultingValueFinder
             }
 
             // Whether an expression can be what the instruction used on all ways that lead there. The compiler leaves no check to
-            // code that uses the object on one of them only.
-            bool IsAlways(CodePlace place, int use) =>
-                Native is not { Kind: NativeValueKind.Choice, Choices: var ways } || ways.All(w => _possible.Match(place, w, use) >= Agreement.Fits);
+            // code that uses the object on one of them only. Where the dump lacks what a way has, the methods in between can tell it;
+            // null when they do not.
+            bool? IsAlways(CodePlace place, int use, CodePlace used)
+            {
+                Agreement least = Native is { Kind: NativeValueKind.Choice, Choices: var ways } ? ways.Min(w => _possible.Match(place, w, use)) : Agreement.Fits;
+                return least >= Agreement.Fits || (least == Agreement.Unknown && _expressions.IsAlways(used, place)) ? true : least == Agreement.Unknown ? null : false;
+            }
         }
     }
 
@@ -407,13 +426,14 @@ internal sealed class FaultingValueFinder
             bool putsNull = Native?.CodeNull is not null;
             List<FaultingCandidate> agreeing = [.. candidates.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && (c.Origin == Agreement.Agrees || (putsNull && c.Origin == Agreement.Unknown && IsUnread(c))))];
             Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
-            if (Found is { } one && MayBeAnother(one, candidates.Where(c => MayBeCounted(c, failing))))
+            bool isCut = StatementOperations.LacksCalled(method, _expressions);
+            if (Found is { } one && (isCut || MayBeAnother(one, candidates.Where(c => MayBeCounted(c, failing)))))
             {
                 Found = null;
                 _undecided = true;
             }
 
-            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && HasRival(fits, candidates, failing)) ? null : fits;
+            Found ??= agreeing.Exists(static c => c.Shape != Agreement.Contradicts) || (fits is not null && (isCut || HasRival(fits, candidates, failing))) ? null : fits;
             Found ??= OnlyIn(method, candidates);
         }
 
@@ -778,7 +798,7 @@ internal sealed class FaultingValueFinder
     // The one candidate that a whole method has: nothing else in it, or in what the compiler can have put there, fits.
     private FaultingCandidate? OnlyIn(IReadOnlyList<ScopedOperation> method, List<FaultingCandidate> uses) =>
         Distinct(uses.Where(static c => c.Shape != Agreement.Contradicts && c.Origin != Agreement.Contradicts && c.Missing != false)) is [{ Shape: Agreement.Agrees } only]
-            && !StatementOperations.MayHide(method, _expressions)
+            && !StatementOperations.LacksCalled(method, _expressions) && !StatementOperations.MayHide(method, _expressions)
                 ? only
                 : null;
 
@@ -926,6 +946,11 @@ internal sealed class FaultingValueFinder
 
         // A method that got the value, and that the compiler can have put here, may have failed before it returned.
         if (Found is { Origin: not Agreement.Agrees } last && Native is { } got && failing.IsOptimized && _returning.MayBeWithin(last.Place, got))
+        {
+            Found = null;
+        }
+
+        if (Found is { IsUnsure: true, Missing: not true })
         {
             Found = null;
         }
