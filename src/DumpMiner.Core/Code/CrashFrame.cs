@@ -112,9 +112,9 @@ internal sealed class CrashFrame
 
     /// <summary>
     /// Whether the code took over from slower code of the method while that ran a loop. It starts at the loop, and finds the
-    /// method's variables on the stack where the other code left them. Most minidumps lack the kind of the code; its start shows it.
+    /// method's variables on the stack where the other code left them. Most minidumps lack the kind of the code, which then only the code itself shows.
     /// </summary>
-    public bool TookOver => _tier.Value.Tier is { } tier ? tier == CodeTier.Tier1Osr : Native?.TakesOver == true;
+    public bool TookOver => _tier.Value.Tier is { } tier ? tier == CodeTier.Tier1Osr : Native?.TakesOver(Flow?.Method.NativeArgumentCount) == true;
 
     /// <summary>Whether the runtime itself suspends the method, and so gives it the continuation to go on from.</summary>
     public bool TakesContinuation => _session.AsyncMethods?.TakesContinuation(Method.MethodDesc) == true;

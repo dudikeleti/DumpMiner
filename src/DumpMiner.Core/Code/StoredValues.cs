@@ -16,6 +16,9 @@ internal sealed class StoredValues(ExpressionReader expressions)
     // How many calls lead from the code that reads to the one that stores: a property's setter, a constructor and its base's.
     private const int MaxCalls = 3;
 
+    // In how many ways the object or the array that is read can have come to where it is.
+    private const int MaxPut = 8;
+
     private readonly Dictionary<CodePlace, IReadOnlyList<CodePlace>?> _found = [];
 
     /// <summary>The values that a field or an element can have from there; null when code that is not read may have stored one.</summary>
@@ -60,9 +63,28 @@ internal sealed class StoredValues(ExpressionReader expressions)
                 _holders.Add(Origin(holder));
             }
 
-            for (CodePlace? at = HolderOf(read); at is { } place && _put.Count < MaxCalls && Put(Source(place)) is { } put; at = put)
+            List<CodePlace> places = HolderOf(read) is { } first ? [first] : [];
+            for (int i = 0; i < places.Count && !IsCut; i++)
             {
-                _put.Add(Origin(put));
+                if (Put(Source(places[i])) is not { } all)
+                {
+                    IsCut = true;
+                    break;
+                }
+
+                foreach (CodePlace put in all)
+                {
+                    CodePlace origin = Origin(put);
+                    if (_put.Exists(p => IsSame(p, origin)))
+                    {
+                        continue;
+                    }
+
+                    places.Add(put);
+                    _put.Add(origin);
+                }
+
+                IsCut |= _put.Count > MaxPut;
             }
 
             int before = Math.Clamp(read.Expression.At, 0, read.Scope.Flow.Method.Operations.Count - 1);
@@ -77,12 +99,13 @@ internal sealed class StoredValues(ExpressionReader expressions)
 
         public bool IsCut { get; private set; }
 
-        // What the code stored where an expression is read from, or what the getter reads that it calls.
-        private CodePlace? Put(CodePlace place) => place.Expression switch
+        // What the code stored where an expression is read from, or what the getter reads that it calls; null when code that is
+        // not read may have stored something there.
+        private IEnumerable<CodePlace>? Put(CodePlace place) => place.Expression switch
         {
-            ILField or ILElement when _stored.Before(place) is [var only] => only,
-            ILCall { Creates: false } call when _expressions.Enter(place.Scope, call) is { } getter && ExpressionReader.Returned(getter).ToArray() is [var only] => only,
-            _ => null,
+            ILField or ILElement => _stored.Before(place),
+            ILCall { Creates: false } call when _expressions.Enter(place.Scope, call) is { } getter => ExpressionReader.Returned(getter),
+            _ => [],
         };
 
         private static CodePlace? HolderOf(CodePlace place) => place.Expression switch
@@ -137,8 +160,23 @@ internal sealed class StoredValues(ExpressionReader expressions)
         private bool IsHolder(CodeScope scope, ILExpression expression) =>
             _holders is [var holder, ..] && Origin(new CodePlace(scope, expression)) is var origin && (IsSame(holder, origin) || _put.Exists(p => IsSame(p, origin)));
 
+        // Whether a method that is called gets what is read, or makes it.
         private bool IsGiven(CodeScope scope, ILCall call) => _holders.Count > 0
-            && (call.Making is { } made && LeadsToRead(new CodePlace(scope, made)) || call.Arguments.Any(a => LeadsToRead(Origin(new CodePlace(scope, a)))));
+            && ((call.Making is { } made && LeadsToRead(new CodePlace(scope, made))) || call.Arguments.Any(a => LeadsToRead(Origin(new CodePlace(scope, a))))
+                || _put.Exists(p => IsFrom(p.Scope, scope, call)));
+
+        private static bool IsFrom(CodeScope made, CodeScope scope, ILCall call)
+        {
+            for (; made.Caller is { } caller; made = caller)
+            {
+                if (made.CalledAt == call.At && caller.Is(scope))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
 
         private bool LeadsToRead(CodePlace place) => _holders.Exists(h => IsSame(h, place)) || _put.Exists(p => IsSame(p, place));
 

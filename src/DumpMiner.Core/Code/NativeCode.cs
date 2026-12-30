@@ -137,37 +137,6 @@ internal sealed class NativeCode
     public bool HasStart { get; }
 
     /// <summary>
-    /// Whether the code starts like code that takes over from other code of the method while that runs a loop: it uses the frame of
-    /// that, and the registers that the method keeps for its caller, without having pushed them itself.
-    /// </summary>
-    public bool TakesOver
-    {
-        get
-        {
-            int pushed = Volatile | 1 << X64Registers.Rsp;
-            for (int i = 0; HasStart && i < Instructions.Count && (i == 0 || Instructions[i].IP == Instructions[i - 1].NextIP); i++)
-            {
-                Instruction instruction = Instructions[i];
-                if (instruction is { Mnemonic: Mnemonic.Push, Op0Kind: OpKind.Register } && Number(instruction.Op0Register) is { } register)
-                {
-                    pushed |= 1 << register;
-                }
-                else if ((_writes[i].Registers & ~pushed) != 0 || (Number(instruction.MemoryBase) is { } by && (pushed & 1 << by) == 0))
-                {
-                    return true;
-                }
-
-                if (instruction.FlowControl != FlowControl.Next)
-                {
-                    return false;
-                }
-            }
-
-            return false;
-        }
-    }
-
-    /// <summary>
     /// The instructions that compare eight bytes, but for those with a small number; null when these are not all of the method's
     /// instructions.
     /// </summary>
@@ -211,7 +180,10 @@ internal sealed class NativeCode
         {
             if (NativeDisassembler.ReadCode(session, runtime, ref sources, start, (int)size) is not ({ } code, _))
             {
-                (ulong Start, ulong Size) part = regions.First(r => inside - r.Start < r.Size);
+                if (regions.FirstOrDefault(r => inside - r.Start < r.Size) is not { Size: > 0 } part)
+                {
+                    return null;
+                }
 
                 // An instruction starts where the map changes, but not where the part of it that is asked for does.
                 ulong first = address - part.Start > MaxPartBytes ? address - MaxPartBytes - 1 : part.Start;
@@ -585,6 +557,61 @@ internal sealed class NativeCode
 
     /// <summary>The register that passes a call's argument, counting from 0 those that are no struct and no fraction; null for one passed on the stack.</summary>
     public int? Argument(int index) => index < _arguments.Length ? _arguments[index] : null;
+
+    /// <summary>
+    /// Whether the code shows that it took over from other code of the method while that ran a loop, and was not called: it uses
+    /// the frame of that, or changes a register that the method keeps for its caller, without having pushed that itself.
+    /// </summary>
+    /// <param name="arguments">How many arguments the code may get; null when that is not known.</param>
+    public bool TakesOver(int? arguments)
+    {
+        const int Kept = 0xffff & ~(1 << X64Registers.Rsp);
+        long frame = 0;
+        int at = 0;
+        for (; HasStart && at < Instructions.Count && (at == 0 || Instructions[at].IP == Instructions[at - 1].NextIP) && Instructions[at] is { FlowControl: FlowControl.Next } instruction; at++)
+        {
+            int used = _writes[at].Registers | (Number(instruction.MemoryBase) is { } by ? 1 << by : 0);
+            if (instruction is { Mnemonic: Mnemonic.Push, Op0Kind: OpKind.Register })
+            {
+                if ((_reads[at] & Kept & ~Volatile) != 0)
+                {
+                    return false;
+                }
+
+                frame += sizeof(ulong);
+            }
+            else if ((used & Kept & ~Volatile) != 0)
+            {
+                return true;
+            }
+            else if (instruction is { Mnemonic: Mnemonic.Sub, Op0Register: Register.RSP } && instruction.Op1Kind != OpKind.Register)
+            {
+                frame += (long)instruction.GetImmediate(1);
+            }
+            else if ((_writes[at].Registers & (1 << X64Registers.Rsp)) != 0)
+            {
+                return false;
+            }
+        }
+
+        // Only on Windows can such code do with neither of the two. A part of the code that ends before the first jump or call
+        // need not show how much of the stack the code takes.
+        if (Volatile != WindowsVolatile || arguments is not { } count || at == 0 || at == Instructions.Count || Instructions[at].IP != Instructions[at - 1].NextIP)
+        {
+            return false;
+        }
+
+        // It takes a large part in another way, after a call that checks that there is room.
+        if (Enumerable.Range(at, Instructions.Count - at).Any(i => Instructions[i].Mnemonic is Mnemonic.Mov or Mnemonic.Sub && (_writes[i].Registers & (1 << X64Registers.Rsp)) != 0))
+        {
+            return false;
+        }
+
+        // Past the code's own part of the stack are the address that it returns to, places for the arguments that come in registers,
+        // and the other arguments, each in one place.
+        frame += sizeof(ulong) * (1 + Math.Max(count, _arguments.Length) + Instructions.Skip(at).Count(static i => i.Mnemonic == Mnemonic.Push));
+        return Instructions.Any(i => i.MemoryBase == Register.RSP && (long)i.MemoryDisplacement64 >= frame);
+    }
 
     /// <summary>What the call at a position reaches; null when that is not known.</summary>
     public CallTarget? Target(int index) => _targets(Instructions[index]);

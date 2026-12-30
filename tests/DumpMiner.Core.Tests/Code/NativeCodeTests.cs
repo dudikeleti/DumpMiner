@@ -236,8 +236,50 @@ public sealed class NativeCodeTests
             a.ret();
         });
 
-        Assert.True(framed.TakesOver);
-        Assert.True(frameless.TakesOver);
+        Assert.True(framed.TakesOver(1));
+        Assert.True(frameless.TakesOver(1));
+    }
+
+    // On Windows it can do without a register that it has to keep. Then the place of the variable shows whose frame that is in.
+    [Fact]
+    public void Code_that_reads_the_stack_past_its_arguments_took_over_from_other_code()
+    {
+        NativeCode code = Whole(static a =>
+        {
+            Label next = a.CreateLabel();
+            a.sub(rsp, 0x28);
+            a.mov(rax, __[rsp + 0x58]);
+            a.test(eax, eax);
+            a.je(next);
+            a.mov(ecx, __dword_ptr[rax + 8]);
+            a.Label(ref next);
+            a.call(Start + 0x4000);
+            a.int3();
+        });
+
+        NativeCode onWindows = new(code.Instructions, windows: true, static _ => null, hasStart: true);
+
+        // The address that it returns to is at 0x28, the places of the first four arguments start at 0x30, and the fifth is at 0x50.
+        Assert.True(onWindows.TakesOver(1));
+        Assert.True(onWindows.TakesOver(5));
+        Assert.False(onWindows.TakesOver(6));
+        Assert.False(onWindows.TakesOver(null));
+        Assert.False(code.TakesOver(1));
+    }
+
+    [Fact]
+    public void Code_that_checks_for_room_on_the_stack_does_not_show_how_much_it_takes()
+    {
+        NativeCode code = Whole(static a =>
+        {
+            a.lea(rax, __[rsp - 0x3028]);
+            a.call(Start + 0x4000);
+            a.mov(rsp, rax);
+            a.mov(rax, __[rsp + 0x3020]);
+            a.ret();
+        });
+
+        Assert.False(new NativeCode(code.Instructions, windows: true, static _ => null, hasStart: true).TakesOver(1));
     }
 
     [Fact]
@@ -264,11 +306,23 @@ public sealed class NativeCodeTests
             a.ret();
         });
 
-        Assert.False(framed.TakesOver);
-        Assert.False(leaf.TakesOver);
+        Assert.False(framed.TakesOver(1));
+        Assert.False(leaf.TakesOver(1));
+    }
 
-        // The dump has the first instruction, and then only those from the last push on.
-        Assert.False(new NativeCode([framed.Instructions[0], .. framed.Instructions.Skip(2)], windows: false, static _ => null, isWhole: false, hasStart: true).TakesOver);
+    [Fact]
+    public void A_part_of_the_code_that_ends_early_does_not_show_whether_it_took_over()
+    {
+        NativeCode code = Whole(static a =>
+        {
+            a.push(rax);
+            a.push(rbx);
+            a.mov(rbx, rdi);
+            a.mov(rax, __[rsp + 0x18]);
+            a.ret();
+        });
+
+        Assert.False(new NativeCode([code.Instructions[0], .. code.Instructions.Skip(2)], windows: false, static _ => null, isWhole: false, hasStart: true).TakesOver(0));
     }
 
     private static NativeCode Whole(Action<Assembler> write)

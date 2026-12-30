@@ -202,6 +202,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(LastOfInlineArray), () => LastOfInlineArray(Trio.Of(new(), new())), ValueSource.Return("<PrivateImplementationDetails>.InlineArrayElementRef").AsKey()) with { Expression = "trio[2]" },
         Null(nameof(ItemOfSegment), () => ItemOfSegment(new Order { Customer = new Customer() }), Return("System.ArraySegment<T>.get_Item").AsKey(), Field("Customer.Name")),
         Null(nameof(ItemOfKeptArray), () => ItemOfKeptArray(new Node()), Element("Node.Nodes[1]").AsKey(), Field("Node.Next")),
+        Null(nameof(ItemOfArrayMadeWithin), () => ItemOfArrayMadeWithin(new Order { Customer = new Customer() }), Element("Bay.Row[1]").AsKey(), Field("Customer.Name")),
         Null(nameof(ItemAfterStandIn), () => ItemAfterStandIn(new Node { List = [Lost()], Map = Lost().Map }), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").AsKey()) with { Expression = "node.List[0].Map[\"a\"]" },
         Null(nameof(ItemAfterReplaced), () => ItemAfterReplaced(new Node { List = [Lost()], Map = Lost().Map }), Return("System.Collections.Generic.Dictionary<TKey, TValue>.get_Item").AsKey()) with { Expression = "node.List[0].Map[\"a\"]" },
         Null(nameof(CastOfListed), () => CastOfListed(new Order { Customer = new Customer() }, 1), Return("System.Collections.Generic.IReadOnlyList<T>.get_Item").Or(ValueSource.Element("new List<T>(…)[1]")).AsKey(), Field("Customer.Name")),
@@ -1130,6 +1131,14 @@ public sealed class MixedShapes : ShapeSet
     {
         node.Nodes = [new Node(), node.Next];
         return "" + node.Nodes[1].Name;
+    }
+
+    // Here a constructor makes the array, and what fails reads the length of the text, which is where an array has its own.
+    [MethodImpl(OnTheStack)]
+    private static string ItemOfArrayMadeWithin(Order order)
+    {
+        var aisle = new Aisle { Bay = new Bay("abc", order.Customer.Name) };
+        return $"{aisle.Bay.Row[1].Substring(1)}.";
     }
 
     private static Node Lost() => new() { Map = { ["a"] = null } };
@@ -2581,6 +2590,16 @@ public sealed class Wreath
         ring.Row.AddRange([ring, ring]);
         return ring;
     }
+}
+
+public sealed class Aisle
+{
+    public Bay Bay;
+}
+
+public struct Bay(string first, string second)
+{
+    public string[] Row = [first, second];
 }
 
 [InlineArray(3)]
