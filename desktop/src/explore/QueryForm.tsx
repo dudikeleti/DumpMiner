@@ -390,7 +390,7 @@ function FieldPicker({
     }
 
     const choices = [...(itself === null ? [] : [itself]), ...fieldChoices(answer.result, catalog)];
-    const chosen = itself !== null && value === itself.name ? itself : choiceOf(choices, value);
+    const chosen = value === itself?.name ? itself : choiceOf(choices, value);
     // Under a field whose objects are all null there is nothing to go on to.
     const alone = itself !== null && choices.length === 1;
     const further = chosen !== null && chosen !== itself && leadsOn(chosen, value);

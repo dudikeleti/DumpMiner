@@ -207,10 +207,10 @@
       "dumpminer.ai": {
         "type": "Project",
         "dependencies": {
-          "DumpMiner.Core": "[2.0.0-dev, )",
+          "DumpMiner.Core": "[2.3.0-dev, )",
           "Microsoft.Extensions.AI": "[11.1.0, )",
           "Microsoft.Extensions.AI.OpenAI": "[11.1.0, )",
-          "OllamaSharp": "[5.5.3, )"
+          "OllamaSharp": "[5.5.7, )"
         }
       },
       "dumpminer.core": {
@@ -225,7 +225,7 @@
       "dumpminer.evaluation": {
         "type": "Project",
         "dependencies": {
-          "DumpMiner.Core": "[2.0.0-dev, )"
+          "DumpMiner.Core": "[2.3.0-dev, )"
         }
       },
       "Iced": {
@@ -242,9 +242,9 @@
       },
       "Microsoft.Diagnostics.NETCore.Client": {
         "type": "CentralTransitive",
-        "requested": "[0.2.750501, )",
-        "resolved": "0.2.750501",
-        "contentHash": "XVOWyjoikpjTecPv8fYWspgNGhXtOeMX3K3wq9kXftU9U04V6IwCY4NQuVrY/BIBwmui6lF8z7pNP64cwFvUNQ=="
+        "requested": "[0.2.756701, )",
+        "resolved": "0.2.756701",
+        "contentHash": "CqdB8UBdwu/asClMCDGLlyGYV6oDF364tcbjFhYPTm9JObzInkWg+0JpOGxMwXxdbpWgQXWMLbmJWcM1lXX7yQ=="
       },
       "Microsoft.Diagnostics.Runtime": {
         "type": "CentralTransitive",
@@ -285,12 +285,12 @@
       },
       "OllamaSharp": {
         "type": "CentralTransitive",
-        "requested": "[5.5.3, )",
-        "resolved": "5.5.3",
-        "contentHash": "BHWU8dpwdoUmk1Rrg/Ar5oMHiETqEPTwLB1lkMOleKkf0265FwzRVQcGb2Fch63YKXYAXZJe7yEYANXH5X5njQ==",
+        "requested": "[5.5.7, )",
+        "resolved": "5.5.7",
+        "contentHash": "7x4UEsybpfyzD9UdR/meT4CnGIG4EIrwJrlY8xJGk6bzxUc1gmRP8pa1Cq3fYQba0K2ScwPFu7/qojPCGkqSew==",
         "dependencies": {
-          "Microsoft.Extensions.AI": "10.8.0",
-          "Microsoft.Extensions.AI.Abstractions": "10.8.0"
+          "Microsoft.Extensions.AI": "11.1.0",
+          "Microsoft.Extensions.AI.Abstractions": "11.1.0"
         }
       }
     }

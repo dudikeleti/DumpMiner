@@ -16,18 +16,18 @@
   </ItemGroup>
 
   <ItemGroup Label="MCP server">
-    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.5.0" />
   </ItemGroup>
 
   <ItemGroup Label="AI">
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
-    <PackageVersion Include="OllamaSharp" Version="5.5.3" />
+    <PackageVersion Include="OllamaSharp" Version="5.5.7" />
   </ItemGroup>
 
   <ItemGroup Label="Corpus generator">
     <!-- The version ClrMD 4.2 depends on, so the product and the generator use the same one. -->
-    <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.750501" />
+    <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.756701" />
     <!-- Entity Framework Core over SQLite, for the scenarios of an app's data access, in the version of each runtime, so that no
          newer copy of a framework assembly ships with a .NET 10 build. -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" Condition="$(TargetFramework.StartsWith('net10.0'))" />

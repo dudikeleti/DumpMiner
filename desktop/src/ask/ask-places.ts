@@ -73,8 +73,7 @@ export function suggestions(place: InvestigationPlace | null): readonly string[]
 }
 
 /** The same place: the same kind and value. */
-export const samePlace = (a: InvestigationPlace | null, b: InvestigationPlace | null): boolean =>
-    a !== null && b !== null && a.kind === b.kind && a.value === b.value;
+export const samePlace = (a: InvestigationPlace | null, b: InvestigationPlace | null): boolean => b !== null && a?.kind === b.kind && a.value === b.value;
 
 /** The most places an answer offers to ask about next, in the order it names them. */
 export const MAX_NAMED_PLACES = 6;
