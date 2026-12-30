@@ -29,6 +29,10 @@ const NO_BREAK_BEFORE = new Set([...BREAK_AFTER, '!', ' ', ')', ']']);
 // kept whole.
 const BREAKS_INSIDE = /[-?!}%]|>[[(]/;
 
+// As many letters as a narrow window's line has room for in a list. A longer word kept whole would widen the page, so it
+// may break where it stands in text (styles.css).
+const LONGEST_WHOLE = 32;
+
 /** The pieces of a name, an IL operand or a path, each ending at a point where it may break. */
 export function breakPoints(text: string): string[] {
     const parts: string[] = [];
@@ -79,7 +83,7 @@ function whole(piece: string) {
     return BREAKS_INSIDE.test(piece)
         ? piece.split(/( +)/).map((word, i) =>
               BREAKS_INSIDE.test(word) ? (
-                  <span key={i} className="nowrap">
+                  <span key={i} className={word.length > LONGEST_WHOLE ? 'nowrap long' : 'nowrap'}>
                       {word}
                   </span>
               ) : (

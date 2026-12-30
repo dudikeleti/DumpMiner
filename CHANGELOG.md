@@ -703,6 +703,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - An object whose fields all hold the object itself looks like a type that is its own
   base type. A command that came to one as a type, as the walk through a heap of which the
   dump lacks parts can, ended without a word. It is no type now.
+- With the desktop app's window zoomed far in, a long type name in what keeps an object
+  alive could make the whole page scroll sideways. Such a name now wraps.
 
 ## [2.2.0] - 2026-12-23
 

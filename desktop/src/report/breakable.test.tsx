@@ -102,6 +102,11 @@ describe('Breakable', () => {
         );
         expect(renderToStaticMarkup(<Breakable text="List<Int32>" />)).toBe('List&lt;Int32&gt;');
     });
+
+    it('marks a word longer than a line of a narrow window, which may break where it stands in text', () => {
+        expect(renderToStaticMarkup(<Breakable text={`App.${'N'.repeat(29)}>[]`} />)).toContain('<span class="nowrap">');
+        expect(renderToStaticMarkup(<Breakable text={`App.${'N'.repeat(30)}>[]`} />)).toContain('<span class="nowrap long">');
+    });
 });
 
 describe('NameBreaks', () => {

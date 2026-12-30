@@ -71,6 +71,11 @@ td {
     white-space: nowrap;
 }
 
+/* A piece of a name that can be longer than a line of a narrow window, unless its box is as wide as what it holds. */
+.nowrap.long:not(:is(.react-aria-Button, .react-aria-ToggleButton, .react-aria-Tab, th, td) *) {
+    white-space: normal;
+}
+
 b,
 strong,
 th {

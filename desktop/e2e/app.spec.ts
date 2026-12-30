@@ -590,6 +590,28 @@ async function openKeyWindow(page: Page, saved: string | null, environmentKey: b
 
 const asked = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
 
+test('a piece of a name longer than a line of a narrow window breaks in text, and stays whole in a table, which scrolls', async ({ page }) => {
+    await openPage(page);
+    // As Breakable writes such a name (breakable.test.tsx), in the list of what keeps an object alive and in a table.
+    await page.locator('main').evaluate((main) => {
+        for (const path of ['ol.root-paths li.root-path ol.path-steps li', 'div.table-wrap table tbody tr td']) {
+            const cell = path.split(' ').reduce<Element>((parent, step) => {
+                const [tag = '', className = ''] = step.split('.');
+                const element = parent.appendChild(document.createElement(tag));
+                element.className = className;
+                return element;
+            }, main);
+            const name = cell.appendChild(document.createElement('span'));
+            name.className = 'nowrap long';
+            name.textContent = `${'N'.repeat(60)}>[]`;
+        }
+    });
+    for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        await expectNoOverflow(page, `a long piece of a name, ${String(width)} px`);
+    }
+});
+
 test('the key window says whether a key is saved, refuses what is not one, and closes once it saved one', async ({ page }) => {
     await openKeyWindow(page, null, false);
     await expect(page.getByRole('status')).toHaveText('No key is saved yet.');
