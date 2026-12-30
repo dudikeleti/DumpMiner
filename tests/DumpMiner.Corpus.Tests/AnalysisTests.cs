@@ -320,7 +320,7 @@ public sealed partial class AnalysisTests
 
         // How a method that runs often is compiled depends on when the runtime counted its calls, and with it whether the code
         // still tells what was null: of 28 runs of one program on macOS, one left out one value that the others named.
-        bool isHot = id.Contains("-hot.", StringComparison.Ordinal);
+        bool isHot = id.Contains("-hot", StringComparison.Ordinal);
         (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> expected, Dictionary<(string, string), string[]> expectedUncounted) = Outcomes(machines);
         (Dictionary<string, (RuleOutcome, OutcomeReason?, string)> actual, Dictionary<(string, string), string[]> actualUncounted) = Outcomes(corpusCase);
 

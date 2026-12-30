@@ -196,18 +196,28 @@ public sealed class MethodTableCheckTests
         Assert.All(methods, m => Assert.True(MethodTableCheck.IsPossibleMethod(library, m)));
 
         int unused = 0;
-        foreach (ulong chunk in methods.Select(m => MethodTableCheck.ChunkOf(memory, m)!.Value).Distinct())
+        foreach (ulong chunk in methods.Select(m => MethodTableCheck.ChunkOf(memory, m)).OfType<ulong>().Distinct())
         {
             for (ulong place = chunk; place < chunk + PlacesOfMethods; place += (ulong)memory.PointerSize)
             {
-                if (MethodTableCheck.ChunkOf(memory, place) == chunk && !MethodTableCheck.IsPossibleMethod(library, place))
+                if (MethodTableCheck.ChunkOf(memory, place) != chunk)
+                {
+                    continue;
+                }
+
+                ClrMethod? method = runtime.GetMethodByHandle(place);
+                if (!MethodTableCheck.IsPossibleMethod(library, place))
                 {
                     unused++;
-                    Assert.Null(runtime.GetMethodByHandle(place));
+                    // On Windows the library gets over a null, so it is asked about every address.
+                    Assert.True(method is null || OperatingSystem.IsWindows());
                 }
             }
         }
 
+        // Dumps of Windows can lack the places, or what they lead to.
+        ulong toResolver = (library.KeepsCodeData ? 5UL : 4) * (ulong)memory.PointerSize;
+        Assert.SkipWhen(unused == 0 && methods.All(m => !memory.ReadPointer(m + toResolver, out ulong resolver) || !memory.ReadPointer(resolver, out _)), $"{id} lacks what the places lead to.");
         Assert.NotEqual(0, unused);
     }
 

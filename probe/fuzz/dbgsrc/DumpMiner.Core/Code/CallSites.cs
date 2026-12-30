@@ -234,7 +234,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         bool IsPassed((ScopedOperation Operation, ILCall Call) by) => Match(caller, called, by, argument) switch
         {
             Agreement.Agrees when !by.Call.Method.CallsDelegate || Native(caller, called, by, argument)?.Now is not (null or 0) => true,
-            var match => !MayRunAnother(caller, called, by) && (match >= Agreement.Fits || !MayComeFromHidden(caller, called, by.Operation)),
+            var match => !MayRunAnother(caller, called, by) && (match == Agreement.Agrees || !MayComeFromHidden(caller, called, by.Operation)),
         };
 
         // The same object is what the caller passed, also when a run in between passed it on; two nulls need not be the same one.
@@ -347,11 +347,12 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             || Within(made.Operation).Skip(1).Any(o => expressions.Runs(o.Scope, o.Scope.Flow.CallAt(o.Index)!, first) != false));
 
     // Whether a method that is not read, whose code the compiler put into the caller's, can have made the call that a frame
-    // stopped at, and not the one that is known: one that runs neither for that call nor with what it returned.
+    // stopped at, and not the one that is known: one that does not run with what that call returned. The compiler can have put
+    // the method called there as well, which then ran without a frame, and led to another run of it.
     private bool MayComeFromHidden(CrashFrame caller, CrashFrame called, ScopedOperation made)
     {
         ScopedOperation[] known = [.. Within(made).Reverse()];
-        return caller is { IsOptimized: true, Stopped: (var start, var end) } && InStatement(caller, called) is []
+        return caller is { IsOptimized: true, Stopped: (var start, var end) }
             && StatementOperations.MayHide([.. (Method(caller) ?? []).Where(o => MayStop([.. Within(o).Reverse()]))], expressions);
 
         bool MayStop(ScopedOperation[] within) => within[0].Index is var at && ((at >= start && at < end) || MayStopAt(caller, called, at)) && !IsAfter(within);
@@ -359,7 +360,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
         bool IsAfter(ScopedOperation[] within)
         {
             int same = within.Zip(known).TakeWhile(static p => p.First.Index == p.Second.Index).Count();
-            return same == known.Length || (same == known.Length - 1 && same < within.Length && within[same] is var next && next.Scope.Flow.CallAt(next.Index)?.NeedsCall(made.Index) == true);
+            return (same == known.Length && same == within.Length) || (same == known.Length - 1 && same < within.Length && within[same] is var next && next.Scope.Flow.CallAt(next.Index)?.NeedsCall(made.Index) == true);
         }
     }
 

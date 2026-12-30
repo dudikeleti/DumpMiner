@@ -87,6 +87,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(OwnerAfterStoredText), () => OwnerAfterStoredText(new Customer[2], new Table().Guest, 1), Argument("guest").AsKey(), Field("Table.Guest")),
         Null(nameof(LevelInBooth), () => LevelInBooth(new() { Booth = new() }, 1), Field("Seat.Guest").AsKey()),
         Null(nameof(NameAfterGrid), () => NameAfterGrid(new Customer[,] { { new() }, { new() } }, new(), 1), Field("Order.Customer").AsKey()),
+        Null(nameof(NameBesideNewGrid), () => NameBesideNewGrid(1), Field("Ledger.Above").AsKey()),
         Null(nameof(GuestBeforeCapitals), () => GuestBeforeCapitals(new() { Number = 1 }, new() { Note = "n" }, 1), Field("Seat.Guest").AsKey()),
         Null(nameof(NoteBeforeLevel), () => NoteBeforeLevel(new() { Customer = new() }, new() { Orders = { Order.Sample() } }, 1), Field("Line.Note").AsKey(), Field("Customer.Name")),
         Null(nameof(KeeperPassedOn), () => KeeperPassedOn(new(), 1), Argument("keeper", "Usher.Show").Or(Field("Cabin.Keeper")).AsKey()),
@@ -264,11 +265,12 @@ public sealed class MixedShapes : ShapeSet
         return Required(filter, second);
     }
 
+    // The argument has the name that the helper has for it: the compiler can put the helper's code here, and does so in some runs only.
     [MethodImpl(OnTheStack)]
-    private static string RequiredInHelper(Filter filter, string first, string second)
+    private static string RequiredInHelper(Filter filter, string first, string more)
     {
         ArgumentNullException.ThrowIfNull(filter.Or(first), "part");
-        return Required(filter, second);
+        return Required(filter, more);
     }
 
     // The check in the lambda, which the code does not tell, calls the method that the checks before it call.
@@ -1348,6 +1350,18 @@ public sealed class MixedShapes : ShapeSet
     // that a value of the array and one of a getter look the same.
     [MethodImpl(OnTheStack)]
     private static string NameAfterGrid(Customer[,] guests, Order order, int number) => "" + guests[number, 0].Level + order.Customer.Name;
+
+    // The field is as far into its object as the lengths are into an array of two dimensions, where one of the others has its first
+    // element, and nothing uses the title that is read of it.
+    [MethodImpl(OnTheStack)]
+    private static void NameBesideNewGrid(int number) => Headed(Ledger.Opened(), new Page[,] { { new(), new() }, { new(), new() } }, number);
+
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static string Headed(Ledger ledger, Page[,] pages, int number)
+    {
+        Ledger.Count(pages[number, 0].Number);
+        return "" + ledger.Above.Title;
+    }
 
     // The library's own code gives itself null, which is not what the program had.
     [MethodImpl(OnTheStack)]
@@ -2801,6 +2815,25 @@ public class Berth
 public sealed class Mooring : Berth
 {
     public override Berth OrNone(int count) => null;
+}
+
+public sealed class Page
+{
+    public int Number;
+}
+
+public sealed class Ledger
+{
+    private static int s_pages;
+
+    public string Title;
+    public Ledger Above;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static Ledger Opened() => new() { Title = "ledger" };
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void Count(int pages) => s_pages += pages;
 }
 
 public sealed class Baton

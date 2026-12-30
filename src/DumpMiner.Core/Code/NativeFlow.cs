@@ -159,21 +159,19 @@ internal sealed class NativeFlow(
 
     /// <summary>
     /// How many bytes of memory the instruction the method stopped at reads or writes at once; 0 when it is a call, or only
-    /// tests that an object is there. That test can also be of a field whose value nothing uses, of which it then reads a part.
+    /// may only test that an object is there. That test can also be of a field whose value nothing uses, of which it then reads a part.
     /// </summary>
-    public int AccessSize
+    /// <param name="returns">Whether the method returns something in a register that holds no fraction.</param>
+    public int AccessSize(bool returns)
     {
-        get
+        Instruction instruction = code.Instructions[stop];
+        bool mayTest = instruction switch
         {
-            Instruction instruction = code.Instructions[stop];
-            bool tests = instruction switch
-            {
-                { Mnemonic: Mnemonic.Cmp, Op1Kind: OpKind.Register } => NativeCode.Number(instruction.Op1Register) is { } compared && compared == NativeCode.Number(instruction.MemoryBase),
-                { Mnemonic: Mnemonic.Mov or Mnemonic.Movzx or Mnemonic.Movsx or Mnemonic.Movsxd, Op0Kind: OpKind.Register } => NativeCode.Number(instruction.Op0Register) is { } loaded && !code.IsUsed(stop, loaded),
-                _ => false,
-            };
-            return tests || code.IsCall(stop) ? 0 : instruction.MemorySize.GetSize();
-        }
+            { Mnemonic: Mnemonic.Cmp, Op1Kind: OpKind.Register } => NativeCode.Number(instruction.Op1Register) is { } compared && compared == NativeCode.Number(instruction.MemoryBase),
+            { Mnemonic: Mnemonic.Mov or Mnemonic.Movzx or Mnemonic.Movsx or Mnemonic.Movsxd, Op0Kind: OpKind.Register } => instruction.MemorySize.GetSize() < sizeof(ulong) && NativeCode.Number(instruction.Op0Register) is { } loaded && !code.IsUsed(stop, loaded, returns),
+            _ => false,
+        };
+        return mayTest || code.IsCall(stop) ? 0 : instruction.MemorySize.GetSize();
     }
 
     // Whether a register can have held an address so low that nothing is there: true when its value is not known.

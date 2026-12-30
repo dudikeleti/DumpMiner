@@ -79,6 +79,8 @@ public sealed class NativeFlowTests
     [Theory]
     [InlineData("a reference", 8)]
     [InlineData("a length", 4)]
+    [InlineData("a length that a method without a result does not use", 0, false)]
+    [InlineData("a length, before what the dump lacks", 0)]
     [InlineData("a character", 2)]
     [InlineData("a comparison with a number", 1)]
     [InlineData("a test for null", 0)]
@@ -88,7 +90,7 @@ public sealed class NativeFlowTests
     [InlineData("an argument", 4)]
     [InlineData("a call", 0)]
     [InlineData("an address", 0)]
-    public void An_instruction_tells_how_many_bytes_it_uses(string of, int bytes)
+    public void An_instruction_tells_how_many_bytes_it_uses(string of, int bytes, bool returns = true)
     {
         NativeFlow flow = Stopped(
             a =>
@@ -98,11 +100,16 @@ public sealed class NativeFlowTests
                     case "a reference":
                         a.mov(rax, __[rdi + 8]);
                         break;
-                    case "a length":
+                    case "a length" or "a length that a method without a result does not use":
+                        a.mov(eax, __[rdi + 8]);
+                        a.ret();
+                        break;
+                    case "a length, before what the dump lacks":
                         a.mov(eax, __[rdi + 8]);
                         break;
                     case "a character":
                         a.movzx(eax, __word_ptr[rdi + 0xc]);
+                        a.ret();
                         break;
                     case "a comparison with a number":
                         a.cmp(__byte_ptr[rdi + 8], 1);
@@ -140,7 +147,7 @@ public sealed class NativeFlowTests
             },
             stop: 0);
 
-        Assert.Equal(bytes, flow.AccessSize);
+        Assert.Equal(bytes, flow.AccessSize(returns));
     }
 
     [Fact]

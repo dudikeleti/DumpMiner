@@ -40,6 +40,9 @@ public sealed class PassedOnShapes : ShapeSet
         Null(nameof(GreetedByLambda), () => GreetedByLambda(new(), null, 1), Argument("customer", nameof(Greeting)).AsKey(), Captured("host"), Argument("host")),
         Null(nameof(GreetedByAnother), () => GreetedByAnother(GreeterOf(null), null, 1), Argument("customer", nameof(Greeting)).AsKey(), Argument("host", nameof(GreeterOf)), Captured("host")),
         Null(nameof(GreetedByChosen), () => GreetedByChosen(new() { Orders = { new() } }, 1), Argument("customer", nameof(Greeting)).AsKey(), Field("Order.Customer")),
+        Null(nameof(TossedBack), () => { Juggler[] ring = Juggler.Ring(); TossedBack(ring[2], ring[1], null, 2); }, Argument("to", "Juggler.Toss").AsKey(), Argument("last", "Juggler.Toss"), Argument("to", "Juggler.Catch"), Argument("third")) with { Expression = "to" },
+        Null(nameof(TossedBackInside), () => { Juggler[] ring = Juggler.Ring(); TossedBackInside(ring[2], ring[1], null, 2); }, Argument("to", "Juggler.TossInside").AsKey(), Argument("last", "Juggler.TossInside"), Argument("to", "Juggler.CatchInside"), Argument("third")) with { Expression = "to" },
+        Null(nameof(TossedFromCase), () => { Juggler[] ring = Juggler.Ring(); TossedFromCase(ring[2], ring[1], new(), 2); }, Argument("to", "Juggler.TossOut").AsKey(), Field("JugglerCase.Kept")) with { Expression = "to" },
     ];
 
     // A method that ends with a call of itself by another object leaves the stack: the last run seems to have got what the first did.
@@ -182,6 +185,31 @@ public sealed class PassedOnShapes : ShapeSet
     {
         Func<Customer, string> greet = number > 1 ? static c => Greeting(c.Parent) : static c => Greeting(c.Orders[0].Customer);
         return "" + greet(guest) + number;
+    }
+
+    // The compiler puts the first run here, with what the delegate in it ran, which calls the method again: the code calls it once
+    // as well, but for the second run, which got the other one.
+    [MethodImpl(OnTheStack)]
+    private static string TossedBack(Juggler first, Juggler second, Juggler third, int count)
+    {
+        Func<Juggler, string> toss = juggler => juggler.Toss(count, second, third);
+        return "" + toss(first);
+    }
+
+    // The same of runs that do more after the call.
+    [MethodImpl(OnTheStack)]
+    private static string TossedBackInside(Juggler first, Juggler second, Juggler third, int count)
+    {
+        Func<Juggler, string> toss = juggler => juggler.TossInside(count, second, third);
+        return "" + toss(first);
+    }
+
+    // What the second run got was read as far into its object as what the first one did, from an object of another type.
+    [MethodImpl(OnTheStack)]
+    private static string TossedFromCase(Juggler first, Juggler second, JugglerCase third, int count)
+    {
+        Func<Juggler, string> toss = juggler => juggler.TossOut(count, second.Next, third);
+        return "" + toss(first);
     }
 }
 
@@ -389,4 +417,60 @@ public sealed class BigGear : Gear
         text += last.Teeth.Length;
         return text;
     }
+}
+
+public sealed class Juggler
+{
+    public Juggler Next;
+
+    public string Name = "juggler";
+
+    public int[] Held = [1];
+
+    public Func<int, Juggler, Juggler, string> Throw, ThrowInside;
+
+    public Func<int, JugglerCase, Juggler, string> ThrowOut;
+
+    public static Juggler[] Ring()
+    {
+        Juggler[] ring = [new(), new(), new()];
+        for (int i = 0; i < ring.Length; i++)
+        {
+            ring[i].Next = ring[(i + 1) % ring.Length];
+            ring[i].Throw = ring[i].Catch;
+            ring[i].ThrowInside = ring[i].CatchInside;
+            ring[i].ThrowOut = ring[i].CatchOut;
+        }
+
+        return ring;
+    }
+
+    public string Toss(int count, Juggler to, Juggler last)
+    {
+        if (count > 0)
+        {
+            return to.Throw(count - 1, last, this);
+        }
+
+        string text = "";
+        text += Next.Name.ToUpperInvariant();
+        text += to.Held[0];
+        text += Next.Name[0];
+        return text;
+    }
+
+    public string Catch(int count, Juggler to, Juggler last) => count > 0 ? last.Toss(count - 1, to, this) : "" + Name.Length + to.Name.ToUpperInvariant() + Held.Length;
+
+    public string TossInside(int count, Juggler to, Juggler last) => count > 0 ? "toss " + to.ThrowInside(count - 1, last, this) : "" + Next.Name.ToUpperInvariant() + to.Held[0];
+
+    public string TossOut(int count, Juggler to, JugglerCase from) => count > 0 ? "toss " + to.ThrowOut(count - 1, from, this) : "" + Next.Name.ToUpperInvariant() + to.Held[0];
+
+    public string CatchOut(int count, JugglerCase from, Juggler last) => count > 0 ? "catch " + last.TossOut(count - 1, from.Kept, from) : "" + Name.Length + from.Kept.Name.ToUpperInvariant();
+
+    public string CatchInside(int count, Juggler to, Juggler last) => count > 0 ? "catch " + last.TossInside(count - 1, to, this) : "" + Name.Length + to.Name.ToUpperInvariant();
+}
+
+public sealed class JugglerCase
+{
+    public Juggler Kept;
 }
