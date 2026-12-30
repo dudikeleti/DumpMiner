@@ -333,7 +333,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
     // Whether a method that is not read, whose code the compiler put into the caller's, can have made the call that a frame
     // stopped at, and not the one that is known: one that does not run with what that call returned. The compiler can have put
     // the method called there as well, which then ran without a frame, and led to another run of it. One of .NET's own comes
-    // back to the program only by a delegate that it was given.
+    // back to the program only by a delegate, or by an object of the program.
     private bool MayComeFromHidden(CrashFrame caller, CrashFrame called, ScopedOperation made)
     {
         ScopedOperation[] known = [.. Within(made).Reverse()];
@@ -342,7 +342,7 @@ internal sealed class CallSites(CrashStack stack, ExpressionReader expressions, 
             && StatementOperations.MayHide([.. (Method(caller) ?? []).Where(o => MayStop(o, [.. Within(o).Reverse()]))], expressions);
 
         bool MayStop(ScopedOperation operation, ScopedOperation[] within) => within[0].Index is var at && ((at >= start && at < end) || MayStopAt(caller, called, at)) && !IsAfter(within)
-            && (isProgram || within.Length <= known.Length || Shared(within) < known.Length || operation.Scope.Flow.CallAt(operation.Index) is { Method.CallsDelegate: true });
+            && (isProgram || within.Length <= known.Length || Shared(within) < known.Length || (operation.Scope.Flow.CallAt(operation.Index) is { } call && expressions.MayCallProgram(call)));
 
         bool IsAfter(ScopedOperation[] within)
         {

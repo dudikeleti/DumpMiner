@@ -71,10 +71,7 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     {
         bool byAny = !returns && (method is not { IsVirtual: false, CallsDelegate: false, Definition: (var module, _, _) } || !CodeReader.IsOfProgram(module));
         return Possible(failing, o => method is not null && o.Call?.Method.Is(method) == true, withMisplaced: returns) is not { } possible
-            || StatementOperations.MayHide([.. possible.Where(o => (method is null || !o.IsOf(method)) && (byAny || MayCallProgram(o)))], expressions);
-
-        bool MayCallProgram(ScopedOperation operation) =>
-            operation.Call?.Method is not { CallsDelegate: false, Definition: (var module, _, _) } called || CodeReader.IsOfProgram(module) || expressions.MayOverride(called);
+            || StatementOperations.MayHide([.. possible.Where(o => (method is null || !o.IsOf(method)) && (byAny || (o.Call is { } call && expressions.MayCallProgram(call))))], expressions);
     }
 
     /// <summary>
@@ -90,7 +87,7 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
         CodePlace[] own = [.. Holders(place)];
         int? failed = isMissing && by is { Scope: { Caller: null, Flow: var flow }, Index: var index } && place.Expression is ILArgument or ILLocal && flow.HasOneValue(place.Expression) ? index : null;
         return Possible(failing, o => o == by) is not { } possible || StatementOperations.MayHide([.. possible.Where(o => !own.Any(h => h.Expression is ILCall && h.Expression.At == o.Index && o.Scope.Is(h.Scope))
-            && !(failed is { } at && IsAfter(o, at)) && (o.Scope.IsProgram || o.Call?.Method.CallsDelegate == true || !own.Any(o.IsWithin)))], expressions);
+            && !(failed is { } at && IsAfter(o, at)) && (o.Scope.IsProgram || (o.Call is { } call && expressions.MayCallProgram(call)) || !own.Any(o.IsWithin)))], expressions);
 
         // Whether the code comes to an operation only past the one that failed.
         static bool IsAfter(ScopedOperation operation, int failed) =>
