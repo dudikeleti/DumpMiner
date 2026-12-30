@@ -26,7 +26,7 @@ jobs:
           path: probe
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: 50b93a0917a2065ef78e739e7d31d3cbc58eea72
+          ref: 44b06dd1849f614c0f9451c01c667b5df0eb68e1
           path: dm
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
@@ -49,3 +49,4 @@ jobs:
           npm ci > /dev/null; npx playwright install --with-deps chromium > /dev/null; npm run build | tail -1
           cp ../../probe/probe/page/zz.spec.ts e2e/
           for i in 1 2 3 4; do DUMPMINER_CORPUS="$RUNNER_TEMP/c$i" npx playwright test zz.spec.ts --trace off || true; done
+          npx playwright test -g "a piece of a name longer" --trace off || true
