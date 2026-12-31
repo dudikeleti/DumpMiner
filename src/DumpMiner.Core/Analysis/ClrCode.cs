@@ -150,11 +150,16 @@ internal static class ClrCode
     /// <summary>
     /// Whether the compiled code of a managed method is at <paramref name="address"/>, rather than a stub that leads to it.
     /// ClrMD names no method for the code of a dynamic one, such as a compiled regular expression's, and names a
-    /// precode's method as if the precode were its code.
+    /// precode's method as if the precode were its code. Before .NET 10 it also names the method that a native function of
+    /// the runtime implements, at the function's first instruction.
     /// </summary>
     public static bool IsCompiledCode(ClrRuntime runtime, ulong address) =>
         In(DynamicCodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.HostCodeHeap)), address)
-        || (!InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null);
+        || (!InPrecodeHeap(runtime, address) && !InRuntime(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null);
+
+    /// <summary>Whether <paramref name="address"/> is in the runtime's own library, which has no code of managed methods.</summary>
+    public static bool InRuntime(ClrRuntime runtime, ulong address) =>
+        runtime.ClrInfo.ModuleInfo is var library && address - library.ImageBase < ModuleImage.Size(library, runtime.DataTarget.DataReader, map: null);
 
     /// <summary>
     /// Whether the compiled code of a managed method made the call that returns to <paramref name="returnAddress"/>. All

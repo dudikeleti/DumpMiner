@@ -53,7 +53,7 @@ public sealed partial class ModuleExtractor
                 byBase[module.ImageBase] = new Candidate(
                     new DumpModule(DacLocator.FileName(module.FileName), module.FileName, Hex.Address(module.ImageBase), module.ImageSize, InLoaderList: true, InRuntimeList: false),
                     module.ImageBase,
-                    Layout: null,
+                    ModuleImage.IsMappedFile(module, session.Target.DataReader, session.MemoryMap) ? ImageLayout.Flat : null,
                     module.IndexTimeStamp,
                     module.IndexFileSize);
             }

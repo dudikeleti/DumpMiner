@@ -1110,7 +1110,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
     // Whether a call reached the runtime's own library, which has no code of the methods that a file has the code of.
     private bool IsOfRuntime(CallTarget? target) => target is { Method: null, Address: { } address }
-        && runtime.ClrInfo.ModuleInfo is var image && Address(address) - image.ImageBase < (ulong)image.ImageSize;
+        && ClrCode.InRuntime(runtime, Address(address));
 
     /// <summary>Whether a call in the native code reaches the method that one in the IL names.</summary>
     /// <param name="target">What the call in the native code reaches.</param>

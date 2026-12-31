@@ -16,6 +16,8 @@ internal static class DumpMemory
     private const uint FullMemoryList = 9;
     private const uint Load = 1;
     private const uint Note = 4;
+    private const uint ReadWrite = 6;
+    private const int ProgramHeaderSize = 56;
 
     /// <summary>
     /// Changes the process's memory. A core has it in its PT_LOAD segments; a minidump in the ranges of its memory list or
@@ -126,44 +128,32 @@ internal static class DumpMemory
     /// </summary>
     public static void Hide(string path, IEnumerable<(ulong Start, ulong End)> ranges)
     {
-        const int EntrySize = 56;
         (ulong Start, ulong End)[] hidden = [.. ranges.Order()];
-        using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
-        byte[] header = Read(file, 0, 64);
-        long programHeaders = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(32));
-        List<byte[]> entries = [];
-        for (int i = 0; i < BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(56)); i++)
+        ChangeProgramHeaders(path, (_, entries) => entries.SelectMany(Left));
+
+        IEnumerable<byte[]> Left(byte[] entry)
         {
-            byte[] entry = Read(file, programHeaders + (i * EntrySize), EntrySize);
-            ulong start = BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(16));
-            ulong end = start + BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(32));
-            foreach ((ulong from, ulong to) in BinaryPrimitives.ReadUInt32LittleEndian(entry) == Load ? hidden.Where(h => h.Start < end && h.End > start) : [])
+            (ulong start, ulong end) = MemoryOf(entry);
+            foreach ((ulong from, ulong to) in IsLoad(entry) ? hidden.Where(h => h.Start < end && h.End > start) : [])
             {
                 if (from > start)
                 {
-                    entries.Add(Part(entry, start, from));
+                    yield return Part(entry, start, from);
                 }
 
                 start = Math.Max(start, to);
             }
 
-            if (start < end || BinaryPrimitives.ReadUInt32LittleEndian(entry) != Load)
+            if (start < end || !IsLoad(entry))
             {
-                entries.Add(Part(entry, start, end));
+                yield return Part(entry, start, end);
             }
         }
-
-        file.Position = file.Length;
-        BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(32), file.Position);
-        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(56), checked((ushort)entries.Count));
-        entries.ForEach(e => file.Write(e));
-        file.Position = 0;
-        file.Write(header);
 
         static byte[] Part(byte[] entry, ulong start, ulong end)
         {
             byte[] part = [.. entry];
-            ulong skipped = start - BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(16));
+            ulong skipped = start - MemoryOf(entry).Start;
             BinaryPrimitives.WriteUInt64LittleEndian(part.AsSpan(8), BinaryPrimitives.ReadUInt64LittleEndian(entry.AsSpan(8)) + skipped);
             BinaryPrimitives.WriteUInt64LittleEndian(part.AsSpan(16), start);
             BinaryPrimitives.WriteUInt64LittleEndian(part.AsSpan(32), end - start);
@@ -175,6 +165,51 @@ internal static class DumpMemory
             return part;
         }
     }
+
+    /// <summary>Gives a Linux core pages of zeros wherever it holds nothing from <paramref name="start"/> to <paramref name="end"/>.</summary>
+    public static void AddZeros(string path, ulong start, ulong end) => ChangeProgramHeaders(path, (file, entries) =>
+    {
+        List<byte[]> zeros = [];
+        ulong from = start;
+        foreach ((ulong next, ulong after) in entries.Where(IsLoad).Select(MemoryOf).Where(m => m.Start < end && m.End > start).Append((end, end)).Order())
+        {
+            if (next > from)
+            {
+                byte[] entry = new byte[ProgramHeaderSize];
+                BinaryPrimitives.WriteUInt32LittleEndian(entry, Load);
+                BinaryPrimitives.WriteUInt32LittleEndian(entry.AsSpan(4), ReadWrite);
+                BinaryPrimitives.WriteInt64LittleEndian(entry.AsSpan(8), file.Length);
+                BinaryPrimitives.WriteUInt64LittleEndian(entry.AsSpan(16), from);
+                BinaryPrimitives.WriteUInt64LittleEndian(entry.AsSpan(32), next - from);
+                BinaryPrimitives.WriteUInt64LittleEndian(entry.AsSpan(40), next - from);
+                file.SetLength(file.Length + (long)(next - from));
+                zeros.Add(entry);
+            }
+
+            from = Math.Max(from, after);
+        }
+
+        return [.. entries.Where(static e => !IsLoad(e)), .. entries.Where(IsLoad).Concat(zeros).OrderBy(static e => MemoryOf(e).Start)];
+    });
+
+    private static void ChangeProgramHeaders(string path, Func<FileStream, List<byte[]>, IEnumerable<byte[]>> change)
+    {
+        using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
+        byte[] header = Read(file, 0, 64);
+        long programHeaders = BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(32));
+        byte[][] changed = [.. change(file, [.. Enumerable.Range(0, BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(56))).Select(i => Read(file, programHeaders + (i * ProgramHeaderSize), ProgramHeaderSize))])];
+        file.Position = file.Length;
+        BinaryPrimitives.WriteInt64LittleEndian(header.AsSpan(32), file.Position);
+        BinaryPrimitives.WriteUInt16LittleEndian(header.AsSpan(56), checked((ushort)changed.Length));
+        Array.ForEach(changed, e => file.Write(e));
+        file.Position = 0;
+        file.Write(header);
+    }
+
+    private static bool IsLoad(byte[] programHeader) => BinaryPrimitives.ReadUInt32LittleEndian(programHeader) == Load;
+
+    private static (ulong Start, ulong End) MemoryOf(byte[] programHeader) =>
+        BinaryPrimitives.ReadUInt64LittleEndian(programHeader.AsSpan(16)) is var start ? (start, start + BinaryPrimitives.ReadUInt64LittleEndian(programHeader.AsSpan(32))) : default;
 
     private static bool IsMinidump(FileStream file) => BinaryPrimitives.ReadUInt32LittleEndian(Read(file, 0, sizeof(uint))) == 0x504d444d;
 

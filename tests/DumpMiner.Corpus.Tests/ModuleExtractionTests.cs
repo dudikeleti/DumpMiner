@@ -8,8 +8,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using DumpMiner.Modules;
 using DumpMiner.Symbols;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -145,8 +147,39 @@ public sealed class ModuleExtractionTests : IDisposable
     public void Every_module_image_says_what_its_file_on_disk_says(string id)
     {
         var corpusCase = CorpusCase.Load(id);
+        SaysWhatItsFileSays(id, corpusCase.DumpPath);
+    }
+
+    // On Linux, the runtime also maps an assembly as its file is, and a heap dump holds the first page of that alone. What comes
+    // after it in memory is not the assembly's, though it would be if the assembly were laid out by its sections.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_image_of_an_assembly_mapped_as_its_file_is_ends_with_the_file(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is added to a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End)[] behind;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            IDataReader memory = session.Target.DataReader;
+            AddressRange[] files = [.. session.MemoryMap!.Regions.Where(static r => r.Backing == RegionBacking.Mapped).Select(static r => r.Range)];
+            behind = [.. session.Target.EnumerateModules().Where(m => ModuleImage.IsMappedFile(m, memory, session.MemoryMap))
+                .Select(m => (Start: m.ImageBase + ModuleImage.Size(m, memory, session.MemoryMap), End: m.ImageBase + (((ulong)m.IndexFileSize + 0xFFF) & ~0xFFFUL)))
+                .Select(r => (r.Start, End: files.Where(f => f.End > r.Start).Select(static f => f.Start).Append(r.End).Min()))
+                .Where(static r => r.Start < r.End)];
+        }
+
+        Assert.SkipWhen(behind.Length == 0, $"{id}: no memory is free behind an assembly that is mapped as its file is.");
+        string copy = Path.Combine(_output, "copy.dmp");
+        File.Copy(corpusCase.DumpPath, copy);
+        Array.ForEach(behind, r => DumpMemory.AddZeros(copy, r.Start, r.End));
+        SaysWhatItsFileSays(id, copy);
+    }
+
+    private void SaysWhatItsFileSays(string id, string dump)
+    {
         var options = new DumpOpenOptions { Symbols = new SymbolStoreOptions { Offline = true, CacheDirectory = _cache } };
-        using var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken);
+        using var session = DumpSession.Open(dump, options, TestContext.Current.CancellationToken);
         var extractor = new ModuleExtractor(session);
 
         var sources = new List<string>();

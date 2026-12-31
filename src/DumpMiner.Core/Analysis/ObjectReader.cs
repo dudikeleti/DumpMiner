@@ -53,6 +53,19 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         return heap.GetObject(address) is { IsValid: true, IsFree: false, Type: { } type } obj ? (obj, type, segment) : null;
     }
 
+    /// <summary>The object or the free block that an address is in; null when it is in none.</summary>
+    public static ClrObject? Around(ClrHeap heap, ulong address) =>
+        heap.GetSegmentByAddress(address) is { } segment && heap.FindPreviousObjectOnSegment(address + 1) is { IsValid: true } found
+            && address - found.Address < found.Size && FitsIn(segment, found)
+            ? found
+            : null;
+
+    /// <summary>
+    /// Whether what a walk of the heap found ends where the segment's objects do, or before. Where a dump lacks parts of the
+    /// heap, words that some object left behind can look like an array of any length.
+    /// </summary>
+    public static bool FitsIn(ClrSegment segment, ClrObject found) => found.Size <= segment.ObjectRange.End - found.Address;
+
     /// <summary>The object's address, type, size and generation, as reports show them.</summary>
     public static HeapObject Describe(ClrObject obj, ClrType type, ClrSegment segment) =>
         new(Hex.Address(obj.Address), type.DisplayName ?? HeapGraph.UnknownType, checked((long)obj.Size), Generation(segment, obj.Address));

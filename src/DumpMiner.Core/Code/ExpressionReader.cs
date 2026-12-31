@@ -604,11 +604,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     public ClrType? TypeAt(ulong address) => ObjectAt(address)?.Type;
 
     /// <summary>The array that an address is in; null when it is in no array.</summary>
-    public ClrArray? ArrayAround(ulong address)
-    {
-        ClrObject found = ObjectAt(address) ?? runtime.Heap.FindPreviousObjectOnSegment(address);
-        return found is { IsValid: true, IsArray: true } && address - found.Address < found.Size ? found.AsArray() : null;
-    }
+    public ClrArray? ArrayAround(ulong address) => ObjectReader.Around(runtime.Heap, address) is { IsArray: true } found ? found.AsArray() : null;
 
     /// <summary>
     /// The one element without a value among those that a collection uses of its array; null when there are more, and when

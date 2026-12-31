@@ -136,6 +136,41 @@ public sealed class FaultingValueGapTests : FaultingValueChecks
         }
     }
 
+    // What an object left behind can look like an array of any length where the dump lacks the objects around it, and the element
+    // that the code read would be in that array. Without the maps nothing but its address tells which element it was.
+    [Theory]
+    [MemberData(nameof(ReleaseShapes))]
+    public void What_was_null_is_in_no_array_that_ends_behind_the_heap(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
+        List<(ulong Start, ulong End)> maps;
+        ulong[] first;
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            maps = [.. Maps(session, all: true)];
+            first = [.. session.Runtime!.Heap.Segments.Select(static s => s.EnumerateObjects().FirstOrDefault(static o => o is { IsArray: true, Type.ComponentSize: sizeof(int) }).Address).Where(static a => a != 0)];
+        }
+
+        Assert.NotEmpty(first);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy);
+            foreach (ulong array in first)
+            {
+                DumpMemory.Write(copy, array + sizeof(ulong), int.MaxValue);
+            }
+
+            AssertSameWithout(corpusCase, copy, maps);
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
     // The same with the first character alone of each text that is written in the code, and without the length of the program's
     // arrays: the rest of an object can be on a page that the dump lacks, and what is there is not all of the text.
     [Theory]

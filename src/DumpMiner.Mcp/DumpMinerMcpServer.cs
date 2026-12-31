@@ -70,7 +70,7 @@ public static class DumpMinerMcpServer
             },
         };
 
-        var transport = new StreamServerTransport(input, output, "dumpminer");
+        var transport = new StreamServerTransport(input, new WholeMessagesStream(output), "dumpminer");
         await using McpServer server = McpServer.Create(transport, options);
         await server.RunAsync(cancellationToken).ConfigureAwait(false);
     }

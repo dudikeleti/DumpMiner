@@ -216,7 +216,7 @@ internal sealed class AddressLookup(ClrRuntime runtime, DacProcess? dac, DumpMem
 
         // An object's own bytes start at the header word in front of it, which its size counts, so they end a pointer short
         // of where the walk steps to the next object: what lies past them is padding or the next object's header word.
-        bool pastOwnBytes = !start.IsValid || address - start.Address + (ulong)pointer >= start.Size;
+        bool pastOwnBytes = !start.IsValid || address - start.Address + (ulong)pointer >= start.Size || (address != start.Address && !ObjectReader.FitsIn(segment, start));
         if (pastOwnBytes && HeaderWord(heap, segment, start, address, pointer) is { } header)
         {
             yield return header;

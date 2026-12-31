@@ -200,6 +200,8 @@ public abstract class FaultingValueChecks
 
     public static TheoryData<string> Variants => CorpusCase.CrashVariantIds();
 
+    public static TheoryData<string> ReleaseShapes => CorpusCase.CrashIds("crash-shapes-release.");
+
     private protected static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away, bool withProgram = true)
     {
         string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");

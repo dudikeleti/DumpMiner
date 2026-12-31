@@ -373,13 +373,19 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
         if (native.Index is null or { Now: not null })
         {
             ulong address = start + (ulong)native.Displacement + ((native.Index?.Now ?? 0) * (ulong)native.Scale);
-            return expressions.ArrayAround(address) is { } array && array.Type.ComponentSize > 0 && array.Address + array.Type.ElementsOffset is var first && address >= first
-                ? (long)(address - first) / array.Type.ComponentSize
+            return expressions.ArrayAround(address) is { Type: { ComponentSize: > 0 and var size, ElementsOffset: var offset } } array && address - array.Address >= (ulong)offset
+                && (address - array.Address - (ulong)offset) % (ulong)size + (ulong)native.Size <= (ulong)size && !IsOfAnother(native, array) && !IsOfAnother(from, array)
+                ? (long)(address - array.Address - (ulong)offset) / size
                 : null;
         }
 
         return zero ? null : expressions.OnlyMissing(start, from is { Kind: NativeValueKind.Loaded, Base.Now: { } holder } ? holder : null);
     }
+
+    // Whether the code added a scaled index and the offset of the elements to an address that is not the array's: a dump that
+    // lacks parts of the heap can show an array where there is none.
+    private static bool IsOfAnother(NativeValue element, ClrArray array) =>
+        element is { Index: not null, Base.Now: { } start } && element.Displacement == (long)array.Type.ElementsOffset && start != array.Address;
 
     // An enumerator of a collection holds the element it stands at; the reader knows the collection.
     private (string Name, CodePlace Collection)? ElementOf(CodePlace place, ILField field, NativeValue? native)
