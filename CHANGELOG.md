@@ -455,6 +455,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   test dumps, an assembly reached into the managed heap or the runtime's own memory like
   this. Where a dump lacks memory of an assembly mapped like this, DumpMiner also read
   other bytes of its file than those that belong there.
+- `modules --image` and `modules --extract` could take memory behind such an assembly for a
+  part of it, when no .NET module list has it and the dump holds that memory: they gave
+  zeros for its metadata, and a file that could not be opened, without a note.
 - `stack` listed the managed code that a crash in the runtime's own code came from as a
   native frame without a name, in a heap dump that .NET 10 wrote on Windows. Such a dump
   lacks what names the method. It now says that managed code called the runtime there.
