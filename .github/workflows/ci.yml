@@ -138,13 +138,23 @@ jobs:
           # The runner fails the step on a non-zero LASTEXITCODE, which is expected here.
           $global:LASTEXITCODE = 0
 
-      # A program that a signal ends leaves only its exit code in the log. macOS writes a report on it, a few seconds later;
-      # a fault that comes from the machine shows in the kernel's own log.
+      # A program that a signal ends leaves only its exit code in the log. On Linux, the runtime writes a dump of it where the
+      # job has told it to. macOS writes a report on it, a few seconds later; a fault that comes from the machine shows in the
+      # kernel's own log.
       - &show-crashes
         name: Show why a program crashed
-        if: failure() && runner.os == 'macOS'
+        if: failure() && runner.os != 'Windows'
         shell: bash
         run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            for dump in "$RUNNER_TEMP"/crashed/*.dmp; do
+              [[ -f "$dump" ]] || continue
+              dotnet "$DUMPMINER_CLI" analyze "$dump" --rule DM0013 --format json --output crash.json || continue
+              dotnet "$DUMPMINER_CLI" analyze "$dump" --rule DM0013
+              dotnet "$DUMPMINER_CLI" stack "$dump" --thread "$(jq -r '[.findings[].subjects[] | select(.kind == "thread").id][0]' crash.json)"
+            done
+            exit 0
+          fi
           sleep 15
           df -h "$RUNNER_TEMP"
           sysctl vm.swapusage
@@ -440,9 +450,16 @@ jobs:
           fi
 
       - name: Check corpus labels against the dumps
-        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/crashed"
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+          # The runtime's library can end the tests on a dump that it cannot read. Only Linux writes a small dump of that.
+          DOTNET_DbgEnableMiniDump: ${{ runner.os == 'Linux' && '1' || '' }}
+          DOTNET_DbgMiniDumpType: '1'
+          DOTNET_DbgMiniDumpName: ${{ runner.temp }}/crashed/%p.dmp
 
       - *show-crashes
 
@@ -454,16 +471,22 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-latest
-          - os: windows-latest
-          - os: macos-latest
+          # Only here are parts of the dumps taken out, in many ways, which takes too long for all of the frameworks in one job.
           - os: ubuntu-latest
             framework: net8.0
+          - os: ubuntu-latest
+            framework: net10.0
+          - os: ubuntu-latest
+            framework: net11.0
+          - os: ubuntu-latest
+            framework: net11.0-runtime-async
+          - os: windows-latest
+          - os: macos-latest
           - os: windows-latest
             framework: net8.0
 
@@ -494,7 +517,7 @@ jobs:
       - name: Check what was null or zero, in how many objects, and which code sets and uses it, against the labels
         run: >-
           dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
-          --filter-class "*.FaultingValueTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests"
+          --filter-class "*.FaultingValueTests" --filter-class "*.FaultingValueCodeTests" --filter-class "*.FaultingValueGapTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests"
           --filter-class "*.CrashFrameTests" --filter-class "*.ThreadWalkTests"
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/crashes

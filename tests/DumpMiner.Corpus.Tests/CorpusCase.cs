@@ -250,10 +250,11 @@ public sealed class CorpusCase
     /// .NET 10 write into a heap dump on Windows, or for each frame a number of its own.
     /// </summary>
     /// <param name="session">The dump that has the code.</param>
-    /// <param name="most">How many bytes each frame has at most on either side, chosen at random; null for as many as on Windows.</param>
-    internal static List<(ulong Start, ulong End)> CodeAwayFromFrames(DumpSession session, int? most = null)
+    /// <param name="before">How many bytes each frame has at least and at most before where it stopped, chosen at random; null for as many as on Windows.</param>
+    /// <param name="after">The same for the bytes from there on.</param>
+    internal static List<(ulong Start, ulong End)> CodeAwayFromFrames(DumpSession session, (int Least, int Most)? before = null, (int Least, int Most)? after = null)
     {
-        const int Kept = 15;
+        (int Least, int Most) kept = (15, 15);
         ulong[] stops = [.. session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method is not null).Select(static f => f.InstructionPointer).Distinct().Order()];
         List<(ulong, ulong)> away = [];
         foreach ((ulong start, ulong size) in stops.SelectMany(s => NativeCode.Regions(session, s)).Distinct())
@@ -263,14 +264,16 @@ public sealed class CorpusCase
             {
                 // The same for each dump of a program, wherever its code is.
                 var random = new Random((int)(stop - start));
-                ulong before = (ulong)(most is { } b ? random.Next(Kept, b) : Kept);
-                ulong after = (ulong)(most is { } a ? random.Next(Kept, a) : Kept);
-                if (stop - before > from)
+                ulong keptBefore = Size(before ?? kept);
+                ulong keptAfter = Size(after ?? kept);
+                if (stop - keptBefore > from)
                 {
-                    away.Add((from, stop - before));
+                    away.Add((from, stop - keptBefore));
                 }
 
-                from = Math.Max(from, stop + after);
+                from = Math.Max(from, stop + keptAfter);
+
+                ulong Size((int Least, int Most) of) => (ulong)random.Next(of.Least, of.Most);
             }
 
             if (from < start + size)
