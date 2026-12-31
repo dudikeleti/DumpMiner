@@ -139,7 +139,7 @@ internal sealed class FieldSignatures(DumpSession session)
         if (_nullableFields is null)
         {
             _nullableFields = [];
-            if (session.Runtime?.BaseClassLibrary is { } coreLibrary && _lookup.Reader(coreLibrary) is { } metadata)
+            if (session.Runtime?.CoreLibrary is { } coreLibrary && _lookup.Reader(coreLibrary) is { } metadata)
             {
                 foreach (FieldDefinitionHandle field in metadata.TypeDefinitions.Where(type => IsNullable(metadata, type)).SelectMany(type => metadata.GetTypeDefinition(type).GetFields()))
                 {

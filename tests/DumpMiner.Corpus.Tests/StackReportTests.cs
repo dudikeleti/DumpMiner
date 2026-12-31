@@ -551,16 +551,21 @@ public sealed class StackReportTests
         foreach ((ulong stop, (ulong start, ulong size)) in stops.Select(s => (s, NativeCode.Regions(session, s) is [var first, ..] ? first : default)).DistinctBy(static c => c.Item2)
             .Where(static c => c.Item2.Size is > 0 and <= MaxSize).Take(MaxMethods))
         {
-            List<(ulong Start, int Offset)> expected = [];
-            for (ulong address = start; address < start + size; address++)
+            (ulong Start, int Offset)[] told = [.. Enumerable.Range(0, (int)size).SelectMany(i => dac.IlOffsets(start + (ulong)i, 1, stop))];
+            IReadOnlyList<(ulong Start, int Offset)> map = dac.IlOffsets(start, size, stop);
+            if (session.Target.DataReader.TargetPlatform != OSPlatform.Windows)
             {
-                if (dac.IlOffsets(address, 1, stop) is [var at] && (expected.Count == 0 || expected[^1].Offset != at.Offset))
-                {
-                    expected.Add(at);
-                }
+                Assert.Equal(told.Where((at, i) => i == 0 || told[i - 1].Offset != at.Offset), map);
             }
-
-            Assert.Equal(expected, dac.IlOffsets(start, size, stop));
+            else if (map.Count > 0)
+            {
+                // A heap dump of Windows can lack what tells the library the method of an address. The whole map does not need that.
+                Assert.All(told, at => Assert.Equal(at.Offset, map.Last(m => m.Start <= at.Start).Offset));
+            }
+            else
+            {
+                Assert.True((ulong)told.Length < size);
+            }
         }
     }
 

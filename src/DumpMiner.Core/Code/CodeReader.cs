@@ -355,8 +355,7 @@ internal sealed class CodeReader(DumpSession session, ClrRuntime runtime)
     /// <summary>Whether the runtime loaded a type of its own library, by its name in the metadata; true when that is not known.</summary>
     public bool IsLoaded(string space, string name)
     {
-        ClrModule library = runtime.BaseClassLibrary;
-        if (_lookup.Reader(library) is not { } reader)
+        if (runtime.CoreLibrary is not { } library || _lookup.Reader(library) is not { } reader)
         {
             return true;
         }

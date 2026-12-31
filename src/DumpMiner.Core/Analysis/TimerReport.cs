@@ -241,7 +241,7 @@ public sealed class TimerSnapshot
         List<string> notes = [];
         if (ClrTimers.Read(runtime, cancellationToken) is not { } queues)
         {
-            notes.Add("The runtime's timer queues are not in the fields this version knows, so no timer is listed.");
+            notes.Add("The runtime's timer queues are not in the fields this version knows, or cannot be read, so no timer is listed.");
             return new TimerSnapshot(dump, null, false, [], [], notes);
         }
 

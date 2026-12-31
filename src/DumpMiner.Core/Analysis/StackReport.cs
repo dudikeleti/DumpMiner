@@ -483,15 +483,12 @@ public sealed record StackReport
     private static (int? Offset, IlOffsetNote? Note) Mapped(int ilOffset) => ilOffset switch
     {
         >= 0 => (ilOffset, null),
-        Prolog => (null, IlOffsetNote.Prolog),
-        Epilog => (null, IlOffsetNote.Epilog),
+        DacProcess.Prolog => (null, IlOffsetNote.Prolog),
+        DacProcess.Epilog => (null, IlOffsetNote.Epilog),
         _ => (null, IlOffsetNote.NoMap),
     };
 
     private static bool InCurrentCode(HotColdRegions code, ulong ip) => ip - code.HotStart < code.HotSize || ip - code.ColdStart < code.ColdSize;
-
-    private const int Prolog = -2;
-    private const int Epilog = -3;
 
     internal static StackRoot Root(ClrStackRoot root) => new(
         root.Address == 0 ? null : Hex.Address(root.Address),

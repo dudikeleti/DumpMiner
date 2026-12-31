@@ -21,6 +21,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { what: win, part: net8.0, os: windows-latest }
+          - { what: win, part: net10.0, os: windows-latest }
+          - { what: tests, part: '1/2', os: ubuntu-latest }
+          - { what: tests, part: '2/2', os: ubuntu-latest }
+          - { what: tests, part: 'net8.0', os: ubuntu-latest }
+          - { what: tests, part: '1/2', os: windows-latest }
+          - { what: tests, part: '2/2', os: windows-latest }
+          - { what: tests, part: 'net8.0', os: windows-latest }
+          - { what: tests, part: '1/3', os: macos-latest }
+          - { what: tests, part: '2/3', os: macos-latest }
+          - { what: tests, part: '3/3', os: macos-latest }
           - { what: ask, part: net8.0, os: ubuntu-latest, set: '1/5' }
           - { what: ask, part: net8.0, os: ubuntu-latest, set: '2/5' }
           - { what: ask, part: net8.0, os: ubuntu-latest, set: '3/5' }
@@ -65,6 +76,27 @@ jobs:
         if: matrix.what == 'ask'
         shell: bash
         run: bash probe/ask/run.sh ${{ matrix.part }} ${{ matrix.set }} 120 1231
+      - name: Show what Windows writes
+        if: matrix.what == 'win'
+        shell: bash
+        run: |
+          dotnet build probe/win -c Release -o "$RUNNER_TEMP/l" -v q 2>&1 | grep -E " error |Elapsed" | head -3
+          g() { dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/$1" --framework ${{ matrix.part }} --scenario "${@:2}" | cut -c1-120; }
+          w() { echo "## $1 $2 $3"; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" $1 "$RUNNER_TEMP/$2/$3.${{ matrix.part }}/dump.dmp" 2>&1 | cut -c1-900; }
+          g a logged-exceptions aspnetcore-sync-over-async; w exceptions a logged-exceptions; w places a aspnetcore-sync-over-async
+          end=$((SECONDS+1500)); n=0; bad=0; while [ $SECONDS -lt $end ] && [ $bad -lt 3 ]; do n=$((n+1)); g t finalizer-short-call > /dev/null; w threads t finalizer-short-call > "$RUNNER_TEMP/x.txt"; if grep -q "<<<<" "$RUNNER_TEMP/x.txt"; then bad=$((bad+1)); echo "round $n"; cat "$RUNNER_TEMP/x.txt"; fi; rm -r "$RUNNER_TEMP/t"; done; echo "$n rounds"
+      - name: Generate a part
+        if: matrix.what == 'tests'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == macOS ]]; then diskutil erasevolume HFS+ scratch $(hdiutil attach -nomount ram://4194304); scratch=(--scratch /Volumes/scratch); fi
+          p="${{ matrix.part }}"; [[ $p == net* ]] && o=(--framework $p) || o=(--part $p)
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" "${o[@]}" ${scratch[@]+"${scratch[@]}"}
+      - name: Test a part
+        if: matrix.what == 'tests' && !cancelled()
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
       - name: Run random crashes
         if: matrix.what == 'fuzz'
         shell: bash

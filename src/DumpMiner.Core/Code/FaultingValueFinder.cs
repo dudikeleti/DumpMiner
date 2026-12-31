@@ -153,6 +153,7 @@ internal sealed class FaultingValueFinder
             return null;
         }
 
+        _expressions.StartAgain();
         var tracer = new ValueTracer(_stack, _calls, _expressions, _origins, new ExpressionText(sources), sources, _session.Target.DataReader, _zero);
         ValueTrace trace = tracer.Trace(found.Place, found.Frame, Native);
         List<FaultingValueBasis> basis = [];
@@ -284,6 +285,23 @@ internal sealed class FaultingValueFinder
                     Found = Weigh(new CodePlace(scope, argument), at, Agreement.Unknown, Native);
                 }
             }
+        }
+
+        // Where the code went on with the object that a method had been called on, also in a statement before this one, that call would
+        // have failed for it. Where it can have gone on with another object as well, what the instruction got tells which it was. A
+        // method that can give null needs its object first: the instruction then failed for that null, when it got one from there.
+        if (Found is { By: { Inputs: [var used, ..] } user } last && last.Place.Is(user.Place(used)))
+        {
+            FaultingCandidate[] had = [.. _returning.FirstUses(user, Native).Select(u => Weigh(u.Object, last.Frame, Agreement.Agrees, Native, u.By.Index) with { By = u.By })
+                .Where(static c => c.Origin != Agreement.Contradicts && c.Missing != false).OrderByDescending(static c => c.Origin)];
+            Found = Distinct(had.Select(static c => c.By is { } by ? c with { Place = by.Place(by.Inputs[0]) } : c)) switch
+            {
+                [] => last,
+                [var single] => single.Place.Is(last.Place) ? last : single,
+                _ when Array.FindAll(had, static c => c.Place.Expression is ILConstant { Value: null }) is [_, ..] nulls =>
+                    last.Origin == Agreement.Agrees && Array.TrueForAll(nulls, c => c.By?.Is(user) == true) ? last : null,
+                var first => first.FindAll(static c => c.Origin == Agreement.Agrees) is [var agreed] ? agreed : null,
+            };
         }
 
         // An object that is used twice was missing at the first use: what a method gives back of it only says it longer. Where the
@@ -512,7 +530,7 @@ internal sealed class FaultingValueFinder
 
             // The object of the call is a field of the one that was null.
             CodePlace[] holders = [.. operations.Where(o => o.Scope.Flow.CallAt(o.Index) is { Creates: false, Method.IsStatic: false } call && _origins.IsMethod(target, call.Method, o.Scope))
-                .SelectMany(_returning.FirstUses).Select(o => _expressions.Simplify(o.Place(o.Inputs[0]))).Where(static p => p.Expression is ILField { Target: not null, Field.OfStruct: false })
+                .SelectMany(o => _returning.FirstUses(o)).Select(u => _expressions.Simplify(u.Object)).Where(static p => p.Expression is ILField { Target: not null, Field.OfStruct: false })
                 .Select(static p => p.With(((ILField)p.Expression).Target!))];
             return c => c.Shape == Agreement.Agrees && c.By is { Code: var code } && code == OpCodes.Ldfld && Array.Exists(holders, h => h.Is(_expressions.Simplify(c.Place))) ? true : null;
         }
@@ -526,7 +544,7 @@ internal sealed class FaultingValueFinder
         Func<FaultingCandidate, bool?> Calls(Func<CodeScope, ILCall, bool> isOne)
         {
             ScopedOperation[] calls = [.. operations.Where(o => o.Code == OpCodes.Callvirt && o.Scope.Flow.CallAt(o.Index) is { } call && isOne(o.Scope, call))];
-            ScopedOperation[] first = [.. calls.SelectMany(_returning.FirstUses)];
+            ScopedOperation[] first = [.. calls.SelectMany(o => _returning.FirstUses(o)).Select(static u => u.By)];
             return c => c.By is not { } by ? null : Array.Exists(first, by.Is) ? true : Array.Exists(calls, by.Is) ? false : null;
         }
 

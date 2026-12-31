@@ -69,6 +69,9 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         }
     }
 
+    /// <summary>Counts the expressions from here on, for what is told of a value that a long search found.</summary>
+    public void StartAgain() => Steps = 0;
+
     /// <summary>
     /// The place an expression reads its value from, written with the variables of the frame: through conversions, the
     /// arguments of called methods, and properties that only give back a field or an element.
@@ -365,6 +368,32 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         ILLocal when Sources(place).OfType<CodePlace>().ToList() is var sources && sources.Count == Sources(place).Count => sources,
         _ => [],
     };
+
+    /// <summary>Whether each branch of a method that gives back one of several values goes by what the compiler cannot have known.</summary>
+    public bool IsDecidedAsItRuns(CodeScope called) => Returned(called).Skip(1).Any()
+        && Enumerable.Range(0, called.Flow.Method.Operations.Count).Where(i => called.Flow.Method.Operations[i].Code?.FlowControl == FlowControl.Cond_Branch).ToList() is { Count: > 0 } branches
+        && branches.TrueForAll(i => called.Flow.Inputs(i).Any(v => IsReadAsItRuns(new(called, v), 0)));
+
+    // Whether a value comes from an object that the code did not make, or from the caller of the frame's method. The compiler does
+    // not follow objects that the code makes through this many others.
+    private bool IsReadAsItRuns(CodePlace place, int depth)
+    {
+        Step();
+        return depth >= MaxDepth || place.Expression switch
+        {
+            ILField { Target: { } target } => IsReadAsItRuns(place.With(target), depth + 1),
+            ILElement { Array: var array } => IsReadAsItRuns(place.With(array), depth + 1),
+            ILLength { Array: var array } => IsReadAsItRuns(place.With(array), depth + 1),
+            ILConversion { Value: var value } => IsReadAsItRuns(place.With(value), depth + 1),
+            ILArithmetic { Left: var left, Right: var right } => IsReadAsItRuns(place.With(left), depth + 1) || (right is not null && IsReadAsItRuns(place.With(right), depth + 1)),
+            // Nothing is read of an object that a method did not give back.
+            ILCall { Creates: false, Method: var method } => !method.MayInline || (HandedOnFrom(place) is { Count: > 0 } from
+                && from.All(f => f.Expression is ILConstant { Value: null } || IsReadAsItRuns(f, depth + 1))),
+            ILLocal or ILArgument => Sources(place) is { Count: > 0 } sources && sources.All(s => s is { } written ? IsReadAsItRuns(written, depth + 1)
+                : place.Expression is ILArgument { Index: var index } && (place.Scope.Passed(index) is { } passed ? IsReadAsItRuns(passed, depth + 1) : place.Scope.Caller is null)),
+            _ => false,
+        };
+    }
 
     // Whether an operation of a method reads a field of the method's object, itself or by another method of the object.
     private bool ReadsOwn(CodeScope called, int index) => called.Flow.Method.Operations[index].Code is { } code

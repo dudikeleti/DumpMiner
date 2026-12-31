@@ -427,7 +427,7 @@ internal sealed class HighCpuRule : IRule
             });
         }
 
-        if (context.Runtime.ThreadPool is { CpuUtilization: > 0 })
+        if (context.Runtime.KnownThreadPool is { CpuUtilization: > 0 })
         {
             yield return AddPoolCpuUse(context);
         }
@@ -448,8 +448,8 @@ internal sealed class HighCpuRule : IRule
     /// Windows, where the pool measures the whole machine, and when the pool has not measured.
     /// </summary>
     private static (double Busy, int Count)? ProcessorsBusy(RuleContext context) =>
-        context.Dump.OS != DumpOS.Windows && context.Runtime.ThreadPool is { CpuUtilization: > 0 and var percent }
-            && context.Runtime.BaseClassLibrary.GetTypeByName("System.Environment")?.GetStaticFieldByName("<ProcessorCount>k__BackingField") is { } field
+        context.Dump.OS != DumpOS.Windows && context.Runtime.KnownThreadPool is { CpuUtilization: > 0 and var percent }
+            && context.Runtime.CoreLibrary?.GetTypeByName("System.Environment")?.GetStaticFieldByName("<ProcessorCount>k__BackingField") is { } field
             && context.Runtime.AppDomains.FirstOrDefault() is { } domain && field.Read<int>(domain) is > 0 and var count
             ? (percent * count / 100.0, count)
             : null;

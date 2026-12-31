@@ -63,7 +63,7 @@ internal static class DumpOrigin
         try
         {
             // A dump damaged in its headers can leave the runtime without a core library, which ClrMD then gives as null.
-            field = runtime.BaseClassLibrary?.GetTypeByName("System.Environment")?.GetStaticFieldByName(CommandLineArgsField);
+            field = runtime.CoreLibrary?.GetTypeByName("System.Environment")?.GetStaticFieldByName(CommandLineArgsField);
         }
         catch (Exception ex) when (IsDamage(ex))
         {

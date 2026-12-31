@@ -38,6 +38,9 @@ public sealed class CallShapes : ShapeSet
         Null(nameof(CallWithOwnObjectMarkedInTuple), () => CallWithOwnObjectMarkedInTuple(new Node(), 1), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectMarkedInStructInTuple), () => CallWithOwnObjectMarkedInStructInTuple(new Node(), 1), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectMarkedAndCast), () => CallWithOwnObjectMarkedAndCast(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectPackedOrOther), () => CallWithOwnObjectPackedOrOther(new Node(), new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectElseOther), () => CallWithOwnObjectElseOther(new Node(), new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectPackedElseOther), () => CallWithOwnObjectPackedElseOther(new Node(), new Node(), 1), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectInStruct), () => CallWithOwnObjectInStruct(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectInTuple), () => CallWithOwnObjectInTuple(new Node(), 1), Field("Node.Next").AsKey()),
         Null(nameof(CallWithOwnObjectOfElementInTuple), () => CallWithOwnObjectOfElementInTuple(new Node { Nodes = [new Node()] }, 1), Field("Node.Next").AsKey()),
@@ -184,6 +187,20 @@ public sealed class CallShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static string CallWithOwnObjectMarkedAndCast(Node node, int i) => "" + ((Node)(object)node.Next.From(i).Marked("a")).Later(i).Count;
+
+    // The compiler knows that the object is not null once it was used, so that the other one is not in the machine code.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectPackedOrOther(Node node, Node other, int i)
+    {
+        Node own = node.Next.Packed(i).Holding.Node;
+        return "" + (own ?? other).Marked("a").Later(i).Count;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectElseOther(Node node, Node other) => "" + (node.Next.Self() ?? other).Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectPackedElseOther(Node node, Node other, int i) => "" + (node.Next.Packed(i).Holding.Node ?? other).Marked("a").Count;
 
     [MethodImpl(OnTheStack)]
     private static string CallWithOwnObjectInStruct(Node node) => "" + node.Next.Held().Node.Count;

@@ -162,15 +162,19 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     }
 
     /// <summary>
-    /// The operations that can have been the first to need the object that a call is made by: the call itself, or an earlier one on
-    /// the same object, whose method gave it back, put it where the code reads it, or made the call.
+    /// The operations that can have been the first to need the object that one needs, with what each had it from: the operation
+    /// itself, or, where the compiler moves such checks, an earlier call by the same object, whose method gave it back, put it where
+    /// the code reads it, or has the operation.
     /// </summary>
-    public IReadOnlyList<ScopedOperation> FirstUses(ScopedOperation call)
+    /// <param name="operation">The operation.</param>
+    /// <param name="missing">Where the native code had the missing object from, if known.</param>
+    public IReadOnlyList<(ScopedOperation By, CodePlace Object)> FirstUses(ScopedOperation operation, NativeValue? missing = null)
     {
         HashSet<CodePlace> seen = [];
-        return [.. Uses(call, call.Place(call.Inputs[0]))];
+        CodePlace own = operation.Place(operation.Inputs[0]);
+        return operation.Scope.Frame.IsOptimized ? [.. Uses(operation, own)] : [(operation, own)];
 
-        IEnumerable<ScopedOperation> Uses(ScopedOperation by, CodePlace used)
+        IEnumerable<(ScopedOperation, CodePlace)> Uses(ScopedOperation by, CodePlace used)
         {
             expressions.Step();
             if (!seen.Add(used))
@@ -181,17 +185,23 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
             switch (used.Expression)
             {
                 case ILArgument { Index: var index }:
-                    return ExpressionReader.Sources(used).SelectMany(s => s is { } written ? Uses(by, written) : used.Scope.Passed(index) is { } passed ? Uses(CalledOn(used) ?? by, passed) : [by]);
-                // Another method can run than the one that is read, and a cast can have made it null.
-                case ILCall { ByObject: true, Method: var method } when expressions.MayOverride(method):
-                    return [by];
+                    return ExpressionReader.Sources(used).SelectMany(s => s is { } written ? Uses(by, written) : used.Scope.Passed(index) is { } passed ? Uses(CalledOn(used) ?? by, passed) : [(by, used)]);
+                // The object of a call was checked before it, unless the compiler wrote the method here and knew what it gives back.
+                case ILCall { ByObject: true } call when IsKeptApart(call, used.Scope):
+                    return [(by, used)];
+                // A cast can have made it null.
                 case ILCast { OrNull: true, Value: var value }:
-                    return Uses(by, used.With(value)).Append(by);
+                    return Uses(by, used.With(value)).Append((by, used));
             }
 
             // What a field of an object holds can also be what it held before the code stored something there.
-            return expressions.HandedOnFrom(used) is { Count: > 0 } from ? from.SelectMany(f => Uses(by, f)) : origins.StoredBefore(used).SelectMany(s => Uses(by, s)).Append(by);
+            return expressions.HandedOnFrom(used) is { Count: > 0 } from ? from.SelectMany(f => Uses(by, f)) : origins.StoredBefore(used).SelectMany(s => Uses(by, s)).Append((by, used));
         }
+
+        // Another method can run than the one that is read, and one can find its way to what it gives back only as it runs.
+        bool IsKeptApart(ILCall call, CodeScope scope) => expressions.MayOverride(call.Method) || !call.Method.MayInline
+            || (missing is { Kind: NativeValueKind.Returned, Displacement: 0, Target: var target } && origins.IsMethod(target, call.Method, scope))
+            || (expressions.Enter(scope, call) is { } called && expressions.IsDecidedAsItRuns(called));
 
         // The call that led to a method, when it needed the object that the method runs on.
         static ScopedOperation? CalledOn(CodePlace place) =>

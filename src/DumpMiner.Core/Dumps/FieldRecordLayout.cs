@@ -87,7 +87,7 @@ internal sealed record FieldRecordLayout(uint WholeRow, int AccessShift)
             yield break;
         }
 
-        foreach ((ulong methodTable, _) in runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap().Take(TypesToTry))
+        foreach ((ulong methodTable, _) in runtime.CoreLibrary?.EnumerateTypeDefToMethodTableMap().Take(TypesToTry) ?? [])
         {
             // The count of the instance fields is with those of the base types, and the records are of the type's own.
             if (DacProcess.MethodTableAt(library, methodTable) is not { FirstField: not 0 and var first, InstanceFields: { } instance, StaticFields: { } statics } table)

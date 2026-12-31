@@ -385,7 +385,7 @@ internal sealed class ThreadWaits
     private ILookup<long, ClrThread> SlimReaders(IReadOnlyList<ThreadActivity> activities)
     {
         List<(long Lock, ClrThread Thread)> readers = [];
-        if (_runtime.BaseClassLibrary.GetTypeByName(Slim)?.ThreadStaticFields.FirstOrDefault(static f => f.Name == "t_rwc") is { IsObjectReference: true } field)
+        if (_runtime.CoreLibrary?.GetTypeByName(Slim)?.ThreadStaticFields.FirstOrDefault(static f => f.Name == "t_rwc") is { IsObjectReference: true } field)
         {
             foreach (ClrThread thread in activities.Select(static a => a.Thread))
             {

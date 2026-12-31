@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Text.RegularExpressions;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -23,7 +24,7 @@ internal static partial class KeptStacks
         ClrObject obj = exception.Type.Heap.GetObject(exception.Address);
         (string remote, bool remoteCut) = Text(obj, "_remoteStackTraceString");
         (string own, bool ownCut) = Text(obj, "_stackTraceString");
-        return Parse(remote + own, remoteCut || ownCut, type => exception.Type.Heap.Runtime.BaseClassLibrary.GetTypeByName(type) is not null);
+        return Parse(remote + own, remoteCut || ownCut, type => exception.Type.Heap.Runtime.CoreLibrary?.GetTypeByName(type) is not null);
     }
 
     /// <summary>The lines of a text that .NET made of a stack; null for one without a line.</summary>

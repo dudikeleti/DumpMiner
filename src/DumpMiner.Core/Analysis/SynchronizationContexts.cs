@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Collections.Frozen;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -106,7 +107,7 @@ internal sealed class SynchronizationContexts
         _runtime = runtime;
         foreach (var (typeName, fieldName) in PostedCallbacks)
         {
-            if (runtime.BaseClassLibrary.GetTypeByName(typeName)?.GetStaticFieldByName(fieldName) is { } field)
+            if (runtime.CoreLibrary?.GetTypeByName(typeName)?.GetStaticFieldByName(fieldName) is { } field)
             {
                 foreach (ClrAppDomain domain in runtime.AppDomains)
                 {

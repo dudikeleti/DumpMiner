@@ -1,0 +1,40 @@
+using Microsoft.Diagnostics.Runtime.DataReaders.Implementation; using System.Runtime.InteropServices;
+using DumpMiner.Analysis; using DumpMiner.Dumps; using Microsoft.Diagnostics.Runtime;
+// win <what> <dump>: what the runtime's library and the dump have for exceptions' frames, threads or places of dynamic methods
+using DumpSession session = DumpSession.Open(args[1], new DumpOpenOptions(), default); var rt = session.Runtime; var m = rt.DataTarget.DataReader; var dac = session.Dac;
+var lib = new LibraryMemory(rt); string H(ulong a) => a.ToString("x"); string W(ulong a) => m.ReadPointer(a, out ulong v) ? H(v) : "-";
+if (args[0] == "threads")
+{
+    foreach (var t in rt.Threads)
+    {
+        var ctx = new byte[1232]; bool has = m is IThreadReader r && r.EnumerateOSThreadIds().Contains(t.OSThreadId); bool got = m.GetThreadContext(t.OSThreadId, 0x10000F, ctx);
+        int frames = t.EnumerateStackTrace().Count(); int? walked = dac.Frames(t.OSThreadId)?.Count;
+        Console.WriteLine($"thread {t.ManagedThreadId} os {t.OSThreadId:x} alive {t.IsAlive} state {t.State} finalizer {t.IsFinalizer} in dump {has} context {got} frames {frames} walked {walked?.ToString() ?? "NULL"}{(walked is null && t.IsAlive ? " <<<<" : "")}");
+    }
+}
+if (args[0] == "exceptions")
+    foreach (var e in rt.Heap.EnumerateObjects().Where(o => o.IsException).Select(o => o.AsException()))
+    {
+        ulong[] rec = ExceptionStack.Recorded(e); if (rec.Length < 4) continue;
+        Console.WriteLine($"{e.Type.Name} {H(e.Address)} words {rec.Length} head {H(rec[0])} {H(rec[1])}");
+        foreach (var f in ExceptionStack.Frames(e).Take(20))
+        {
+            ulong d = ExceptionStack.MethodDescOf(rec, f.InstructionPointer, f.StackPointer); var x = d == 0 ? null : rt.GetMethodByHandle(d); var at = dac.MethodAt(f.InstructionPointer);
+            ulong chunk = MethodTableCheck.ChunkOf(m, d) ?? 0; var ed = ExceptionStack.Read(e, dac).FirstOrDefault(y => y.Frame.InstructionPointer == f.InstructionPointer && y.Frame.StackPointer == f.StackPointer);
+            Console.WriteLine($"   ip {H(f.InstructionPointer)} clrmd {f.Method?.Signature ?? "-"} | desc {H(d)}: {W(d)} {W(d + 8)} {W(d + 16)} {W(d + 24)} {W(d + 32)} | possible {(d == 0 ? "" : MethodTableCheck.IsPossibleMethod(lib, d))} byhandle {x?.Signature ?? "-"} | chunk {H(chunk)}: {W(chunk)} {W(chunk + 8)} {W(chunk + 16)} | library at ip {at?.Name ?? "-"}, of desc {(d == 0 ? "-" : dac.MethodName(d) ?? "-")} | told {ed.Name}");
+        }
+    }
+if (args[0] == "places")
+{
+    var methods = rt.Heap.EnumerateObjects().Where(o => o.Type?.Name == "System.Reflection.Emit.DynamicMethod").Select(o => o.ReadObjectField("_methodHandle")).Where(h => !h.IsNull).Select(h => m.ReadPointer(h.ReadValueTypeField("m_value").Address, out ulong d) ? d : 0).Where(d => d != 0).Distinct().ToArray();
+    foreach (ulong c in methods.Select(d => MethodTableCheck.ChunkOf(m, d) ?? 0).Distinct())
+    {
+        Console.WriteLine($"chunk {H(c)}: {W(c)} {W(c + 8)} {W(c + 16)} methods {methods.Count(d => MethodTableCheck.ChunkOf(m, d) == c)}");
+        for (ulong p = c; p < c + 0x1000; p += 8)
+            if (MethodTableCheck.ChunkOf(m, p) == c)
+            {
+                m.Read(p + 6, out ushort kind); var x = rt.GetMethodByHandle(p); bool possible = MethodTableCheck.IsPossibleMethod(lib, p); ulong q = lib.KeepsCodeData ? 40UL : 32; m.ReadPointer(p + q, out ulong res);
+                Console.WriteLine($"   {H(p)} {(methods.Contains(p) ? "METHOD" : "")} kind {kind & 7}: {W(p)} {W(p + 8)} {W(p + 16)} {W(p + 24)} {W(p + 32)} {W(p + 40)} | resolver {H(res)}: {W(res)} {W(res + 8)} {W(res + 16)} {W(res + 24)} | possible {possible} byhandle {x?.Signature ?? "-"}");
+            }
+    }
+}
