@@ -1368,7 +1368,8 @@ It takes the same DAC and symbol options as `analyze`, and exits like
 `retained`. The counters are null when the pool never started a thread (SOS:
 "Failed to obtain ThreadPool data."). The queues are objects on the heap: a dump
 without the heap, and .NET Framework, whose queues this version does not read,
-list the counters and threads only, with status `partial`. SOS's `threadpool -wi`
+list the counters and threads only, with status `partial`. A damaged dump that lost a
+part of the queues lists the rest, `partial` too (`dump-damaged`). SOS's `threadpool -wi`
 prints every item as `[Global]`; DumpMiner names the queue that holds it, and
 the worker that owns a local queue. A worker that exited leaves its local queue
 listed until the finalizer of its thread-local state moves the queue's items to

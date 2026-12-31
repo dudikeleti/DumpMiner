@@ -382,7 +382,7 @@
       ]
     },
     "status": {
-      "description": "Complete when the counters and the queues were read and every runtime in the dump was opened; partial when the queues were not read, as when the dump lacks the heap, or another runtime could not be opened; failed when no runtime could be opened, with ReasonCode saying why.",
+      "description": "Complete when the counters and the queues were read and every runtime in the dump was opened; partial when the queues were not read, as when the dump lacks the heap, a damaged dump lost a part of them, or another runtime could not be opened; failed when no runtime could be opened, with ReasonCode saying why.",
       "oneOf": [
         {
           "const": "complete",
@@ -399,7 +399,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the queues, or nothing, were read: heap-not-in-dump or no-runtime; null when all was read.",
+      "description": "Why nothing was read (no-runtime), no queue (heap-not-in-dump), or not all of them (dump-damaged); null when all was read.",
       "oneOf": [
         {
           "const": "cost-limit",

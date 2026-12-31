@@ -48,6 +48,12 @@ public sealed partial record RuleDescriptor
     /// </summary>
     internal bool FindsWhatIsMissing { get; init; }
 
+    /// <summary>
+    /// Whether the rule looks at what threads wait for, such as a lock and who holds it, so that it rules nothing out in a
+    /// damaged dump that lost one of those objects.
+    /// </summary>
+    internal bool ReadsWaits { get; init; }
+
     /// <summary>What the rule detects and when it can be wrong, in one paragraph.</summary>
     public required string Description { get; init; }
 

@@ -409,8 +409,16 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   out without a part of the runtime's lists of its stubs, by which the methods that delegates
   call are found. These checks now say that they cannot decide.
 - When a damaged dump lost the exception that ended the process, DM0013 blamed native code
-  for the abort, with high confidence. It now has medium confidence and says that the lost
-  exception may be the reason.
+  for the abort, with high confidence. It now says that it cannot decide and that the thread
+  held an exception which the dump lost, and so does DM0002.
+- When a damaged dump lost the cause of an exception or the array that holds its stack, every
+  check that reads exceptions failed, and so did `exceptions`. They now show the rest of it.
+- When a damaged dump lost a part of the thread pool's queues, `threadpool` counted the rest
+  and called the report complete, or listed no queue, and DM0007 could say that no work item
+  waits. The report is partial now, and DM0007 finds a starved pool from what is left or says
+  that it cannot decide.
+- When a list of timers in a damaged dump led to anything but a timer, DM0105 could rule a
+  leak out from the timers before that point. It now says that it cannot decide.
 - DM0010, DM0105 and DM0106 report calls, timers and clients that nothing uses or completes.
   In a damaged dump, what does may be among what is lost, as a thread that holds the lock
   that async calls wait for. Their findings now have low confidence there and say what is lost.

@@ -15,7 +15,7 @@
       "type": "string"
     },
     "status": {
-      "description": "Complete; partial when the queues were not read, or another runtime in the dump could not be opened; failed when no runtime could be opened.",
+      "description": "Complete; partial when the queues were not read, a damaged dump lost a part of them, or another runtime in the dump could not be opened; failed when no runtime could be opened.",
       "oneOf": [
         {
           "const": "complete",
@@ -32,7 +32,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the queues, or nothing, were read, such as heap-not-in-dump; null when all was read.",
+      "description": "Why nothing, no queue or not all of them were read, such as heap-not-in-dump or dump-damaged; null when all was read.",
       "oneOf": [
         {
           "const": "cost-limit",

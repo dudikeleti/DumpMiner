@@ -102,6 +102,12 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             .Take(_maxFindings - many.Count - pool.Count)];
         if (many.Count == 0 && pool.Count == 0 && dropped.Count == 0)
         {
+            // A damaged dump can hold fewer of the threads than there were.
+            if (started is [var most, ..] && most.Threads >= _minThreads / 2 && most.Threads + context.Stacks.LostThreads + context.Stacks.LostStacks >= _minThreads && context.Damage() is { } damage)
+            {
+                return new Detected([Report(context, most, damage)]);
+            }
+
             if (heapShortfall is { } code && ofLibraries.Select(static s => s.Started).FirstOrDefault() is { } notChecked)
             {
                 return new Inconclusive(
@@ -130,6 +136,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
                 Notable = largest.Threads >= NotableThreads
                     ? string.Format(CultureInfo.InvariantCulture, largest.Stacks.Count == 1 ? Descriptor.MessageFormat : OneMethod, $"{Count(largest.Threads)} threads", largest.Method)
                     : null,
+                RestsOnObjects = ofLibraries.Any(),
             };
         }
 
@@ -205,7 +212,10 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
         thread.Frames.Select(static f => f.Method).OfType<ClrMethod>()
             .Where(static m => RuleSupport.IsProgramFrame(ClrMapping.MethodName(m), ClrMapping.FileName(m.Type.Module.Name)));
 
-    private static Finding Report(RuleContext context, Started started)
+    /// <param name="context">The dump.</param>
+    /// <param name="started">The threads.</param>
+    /// <param name="damage">What a damaged dump lost, when these threads are enough only with those that it lost.</param>
+    private static Finding Report(RuleContext context, Started started, Inconclusive? damage = null)
     {
         (string method, int threads, IReadOnlyList<ThreadGroupEvidence> stacks) = started;
         bool oneStack = stacks.Count == 1;
@@ -221,7 +231,7 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Medium,
-            Confidence.Medium,
+            damage is null ? Confidence.Medium : Confidence.Low,
             arguments:
             [
                 new MessageArgument { Text = $"{Count(threads)} threads", EvidenceId = countId },
@@ -230,7 +240,8 @@ internal sealed class ExcessiveThreadsRule(int minThreads = ExcessiveThreadsRule
             subjects: [Subject.Method(method)],
             evidenceIds: [countId, .. stackIds],
             messageFormat: oneStack ? null : OneMethod,
-            doubt: $"One dump shows one moment, and {MinThreads} threads is a rule of thumb: a fixed pool of workers sized for a large machine looks the same."
+            doubt: (damage is null ? "" : $"{damage.Reason} The finding counts them as threads that run this method too. ")
+                + $"One dump shows one moment, and {MinThreads} threads is a rule of thumb: a fixed pool of workers sized for a large machine looks the same."
                 + (ClrMapping.IsToken(method)
                     ? $" Neither the dump nor this machine has the code of {method[..method.LastIndexOf('!')]}, so nothing tells whether the method is only a lambda or a local function that calls different ones on these threads."
                     : ""));

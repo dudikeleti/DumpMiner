@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
 
@@ -164,8 +165,10 @@ internal sealed class FatalErrorRule : IRule
         }
 
         string written = $"The dump was written for {CrashText.Describe(crash)} on {CrashText.OSThread(crash.OSThreadId)}";
-        return context.Runtime.Threads.FirstOrDefault(t => t.IsAlive && t.OSThreadId == crash.OSThreadId) is { } thread && context.ExceptionOf(thread) is { } exception
+        ClrThread? thread = context.Runtime.Threads.FirstOrDefault(t => t.IsAlive && t.OSThreadId == crash.OSThreadId);
+        return thread is not null && context.ExceptionOf(thread) is { } exception
             ? new RuledOut($"{written}, which was throwing {exception.Exception.Type}, an exception that code threw.") { EvidenceIds = [context.AddEvidence(exception)] }
+            : thread is { LostItsException: true } ? new RuledOut($"{written}, {CrashText.HeldLostException}.")
             : new RuledOut(FatalErrors.IsCrash(crash)
                 ? $"{written}, which was running managed code, where a fault becomes an exception that code can catch."
                 : $"{written}, which is not a code that a crash raises.");

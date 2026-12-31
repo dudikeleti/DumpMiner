@@ -240,7 +240,7 @@ public sealed class AnalysisRunner
             (run, links) = result.Value switch
             {
                 Detected detected => (AnalysisRecorder.Entry(descriptor, RuleOutcome.Found, detected.Note, exactMessage: detected.ExactNote) with { FindingIds = [.. detected.Findings.Select(f => f.Id), .. detected.ReportedBy] }, detected.Links),
-                RuledOut ruledOut when state.Shortfall(descriptor) is var (code, why) =>
+                RuledOut ruledOut when state.Shortfall(descriptor, ruledOut.RestsOnObjects) is var (code, why) =>
                     (AnalysisRecorder.Entry(
                         descriptor,
                         RuleOutcome.Inconclusive,

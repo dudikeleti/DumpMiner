@@ -56,7 +56,7 @@ internal static class ClrCollections
     /// <summary>The objects in a one-dimensional array of references, up to <paramref name="max"/>; null for any other object.</summary>
     public static IEnumerable<ClrObject>? Elements(ClrObject obj, int max)
     {
-        if (!obj.IsArray || obj.AsArray() is not { Rank: 1 } array || array.Type.ComponentType?.IsObjectReference != true)
+        if (obj is not { IsValid: true, IsArray: true } || obj.AsArray() is not { Rank: 1 } array || array.Type.ComponentType?.IsObjectReference != true)
         {
             return null;
         }

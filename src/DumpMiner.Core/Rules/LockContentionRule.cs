@@ -23,6 +23,7 @@ internal sealed class LockContentionRule : IRule
         Problem = "lock-contention",
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.Objects,
+        ReadsWaits = true,
         Description =
             "Reports a Monitor, a System.Threading.Lock, a Mutex, a SemaphoreSlim that the program uses as a lock or, on .NET, a ReaderWriterLockSlim that a thread holds to write or in upgradeable mode, which only one thread at a time can have, "
             + "that three or more threads wait for at once, outside a deadlock. Their work is serialized behind whatever the owner does while it holds the lock. A dump shows "

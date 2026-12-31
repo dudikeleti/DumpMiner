@@ -5,7 +5,7 @@ using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
-/// <summary>The exception that the runtime keeps for a thread as the last one thrown there.</summary>
+/// <summary>The exception that the runtime keeps for a thread as the last one thrown there, and the ones that it holds.</summary>
 internal static class ThrownExceptions
 {
     extension(ClrThread thread)
@@ -20,11 +20,19 @@ internal static class ThrownExceptions
         public bool LostItsException => Read(thread).Lost;
     }
 
-    private static (ClrException? Exception, bool Lost) Read(ClrThread thread)
+    extension(ClrException exception)
+    {
+        /// <summary>The inner exception; null when there is none, or when a damaged dump lost the object, where ClrMD's <see cref="ClrException.Inner"/> throws.</summary>
+        public ClrException? Held => Read(() => exception.Inner).Exception;
+    }
+
+    private static (ClrException? Exception, bool Lost) Read(ClrThread thread) => Read(() => thread.CurrentException);
+
+    private static (ClrException? Exception, bool Lost) Read(Func<ClrException?> read)
     {
         try
         {
-            return (thread.CurrentException, false);
+            return (read(), false);
         }
         catch (InvalidOperationException)
         {

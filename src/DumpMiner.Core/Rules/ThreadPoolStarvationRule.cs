@@ -57,7 +57,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
         }
 
         // .NET Framework keeps the queues in other fields.
-        if (context.IsNetFramework || ThreadPoolQueue.CountQueuedWorkItems(context.Runtime) is not { } queued)
+        if (context.IsNetFramework || WorkQueues.Read(context.Runtime, cancellationToken) is not var (_, queued, lacksItems))
         {
             return context.Damage() ?? RuleContext.RuntimeNotSupported("The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out.");
         }
@@ -66,7 +66,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
         int idle = pool.Count - blocked.Count - running.Count;
         string? reason = (queued, blocked.Count, idle) switch
         {
-            (0, _, _) => "No work item waits in the thread pool's queues.",
+            (0, _, _) when !lacksItems => "No work item waits in the thread pool's queues.",
             (_, 0, _) => "No thread-pool thread is blocked, asleep or in synchronous I/O.",
             (_, _, > 0) => $"{RuleSupport.Count(idle, "thread-pool thread is", "thread-pool threads are")} idle.",
             _ => null,
@@ -75,7 +75,12 @@ internal sealed class ThreadPoolStarvationRule : IRule
         {
             return new RuledOut(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{reason} Queued work items: {queued}; thread-pool threads: {pool.Count}, blocked: {blocked.Count}, running: {running.Count}, idle: {idle}."));
+                $"{reason} Queued work items: {(lacksItems ? "at least " : null)}{queued}; thread-pool threads: {pool.Count}, blocked: {blocked.Count}, running: {running.Count}, idle: {idle}."));
+        }
+
+        if (queued == 0)
+        {
+            return new Inconclusive(OutcomeReason.DumpDamaged, "The dump is damaged: some of the thread pool's queues cannot be read, so work items can wait in them.");
         }
 
         PoolState? state = PoolState.Read(context.Runtime);
@@ -99,7 +104,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
             },
             EvidenceId = poolId,
         };
-        var queuedArgument = new MessageArgument { Text = RuleSupport.Count(queued, "work item", "work items"), EvidenceId = queuedId };
+        var queuedArgument = new MessageArgument { Text = $"{(lacksItems ? "at least " : null)}{RuleSupport.Count(queued, "work item", "work items")}", EvidenceId = queuedId };
         Finding finding = context.CreateFinding(
             FindingRole.Mechanism,
             Severity.High,
@@ -181,7 +186,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
                 return null;
             }
 
-            var (starvation, blocking) = CountAdjustments([.. pool.EnumerateHillClimbingLog()], pool.MinThreads);
+            var (starvation, blocking) = CountAdjustments(pool.KnownHillClimbingLog, pool.MinThreads);
             return new(pool.MinThreads, pool.MaxThreads, pool.ActiveWorkerThreads, pool.CpuUtilization, starvation, blocking);
         }
 

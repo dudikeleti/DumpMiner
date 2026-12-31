@@ -232,7 +232,8 @@ public enum WorkQueueKind
 /// <summary>The thread pool's queues.</summary>
 /// <param name="Queues">Each queue that exists, in the order of <see cref="WorkQueueKind"/>.</param>
 /// <param name="Count">The work items in all of them.</param>
-internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
+/// <param name="LacksItems">Whether a damaged dump lost a part of the queues, so that there can be more of both.</param>
+internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count, bool LacksItems = false)
 {
     // Bounds for a damaged dump: a segment chain or a queue list longer than this is not a real queue.
     internal const int MaxSegments = 1 << 16;
@@ -245,7 +246,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
     /// The queues of .NET 6 and later: the global queues, which <c>ThreadPool.s_workQueue</c> holds, and each worker's
     /// local queue, which <c>ThreadPoolWorkQueue.WorkStealingQueueList</c> lists and the worker's
     /// <c>[ThreadStatic] ThreadPoolWorkQueueThreadLocals.threadLocals</c> names. Empty when the pool never had work;
-    /// null when the queues' fields are not the ones this reader knows, or the dump lacks a part of them.
+    /// null when the queues' fields are not the ones this reader knows.
     /// </summary>
     public static WorkQueues? Read(ClrRuntime runtime, CancellationToken cancellationToken)
     {
@@ -256,7 +257,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
 
         if (coreLibrary.GetTypeByName("System.Threading.ThreadPool") is not { } threadPool)
         {
-            return FieldRecords.LacksTypes(coreLibrary) ? null : new WorkQueues([], 0);
+            return new WorkQueues([], 0, FieldRecords.LacksTypes(coreLibrary));
         }
 
         if (runtime.AppDomains.FirstOrDefault() is not { } domain || threadPool.GetStaticFieldByName("s_workQueue") is not { } field)
@@ -268,7 +269,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         ClrObject workQueue = field.ReadObject(domain);
         if (!workQueue.IsValid)
         {
-            return workQueue.IsNull ? new WorkQueues([], 0) : null;
+            return new WorkQueues([], 0, LacksItems: !workQueue.IsNull);
         }
 
         List<WorkQueue> queues = [];
@@ -296,12 +297,12 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
             }
         }
 
-        if (!AddLocalQueues(runtime, coreLibrary, domain, queues, cancellationToken))
+        if (AddLocalQueues(runtime, coreLibrary, domain, queues, cancellationToken) is not { } all)
         {
             return null;
         }
 
-        return new WorkQueues(queues, queues.Sum(static q => q.Count));
+        return new WorkQueues(queues, queues.Sum(static q => q.Count), !all || queues.Any(static q => q.LacksItems));
 
         bool Add(WorkQueueKind kind, string name)
         {
@@ -321,8 +322,11 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         }
     }
 
-    /// <summary>The workers' local queues, where work a worker queues goes first, each with the worker that owns it.</summary>
-    private static bool AddLocalQueues(ClrRuntime runtime, ClrModule coreLibrary, ClrAppDomain domain, List<WorkQueue> queues, CancellationToken cancellationToken)
+    /// <summary>
+    /// The workers' local queues, where work a worker queues goes first, each with the worker that owns it. False when a
+    /// damaged dump lost the list of them, and null when its fields are not the ones this reader knows.
+    /// </summary>
+    private static bool? AddLocalQueues(ClrRuntime runtime, ClrModule coreLibrary, ClrAppDomain domain, List<WorkQueue> queues, CancellationToken cancellationToken)
     {
         // The list is created with the first worker that queues locally; before that there are no local items.
         if (coreLibrary.GetTypeByName("System.Threading.ThreadPoolWorkQueue+WorkStealingQueueList") is not { } lists)
@@ -333,7 +337,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         // The second name is the one before .NET 9.
         if ((lists.GetStaticFieldByName("s_queues") ?? lists.GetStaticFieldByName("_queues")) is not { } field)
         {
-            return false;
+            return null;
         }
 
         ClrObject list = field.ReadObject(domain);
@@ -365,7 +369,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
 
             if (WorkQueue.Local(i, queue, owner, exited) is not { } read)
             {
-                return false;
+                return null;
             }
 
             queues.Add(read);
@@ -437,7 +441,8 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
 /// <param name="Owner">For a local queue, the worker that owns it; null for the global queues, and when no live thread owns the queue.</param>
 /// <param name="ExitedOwner">For a local queue whose worker has exited, the worker's managed ID; null otherwise.</param>
 /// <param name="Count">The work items it holds: the slots from its head to its tail.</param>
-internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue, ClrThread? Owner, int? ExitedOwner, long Count)
+/// <param name="LacksItems">Whether a damaged dump lost a part of it, so that it can hold more.</param>
+internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue, ClrThread? Owner, int? ExitedOwner, long Count, bool LacksItems = false)
 {
     /// <summary>
     /// The work items it holds, in the order the queue keeps them: oldest first. The global queues run them in that
@@ -446,39 +451,45 @@ internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue,
     /// </summary>
     public IEnumerable<QueuedWorkItem> Items => Kind == WorkQueueKind.Local ? LocalItems() : SegmentItems();
 
-    /// <summary>A <c>ConcurrentQueue&lt;object&gt;</c>, with the items it holds counted; null when its fields cannot be read.</summary>
+    /// <summary>A <c>ConcurrentQueue&lt;object&gt;</c>, with the items it holds counted; null when its fields are not the ones this reader knows.</summary>
     internal static WorkQueue? Segmented(WorkQueueKind kind, int index, ClrObject queue)
     {
-        if (!queue.TryReadObjectField("_head", out ClrObject segment))
+        if (LacksField(queue, "_head"))
         {
             return null;
         }
 
+        // A queue always has a segment.
         long count = 0;
+        bool lost = !queue.TryReadObjectField("_head", out ClrObject segment) || segment.IsNull;
         for (int i = 0; i < WorkQueues.MaxSegments && segment.IsValid; i++)
         {
             if (Segment.Read(segment) is not { } read)
             {
-                return null;
+                if (LacksField(segment, "_headAndTail") || LacksField(segment, "_slots"))
+                {
+                    return null;
+                }
+
+                lost = true;
+                break;
             }
 
             count += read.Tail - read.Head;
             segment = read.Next;
         }
 
-        if (!segment.IsNull && !segment.IsValid)
-        {
-            return null;
-        }
-
-        return new WorkQueue(kind, index, queue, Owner: null, ExitedOwner: null, count);
+        return new WorkQueue(kind, index, queue, Owner: null, ExitedOwner: null, count, lost || (!segment.IsNull && !segment.IsValid));
     }
 
-    /// <summary>A worker's <c>WorkStealingQueue</c>, with the items it holds counted; null when its fields cannot be read.</summary>
+    /// <summary>A worker's <c>WorkStealingQueue</c>, with the items it holds counted; null when its fields are not the ones this reader knows.</summary>
     internal static WorkQueue? Local(int index, ClrObject queue, ClrThread? owner, int? exitedOwner) =>
-        queue.TryReadField("m_headIndex", out int head) && queue.TryReadField("m_tailIndex", out int tail)
-            ? new WorkQueue(WorkQueueKind.Local, index, queue, owner, exitedOwner, Math.Max(0, tail - head))
-            : null;
+        queue.TryReadField("m_headIndex", out int head) && queue.TryReadField("m_tailIndex", out int tail) ? new WorkQueue(WorkQueueKind.Local, index, queue, owner, exitedOwner, Math.Max(0, tail - head))
+        : LacksField(queue, "m_headIndex") || LacksField(queue, "m_tailIndex") ? null
+        : new WorkQueue(WorkQueueKind.Local, index, queue, owner, exitedOwner, 0, LacksItems: true);
+
+    // Whether the type is known and has no such field, as in a version of .NET that keeps its queues in another way.
+    private static bool LacksField(ClrObject of, string field) => of.Type is { } type && type.GetFieldByName(field) is null;
 
     private IEnumerable<QueuedWorkItem> SegmentItems()
     {
@@ -529,8 +540,8 @@ internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue,
     {
         public static Segment? Read(ClrObject segment)
         {
-            if (!segment.TryReadValueTypeField("_headAndTail", out ClrValueType headAndTail) ||
-                !segment.TryReadObjectField("_slots", out ClrObject slots) || !slots.IsArray ||
+            if (!segment.TryReadValueTypeField("_headAndTail", out ClrValueType headAndTail) || headAndTail.Type?.GetFieldByName("Head") is null ||
+                !segment.TryReadObjectField("_slots", out ClrObject slots) || slots is not { IsValid: true, IsArray: true } ||
                 !segment.TryReadField("_frozenForEnqueues", out bool frozen))
             {
                 return null;

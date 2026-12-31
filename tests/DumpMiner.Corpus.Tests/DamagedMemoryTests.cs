@@ -6,14 +6,15 @@ using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
 /// <summary>
-/// What the analysis says of a dump that opens although a part of the process's memory is lost: that it is damaged, and never
-/// that a problem is there, or is not, because of what the lost part held. That no whole dump is called damaged is what
-/// <see cref="AnalysisTests"/> shows on every dump of the corpus: every check of those decides.
+/// What the analysis says of a dump that opens although a part of the process's memory is lost: that it is damaged, never that
+/// a problem is not there, and of one that it finds, what the lost part may have to do with it. That no whole dump is called
+/// damaged is what <see cref="AnalysisTests"/> shows on every dump of the corpus: every check of those decides.
 /// </summary>
 public sealed class DamagedMemoryTests
 {
@@ -42,6 +43,22 @@ public sealed class DamagedMemoryTests
     public static TheoryData<string> BusyPools => [.. CorpusCase.IdsOf("sync-over-async"), .. CorpusCase.IdsOf("sleeping-pool")];
 
     public static TheoryData<string> RunningTimers => Cases("timer-leak");
+
+    /// <summary>Threads wait for a lock that is an object of its own, with no monitor.</summary>
+    public static TheoryData<string> WriterLocks => Cases("writer-lock-contention");
+
+    /// <summary>The owner of a lock waits for tasks that need it.</summary>
+    public static TheoryData<string> LocksAcrossTasks => Cases("deadlock-lock-and-tasks");
+
+    /// <summary>An exception that has a cause ended the process.</summary>
+    public static TheoryData<string> CrashesWithACause => Cases("static-constructor-crash");
+
+    public static TheoryData<string> LargeTables => Cases("large-hash-tables");
+
+    public static TheoryData<string> ManyThreads => Cases("parked-threads");
+
+    /// <summary>Threads of a library, too few for a finding if the program still had what they work for.</summary>
+    public static TheoryData<string> DroppedThreads => Cases("undisposed-schedulers");
 
     /// <summary>What is kept is in arrays, one of them of structs.</summary>
     public static TheoryData<string> KeptArrays => Cases("generic-static-caches");
@@ -294,10 +311,10 @@ public sealed class DamagedMemoryTests
         Assert.Matches(string.Create(CultureInfo.InvariantCulture, $"the dump is damaged: it lacks [1-{threads}] of the managed threads that the runtime counts"), exceptions.Message);
     }
 
-    /// <summary>Without the exception, only the signal is left, which is that of an abort in native code too.</summary>
+    /// <summary>Without the exception, only the signal is left, which is that of an abort in native code too, so no check says which it was.</summary>
     [Theory]
     [MemberData(nameof(UnhandledExceptions))]
-    public void A_crash_whose_exception_is_lost_may_be_of_an_exception(string id)
+    public void A_crash_whose_exception_is_lost_is_no_native_crash(string id)
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
         var corpusCase = CorpusCase.Load(id);
@@ -305,12 +322,34 @@ public sealed class DamagedMemoryTests
 
         AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, [Word(exception)]));
 
-        Finding crash = Assert.Single(report.Findings, static f => f.RuleId == "DM0013");
-        Assert.Equal(Confidence.Medium, crash.Confidence);
-        Assert.Equal(
-            "The dump is damaged: the last exception of 1 thread cannot be read. An exception that no code caught ends the process with this signal too, so one that the dump lost may have done it.",
-            crash.Doubt);
-        Assert.All(report.Rules.Where(static r => r.RuleId is "DM0001" or "DM0002"), static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (r.RuleId, r.Outcome, r.ReasonCode)));
+        Assert.Empty(report.Findings);
+        RuleRun[] runs = [.. report.Rules.Where(static r => r.RuleId is "DM0001" or "DM0002" or "DM0013")];
+        Assert.All(runs, static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (r.RuleId, r.Outcome, r.ReasonCode)));
+        Assert.All(runs[1..], static r => Assert.Contains(", which held an exception that the dump lost, most likely the one that ended the process.", r.Message, StringComparison.Ordinal));
+    }
+
+    /// <summary>Without what an exception refers to, its cause or its stack, the rest of it is told all the same.</summary>
+    [Theory]
+    [MemberData(nameof(CrashesWithACause))]
+    public void An_exception_is_told_without_its_cause_or_its_stack(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] parts;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrObject exception = dump.Runtime.Heap.GetObject(Assert.Single(dump.Runtime.Threads, static t => t.CurrentException is not null).CurrentException!.Address);
+            parts = [exception.ReadObjectField("_innerException").Address, exception.ReadObjectField("_stackTrace").Address];
+        }
+
+        Assert.All(parts, part =>
+        {
+            Assert.NotEqual(0UL, part);
+            AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Zero(copy, part, part + sizeof(ulong)));
+
+            Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
+            Assert.Contains("System.TypeInitializationException", Assert.Single(report.Findings, static f => f.RuleId == "DM0002").Message.Text, StringComparison.Ordinal);
+        });
     }
 
     /// <summary>
@@ -490,7 +529,7 @@ public sealed class DamagedMemoryTests
     [MemberData(nameof(BusyPools))]
     public void Queues_that_a_lost_type_leads_to_are_not_empty(string id) => WithoutType(id, "System.Threading.ThreadPool", (runtime, report, _) =>
     {
-        Assert.Null(WorkQueues.Read(runtime, Cancellation));
+        Assert.Equal((0, true), WorkQueues.Read(runtime, Cancellation) is { } queues ? (queues.Count, queues.LacksItems) : default);
         var starvation = Assert.Single(report.Rules, static r => r.RuleId == "DM0007");
         Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (starvation.Outcome, starvation.ReasonCode));
     });
@@ -504,6 +543,131 @@ public sealed class DamagedMemoryTests
         var leak = Assert.Single(report.Rules, static r => r.RuleId == "DM0105");
         Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (leak.Outcome, leak.ReasonCode));
     });
+
+    /// <summary>What the pool counts and what it logged of its number of threads only add to what the queues and the stacks show.</summary>
+    [Theory]
+    [MemberData(nameof(BusyPools))]
+    public void A_starved_pool_is_found_without_its_counters(string id)
+    {
+        foreach (string type in (string[])["System.Threading.PortableThreadPool+ThreadCounts", "System.Threading.PortableThreadPool+HillClimbing"])
+        {
+            WithoutType(id, type, static (_, report, _) => Assert.Single(report.Findings, static f => f.RuleId == "DM0007"));
+        }
+    }
+
+    /// <summary>A list of timers that leads back to one of them hides those behind it, so what is left of it rules no leak out.</summary>
+    [Theory]
+    [MemberData(nameof(RunningTimers))]
+    public void No_timer_leak_is_ruled_out_when_a_list_of_timers_is_cut(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        List<(ulong Next, ulong Timer)> links = [];
+        using (OpenDump dump = corpusCase.Open())
+        {
+            foreach (ActiveTimer timer in ClrTimers.Read(dump.Runtime, Cancellation)!.Timers)
+            {
+                links.Add((timer.Timer.Type!.GetFieldByName("_next")!.GetAddress(timer.Timer.Address), timer.Timer.Address));
+            }
+        }
+
+        AnalysisReport report = Analyze(corpusCase, copy => links.ForEach(l => DumpMemory.Write(copy, l.Next, l.Timer)));
+
+        RuleRun leak = Assert.Single(report.Rules, static r => r.RuleId == "DM0105");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (leak.Outcome, leak.ReasonCode));
+        Assert.EndsWith("Some lists of timers could not be read to their end, so there can be more.", leak.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A key that reads as zeros has a hash code of zero, as all others that were lost with it.</summary>
+    [Theory]
+    [MemberData(nameof(LargeTables))]
+    public void Lost_keys_do_not_share_a_hash_code(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong start, length;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrObject entries = dump.Runtime.Heap.EnumerateObjects().Where(static o => o.Type is { IsArray: true, ComponentType.Name: { } name } && name.Contains("+Entry", StringComparison.Ordinal)).MaxBy(static o => o.Size);
+            (start, length) = (entries.Address, entries.Size);
+        }
+
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Zero(copy, start + (length / 32 * 8), start + (length / 16 * 8)));
+
+        RuleRun collisions = Assert.Single(report.Rules, static r => r.RuleId == "DM0109");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (collisions.Outcome, collisions.ReasonCode));
+        Assert.EndsWith("because the dump is damaged: some of the keys read as zeros.", collisions.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>The runtime's list of threads ends at one that the dump lost. Those that are left are too few for a finding, those that there were are not.</summary>
+    [Theory]
+    [MemberData(nameof(ManyThreads))]
+    public void Many_threads_are_found_when_some_of_them_are_lost(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong last;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            last = dump.Runtime.Threads[^30].Address;
+        }
+
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, [Word(last)]));
+
+        Finding threads = Assert.Single(report.Findings, static f => f.RuleId == "DM0008");
+        Assert.InRange(int.Parse(threads.Message.Text.Split(' ')[0], CultureInfo.InvariantCulture), ExcessiveThreadsRule.MinThreads / 2, ExcessiveThreadsRule.MinThreads - 1);
+        Assert.Equal(Confidence.Low, threads.Confidence);
+        Assert.Matches("^The dump is damaged: it lacks [0-9]+ of the managed threads that the runtime counts. The finding counts them as threads that run this method too. ", threads.Doubt);
+    }
+
+    /// <summary>What a library's threads work for shows that nothing can end them, so their number alone rules nothing out where some of that is lost.</summary>
+    [Theory]
+    [MemberData(nameof(DroppedThreads))]
+    public void Threads_of_a_library_are_not_few_when_what_they_work_for_is_lost(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End)[] schedulers;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            schedulers = [.. dump.Objects("System.Reactive.Concurrency.EventLoopScheduler").Select(static o => PagesOf(o.Address, o.Address + o.Size))];
+        }
+
+        AnalysisReport report = Analyze(corpusCase, copy => Array.ForEach(schedulers[10..], s => DumpMemory.Zero(copy, s.Start, s.End)));
+
+        RuleRun threads = Assert.Single(report.Rules, static r => r.RuleId == "DM0008");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (threads.Outcome, threads.ReasonCode));
+    }
+
+    /// <summary>One lost queue hides neither the work that waits in the others nor that a part of it is lost.</summary>
+    [Theory]
+    [MemberData(nameof(BusyPools))]
+    public void A_starved_pool_is_found_when_one_of_its_queues_is_lost(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        WorkQueue lost;
+        long left;
+        (ulong Start, ulong End) memory;
+        using (OpenDump whole = corpusCase.Open())
+        {
+            WorkQueues queues = WorkQueues.Read(whole.Runtime, Cancellation)!;
+            Assert.False(queues.LacksItems);
+            lost = queues.Queues.Where(static q => q.Kind == WorkQueueKind.Local).MinBy(static q => q.Count)!;
+            left = queues.Count - lost.Count;
+            memory = (lost.Queue.Address, lost.Queue.Address + lost.Queue.Size);
+        }
+
+        (AnalysisReport report, ThreadPoolReport pool) = OnDamaged(corpusCase, copy => DumpMemory.Zero(copy, memory.Start, memory.End), copy =>
+        {
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            return (AnalysisOf(copy, corpusCase), ThreadPoolSnapshot.Take(session, Cancellation).Report(new ThreadPoolOptions()));
+        });
+
+        Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"its queues hold at least {left:N0} work item"), Assert.Single(report.Findings, static f => f.RuleId == "DM0007").Message.Text, StringComparison.Ordinal);
+        Assert.Equal((AnalysisStatus.Partial, OutcomeReason.DumpDamaged, left), (pool.Status, pool.ReasonCode, pool.QueuedWorkItems));
+        Assert.Contains(pool.Notes, static n => n.StartsWith("The dump is damaged: ", StringComparison.Ordinal));
+    }
 
     /// <summary>
     /// ClrMD takes every struct for a class where the dump lost what the runtime keeps of System.ValueType, and an array of structs
@@ -803,6 +967,33 @@ public sealed class DamagedMemoryTests
         Finding deadlock = Assert.Single(report.Findings, static f => f.RuleId == "DM0003");
         Assert.Matches("^Threads [0-9]+ and [0-9]+ wait for each other's locks on an object whose type the dump lacks in a cycle", deadlock.Message.Text);
         Assert.DoesNotContain(deadlock.Subjects, static s => s.Kind == SubjectKind.Type);
+    }
+
+    /// <summary>A thread that waits for a lock which the dump lost looks like one that waits for none.</summary>
+    [Theory]
+    [MemberData(nameof(WriterLocks))]
+    public void A_lost_lock_is_not_one_that_no_thread_waits_for(string id) =>
+        AssertNotRuledOut(id, "DM0004", static dump => dump.Objects("System.Threading.ReaderWriterLockSlim"));
+
+    /// <summary>The tasks that the owner of a lock waits for show who needs the lock. Without them nothing closes the circle.</summary>
+    [Theory]
+    [MemberData(nameof(LocksAcrossTasks))]
+    public void No_deadlock_is_ruled_out_when_the_tasks_in_it_are_lost(string id) =>
+        AssertNotRuledOut(id, "DM0003", static dump => dump.Objects("System.Threading.Tasks.Task"));
+
+    private static void AssertNotRuledOut(string id, string rule, Func<OpenDump, IEnumerable<ClrObject>> objects)
+    {
+        // What a frame of a dump on Windows refers to is not always known.
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "On Windows, no dump shows that a lock is lost.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End)[] lost;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            lost = [.. objects(dump).Select(static o => PagesOf(o.Address, o.Address + o.Size)).Distinct()];
+        }
+
+        RuleRun run = Assert.Single(Analyze(corpusCase, copy => Array.ForEach(lost, p => DumpMemory.Zero(copy, p.Start, p.End))).Rules, r => r.RuleId == rule);
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (run.Outcome, run.ReasonCode));
     }
 
     /// <summary>

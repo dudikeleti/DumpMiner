@@ -1435,12 +1435,11 @@ internal sealed unsafe class DacProcess : IDisposable
     /// <summary>
     /// How many of the managed threads that the runtime counts are not in <paramref name="runtime"/>'s list, which in a damaged
     /// dump ends at the first thread that cannot be read; 1 when the dump lists no thread and the library cannot read how many
-    /// there are, as it does not without the first thread or the finalizer thread, although a runtime that has a heap has a
-    /// thread. A dump can also catch the runtime between taking a thread off its list and counting it off: the list then ends
-    /// as it should, and none is lost.
+    /// there are, as it does not without the first thread or the finalizer thread. A dump can also catch the runtime between
+    /// taking a thread off its list and counting it off: the list then ends as it should, and none is lost.
     /// </summary>
     public int LostThreads(ClrRuntime runtime) => ThreadCount() is not { } count
-        ? runtime.Threads.IsEmpty && !runtime.Heap.Segments.IsEmpty ? 1 : 0
+        ? runtime.Threads.IsEmpty ? 1 : 0
         : count > runtime.Threads.Length && (runtime.Threads is not [.., var last] || NextThread(last.Address) != 0) ? count - runtime.Threads.Length
         : 0;
 

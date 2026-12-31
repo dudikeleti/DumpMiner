@@ -291,7 +291,7 @@ d95f8274571df45a281a7dbf6a1137b806e0ccaddd69bd490b482289284d85a4  1.3/mcp-stack.
 ed8c9e031f3d2022af9fdc430ee1396efb26c5740b2991e70a3dccf6bd355007  1.3/mcp-string-list.schema.json
 17e95a3f82fbd6228973e547ded989dbfbad736e61465268c83100f8b26a41d2  1.3/mcp-sync-block-list.schema.json
 f4a589576d281e82a22a4bafaad26377819d86dcd6f5c9c241b204d429738021  1.3/mcp-thread-list.schema.json
-fc4a5a86e700305f73e47a9ff6a1d8dc6b1dc55b90c34ebb0af9cc299c57166d  1.3/mcp-threadpool-view.schema.json
+45e9e03844a56475f8c2ed1debd09dfc1ed86eff29ab313d581dc11113159053  1.3/mcp-threadpool-view.schema.json
 062098b0b64a2350412301e1bbbb80e39b095c50979d50ad654f80c615ca90b8  1.3/mcp-timer-list.schema.json
 87b92f691b87125714909a732a572c33f3beb295fda0eb2b1371c8ed543df744  1.3/mcp-type-list.schema.json
 123a88c0bcd4a9febce938d86a81b76b30ee8bf65374a14b80befc7c023800d7  1.3/mcp-usage-view.schema.json
@@ -319,7 +319,7 @@ cce1d76daf83903c19cc5566e8833817e63fd8bd88437a61651540d690c48c6b  1.3/retained-r
 9f5d968f2cbbaec6e4af6de2c3847d89bb0de73d13b84a1598f5e78163aed9c3  1.3/string-report.schema.json
 69dd6d34a745a006442b461a9133fd55ee7475627443074190bab373aadf391c  1.3/sync-block-report.schema.json
 29addc11430edcdb164069f0c40aa2c00fb51669790dc05cc664cd2f6c5c161e  1.3/thread-report.schema.json
-bfac8f571b1ca03a246d3cf0091932b0d1c8833fcf9b0f6f25d99e5fdbf57228  1.3/threadpool-report.schema.json
+c143fdb483d6fcb9f567b0ec04155b0ab4afe972a4a58ef911a0b601afa9ebd6  1.3/threadpool-report.schema.json
 faa5cdc82fa5a2609020ede0696000420b00698e30b098a4e01ef0de03aa2633  1.3/timer-report.schema.json
 3b30fc384f56cc54535c52efbd3c9003da8f062e82ad79e96b31462a75a53ff5  1.3/type-report.schema.json
 682ccda107eae8d352e29fbb3f15e421d558e87016c0c5d97b9d2e71562682e1  1.3/whatif-report.schema.json

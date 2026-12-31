@@ -269,7 +269,7 @@ public sealed class HeapExceptions
             ThrowSite = throwSite,
             FrameCount = frames,
             KeptThrowSite = KeptStacks.Read(exception)?.ThrownIn,
-            InnerException = exception.Inner is { } inner ? Hex.Address(inner.Address) : null,
+            InnerException = exception.Held is { } inner ? Hex.Address(inner.Address) : null,
         };
     }
 }

@@ -168,6 +168,14 @@ internal sealed record ThreadActivity(
         }
     }
 
+    /// <summary>Whether the frames of the blocking call refer to an object that cannot be read, as where a damaged dump lost it.</summary>
+    public bool RefersToLost()
+    {
+        HashSet<ulong> blocking = [.. Frames.Take(CallerIndex < 0 ? Frames.Count : CallerIndex).Select(static f => f.StackPointer)];
+        return ThreadWalk.Roots(Thread).Any(r => r is { IsInterior: false, StackFrame: { } frame, Object: { Address: not 0 and var address, Type: null } } &&
+            blocking.Contains(frame.StackPointer) && Thread.Runtime.Heap.GetSegmentByAddress(address) is not null);
+    }
+
     /// <summary>The object of a type that one of its methods runs on in the blocking call, when the frames still refer to it.</summary>
     /// <param name="type">The name of the type.</param>
     public ClrObject? CalledObject(string type)

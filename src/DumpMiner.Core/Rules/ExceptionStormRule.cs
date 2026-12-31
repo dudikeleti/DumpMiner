@@ -73,7 +73,7 @@ internal sealed class ExceptionStormRule : IRule
 
             // A thrown exception's inner exception is part of its failure; one that code only wraps, as a faulted task
             // does in its AggregateException, still counts by itself.
-            if (exception.Inner is { } held && SiteOf(exception, dac) is not null)
+            if (exception.Held is { } held && SiteOf(exception, dac) is not null)
             {
                 inner.Add(held.Address);
             }

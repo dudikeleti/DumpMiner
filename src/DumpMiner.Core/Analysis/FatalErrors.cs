@@ -150,7 +150,10 @@ internal static class FatalErrors
             }
 
             ExceptionEvidence? thrown = exceptionOf(recorded.Thread);
-            return Classify(recorded, thrown, crash) is { } kind ? [Create(kind, crash, recorded, thrown, stacks, site, cancellationToken)] : [];
+            FatalError? error = Classify(recorded, thrown, crash) is { } kind ? Create(kind, crash, recorded, thrown, stacks, site, cancellationToken) : null;
+
+            // An abort on a thread whose exception a damaged dump lost is most likely that of an exception that no code caught.
+            return error is null || (error.MayBeOfException && thrown is null && recorded.Thread.LostItsException) ? [] : [error];
         }
 
         List<FatalError> found = [];

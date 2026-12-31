@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Modules;
@@ -149,6 +150,8 @@ internal sealed class ThreadWaits
         AddSignals(activities, cancellationToken);
         AddJoinsNotRead(activities);
         Circles = ReadCircles();
+        LostWaits = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows ? 0
+            : activities.Count(a => a is { IsBlocked: true, Blocking: not Blocking.Lock } && !_waits.ContainsKey(a.Thread.Address) && a.RefersToLost());
     }
 
     /// <summary>
@@ -172,6 +175,12 @@ internal sealed class ThreadWaits
     /// neither the dump nor this machine has it, each with the file that does.
     /// </summary>
     public IReadOnlyList<(ClrThread Thread, string File)> JoinsNotRead => _joinsNotRead;
+
+    /// <summary>
+    /// How many threads wait for something other than a lock of <see cref="LockTable"/> that a damaged dump lost: the blocking
+    /// call refers to an object that cannot be read. Not told on Windows, as <see cref="LockTable.LostLocks"/> says.
+    /// </summary>
+    internal int LostWaits { get; }
 
     /// <summary>The waits of a thread for other threads.</summary>
     public IReadOnlyList<ThreadWait> Of(ClrThread thread) => _waits.GetValueOrDefault(thread.Address) ?? [];

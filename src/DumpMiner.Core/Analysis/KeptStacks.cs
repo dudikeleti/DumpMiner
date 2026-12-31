@@ -65,7 +65,7 @@ internal static partial class KeptStacks
         return obj.TryReadObjectField("m_innerExceptions", out ClrObject view) && !view.IsNull
             && view.TryReadObjectField("list", out ClrObject list) && list is { IsValid: true, IsArray: true }
                 ? list.AsArray().Length
-                : exception.Inner is null ? 0 : 1;
+                : exception.Held is null ? 0 : 1;
     }
 
     // The text writes a nested type with a dot, as it does a namespace, so each part that could be the type is tried.
