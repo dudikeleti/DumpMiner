@@ -502,7 +502,7 @@ jobs:
       - *build
 
       # The dumps named "crashed" are those the runtime itself writes: they check that the others, which hold many crashes
-      # each, show what a crash dump does.
+      # each, show what a crash dump does. No program with runtime async makes one.
       - name: Generate crash dumps
         run: >-
           dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
@@ -512,7 +512,7 @@ jobs:
           crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot
           crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot
           crash-shapes-debug-moved crash-shapes-release-moved crash-shapes-optimized-moved crash-shapes-hot-moved
-          crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard
+          ${{ matrix.framework != 'net11.0-runtime-async' && 'crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard' || '' }}
 
       - name: Check what was null or zero, in how many objects, and which code sets and uses it, against the labels
         run: >-
