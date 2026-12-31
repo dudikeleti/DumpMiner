@@ -88,7 +88,7 @@ public sealed class FieldRecordsTests
         IDataReader memory = runtime.DataTarget.DataReader;
         HashSet<ulong> ofObjects = [.. runtime.Heap.EnumerateObjects(carefully: true).Select(static o => o.Type?.MethodTable ?? 0)];
         System.Text.StringBuilder text = new();
-        int wrong = 0, all = 0, wrongUsed = 0;
+        int wrong = 0, all = 0, wrongUsed = 0, shown = 0;
         foreach (ulong table in ofObjects.Concat(runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(static t => t.MethodTable)).Distinct())
         {
             if (runtime.GetTypeByMethodTable(table) is not { } type || DacProcess.MethodTableAt(library, table) is not { } known)
@@ -107,7 +107,7 @@ public sealed class FieldRecordsTests
 
             wrong++;
             wrongUsed += ofObjects.Contains(table) ? 1 : 0;
-            if (wrong <= 14)
+            if (!ofObjects.Contains(table) && shown++ < 14)
             {
                 text.AppendLine($"## {type.Name} at {table:x} used {ofObjects.Contains(table)} base {type.BaseType?.Name ?? "none"} parent {known.Parent:x} raw flags {memory.Read<ulong>(table):x} {memory.Read<ulong>(table + 8):x} parent word {memory.ReadPointer(table + 16):x} -> {memory.ReadPointer(memory.ReadPointer(table + 16) & ~3UL):x} module {memory.ReadPointer(table + 24):x} written {memory.ReadPointer(table + 32):x} class {Class(table):x} -> {memory.ReadPointer(Class(table) & ~3UL):x}");
                 text.AppendLine($"   {known.InstanceFields} instance {known.StaticFields} static, first {known.FirstField:x}; {string.Join(", ", type.Fields.Select(f => (f.ContainingType == type ? "" : "^") + f.Name))} | {string.Join(", ", type.StaticFields.Select(static f => f.Name))}");
