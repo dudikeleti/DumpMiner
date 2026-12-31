@@ -101,7 +101,7 @@ internal sealed class TimerLeakRule : IRule
                 (var running, 0) => $"{Count(running)} {(running == 1 ? "timer is" : "timers are")} running, and none is a periodic timer that the program holds.",
                 _ => $"No periodic timers alone keep {Count(MinObjects)} objects of one type alive that nothing in use references and whose timers nothing in use can stop; {Count(found.Timers)} periodic {(found.Timers == 1 ? "timer" : "timers")} checked.",
             };
-            return new RuledOut(queues.Complete ? message : $"{message} {Incomplete}") { EvidenceIds = gapIds };
+            return queues.Complete ? new RuledOut(message) { EvidenceIds = gapIds } : new Inconclusive(OutcomeReason.DumpDamaged, $"{message} {Incomplete}") { EvidenceIds = gapIds };
         }
 
         ILookup<(int, int), ulong> queueOf = found.Repeated.Calls.ToLookup(static c => (c.Handler.List, c.Handler.Item), static c => c.Queue);

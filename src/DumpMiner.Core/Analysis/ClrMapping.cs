@@ -114,7 +114,7 @@ internal static class ClrMapping
             FaultingValue = valueOf?.Invoke(exception),
             KeptStack = KeptStacks.Read(exception),
             InnerExceptionCount = KeptStacks.InnerExceptions(exception) is > 1 and var count ? count : null,
-            InnerException = exception.Inner is { } inner && depth < MaxInnerExceptionDepth ? Exception(inner, dac, valueOf, depth + 1) : null,
+            InnerException = exception.Held is { } inner && depth < MaxInnerExceptionDepth ? Exception(inner, dac, valueOf, depth + 1) : null,
         };
     }
 

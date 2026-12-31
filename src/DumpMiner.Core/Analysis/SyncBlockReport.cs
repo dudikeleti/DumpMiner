@@ -273,7 +273,10 @@ public sealed class SyncBlockTable
                 dump,
                 read.IsDamaged ? OutcomeReason.DumpDamaged : null,
                 SyncBlockSource.DataAccessLibrary,
-                read.Entries.Select(b => (FromLibrary(runtime, threads, b, described.GetValueOrDefault(b.Index)), b.Free ? 0 : b.Object))) { Library = read };
+                read.Entries.Select(b => (FromLibrary(runtime, threads, b, described.GetValueOrDefault(b.Index)), b.Free ? 0 : b.Object)))
+            {
+                Library = read,
+            };
         }
 
         if (SyncTable.TryRead(runtime) is { } descriptor)

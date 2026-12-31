@@ -337,6 +337,12 @@ public sealed class RuleContext
     public Inconclusive? HeapShortfall(HeapAccess access) =>
         (HeapState with { Damage = null }).Shortfall(access) is { } code ? new Inconclusive(code, Sentence(HeapState.Explain(code))) : null;
 
+    /// <summary>
+    /// Returns the result for a rule that says how many of all objects are so, which a damaged heap cannot tell, or null when
+    /// no object is lost.
+    /// </summary>
+    internal Inconclusive? LostObjects() => HeapState.Damage is null ? null : Damage();
+
     // What a damaged dump lost, as a sentence, when a finding of this rule can rest on its absence. What missing stacks leave
     // open a rule says itself, with HeapFindings.DoubtGivenStackGaps.
     private string? LostOfFindings() => HeapState.Damage switch

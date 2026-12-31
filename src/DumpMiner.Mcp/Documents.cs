@@ -1030,10 +1030,10 @@ public sealed record ThreadPoolView
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete; partial when the queues were not read, or another runtime in the dump could not be opened; failed when no runtime could be opened.</summary>
+    /// <summary>Complete; partial when the queues were not read, a damaged dump lost a part of them, or another runtime in the dump could not be opened; failed when no runtime could be opened.</summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the queues, or nothing, were read, such as <c>heap-not-in-dump</c>; null when all was read.</summary>
+    /// <summary>Why nothing, no queue or not all of them were read, such as <c>heap-not-in-dump</c> or <c>dump-damaged</c>; null when all was read.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The runtime's counters of the pool's workers, as SOS's <c>threadpool</c> prints them; null when the runtime shows none.</summary>

@@ -13,7 +13,7 @@ internal static class ThreadPoolQueue
 {
     /// <summary>
     /// The number of queued work items: 0 when the pool was never used, and null when the dump does not show the
-    /// queues, as for .NET Framework, or when their fields are not the ones this reader knows.
+    /// queues, as for .NET Framework, or lacks a part of them, or when their fields are not the ones this reader knows.
     /// </summary>
-    public static long? CountQueuedWorkItems(ClrRuntime runtime) => WorkQueues.Read(runtime, CancellationToken.None)?.Count;
+    public static long? CountQueuedWorkItems(ClrRuntime runtime) => WorkQueues.Read(runtime, CancellationToken.None) is { LacksItems: false } queues ? queues.Count : null;
 }

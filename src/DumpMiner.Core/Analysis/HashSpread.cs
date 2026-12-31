@@ -11,7 +11,8 @@ namespace DumpMiner.Analysis;
 /// <param name="Keys">How many keys were read: all of the table's, up to <see cref="MaxKeys"/>.</param>
 /// <param name="HashCodes">How many different hash codes they have.</param>
 /// <param name="Sharing">How many of the keys have the same hash code as a key, itself included, on average over the keys.</param>
-internal readonly record struct HashSpread(int Keys, int HashCodes, double Sharing)
+/// <param name="LacksKeys">Whether keys that a damaged dump lost were left out.</param>
+internal readonly record struct HashSpread(int Keys, int HashCodes, double Sharing, bool LacksKeys = false)
 {
     /// <summary>The keys that are read of one table.</summary>
     internal const int MaxKeys = 1 << 20;
@@ -32,8 +33,15 @@ internal readonly record struct HashSpread(int Keys, int HashCodes, double Shari
     {
         Dictionary<uint, int> codes = [];
         int keys = 0;
-        foreach (uint code in Codes(table))
+        int lost = 0;
+        foreach (uint? read in Codes(table))
         {
+            if (read is not { } code)
+            {
+                lost++;
+                continue;
+            }
+
             CollectionsMarshal.GetValueRefOrAddDefault(codes, code, out _)++;
             if (++keys == MaxKeys)
             {
@@ -51,14 +59,16 @@ internal readonly record struct HashSpread(int Keys, int HashCodes, double Shari
             }
         }
 
-        return keys == 0 ? null : Of(codes.Values, keys);
+        // One key can be a zero with a hash code of zero, in an entry that is all zeros.
+        return keys + lost == 0 ? null : Of(codes.Values, keys) with { LacksKeys = lost > 1 };
     }
 
     /// <summary>The spread of <paramref name="keys"/> keys, given how many of them have each hash code.</summary>
     internal static HashSpread Of(IReadOnlyCollection<int> perCode, int keys) =>
-        new(keys, perCode.Count, perCode.Sum(static n => (double)n * n) / keys);
+        new(keys, perCode.Count, perCode.Sum(static n => (double)n * n) / Math.Max(1, keys));
 
-    private static IEnumerable<uint> Codes(ClrObject table) => table.Type?.DisplayName switch
+    // The hash code of each key; null for one whose place reads as zeros, as where a damaged dump lost it.
+    private static IEnumerable<uint?> Codes(ClrObject table) => table.Type?.DisplayName switch
     {
         { } name when name.StartsWith($"{ConcurrentDictionary}<", StringComparison.Ordinal) => CodesOfNodes(table),
         not null when ClrCollections.Layout(table.Type) is { Kind: CollectionKind.Dictionary or CollectionKind.HashSet } layout => CodesOfEntries(table, layout),
@@ -66,7 +76,7 @@ internal readonly record struct HashSpread(int Keys, int HashCodes, double Shari
     };
 
     // Entries are structs side by side in an array. A place that a removed key left has a Next below -1, the end of a chain.
-    private static IEnumerable<uint> CodesOfEntries(ClrObject table, CollectionLayout layout)
+    private static IEnumerable<uint?> CodesOfEntries(ClrObject table, CollectionLayout layout)
     {
         if (layout.Storage.ReadObject(table.Address, interior: false) is not { IsValid: true, Type: { IsArray: true, ComponentSize: > 0 and var size, ComponentType: { } entry } } entries
             || Offset(entry, "hashCode", "HashCode") is not { } code || Offset(entry, "next", "Next") is not { } next)
@@ -79,13 +89,13 @@ internal readonly record struct HashSpread(int Keys, int HashCodes, double Shari
         {
             if (MemoryMarshal.Read<int>(element.Span[next..]) >= -1)
             {
-                yield return MemoryMarshal.Read<uint>(element.Span[code..]);
+                yield return element.Span.ContainsAnyExcept((byte)0) ? MemoryMarshal.Read<uint>(element.Span[code..]) : null;
             }
         }
     }
 
     // Each bucket refers to the first node of a chain.
-    private static IEnumerable<uint> CodesOfNodes(ClrObject table)
+    private static IEnumerable<uint?> CodesOfNodes(ClrObject table)
     {
         if (!table.TryReadObjectField("_tables", out ClrObject tables) || !tables.IsValid || !tables.TryReadObjectField("_buckets", out ClrObject buckets)
             || buckets is not { IsValid: true, Type: { IsArray: true, ComponentSize: var size } } || size != buckets.Type.Heap.Runtime.DataTarget.DataReader.PointerSize)
@@ -116,6 +126,12 @@ internal readonly record struct HashSpread(int Keys, int HashCodes, double Shari
 
                 if (!memory.Read(code.GetAddress(node), out uint value))
                 {
+                    break;
+                }
+
+                if (!memory.ReadPointer(node, out ulong methodTable) || methodTable == 0)
+                {
+                    yield return null;
                     break;
                 }
 

@@ -19,6 +19,7 @@ internal sealed class DeadlockRule : IRule
         Problem = "deadlock",
         Cost = RuleCost.Stacks,
         HeapAccess = HeapAccess.Objects,
+        ReadsWaits = true,
         Description =
             "Reports threads that wait for each other in a cycle, so that none of them can continue. A thread can wait "
             + "for a lock that another one holds: Monitor, which the C# lock statement uses, System.Threading.Lock and, on "
@@ -226,7 +227,7 @@ internal sealed class DeadlockRule : IRule
 
         if (locks.Locks.Count == 0)
         {
-            return new RuledOut(reason) { Notable = notable };
+            return new RuledOut(reason) { Notable = notable, RestsOnObjects = notable is not null };
         }
 
         string tableId = context.AddEvidence(new LockTableEvidence
@@ -234,7 +235,7 @@ internal sealed class DeadlockRule : IRule
             Title = RuleSupport.Count(locks.Locks.Count, "lock that threads wait for", "locks that threads wait for"),
             Locks = [.. locks.Locks.Select(l => l.ToEntry())],
         });
-        return new RuledOut(reason) { Notable = notable, EvidenceIds = [tableId] };
+        return new RuledOut(reason) { Notable = notable, RestsOnObjects = notable is not null, EvidenceIds = [tableId] };
     }
 
     /// <summary>

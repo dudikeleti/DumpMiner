@@ -32,10 +32,14 @@ internal static class ExceptionStack
     /// <summary>
     /// The frames that an exception was thrown through, innermost first, as ClrMD reads them. Since .NET 9, the array of an
     /// exception that went through a method which can be collected, such as a compiled expression, is inside another one that
-    /// keeps those methods alive, and ClrMD then finds no frames.
+    /// keeps those methods alive, and ClrMD then finds no frames. It fails on an array that a damaged dump lost.
     /// </summary>
-    public static IEnumerable<ClrStackFrame> Frames(ClrException exception) =>
-        Trace(exception) is (_, true) ? Frames(exception, Recorded(exception)) : exception.EnumerateExceptionStackTrace();
+    public static IEnumerable<ClrStackFrame> Frames(ClrException exception) => Trace(exception) switch
+    {
+        null => [],
+        (_, true) => Frames(exception, Recorded(exception)),
+        _ => exception.EnumerateExceptionStackTrace(),
+    };
 
     /// <summary>The frames in the array of an exception of .NET 9 or later.</summary>
     /// <param name="exception">The exception.</param>
@@ -166,7 +170,7 @@ internal static class ExceptionStack
     // frames' dynamic methods alive, and whether it is that one.
     private static (ClrArray Frames, bool IsKept)? Trace(ClrException exception)
     {
-        if (!exception.Type.Heap.GetObject(exception.Address).TryReadObjectField("_stackTrace", out ClrObject trace) || trace.IsNull || !trace.IsArray)
+        if (!exception.Type.Heap.GetObject(exception.Address).TryReadObjectField("_stackTrace", out ClrObject trace) || trace is not { IsValid: true, IsArray: true })
         {
             return null;
         }

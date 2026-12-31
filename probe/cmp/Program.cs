@@ -10,6 +10,22 @@ using Microsoft.Diagnostics.Runtime;
 string dump = args[0], cli = args[1];
 int size = int.Parse(args[2]), seed = int.Parse(args[3]), atOnce = int.Parse(args[4]);
 string name = Path.GetFileName(Path.GetDirectoryName(Path.GetFullPath(dump))!);
+// With PAGES=1 only the pages are listed; with KEEP=<path>, HOLES=<n> and COPY=<i> only that copy is written.
+if (Environment.GetEnvironmentVariable("PAGES") is not null)
+{
+    Console.WriteLine(string.Join(' ', Pages().Select(static p => $"{p:x}")));
+    return;
+}
+
+if (Environment.GetEnvironmentVariable("KEEP") is { } keepAt)
+{
+    (ulong Start, ulong End) hole = Holes(int.Parse(Environment.GetEnvironmentVariable("HOLES")!))[int.Parse(Environment.GetEnvironmentVariable("COPY")!)];
+    File.Copy(dump, keepAt, overwrite: true);
+    DumpMemory.Zero(keepAt, hole.Start, hole.End);
+    Console.WriteLine($"{hole.Start:x} {hole.End:x} {hole.End - hole.Start}");
+    return;
+}
+
 (int _, JsonElement? whole, string error) = Analyze(dump);
 if (whole is not { } b)
 {
@@ -43,16 +59,6 @@ double[] tails = holes == 0 ? [] : [0.2, 0.4, 0.55, 0.7, 0.8, 0.9, 0.95, 0.98];
 if (holes > 0)
 {
     groups = [.. Enumerable.Range(0, holes + tails.Length).Select(static i => new[] { (ulong)i })];
-}
-
-// With KEEP=<path> and COPY=<n> only that copy is written.
-if (Environment.GetEnvironmentVariable("KEEP") is { } keepAt)
-{
-    (ulong Start, ulong End) hole = stretches[int.Parse(Environment.GetEnvironmentVariable("COPY")!)];
-    File.Copy(dump, keepAt, overwrite: true);
-    DumpMemory.Zero(keepAt, hole.Start, hole.End);
-    Console.WriteLine($"{hole.Start:x} {hole.End:x} {hole.End - hole.Start}");
-    return;
 }
 
 var outcomes = new ConcurrentDictionary<string, int>();

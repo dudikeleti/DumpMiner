@@ -11,8 +11,8 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   XUNIT_PRINT_MAX_STRING_LENGTH: 0
-  TURN: 0
-  SEED: 1
+  TURN: 1
+  SEED: 2
 
 jobs:
   compare:

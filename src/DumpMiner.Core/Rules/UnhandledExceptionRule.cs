@@ -83,7 +83,7 @@ internal sealed class UnhandledExceptionRule : IRule
         });
         if (thread is null || context.ExceptionOf(thread) is not { } exception)
         {
-            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, which was not throwing a managed exception."))
+            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, {(thread is { LostItsException: true } ? CrashText.HeldLostException : "which was not throwing a managed exception")}."))
             {
                 EvidenceIds = [crashId],
             };

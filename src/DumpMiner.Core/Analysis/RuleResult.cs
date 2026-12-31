@@ -45,6 +45,12 @@ public sealed record RuledOut(string Reason)
     /// </summary>
     public string? Notable { get; init; }
 
+    /// <summary>
+    /// Whether an object that a damaged dump lost can be what hides the problem, although the rule costs less than a walk of
+    /// the heap, as where threads wait for a lock whose owner waits for a task.
+    /// </summary>
+    internal bool RestsOnObjects { get; init; }
+
     /// <summary>Evidence of what was examined.</summary>
     public IReadOnlyList<string> EvidenceIds { get; init; } = [];
 

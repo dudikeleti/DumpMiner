@@ -58,11 +58,14 @@ internal sealed class HashCollisionsRule : IRule
         var collections = new CollectionReader(context.Runtime.Heap);
         List<Table> colliding = [];
         int large = 0;
+        bool lacksKeys = false;
         foreach (Table table in Tables(context, heap, collections))
         {
             cancellationToken.ThrowIfCancellationRequested();
             large++;
-            if (HashSpread.Read(table.Object, cancellationToken) is { Sharing: > MinSharing } spread)
+            HashSpread? read = HashSpread.Read(table.Object, cancellationToken);
+            lacksKeys |= read is { LacksKeys: true };
+            if (read is { Sharing: > MinSharing } spread)
             {
                 colliding.Add(table with { Spread = spread });
             }
@@ -70,9 +73,12 @@ internal sealed class HashCollisionsRule : IRule
 
         if (colliding.Count == 0)
         {
-            return new RuledOut(large == 0
+            string none = large == 0
                 ? $"No live dictionary or set has {Count(MinKeys)} or more keys."
-                : $"In none of the {Count(large)} live {(large == 1 ? "dictionary or set" : "dictionaries and sets")} with {Count(MinKeys)} or more keys does a key share its hash code with {MinSharing} others.");
+                : $"In none of the {Count(large)} live {(large == 1 ? "dictionary or set" : "dictionaries and sets")} with {Count(MinKeys)} or more keys does a key share its hash code with {MinSharing} others.";
+            return lacksKeys
+                ? new Inconclusive(OutcomeReason.DumpDamaged, $"{none} This does not rule the problem out, because the dump is damaged: some of the keys read as zeros.")
+                : new RuledOut(none);
         }
 
         // A table that a thread works with tells more than a larger one at rest.

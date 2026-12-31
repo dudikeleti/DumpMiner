@@ -112,6 +112,9 @@ internal static class CrashText
         return thrown.ThrownAt is null ? $"{type}, thrown by {thrown.Module}" : type;
     }
 
+    /// <summary>What a sentence says of a thread whose exception a damaged dump lost, after its name and a comma.</summary>
+    public const string HeldLostException = "which held an exception that the dump lost, most likely the one that ended the process";
+
     /// <summary>The thread in hex, as the thread views and debuggers show OS thread IDs: "OS thread 0x3b41".</summary>
     public static string OSThread(uint id) => string.Create(CultureInfo.InvariantCulture, $"OS thread 0x{id:x}");
 
