@@ -170,12 +170,14 @@ public sealed class CorpusLabelTests
         }
 
         // .NET still lists the heap's segments in a minidump; what is missing is the objects in them. A few heap
-        // pages can still be there, so a heap walk may find a handful of objects (one of 5,025 in slow-finalizer).
+        // pages can still be there, so a heap walk may find a handful of objects (one of 5,025 in slow-finalizer), and one page
+        // of 16 KB on a Mac can hold more than a tenth of a small scenario's (303 of 2,261 in finalizer-socket-answer).
         using var full = corpusCase.Open();
         using var mini = corpusCase.Open(variant.Path);
-        int inFull = ScenarioObjects(full);
-        int inMini = ScenarioObjects(mini);
-        Assert.True(inFull > 0 && inMini * 10 <= inFull, $"Scenario objects: {inMini} in the minidump, {inFull} in the full dump.");
+        int inFull = ScenarioObjects(full).Count();
+        ulong[] inMini = [.. ScenarioObjects(mini)];
+        int pages = inMini.DistinctBy(static o => o / (ulong)Environment.SystemPageSize).Count();
+        Assert.True(inFull > 0 && inMini.Length == 0, $"{corpusCase.Id} first {(inMini.Length > 0 ? inMini[0] % (ulong)Environment.SystemPageSize : 0):x} last {(inMini.Length > 0 ? inMini[^1] % (ulong)Environment.SystemPageSize : 0):x} Scenario objects: {inMini.Length} on {pages} pages in the minidump, {inFull} in the full dump.");
     }
 
     /// <summary>The thread pool's workers: its threads, without the ones it runs for itself, which never run a work item.</summary>
@@ -186,8 +188,8 @@ public sealed class CorpusLabelTests
                 or "System.Threading.PortableThreadPool+WaitThread.WaitThreadStart" or "System.Threading.PortableThreadPool+IOCompletionPoller.Poll")),
     ];
 
-    private static int ScenarioObjects(OpenDump dump) =>
-        dump.Heap.EnumerateObjects().Count(o => o.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
+    private static IEnumerable<ulong> ScenarioObjects(OpenDump dump) =>
+        dump.Heap.EnumerateObjects().Where(static o => o.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true).Select(static o => o.Address);
 
     [Theory]
     [MemberData(nameof(Cases))]
