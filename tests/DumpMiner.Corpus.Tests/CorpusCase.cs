@@ -229,11 +229,15 @@ public sealed class CorpusCase
     /// Whether the dump can lack what the runtime keeps about the code that a thread runs. Up to .NET 10 a heap dump of
     /// Windows holds that for the methods that the runtime's own walk of the stacks lists, and for some others, but not for
     /// generic methods compiled while the process ran. The walk lists none of a thread that stopped in native code which
-    /// managed code called without a mark on the stack.
+    /// managed code called without a mark on the stack. It can also list none of one that stopped in managed code: the dump
+    /// then does not even hold the instruction that the thread stopped at.
     /// </summary>
     public static bool LacksItsCode(ClrThread thread) =>
         thread.Runtime.DataTarget.DataReader is WalkContextReader reader && reader.TargetPlatform == OSPlatform.Windows
-        && thread.Runtime.ClrInfo.Version.Major <= 10 && reader.ManagedCaller(thread.OSThreadId) is not null;
+        && thread.Runtime.ClrInfo.Version.Major <= 10 && (reader.ManagedCaller(thread.OSThreadId) is not null || LacksItsInstruction(reader, thread));
+
+    private static bool LacksItsInstruction(WalkContextReader memory, ClrThread thread) =>
+        ThreadRegisters.Pointers(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is { InstructionPointer: var next } && !memory.Read(next, out byte _);
 
     /// <summary>
     /// Where the machine code at an address starts when a method was compiled again into it before .NET 9; null for any

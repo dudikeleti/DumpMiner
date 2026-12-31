@@ -57,6 +57,9 @@ internal sealed record CodeMember
     /// <summary>Whether it only reads what the reference that it gets leads to, which the compiler writes in place of the call.</summary>
     public bool IsPlainRead => this is { Type: "System.Threading.Volatile", Name: "Read", IsField: false };
 
+    /// <summary>Whether it changes nothing where the reference that it gets leads to. Before .NET 8 the parameter of these methods is a plain "ref" too.</summary>
+    public bool OnlyReads => IsPlainRead || this is { Type: "System.Threading.Interlocked", Name: "Read", IsField: false };
+
     /// <summary>Whether the compiler has code of its own for a method that gives back a value or a reference to one, and writes it in place of the call also where it does not optimize.</summary>
     public bool IsIntrinsic => !IsField && (Type is "System.Threading.Volatile" or "System.Threading.Interlocked" or "System.Runtime.CompilerServices.Unsafe"
         || (Name == "get_Item" && Type is "System.Span<T>" or "System.ReadOnlySpan<T>"));
