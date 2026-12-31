@@ -322,7 +322,7 @@ already knows.
 | `no-runtime` | No .NET runtime in the dump could be opened. |
 | `heap-not-in-dump` | The dump does not hold the whole managed heap, or was written during a garbage collection, so a heap walk can miss objects or references. A new dump that includes the heap can decide. |
 | `heap-contents-partial` | A heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written. macOS dumps leave such pages out, so capturing the dump again does not help. |
-| `dump-damaged` | The dump opened, but part of what it should hold is lost: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts or the memory of their stacks. A file that was copied in part, or whose disk had an error, is like this. `message` says what is lost. Copying the file again from where it was written can help. |
+| `dump-damaged` | The dump opened, but part of what it should hold is lost: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, the memory of their stacks, or the runtime's records of a part of the heap or of the types of its own library. A file that was copied in part, or whose disk had an error, is like this. `message` says what is lost. Copying the file again from where it was written can help. |
 | `image-not-found` | On `inconclusive`: neither the dump nor this machine has a file of the program, whose code or names the rule reads to tell a problem from what is no problem; `message` names the file. `--program` names the folder with the program's files. DM0003, DM0004, DM0005, DM0006, DM0010, DM0014, DM0015, DM0016, DM0100 and DM0105 can give it, and any other rule when a file of .NET itself is missing, by whose names it goes. |
 | `memory-map-not-in-dump` | The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump that includes the heap can decide. |
 | `memory-not-in-dump` | The dump leaves out the process's private memory, such as a Linux or macOS dump written without the heap. A dump that includes the heap can decide. |
@@ -362,7 +362,8 @@ totals over part of the heap would mislead.
 A dump can also hold all of the heap by its own lists, and still have lost part of
 it: a file that was copied in part reads as zeros where the copy left something
 out. `managedHeapWalkable` does not tell, since only a walk of the heap finds it.
-Where the runtime's record of a type is lost, no object of that type can be read either.
+Where the runtime's record of a type is lost, no object of that type can be read either,
+and where its record of a part of the heap is lost, none in that part or in those behind it.
 Each rule that walks the heap then gives `dump-damaged`, and so do the reports that
 count its objects, such as `types` and `retained`. One loss has no trace: where a
 reference reads as null although it was not, as in a static field, nothing shows that

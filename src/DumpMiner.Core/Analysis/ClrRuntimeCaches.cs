@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -125,7 +126,7 @@ internal static class ClrRuntimeCaches
         ClrArray array = buckets.AsArray();
         for (int i = 0; i < array.Length && max > 0; i++)
         {
-            if (array.GetStructValue(i).ReadObjectField("val") is { IsValid: true, Type: not null } value)
+            if (array.ObjectIn(i, "val") is { IsValid: true, Type: not null } value)
             {
                 max--;
                 yield return value;

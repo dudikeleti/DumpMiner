@@ -76,7 +76,7 @@ internal static class ClrDelegates
         bool wrapped = list.Array.Type?.DisplayName == WrapperArray;
         for (int i = offset; i < list.Count; i++)
         {
-            yield return (i, wrapped ? array.GetStructValue(i).ReadObjectField("Value") : array.GetObjectValue(i));
+            yield return (i, wrapped ? array.ObjectIn(i, "Value") : array.GetObjectValue(i));
         }
     }
 

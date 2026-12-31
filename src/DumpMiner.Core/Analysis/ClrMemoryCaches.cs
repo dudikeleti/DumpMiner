@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -124,7 +125,7 @@ internal static class ClrMemoryCaches
         int read = 0;
         for (int i = 0; i < array.Length && read < max; i++)
         {
-            ClrObject node = wrapped ? array.GetStructValue(i).ReadObjectField("_node") : array.GetObjectValue(i);
+            ClrObject node = wrapped ? array.ObjectIn(i, "_node") : array.GetObjectValue(i);
             for (int depth = 0; node.IsValid && depth < 1_000 && read < max; depth++)
             {
                 if (Field(node, "_value", "m_value") is { } value)

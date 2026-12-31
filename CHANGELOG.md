@@ -383,6 +383,16 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - In a damaged dump that lacks the runtime's record of a type, no object of the type can be
   read, nor what only such objects hold. The reports of the heap were still called complete,
   so a leak of such objects was ruled out. They are partial now, as with other damage.
+- In a damaged dump that lacks one type of the runtime's own library, ClrMD did not find the
+  types that the library lists behind it, such as that of the thread pool. DM0007 then said
+  that no work item waits, `threadpool` showed empty queues, and `timers` no timer. The types
+  behind it are now found, and where the lost type is one that a check needs, the check says
+  that it cannot decide.
+- In a damaged dump that lacks the type that all structs derive from, DumpMiner read an array
+  of structs as one of references, and only its first part. What the rest held looked like
+  garbage, so DM0101 and DM0102 could rule out what they find in the whole dump.
+- In a damaged dump that lacks one of the garbage collector's records, most of the heap could
+  be missing, and the reports called themselves complete. They are partial now.
 - When only a GC handle led to a collection, DM0101 named the collection's type in its
   message but not among the finding's subjects. DumpMiner looks there for the names that
   it hides from a model when they read like instructions.

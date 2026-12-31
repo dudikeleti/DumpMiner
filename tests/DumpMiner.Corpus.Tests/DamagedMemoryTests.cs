@@ -27,6 +27,14 @@ public sealed class DamagedMemoryTests
 
     public static TheoryData<string> Deadlocks => Cases("deadlock");
 
+    /// <summary>Work waits in the thread pool's queues, and the pool's threads are blocked.</summary>
+    public static TheoryData<string> BusyPools => [.. CorpusCase.IdsOf("sync-over-async"), .. CorpusCase.IdsOf("sleeping-pool")];
+
+    public static TheoryData<string> RunningTimers => Cases("timer-leak");
+
+    /// <summary>What is kept is in arrays, one of them of structs.</summary>
+    public static TheoryData<string> KeptArrays => Cases("generic-static-caches");
+
     /// <summary>A collection ran right before the dump, so the threads have taken little memory since.</summary>
     public static TheoryData<string> CollectedHeaps => Cases("finalizer-touched-cache");
 
@@ -356,6 +364,119 @@ public sealed class DamagedMemoryTests
             static r => Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (r.Outcome, r.ReasonCode)));
     }
 
+    /// <summary>
+    /// The runtime's library goes through the types of a module in one call, which ends at the first one that the dump lacks. The
+    /// type of the thread pool is behind it, and without that the pool's queues looked empty.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BusyPools))]
+    public void Types_behind_a_lost_one_are_found(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] types;
+        using (OpenDump whole = corpusCase.Open())
+        {
+            types = [.. whole.Runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap().Select(static t => t.MethodTable)];
+        }
+
+        (AnalysisReport report, ulong[] found) = OnDamaged(corpusCase, copy => DumpMemory.Hide(copy, [Word(types[0])]), copy =>
+        {
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            ClrModule library = session.Runtime!.CoreLibrary!;
+            Assert.True(FieldRecords.LacksTypes(library));
+            return (AnalysisOf(copy, corpusCase), library.EnumerateTypeDefToMethodTableMap().Select(static t => t.MethodTable).ToArray());
+        });
+
+        Assert.Equal(types.Skip(1), found);
+        Assert.Single(report.Findings, static f => f.RuleId == "DM0007");
+    }
+
+    /// <summary>The same where the lost type is the one that leads to the queues: whether work waits is not known then.</summary>
+    [Theory]
+    [MemberData(nameof(BusyPools))]
+    public void Queues_that_a_lost_type_leads_to_are_not_empty(string id) => WithoutType(id, "System.Threading.ThreadPool", (runtime, report, _) =>
+    {
+        Assert.Null(WorkQueues.Read(runtime, Cancellation));
+        var starvation = Assert.Single(report.Rules, static r => r.RuleId == "DM0007");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (starvation.Outcome, starvation.ReasonCode));
+    });
+
+    [Theory]
+    [MemberData(nameof(RunningTimers))]
+    public void Timers_that_a_lost_type_leads_to_are_not_gone(string id) => WithoutType(id, "System.Threading.TimerQueue", (runtime, report, _) =>
+    {
+        Assert.Equal((0, false), ClrTimers.Read(runtime, Cancellation) is { } timers ? (timers.Count, timers.Complete) : default);
+        Assert.Empty(report.Findings);
+        var leak = Assert.Single(report.Rules, static r => r.RuleId == "DM0105");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (leak.Outcome, leak.ReasonCode));
+    });
+
+    /// <summary>
+    /// ClrMD takes every struct for a class where the dump lost what the runtime keeps of System.ValueType, and an array of structs
+    /// for one of references. Without the method table of that type as well, no struct is known, nor an array of them.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(KeptArrays))]
+    public void Structs_of_an_array_are_read_without_the_base_type_of_all_structs(string id)
+    {
+        string[] whole = Findings(AnalysisOf(CorpusCase.Load(id).DumpPath, CorpusCase.Load(id)));
+
+        WithoutType(id, "System.ValueType", (_, report, hasTable) =>
+        {
+            Assert.Equal(hasTable ? whole : [], Findings(report));
+            Assert.All(report.Rules, static r => Assert.Contains(r.Outcome, (RuleOutcome[])[RuleOutcome.Found, RuleOutcome.Inconclusive]));
+        });
+
+        static string[] Findings(AnalysisReport report) => [.. report.Findings.Select(static f => $"{f.RuleId}: {f.Message.Text}")];
+    }
+
+    // Without the record of a type that its method table refers to, the library lists the type, and says nothing else of it.
+    private static void WithoutType(string id, string name, Action<ClrRuntime, AnalysisReport, bool> check)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong type, ofClass;
+        using (OpenDump whole = corpusCase.Open())
+        {
+            type = whole.Runtime.BaseClassLibrary.GetTypeByName(name)!.MethodTable;
+            ofClass = DacProcess.MethodTableAt(FieldRecords.LibraryOf(whole.Runtime), type)!.Class;
+        }
+
+        foreach (ulong lost in (ulong[])[type, ofClass])
+        {
+            OnDamaged(corpusCase, copy => DumpMemory.Hide(copy, [Word(lost)]), copy =>
+            {
+                using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+                Assert.True(FieldRecords.LacksTypes(session.Runtime!.CoreLibrary!));
+                check(session.Runtime!, AnalysisOf(copy, corpusCase), lost != type);
+                return true;
+            });
+        }
+    }
+
+    /// <summary>One record of the garbage collector leads to the next, so without one most of the heap can be missing.</summary>
+    [Theory]
+    [MemberData(nameof(KeptArrays))]
+    public void A_heap_is_not_small_when_the_record_of_a_part_of_it_is_lost(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong segment;
+        using (OpenDump whole = corpusCase.Open())
+        {
+            Assert.False(DacProcess.LacksSegments(whole.Runtime.Heap));
+            segment = whole.Runtime.Heap.Segments.MaxBy(static s => s.Length)!.Address;
+        }
+
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, [Word(segment)]));
+
+        Assert.Equal(AnalysisStatus.Partial, report.Status);
+        Assert.All(
+            report.Rules.Where(static r => r.RuleId is "DM0100" or "DM0101" or "DM0102"),
+            static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (r.RuleId, r.Outcome, r.ReasonCode)));
+    }
+
     /// <summary>An object that the process itself overwrote is no part that the file lost: the rest of the heap can be read.</summary>
     [Theory]
     [MemberData(nameof(Leaks))]
@@ -521,6 +642,8 @@ public sealed class DamagedMemoryTests
 
         Assert.All(report.Rules, static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive), (r.RuleId, r.Outcome)));
     }
+
+    private static (ulong Start, ulong End) Word(ulong address) => (address, address + sizeof(ulong));
 
     private static (ulong Start, ulong End) PagesOf(ulong start, ulong end) => (start & ~(PageSize - 1), (end + PageSize - 1) & ~(PageSize - 1));
 

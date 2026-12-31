@@ -78,7 +78,7 @@ internal static class ClrTimers
 
         if (library.GetTypeByName(QueueType) is not { } queueType)
         {
-            return new TimerQueues([], Complete: true);
+            return new TimerQueues([], Complete: !FieldRecords.LacksTypes(library));
         }
 
         if ((queueType.GetStaticFieldByName("<Instances>k__BackingField") ?? queueType.GetStaticFieldByName("s_queue")) is not { IsObjectReference: true } field)
@@ -89,8 +89,14 @@ internal static class ClrTimers
         var walk = new Walk(cancellationToken);
         foreach (ClrAppDomain domain in runtime.AppDomains)
         {
-            if (!field.IsInitialized(domain) || field.ReadObject(domain) is not { IsValid: true } instances)
+            if (!field.IsInitialized(domain) || field.ReadObject(domain) is not { IsNull: false } instances)
             {
+                continue;
+            }
+
+            if (!instances.IsValid)
+            {
+                walk.Complete = false;
                 continue;
             }
 
@@ -101,6 +107,7 @@ internal static class ClrTimers
                 ClrObject queue = queues![index];
                 if (!queue.IsValid)
                 {
+                    walk.Complete &= queue.IsNull;
                     continue;
                 }
 

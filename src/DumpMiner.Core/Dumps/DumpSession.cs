@@ -238,11 +238,19 @@ public sealed partial class DumpSession : IDisposable
                 }
             }
 
+            FieldRecords? fields = null;
             if (kept is not null)
             {
                 // Now also the assemblies that the dump does not list, as one of macOS does not.
                 files.SetDump(installations, DumpModules.Images(target.DataReader, kept), target.DataReader.Read);
                 StaticFlags.Assume(kept);
+
+                // Before ClrMD asks for the types of a module or for the fields of a type, which it does once.
+                fields = FieldRecords.Read(kept);
+                if (fields is not null)
+                {
+                    owned.Add(fields);
+                }
             }
 
             var dump = new DumpSummary(fullPath, os, target.DataReader.Architecture.ToString(), runtimes)
@@ -251,12 +259,6 @@ public sealed partial class DumpSession : IDisposable
                 EntryAssembly = DumpOrigin.EntryAssembly(target, kept),
             };
             var session = new DumpSession(dump, kept?.DataTarget ?? target, kept, keptDac, options.VerifyDacSignature, files, map, owned);
-            FieldRecords? fields = kept is null ? null : FieldRecords.Read(kept);
-            if (fields is not null)
-            {
-                owned.Add(fields);
-            }
-
             if (kept is not null)
             {
                 MetadataNames.Add(session, kept);

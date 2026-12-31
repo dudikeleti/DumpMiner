@@ -247,7 +247,7 @@ public sealed class TimerSnapshot
 
         if (!queues.Complete)
         {
-            notes.Add("A list of timers led to something other than a timer, or back to a timer already read, as in a damaged dump; the timers before that point are listed.");
+            notes.Add("Some timers can be missing: the dump is damaged. It lacks the runtime's timer queues, or a list of timers led to something other than a timer or back to one already read; the timers before that point are listed.");
         }
 
         Func<ClrType, IEnumerable<TypeMethod>> methods = WorkItemCallback.AllMethods(session);
