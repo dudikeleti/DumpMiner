@@ -33,7 +33,7 @@ public sealed class MemberUsageTests
     public static TheoryData<string> Cases => CorpusCase.CrashIds("crash-usages-");
 
     // And a program of .NET Framework, whose own library is another one.
-    public static TheoryData<string> OneBuild => [.. CorpusCase.CrashIds("crash-usages-release"), .. CorpusCase.IdsOf("idle").Where(static id => id.EndsWith(".net48", StringComparison.Ordinal))];
+    public static TheoryData<string> OneBuild => [.. CorpusCase.CrashIds("crash-usages-release"), .. CorpusCase.IdsOf("wpf-sync-over-async").Where(static id => id.EndsWith(".net48", StringComparison.Ordinal))];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 

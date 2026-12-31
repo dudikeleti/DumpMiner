@@ -21,8 +21,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: win, part: net8.0, os: windows-latest, set: 1 }
-          - { what: win, part: net10.0, os: windows-latest, set: 1 }
           - { what: fw, part: net48 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -50,7 +48,7 @@ jobs:
         if: matrix.what == 'fw'
         shell: bash
         run: |
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/f" --framework net48 --scenario idle | cut -c1-120
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/f" --framework net48 --scenario type-layouts wpf-sync-over-async | cut -c1-120
           DUMPMINER_CORPUS="$RUNNER_TEMP/f" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class "*.MemberUsageReportTests" --filter-class "*.MemberUsageTests"
       - name: Compare runs of the hot shapes
         if: matrix.what == 'hot'

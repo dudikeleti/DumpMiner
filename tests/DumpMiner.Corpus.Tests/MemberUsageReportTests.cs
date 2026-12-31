@@ -20,7 +20,7 @@ public sealed class MemberUsageReportTests
 
     public static TheoryData<string> Cases => [.. CorpusCase.IdsOf("imported-order-crash")];
 
-    public static TheoryData<string> ReadByReferenceCases => [.. CorpusCase.IdsOf("closed-connections"), .. CorpusCase.IdsOf("idle").Where(static id => id.EndsWith(".net48", StringComparison.Ordinal))];
+    public static TheoryData<string> ReadByReferenceCases => [.. CorpusCase.IdsOf("closed-connections"), .. CorpusCase.IdsOf("type-layouts").Where(static id => id.EndsWith(".net48", StringComparison.Ordinal))];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
