@@ -110,11 +110,15 @@ public sealed class FieldRecordsTests
             ulong OwnerOf(ulong record) =>
                 memory.ReadPointer(record) is var owner && corpusCase.IsNetFramework && !memory.ReadPointer(owner, out _) ? record + owner : owner;
 
-            // The EEClass of a method table, or that of the method table it leads to.
+            // The EEClass of a method table, or that of the method table it leads to: with the mark 1, and in .NET Framework with 2, or
+            // with 3 by way of a cell.
             ulong? ClassOf(ulong methodTable) => !memory.ReadPointer(methodTable + 16 + (3 * pointer), out ulong leads) ? null
-                : (leads & 1) == 0 ? leads
-                : memory.ReadPointer((leads & ~1UL) + 16 + (3 * pointer), out ulong shared) ? shared
-                : null;
+                : (leads & 3) switch
+                {
+                    0 => leads,
+                    3 => memory.ReadPointer(leads & ~3UL, out ulong table) ? ClassOf(table) : null,
+                    _ => ClassOf(leads & ~3UL),
+                };
         }
     }
 
