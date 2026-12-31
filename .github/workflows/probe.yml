@@ -21,7 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: pages, os: macos-latest }
+          - { what: tests, part: net48, os: windows-latest, set: deadlock-three-way memory-shapes, filter: '*.Show_what_types_without_a_base_type_have' }
+          - { what: tests, part: net8.0, os: windows-latest, set: deadlock colliding-struct-keys colliding-hash-methods crash-shapes-release sync-over-async, filter: '*.NativeUnwindingTests.*' }
+          - { what: hold, part: net8.0, set: colliding-struct-keys }
+          - { what: hold, part: net8.0, set: colliding-hash-methods }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -40,16 +43,7 @@ jobs:
         shell: bash
         run: |
           dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework ${{ matrix.part }} --scenario ${{ matrix.set }} | cut -c1-120
-          DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method "${{ matrix.filter }}" --output Detailed --no-progress 2>&1 | cut -c1-400 | tail -60
-      - name: Count the objects of a scenario that a minidump holds
-        if: matrix.what == 'pages'
-        shell: bash
-        run: |
-          for r in 1 2 3 4 5 6 7 8; do for f in net10.0 net11.0; do
-            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework $f --scenario finalizer-socket-answer slow-finalizer > "$RUNNER_TEMP/g.txt"
-            DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method "*.Minidump_variant_has_the_threads_but_not_the_heap" --no-progress 2>&1 | grep -E "Scenario objects|total:|failed:" | cut -c1-200
-            rm -r "$RUNNER_TEMP/t"
-          done; done
+          DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method "${{ matrix.filter }}" --output Detailed --no-progress 2>&1 | cut -c1-3000 | tail -90
       - name: Show what Windows writes
         if: matrix.what == 'win'
         shell: bash
@@ -59,6 +53,12 @@ jobs:
           w() { echo "## $1 $2 $3"; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" $1 "$RUNNER_TEMP/$2/$3.${{ matrix.part }}/dump.dmp" 2>&1 | cut -c1-2500; }
           g a logged-exceptions failed-tasks-crash colliding-struct-keys; w exceptions a logged-exceptions | grep "clrmd -" | head -20; w inner a failed-tasks-crash; w run a colliding-struct-keys 0
           bash probe/win/loop.sh ${{ matrix.part }} 1800
+      - name: Make one dump again and again
+        if: matrix.what == 'hold'
+        shell: bash
+        run: |
+          dotnet build probe/win -c Release -o "$RUNNER_TEMP/l" -v q 2>&1 | grep -E " error |Elapsed" | head -3
+          bash probe/win/hold.sh ${{ matrix.part }} 1800 ${{ matrix.set }}
       - name: Compare the code of a program of .NET Framework
         if: matrix.what == 'fw'
         shell: bash

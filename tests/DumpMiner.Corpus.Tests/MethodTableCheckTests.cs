@@ -202,7 +202,7 @@ public sealed class MethodTableCheckTests
         CorpusCase corpusCase = CorpusCase.Load(id);
         IGrouping<ulong, ulong>[] chunks;
         ulong[] later;
-        ulong pointer, numbers;
+        ulong pointer, numbers, full;
         IGrouping<ulong, ulong>[] loaded = [];
         (ulong, ulong)[] changesOfLoaded = [];
         using (DumpSession session = Open(corpusCase))
@@ -211,15 +211,16 @@ public sealed class MethodTableCheckTests
             pointer = (ulong)memory.PointerSize;
             IGrouping<ulong, ulong>[] all = [.. Types(session.Runtime!).SelectMany(static t => t.Methods).Select(static m => m.MethodDesc).Where(static m => m != 0).Distinct()
                 .GroupBy(m => MethodTableCheck.ChunkOf(memory, m)!.Value).DistinctBy(c => memory.ReadPointer(c.Key))];
-            chunks = all[..3];
+            chunks = all[..4];
             later = [.. chunks[2].Where(m => memory.Read(m + 2, out byte index) && index != 0)];
             numbers = memory.ReadPointer(chunks[2].Key + (2 * pointer));
+            full = memory.ReadPointer(chunks[3].Key + (2 * pointer)) | (1UL << 32);
 
             // Since .NET 9 a chunk can have the module that loaded its methods, right behind them. This one says so, and has none there.
             if (new LibraryMemory(session.Runtime!).KeepsCodeData)
             {
                 HashSet<ulong> used = [.. Types(session.Runtime!).Select(static t => t.MethodTable), .. all.Select(static c => c.Key)];
-                loaded = [all[3..].First(c => !used.Contains(Behind(c.Key)))];
+                loaded = [all[4..].First(c => !used.Contains(Behind(c.Key)))];
                 changesOfLoaded = [(loaded[0].Key + (2 * pointer), memory.ReadPointer(loaded[0].Key + (2 * pointer)) | 0x8000_0000), (Behind(loaded[0].Key), 0)];
             }
 
@@ -228,9 +229,10 @@ public sealed class MethodTableCheckTests
 
         Assert.NotEmpty(later);
 
-        // No address leads to the first one's next chunk, the second one's is of another type, and the third one has room for the first of its methods alone.
-        WithChanges(corpusCase, [(chunks[0].Key + pointer, 1), (chunks[1].Key + pointer, chunks[2].Key), (chunks[2].Key + (2 * pointer), numbers & ~0xFFUL), .. changesOfLoaded],
-            runtime => Assert.Equal([.. chunks[0], .. chunks[1], .. later, .. loaded.SelectMany(static c => c)],
+        // No address leads to the first one's next chunk, the second one's is of another type, the third one has room for the first of its
+        // methods alone, and the fourth one's header has something where nothing is.
+        WithChanges(corpusCase, [(chunks[0].Key + pointer, 1), (chunks[1].Key + pointer, chunks[2].Key), (chunks[2].Key + (2 * pointer), numbers & ~0xFFUL), (chunks[3].Key + (2 * pointer), full), .. changesOfLoaded],
+            runtime => Assert.Equal([.. chunks[0], .. chunks[1], .. later, .. chunks[3], .. loaded.SelectMany(static c => c)],
                 chunks.Concat(loaded).SelectMany(static c => c).Where(m => ClrCode.MethodDescribedAt(runtime, m) is null)));
     }
 

@@ -184,12 +184,14 @@ public sealed class CorpusCase
 
     /// <summary>
     /// The dump's modules without their files, read from <paramref name="memory"/>, each as large as DumpMiner takes it for:
-    /// on Linux, ClrMD can take an assembly for so large that memory of the runtime after it is in it.
+    /// on Linux, ClrMD can take an assembly for so large that memory of the runtime after it is in it. With
+    /// <paramref name="files"/>, what the dump lacks comes from the files on this machine, as it does in DumpMiner: a dump of
+    /// Windows lacks how the functions of the runtime's own library are unwound.
     /// </summary>
-    internal NativeModuleSet NativeModules(ClrRuntime runtime, IDataReader memory)
+    internal NativeModuleSet NativeModules(ClrRuntime runtime, IDataReader memory, bool files = false)
     {
         DumpMemoryMap? map = DumpMemoryMap.Read(DumpPath);
-        return new([.. runtime.DataTarget.EnumerateModules()], memory, static _ => null, size: m => ModuleImage.Size(m, runtime.DataTarget.DataReader, map));
+        return new([.. runtime.DataTarget.EnumerateModules()], memory, m => files ? LoadedImageFile.Open(m.FileName) : null, size: m => ModuleImage.Size(m, runtime.DataTarget.DataReader, map));
     }
 
     public override string ToString() => Id;

@@ -77,6 +77,47 @@ public sealed class FieldRecordsTests
         Assert.Empty(lacking);
     }
 
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Show_what_types_without_a_base_type_have(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        ClrRuntime runtime = session.Runtime!;
+        nint library = FieldRecords.LibraryOf(runtime);
+        IDataReader memory = runtime.DataTarget.DataReader;
+        HashSet<ulong> ofObjects = [.. runtime.Heap.EnumerateObjects(carefully: true).Select(static o => o.Type?.MethodTable ?? 0)];
+        System.Text.StringBuilder text = new();
+        int wrong = 0, all = 0, wrongUsed = 0;
+        foreach (ulong table in ofObjects.Concat(runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(static t => t.MethodTable)).Distinct())
+        {
+            if (runtime.GetTypeByMethodTable(table) is not { } type || DacProcess.MethodTableAt(library, table) is not { } known)
+            {
+                continue;
+            }
+
+            all++;
+            int own = type.Fields.Count(f => f.ContainingType == type) + type.StaticFields.Length + type.ThreadStaticFields.Length;
+            ulong[] owners = [.. Enumerable.Range(0, own).Select(i => memory.ReadPointer(known.FirstField + (16 * (ulong)i)))];
+            ulong Class(ulong t) => memory.ReadPointer(t + 40);
+            if (known.FirstField == 0 || owners.All(o => Class(o) == Class(table)))
+            {
+                continue;
+            }
+
+            wrong++;
+            wrongUsed += ofObjects.Contains(table) ? 1 : 0;
+            if (wrong <= 14)
+            {
+                text.AppendLine($"## {type.Name} at {table:x} used {ofObjects.Contains(table)} base {type.BaseType?.Name ?? "none"} parent {known.Parent:x} raw flags {memory.Read<ulong>(table):x} {memory.Read<ulong>(table + 8):x} parent word {memory.ReadPointer(table + 16):x} -> {memory.ReadPointer(memory.ReadPointer(table + 16) & ~3UL):x} module {memory.ReadPointer(table + 24):x} written {memory.ReadPointer(table + 32):x} class {Class(table):x} -> {memory.ReadPointer(Class(table) & ~3UL):x}");
+                text.AppendLine($"   {known.InstanceFields} instance {known.StaticFields} static, first {known.FirstField:x}; {string.Join(", ", type.Fields.Select(f => (f.ContainingType == type ? "" : "^") + f.Name))} | {string.Join(", ", type.StaticFields.Select(static f => f.Name))}");
+                text.AppendLine($"   owners {string.Join(" ", owners.Select((o, i) => $"{o:x}/{Class(o):x}/{runtime.GetTypeByMethodTable(o)?.Name}/{runtime.GetTypeByMethodTable(known.FirstField + (16 * (ulong)i) + o)?.Name}"))}");
+            }
+        }
+
+        Assert.Fail($"{wrong} of {all} types, {wrongUsed} used\n{text}");
+    }
+
     /// <summary>
     /// ClrMD reads as many records in a row as a type has fields that its base types do not have. A minidump can lack a base type, and
     /// then what follows the type's own fields is no field of it: the first of another type's, or null.

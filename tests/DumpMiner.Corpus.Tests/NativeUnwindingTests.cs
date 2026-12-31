@@ -141,7 +141,7 @@ public sealed class NativeUnwindingTests
         (ulong ip, ulong sp) = (called.Caller.InstructionPointer, called.Caller.StackPointer);
 
         var stopped = new ThreadStoppedAt(memory, called.Thread, function, sp - 8, ip);
-        using var modules = corpusCase.NativeModules(runtime, stopped);
+        using NativeModuleSet modules = corpusCase.NativeModules(runtime, stopped, files: true);
         X64Registers? caller = NativeStack.ManagedCaller(modules, stopped, runtime, called.Thread, TestContext.Current.CancellationToken);
         NativeEntry frame = Assert.Single(NativeStack.Read(modules, stopped, runtime, called.Thread, [], cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>());
 

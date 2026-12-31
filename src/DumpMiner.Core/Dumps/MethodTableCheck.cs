@@ -89,12 +89,14 @@ internal static class MethodTableCheck
         }
 
         // Behind the chunk's two pointers is how many pointers its descriptors take, less one. The second one leads to the next chunk of
-        // the same type; before .NET 7 it says how far away that is.
+        // the same type; before .NET 7 it says how far away that is. Nothing is between the header's last byte and the first descriptor,
+        // in memory that starts as zeros.
         ulong pointer = (ulong)memory.PointerSize;
         bool hasLast = ReadField(memory, chunk, 2 * pointer, out byte last);
         if ((hasLast && ReadField(memory, methodDesc, ToIndex, out byte index) && index > last)
             || (memory.MajorVersion >= 7 && ReadPointerField(memory, chunk, pointer, out ulong next) && next != 0
-                && (next % pointer != 0 || (memory.ReadPointer(next, out ulong shared) && shared != methodTable))))
+                && (next % pointer != 0 || (memory.ReadPointer(next, out ulong shared) && shared != methodTable)))
+            || (memory.PointerSize == sizeof(ulong) && ReadField(memory, chunk, (2 * pointer) + sizeof(uint), out uint behind) && behind != 0))
         {
             return false;
         }

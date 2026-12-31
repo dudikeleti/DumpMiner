@@ -84,6 +84,11 @@ public sealed partial class SosAgreementTests
         // So does dumpheap -live on some whose stacks run a method the dump lacks the data of, such as a compiled lambda of
         // ASP.NET Core, or where a thread throws an exception: it is left out on every such dump.
         bool live = dumpObj || !(RunsUnreadMethodOnLinux(dump) || ThrowsException(dump));
+        // And so does pe where an exception went through a method that the program made as it ran: the library looks for that
+        // method's object by a name that it reads in the runtime's file, which has no address there until it is loaded.
+        (ExceptionEntry Exception, IReadOnlyList<Frame> ThrownThrough)[] thrown = [.. exceptions.Exceptions!.Items
+            .Select(e => (e, e.FrameCount == 0 ? [] : Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, e.Address, "--offline").Exception!.Frames))
+            .Where(t => dumpObj || !OperatingSystem.IsLinux() || !t.Item2.Any(static f => f.Name.StartsWith("DynamicClass.", StringComparison.Ordinal)))];
         string[] commands =
         [
             "gchandles",
@@ -95,7 +100,7 @@ public sealed partial class SosAgreementTests
             .. live ? [$"dumpheap -live -min {LargeObject} -short", "dumpheap -stat -live"] : (string[])[],
             .. objects.Select(o => $"dumpmt {o.MethodTable}"),
             .. dumpObj ? objects.Select(o => $"dumpobj {o.Target!.Address}") : [],
-            .. exceptions.Exceptions!.Items.Select(e => $"pe {e.Address}"),
+            .. thrown.Select(t => $"pe {t.Exception.Address}"),
         ];
         string[] outputs = Sos(sos, walkable.DumpPath, runtimeDirectory, commands);
 
@@ -127,11 +132,8 @@ public sealed partial class SosAgreementTests
         }
 
         using var session = DumpSession.Open(dump, cancellationToken: TestContext.Current.CancellationToken);
-        foreach ((ExceptionEntry exception, string output) in exceptions.Exceptions.Items.Zip(outputs[next..]))
+        foreach (((ExceptionEntry exception, IReadOnlyList<Frame> thrownThrough), string output) in thrown.Zip(outputs[next..]))
         {
-            IReadOnlyList<Frame> thrownThrough = exception.FrameCount == 0
-                ? []
-                : Read(AnalysisJsonContext.Default.ObjectReport, "object", dump, exception.Address, "--offline").Exception!.Frames;
             ClrMethod?[] recorded = [.. session.Runtime!.Heap.GetObject(Address(exception.Address)).AsException()!.EnumerateExceptionStackTrace().Select(static f => f.Method)];
             if (recorded.Length > 0)
             {
