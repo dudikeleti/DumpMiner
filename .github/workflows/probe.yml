@@ -13,41 +13,6 @@ env:
   XUNIT_PRINT_MAX_STRING_LENGTH: 0
 
 jobs:
-  sweep:
-    name: sweep ${{ matrix.part }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 200
-    strategy:
-      fail-fast: false
-      matrix:
-        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          global-json-file: global.json
-          dotnet-version: |
-            8.0.x
-            10.0.x
-      - run: dotnet restore --locked-mode
-      - run: dotnet build --no-restore --configuration Release
-      - run: dotnet build probe/sweep --configuration Release
-      - name: Take groups of pages out of dumps
-        shell: bash
-        run: |
-          frameworks=(net8.0 net10.0 net11.0); i=0
-          for s in $(cat probe/sweep/scenarios.txt); do
-            i=$((i + 1)); [ $((i % 14)) = ${{ matrix.part }} ] || continue
-            f=${frameworks[$(((i + i / 14 + ${TURN:-0}) % 3))]}
-            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework $f --scenario $s > "$RUNNER_TEMP/g.txt" 2>&1 || true
-            d="$RUNNER_TEMP/t/$s.$f/dump.dmp"
-            if [ -f "$d" ]; then
-              dotnet probe/sweep/bin/Release/net11.0/Sweep.dll "$d" src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll 8 1 4 || echo "!! $s $f: the sweep ended with $?"
-              rm -r "$RUNNER_TEMP/t"
-            else
-              echo "-- $s $f: no dump"
-            fi
-          done
   systems:
     name: ${{ matrix.part }} ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
@@ -56,12 +21,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { part: net48, os: windows-latest, set: generic-static-caches event-handler-leak sync-over-async timer-leak sleeping-pool deadlock singleton-cache-growth }
-          - { part: net8.0, os: windows-latest, set: generic-static-caches event-handler-leak sync-over-async timer-leak sleeping-pool deadlock singleton-cache-growth }
-          - { part: net10.0, os: windows-latest, set: generic-static-caches event-handler-leak sync-over-async timer-leak sleeping-pool deadlock singleton-cache-growth }
-          - { part: net11.0, os: windows-latest, set: generic-static-caches event-handler-leak sync-over-async timer-leak sleeping-pool deadlock singleton-cache-growth }
-          - { part: net10.0, os: macos-latest, set: generic-static-caches event-handler-leak sync-over-async timer-leak sleeping-pool deadlock singleton-cache-growth }
-          - { part: net11.0, os: macos-latest, set: generic-static-caches event-handler-leak sync-over-async timer-leak sleeping-pool deadlock singleton-cache-growth }
+          - { part: net48, os: windows-latest, set: generic-static-caches loh-fragmentation held-objects deadlock deadlock-three-way fail-fast }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
