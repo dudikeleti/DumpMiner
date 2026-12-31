@@ -61,7 +61,7 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   comparison are right and what the objects have in common was found, and how much of
   the code that fails without the value was found, and how much of what was found does
   not ([eval](docs/cli.md#eval-corpus)). The corpus has such cases for 117 programs and
-  464 more kinds of statement, each compiled in four ways.
+  476 more kinds of statement, each compiled in four ways.
 
 - DM0003 finds deadlocks that do not pass through locks alone. It now follows a
   thread that waits for a `ReaderWriterLockSlim`, for a task that another thread runs

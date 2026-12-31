@@ -26,6 +26,7 @@ public sealed class LongLoopShapes : ShapeSet
         Null(nameof(ReadBeforeLoop), () => ReadBeforeLoop(new Node { Next = new() }, new Node()), Local("theirs"), Field("Node.Next").AsKey()),
         Null(nameof(FoundBeforeLoop), () => FoundBeforeLoop(new() { ["a"] = new() }), Local("missing"), Return("System.Collections.Generic.Dictionary<TKey, TValue>.TryGetValue").AsKey()),
         Null(nameof(OfStructAfterLoop), () => OfStructAfterLoop(new Big { Ref = new() }, new Big()), Field("Big.Ref").AsKey()),
+        Null(nameof(OfNewAfterLoop), () => OfNewAfterLoop(new Node(), new Node(), new(), new(), new(), new()), Field("Box<T>.Value").AsKey()),
         Null(nameof(PassedOnAfterLoop), () => PassedOnAfterLoop(new Node { Next = new() }, new Node()), Argument("node", nameof(CountOf)), Field("Node.Next").AsKey()),
         Null(nameof(WithinLoop), () => WithinLoop(new Node { Nodes = [new(), null] }), Element("Node.Nodes[1]").AsKey()),
         Null(nameof(WalkedInLoop), () => WalkedInLoop(new Node { Next = new() }), Local("at"), Field("Node.Next").AsKey()),
@@ -108,6 +109,23 @@ public sealed class LongLoopShapes : ShapeSet
 
         return "" + mine.Ref.Count + other.Ref.Count;
     }
+
+    // Nothing but the constructor gives the variable a value, and the old code has kept it. The element's name is as far from its
+    // start as the variable's field.
+    [MethodImpl(OnTheStack)]
+    private static string OfNewAfterLoop(Node mine, Node other, Node a, Node b, Node c, Node d)
+    {
+        var made = new Box<Node> { Value = mine.Next };
+        for (int turn = 0; turn < Turns; turn++)
+        {
+            s_total ^= turn;
+        }
+
+        return NameOf(a.Name) + NameOf(b.Name) + NameOf(c.Name) + NameOf(d.Name) + NameOf(other.Row()[1].Name) + NameOf(made.Value.Name) + a.Count + b.Count + c.Count + d.Count + mine.Count + other.Count;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static string NameOf(string name) => name;
 
     [MethodImpl(OnTheStack)]
     private static string PassedOnAfterLoop(Node mine, Node other)

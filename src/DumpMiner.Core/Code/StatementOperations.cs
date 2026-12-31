@@ -20,6 +20,9 @@ internal readonly record struct ScopedOperation(CodeScope Scope, int Index)
 
     public ImmutableArray<ILExpression> Inputs => Scope.Flow.Inputs(Index);
 
+    /// <summary>Whether both are the same operation in the same run of its method.</summary>
+    public bool Is(ScopedOperation other) => Index == other.Index && Scope.Is(other.Scope);
+
     /// <summary>Where the frame's own code has the operation, or calls the method that has it.</summary>
     public (ILFlow Flow, int Index) Outermost
     {
