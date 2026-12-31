@@ -1,17 +1,25 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
 /// <summary>A lock that at least one thread waits for.</summary>
-internal sealed class ContendedLock(ObjectRef lockObject, LockKind kind, ClrThread? owner, bool changesHands = false)
+internal sealed class ContendedLock(ulong address, string? type, LockKind kind, ClrThread? owner, bool changesHands = false)
 {
+    /// <summary>What a sentence says for the type of a lock when the dump lacks it.</summary>
+    public const string UnknownType = "an object whose type the dump lacks";
+
     private readonly List<ClrThread> _waiters = [];
 
     /// <summary>The locked object: the object a monitor belongs to, or the <c>System.Threading.Lock</c> used directly.</summary>
-    public ObjectRef LockObject { get; } = lockObject;
+    public ObjectRef LockObject { get; } = new() { Address = Hex.Address(address), Type = type ?? "?" };
+
+    /// <summary>The type of the locked object; null when a damaged dump lacks it.</summary>
+    public string? Type { get; } = type;
 
     public LockKind Kind { get; } = kind;
 
@@ -105,9 +113,10 @@ internal sealed class LockTable
                 continue;
             }
 
-            if (FindWaitedLock(activity) is not { } candidate)
+            if (FindWaitedLock(activity, out bool lost) is not { } candidate)
             {
                 unknown.Add(activity.Thread);
+                LostLocks += lost && runtime.DataTarget.DataReader.TargetPlatform != OSPlatform.Windows ? 1 : 0;
                 continue;
             }
 
@@ -130,25 +139,40 @@ internal sealed class LockTable
     /// <summary>Threads blocked acquiring a lock that could not be identified from their stack.</summary>
     public IReadOnlyList<ClrThread> UnknownWaiters { get; }
 
+    /// <summary>
+    /// How many of <see cref="UnknownWaiters"/> wait for a lock that a damaged dump lost: the runtime reports no reference from
+    /// their stacks, or the blocking call refers to an object whose type cannot be read. Not told on Windows, where a whole
+    /// heap dump can lack what tells the references of a frame.
+    /// </summary>
+    internal int LostLocks { get; }
+
+    /// <summary>
+    /// Whether threads that wait for a lock can be missing: a damaged dump lost some of the threads whose
+    /// <paramref name="stacks"/> these are, what they run, their lock, or the fields of locks. Without the file of a method
+    /// on the stacks no lock counts as lost, since the file can be what tells the references.
+    /// </summary>
+    internal bool MissesWaits(ThreadStacks stacks) =>
+        stacks.LostThreads > 0 || stacks.LostStacks > 0 || (LostLocks > 0 && stacks.FilesOfNames.Count == 0) || BasicTypeTable.LacksLibrary(_heap.Runtime);
+
     /// <summary>The lock a thread waits for; null when it waits for none or the lock could not be identified.</summary>
     public ContendedLock? WaitedBy(ClrThread thread) => _waitedBy.GetValueOrDefault(thread.Address);
 
     /// <summary>
     /// The lock a thread waits for, from its stack roots or, when ClrMD reports no root in the calling frame, from its
-    /// stack memory.
+    /// stack memory. <paramref name="lost"/> tells whether the dump lost it (see <see cref="LostLocks"/>).
     /// </summary>
-    private Candidate? FindWaitedLock(ThreadActivity activity) =>
-        FromStackRoots(activity, out bool callerRooted) ?? (callerRooted ? null : FromStackMemory(activity));
+    private Candidate? FindWaitedLock(ThreadActivity activity, out bool lost) =>
+        FromStackRoots(activity, out bool callerRooted, out lost) ?? (callerRooted ? null : FromStackMemory(activity));
 
     /// <summary>The lock the stack roots name for a blocked thread, for tests that check the stack memory against them.</summary>
-    internal string? LockInStackRoots(ThreadActivity activity) => FromStackRoots(activity, out _) is { } candidate ? Hex.Address(candidate.Key) : null;
+    internal string? LockInStackRoots(ThreadActivity activity) => FromStackRoots(activity, out _, out _) is { } candidate ? Hex.Address(candidate.Key) : null;
 
     /// <summary>
     /// The first lock among the stack roots of the blocking call's frames, or, when those hold none, the only lock held
-    /// by another thread among the roots of the calling frame. <paramref name="callerRooted"/> tells whether ClrMD
-    /// reported any root in the calling frame.
+    /// by another thread among the roots of the calling frame. A held monitor is known by its address, also when its type
+    /// cannot be read. <paramref name="callerRooted"/> tells whether ClrMD reported any root in the calling frame.
     /// </summary>
-    private Candidate? FromStackRoots(ThreadActivity activity, out bool callerRooted)
+    private Candidate? FromStackRoots(ThreadActivity activity, out bool callerRooted, out bool lost)
     {
         var frameIndex = new Dictionary<ulong, int>();
         for (int i = 0; i < activity.Frames.Count; i++)
@@ -161,22 +185,38 @@ internal sealed class LockTable
         Candidate? fromCaller = null;
         bool ambiguous = false;
         callerRooted = false;
+        bool rooted = false;
+        bool unreadable = false;
         foreach (ClrStackRoot root in _stackRoots(activity.Thread))
         {
+            rooted = true;
             if (root.StackFrame is not { } frame || !frameIndex.TryGetValue(frame.StackPointer, out int index) || (callerIndex >= 0 && index > callerIndex))
             {
                 continue;
             }
 
             callerRooted |= index == callerIndex;
-            if (root.Object is not { IsValid: true } obj || !seen.Add(obj.Address) || Probe(obj) is not { } candidate ||
-                candidate.Owner?.Address == activity.Thread.Address)
+            bool blocks = callerIndex < 0 || index < callerIndex;
+            ClrObject obj = root.Object;
+            if (obj.Address == 0 || !seen.Add(obj.Address))
             {
                 continue;
             }
 
-            if (callerIndex < 0 || index < callerIndex)
+            if (Probe(obj) is not { } candidate)
             {
+                unreadable |= blocks && obj.Type is null && !root.IsInterior && _heap.GetSegmentByAddress(obj.Address) is not null;
+                continue;
+            }
+
+            if (candidate.Owner?.Address == activity.Thread.Address)
+            {
+                continue;
+            }
+
+            if (blocks)
+            {
+                lost = false;
                 return candidate;
             }
 
@@ -187,6 +227,7 @@ internal sealed class LockTable
             }
         }
 
+        lost = unreadable || !rooted;
         return ambiguous ? null : fromCaller;
     }
 
@@ -302,8 +343,7 @@ internal sealed class LockTable
     {
         if (!_locks.TryGetValue(candidate.Key, out ContendedLock? entry))
         {
-            var lockObject = new ObjectRef { Address = Hex.Address(candidate.Key), Type = candidate.Object.Type?.DisplayName ?? "?" };
-            entry = new ContendedLock(lockObject, candidate.Kind, candidate.Owner, candidate.ChangesHands);
+            entry = new ContendedLock(candidate.Key, candidate.Object.Type?.DisplayName, candidate.Kind, candidate.Owner, candidate.ChangesHands);
             _locks.Add(candidate.Key, entry);
         }
 

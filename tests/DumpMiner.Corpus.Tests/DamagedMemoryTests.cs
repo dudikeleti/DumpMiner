@@ -263,8 +263,7 @@ public sealed class DamagedMemoryTests
 
         OnDamaged(corpusCase, Damage, copy =>
         {
-            AnalysisReport report = Assert.IsType<AnalysisCompleted>(
-                AnalysisRunner.CreateDefault().Run(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report;
+            AnalysisReport report = AnalysisOf(copy, corpusCase);
             Assert.Equal((AnalysisStatus.Partial, VerdictKind.Inconclusive), (report.Status, report.Verdict.Kind));
             Assert.Empty(report.Findings);
             Assert.All(
@@ -330,6 +329,81 @@ public sealed class DamagedMemoryTests
     }
 
     /// <summary>
+    /// A monitor is known by the address of its object, on the stacks as in the table of who holds which one. So a deadlock is
+    /// found also when the dump lost the type of the objects.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void A_deadlock_on_objects_whose_type_is_lost_is_found(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong type;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            type = dump.Runtime.Heap.EnumerateObjects().First(static o => o.Type?.Name?.EndsWith(".Account", StringComparison.Ordinal) == true).Type!.MethodTable;
+        }
+
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, [(type, type + sizeof(ulong))]));
+
+        Finding deadlock = Assert.Single(report.Findings, static f => f.RuleId == "DM0003");
+        Assert.Matches("^Threads [0-9]+ and [0-9]+ wait for each other's locks on an object whose type the dump lacks in a cycle", deadlock.Message.Text);
+        Assert.DoesNotContain(deadlock.Subjects, static s => s.Kind == SubjectKind.Type);
+    }
+
+    /// <summary>
+    /// A thread of which the dump lacks the method that it runs looks like one that waits for nothing. That does not rule a
+    /// deadlock out.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void No_deadlock_is_ruled_out_when_the_methods_that_wait_are_lost(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End)[] methods;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            methods =
+            [
+                .. new ThreadStacks(dump.Runtime, dac: null, Cancellation).Activities.Where(static a => a.Blocking == Blocking.Lock)
+                    .SelectMany(static a => a.Frames.Take(a.CallerIndex)).Select(static f => f.Method?.MethodDesc).OfType<ulong>().Distinct().Order()
+                    .Select(static m => (m, m + sizeof(ulong))),
+            ];
+        }
+
+        (AnalysisReport report, LockReport locks) = OnDamaged(corpusCase, copy => DumpMemory.Hide(copy, methods), copy =>
+        {
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            return (AnalysisOf(copy, corpusCase), LockReport.Read(session, Cancellation));
+        });
+
+        Assert.Equal((AnalysisStatus.Partial, OutcomeReason.DumpDamaged), (locks.Status, locks.ReasonCode));
+        RuleRun deadlock = Assert.Single(report.Rules, static r => r.RuleId == "DM0003");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (deadlock.Outcome, deadlock.ReasonCode));
+        Assert.Matches("because the dump is damaged: some or all of the methods that [2-5] threads run cannot be found[.]$", deadlock.Message);
+        Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.RuledOut);
+    }
+
+    /// <summary>
+    /// The runtime reports what the code that waits for a lock works with, the lock first of all. When it reports nothing, and the
+    /// walk ends before the code that called, a damaged dump lost what the walk needs, and with it the lock.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void A_lock_is_lost_when_nothing_on_the_stack_refers_to_it(string id)
+    {
+        using OpenDump dump = CorpusCase.Load(id).Open();
+        IReadOnlyList<ThreadActivity> activities = new ThreadStacks(dump.Runtime, dac: null, Cancellation).Activities;
+
+        var whole = new LockTable(dump.Runtime, activities, Cancellation);
+        var cut = new LockTable(dump.Runtime, activities.Select(static a => a with { CallerIndex = -1 }), static _ => [], Cancellation);
+
+        Assert.Equal((0, 0), (whole.UnknownWaiters.Count, whole.LostLocks));
+        Assert.Equal((2, OperatingSystem.IsWindows() ? 0 : 2), (cut.UnknownWaiters.Count, cut.LostLocks));
+    }
+
+    /// <summary>
     /// The name of a method is in its file's metadata: when the dump lost that, the file on this machine has it, and without the
     /// file the method is shown by its token. Neither is damage: a heap dump of Windows never has the metadata.
     /// </summary>
@@ -349,7 +423,7 @@ public sealed class DamagedMemoryTests
         using var elsewhere = new DumpWithoutCode(corpusCase, withNames: false);
         string[] whole = ProgramMethods(Analyze(corpusCase, static _ => { }));
         string[] fromFile = ProgramMethods(Analyze(corpusCase, copy => DumpMemory.Hide(copy, [metadata])));
-        string[] tokens = ProgramMethods(Assert.IsType<AnalysisCompleted>(AnalysisRunner.CreateDefault().Run(elsewhere.Path, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report);
+        string[] tokens = ProgramMethods(AnalysisOf(elsewhere.Path, corpusCase));
 
         Assert.NotEmpty(whole);
         Assert.Equal(whole, fromFile);
@@ -407,8 +481,10 @@ public sealed class DamagedMemoryTests
 
     private static (ulong Start, ulong End) PagesOf(ulong start, ulong end) => (start & ~(PageSize - 1), (end + PageSize - 1) & ~(PageSize - 1));
 
-    private static AnalysisReport Analyze(CorpusCase corpusCase, Action<string> damage) => OnDamaged(corpusCase, damage, copy =>
-        Assert.IsType<AnalysisCompleted>(AnalysisRunner.CreateDefault().Run(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report);
+    private static AnalysisReport Analyze(CorpusCase corpusCase, Action<string> damage) => OnDamaged(corpusCase, damage, copy => AnalysisOf(copy, corpusCase));
+
+    private static AnalysisReport AnalysisOf(string copy, CorpusCase corpusCase) =>
+        Assert.IsType<AnalysisCompleted>(AnalysisRunner.CreateDefault().Run(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report;
 
     private static T OnDamaged<T>(CorpusCase corpusCase, Action<string> damage, Func<string, T> read)
     {

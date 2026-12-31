@@ -102,7 +102,9 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
             {report.status !== 'failed' && (
                 <p>
                     {report.waiting === 0
-                        ? 'No thread waits for a lock that records who holds it.'
+                        ? report.status === 'complete'
+                            ? 'No thread waits for a lock that records who holds it.'
+                            : 'No thread was found that waits for a lock.'
                         : `${plural(report.waiting, 'thread')} ${report.waiting === 1 ? 'waits' : 'wait'} for a lock.`}{' '}
                     {cycle.threads.size > 0 && (
                         <span className="cause-text">

@@ -708,6 +708,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - `runtime --type` and the desktop app's view of a type named no method for the slots of a
   method table on .NET 8 and earlier: the runtime's library says there only which method
   compiled code is of, and most slots lead to a stub.
+- Where a Linux or macOS dump lacks a page that the runtime needs to walk a thread's stack or
+  to describe the methods on it, the thread looked like one that waits for nothing, and
+  DM0003 ruled a deadlock out that was there. The checks now say that the dump is damaged and
+  what cannot be found, and `locks` is `partial` instead of a complete list without them. When
+  only the type of the locked objects is lost, the deadlock is found.
 - Where a dump lacks what the runtime keeps of a type's base type, the type got fields of
   another type next to its own. On Linux, the analysis of such a dump of .NET 8 could end
   without a result. A dump of .NET Framework has such types too: those that the process

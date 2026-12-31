@@ -132,8 +132,8 @@ internal sealed class BlockedFinalizerRule : IRule
         {
             string lockId = context.AddEvidence(new LockTableEvidence { Title = "Lock the finalizer thread waits for", Locks = [waited.ToEntry()] });
             evidenceIds.Add(lockId);
-            subjects.Add(Subject.Type(waited.LockObject.Type));
-            string held = $"a lock on {waited.LockObject.Type}";
+            subjects.AddRange(waited.Type is { } type ? [Subject.Type(type)] : []);
+            string held = $"a lock on {waited.Type ?? ContendedLock.UnknownType}";
             if (waited.Owner is { } owner)
             {
                 held += $" held by thread {RuleSupport.Id(owner)}";

@@ -90,10 +90,10 @@ internal sealed class LockContentionRule : IRule
 
             string tableId = context.AddEvidence(new LockTableEvidence
             {
-                Title = $"Lock on {contended.LockObject.Type}",
+                Title = $"Lock on {contended.Type ?? ContendedLock.UnknownType}",
                 Locks = [contended.ToEntry()],
             });
-            findings.Add(Report(context, contended.LockObject.Type, contended.Owner, contended.Waiters, tableId));
+            findings.Add(Report(context, contended.Type, contended.Owner, contended.Waiters, tableId));
         }
 
         // A reader-writer lock is busy when a writer holds it, or a reader that can upgrade: other readers do not keep each
@@ -111,12 +111,12 @@ internal sealed class LockContentionRule : IRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             ThreadWait first = busy.First();
-            findings.Add(Report(context, first.Object!.Value.Type?.DisplayName ?? "?", first.On, [.. busy.Select(static w => w.Waiter)], tableId: null));
+            findings.Add(Report(context, first.Object!.Value.Type?.DisplayName, first.On, [.. busy.Select(static w => w.Waiter)], tableId: null));
         }
 
         foreach ((ClrObject slim, IReadOnlyList<ClrThread> waiters) in context.Waits.PassingSlimLocks.Where(static p => p.Waiters.Count >= MinWaiters))
         {
-            findings.Add(Report(context, slim.Type?.DisplayName ?? "?", owner: null, waiters, tableId: null));
+            findings.Add(Report(context, slim.Type?.DisplayName, owner: null, waiters, tableId: null));
         }
 
         List<WaitHandleQueue> queues = WaitHandles.Read(context.Runtime, context.Stacks.Activities, MinWaiters, cancellationToken);
@@ -206,7 +206,7 @@ internal sealed class LockContentionRule : IRule
             doubt: $"One dump shows one moment, so it cannot show whether threads queue for this lock over time or only at this instant, {unknown}.");
     }
 
-    private static Finding Report(RuleContext context, string lockType, ClrThread? owner, IReadOnlyList<ClrThread> waiters, string? tableId)
+    private static Finding Report(RuleContext context, string? lockType, ClrThread? owner, IReadOnlyList<ClrThread> waiters, string? tableId)
     {
         List<string> evidenceIds = [.. tableId is null ? Array.Empty<string>() : [tableId], .. owner is null ? [] : context.AddStacksOf([owner])];
         string? ownerId = owner is null || evidenceIds.Count == 0 ? null : evidenceIds[^1];
@@ -221,13 +221,13 @@ internal sealed class LockContentionRule : IRule
             arguments:
             [
                 new MessageArgument { Text = RuleSupport.Count(waiters.Count, "thread", "threads"), EvidenceId = lockId },
-                new MessageArgument { Text = lockType, EvidenceId = lockId },
+                new MessageArgument { Text = lockType ?? ContendedLock.UnknownType, EvidenceId = lockId },
                 .. owner is null ? Array.Empty<MessageArgument>() : [new MessageArgument { Text = RuleSupport.Id(owner), EvidenceId = ownerId ?? lockId }],
                 .. WaitPlace(activity, format, ownerId ?? lockId),
             ],
             subjects:
             [
-                Subject.Type(lockType),
+                .. lockType is null ? Array.Empty<Subject>() : [Subject.Type(lockType)],
                 .. owner is null ? Array.Empty<Subject>() : [Subject.Thread(owner.ManagedThreadId)],
                 .. context.CallerSubjects(owner is null ? waiters : [owner, .. waiters]),
             ],

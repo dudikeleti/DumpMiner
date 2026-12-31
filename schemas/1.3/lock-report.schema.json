@@ -382,7 +382,7 @@
       ]
     },
     "status": {
-      "description": "Complete when the locks were read and every runtime in the dump was opened; partial when they were read but another runtime could not be opened; failed when they could not be read, with ReasonCode saying why.",
+      "description": "Complete when the locks were read and every runtime in the dump was opened; partial when they were read but another runtime could not be opened, or a damaged dump lost what some threads run or wait for; failed when they could not be read, with ReasonCode saying why.",
       "oneOf": [
         {
           "const": "complete",
@@ -399,7 +399,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the locks were not read: no-runtime, or heap-not-in-dump when the dump lacks the objects a lock and its owner are read from; null when they were read.",
+      "description": "Why the locks were not read: no-runtime, or heap-not-in-dump when the dump lacks the objects a lock and its owner are read from; or dump-damaged when they were read, but a thread that waits for one can be missing; null when they were read.",
       "oneOf": [
         {
           "const": "cost-limit",

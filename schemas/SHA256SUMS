@@ -253,7 +253,7 @@ efd42664fe0694b2b4692fc09e6cb96379f6c00c969e8dcc891a2d36079f7df1  1.3/heap-query
 d3016698a9e3de046698dea11ac030fa363bf1d6406d2a8e01bfdc08ac72b8ae  1.3/heap-query.schema.json
 a6dc578c92e5f52fd54e57aa64fcbcde3b4e007219ce486ed58fb546cc977afe  1.3/heap-verification-report.schema.json
 4896135a3351aee2345fd7175850b5fe02fe88486b3f51dd36401bd92702aa78  1.3/investigation.schema.json
-91334d56c40f24f1cdbf6f03809cbdb6bfbef15ae4e06717cee2b69fe1e910c4  1.3/lock-report.schema.json
+9030179d22e927bb5aa7756b91131947155649f1922bfaaab1189c9d504d0cee  1.3/lock-report.schema.json
 b9fbff88f53f2e7f25cf9e4c229448776fad2f92cc546ee8bd6416c6aa46d583  1.3/mcp-analysis-overview.schema.json
 5b7af94042510722681d1ebef26bb158051293bfe54a0ff47542e07401a0457e  1.3/mcp-async-list.schema.json
 b8503e225e18944fccb8e012f152e65077beb8cb6f15fc24491e083b426c072f  1.3/mcp-closed-dump.schema.json
@@ -268,7 +268,7 @@ a030320f5a472a7ecf7604889e2e9413992832c809e3bdc44fb17b95586119a4  1.3/mcp-except
 062b88a20fe4ee791b23cd0b20c6fc6a25b28d64ca843299a145cc7ca553ce7d  1.3/mcp-handle-list.schema.json
 7e92f980732278c73ec70ca7fea13339c307d64c2fd8a02c7cd94e9c23672cb5  1.3/mcp-heap-query.schema.json
 2d7ae95d854151fe652972ad54e8f80ed761702ed37d167cdd8a8653cc35c813  1.3/mcp-heap-verification.schema.json
-b7eb6cb9d7325b12cf3336a572db11727e1d7f3c2e1303627e981520b3d3d26d  1.3/mcp-lock-list.schema.json
+983b5c75cef861b0eb03e683853c368d7cc2cb30dfe81cd412edc833257bd682  1.3/mcp-lock-list.schema.json
 b2cc33b0b90e3014698ddc733f8da43267af0203da41733f9beb8ba26d4bf1dd  1.3/mcp-memory-read-view.schema.json
 1758122391666329ba9ac2d3cd25a2d34983883aad2803609616ff0a39723d4e  1.3/mcp-memory-view.schema.json
 8e0c9e7e5d9b3d5d46582594e1e7bb4985ab34e6a224339795257e4e8b0553e2  1.3/mcp-metadata-view.schema.json

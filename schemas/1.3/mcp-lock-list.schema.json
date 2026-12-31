@@ -15,7 +15,7 @@
       "type": "string"
     },
     "status": {
-      "description": "Complete, partial when another runtime in the dump could not be opened, or failed when the locks could not be read.",
+      "description": "Complete; partial when another runtime in the dump could not be opened, or a damaged dump lost what some threads run or wait for; or failed when the locks could not be read.",
       "oneOf": [
         {
           "const": "complete",
@@ -32,7 +32,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the locks were not read: no-runtime or heap-not-in-dump; null when they were.",
+      "description": "Why the locks were not read: no-runtime or heap-not-in-dump; or dump-damaged when a waiting thread can be missing; null when they were read.",
       "oneOf": [
         {
           "const": "cost-limit",

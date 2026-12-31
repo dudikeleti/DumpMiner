@@ -709,7 +709,8 @@ It takes the same DAC and symbol options as `analyze`. The exit code is 1, with 
 (`no-runtime`) or the dump does not hold the heap that locks and their owners
 are read from, as a minidump (`heap-not-in-dump`); and 1, with a `partial`
 report, when the locks were read but another runtime in the dump could not be
-opened.
+opened, or a damaged dump lost what some threads run or wait for, so that the
+report can lack waiting threads (`dump-damaged`).
 
 ### `types <dump>`
 

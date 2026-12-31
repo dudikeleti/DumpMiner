@@ -63,7 +63,7 @@ internal sealed class AnalysisState : IDisposable
         Dump = dump;
         HeapState = HeapState.Of(dump);
         Runtime = runtime;
-        _stacks = new(() => new ThreadStacks(runtime, Session?.Dac, cancellationToken), LazyThreadSafetyMode.None);
+        _stacks = new(() => new ThreadStacks(runtime, Session?.Dac, cancellationToken, hasHeap: HeapState.Walkable == true), LazyThreadSafetyMode.None);
         _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
@@ -132,7 +132,7 @@ internal sealed class AnalysisState : IDisposable
             .Where(f => Session.LacksFields || KnownLibraries.Has(rule, f)).Order(StringComparer.OrdinalIgnoreCase),
     ];
 
-    // What every rule reads: the threads, the methods on their stacks, and the fields of the runtime library's objects.
+    // What every rule reads: the threads, the methods on their stacks, what they wait for, and the fields of the runtime library's objects.
     private string? LostOfThreads() => BasicTypeTable.LacksLibrary(Runtime)
         ? "it lacks the runtime's record of its own library, so the fields of that library's objects, such as locks, cannot be read"
         : Stacks switch
@@ -140,7 +140,9 @@ internal sealed class AnalysisState : IDisposable
             { LostExceptions: > 0 and var threads } => string.Create(CultureInfo.InvariantCulture, $"the last exception of {threads:N0} {(threads == 1 ? "thread" : "threads")} cannot be read"),
             { LostThreads: 1 } => "it lacks 1 of the managed threads that the runtime counts",
             { LostThreads: > 1 and var threads } => string.Create(CultureInfo.InvariantCulture, $"it lacks {threads:N0} of the managed threads that the runtime counts"),
-            { LostStacks: > 0 and var stacks } => string.Create(CultureInfo.InvariantCulture, $"the methods that {stacks:N0} {(stacks == 1 ? "thread runs" : "threads run")} cannot be found"),
+            { LostStacks: > 0 and var stacks } => string.Create(CultureInfo.InvariantCulture, $"some or all of the methods that {stacks:N0} {(stacks == 1 ? "thread runs" : "threads run")} cannot be found"),
+            // A dump without the heap, such as a minidump, has the locks of no thread.
+            _ when HeapState.Walkable == true && Locks.MissesWaits(Stacks) => string.Create(CultureInfo.InvariantCulture, $"the lock that {Locks.LostLocks:N0} {(Locks.LostLocks == 1 ? "thread waits" : "threads wait")} for cannot be read"),
             _ => null,
         };
 

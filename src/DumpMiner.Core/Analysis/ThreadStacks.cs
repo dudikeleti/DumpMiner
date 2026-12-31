@@ -18,12 +18,13 @@ public sealed class ThreadStacks
     private readonly Dictionary<ulong, ThreadGroupEvidence> _groupByThread = [];
     private readonly Dictionary<ulong, ThreadActivity> _activityByThread = [];
 
-    internal ThreadStacks(ClrRuntime runtime, DacProcess? dac, CancellationToken cancellationToken)
+    internal ThreadStacks(ClrRuntime runtime, DacProcess? dac, CancellationToken cancellationToken, bool hasHeap = false)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
         var groups = new Dictionary<string, (List<ThreadRef> Threads, List<ClrThread> Members, ClrMapping.Stack Stack)>(StringComparer.Ordinal);
         List<ThreadActivity> activities = [];
+        bool isWindows = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows;
         foreach (ClrThread thread in runtime.Threads)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -33,7 +34,11 @@ public sealed class ThreadStacks
             }
 
             List<ClrStackFrame> innermost = [];
-            ClrMapping.Stack stack = ClrMapping.ReadStack(KeepInnermost(ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1), innermost), hash, dac);
+            ulong passed = 0;
+            ClrMapping.Stack stack = ClrMapping.ReadStack(Walk(), hash, dac);
+            bool isLost = ThreadWalk.IsLost(thread) || (!isWindows && (HasNoMethod(innermost)
+                || (hasHeap && (LacksItsMethod(innermost, dac) || (!stack.FrameCountIsLowerBound && dac?.RuntimeFrames(thread) is [.., var outermost] && outermost != passed)))));
+            LostStacks += isLost ? 1 : 0;
             ThreadActivity activity = ThreadActivity.Create(thread, innermost);
             activities.Add(activity);
             _activityByThread.Add(thread.Address, activity);
@@ -46,6 +51,20 @@ public sealed class ThreadStacks
 
             group.Threads.Add(ClrMapping.Thread(thread));
             group.Members.Add(thread);
+
+            IEnumerable<ClrStackFrame> Walk()
+            {
+                foreach (ClrStackFrame frame in ThreadWalk.Frames(thread, maxFrames: ClrMapping.MaxStackDepth + 1))
+                {
+                    if (innermost.Count < ThreadActivity.MaxClassifiedFrames)
+                    {
+                        innermost.Add(frame);
+                    }
+
+                    passed = frame.Kind == ClrStackFrameKind.Runtime ? frame.StackPointer : passed;
+                    yield return frame;
+                }
+            }
         }
 
         List<ThreadGroupEvidence> ordered = [];
@@ -69,9 +88,6 @@ public sealed class ThreadStacks
 
         LostThreads = dac?.LostThreads(runtime) ?? 0;
         LostExceptions = activities.Count(static a => a.Thread.LostItsException);
-        bool isWindows = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows;
-        LostStacks = activities.Count(a => ThreadWalk.IsLost(a.Thread) || (!isWindows
-            && a.Frames.Any(static f => f.FrameName == HeapGraph.NativeCallFrame) && !a.Frames.Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod)));
         FilesOfNames = activities.SelectMany(static a => a.Frames).Select(static f => f.Method).OfType<ClrMethod>().Select(MetadataNames.MissingFileOf).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         Groups = ordered;
         Activities = activities;
@@ -84,9 +100,10 @@ public sealed class ThreadStacks
     internal int LostExceptions { get; }
 
     /// <summary>
-    /// The threads whose stack a damaged dump lost, and those that called native code from managed code, as the runtime marked
-    /// on their stacks, and on which no managed method is found: the dump then lacks what the runtime keeps to find the method
-    /// of a code address. The latter is not told on Windows, where a whole heap dump can lack that of some methods.
+    /// The threads whose stack a damaged dump lost, and those of which it lacks what the runtime keeps to find or to describe
+    /// the methods: a thread called native code from managed code, as the runtime marked, and no method is found, or in a dump
+    /// with the heap the innermost method has no name, or the walk ends before the outermost of the runtime's own frames. A
+    /// whole minidump can lack that of some threads, and on Windows, where only the first is told, a heap dump of some methods.
     /// </summary>
     internal int LostStacks { get; }
 
@@ -109,6 +126,15 @@ public sealed class ThreadStacks
     /// <summary>What a live thread is doing; <see langword="null"/> for a thread that is not alive.</summary>
     internal ThreadActivity? ActivityOf(ClrThread thread) => _activityByThread.GetValueOrDefault(thread.Address);
 
+    // Whether a thread called native code from managed code, as the runtime marked on its stack, and no managed method is found.
+    private static bool HasNoMethod(List<ClrStackFrame> frames) =>
+        frames.Exists(static f => f.FrameName == HeapGraph.NativeCallFrame) && !frames.Exists(static f => f.Kind == ClrStackFrameKind.ManagedMethod);
+
+    // Whether the innermost method has no description and is not a dynamic one, which ClrMD describes none of. That of a method
+    // further out can be gone in a whole dump too, with a collectible assembly.
+    private static bool LacksItsMethod(List<ClrStackFrame> frames, DacProcess? dac) =>
+        frames.Find(static f => f.Kind == ClrStackFrameKind.ManagedMethod) is { Method: null } innermost && !StackReport.IsDynamicMethod(StackReport.DynamicMethodAt(dac, innermost)?.Name);
+
     /// <summary>The signature of a live thread's stack, as the group it is in has it when read with the same <paramref name="dac"/>.</summary>
     internal static string SignatureOf(ClrThread thread, DacProcess? dac)
     {
@@ -121,19 +147,6 @@ public sealed class ThreadStacks
     {
         hash.GetHashAndReset(digest);
         return Convert.ToHexStringLower(digest[..8]);
-    }
-
-    private static IEnumerable<ClrStackFrame> KeepInnermost(IEnumerable<ClrStackFrame> frames, List<ClrStackFrame> innermost)
-    {
-        foreach (ClrStackFrame frame in frames)
-        {
-            if (innermost.Count < ThreadActivity.MaxClassifiedFrames)
-            {
-                innermost.Add(frame);
-            }
-
-            yield return frame;
-        }
     }
 
     private static string Title(List<ThreadRef> threads, IReadOnlyList<Frame> frames)
