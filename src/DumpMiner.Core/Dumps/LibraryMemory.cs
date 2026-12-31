@@ -33,7 +33,7 @@ internal sealed unsafe class LibraryMemory : IMemoryReader
         _dump = runtime.DataTarget.DataReader;
         ModuleInfo image = runtime.ClrInfo.ModuleInfo;
         _runtime = [new(image.ImageBase, image.ImageBase + (ulong)Math.Max(image.ImageSize, 0)), .. image.Kind == ModuleKind.MachO ? MemoryComposition.LoadedSegments(_dump.Read, image.ImageBase)?.Segments ?? [] : []];
-        _knowsObjects = runtime.ClrInfo.Flavor == ClrFlavor.Core && HasObjectOfRuntime(runtime.BaseClassLibrary.Address);
+        _knowsObjects = runtime.ClrInfo.Flavor == ClrFlavor.Core && runtime.EnumerateModules().Any(m => HasObjectOfRuntime(m.Address));
         MajorVersion = runtime.ClrInfo.Flavor == ClrFlavor.Core ? DumpSession.MajorVersion(runtime.ClrInfo) : null;
         KeepsCodeData = FieldRecords.LibraryOf(runtime) is not 0 and var instance && DacProcess.HasStaticsByType(instance);
         object? library = FieldRecords.Services(runtime) is { } services ? services.GetType().GetField("_dac", Hidden)?.GetValue(services) : null;

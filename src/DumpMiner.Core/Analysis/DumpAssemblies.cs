@@ -58,7 +58,7 @@ internal sealed partial class DumpAssemblies : AssemblyReferenceClassifier, IAss
         }
 
         // The same build of the runtime's core library on this machine, at the path the process used, means the same runtime folder.
-        if (new ModuleSources(session, runtime.BaseClassLibrary).File() is { Source: ModuleFileSource.LocalFile or ModuleFileSource.ProgramFolder } coreLibrary
+        if (runtime.CoreLibrary is { } library && new ModuleSources(session, library).File() is { Source: ModuleFileSource.LocalFile or ModuleFileSource.ProgramFolder } coreLibrary
             && Path.GetDirectoryName(coreLibrary.Path) is { } runtimeFolder)
         {
             _runtimeFolder = runtimeFolder;

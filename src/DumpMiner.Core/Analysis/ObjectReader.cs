@@ -284,7 +284,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
     {
         if (!_primitives.TryGetValue(kind, out ClrType? type))
         {
-            type = heap.Runtime.BaseClassLibrary?.GetTypeByName(kind switch
+            type = heap.Runtime.CoreLibrary?.GetTypeByName(kind switch
             {
                 ClrElementType.Int8 => "System.SByte",
                 ClrElementType.UInt8 => "System.Byte",

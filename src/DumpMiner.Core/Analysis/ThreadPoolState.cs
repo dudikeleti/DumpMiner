@@ -66,7 +66,7 @@ internal sealed record ThreadPoolCounters(
     /// <summary>The counters; null when the runtime has no thread pool yet, or the dump does not show it.</summary>
     public static ThreadPoolCounters? Read(ClrRuntime runtime)
     {
-        if (runtime.ThreadPool is not { } pool)
+        if (runtime.KnownThreadPool is not { } pool)
         {
             return null;
         }
@@ -249,7 +249,11 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
     /// </summary>
     public static WorkQueues? Read(ClrRuntime runtime, CancellationToken cancellationToken)
     {
-        ClrModule coreLibrary = runtime.BaseClassLibrary;
+        if (runtime.CoreLibrary is not { } coreLibrary)
+        {
+            return null;
+        }
+
         if (coreLibrary.GetTypeByName("System.Threading.ThreadPool") is not { } threadPool)
         {
             return new WorkQueues([], 0);

@@ -133,7 +133,7 @@ internal static class WaitHandles
     /// value is a GC handle to it.
     /// </summary>
     private static ClrObject? OfRuntime(ClrRuntime runtime, ClrObject handle) =>
-        runtime.BaseClassLibrary.GetTypeByName("System.Threading.WaitSubsystem+WaitableObject") is not null &&
+        runtime.CoreLibrary?.GetTypeByName("System.Threading.WaitSubsystem+WaitableObject") is not null &&
         handle.TryReadField("handle", out nuint value) &&
         ObjectReader.At(runtime.Heap, runtime.DataTarget.DataReader.ReadPointer(value)) is { Type.Name: { } type } target &&
         type.StartsWith("System.Threading.WaitSubsystem+", StringComparison.Ordinal)
@@ -174,7 +174,7 @@ internal static class WaitHandles
         }
 
         ClrAppDomain[] domains = [.. runtime.AppDomains];
-        foreach (ClrModule module in waiters.SelectMany(static w => w.Frames).Select(static f => f.Method?.Type.Module).OfType<ClrModule>().Where(m => m.Address != runtime.BaseClassLibrary.Address).DistinctBy(static m => m.Address))
+        foreach (ClrModule module in waiters.SelectMany(static w => w.Frames).Select(static f => f.Method?.Type.Module).OfType<ClrModule>().Where(m => m.Address != runtime.CoreLibrary?.Address).DistinctBy(static m => m.Address))
         {
             foreach (ClrType type in StaticTypes(module))
             {

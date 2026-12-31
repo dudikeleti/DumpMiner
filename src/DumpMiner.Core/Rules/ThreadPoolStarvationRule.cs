@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
@@ -175,7 +176,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
         /// <summary>The state of the portable thread pool; null when the runtime uses another pool, such as the Windows thread pool.</summary>
         public static PoolState? Read(ClrRuntime runtime)
         {
-            if (runtime.ThreadPool is not { UsingPortableThreadPool: true } pool)
+            if (runtime.KnownThreadPool is not { UsingPortableThreadPool: true } pool)
             {
                 return null;
             }

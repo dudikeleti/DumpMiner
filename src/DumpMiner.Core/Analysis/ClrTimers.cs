@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -66,11 +67,16 @@ internal static class ClrTimers
 
     /// <summary>
     /// The timers that have not been disposed, from every queue of every application domain; null when the queue's
-    /// fields are not the ones this version knows.
+    /// fields are not the ones this version knows, or the dump lacks the record of the runtime's own library.
     /// </summary>
     public static TimerQueues? Read(ClrRuntime runtime, CancellationToken cancellationToken)
     {
-        if (runtime.BaseClassLibrary.GetTypeByName(QueueType) is not { } queueType)
+        if (runtime.CoreLibrary is not { } library)
+        {
+            return null;
+        }
+
+        if (library.GetTypeByName(QueueType) is not { } queueType)
         {
             return new TimerQueues([], Complete: true);
         }
