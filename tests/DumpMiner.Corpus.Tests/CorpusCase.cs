@@ -182,6 +182,16 @@ public sealed class CorpusCase
     public OpenDump Open(IDataReader reader) =>
         OpenDump.Load(new DataTarget(reader, new DataTargetOptions { VerifyDacOnWindows = VerifyDacSignature }), IsNetFramework, RuntimeMajorVersion);
 
+    /// <summary>
+    /// The dump's modules without their files, read from <paramref name="memory"/>, each as large as DumpMiner takes it for:
+    /// on Linux, ClrMD can take an assembly for so large that memory of the runtime after it is in it.
+    /// </summary>
+    internal NativeModuleSet NativeModules(ClrRuntime runtime, IDataReader memory)
+    {
+        DumpMemoryMap? map = DumpMemoryMap.Read(DumpPath);
+        return new([.. runtime.DataTarget.EnumerateModules()], memory, static _ => null, size: m => ModuleImage.Size(m, runtime.DataTarget.DataReader, map));
+    }
+
     public override string ToString() => Id;
 
     private bool HasCrashes => Parsed.Facts?.Crashes is [_, ..];
@@ -343,20 +353,22 @@ public sealed partial class OpenDump(DataTarget target, ClrRuntime runtime, int 
     private Dictionary<ulong, string>? _suspendedMethods;
 
     /// <summary>
-    /// Opens a corpus dump's single runtime with a DAC that matches its build identity, and with the registers that DumpMiner
-    /// walks its stacks from.
+    /// Opens a corpus dump's single runtime with a DAC that matches its build identity, with the modules that DumpMiner lists,
+    /// and with the registers that it walks the stacks from.
     /// </summary>
     public static OpenDump Load(string path, bool isNetFramework, bool verifyDacSignature, int runtimeMajorVersion)
     {
         var options = new DataTargetOptions { VerifyDacOnWindows = verifyDacSignature };
         DataTarget target = MachOThreadStates.LoadDump(path, options);
+        DumpMemoryMap? map = DumpMemoryMap.Read(path);
+        DumpModules.LeaveOutParts(target.DataReader, map);
         OpenDump dump = Load(target, isNetFramework, runtimeMajorVersion);
         try
         {
             using var symbols = new SymbolStore(new SymbolStoreOptions { Offline = true });
             var files = new SymbolStoreFileLocator(symbols, TestContext.Current.CancellationToken);
             files.SetDump([], target.EnumerateModules(), target.DataReader.Read);
-            if (DumpSession.WithWalkContexts(dump.Runtime, target, options, () => new NativeModuleSet(target, DumpMemoryMap.Read(path), files), TestContext.Current.CancellationToken) is not { } walked)
+            if (DumpSession.WithWalkContexts(dump.Runtime, target, options, () => new NativeModuleSet(target, map, files), TestContext.Current.CancellationToken) is not { } walked)
             {
                 return dump;
             }

@@ -528,7 +528,7 @@ public sealed class StackScanTests
         int baseOffset = CachedStackBaseOffset(corpusCase, dump) ?? throw new InvalidOperationException("The stack bounds the runtime caches were not found.");
         ulong stackBase = reader.ReadPointer(thread.Address + (ulong)baseOffset);
         Assert.True(handler < reader.ReadPointer(thread.Address + (ulong)(baseOffset + reader.PointerSize)) || handler >= stackBase, "The thread runs on its own stack.");
-        using var modules = new NativeModuleSet([.. dump.Runtime.DataTarget.EnumerateModules()], reader, _ => null);
+        using var modules = corpusCase.NativeModules(dump.Runtime, reader);
         NativeEntry? interrupted = NativeStack.Read(modules, reader, dump.Runtime, thread.OSThreadId, [], cut: false, TestContext.Current.CancellationToken)
             .OfType<NativeEntry>().LastOrDefault(static e => e.Source == NativeFrameSource.InterruptedContext);
         Assert.Equal(corpusCase.Scenario == "stack-overflow", interrupted is null);

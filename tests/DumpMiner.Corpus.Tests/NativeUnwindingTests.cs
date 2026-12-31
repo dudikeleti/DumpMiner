@@ -109,7 +109,7 @@ public sealed class NativeUnwindingTests
         ClrStackFrame caller = found;
 
         var stopped = new ThreadStoppedAt(memory, thread.OSThreadId, precode, caller.StackPointer - 8, caller.InstructionPointer);
-        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], stopped, _ => null);
+        using var modules = corpusCase.NativeModules(runtime, stopped);
         IReadOnlyList<StackEntry> entries = NativeStack.Read(modules, stopped, runtime, thread.OSThreadId, frames, cut: false, TestContext.Current.CancellationToken);
 
         NativeEntry stub = Assert.Single(entries.OfType<NativeEntry>(), e => e.InstructionPointer == precode);
@@ -141,7 +141,7 @@ public sealed class NativeUnwindingTests
         (ulong ip, ulong sp) = (called.Caller.InstructionPointer, called.Caller.StackPointer);
 
         var stopped = new ThreadStoppedAt(memory, called.Thread, function, sp - 8, ip);
-        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], stopped, _ => null);
+        using var modules = corpusCase.NativeModules(runtime, stopped);
         X64Registers? caller = NativeStack.ManagedCaller(modules, stopped, runtime, called.Thread, TestContext.Current.CancellationToken);
         NativeEntry frame = Assert.Single(NativeStack.Read(modules, stopped, runtime, called.Thread, [], cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>());
 
@@ -159,7 +159,8 @@ public sealed class NativeUnwindingTests
         var corpusCase = CorpusCase.Load(id);
         using OpenDump dump = corpusCase.Open();
         ClrRuntime runtime = dump.Runtime;
-        (ulong Base, ulong Size)[] images = [.. runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, runtime.DataTarget.DataReader, map: null)))];
+        DumpMemoryMap? map = DumpMemoryMap.Read(corpusCase.DumpPath);
+        (ulong Base, ulong Size)[] images = [.. runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, runtime.DataTarget.DataReader, map)))];
         ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => ThreadWalk.Frames(t))
             .Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && !images.Any(i => f.InstructionPointer - i.Base < i.Size))];
 
@@ -180,7 +181,7 @@ public sealed class NativeUnwindingTests
         IDataReader memory = runtime.DataTarget.DataReader;
         Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
         Assert.SkipWhen(runtime.ClrInfo.Flavor == ClrFlavor.Desktop, $"{id}: .NET Framework runs the write barrier in its own module.");
-        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], memory, _ => null);
+        using var modules = corpusCase.NativeModules(runtime, memory);
         ulong barrier = WriteBarrier(runtime, modules, corpusCase);
         var called = runtime.Threads.Where(t => t.IsAlive)
             .Select(t => (Thread: t.OSThreadId, Frames: (ClrStackFrame[])[.. ThreadWalk.Frames(t, includeContext: true)]))
@@ -215,7 +216,7 @@ public sealed class NativeUnwindingTests
         ClrRuntime runtime = dump.Runtime;
         IDataReader memory = runtime.DataTarget.DataReader;
         Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
-        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], memory, _ => null);
+        using var modules = corpusCase.NativeModules(runtime, memory);
         ulong stub = runtime.Heap.Segments.Select(static s => s.ObjectRange.Start).First(a => modules.Find(a) is null);
         ulong native = runtime.ClrInfo.ModuleInfo.ImageBase + 0x1000;
         (ClrThread Thread, ClrStackFrame Caller)[] called =
@@ -282,7 +283,7 @@ public sealed class NativeUnwindingTests
         using OpenDump without = corpusCase.Open(new MemoryWithout(memory, [.. code.Select(static c => new MemoryRange(c.Start + 0x100, c.End))]));
         Assert.Null(without.Runtime.GetMethodByInstructionPointer(caller.InstructionPointer));
         var stopped = new ThreadStoppedAt(memory, thread, precode, caller.StackPointer - 8, caller.InstructionPointer);
-        using var modules = new NativeModuleSet([.. dump.Runtime.DataTarget.EnumerateModules()], stopped, _ => null);
+        using var modules = corpusCase.NativeModules(dump.Runtime, stopped);
 
         NativeEntry frame = Assert.Single(NativeStack.Read(modules, stopped, without.Runtime, thread, [], cut: false, TestContext.Current.CancellationToken).Cast<NativeEntry>());
 
