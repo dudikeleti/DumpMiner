@@ -548,9 +548,11 @@ jobs:
           - os: ubuntu-latest
             part: 2/2
           - os: windows-latest
-            part: 1/2
+            part: 1/3
           - os: windows-latest
-            part: 2/2
+            part: 2/3
+          - os: windows-latest
+            part: 3/3
           - os: macos-latest
             part: 1/2
           - os: macos-latest
@@ -708,17 +710,32 @@ jobs:
     needs: changes
     if: needs.changes.outputs.corpus == 'true'
     runs-on: ${{ matrix.os }}
-    # Every command on every corpus dump takes over an hour, so it is done in two parts.
+    # Every command on every corpus dump takes over two hours on Windows, so it is done in parts.
     timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-        part: [1/2, 2/2]
+        include:
+          - os: ubuntu-latest
+            part: 1/3
+          - os: ubuntu-latest
+            part: 2/3
+          - os: ubuntu-latest
+            part: 3/3
+          - os: windows-latest
+            part: 1/3
+          - os: windows-latest
+            part: 2/3
+          - os: windows-latest
+            part: 3/3
+          - os: macos-latest
+            part: 1/2
+          - os: macos-latest
+            part: 2/2
     env:
       CORPUS_PART: ${{ matrix.part }}
       # The accuracy of the rules is that on the whole corpus, except on macOS, where no job has all of it.
-      MEASURE: ${{ matrix.part == '1/2' || matrix.os == 'macos-latest' }}
+      MEASURE: ${{ matrix.part == '1/3' || matrix.os == 'macos-latest' }}
       # The kinds of output the job writes, validated below.
       KINDS: analysis,info,modules,memory,retained,whatif,threads,types,object,roots,explanation,stack,error,diff,rules,handles,finalizer,segments,exceptions,objects,compare
 
@@ -860,7 +877,11 @@ jobs:
 
       - name: Generate the rest of the corpus
         if: env.MEASURE == 'true' && runner.os != 'macOS'
-        run: dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "${{ runner.temp }}/corpus" --part 2/2
+        shell: bash
+        run: |
+          for part in 2/3 3/3; do
+            dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" --part "$part"
+          done
 
       - name: Measure rule accuracy on the corpus
         if: env.MEASURE == 'true'
@@ -889,7 +910,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Open a dump on a machine without its runtime
-        if: matrix.part == '1/2'
+        if: startsWith(matrix.part, '1/')
         shell: pwsh
         env:
           CORPUS: ${{ runner.temp }}/without-runtime
