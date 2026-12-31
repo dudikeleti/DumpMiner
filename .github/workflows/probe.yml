@@ -22,10 +22,6 @@ jobs:
       matrix:
         include:
           - { what: tests, part: net48, os: windows-latest, set: generic-static-caches loh-fragmentation held-objects, filter: '*.HeapRuleTests.Heap_rules* *.CorpusLabelTests.* *.HeapDominatorTests.* *.AnalysisTests.*' }
-          - { what: tests, part: net8.0, os: windows-latest, set: generic-static-caches library-subscription-leaks thread-static-cache, filter: '*.HeapRuleTests.Heap_rules* *.CorpusLabelTests.* *.HeapDominatorTests.* *.AnalysisTests.*' }
-          - { what: tests, part: net10.0, os: windows-latest, set: generic-static-caches library-subscription-leaks thread-static-cache, filter: '*.HeapRuleTests.Heap_rules* *.CorpusLabelTests.* *.HeapDominatorTests.* *.AnalysisTests.*' }
-          - { what: tests, part: net11.0, os: windows-latest, set: generic-static-caches library-subscription-leaks thread-static-cache, filter: '*.HeapRuleTests.Heap_rules* *.CorpusLabelTests.* *.HeapDominatorTests.* *.AnalysisTests.*' }
-          - { what: tests, part: net11.0, os: macos-latest, set: generic-static-caches deadlock regex-backtracking-compiled native-waits finalizer-lock-wait sync-over-async crash-shapes-release busy-lock, filter: '*.HeapRuleTests.Heap_rules* *.CorpusLabelTests.* *.HeapDominatorTests.* *.AnalysisTests.*' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -45,7 +41,12 @@ jobs:
         run: |
           set -f
           dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework ${{ matrix.part }} --scenario ${{ matrix.set }} | cut -c1-120
-          DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method ${{ matrix.filter }} --output Detailed --no-progress 2>&1 | cut -c1-400 | tail -60
+          DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method ${{ matrix.filter }} --output Detailed --no-progress > "$RUNNER_TEMP/o.txt" 2>&1 || true
+          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/o.txt" | grep -A14 "^failed " | cut -c1-900 | head -90; grep "total:\|failed:" "$RUNNER_TEMP/o.txt" | tail -2
+          cli="dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll"; d="$RUNNER_TEMP/t/generic-static-caches.${{ matrix.part }}"
+          cat "$d/labels.json" | cut -c1-1500; $cli analyze "$d/dump.dmp" --rule DM0100 --rule DM0101 --rule DM0102 --format json > "$RUNNER_TEMP/a.json" || true
+          python -c "import json,sys; r=json.load(open(sys.argv[1])); print(json.dumps([r['findings'],r['ruleOutcomes'] if 'ruleOutcomes' in r else r.get('rules'),r['evidence']],indent=0)[:9000])" "$RUNNER_TEMP/a.json"
+          $cli retained "$d/dump.dmp" | cut -c1-200 | head -40
       - name: Count the objects of a scenario that a minidump holds
         if: matrix.what == 'pages'
         shell: bash
