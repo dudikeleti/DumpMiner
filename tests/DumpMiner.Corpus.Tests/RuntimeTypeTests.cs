@@ -26,6 +26,12 @@ public sealed class RuntimeTypeTests
         ClrType text = runtime.Heap.StringType;
 
         RuntimeType type = RuntimeReport.ReadType(session, text.Name!, TestContext.Current.CancellationToken).Type!;
+        if (session.Dac is null)
+        {
+            // DumpMiner does not use the library of .NET Framework, which lists the slots.
+            Assert.Null(type.Slots);
+            return;
+        }
 
         // A dump can leave out the stubs, as some of Windows do.
         RuntimeSlot[] called = [.. type.Slots!.Where(s => s.Entry is not null && runtime.DataTarget.DataReader.Read(Address(s.Entry), out byte _))];
