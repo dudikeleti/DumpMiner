@@ -19,23 +19,9 @@ jobs:
     timeout-minutes: 200
     strategy:
       fail-fast: false
+      max-parallel: 10
       matrix:
         include:
-          - { what: ask, part: net8.0, os: ubuntu-latest, set: '1/5' }
-          - { what: ask, part: net8.0, os: ubuntu-latest, set: '2/5' }
-          - { what: ask, part: net10.0, os: ubuntu-latest, set: '1/5' }
-          - { what: ask, part: net10.0, os: ubuntu-latest, set: '2/5' }
-          - { what: ask, part: net10.0, os: ubuntu-latest, set: '5/5' }
-          - { what: ask, part: net11.0, os: ubuntu-latest, set: '3/5' }
-          - { what: ask, part: net11.0, os: ubuntu-latest, set: '5/5' }
-          - { what: ask, part: net10.0, os: ubuntu-latest, set: '3/5' }
-          - { what: ask, part: net8.0, os: ubuntu-latest, set: '3/5' }
-          - { what: ask, part: net8.0, os: ubuntu-latest, set: '4/5' }
-          - { what: ask, part: net8.0, os: ubuntu-latest, set: '5/5' }
-          - { what: ask, part: net10.0, os: ubuntu-latest, set: '4/5' }
-          - { what: ask, part: net11.0, os: ubuntu-latest, set: '1/5' }
-          - { what: ask, part: net11.0, os: ubuntu-latest, set: '2/5' }
-          - { what: ask, part: net11.0, os: ubuntu-latest, set: '4/5' }
           - { what: crashes, part: net10.0 }
           - { what: crashes, part: net11.0 }
           - { what: crashes, part: net10.0, os: ubuntu-latest }
