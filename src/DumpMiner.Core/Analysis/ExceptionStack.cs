@@ -23,6 +23,9 @@ internal static class ExceptionStack
     // ClrMD reads no longer stack; an array longer than its frames take is not read whole.
     private const int MaxRecordedBytes = ClrMapping.MaxStackDepth * 64;
 
+    // One object for each frame at most, in an array that the runtime makes twice as long when it is full.
+    private const int MaxKept = 2 * ClrMapping.MaxStackDepth;
+
     // A recorded frame: its instruction, its stack pointer, its method's descriptor and flags.
     private const int PointersOfFrame = 4;
 
@@ -56,12 +59,12 @@ internal static class ExceptionStack
         foreach (ClrStackFrame frame in Frames(exception))
         {
             yield return frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: null }
-                ? Named(frame, runtime, dac, recorded ??= Recorded(exception))
+                ? Named(exception, frame, runtime, dac, recorded ??= Recorded(exception))
                 : new ExceptionFrame(frame, null, null);
         }
     }
 
-    private static ExceptionFrame Named(ClrStackFrame frame, ClrRuntime runtime, DacProcess? dac, ulong[] recorded)
+    private static ExceptionFrame Named(ClrException exception, ClrStackFrame frame, ClrRuntime runtime, DacProcess? dac, ulong[] recorded)
     {
         // By its code, the library finds a dynamic method, which no module defines.
         (ulong MethodDesc, string? Name)? byCode = StackReport.DynamicMethodAt(dac, frame);
@@ -71,8 +74,43 @@ internal static class ExceptionStack
         }
 
         ulong methodDesc = MethodDescOf(recorded, frame.InstructionPointer, frame.StackPointer) is not 0 and var found ? found : byCode?.MethodDesc ?? 0;
+        if (methodDesc != 0 && KeptMethod(exception, methodDesc) is { } kept)
+        {
+            return new ExceptionFrame(frame, StackReport.DynamicClass + kept, null);
+        }
+
         (string name, string? module) = methodDesc == 0 ? (ExceptionFrame.Unnamed, null) : Described(runtime, dac, methodDesc);
         return new ExceptionFrame(frame, name, module ?? (name == StackReport.UnnamedDynamicMethod ? null : ImageAt(runtime, frame.InstructionPointer)));
+    }
+
+    /// <summary>
+    /// The name of the dynamic method at a descriptor that the runtime recorded, as the program gave it; null when the exception
+    /// keeps none for that descriptor. A heap dump that .NET 8 writes on Windows lacks what the runtime knows of such a method,
+    /// but it has the objects that the exception keeps alive so that its stack can be printed: the resolvers of the
+    /// <c>DynamicMethod</c>s that it went through, which are in an array of their own up to .NET 8 and behind the frames since .NET 9.
+    /// </summary>
+    internal static string? KeptMethod(ClrException exception, ulong methodDesc)
+    {
+        ClrObject thrown = exception.Type.Heap.GetObject(exception.Address);
+        if ((!thrown.TryReadObjectField("_dynamicMethods", out ClrObject keeper) && !thrown.TryReadObjectField("_stackTrace", out keeper))
+            || !keeper.IsArray || keeper.Type?.ComponentType is not { IsObjectReference: true })
+        {
+            return null;
+        }
+
+        IDataReader memory = exception.Type.Heap.Runtime.DataTarget.DataReader;
+        ClrArray kept = keeper.AsArray();
+        for (int i = 0; i < Math.Min(kept.Length, MaxKept); i++)
+        {
+            if (kept.GetObjectValue(i) is { IsNull: false } resolver && resolver.TryReadObjectField("m_method", out ClrObject method)
+                && method.TryReadObjectField("_methodHandle", out ClrObject handle) && handle.Type?.GetFieldByName("m_value") is { } value
+                && memory.ReadPointer(value.GetAddress(handle.Address), out ulong described) && described == methodDesc)
+            {
+                return ClrDelegates.DynamicMethodName(method);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>

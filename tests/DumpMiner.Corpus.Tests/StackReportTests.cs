@@ -323,10 +323,12 @@ public sealed class StackReportTests
         {
             StackReport report = StackReport.Read(session, thread.ManagedThreadId, new StackOptions { Top = 0 }, TestContext.Current.CancellationToken);
             ThreadFrame[] items = [.. report.Frames!.Items];
-            Assert.True(read || !items.Any(f => f.Kind != FrameKind.Native) ? report.VariablesNote is null : report.VariablesNote is not null, report.VariablesNote);
+            // The library walks nothing where the one managed frame is that of a method in native code whose unwind information the dump lacks.
+            bool walked = read && (!ThreadWalk.IsManagedCallerOnly(session.Runtime!.Threads.First(t => t.OSThreadId == thread.OSThreadId)) || session.Dac!.Frames(thread.OSThreadId) is not (null or []));
+            Assert.True(walked || !items.Any(f => f.Kind != FrameKind.Native) ? report.VariablesNote is null : report.VariablesNote is not null, report.VariablesNote);
             foreach (ThreadFrame frame in items)
             {
-                if (!read || frame.Kind is FrameKind.Runtime or FrameKind.Native)
+                if (!walked || frame.Kind is FrameKind.Runtime or FrameKind.Native)
                 {
                     Assert.Equal((null, null, null), (frame.Arguments, frame.Locals, frame.VariablesNote));
                     continue;
@@ -551,16 +553,114 @@ public sealed class StackReportTests
         foreach ((ulong stop, (ulong start, ulong size)) in stops.Select(s => (s, NativeCode.Regions(session, s) is [var first, ..] ? first : default)).DistinctBy(static c => c.Item2)
             .Where(static c => c.Item2.Size is > 0 and <= MaxSize).Take(MaxMethods))
         {
-            List<(ulong Start, int Offset)> expected = [];
-            for (ulong address = start; address < start + size; address++)
+            (ulong Start, int Offset)[] told = [.. Enumerable.Range(0, (int)size).SelectMany(i => dac.IlOffsets(start + (ulong)i, 1, stop))];
+            IReadOnlyList<(ulong Start, int Offset)> map = dac.IlOffsets(start, size, stop);
+            if (session.Target.DataReader.TargetPlatform != OSPlatform.Windows)
             {
-                if (dac.IlOffsets(address, 1, stop) is [var at] && (expected.Count == 0 || expected[^1].Offset != at.Offset))
+                Assert.Equal(told.Where((at, i) => i == 0 || told[i - 1].Offset != at.Offset), map);
+            }
+            else if (map.Count > 0)
+            {
+                // A heap dump of Windows can lack what tells the library the method of an address. The whole map does not need that.
+                Assert.All(told, at => Assert.Equal(at.Offset, map.Last(m => m.Start <= at.Start).Offset));
+            }
+            else
+            {
+                Assert.True((ulong)told.Length < size);
+            }
+        }
+    }
+
+    // A small dump lacks what tells the library the method of most bytes, so the map of code that a method no longer runs can be lost.
+    [Theory]
+    [MemberData(nameof(CorpusCase.VariantIds), MemberType = typeof(CorpusCase))]
+    public void The_map_that_a_small_dump_gives_is_that_of_the_whole_dump(string id)
+    {
+        (CorpusCase corpusCase, DumpVariant variant) = CorpusCase.LoadVariant(id);
+        using DumpSession whole = Open(corpusCase);
+        using DumpSession small = DumpSession.Open(variant.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        Assert.SkipWhen(whole.Dac is null || small.Dac is null, whole.DacFailure ?? small.DacFailure ?? "No data access library.");
+
+        ulong[] stops = [.. small.Runtime!.Threads.SelectMany(static t => t.EnumerateStackTrace().Take(100)).Where(static f => f.Method is not null).Select(static f => f.InstructionPointer).Distinct()];
+        Assert.All(stops, stop => Assert.All(NativeCode.Regions(whole, stop), code =>
+        {
+            IReadOnlyList<(ulong Start, int Offset)> map = small.Dac.IlOffsets(code.Start, code.Size, stop);
+            Assert.True(map.Count == 0 || map.SequenceEqual(whole.Dac.IlOffsets(code.Start, code.Size, stop)), $"{corpusCase.Id}: the map of the code at {stop:x} is another one in {Path.GetFileName(variant.Path)}.");
+        }));
+    }
+
+    /// <summary>
+    /// The library finds the method of an address by the runtime's map of where code starts, of which a heap dump of Windows and a
+    /// minidump have only what the walk of the stacks read. The map from older code to IL is read byte by byte, and is none where one is
+    /// lacking.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_map_of_code_is_whole_or_none_where_the_dump_lacks_most_of_what_finds_a_method(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            using DumpSession whole = Open(corpusCase);
+            IDataReader memory = whole.Target.DataReader;
+            (ClrMethod Method, ulong Stop, ulong Start, ulong Size)[] codes =
+            [
+                .. from frame in whole.Runtime!.Threads.SelectMany(static t => t.EnumerateStackTrace().Take(100))
+                   where frame.Method is not null
+                   from code in NativeCode.Regions(whole, frame.InstructionPointer).Take(1)
+                   where frame.InstructionPointer - code.Start < code.Size
+                   select (frame.Method, frame.InstructionPointer, code.Start, code.Size),
+            ];
+            var older = codes.Where(static c => c.Method.NativeCode != c.Start).DistinctBy(static c => c.Stop).ToArray();
+            Assert.SkipWhen(older.Length == 0, $"No frame of {id} runs code that its method no longer has.");
+            File.Copy(corpusCase.DumpPath, copy);
+            // The library makes sure of a method by the code that it had first.
+            (ulong Start, ulong End)[] kept = [.. codes.Select(static c => (c.Start, c.Stop)), .. codes.Select(c => whole.Dac!.CodeVersions(c.Method.MethodDesc)).OfType<IReadOnlyList<DacCodeVersion>>().Where(static v => v.Count > 0).Select(static v => (v[0].Start, v[0].Start))];
+            DumpMemory.Hide(copy, whole.Runtime.EnumerateJitManagers().SelectMany(m => CodeStarts(memory, m)).SelectMany(m => m.Without(kept)));
+
+            using DumpSession lacking = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+            var maps = older.Select(c => (c.Stop, Whole: whole.Dac!.IlOffsets(c.Start, c.Size, c.Stop), Lacking: lacking.Dac!.IlOffsets(c.Start, c.Size, c.Stop))).ToArray();
+            Assert.All(maps, m => Assert.True(m.Lacking is [] || m.Lacking.SequenceEqual(m.Whole), $"The map of the code at {m.Stop:x} is another one."));
+            Assert.All(older, c => Assert.Equal(whole.Dac!.IlOffset(c.Stop), lacking.Dac!.IlOffset(c.Stop)));
+            Assert.Contains(maps, static m => m is { Whole: not [], Lacking: [] });
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
+    // The map of each code heap that a manager of compiled code has: four bits for each 32 bytes from an address on. The runtime
+    // chains the heaps: the next one, the heap, where its code starts and ends, where the map starts, and the map.
+    private static IEnumerable<CodeStartMap> CodeStarts(IDataReader memory, ClrJitManager manager)
+    {
+        ulong[] heaps = [.. manager.EnumerateNativeHeaps().Select(static h => h.MemoryRange.Start)];
+        ulong first = Enumerable.Range(0, 64).Select(i => memory.ReadPointer(manager.Address + ((ulong)i * 8)))
+            .FirstOrDefault(p => p != 0 && heaps.Any(h => memory.ReadPointer(p + 0x10) is var start && start >= h && start - h < 0x1000));
+        for (ulong heap = first; heap != 0; heap = memory.ReadPointer(heap))
+        {
+            yield return new CodeStartMap(memory.ReadPointer(heap + 0x20), memory.ReadPointer(heap + 0x18), memory.ReadPointer(heap + 0x28));
+        }
+    }
+
+    private readonly record struct CodeStartMap(ulong Base, ulong End, ulong Map)
+    {
+        private const ulong BytesOfEntry = 256;
+
+        // The parts of the map but those of some code.
+        public IEnumerable<(ulong Start, ulong End)> Without((ulong Start, ulong End)[] kept)
+        {
+            for (ulong code = Base; code < End; code += BytesOfEntry)
+            {
+                if (!kept.Any(k => k.Start < code + BytesOfEntry && k.End >= code))
                 {
-                    expected.Add(at);
+                    ulong entry = Map + ((code - Base) / BytesOfEntry * sizeof(uint));
+                    yield return (entry, entry + sizeof(uint));
                 }
             }
-
-            Assert.Equal(expected, dac.IlOffsets(start, size, stop));
         }
     }
 

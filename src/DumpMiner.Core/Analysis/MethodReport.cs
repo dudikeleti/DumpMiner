@@ -242,8 +242,8 @@ public sealed record MethodReport
                 e.ILOffset switch
                 {
                     >= 0 => ILToNativeKind.IL,
-                    PrologOffset => ILToNativeKind.Prolog,
-                    EpilogOffset => ILToNativeKind.Epilog,
+                    DacProcess.Prolog => ILToNativeKind.Prolog,
+                    DacProcess.Epilog => ILToNativeKind.Epilog,
                     _ => ILToNativeKind.NoMapping,
                 },
                 Hex.Address(e.StartAddress),
@@ -328,7 +328,7 @@ public sealed record MethodReport
                 return entry.ILOffset;
             }
 
-            return entry.ILOffset == PrologOffset && i + 1 < ordered.Length && ordered[i + 1].ILOffset >= 0 ? ordered[i + 1].ILOffset : null;
+            return entry.ILOffset == DacProcess.Prolog && i + 1 < ordered.Length && ordered[i + 1].ILOffset >= 0 ? ordered[i + 1].ILOffset : null;
         }
 
         return null;
@@ -349,10 +349,6 @@ public sealed record MethodReport
             ? $"{Hex.Address(ip)} is in another version of the method's native code than the current one given here: tiered compilation or on-stack replacement compiled the method more than once, and the runtime records one version."
             : null;
     }
-
-    // ICorDebugInfo::MappingTypes: NO_MAPPING = -1, PROLOG = -2, EPILOG = -3.
-    private const int PrologOffset = -2;
-    private const int EpilogOffset = -3;
 
     /// <summary>Where to find a method's address, for messages.</summary>
     public const string AddressHint =

@@ -18,8 +18,7 @@ internal sealed class CrashFrame
     // Of how many loads from the stack the library is asked which variable is there.
     private const int MostLoads = 64;
 
-    // What the runtime's map has for the instructions that set up the method's part of the stack, and for others that are of no IL.
-    private const int BeforeCode = -2;
+    // What the runtime's map has for instructions that are of no IL.
     private const int NoCode = -1;
 
     private readonly DumpSession _session;
@@ -343,7 +342,7 @@ internal sealed class CrashFrame
             (frame.ReadArguments ?? []).Select(static (v, i) => ((true, i), v!)).Concat((frame.ReadLocals ?? []).Select(static (v, i) => ((false, i), v!))).Where(static v => v.Item2 is not null);
     }
 
-    private bool SetsUp(ulong address) => _session.Dac?.IlOffsets(address, 1, Kept) is [(_, BeforeCode)];
+    private bool SetsUp(ulong address) => _session.Dac?.IlOffsets(address, 1, Kept) is [(_, DacProcess.Prolog)];
 
     private static DacVariable? InFrame(DacFrame? frame, ILExpression variable) => variable switch
     {
@@ -525,7 +524,7 @@ internal sealed class CrashFrame
         }
 
         // The prolog has no operation, and nor has the epilog, behind which comes what the JIT put there.
-        List<int?> entries = [.. _map.Value.Select(static m => m.Offset).Where(static o => o != NoCode).Select(o => o == BeforeCode ? null as int? : o < 0 ? -1 : method.IndexOf(o))];
+        List<int?> entries = [.. _map.Value.Select(static m => m.Offset).Where(static o => o != NoCode).Select(o => o == DacProcess.Prolog ? null as int? : o < 0 ? -1 : method.IndexOf(o))];
         HashSet<int> mapped = [];
         bool isBehind = false;
         int? last = null;

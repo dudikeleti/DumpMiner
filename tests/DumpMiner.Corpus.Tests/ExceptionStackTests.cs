@@ -140,6 +140,48 @@ public sealed class ExceptionStackTests
         static IEnumerable<string?> Stack(DumpSession session, ClrException exception) => ClrMapping.Exception(exception, session.Dac).Frames.Select(static f => f.InstructionPointer);
     }
 
+    /// <summary>
+    /// A heap dump that .NET 8 writes on Windows has nothing at the descriptors of dynamic methods. A copy of a Linux dump without
+    /// them has the names from the objects that the exception keeps.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LoggedIds))]
+    public void A_dynamic_method_in_an_exceptions_stack_has_its_name_without_the_runtimes_record_of_it(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            using DumpSession whole = Open(corpusCase, corpusCase.DumpPath);
+            (ulong Exception, ulong MethodDesc, string? Name)[] methods =
+            [
+                .. from exception in Exceptions(whole)
+                   from frame in ExceptionStack.Frames(exception)
+                   let method = StackReport.DynamicMethodAt(whole.Dac, frame)
+                   where method is not null
+                   select (exception.Address, method.Value.MethodDesc, method.Value.Name),
+            ];
+            Assert.NotEmpty(methods);
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.Hide(copy, methods.Select(static m => (m.MethodDesc, m.MethodDesc + sizeof(ulong))));
+
+            using DumpSession lacking = Open(corpusCase, copy);
+            foreach (IGrouping<ulong, (ulong Exception, ulong MethodDesc, string? Name)> thrown in methods.GroupBy(static m => m.Exception))
+            {
+                ClrException there = whole.Runtime!.Heap.GetObject(thrown.Key).AsException()!;
+                Assert.All(thrown, m => Assert.StartsWith($"{StackReport.DynamicClass}{ExceptionStack.KeptMethod(there, m.MethodDesc)}(", m.Name, StringComparison.Ordinal));
+                Assert.Equal(
+                    ClrMapping.Exception(there, whole.Dac).Frames.Select(static f => f.Name),
+                    ClrMapping.Exception(lacking.Runtime!.Heap.GetObject(thrown.Key).AsException()!, lacking.Dac).Frames.Select(static f => f.Name));
+            }
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
     // The runtime leaves some of the recorded frames out of its text, such as those that only throw an exception again.
     private static bool StackMatches(ExceptionDetail exception, JsonNode told)
     {

@@ -384,7 +384,10 @@ public sealed record StackReport
             : null;
 
     /// <summary>Whether the runtime's name for a method is that of a dynamic method, all of which it gives the same class.</summary>
-    internal static bool IsDynamicMethod(string? signature) => signature?.StartsWith("DynamicClass.", StringComparison.Ordinal) == true;
+    internal static bool IsDynamicMethod(string? signature) => signature?.StartsWith(DynamicClass, StringComparison.Ordinal) == true;
+
+    /// <summary>What the runtime's name for a dynamic method starts with.</summary>
+    internal const string DynamicClass = "DynamicClass.";
 
     // The runtime's library names a dynamic method as SOS's clrstack does, and maps its code to its IL; no module defines
     // it, and no PDB has its lines.
@@ -483,15 +486,12 @@ public sealed record StackReport
     private static (int? Offset, IlOffsetNote? Note) Mapped(int ilOffset) => ilOffset switch
     {
         >= 0 => (ilOffset, null),
-        Prolog => (null, IlOffsetNote.Prolog),
-        Epilog => (null, IlOffsetNote.Epilog),
+        DacProcess.Prolog => (null, IlOffsetNote.Prolog),
+        DacProcess.Epilog => (null, IlOffsetNote.Epilog),
         _ => (null, IlOffsetNote.NoMap),
     };
 
     private static bool InCurrentCode(HotColdRegions code, ulong ip) => ip - code.HotStart < code.HotSize || ip - code.ColdStart < code.ColdSize;
-
-    private const int Prolog = -2;
-    private const int Epilog = -3;
 
     internal static StackRoot Root(ClrStackRoot root) => new(
         root.Address == 0 ? null : Hex.Address(root.Address),
