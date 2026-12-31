@@ -3,7 +3,7 @@ using DumpMiner.Analysis; using DumpMiner.Dumps; using Microsoft.Diagnostics.Run
 // ask <dump> <seconds> <seed>: random addresses to all that takes one, the last one kept beside the dump; ask <dump> <what> 0x<address>: that one again; show <dump> 0x<address>
 using DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), default); var m = session.Target.DataReader; var rt = session.Runtime; var lookup = new AddressLookup(rt, session.Dac, session.MemoryMap);
 (string Name, Action<ulong> Ask)[] asks = [("whatis", a => lookup.At(a).Count()), ("method", a => MethodReport.Read(session, a)), ("object", a => ObjectReport.Read(session, a, new ObjectOptions(), default)), ("type", a => RuntimeReport.ReadType(session, "0x" + a.ToString("x"), default)),
-    ("handle", a => rt.GetMethodByHandle(a)), ("mt", a => rt.GetTypeByMethodTable(a)), ("ip", a => rt.GetMethodByInstructionPointer(a)), ("obj", a => { var o = rt.Heap.GetObject(a); if (o.IsValid) o.EnumerateReferences(true).Take(50).Count(); })];
+    ("obj", a => { var o = rt.Heap.GetObject(a); if (o.IsValid) o.EnumerateReferences(true).Take(50).Count(); })];
 var heaps = rt.EnumerateClrNativeHeaps().Select(h => (h.MemoryRange.Start, h.MemoryRange.Length, Kind: h.Kind.ToString())).ToList();
 List<(ulong Start, ulong Length, string Kind)> areas = [.. heaps, .. rt.Heap.Segments.Select(s => (s.ObjectRange.Start, s.ObjectRange.Length, "heap")), .. StackBounds.Read(rt).Values.Select(s => (s.Base - 0x4000, 0x4000UL, "stack")), .. m.EnumerateModules().Select(x => (x.ImageBase, (ulong)Math.Max(x.ImageSize, 0), "image:" + Path.GetFileName(x.FileName)))];
 areas = [.. areas.Where(a => a.Length is > 16 and < 1UL << 34)];

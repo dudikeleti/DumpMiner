@@ -6,7 +6,7 @@ dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate
 one() {
   d=$1; n=$(basename $(dirname $d)); o=$T/o.$n; timeout 900 dotnet $A $d $S $E > $o 2>&1; x=$?
   { echo "== $n exit $x $([ $x = 0 ] || cat $d.at) $(grep -a "^asked\|^   " $o | tr '\n' ' ' | cut -c1-300)"; [ $x = 0 ] || tail -3 $o | cut -c1-200; } >> $T/sum.txt
-  [ $x = 0 ] || cat $d.at | sed "s#^#$d #" >> $T/dead.txt
+  [ $x = 0 ] || { echo "$d $(cat $d.at)"; } >> $T/dead.txt
 }
 export -f one; find $T/c -name "dump*.dmp" | xargs -P4 -I{} bash -c 'one {}'
 sort $T/sum.txt | cut -c1-400
