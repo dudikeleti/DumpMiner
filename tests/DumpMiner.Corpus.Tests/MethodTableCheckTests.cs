@@ -178,6 +178,51 @@ public sealed class MethodTableCheckTests
     }
 
     /// <summary>
+    /// The runtime has other things of its own in the memory of the descriptors, and some start as a chunk of these does, with the
+    /// address of a method table.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CasesOfOneProgram))]
+    public void A_method_in_what_can_be_no_chunk_is_none(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, "Before .NET 7 a chunk has other pointers.");
+        string folder = Directory.CreateTempSubdirectory("dumpminer-chunks-").FullName;
+        try
+        {
+            string copy = Path.Combine(folder, "dump.dmp");
+            File.Copy(corpusCase.DumpPath, copy);
+            IGrouping<ulong, ulong>[] chunks;
+            ulong[] later;
+            ulong pointer, numbers;
+            using (DumpSession session = Open(corpusCase))
+            {
+                IDataReader memory = session.Target.DataReader;
+                pointer = (ulong)memory.PointerSize;
+                chunks = [.. Types(session.Runtime!).SelectMany(static t => t.Methods).Select(static m => m.MethodDesc).Where(static m => m != 0).Distinct()
+                    .GroupBy(m => MethodTableCheck.ChunkOf(memory, m)!.Value).DistinctBy(c => memory.ReadPointer(c.Key)).Take(3)];
+                later = [.. chunks[2].Where(m => memory.Read(m + 2, out byte index) && index != 0)];
+                numbers = memory.ReadPointer(chunks[2].Key + (2 * pointer));
+            }
+
+            // No address leads to the first one's next chunk, the second one's is of another type, and the third one has room for the first of its methods alone.
+            DumpMemory.Write(copy, chunks[0].Key + pointer, 1);
+            DumpMemory.Write(copy, chunks[1].Key + pointer, chunks[2].Key);
+            DumpMemory.Write(copy, chunks[2].Key + (2 * pointer), numbers & ~0xFFUL);
+
+            using DumpSession changed = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+            Assert.NotEmpty(later);
+            Assert.Equal([.. chunks[0], .. chunks[1], .. later], chunks.SelectMany(static c => c).Where(m => ClrCode.MethodDescribedAt(changed.Runtime!, m) is null));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// The runtime makes places for many DynamicMethods at once, and uses that of one that is gone again. The library follows null in
     /// those that no method has.
     /// </summary>
@@ -195,16 +240,21 @@ public sealed class MethodTableCheckTests
         var library = new LibraryMemory(runtime);
         Assert.All(methods, m => Assert.True(MethodTableCheck.IsPossibleMethod(library, m)));
 
+        ulong pointer = (ulong)memory.PointerSize;
+        ulong toResolver = (library.KeepsCodeData ? 5UL : 4) * pointer;
+        ulong toHandle = (library.MajorVersion >= 10 ? 3UL : 2) * pointer;
         int unused = 0;
+        bool known = false;
         foreach (ulong chunk in methods.Select(m => MethodTableCheck.ChunkOf(memory, m)).OfType<ulong>().Distinct())
         {
-            for (ulong place = chunk; place < chunk + PlacesOfMethods; place += (ulong)memory.PointerSize)
+            for (ulong place = chunk; place < chunk + PlacesOfMethods; place += pointer)
             {
                 if (MethodTableCheck.ChunkOf(memory, place) != chunk)
                 {
                     continue;
                 }
 
+                known |= !methods.Contains(place) && memory.ReadPointer(place + toResolver, out ulong resolver) && memory.ReadPointer(resolver + toHandle, out _);
                 ClrMethod? method = runtime.GetMethodByHandle(place);
                 if (!MethodTableCheck.IsPossibleMethod(library, place))
                 {
@@ -215,9 +265,8 @@ public sealed class MethodTableCheckTests
             }
         }
 
-        // Dumps of Windows can lack the places, or what they lead to.
-        ulong toResolver = (library.KeepsCodeData ? 5UL : 4) * (ulong)memory.PointerSize;
-        Assert.SkipWhen(unused == 0 && methods.All(m => !memory.ReadPointer(m + toResolver, out ulong resolver) || !memory.ReadPointer(resolver, out _)), $"{id} lacks what the places lead to.");
+        // Dumps of Windows can lack the places that no method has, or what they lead to.
+        Assert.SkipWhen(unused == 0 && !known, $"{id} lacks what the places lead to.");
         Assert.NotEqual(0, unused);
     }
 
