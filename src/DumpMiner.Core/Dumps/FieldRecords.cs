@@ -22,6 +22,11 @@ namespace DumpMiner.Dumps;
 /// What ClrMD asks the library about a method table, a method or a field goes through here as well, for <see cref="MethodTableCheck"/> and
 /// for method tables that ClrMD would not come back from (<see cref="IsBasedOnItself"/>).
 /// </para>
+/// <para>
+/// ClrMD asks how many fields a type has, and reads as many records in a row, less those of its base type. When the dump lacks the
+/// base type, or a program of .NET Framework never loaded the type from its precompiled image, ClrMD knows no base type, and goes
+/// on to the fields of another type. It gets none of these.
+/// </para>
 /// </summary>
 internal sealed unsafe class FieldRecords : IDisposable
 {
@@ -53,6 +58,9 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     // The method tables that lead to one without a base type.
     private readonly ConcurrentDictionary<ulong, bool> _based = [];
+
+    // The type whose fields ClrMD counted last. It holds its lock until it has read them all.
+    private ulong _counted;
 
     // Most dumps never ask for it: the library describes every field.
     private readonly Lazy<FieldRecordLayout?> _layout;
@@ -96,10 +104,10 @@ internal sealed unsafe class FieldRecords : IDisposable
         Of(original).CopyTo(new Span<nint>(copy, Methods));
         copy[GetFieldDescData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.FieldDescData*, int>)&Describe;
         copy[GetMethodTableData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.MethodTableData*, int>)&DescribeTable;
+        copy[GetMethodTableFieldData] = (nint)(delegate* unmanaged<nint, ulong, void*, int>)&CountFields;
         if (!OperatingSystem.IsWindows())
         {
             copy[GetMethodDescData] = (nint)(delegate* unmanaged<nint, ulong, ulong, void*, uint, void*, uint*, int>)&DescribeMethod;
-            copy[GetMethodTableFieldData] = (nint)(delegate* unmanaged<nint, ulong, void*, int>)&CountFields;
         }
 
         return (nint)copy;
@@ -174,8 +182,15 @@ internal sealed unsafe class FieldRecords : IDisposable
     }
 
     [UnmanagedCallersOnly]
-    private static int CountFields(nint library, ulong methodTable, void* data) =>
-        AskOfTable(GetMethodTableFieldData, library, methodTable, data, static (records, table) => MethodTableCheck.IsPossibleOwner(records._libraryMemory, table));
+    private static int CountFields(nint library, ulong methodTable, void* data)
+    {
+        if (OfLibraries.TryGetValue(library, out FieldRecords? records))
+        {
+            records._counted = methodTable;
+        }
+
+        return AskOfTable(GetMethodTableFieldData, library, methodTable, data, static (records, table) => OperatingSystem.IsWindows() || MethodTableCheck.IsPossibleOwner(records._libraryMemory, table));
+    }
 
     private static int AskOfTable(int method, nint library, ulong methodTable, void* data, Func<FieldRecords, ulong, bool> check) =>
         Refused(library, methodTable, check) is not Done and var refused ? refused
@@ -202,7 +217,8 @@ internal sealed unsafe class FieldRecords : IDisposable
     [UnmanagedCallersOnly]
     private static int Describe(nint library, ulong field, DacProcess.FieldDescData* data)
     {
-        if (Refused(library, field, static (records, field) => OperatingSystem.IsWindows() || MethodTableCheck.IsPossibleField(records._libraryMemory, field)) is not Done and var refused)
+        if (Refused(library, field, static (records, field) => MethodTableCheck.IsFieldOf(records._libraryMemory, field, records._counted)
+            && (OperatingSystem.IsWindows() || MethodTableCheck.IsPossibleField(records._libraryMemory, field))) is not Done and var refused)
         {
             return refused;
         }
