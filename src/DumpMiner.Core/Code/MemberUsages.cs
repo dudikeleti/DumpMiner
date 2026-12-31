@@ -217,7 +217,7 @@ internal sealed class MemberUsages
             }
 
             if (flow.CallAt(i) is { } call && input - (call.Method.IsStatic || call.Creates ? 0 : 1) is >= 0 and var parameter && call.Method.Parameters[parameter].IsRef
-                && !call.Method.IsPlainRead)
+                && !call.Method.OnlyReads)
             {
                 return new MemberStore(flow, i, null, Clears: false);
             }

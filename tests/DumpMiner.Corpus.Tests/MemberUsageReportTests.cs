@@ -20,6 +20,8 @@ public sealed class MemberUsageReportTests
 
     public static TheoryData<string> Cases => [.. CorpusCase.IdsOf("imported-order-crash")];
 
+    public static TheoryData<string> ReadByReferenceCases => [.. CorpusCase.IdsOf("closed-connections"), .. CorpusCase.IdsOf("idle").Where(static id => id.EndsWith(".net48", StringComparison.Ordinal))];
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     [Theory]
@@ -197,6 +199,21 @@ public sealed class MemberUsageReportTests
         MemberUsage usage = Assert.IsType<MemberUsageEvidence>(report.Evidence[finding.EvidenceIds[0]]).Usage;
         Assert.Equal(["LateImportProgram.Arrange", "LateImportProgram.Repair"], usage.Sets!.Items.Select(static s => Short(s.Method)));
         Assert.Equal(Json(Assert.Single(Read(id, Programs + "OrderImports.Order.Customer").Members!).Sets!), Json(usage.Sets));
+    }
+
+    /// <summary><c>Interlocked.Read</c> takes a <c>ref readonly</c> since .NET 8, and before that a <c>ref</c>, as a method that writes does.</summary>
+    [Theory]
+    [MemberData(nameof(ReadByReferenceCases))]
+    public void A_field_that_is_read_by_reference_is_not_set_there(string id)
+    {
+        (string field, string setter) = CorpusCase.Load(id).IsNetFramework
+            ? ("mscorlib.dll!System.Threading.Tasks.ParallelLoopStateFlags64.m_lowestBreakIteration", "ParallelLoopStateFlags64..ctor")
+            : ("DumpMiner.Corpus.dll!DumpMiner.Corpus.Scenarios.Weighbridges.WeightReceiver._bytes", "WeightReceiver.ReceiveAsync");
+        MemberUsage usage = Assert.Single(Read(id, field).Members!);
+
+        Assert.True(usage.CountReaders > 0);
+        Assert.Contains(usage.Sets!.Items, s => s.Method.EndsWith(setter, StringComparison.Ordinal));
+        Assert.DoesNotContain(usage.Sets.Items, static s => s.Method.Contains("LowestBreakIteration", StringComparison.Ordinal) || s.Method.EndsWith("Bytes", StringComparison.Ordinal));
     }
 
     /// <summary>A minidump has no code of the program, and this machine has its files.</summary>
