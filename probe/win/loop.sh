@@ -5,8 +5,8 @@ g() { dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll ge
 w() { echo "## round $n: $1 $2"; dotnet "$T/l/DumpMiner.Corpus.Tests.dll" $1 "$T/t/$2.$f/dump.dmp" $3 2>&1 | cut -c1-2500; }
 # The tests that say what a thread runs, on a dump that lacks what tells it.
 checks=0; failed=0
-c() { checks=$((checks+1)); DUMPMINER_CORPUS="$T/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class "*.HashCollisionsTests" --filter-class "*.CorpusLabelTests" --filter-class "*.StackReportTests" --filter-class "*.ThreadRuleTests" --filter-class "*.GcStopPointTests" > "$T/c.txt" 2>&1 || { failed=$((failed+1)); grep -a -A9 "^failed " "$T/c.txt" | cut -c1-300 | head -40; }; grep -a "^ *\(total\|failed\|succeeded\|skipped\):" "$T/c.txt" | tr '\n' ' '; echo; }
-while [ $SECONDS -lt $end ] && [ $lost -lt 4 ]; do n=$((n+1))
+c() { checks=$((checks+1)); DUMPMINER_CORPUS="$T/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class "*.HashCollisionsTests" --filter-class "*.CorpusLabelTests" --filter-class "*.StackReportTests" --filter-class "*.ThreadRuleTests" --filter-class "*.GcStopPointTests" > "$T/c0.txt" 2>&1; r=$?; sed 's/\x1b\[[0-9;]*m//g' "$T/c0.txt" > "$T/c.txt"; [ $r = 0 ] || { failed=$((failed+1)); grep -a -A9 "^failed " "$T/c.txt" | cut -c1-400 | head -60; tail -5 "$T/c.txt" | cut -c1-300; }; grep -a "^ *\(total\|failed\|succeeded\|skipped\):" "$T/c.txt" | tr '\n' ' '; echo; }
+while [ $SECONDS -lt $end ] && [ $lost -lt 4 ] && [ $checks -lt ${3:-12} ]; do n=$((n+1))
   if [ $unnamed -lt 3 ]; then g failed-tasks-crash
     dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll analyze "$T/t/failed-tasks-crash.$f/dump.dmp" --rule DM0001 2>/dev/null | grep -q "Label: invoice.Payer was null" || { unnamed=$((unnamed+1)); w inner failed-tasks-crash; }
   fi
