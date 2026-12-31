@@ -21,6 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          - { what: tests, part: net10.0, os: macos-latest, set: crash-shapes-release crash-shapes-hot crash-shapes-debug, filter: '*.ThreadWalkTests.The_line_of_a_crash_is_the_one_that_the_exception_kept' }
+          - { what: tests, part: net11.0, os: macos-latest, set: crash-shapes-release crash-shapes-optimized, filter: '*.ThreadWalkTests.The_line_of_a_crash_is_the_one_that_the_exception_kept' }
+          - { what: tests, part: net48, os: windows-latest, set: deadlock type-layouts object-headers collection-shapes stored-orders held-objects winforms-flooded-queue wpf-wait-with-timeout clinic-records, filter: '*.FieldRecordsTests.*' }
+          - { what: tests, part: net8.0, os: windows-latest, set: deadlock type-layouts object-headers collection-shapes, filter: '*.FieldRecordsTests.*' }
           - { what: ask, part: net8.0, os: ubuntu-latest, set: '1/5' }
           - { what: ask, part: net8.0, os: ubuntu-latest, set: '2/5' }
           - { what: ask, part: net8.0, os: ubuntu-latest, set: '3/5' }
@@ -158,6 +162,12 @@ jobs:
             9.0.x
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore --configuration Release
+      - name: Run tests on a few cases
+        if: matrix.what == 'tests'
+        shell: bash
+        run: |
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework ${{ matrix.part }} --scenario ${{ matrix.set }} | cut -c1-120
+          DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method "${{ matrix.filter }}" --output Detailed --no-progress 2>&1 | cut -c1-400 | tail -60
       - name: Show what Windows writes
         if: matrix.what == 'win'
         shell: bash
