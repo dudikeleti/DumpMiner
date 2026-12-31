@@ -325,9 +325,8 @@ public sealed class StackReportTests
             ThreadFrame[] items = [.. report.Frames!.Items];
             // The library walks nothing where the one managed frame is that of a method in native code whose unwind information the dump lacks.
             bool walked = read && (!ThreadWalk.IsManagedCallerOnly(session.Runtime!.Threads.First(t => t.OSThreadId == thread.OSThreadId)) || session.Dac!.Frames(thread.OSThreadId) is not (null or []));
-            // Nor does either library walk anything of a thread whose code the dump lacks.
-            bool noted = items.Any(static f => f.Kind != FrameKind.Native) ? !walked : read && CorpusCase.LacksItsCode(thread) && session.Dac!.Frames(thread.OSThreadId) is null;
-            Assert.True(noted == report.VariablesNote is not null, report.VariablesNote);
+            bool noted = !walked && items.Any(static f => f.Kind != FrameKind.Native);
+            Assert.True(noted == report.VariablesNote is not null, $"Thread {thread.ManagedThreadId}: {report.VariablesNote} {string.Join(" < ", items.Select(static f => $"{f.Kind} {f.Name}"))}");
             foreach (ThreadFrame frame in items)
             {
                 if (!walked || frame.Kind is FrameKind.Runtime or FrameKind.Native)
