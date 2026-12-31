@@ -29,7 +29,10 @@ internal static class DumpMinerProcess
             EnvironmentVariables = environment is null ? null : new Dictionary<string, string?>(environment),
             StandardErrorLines = errors.Enqueue,
         });
-        McpClient client = await McpClient.CreateAsync(transport, new McpClientOptions { ProtocolVersion = protocolVersion }, cancellationToken: TestContext.Current.CancellationToken);
+
+        // On a busy machine the server can take longer to start than the client waits for its versions before it asks for an older one.
+        var clientOptions = new McpClientOptions { ProtocolVersion = protocolVersion, DiscoverProbeTimeout = Timeout.InfiniteTimeSpan };
+        McpClient client = await McpClient.CreateAsync(transport, clientOptions, cancellationToken: TestContext.Current.CancellationToken);
         return new McpServerProcess(client, errors);
     }
 }

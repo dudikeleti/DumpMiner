@@ -607,6 +607,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   whose damage crashed the program. It is live now when the runtime reports it too.
 - `stack` did not say that what a frame holds may be inexact (`stopped-outside-safe-point`) when
   the thread stopped in it between a call of native code and the end of that call's bookkeeping.
+- The MCP server could leave a request without an answer that the client could read, when
+  the client had cancelled the one before it as its answer was being written: both answers
+  came on one line. A client that connects with the newest version of the protocol does
+  that when the server takes more than a few seconds to start, and then could not connect.
 - An open dump kept memory that nothing used. In the desktop app and the MCP server, the
   process that analysed it held on to what the analysis had left behind for as long as it
   waited for the next request: 7 GB in all for a dump of 4.3 GB. It gives that back after a
