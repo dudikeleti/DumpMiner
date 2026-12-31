@@ -239,14 +239,18 @@ internal sealed class HashCollisionsRule : IRule
         {
             cancellationToken.ThrowIfCancellationRequested();
             ClrStackFrame[] program = [.. activity.Frames.Where(static f => f.Method is { } method && RuleSupport.IsProgramFrame(ClrMapping.MethodName(method), ClrMapping.FileName(method.Type.Module.Name)))];
-            foreach ((ulong address, ulong stackPointer, _) in program.Length == 0 ? [] : FrameReferences.Of(activity.Thread, context.Session))
+            int comparison = Array.FindLastIndex(program, IsComparison);
+            foreach ((ulong address, ulong stackPointer, bool reported) in program.Length == 0 ? [] : FrameReferences.Of(activity.Thread, context.Session))
             {
                 // A table calls no method of the program but those that compare and hash its keys. When another runs, its
-                // caller only holds the table.
-                if (Array.FindIndex(program, f => f.StackPointer >= stackPointer) is >= 0 and var at && (at == 0 || program[at - 1].Method!.Name is nameof(Equals) or HashMethod)
-                    && !calls.ContainsKey(address) && ObjectReader.At(context.Runtime.Heap, address) is var (_, type, _))
+                // caller only holds the table. Where the runtime does not report what such a method holds, or what it called,
+                // the table can be left there by its own code, which used the same registers and the same part of the stack.
+                if (Array.FindIndex(program, f => f.StackPointer >= stackPointer) is >= 0 and var at && (at == 0 || IsComparison(program[at - 1]))
+                    && (reported || at > comparison)
+                    && (!calls.TryGetValue(address, out LookUp? known) || (known.InComparison && at > comparison))
+                    && ObjectReader.At(context.Runtime.Heap, address) is var (_, type, _))
                 {
-                    calls.Add(address, new LookUp(activity.Thread, ClrMapping.MethodName(program[at].Method!), type.DisplayName));
+                    calls[address] = new LookUp(activity.Thread, ClrMapping.MethodName(program[at].Method!), type.DisplayName, InComparison: at <= comparison);
                 }
             }
         }
@@ -254,12 +258,17 @@ internal sealed class HashCollisionsRule : IRule
         return calls;
     }
 
-    // A look-up may no longer need the table itself, only the array or the node that it is at.
+    private static bool IsComparison(ClrStackFrame frame) => frame.Method?.Name is nameof(Equals) or HashMethod;
+
+    // A look-up may no longer need the table itself, only the array or the node that it is at. A method that compares its keys
+    // can hold the table too, and is the one that looks up only when no other is.
     private static LookUp? LookUpIn(ClrObject table, Dictionary<ulong, LookUp> calls)
     {
         string node = $"{table.Type!.DisplayName}+Node";
-        return PartsOf(table).Select(part => calls.GetValueOrDefault(part.Address)).FirstOrDefault(static c => c is not null)
-            ?? calls.Values.FirstOrDefault(c => c.Type == node);
+        return PartsOf(table).Select(part => calls.GetValueOrDefault(part.Address)).OfType<LookUp>()
+            .Concat(calls.Values.Where(c => c.Type == node))
+            .OrderBy(static c => c.InComparison)
+            .FirstOrDefault();
     }
 
     private static IEnumerable<ClrObject> PartsOf(ClrObject table)
@@ -365,7 +374,8 @@ internal sealed class HashCollisionsRule : IRule
     /// <param name="Thread">The thread.</param>
     /// <param name="Method">The method of the program that makes the call.</param>
     /// <param name="Type">The type of the object that the call holds.</param>
-    private sealed record LookUp(ClrThread Thread, string Method, string? Type);
+    /// <param name="InComparison">Whether the method compares or hashes keys, or runs for one that does.</param>
+    private sealed record LookUp(ClrThread Thread, string Method, string? Type, bool InComparison);
 
     private sealed record Table(ClrObject Object, long Keys, HeapRoot? Root, ulong Referrer)
     {
