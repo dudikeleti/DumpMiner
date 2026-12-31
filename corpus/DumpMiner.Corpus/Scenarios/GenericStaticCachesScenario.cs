@@ -33,6 +33,9 @@ internal sealed class GenericStaticCachesScenario : Scenario
                 ["field"] = $"{typeof(Lab).Namespace}.Details<System.Byte[]>.Known",
                 ["count"] = Lab.Profiles,
                 ["bytesOfEach"] = Lab.ProfileBytes,
+
+                // The dictionary of .NET Framework names its fields differently, so that it only grows is not known there.
+                ["problem"] = Environment.Version.Major > 4 ? "memory-growth" : Problem,
             },
         };
     }
@@ -45,7 +48,7 @@ internal sealed class GenericStaticCachesScenario : Scenario
             .. facts["thumbnails"]!.AsArray().Select(kept => new ExpectedFinding(
                 Problem,
                 [named ? Subject.Field(kept!["field"]!.GetValue<string>()) : Subject.Type(kept!["type"]!.GetValue<string>())])),
-            new ExpectedFinding("memory-growth", [named ? Subject.Field(facts["profiles"]!["field"]!.GetValue<string>()) : Subject.Type("System.Byte[]")]),
+            new ExpectedFinding(facts["profiles"]!["problem"]!.GetValue<string>(), [named ? Subject.Field(facts["profiles"]!["field"]!.GetValue<string>()) : Subject.Type("System.Byte[]")]),
         ];
     }
 

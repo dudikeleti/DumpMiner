@@ -556,16 +556,28 @@ public sealed class HeapRuleTests
                 Assert.Equal(named ? [$"{type}[]"] : ["System.Object[]", $"{type}[]"], path.Steps.Select(static s => s.Type));
             }
 
-            // What DM0101 reports is not reported again.
-            JsonNode profiles = facts["profiles"]!;
-            Finding growth = Assert.Single(report.Findings, static f => f.RuleId == "DM0101");
-            Assert.Equal(profiles["count"]!.GetValue<long>(), Counter(growth, "collection-items"));
-            Assert.Contains(growth.Id, Cited("DM0102"));
             Assert.Equal(3, Cited("DM0102").Count);
-            Assert.StartsWith(
-                named ? $"{profiles["field"]!.GetValue<string>()} keeps " : "A static field that the dump does not name keeps ",
-                report.Rules.Single(static r => r.RuleId == "DM0102").Message,
-                StringComparison.Ordinal);
+            JsonNode profiles = facts["profiles"]!;
+            if (profiles["problem"]!.GetValue<string>() == "memory-growth")
+            {
+                // What DM0101 reports is not reported again.
+                Finding growth = Assert.Single(report.Findings, static f => f.RuleId == "DM0101");
+                Assert.Equal(profiles["count"]!.GetValue<long>(), Counter(growth, "collection-items"));
+                Assert.Contains(growth.Id, Cited("DM0102"));
+                Assert.StartsWith(
+                    named ? $"{profiles["field"]!.GetValue<string>()} keeps " : "A static field that the dump does not name keeps ",
+                    report.Rules.Single(static r => r.RuleId == "DM0102").Message,
+                    StringComparison.Ordinal);
+            }
+            else
+            {
+                Finding retention = Single("DM0102", "System.Byte[]");
+                Assert.StartsWith("A static field that the dump does not name keeps 18.2 MiB alive, ", retention.Message.Text, StringComparison.Ordinal);
+                Assert.EndsWith(
+                    " of the live heap, through System.Collections.Generic.Dictionary<System.Int32, System.Byte[]>.entries; the type with the most bytes is System.Byte[].",
+                    retention.Message.Text,
+                    StringComparison.Ordinal);
+            }
         }
 
         if (Has("documents", "uploadBytes") && report.Findings.SingleOrDefault(f => f.RuleId == "DM0104") is { } fragmentation)
