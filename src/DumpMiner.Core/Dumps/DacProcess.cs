@@ -391,8 +391,8 @@ internal sealed unsafe class DacProcess : IDisposable
             }
         }
 
-        // The last entry has no end. Older libraries give it for the bytes after its start only when it is an epilog.
-        if (map[^1].Offset == Epilog || (IlOffsets(instance, map[^1].Start, 1) is [var (_, last)] && last == map[^1].Offset))
+        // The last entry has no end: it is of all bytes from its start on, as the library says when it is asked about one of them.
+        if (map[^1].End <= map[^1].Start)
         {
             map[^1] = map[^1] with { End = ulong.MaxValue };
         }
