@@ -365,7 +365,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             : Agreement.Unknown));
 
         // Code that took over from other code has what that left of the variable, whatever wrote it before.
-        if (value is { Kind: NativeValueKind.Passed, Home: { } home } && place.Scope.Caller is null)
+        if (value is { Kind: NativeValueKind.Passed or NativeValueKind.Exposed, Home: { } home } && place.Scope.Caller is null)
         {
             found = Best([found, place.Scope.Frame.IsHome(home, place.Expression) switch { true => Agreement.Agrees, false => Agreement.Contradicts, null => Agreement.Unknown }]);
         }

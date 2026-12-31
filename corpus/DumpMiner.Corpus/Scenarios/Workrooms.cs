@@ -244,6 +244,10 @@ internal static class PrintJobs
 internal sealed class LabelPrinter(TimeSpan perLabel)
 {
     private readonly Channel<int> _labels = Channel.CreateBounded<int>(4);
+    private volatile bool _isPrinting;
+
+    /// <summary>Whether the thread took a label.</summary>
+    public bool IsPrinting => _isPrinting;
 
     public async Task PrintAsync(int label, CancellationToken stop) => await _labels.Writer.WriteAsync(label, stop).ConfigureAwait(false);
 
@@ -254,6 +258,7 @@ internal sealed class LabelPrinter(TimeSpan perLabel)
         {
             if (_labels.Reader.TryRead(out _))
             {
+                _isPrinting = true;
                 Thread.Sleep(perLabel);
             }
 

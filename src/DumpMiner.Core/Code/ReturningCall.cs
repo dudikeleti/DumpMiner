@@ -161,6 +161,43 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
         }
     }
 
+    /// <summary>
+    /// The operations that can have been the first to need the object that a call is made by: the call itself, or an earlier one on
+    /// the same object, whose method gave it back, put it where the code reads it, or made the call.
+    /// </summary>
+    public IReadOnlyList<ScopedOperation> FirstUses(ScopedOperation call)
+    {
+        HashSet<CodePlace> seen = [];
+        return [.. Uses(call, call.Place(call.Inputs[0]))];
+
+        IEnumerable<ScopedOperation> Uses(ScopedOperation by, CodePlace used)
+        {
+            expressions.Step();
+            if (!seen.Add(used))
+            {
+                return [];
+            }
+
+            switch (used.Expression)
+            {
+                case ILArgument { Index: var index }:
+                    return ExpressionReader.Sources(used).SelectMany(s => s is { } written ? Uses(by, written) : used.Scope.Passed(index) is { } passed ? Uses(CalledOn(used) ?? by, passed) : [by]);
+                // Another method can run than the one that is read, and a cast can have made it null.
+                case ILCall { ByObject: true, Method: var method } when expressions.MayOverride(method):
+                    return [by];
+                case ILCast { OrNull: true, Value: var value }:
+                    return Uses(by, used.With(value)).Append(by);
+            }
+
+            // What a field of an object holds can also be what it held before the code stored something there.
+            return expressions.HandedOnFrom(used) is { Count: > 0 } from ? from.SelectMany(f => Uses(by, f)) : origins.StoredBefore(used).SelectMany(s => Uses(by, s)).Append(by);
+        }
+
+        // The call that led to a method, when it needed the object that the method runs on.
+        static ScopedOperation? CalledOn(CodePlace place) =>
+            place is { IsThis: true, Scope: { Caller: { } caller, CalledAt: var at } } && caller.Flow.CallAt(at) is { ByObject: true } ? new(caller, at) : null;
+    }
+
     /// <summary>The operations that the failing instruction can be of: those of the whole method where the statement lacks what it is of; null when they are not known.</summary>
     /// <param name="failing">The frame whose instruction it is.</param>
     /// <param name="isNeeded">Tells what the instruction is of.</param>

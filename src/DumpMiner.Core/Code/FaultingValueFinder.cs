@@ -303,12 +303,17 @@ internal sealed class FaultingValueFinder
         (List<FaultingCandidate> Candidates, bool Told) Uses(IReadOnlyList<ScopedOperation> operations)
         {
             List<FaultingCandidate> candidates = [.. operations.Select(o => Candidate(o)).OfType<FaultingCandidate>()];
-            Func<FaultingCandidate, bool>? told = at != 0 || throughCall || frame.NativeFlow is not { } flow ? null : Told(flow, operations);
-            bool isTold = told is not null && candidates.Exists(c => told(c));
-            if (isTold)
+            Func<FaultingCandidate, bool?>? told = at != 0 || throughCall || frame.NativeFlow is not { } flow ? null : Told(flow, operations);
+            bool isTold = false;
+            if (told is not null)
             {
-                // The compiler can have put the method that a call by an object reaches there, when it knew the object's type.
-                candidates = [.. candidates.Select(c => c with { Shape = told!(c) ? Agreement.Agrees : c.By is { } by && StatementOperations.MayHide([by], _expressions) ? Agreement.Unknown : Agreement.Contradicts })];
+                bool?[] says = [.. candidates.Select(told)];
+                isTold = says.Contains(true);
+                candidates = [.. candidates.Zip(says, (c, isOne) => isOne is null && !isTold ? c : c with
+                {
+                    // The compiler can have put the method that a call by an object reaches there, when it knew the object's type.
+                    Shape = isOne == true ? Agreement.Agrees : isOne is null && c.By is { } by && StatementOperations.MayHide([by], _expressions) ? Agreement.Unknown : Agreement.Contradicts,
+                })];
             }
 
             if (failing.IsOptimized)
@@ -351,7 +356,7 @@ internal sealed class FaultingValueFinder
                     .Where(static c => c.Expression is ILCall { ByObject: true }))
                 {
                     var operation = new ScopedOperation(call.Scope, call.Expression.At);
-                    int listed = candidates.FindIndex(c => c.By is { } by && by.Index == operation.Index && by.Scope.Is(operation.Scope));
+                    int listed = candidates.FindIndex(c => c.By?.Is(operation) == true);
                     if ((listed < 0 || candidates[listed].Shape == Agreement.Contradicts) && asked.Add(operation) && _expressions.HandsOnUnread(call)
                         && (listed < 0 ? Candidate(operation, Agreement.Fits) : candidates[listed] with { Shape = Agreement.Fits }) is { } handed && IsAlways(handed.Place, operation.Index, used) is not false and var isAlways)
                     {
@@ -494,26 +499,36 @@ internal sealed class FaultingValueFinder
     }
 
     // What the instruction that failed says of the operation it ran for: the call whose object it checked or loaded, or the
-    // type it checked an object to be of. Null when it says nothing.
-    private Func<FaultingCandidate, bool>? Told(NativeFlow flow, IReadOnlyList<ScopedOperation> operations)
+    // type it checked an object to be of. Of each candidate, whether it is that one, or null when the instruction does not tell; null
+    // when it says nothing at all.
+    private Func<FaultingCandidate, bool?>? Told(NativeFlow flow, IReadOnlyList<ScopedOperation> operations)
     {
         if (flow.Prepared() is var (target, loaded))
         {
             if (!loaded)
             {
-                return c => c.By is { Code: var code } by && code == OpCodes.Callvirt && by.Scope.Flow.CallAt(by.Index) is { } call && IsCalled(by.Scope, call);
+                return Calls(IsCalled);
             }
 
             // The object of the call is a field of the one that was null.
             CodePlace[] holders = [.. operations.Where(o => o.Scope.Flow.CallAt(o.Index) is { Creates: false, Method.IsStatic: false } call && _origins.IsMethod(target, call.Method, o.Scope))
-                .Select(o => _expressions.Simplify(o.Place(o.Inputs[0]))).Where(static p => p.Expression is ILField { Target: not null, Field.OfStruct: false })
+                .SelectMany(_returning.FirstUses).Select(o => _expressions.Simplify(o.Place(o.Inputs[0]))).Where(static p => p.Expression is ILField { Target: not null, Field.OfStruct: false })
                 .Select(static p => p.With(((ILField)p.Expression).Target!))];
-            return c => c.Shape == Agreement.Agrees && c.By is { Code: var code } && code == OpCodes.Ldfld && Array.Exists(holders, h => h.Is(_expressions.Simplify(c.Place)));
+            return c => c.Shape == Agreement.Agrees && c.By is { Code: var code } && code == OpCodes.Ldfld && Array.Exists(holders, h => h.Is(_expressions.Simplify(c.Place))) ? true : null;
         }
 
         return flow.ComparedWith() is not { } compared || _runtime.GetTypeByMethodTable(compared) is not { } type ? null
-            : type.IsValueType ? static c => c.By?.Code is { } code && (code == OpCodes.Unbox || code == OpCodes.Unbox_Any)
-            : c => c.By is { Code: var code } by && code == OpCodes.Callvirt && by.Scope.Flow.CallAt(by.Index) is { } call && ExpressionReader.Declares(type, call.Method) == true;
+            : type.IsValueType ? static c => c.By?.Code is { } code && (code == OpCodes.Unbox || code == OpCodes.Unbox_Any) ? true : null
+            : Calls((_, call) => ExpressionReader.Declares(type, call.Method) == true);
+
+        // The object that such a call is made by was needed before it where the method that gave it was called on it as well: a
+        // check that comes right before the call can only be of the first of these.
+        Func<FaultingCandidate, bool?> Calls(Func<CodeScope, ILCall, bool> isOne)
+        {
+            ScopedOperation[] calls = [.. operations.Where(o => o.Code == OpCodes.Callvirt && o.Scope.Flow.CallAt(o.Index) is { } call && isOne(o.Scope, call))];
+            ScopedOperation[] first = [.. calls.SelectMany(_returning.FirstUses)];
+            return c => c.By is not { } by ? null : Array.Exists(first, by.Is) ? true : Array.Exists(calls, by.Is) ? false : null;
+        }
 
         // The method itself, or one that the compiler put there, which calls it by its own object.
         bool IsCalled(CodeScope scope, ILCall call) => _origins.IsMethod(target, call.Method, scope) || (_expressions.Enter(scope, call) is { Flow: var flow } inner

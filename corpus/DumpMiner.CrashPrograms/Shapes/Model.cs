@@ -81,6 +81,21 @@ public class Node
         return this;
     }
 
+    public Node From(int i)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(i);
+        return this;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Node Later(int i) => i > 3 ? Next : this;
+
+    public Node MarkedOr(Node other, bool mine)
+    {
+        Boxed = "b";
+        return mine ? this : other;
+    }
+
     public Node Found(int i) => Find(i);
 
     public int CountOfFound(int i) => Find(i).Count;

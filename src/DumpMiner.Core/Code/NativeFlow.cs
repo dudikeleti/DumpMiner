@@ -442,7 +442,7 @@ internal sealed class NativeFlow(
         {
             // Code that took over from other code gets nothing in registers, and finds the method's variables where that left them.
             values.Add(isOwn || (mayPointTo is not null && place.IsRegister) ? NativeValue.Unknown
-                : new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null, Home = mayPointTo is null ? null : place.Address });
+                : new NativeValue { Kind = NativeValueKind.Passed, Register = place.IsRegister ? place.Register : null, Home = HomeOf(place) });
         }
 
         // What a method clears before its own code runs, and never writes, is of a struct that a call gets the address of.
@@ -604,6 +604,9 @@ internal sealed class NativeFlow(
     // Whether the method takes the address of a place on its stack, so that a call may write there.
     private bool Exposed(ulong address) => Taken.Contains(address) || (mayPointTo is not null && address >= End && mayPointTo(address));
 
+    // The address of a place on the stack that code before this one left a variable in; null for any other place.
+    private ulong? HomeOf(Place place) => mayPointTo is null || place.IsRegister || place.Address < End ? null : place.Address;
+
     // The places on its stack that the method takes the address of.
     private HashSet<ulong> Taken => _exposed ??= [.. code.Instructions.Where(static i => i.Mnemonic == Mnemonic.Lea).Select(i => StackAddress(i)).OfType<ulong>()];
 
@@ -661,7 +664,7 @@ internal sealed class NativeFlow(
             // A struct of two registers comes back in rax and, but on Windows, in rdx.
             return place is { IsRegister: true, Register: Rax or Rdx } && !code.ReturnsNothing(index)
                 ? new NativeValue { Kind = NativeValueKind.Returned, Target = code.Target(index), LooksUp = LooksUp(instruction, index, depth), At = index, Displacement = place.Register == Rax ? 0 : sizeof(ulong) }
-                : place.IsRegister ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Exposed, Target = code.Target(index), At = index };
+                : place.IsRegister ? NativeValue.Unknown : new NativeValue { Kind = NativeValueKind.Exposed, Target = code.Target(index), At = index, Home = HomeOf(place) };
         }
 
         if (!place.IsRegister)
@@ -888,7 +891,7 @@ internal sealed record NativeValue
     /// <summary>The register a passed value came in; null when it came on the stack.</summary>
     public int? Register { get; init; }
 
-    /// <summary>The place on the stack where the code that this one took over from had left a passed value; null for any other.</summary>
+    /// <summary>The place on the stack where the code that this one took over from had left the value, or what a call can have written there since; null for any other.</summary>
     public ulong? Home { get; init; }
 
     /// <summary>The register that the instruction which failed had it in; null when that is not known, and for any other value.</summary>

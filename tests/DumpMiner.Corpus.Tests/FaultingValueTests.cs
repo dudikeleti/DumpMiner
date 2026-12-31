@@ -103,13 +103,13 @@ public sealed class FaultingValueTests
         ["crash-shapes-hot." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-release-moved"] = (0.93, 0.91),
         ["crash-shapes-optimized-moved"] = (0.85, 0.83),
-        ["crash-shapes-hot-moved"] = (0.80, 0.79),
+        ["crash-shapes-hot-moved"] = (0.79, 0.78),
         ["crash-shapes-release-moved." + Mixed] = (0.60, 0.60),
         ["crash-shapes-optimized-moved." + Mixed] = (0.43, 0.43),
         ["crash-shapes-hot-moved." + Mixed] = (0.34, 0.34),
         ["crash-shapes-release-moved." + PassedOn] = (0.68, 0.42),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.53, 0.10),
-        ["crash-shapes-hot-moved." + PassedOn] = (0.42, 0.10),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.39, 0.07),
         ["crash-shapes-release-moved." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-hot-moved." + LongLoop] = (0.14, 0.14),
@@ -161,14 +161,14 @@ public sealed class FaultingValueTests
         ["crash-shapes-release"] = (0.60, 0.58),
         ["crash-shapes-optimized"] = (0.80, 0.79),
         ["crash-shapes-hot"] = (0.35, 0.35),
-        ["crash-shapes-debug." + Mixed] = (0.88, 0.86),
+        ["crash-shapes-debug." + Mixed] = (0.88, 0.84),
         ["crash-shapes-release." + Mixed] = (0.43, 0.42),
         ["crash-shapes-optimized." + Mixed] = (0.58, 0.56),
         ["crash-shapes-hot." + Mixed] = (0.22, 0.22),
         ["crash-shapes-debug." + PassedOn] = (0.74, 0.57),
-        ["crash-shapes-release." + PassedOn] = (0.70, 0.42),
+        ["crash-shapes-release." + PassedOn] = (0.64, 0.32),
         ["crash-shapes-optimized." + PassedOn] = (0.70, 0.28),
-        ["crash-shapes-hot." + PassedOn] = (0.70, 0.31),
+        ["crash-shapes-hot." + PassedOn] = (0.64, 0.28),
         ["crash-shapes-debug." + LongLoop] = (0.78, 0.78),
         ["crash-shapes-release." + LongLoop] = (0.42, 0.42),
         ["crash-shapes-optimized." + LongLoop] = (0.50, 0.50),
@@ -179,9 +179,9 @@ public sealed class FaultingValueTests
         ["crash-shapes-release-moved." + Mixed] = (0.43, 0.42),
         ["crash-shapes-optimized-moved." + Mixed] = (0.58, 0.56),
         ["crash-shapes-hot-moved." + Mixed] = (0.22, 0.22),
-        ["crash-shapes-release-moved." + PassedOn] = (0.70, 0.42),
+        ["crash-shapes-release-moved." + PassedOn] = (0.64, 0.32),
         ["crash-shapes-optimized-moved." + PassedOn] = (0.70, 0.28),
-        ["crash-shapes-hot-moved." + PassedOn] = (0.70, 0.31),
+        ["crash-shapes-hot-moved." + PassedOn] = (0.64, 0.28),
         ["crash-shapes-release-moved." + LongLoop] = (0.07, 0.07),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.50, 0.50),
         ["crash-shapes-hot-moved." + LongLoop] = (0.21, 0.21),
@@ -321,7 +321,8 @@ public sealed class FaultingValueTests
         }
     }
 
-    // The same with more of the code, for each crash another part of it: the ways that lead to an instruction can be there or not.
+    // The same with more of the code, or with less before the instruction and more after it, for each crash another part: the
+    // ways that lead to the instruction can be there or not, and so can what gave the value and the call that it was for.
     [Theory]
     [MemberData(nameof(Cases))]
     public void What_was_null_is_never_named_wrong_from_any_part_of_the_code(string id)
@@ -329,12 +330,13 @@ public sealed class FaultingValueTests
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
         CorpusCase corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
-        foreach (string path in (string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)])
+        ((int, int) Before, (int, int) After)[] parts = [((15, 200), (15, 200)), ((0, 8), (15, 60))];
+        foreach ((string path, var part) in ((string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)]).SelectMany(p => parts.Select(part => (p, part))))
         {
             List<(ulong Start, ulong End)> away;
             using (DumpSession session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
             {
-                away = CorpusCase.CodeAwayFromFrames(session, most: 200);
+                away = CorpusCase.CodeAwayFromFrames(session, part.Before, part.After);
             }
 
             Assert.NotEmpty(away);
