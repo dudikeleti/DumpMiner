@@ -39,8 +39,7 @@ internal static class GenericStatics
         Dictionary<ulong, ClrType> types = [];
         MemoryRange[] heaps =
         [
-            .. runtime.AppDomains.Append(runtime.SystemDomain).Append(runtime.SharedDomain).OfType<ClrAppDomain>().DistinctBy(static d => d.Address)
-                .SelectMany(static d => d.EnumerateLoaderAllocatorHeaps()).Where(static h => h.Kind == NativeHeapKind.HighFrequencyHeap).Select(static h => h.MemoryRange).Distinct(),
+            .. LoaderHeaps.OfDomains(runtime).Where(static h => h.Kind == NativeHeapKind.HighFrequencyHeap).Select(static h => h.MemoryRange).Distinct(),
         ];
         foreach (MemoryRange heap in heaps)
         {

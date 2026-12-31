@@ -1589,6 +1589,23 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "generic-static-caches":
+                {
+                    foreach (JsonNode? kept in facts["thumbnails"]!.AsArray())
+                    {
+                        string type = kept!["type"]!.GetValue<string>();
+                        ClrObject[] thumbnails = [.. dump.Objects(type)];
+                        Assert.Equal(kept["count"]!.GetValue<int>(), thumbnails.Length);
+                        Assert.All(thumbnails, t => Assert.Equal(kept["bytesOfEach"]!.GetValue<int>(), t.AsArray().Length * t.Type!.ComponentSize));
+                        ClrArray all = Assert.Single(dump.Objects(type + "[]")).AsArray();
+                        Assert.Equal(thumbnails.Select(static t => t.Address).Order(), Enumerable.Range(0, all.Length).Select(i => all.GetObjectValue(i).Address).Order());
+                    }
+
+                    ClrObject known = Assert.Single(dump.Objects("System.Collections.Generic.Dictionary<System.Int32, System.Byte[]>"));
+                    Assert.Equal(facts["profiles"]!["count"]!.GetValue<int>(), known.ReadField<int>(corpusCase.IsNetFramework ? "count" : "_count"));
+                    break;
+                }
+
             case "growing-structures" or "limited-structures":
                 {
                     const string Office = "DumpMiner.Corpus.Scenarios.Contracts.Office.";

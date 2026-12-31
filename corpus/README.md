@@ -78,6 +78,7 @@ the repository (see [SECURITY.md](../SECURITY.md)).
 | `never-emptied-tables` | a toll road keeps 2,200 passages of 8 KiB in each of four collections that do not count their changes: a static `ConcurrentDictionary`, an `ImmutableList` in a state that is replaced each time, a `DataTable` of disputes that keeps the settled ones, and a cache whose `Forget` method nothing calls. Only the program's code shows that nothing leaves them | live |
 | `needless-retention` | four things that keep 20 MiB each and that nothing uses: a `List` with room for 3 million points that holds 12, an `Upload` in an `AsyncLocal` that a loop started by the upload still carries, an exception kept for its message with the batch that failed, and an `XElement` whose parent leads to its whole document | live |
 | `thread-static-cache` | two idle print spooler threads each keep 48 pages of 256 KiB of pixels in their value of a `[ThreadStatic]` array, which nothing else references; a third spooler filled the same field and exited; each spooler's generic renderer keeps its palette in another `[ThreadStatic]` field and references it too; each thread also keeps values only its thread-static storage holds: a reused generic job held by its type's own `[ThreadStatic]` field, the glyphs of a static generic class, and a `[ThreadStatic]` tuple | live |
+| `generic-static-caches` | a photo lab keeps 18 MiB in each of three static fields of generic classes that no object is of: the thumbnails of its color and of its gray pictures, 72 of 256 KiB each, and a dictionary of 2,304 profiles of 8 KiB from which nothing is ever taken. A dump of .NET 8, of .NET Framework, and of .NET 10 on Windows does not name such a field | live |
 | `busy-lock` | trap: six threads wait for a lock whose owner is busy, but there is no cycle | live |
 | `lock-held-over-task` | trap: `DayClose.Close` holds the lock on a `DayBook` while it waits in `Task.WaitAll` for a ten-minute export that needs no lock; four threads wait for the lock until then | live |
 | `mixed-waits-in-progress` | trap: the threads of `deadlock-mixed-waits` hold the same locks and wait in the same calls, but the last one of each cycle works for half an hour and needs no lock | live |
@@ -384,8 +385,9 @@ suspends the methods itself (runtime async): `net11.0-runtime-async`, which ever
 build of the generator for .NET 11 also makes
 ([`RuntimeAsync.props`](RuntimeAsync.props)). The program and its labels are the
 same, so what DumpMiner finds in both must be too. On Windows, `deadlock`, `deadlock-three-way`,
-`loh-fragmentation`, `loh-compacted` and `logged-exceptions` also run on .NET Framework 4.8
-(`net48`). The UI scenarios run only on Windows: on .NET Framework 4.8 and on
+`loh-fragmentation`, `loh-compacted`, `object-headers`, `memory-shapes`, `type-layouts`, `stored-orders`,
+`collection-shapes`, `held-objects`, `clinic-records`, `event-leak-shapes`, `event-subscribers-in-use`,
+`logged-exceptions` and `generic-static-caches` also run on .NET Framework 4.8 (`net48`). The UI scenarios run only on Windows: on .NET Framework 4.8 and on
 the generator's Windows builds (`net10.0-windows`, `net11.0-windows` and
 `net11.0-windows-runtime-async`), which every OS compiles but which host nothing
 else. `generate` asks each build which

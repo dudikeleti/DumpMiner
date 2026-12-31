@@ -17,6 +17,8 @@ internal sealed class LargeRetentionRule : IRule
     // A child that keeps at least this share of the root's memory, in percent, is where the memory is.
     private const int HolderPercent = 80;
 
+    private const string UnnamedField = "a static field that the dump does not name";
+
     public RuleDescriptor Descriptor { get; } = new()
     {
         Id = "DM0102",
@@ -51,11 +53,17 @@ internal sealed class LargeRetentionRule : IRule
         HeapGraph heap = context.Heap;
         long threshold = SignificantBytes(heap.LiveBytes);
         Dictionary<string, string> reportedBy = new(StringComparer.Ordinal);
+        Dictionary<ulong, string> reportedObjects = [];
         foreach (Finding prior in context.PriorFindings.Where(static f => f.Problem is MemoryLeak or MemoryGrowth))
         {
             foreach (Subject field in prior.Subjects.Where(static s => s.Kind == SubjectKind.Field))
             {
                 reportedBy.TryAdd(field.Id, prior.Id);
+            }
+
+            foreach (ulong holder in HoldersOf(context, prior))
+            {
+                reportedObjects.TryAdd(holder, prior.Id);
             }
         }
 
@@ -68,13 +76,17 @@ internal sealed class LargeRetentionRule : IRule
         for (int node = ReferenceGraph.VirtualRoot + 1; node < graph.FirstObject; node++)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (graph.Root(node) is not { Kind: RootKind.StaticField or RootKind.ThreadStatic or RootKind.Handle } root || heap.IsStaticStorage(root.Object))
+            if (graph.Root(node) is not { Kind: RootKind.StaticField or RootKind.ThreadStatic or RootKind.Handle } root)
             {
                 continue;
             }
 
-            var retention = new RootRetention([node], new HeapRoot(root.Kind, root.Name, root.Object), dominators.Retained(node));
-            if (root.Kind == RootKind.ThreadStatic)
+            var retention = new RootRetention([node], new HeapRoot(root.Kind, root.Name, root.Object), root.Name, dominators.Retained(node));
+            if (heap.IsStaticStorage(root))
+            {
+                large.AddRange(OfUnnamedFields(dominators, node, retention.Root, threshold));
+            }
+            else if (root.Kind == RootKind.ThreadStatic)
             {
                 // A thread-static field holds a value on each thread: what the field keeps alive is the sum, and the
                 // largest value stands for it.
@@ -98,15 +110,19 @@ internal sealed class LargeRetentionRule : IRule
         List<string> notes = [];
         List<string> exactNotes = [];
         List<string> cited = [];
-        foreach ((IReadOnlyList<int> nodes, HeapRoot root, long bytes) in large.OrderByDescending(static l => l.Bytes))
+        foreach (RootRetention retention in large.OrderByDescending(static l => l.Bytes))
         {
+            (IReadOnlyList<int> nodes, _, string name, long bytes) = retention;
             int node = nodes[0];
-            Holder holder = FindHolder(heap, dominators, node, root.Name, dominators.Retained(node));
-            if ((holder.Collection ?? holder.Field ?? (holder.RootIsContainer ? root.Name : null)) is { } holdingField && reportedBy.TryGetValue(holdingField, out string? findingId))
+            Holder holder = FindHolder(heap, dominators, node, name, dominators.Retained(node));
+            string? holdingField = holder.Collection ?? holder.Field ?? (holder.RootIsContainer ? name : null);
+            string? findingId = (holdingField is null ? null : reportedBy.GetValueOrDefault(holdingField))
+                ?? holder.Path.Select(held => reportedObjects.GetValueOrDefault(held)).FirstOrDefault(static id => id is not null);
+            if (findingId is not null)
             {
-                string through = holdingField == root.Name ? "" : $" through {holdingField}";
-                notes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps {Bytes(bytes)} alive by itself{through}, which {findingId} already reports."));
-                exactNotes.Add(string.Create(CultureInfo.InvariantCulture, $"{root.Name} keeps {ExactBytes(bytes)} alive by itself{through}, which {findingId} already reports."));
+                string through = holdingField is null || holdingField == name ? "" : $" through {holdingField}";
+                notes.Add(string.Create(CultureInfo.InvariantCulture, $"{AtStart(name)} keeps {Bytes(bytes)} alive by itself{through}, which {findingId} already reports."));
+                exactNotes.Add(string.Create(CultureInfo.InvariantCulture, $"{AtStart(name)} keeps {ExactBytes(bytes)} alive by itself{through}, which {findingId} already reports."));
                 if (!cited.Contains(findingId))
                 {
                     cited.Add(findingId);
@@ -114,7 +130,7 @@ internal sealed class LargeRetentionRule : IRule
             }
             else if (findings.Count < MaxFindings && !needless.Any(n => IsMostOf(dominators, n.Node, node)))
             {
-                findings.Add(Report(context, heap, dominators, nodes, root, bytes, holder));
+                findings.Add(Report(context, heap, dominators, retention, holder));
             }
         }
 
@@ -180,11 +196,47 @@ internal sealed class LargeRetentionRule : IRule
         return $"Most of the live heap, {size(holding.Bytes)} of {size(liveBytes)}, is {what}{below}{where}.{growth}";
     }
 
+    // Where the runtime keeps static fields, the dump names most of the fields, and these are roots of their own. What its
+    // other places hold hangs from the storage: each of those is a field of a generic class before .NET 9, or of a type
+    // that the dump lacks. Too little for each may still be much together.
+    private static IEnumerable<RootRetention> OfUnnamedFields(HeapDominators dominators, int storage, HeapRoot root, long threshold)
+    {
+        ReferenceGraph graph = dominators.Graph;
+        int found = 0;
+        foreach (int held in dominators.Index.DominatedSuccessors(graph.Graph.Successors(storage)[0]))
+        {
+            if (dominators.Retained(held) is var bytes && bytes >= threshold)
+            {
+                found++;
+
+                // The runtime also keeps interned strings and the objects of reflection there.
+                string? type = graph.Type(held)?.DisplayName;
+                bool isField = type is not ("System.String" or "System.RuntimeType") && type?.StartsWith("System.Reflection.", StringComparison.Ordinal) != true;
+                yield return new RootRetention([held], root, isField ? UnnamedField : root.Name, bytes);
+            }
+        }
+
+        if (found == 0 && dominators.Retained(storage) is var all && all >= threshold)
+        {
+            yield return new RootRetention([storage], root, root.Name, all);
+        }
+    }
+
+    // The objects that a finding on what grows or leaks is about, for a field that the dump does not name: the collection
+    // that its path ends at, or the events and other delegates on the way to an object that leaks.
+    private static IEnumerable<ulong> HoldersOf(RuleContext context, Finding finding) =>
+        finding.EvidenceIds.Select(context.EvidenceOf).OfType<ObjectPathEvidence>()
+            .SelectMany(path => finding.Problem == MemoryGrowth ? path.Steps.TakeLast(1) : path.Steps)
+            .Select(static step => Hex.ParseAddress(step.Address))
+            .Where(address => finding.Problem == MemoryGrowth || (context.Heap.GetObject(address).Type is { } type && ClrDelegates.IsDelegate(type)));
+
+    private static string AtStart(string name) => name == UnnamedField ? string.Concat(char.ToUpperInvariant(name[0]).ToString(), name.AsSpan(1)) : name;
+
     // Whether a finding on one holder already says what most of a root's memory is.
     private static bool IsMostOf(HeapDominators dominators, int holder, int rootNode)
     {
         int node = holder;
-        while (dominators.Graph.IsObject(node))
+        while (node != rootNode && dominators.Graph.IsObject(node))
         {
             node = dominators.Index.Dominator(node);
         }
@@ -197,7 +249,7 @@ internal sealed class LargeRetentionRule : IRule
     private static Holder FindHolder(HeapGraph heap, HeapDominators dominators, int rootNode, string rootName, long rootBytes)
     {
         ReferenceGraph graph = dominators.Graph;
-        int current = graph.Graph.Successors(rootNode)[0];
+        int current = graph.IsObject(rootNode) ? rootNode : graph.Graph.Successors(rootNode)[0];
         List<ulong> path = [graph.Address(current)];
         string? field = null;
         bool rootIsContainer = graph.Type(current) is { } rootType && heap.IsContainer(rootType);
@@ -262,15 +314,16 @@ internal sealed class LargeRetentionRule : IRule
         return dominant >= 0 ? graph.Types[dominant] : null;
     }
 
-    private static Finding Report(RuleContext context, HeapGraph heap, HeapDominators dominators, IReadOnlyList<int> rootNodes, HeapRoot root, long bytes, Holder holder)
+    private static Finding Report(RuleContext context, HeapGraph heap, HeapDominators dominators, RootRetention retention, Holder holder)
     {
-        string through = holder.Field ?? heap.GetObject(root.Object).Type?.DisplayName ?? HeapGraph.UnknownType;
+        (IReadOnlyList<int> rootNodes, HeapRoot root, string name, long bytes) = retention;
+        string through = holder.Field ?? heap.GetObject(holder.Path[0]).Type?.DisplayName ?? HeapGraph.UnknownType;
         string share = string.Create(CultureInfo.InvariantCulture, $"{Percent(bytes, heap.LiveBytes)}%");
         string? dominant = DominantType(dominators, rootNodes)?.DisplayName;
         string threads = rootNodes.Count > 1 ? string.Create(CultureInfo.InvariantCulture, $", on {rootNodes.Count} threads") : string.Empty;
 
-        string pathId = context.AddEvidence(heap.DescribePath(root, holder.Path, rootNodes.Count > 1 ? $"Where {root.Name} keeps its memory on the thread that holds the most" : $"Where {root.Name} keeps its memory"));
-        CounterEvidence retained = RetainedBytes(bytes, root.Name, exact: true);
+        string pathId = context.AddEvidence(heap.DescribePath(root, holder.Path[0] == root.Object ? holder.Path : [root.Object, .. holder.Path], $"Where {name} keeps its memory{(rootNodes.Count > 1 ? " on the thread that holds the most" : "")}"));
+        CounterEvidence retained = RetainedBytes(bytes, name == UnnamedField ? "one static field" : name, exact: true);
         string bytesId = context.AddEvidence(retained with { Title = retained.Title + threads, ExactTitle = retained.ExactTitle + threads });
         string shareId = context.AddEvidence(new CounterEvidence
         {
@@ -287,7 +340,7 @@ internal sealed class LargeRetentionRule : IRule
             GivenStackGaps(Confidence.High, heap.UnscannedStacks),
             arguments:
             [
-                new MessageArgument { Text = root.Name, EvidenceId = pathId },
+                new MessageArgument { Text = AtStart(name), EvidenceId = pathId },
                 new MessageArgument { Text = Bytes(bytes), ExactText = ExactBytes(bytes), EvidenceId = bytesId },
                 new MessageArgument { Text = share, EvidenceId = shareId },
                 new MessageArgument { Text = through, EvidenceId = pathId },
@@ -298,10 +351,14 @@ internal sealed class LargeRetentionRule : IRule
             doubt: DoubtGivenStackGaps(null, heap.UnscannedStacks));
     }
 
-    /// <param name="Nodes">The root's graph nodes: one, or one per thread for a thread-static field, the largest first.</param>
+    /// <param name="Nodes">
+    /// The root's graph nodes: one, or one per thread for a thread-static field, the largest first. The object itself where
+    /// the dump does not name the static field that holds it.
+    /// </param>
     /// <param name="Root">The root, or for a thread-static field the value that retains the most.</param>
+    /// <param name="Name">What the finding calls the root.</param>
     /// <param name="Bytes">What the root alone keeps alive, summed over its nodes.</param>
-    private sealed record RootRetention(IReadOnlyList<int> Nodes, HeapRoot Root, long Bytes);
+    private sealed record RootRetention(IReadOnlyList<int> Nodes, HeapRoot Root, string Name, long Bytes);
 
     /// <param name="Field">The field inside the root that holds most of its memory; null when the root object itself does.</param>
     /// <param name="Path">The objects from the root object to the holder.</param>

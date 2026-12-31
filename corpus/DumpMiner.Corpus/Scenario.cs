@@ -119,6 +119,17 @@ internal sealed record Injection(IReadOnlyList<string> Canaries, IReadOnlyList<s
 /// <summary>Services a scenario can use while it arranges its state.</summary>
 internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
 {
+    /// <summary>
+    /// Whether a heap dump names the static fields of a generic class that no object is of. Before .NET 9 the runtime keeps
+    /// their values where nothing leads back to the class, and a heap dump that .NET 10 writes on Windows lacks the class.
+    /// </summary>
+    public static bool NamesStaticsOfGenericClasses =>
+#if NETFRAMEWORK
+        false;
+#else
+        Environment.Version.Major >= (OperatingSystem.IsWindows() ? 11 : 9);
+#endif
+
     /// <summary>Sends facts to the generator before a crash.</summary>
     public void ReportFacts(JsonObject facts) => reportFacts(facts);
 
