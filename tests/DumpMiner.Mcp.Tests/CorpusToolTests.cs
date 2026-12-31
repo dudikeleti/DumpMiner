@@ -783,7 +783,10 @@ public sealed class CorpusToolTests(McpServerFixture fixture) : IClassFixture<Mc
         Assert.Equal(
             (report.MethodTable, report.TypeModule, report.TypeToken),
             (lastPage.GetProperty("methodTable").GetString(), lastPage.GetProperty("typeModule").GetString(), lastPage.GetProperty("typeToken").GetString()));
-        Assert.Equal(report.Header, lastPage.GetProperty("header").Deserialize(AnalysisJsonContext.Default.ObjectHeader));
+        // As text, since the header of an object that threads waited for has a list, which is equal to itself alone.
+        Assert.Equal(
+            JsonSerializer.Serialize(report.Header, AnalysisJsonContext.Default.ObjectHeader),
+            JsonSerializer.Serialize(lastPage.GetProperty("header").Deserialize(AnalysisJsonContext.Default.ObjectHeader), AnalysisJsonContext.Default.ObjectHeader));
         Assert.Equal(
             JsonSerializer.Serialize(report.Exception is { } exception ? redactor.Exception(exception, Limits.DefaultFrames) : null, AnalysisJsonContext.Default.ExceptionDetail),
             JsonSerializer.Serialize(lastPage.GetProperty("exception").Deserialize(AnalysisJsonContext.Default.ExceptionDetail), AnalysisJsonContext.Default.ExceptionDetail));

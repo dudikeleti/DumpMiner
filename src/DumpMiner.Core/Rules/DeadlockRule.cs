@@ -57,7 +57,7 @@ internal sealed class DeadlockRule : IRule
         foreach (Deadlock deadlock in locks.Deadlocks)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            List<string> types = [.. deadlock.Locks.Select(l => l.LockObject.Type).Distinct(StringComparer.Ordinal)];
+            List<string?> types = [.. deadlock.Locks.Select(static l => l.Type).Distinct(StringComparer.Ordinal)];
             string threads = RuleSupport.Threads(deadlock.Threads);
             string tableId = context.AddEvidence(new LockTableEvidence
             {
@@ -68,7 +68,7 @@ internal sealed class DeadlockRule : IRule
             List<Subject> subjects =
             [
                 .. deadlock.Threads.Select(t => Subject.Thread(t.ManagedThreadId)),
-                .. types.Select(Subject.Type),
+                .. types.OfType<string>().Select(Subject.Type),
                 .. context.CallerSubjects(deadlock.Threads),
             ];
 
@@ -79,7 +79,7 @@ internal sealed class DeadlockRule : IRule
                 arguments:
                 [
                     new MessageArgument { Text = threads, EvidenceId = tableId },
-                    new MessageArgument { Text = RuleSupport.List(types), EvidenceId = tableId },
+                    new MessageArgument { Text = RuleSupport.List([.. types.Select(static t => t ?? ContendedLock.UnknownType)]), EvidenceId = tableId },
                 ],
                 subjects: subjects,
                 evidenceIds: [tableId, .. context.AddStacksOf(deadlock.Threads), .. notReadIds]));
@@ -115,7 +115,7 @@ internal sealed class DeadlockRule : IRule
             waits.Add(string.Create(CultureInfo.InvariantCulture, $"and so on through {RuleSupport.Count(circle.Count - MaxWaitsInMessage, "more thread", "more threads")}"));
         }
 
-        string[] types = [.. circle.Select(static w => w.Lock?.LockObject.Type ?? w.Initialized?.DisplayName ?? (w.Kind is WaitKind.Task ? null : w.Object?.Type?.DisplayName)).OfType<string>().Distinct(StringComparer.Ordinal)];
+        string[] types = [.. circle.Select(static w => w.Lock?.Type ?? w.Initialized?.DisplayName ?? (w.Kind is WaitKind.Task ? null : w.Object?.Type?.DisplayName)).OfType<string>().Distinct(StringComparer.Ordinal)];
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Critical,
@@ -144,7 +144,7 @@ internal sealed class DeadlockRule : IRule
         string on = RuleSupport.Id(wait.On);
         string what = wait.Kind switch
         {
-            WaitKind.Lock => $"the lock on {wait.Lock?.LockObject.Type} that thread {on} holds",
+            WaitKind.Lock => $"the lock on {wait.Lock?.Type ?? ContendedLock.UnknownType} that thread {on} holds",
             WaitKind.ReaderWriterLock => $"a ReaderWriterLockSlim that thread {on} holds",
             WaitKind.WaitingWriter => $"a ReaderWriterLockSlim that lets thread {on} write first",
             WaitKind.Task when wait.Chain is [_, .., { Field: SynchronizationContexts.ParentField }] => $"a task that is not done before a child task that thread {on} runs",

@@ -1453,8 +1453,32 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
+    /// <summary>
+    /// Where the runtime's frames on a thread's stack are, innermost first: what the runtime puts there where managed code
+    /// calls its own code or native code, and where managed code starts. Empty for a thread that runs none.
+    /// </summary>
+    public IReadOnlyList<ulong> RuntimeFrames(ClrThread thread)
+    {
+        List<ulong> frames = [];
+        ulong end = _reader.PointerSize == sizeof(uint) ? uint.MaxValue : ulong.MaxValue;
+        for (ulong frame = DataOf(thread.Address)?.Frame ?? 0; frame != 0 && frame != end && frames.Count <= ClrMapping.MaxStackDepth;)
+        {
+            frames.Add(frame);
+            if (!_reader.ReadPointer(frame + (ulong)_reader.PointerSize, out ulong next) || next <= frame)
+            {
+                break;
+            }
+
+            frame = next;
+        }
+
+        return frames;
+    }
+
     /// <summary>The thread after the one at <paramref name="thread"/> in the runtime's list, 0 for the last; null when the library cannot read it.</summary>
-    private ulong? NextThread(ulong thread)
+    private ulong? NextThread(ulong thread) => DataOf(thread)?.NextThread;
+
+    private ThreadData? DataOf(ulong thread)
     {
         lock (_lock)
         {
@@ -1466,7 +1490,7 @@ internal sealed unsafe class DacProcess : IDisposable
             try
             {
                 ThreadData data;
-                return ((delegate* unmanaged<nint, ulong, ThreadData*, int>)(*(nint**)sos)[GetThreadData])(sos, thread, &data) == S_OK ? data.NextThread : null;
+                return ((delegate* unmanaged<nint, ulong, ThreadData*, int>)(*(nint**)sos)[GetThreadData])(sos, thread, &data) == S_OK ? data : null;
             }
             finally
             {

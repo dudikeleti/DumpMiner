@@ -91,7 +91,8 @@ public sealed class FieldRecordsTests
             using var session = DumpSession.Open(dump, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
             ClrRuntime runtime = session.Runtime!;
             nint library = FieldRecords.LibraryOf(runtime);
-            IDataReader memory = runtime.DataTarget.DataReader;
+            // A minidump lacks the records in a precompiled image, which the library reads in its file.
+            var memory = new LibraryMemory(runtime);
             ulong pointer = (ulong)memory.PointerSize;
 
             IEnumerable<ClrType?> types = runtime.Heap.EnumerateObjects(carefully: true).Select(static o => o.Type)

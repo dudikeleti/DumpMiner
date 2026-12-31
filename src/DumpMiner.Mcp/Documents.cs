@@ -316,10 +316,16 @@ public sealed record LockList
     /// <summary>Handle of the dump.</summary>
     public required string Handle { get; init; }
 
-    /// <summary>Complete, partial when another runtime in the dump could not be opened, or failed when the locks could not be read.</summary>
+    /// <summary>
+    /// Complete; partial when another runtime in the dump could not be opened, or a damaged dump lost what some threads run or
+    /// wait for; or failed when the locks could not be read.
+    /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the locks were not read: <c>no-runtime</c> or <c>heap-not-in-dump</c>; null when they were.</summary>
+    /// <summary>
+    /// Why the locks were not read: <c>no-runtime</c> or <c>heap-not-in-dump</c>; or <c>dump-damaged</c> when a waiting thread can
+    /// be missing; null when they were read.
+    /// </summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Number of live managed threads blocked acquiring a lock, on every page; 0 when the locks were not read.</summary>
