@@ -100,11 +100,15 @@ public sealed class FieldRecordsTests
                 let first = DacProcess.MethodTableAt(library, type.MethodTable)?.FirstField ?? 0
                 where first != 0
                 from i in Enumerable.Range(0, type.Fields.Count(f => f.ContainingType == type) + type.StaticFields.Length + type.ThreadStaticFields.Length)
-                let owner = memory.ReadPointer(first + ((ulong)i * (pointer + (2 * sizeof(uint)))))
+                let owner = OwnerOf(first + ((ulong)i * (pointer + (2 * sizeof(uint)))))
                 where ClassOf(owner) != ClassOf(type.MethodTable)
                 select $"{Path.GetFileName(dump)}: {type.DisplayName}, base {type.BaseType?.DisplayName ?? "unknown"}, record {i} of {owner:x}"];
 
             Assert.Empty(others);
+
+            // .NET Framework can keep how far away the method table is.
+            ulong OwnerOf(ulong record) =>
+                memory.ReadPointer(record) is var owner && corpusCase.IsNetFramework && !memory.ReadPointer(owner, out _) ? record + owner : owner;
 
             // The EEClass of a method table, or that of the method table it leads to.
             ulong? ClassOf(ulong methodTable) => !memory.ReadPointer(methodTable + 16 + (3 * pointer), out ulong leads) ? null

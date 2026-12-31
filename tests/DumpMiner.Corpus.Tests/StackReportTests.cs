@@ -571,7 +571,8 @@ public sealed class StackReportTests
         }
     }
 
-    // A small dump lacks what tells the library the method of most bytes, so the map of code that a method no longer runs can be lost.
+    // A small dump lacks what tells the library the method of most bytes, so the map of code that a method no longer runs can be lost. So
+    // does a heap dump of Windows, which can lack that of code of which the small one has it.
     [Theory]
     [MemberData(nameof(CorpusCase.VariantIds), MemberType = typeof(CorpusCase))]
     public void The_map_that_a_small_dump_gives_is_that_of_the_whole_dump(string id)
@@ -584,8 +585,9 @@ public sealed class StackReportTests
         ulong[] stops = [.. small.Runtime!.Threads.SelectMany(static t => t.EnumerateStackTrace().Take(100)).Where(static f => f.Method is not null).Select(static f => f.InstructionPointer).Distinct()];
         Assert.All(stops, stop => Assert.All(NativeCode.Regions(whole, stop), code =>
         {
-            IReadOnlyList<(ulong Start, int Offset)> map = small.Dac.IlOffsets(code.Start, code.Size, stop);
-            Assert.True(map.Count == 0 || map.SequenceEqual(whole.Dac.IlOffsets(code.Start, code.Size, stop)), $"{corpusCase.Id}: the map of the code at {stop:x} is another one in {Path.GetFileName(variant.Path)}.");
+            IReadOnlyList<(ulong Start, int Offset)> map = small.Dac.IlOffsets(code.Start, code.Size, stop), known = whole.Dac.IlOffsets(code.Start, code.Size, stop);
+            Assert.True(map.Count == 0 || (OperatingSystem.IsWindows() && known.Count == 0) || map.SequenceEqual(known),
+                $"{corpusCase.Id}: the map of the code at {stop:x} is another one in {Path.GetFileName(variant.Path)}: {string.Join(' ', map)} and not {string.Join(' ', known)}.");
         }));
     }
 
