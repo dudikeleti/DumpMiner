@@ -3,6 +3,7 @@
 
 using System.Globalization;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
@@ -26,7 +27,7 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks)
 {
     /// <summary>
     /// A smaller stretch does not count: it is an object that was overwritten in the process, whose references are few, and not
-    /// a part that the file lost, which is at least a page.
+    /// a part that the file lost, which is at least a page. It does where the file lost the object's type instead.
     /// </summary>
     private const long PageSize = 0x1000;
 
@@ -42,7 +43,8 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks)
     {
         MemoryRange[] contexts = walk.Unread.Count == 0 ? [] : [.. heap.EnumerateAllocationContexts().OrderBy(static c => c.Start)];
         ulong[]? handles = null;
-        long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, IsReferredTo));
+        AddressRanges? types = null;
+        long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, IsReferredTo) is > 0 and var bytes ? bytes : LacksItsType(stretch.Start) ? (long)(stretch.End - stretch.Start) : 0);
         return lost == 0 && lostStacks == 0 ? null : new HeapDamage(lost, lostStacks);
 
         bool IsReferredTo(ulong start, ulong end)
@@ -59,6 +61,22 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks)
             }
 
             bool IsInside(ulong address) => address >= start && address < end;
+        }
+
+        // The first word of an object that was not overwritten leads to where the runtime keeps types. A garbage collection
+        // sets the lowest bits.
+        bool LacksItsType(ulong address)
+        {
+            try
+            {
+                types ??= AddressRanges.From(LoaderHeaps.Of(heap.Runtime).Select(static h => new AddressRange(h.MemoryRange.Start, h.MemoryRange.End)));
+                return heap.Runtime.DataTarget.DataReader.ReadPointer(address, out ulong type) && types.Contains(type & ~7UL);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && OutOfResources.What(ex) is null)
+            {
+                // A whole dump tells where the runtime keeps types.
+                return true;
+            }
         }
     }
 

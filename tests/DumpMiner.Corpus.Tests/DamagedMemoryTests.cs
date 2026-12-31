@@ -21,6 +21,8 @@ public sealed class DamagedMemoryTests
 
     public static TheoryData<string> SubscribersInUse => Cases("event-subscribers-in-use");
 
+    public static TheoryData<string> Leaks => Cases("event-handler-leak");
+
     public static TheoryData<string> Crashes => Cases("fail-fast");
 
     public static TheoryData<string> Deadlocks => Cases("deadlock");
@@ -329,6 +331,47 @@ public sealed class DamagedMemoryTests
     }
 
     /// <summary>
+    /// The runtime's record of a type is small, and so is each of the 20,000 objects that leak, which lie between others. Without
+    /// the record none of them can be read, nor what only they hold.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Leaks))]
+    public void No_leak_is_ruled_out_when_the_type_of_what_leaks_is_lost(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong type = LeakedObject(corpusCase).Type;
+
+        (AnalysisReport report, TypeReport types) = OnDamaged(corpusCase, copy => DumpMemory.Hide(copy, [(type, type + sizeof(ulong))]), copy =>
+        {
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            using var measurements = new HeapMeasurements(session);
+            return (AnalysisOf(copy, corpusCase), measurements.Types(new TypeOptions(), Cancellation));
+        });
+
+        Assert.Equal((AnalysisStatus.Partial, OutcomeReason.DumpDamaged), (types.Status, types.ReasonCode));
+        Assert.Empty(report.Findings);
+        Assert.All(
+            report.Rules.Where(static r => r.RuleId is "DM0100" or "DM0101" or "DM0102"),
+            static r => Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (r.Outcome, r.ReasonCode)));
+    }
+
+    /// <summary>An object that the process itself overwrote is no part that the file lost: the rest of the heap can be read.</summary>
+    [Theory]
+    [MemberData(nameof(Leaks))]
+    public void An_object_that_the_process_overwrote_is_no_damage_of_the_dump(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong address = LeakedObject(corpusCase).Address;
+
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Write(copy, address, 0x0041_0041_0041_0041));
+
+        Assert.Equal(AnalysisStatus.Complete, report.Status);
+        Assert.Single(report.Findings, static f => f.RuleId == "DM0100");
+    }
+
+    /// <summary>
     /// A monitor is known by the address of its object, on the stacks as in the table of who holds which one. So a deadlock is
     /// found also when the dump lost the type of the objects.
     /// </summary>
@@ -480,6 +523,14 @@ public sealed class DamagedMemoryTests
     }
 
     private static (ulong Start, ulong End) PagesOf(ulong start, ulong end) => (start & ~(PageSize - 1), (end + PageSize - 1) & ~(PageSize - 1));
+
+    private static (ulong Address, ulong Type) LeakedObject(CorpusCase corpusCase)
+    {
+        string type = corpusCase.Facts["leakedType"]!.GetValue<string>();
+        using OpenDump dump = corpusCase.Open();
+        ClrObject leaked = dump.Objects(type).First();
+        return (leaked.Address, leaked.Type!.MethodTable);
+    }
 
     private static AnalysisReport Analyze(CorpusCase corpusCase, Action<string> damage) => OnDamaged(corpusCase, damage, copy => AnalysisOf(copy, corpusCase));
 
