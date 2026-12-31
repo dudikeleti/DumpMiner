@@ -34,6 +34,7 @@ internal sealed class AnalysisState : IDisposable
     private readonly Lazy<ThreadTraces> _traces;
     private readonly Lazy<(MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed)> _memory;
     private readonly Lazy<DumpMemoryMap?> _memoryMap;
+    private readonly Lazy<string?> _lostOfRuntime;
     private readonly Dictionary<ulong, ExceptionEvidence> _exceptions = [];
     private readonly HeapMeasurements? _shared;
     private SourceLines? _sources;
@@ -64,7 +65,7 @@ internal sealed class AnalysisState : IDisposable
         HeapState = HeapState.Of(dump);
         Runtime = runtime;
         _stacks = new(() => new ThreadStacks(runtime, Session?.Dac, cancellationToken, hasHeap: HeapState.Walkable == true), LazyThreadSafetyMode.None);
-        _locks = new(() => new LockTable(runtime, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
+        _locks = new(() => new LockTable(runtime, Session?.Dac, _stacks.Value.Activities, cancellationToken), LazyThreadSafetyMode.None);
         _crash = new(() => CrashRecord.Read(dump.Path), LazyThreadSafetyMode.None);
         _dispatched = new(() => ExceptionTracker.TryRead(runtime), LazyThreadSafetyMode.None);
         _fatalErrors = new(() => Analysis.FatalErrors.Find(Crash, Stacks, ExceptionOf, cancellationToken, new CrashSite(Session, HeapState)), LazyThreadSafetyMode.None);
@@ -88,6 +89,7 @@ internal sealed class AnalysisState : IDisposable
         _traces = new(traces ?? (() => ThreadTraces.Read(runtime, () => _threadObjects.Value, cancellationToken)), LazyThreadSafetyMode.None);
 
         _memoryMap = new(() => DumpMemoryMap.Read(dump.Path), LazyThreadSafetyMode.None);
+        _lostOfRuntime = new(LostOfRuntime, LazyThreadSafetyMode.None);
 
         // Rules read sizes only, so free space between objects, which takes a heap walk, is left unmeasured.
         _memory = new(() => MemoryComposition.Measure(dump, MemoryMap, runtime.DataTarget, runtime, Session?.Dac, new MemoryOptions { MeasureFreeSpace = false }, cancellationToken), LazyThreadSafetyMode.None);
@@ -118,7 +120,7 @@ internal sealed class AnalysisState : IDisposable
         HeapState heap = HeapStateFor(rule);
         return heap.Shortfall(rule.HeapAccess) is { } code ? (code, heap.Explain(code))
             : heap.Damage is { } damage ? (OutcomeReason.DumpDamaged, damage.ToString())
-            : Session is not null && LostOfThreads() is { } lost ? (OutcomeReason.DumpDamaged, $"the dump is damaged: {lost}")
+            : Session is not null && _lostOfRuntime.Value is { } lost ? (OutcomeReason.DumpDamaged, $"the dump is damaged: {lost}")
             : FilesOfNames(rule) is { Length: > 0 } files
                 ? (OutcomeReason.ImageNotFound, $"neither the dump nor this machine has the code of {RuleSupport.List(files)}, so a check that looks for a type or a method by its name can miss {(files.Length == 1 ? "those of that file" : "those of these files")}")
             : null;
@@ -132,16 +134,20 @@ internal sealed class AnalysisState : IDisposable
             .Where(f => Session.LacksFields || KnownLibraries.Has(rule, f)).Order(StringComparer.OrdinalIgnoreCase),
     ];
 
-    // What every rule reads: the threads, the methods on their stacks, what they wait for, and the fields of the runtime library's objects.
-    private string? LostOfThreads() => BasicTypeTable.LacksLibrary(Runtime)
+    // What every rule reads: the threads, the methods on their stacks, what they wait for, the names of types and methods, and
+    // the fields of the runtime library's objects.
+    private string? LostOfRuntime() => BasicTypeTable.LacksLibrary(Runtime)
         ? "it lacks the runtime's record of its own library, so the fields of that library's objects, such as locks, cannot be read"
         : Stacks switch
         {
             { LostExceptions: > 0 and var threads } => string.Create(CultureInfo.InvariantCulture, $"the last exception of {threads:N0} {(threads == 1 ? "thread" : "threads")} cannot be read"),
+            { LostThreads: > 0 } when Runtime.Threads.IsEmpty => "it lacks the runtime's list of its managed threads",
             { LostThreads: 1 } => "it lacks 1 of the managed threads that the runtime counts",
             { LostThreads: > 1 and var threads } => string.Create(CultureInfo.InvariantCulture, $"it lacks {threads:N0} of the managed threads that the runtime counts"),
             { LostStacks: > 0 and var stacks } => string.Create(CultureInfo.InvariantCulture, $"some or all of the methods that {stacks:N0} {(stacks == 1 ? "thread runs" : "threads run")} cannot be found"),
-            // A dump without the heap, such as a minidump, has the locks of no thread.
+            _ when FieldRecords.LostModules(Runtime) is > 0 and var modules => string.Create(CultureInfo.InvariantCulture, $"it lacks the runtime's record of {modules:N0} of its modules, so types and methods that checks look for by name have none"),
+            // A dump without the heap, such as a minidump, has the locks of no thread, and not all lists of the runtime.
+            _ when HeapState.Walkable == true && DacProcess.LacksLoaderHeaps(Runtime) => "it lacks a part of the runtime's lists of its types and stubs, so some of the methods that delegates call cannot be found",
             _ when HeapState.Walkable == true && Runtime.CoreLibrary is { } library && FieldRecords.LacksTypes(library) => "it lacks the runtime's record of some of the types of its own library, which checks look for by name",
             _ when HeapState.Walkable == true && Locks.MissesWaits(Stacks) => string.Create(CultureInfo.InvariantCulture, $"the lock that {Locks.LostLocks:N0} {(Locks.LostLocks == 1 ? "thread waits" : "threads wait")} for cannot be read"),
             _ => null,

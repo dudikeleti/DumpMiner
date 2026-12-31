@@ -7,6 +7,7 @@ using System.Text;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -221,6 +222,12 @@ public sealed class RuleContext
             throw new ArgumentException($"The message template \"{format.Format}\" of {Rule.Id} takes {format.MinimumArgumentCount} arguments, not {arguments.Count}.", nameof(arguments));
         }
 
+        if (LostOfFindings() is { } lost)
+        {
+            confidence = Rule.FindsWhatIsMissing ? Confidence.Low : HeapFindings.GivenStackGaps(confidence, unscannedStacks: 1);
+            doubt = $"{(doubt is null ? null : $"{doubt} ")}{lost} What was lost, such as another reference, can change this finding.";
+        }
+
         var finding = new Finding
         {
             Id = string.Create(CultureInfo.InvariantCulture, $"F{_state.Findings.Count + _created.Count + 1}"),
@@ -324,10 +331,20 @@ public sealed class RuleContext
     /// <summary>
     /// Returns the result for a rule that cannot decide because the dump lacks what <paramref name="access"/> reads, or
     /// null when the dump holds it. A rule whose findings rest on counts or sizes returns it before it computes them,
-    /// because totals over part of the heap would mislead.
+    /// because totals over part of the heap would mislead. In a damaged dump the rule goes on: what it finds has less
+    /// confidence and says what is lost, and nothing is ruled out.
     /// </summary>
     public Inconclusive? HeapShortfall(HeapAccess access) =>
-        HeapState.Shortfall(access) is { } code ? new Inconclusive(code, Sentence(HeapState.Explain(code))) : null;
+        (HeapState with { Damage = null }).Shortfall(access) is { } code ? new Inconclusive(code, Sentence(HeapState.Explain(code))) : null;
+
+    // What a damaged dump lost, as a sentence, when a finding of this rule can rest on its absence. What missing stacks leave
+    // open a rule says itself, with HeapFindings.DoubtGivenStackGaps.
+    private string? LostOfFindings() => HeapState.Damage switch
+    {
+        { LostBytes: 0, LostRecord: null } => null,
+        null when !Rule.FindsWhatIsMissing => null,
+        _ => Damage()?.Reason,
+    };
 
     /// <summary>
     /// Returns the result for a rule that could not read what it needs because the dump lost it, or null when nothing shows

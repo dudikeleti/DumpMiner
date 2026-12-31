@@ -382,7 +382,7 @@
       ]
     },
     "status": {
-      "description": "Complete when the queues were read and every runtime in the dump was opened; partial when the queues were read but another runtime could not be opened; failed when they were not read, with ReasonCode saying why.",
+      "description": "Complete when the queues were read and every runtime in the dump was opened; partial when the queues were read but another runtime could not be opened, or a damaged dump lost a part of them; failed when they were not read. ReasonCode says why.",
       "oneOf": [
         {
           "const": "complete",
@@ -399,7 +399,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the queues were not read; null when they were.",
+      "description": "Why the queues were not read, or not all of them (dump-damaged); null when they were.",
       "oneOf": [
         {
           "const": "cost-limit",

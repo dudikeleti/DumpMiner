@@ -392,7 +392,28 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   of structs as one of references, and only its first part. What the rest held looked like
   garbage, so DM0101 and DM0102 could rule out what they find in the whole dump.
 - In a damaged dump that lacks one of the garbage collector's records, most of the heap could
-  be missing, and the reports called themselves complete. They are partial now.
+  be missing, or one of the heaps of a server GC, and the reports called themselves complete.
+  They are partial now.
+- In a damaged dump that lacks the runtime's record of the finalizer thread, of the first
+  managed thread or of a locked object's monitor, no managed thread or no lock was found at
+  all, and DM0003 ruled a deadlock out that was there. The checks now say that they cannot
+  decide, and `threads` and `locks` are partial.
+- In a damaged dump, a lost page of the runtime's table of GC handles left `handles` empty,
+  and one of its queue of objects with finalizers made `finalizer` count too few, both in
+  a report called complete. What only these keep alive looked like garbage. Both reports are
+  partial now, and the checks that need them say that they cannot decide.
+- In a damaged dump that lacks the runtime's record of a module, its types and methods are
+  listed without names, so checks that look for one by name did not find it: DM0105 ruled
+  out a leak of timers, and DM0005 a finalizer that was blocked. DM0008 took threads whose
+  methods had lost their names for threads of one dynamic method. DM0105 also ruled the leak
+  out without a part of the runtime's lists of its stubs, by which the methods that delegates
+  call are found. These checks now say that they cannot decide.
+- When a damaged dump lost the exception that ended the process, DM0013 blamed native code
+  for the abort, with high confidence. It now has medium confidence and says that the lost
+  exception may be the reason.
+- DM0010, DM0105 and DM0106 report calls, timers and clients that nothing uses or completes.
+  In a damaged dump, what does may be among what is lost, as a thread that holds the lock
+  that async calls wait for. Their findings now have low confidence there and say what is lost.
 - When only a GC handle led to a collection, DM0101 named the collection's type in its
   message but not among the finding's subjects. DumpMiner looks there for the names that
   it hides from a model when they read like instructions.
@@ -532,7 +553,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - `analyze` could report a leak that is not there, or rule a problem out, in a dump that is
   damaged but opens, such as a file of which a part was not copied and reads as zeros: the
   objects that the lost part held looked like garbage. The checks now find that objects
-  or managed threads are lost, and say that they cannot decide, and why (`dump-damaged`).
+  or managed threads are lost. One that finds nothing says that it cannot decide, and why
+  (`dump-damaged`); a leak that the rest of the heap shows is still reported, with less
+  confidence and with what the dump lost.
   DM0013 no longer says that a thread which the damaged dump does not list "runs no
   managed code".
 - On such a dump, `types`, `retained`, `whatif`, `strings`, `objects`, `query`, `fields`,

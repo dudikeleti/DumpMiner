@@ -196,6 +196,10 @@ internal sealed class FatalErrorRule : IRule
             format = whereLost;
             doubt = "If the thread is one of the managed threads that the dump lost, an exception that code threw may have ended the process.";
         }
+        else if (doubt is null && error.MayBeOfException && context.Damage() is { } damage)
+        {
+            doubt = $"{damage.Reason} An exception that no code caught ends the process with this signal too, so one that the dump lost may have done it.";
+        }
 
         return context.CreateFinding(
             FindingRole.Cause,

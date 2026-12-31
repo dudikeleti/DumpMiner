@@ -105,6 +105,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
         Problem = "async-hang",
         Cost = RuleCost.Heap,
         HeapAccess = HeapAccess.Objects,
+        FindsWhatIsMissing = true,
         Libraries =
         [
             "Microsoft.AspNetCore.dll",

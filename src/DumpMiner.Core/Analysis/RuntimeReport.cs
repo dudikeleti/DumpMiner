@@ -31,11 +31,12 @@ public sealed record RuntimeReport
 
     /// <summary>
     /// Complete when what was asked for was read and every runtime in the dump was opened; partial when another runtime
-    /// could not be opened; failed when no runtime could be opened, with <see cref="ReasonCode"/> <c>no-runtime</c>.
+    /// could not be opened, or when a damaged dump lacks a part of the lists of the loader heaps, with <see cref="ReasonCode"/>
+    /// <c>dump-damaged</c>; failed when no runtime could be opened, with <c>no-runtime</c>.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why nothing was read; null when it was.</summary>
+    /// <summary>Why nothing was read, or not all of it; null when all was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The type asked for, by its method table or full name; null when the domains were asked for.</summary>
@@ -103,11 +104,12 @@ public sealed record RuntimeReport
             });
         }
 
+        OutcomeReason? lost = DacProcess.LacksLoaderHeaps(runtime) ? OutcomeReason.DumpDamaged : null;
         CodeManager[] managers = [.. runtime.EnumerateJitManagers().Select(m => new CodeManager(Hex.Address(m.Address), [.. ClrCode.Heaps(m, session.Dac).OrderBy(static h => h.Kind).ThenBy(static h => h.MemoryRange.Start).Select(reader.Heap)]))];
         return report with
         {
-            Status = RetainedAnalysis.StatusOf(report.Dump, measured: true),
-            ReasonCode = null,
+            Status = lost is null ? RetainedAnalysis.StatusOf(report.Dump, measured: true) : AnalysisStatus.Partial,
+            ReasonCode = lost,
             Domains = domains,
             CodeManagers = managers,
         };

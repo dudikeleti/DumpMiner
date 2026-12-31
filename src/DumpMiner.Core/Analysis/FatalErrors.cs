@@ -76,6 +76,12 @@ internal sealed record FatalError(FatalErrorKind Kind, uint OSThreadId, ThreadAc
     /// </summary>
     public bool HoldsRuntimesOwn => FatalErrors.IsRuntimesOwn(Exception?.Exception);
 
+    /// <summary>
+    /// Whether nothing but the lack of an exception tells the crash from an exception that no code caught: that ends the process
+    /// with the same signal.
+    /// </summary>
+    public bool MayBeOfException => Kind == FatalErrorKind.NativeCrash && Record is { Kind: CrashRecordKind.Signal, Code: FatalErrors.SigAbrt } && !HoldsRuntimesOwn && Evidence.AbortMessage is null;
+
     /// <summary>The type of the exception given to <c>Environment.FailFast</c>; null when none was, or the dump does not show it.</summary>
     public string? GivenException { get; init; }
 
@@ -109,7 +115,7 @@ internal static class FatalErrors
     private const uint StackOverflowCode = 0xc00000fd;
 
     // SIGABRT.
-    private const uint SigAbrt = 6;
+    internal const uint SigAbrt = 6;
 
     // Cycles of more methods, and more frames before the cycle starts, are not looked for.
     private const int MaxCycle = 16;
@@ -219,13 +225,15 @@ internal static class FatalErrors
     /// crashes in a catch block. An exception that no code caught ends the process with SIGABRT, from the runtime's own
     /// dispatch of it. So another signal is of another error, and so is a SIGABRT inside a call to native code, unless the
     /// runtime's dispatch made the call, or the runtime raised the exception in it, as for a P/Invoke whose library is missing.
+    /// Where a damaged dump lacks frames that would show either, an exception that no method caught is the one that ended it.
     /// </summary>
     private static bool EndedByAnother(CrashRecord? crash, ThreadActivity activity) =>
         crash is { Kind: CrashRecordKind.Signal } && IsCrash(crash)
         && (crash.Code != SigAbrt
             || NativeMethod(activity.Frames) is not null
                 && Caller(activity.Frames, FatalErrorKind.NativeCrash) is not { Type.DisplayName: "System.Runtime.EH" }
-                && !CaughtExceptions.IsAtThrow(session: null, activity.Frames, activity.Thread.LastThrown, out _));
+                && !CaughtExceptions.IsAtThrow(session: null, activity.Frames, activity.Thread.LastThrown, out _)
+                && !(activity.LacksFrames && CaughtExceptions.WentThroughAll(activity.Frames, activity.Thread.LastThrown)));
 
     /// <summary>
     /// Whether the thread's innermost frame is a managed method that has a name. A walk that starts in the runtime's own

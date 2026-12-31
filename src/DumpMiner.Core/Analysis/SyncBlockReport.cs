@@ -27,13 +27,14 @@ public sealed record SyncBlockReport
 
     /// <summary>
     /// Complete when the table was read and every runtime in the dump was opened; partial when it was read but another
-    /// runtime could not be opened; failed when it was not read, with <see cref="ReasonCode"/> saying why.
+    /// runtime could not be opened, or a damaged dump lacks some of its entries; failed when it was not read.
+    /// <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
     /// <summary>
     /// Why the table was not read: <c>no-runtime</c>, or <c>heap-not-in-dump</c> when the dump lacks the objects the
-    /// entries belong to; null when it was read.
+    /// entries belong to; <c>dump-damaged</c> when it was read without entries whose memory the dump lost; null otherwise.
     /// </summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
@@ -236,6 +237,11 @@ public sealed class SyncBlockTable
 
     private OutcomeReason? Reason { get; }
 
+    private DacSyncBlocks? Library { get; init; }
+
+    /// <summary>Whether a damaged dump lacks the entry at <paramref name="index"/>, so that nothing is known of its object.</summary>
+    internal bool Lacks(int index) => Library is { } read && (read.LacksCount || read.Lost.Contains((uint)index));
+
     /// <summary>Every entry, by index; empty when the table was not read.</summary>
     internal IReadOnlyList<SyncBlockEntry> Entries => _entries;
 
@@ -263,7 +269,14 @@ public sealed class SyncBlockTable
         Dictionary<uint, SyncTableEntry> described = (SyncTable.TryRead(runtime) ?? []).ToDictionary(static e => e.Index);
         if (throughLibrary && session.Dac?.SyncBlocks() is { } read)
         {
-            return new(dump, null, SyncBlockSource.DataAccessLibrary, read.Select(b => (FromLibrary(runtime, threads, b, described.GetValueOrDefault(b.Index)), b.Free ? 0 : b.Object)));
+            return new(
+                dump,
+                read.IsDamaged ? OutcomeReason.DumpDamaged : null,
+                SyncBlockSource.DataAccessLibrary,
+                read.Entries.Select(b => (FromLibrary(runtime, threads, b, described.GetValueOrDefault(b.Index)), b.Free ? 0 : b.Object)))
+            {
+                Library = read,
+            };
         }
 
         if (SyncTable.TryRead(runtime) is { } descriptor)
@@ -311,7 +324,7 @@ public sealed class SyncBlockTable
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = Dump,
-            Status = RetainedAnalysis.StatusOf(Dump, measured: Source is not null),
+            Status = RetainedAnalysis.StatusOf(Dump, Reason),
             ReasonCode = Reason,
             Source = Source,
             Total = _entries.Length,

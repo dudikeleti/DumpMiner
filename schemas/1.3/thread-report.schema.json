@@ -382,7 +382,7 @@
       ]
     },
     "status": {
-      "description": "Complete when the threads were read and every runtime in the dump was opened; partial when the threads were read but another runtime could not be opened; failed when no runtime could be opened, with ReasonCodeno-runtime.",
+      "description": "Complete when the threads were read and every runtime in the dump was opened; partial when the threads were read but another runtime could not be opened, or a damaged dump lost some of the threads or what they run, with ReasonCodedump-damaged; failed when no runtime could be opened, with ReasonCodeno-runtime.",
       "oneOf": [
         {
           "const": "complete",
@@ -399,7 +399,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the threads were not read; null when they were.",
+      "description": "Why the threads were not read, or not all of them; null when they were.",
       "oneOf": [
         {
           "const": "cost-limit",

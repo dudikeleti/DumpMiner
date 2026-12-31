@@ -371,7 +371,8 @@ allocation context, domain, lock count, apartment, exception and tags.
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with a
 `failed` report that has no groups and the `reasonCode` `no-runtime`, when no
 runtime could be opened; and 1, with a `partial` report, when the threads were
-read but another runtime in the dump could not be opened.
+read but another runtime in the dump could not be opened, or a damaged dump lost
+threads or what they run (`dump-damaged`).
 
 ### `stack <dump> --thread <id>`
 
@@ -907,7 +908,8 @@ holds the object it keeps alive. `segments` gives each segment's blocks by type.
 | `--skip <n>` | Leave out this many handles first. Default: 0. |
 
 It takes the same DAC and symbol options as `analyze`, and exits like
-`retained`. SOS `gchandles` lists the same handles.
+`retained`, and with 1 and a `partial` report when a damaged dump lost a part of
+the handle table (`dump-damaged`). SOS `gchandles` lists the same handles.
 
 ### `finalizer <dump>`
 
@@ -950,7 +952,8 @@ heap parts, and leave the generation 0 part out; its ready line is right.
 | `--skip <n>` | Leave out this many objects first. Default: 0. |
 
 It takes the same DAC and symbol options as `analyze`, and exits like
-`retained`. SOS `finalizequeue` counts and lists the same objects.
+`retained`, and with 1 and a `partial` report when a damaged dump lost a part of
+the queue (`dump-damaged`). SOS `finalizequeue` counts and lists the same objects.
 
 ### `segments <dump>`
 
@@ -979,7 +982,8 @@ adds up every one of them, whichever page is listed.
 It takes the same DAC and symbol options as `analyze`. The exit code is 1,
 with a `failed` report, when no runtime could be opened (`no-runtime`); a
 minidump lists its segments, which the runtime describes, though not their
-objects.
+objects. It is 1 too, with a `partial` report, when a damaged dump lost the
+runtime's record of a segment or of a heap (`dump-damaged`).
 
 ### `strings <dump>`
 
@@ -1102,7 +1106,8 @@ thrown by code, leaves no record: `exceptions` lists it.
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1, with
-a `failed` report, when no runtime could be opened (`no-runtime`).
+a `failed` report, when no runtime could be opened (`no-runtime`); and 1, with a
+`partial` report, when a damaged dump lost entries of the table (`dump-damaged`).
 
 ### `runtime <dump>`, `runtime <dump> --type <type>`
 
@@ -1166,7 +1171,9 @@ both against SOS `dumpmt`, `dumpvc` and `dumpobj` on the corpus's
 | `--output`, `-o <file>` | Write the report to a file instead of standard output. |
 
 It takes the same DAC and symbol options as `analyze`. The exit code is 1,
-with a `failed` report, when no runtime could be opened (`no-runtime`); 2 with
+with a `failed` report, when no runtime could be opened (`no-runtime`), or with a
+`partial` report without `--type`, when a damaged dump lost a part of the lists of
+the loader heaps (`dump-damaged`); 2 with
 `unknown-type` when no type has its method table at the address given, or no
 loaded type has the name, and with `invalid-arguments` when several loaded
 types have the name.

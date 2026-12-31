@@ -58,7 +58,7 @@ internal sealed class ThrowRegisters
         int[] slots = SavedRegisters(dump);
         Dictionary<ulong, int> frames = [];
         List<ulong> values = [];
-        foreach (ClrThread thread in slots.Length == 0 ? [] : runtime.Threads.Where(t => t is { IsAlive: true, CurrentException: not null } && !lostStacks.Contains(t.OSThreadId)))
+        foreach (ClrThread thread in slots.Length == 0 ? [] : runtime.Threads.Where(t => t.IsAlive && (t.LastThrown is not null || t.LostItsException) && !lostStacks.Contains(t.OSThreadId)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             foreach (ClrStackFrame frame in ThreadWalk.Frames(thread).Where(static f => f is { Kind: ClrStackFrameKind.Runtime, FrameName: FrameName }))

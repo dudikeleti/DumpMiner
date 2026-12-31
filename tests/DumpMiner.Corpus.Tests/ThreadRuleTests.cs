@@ -505,7 +505,7 @@ public sealed class ThreadRuleTests
         ClrInstanceField owner = held.Type!.GetFieldByName("_owningThreadId")!;
         using var released = corpusCase.Open(new WithZeroAt(dump.Runtime.DataTarget.DataReader, owner.GetAddress(held.Address), owner.Size));
 
-        var locks = new LockTable(released.Runtime, new ThreadStacks(released.Runtime, dac: null, cancellationToken).Activities, cancellationToken);
+        var locks = new LockTable(released.Runtime, dac: null, new ThreadStacks(released.Runtime, dac: null, cancellationToken).Activities, cancellationToken);
 
         ContendedLock busy = Assert.Single(locks.Locks);
         Assert.Null(busy.Owner);
@@ -1543,8 +1543,8 @@ public sealed class ThreadRuleTests
         using OpenDump dump = corpusCase.Open();
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
         var stacks = new ThreadStacks(dump.Runtime, dac: null, cancellationToken);
-        var rooted = new LockTable(dump.Runtime, stacks.Activities, cancellationToken);
-        var rootless = new LockTable(dump.Runtime, stacks.Activities, static _ => [], cancellationToken);
+        var rooted = new LockTable(dump.Runtime, dac: null, stacks.Activities, cancellationToken);
+        var rootless = new LockTable(dump.Runtime, dac: null, stacks.Activities, static _ => [], cancellationToken);
 
         int recovered = 0;
         foreach (ThreadActivity activity in stacks.Activities.Where(a => a.Blocking == Blocking.Lock))
@@ -1605,7 +1605,7 @@ public sealed class ThreadRuleTests
         Dictionary<ulong, ulong> callerStackPointers = stacks.Activities
             .Where(a => a.Blocking == Blocking.Lock && a.CallerIndex >= 0)
             .ToDictionary(a => a.Thread.Address, a => a.Frames[a.CallerIndex].StackPointer);
-        var lockless = new LockTable(dump.Runtime, stacks.Activities, LocklessCallerRoots, cancellationToken);
+        var lockless = new LockTable(dump.Runtime, dac: null, stacks.Activities, LocklessCallerRoots, cancellationToken);
 
         int leftOut = 0;
         foreach (ThreadActivity activity in stacks.Activities.Where(a => callerStackPointers.ContainsKey(a.Thread.Address)))

@@ -38,6 +38,9 @@ internal sealed unsafe class DacProcess : IDisposable
     // CORDBG_E_READVIRTUAL_FAILURE: the dump lacks memory that the library asked for.
     private const int MemoryNotRead = unchecked((int)0x80131C49);
 
+    // What the library answers where ClrMD, whose reads never fail, gives it fewer bytes than it asked for.
+    private const int MemoryReadInPart = unchecked((int)0x8007012B);
+
     private static readonly Guid IUnknown = new("00000000-0000-0000-C000-000000000046");
     private static readonly Guid ICLRDataTarget = new("3E11CCEE-D08B-43e5-AF01-32717A64DA03");
     private static readonly Guid ICLRRuntimeLocator = new("b760bf44-9377-4597-8be7-58083bdc5146");
@@ -86,14 +89,21 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetMethodTableSlot = 38;
     private const int GetMethodTableFieldData = 39;
     private const int GetFieldDescData = 42;
+    private const int GetGCHeapData = 46;
     private const int GetHeapSegmentData = 50;
     private const int GetMethodTableSlotEnumerator = 3;
     private const int MethodEnumNext = 6;
     private const int TraverseEHInfo = 64;
     private const int GetDomainLocalModuleDataFromModule = 57;
     private const int GetSyncBlockData = 59;
+    private const int GetHandleEnum = 61;
+    private const int NextHandles = 6;
     private const int GetCodeHeapList = 68;
     private const int TraverseLoaderHeapOfKind = 3;
+    private const int GetLoaderAllocatorHeaps = 6;
+
+    // Some ten of a loader allocator, a list that new versions of .NET make longer.
+    private const int MaxLoaderHeaps = 64;
     private const int GetTieredVersions = 3;
     private const int GetReJITInformation = 4;
     private const int GetProfilerModifiedILInformation = 5;
@@ -129,6 +139,9 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int LoaderHeapKindExplicitControl = 1;
     private const uint NoSlot = 0xFFFFFFFF;
     private const int MaxSyncBlocks = 1 << 22;
+
+    // Each lost entry costs the library an exception.
+    private const int MaxLostSyncBlocks = 1 << 16;
 
     private static readonly nint TargetMethods = Table(
         (nint)(delegate* unmanaged<nint, Guid*, nint*, int>)&QueryInterface,
@@ -1421,13 +1434,15 @@ internal sealed unsafe class DacProcess : IDisposable
 
     /// <summary>
     /// How many of the managed threads that the runtime counts are not in <paramref name="runtime"/>'s list, which in a damaged
-    /// dump ends at the first thread that cannot be read; 0 when the library cannot read the count. A dump can also catch the
-    /// runtime between taking a thread off its list and counting it off: the list then ends as it should, and none is lost.
+    /// dump ends at the first thread that cannot be read; 1 when the dump lists no thread and the library cannot read how many
+    /// there are, as it does not without the first thread or the finalizer thread, although a runtime that has a heap has a
+    /// thread. A dump can also catch the runtime between taking a thread off its list and counting it off: the list then ends
+    /// as it should, and none is lost.
     /// </summary>
-    public int LostThreads(ClrRuntime runtime) =>
-        ThreadCount() is { } count && count > runtime.Threads.Length && (runtime.Threads is not [.., var last] || NextThread(last.Address) != 0)
-            ? count - runtime.Threads.Length
-            : 0;
+    public int LostThreads(ClrRuntime runtime) => ThreadCount() is not { } count
+        ? runtime.Threads.IsEmpty && !runtime.Heap.Segments.IsEmpty ? 1 : 0
+        : count > runtime.Threads.Length && (runtime.Threads is not [.., var last] || NextThread(last.Address) != 0) ? count - runtime.Threads.Length
+        : 0;
 
     /// <summary>
     /// How many managed threads the runtime counts, ones that ended or never started included; null when the library cannot
@@ -1502,9 +1517,9 @@ internal sealed unsafe class DacProcess : IDisposable
 
     /// <summary>
     /// The runtime's sync block table as SOS's <c>syncblk -all</c> reads it (<c>DacpSyncBlockData</c>), one entry per index
-    /// from 1, free ones included; null when the library cannot read it.
+    /// from 1, free ones included; null when the library does not answer.
     /// </summary>
-    public IReadOnlyList<DacSyncBlock>? SyncBlocks()
+    public DacSyncBlocks? SyncBlocks()
     {
         lock (_lock)
         {
@@ -1516,27 +1531,36 @@ internal sealed unsafe class DacProcess : IDisposable
             try
             {
                 var read = (delegate* unmanaged<nint, uint, SyncBlockData*, int>)(*(nint**)sos)[GetSyncBlockData];
-                SyncBlockData data;
-                if (read(sos, 1, &data) != S_OK)
+                SyncBlockData data = default;
+                int result = read(sos, 1, &data);
+                if (data.SyncBlockCount == 0)
                 {
-                    // An empty table answers the first index with a failure and a count of 0.
-                    return data.SyncBlockCount == 0 ? [] : null;
+                    // An empty table can answer the first index with a failure too, but then its count was read.
+                    return new DacSyncBlocks([], new HashSet<uint>(), LacksCount: result == MemoryNotRead);
                 }
 
                 uint count = Math.Min(data.SyncBlockCount, MaxSyncBlocks);
-                List<DacSyncBlock> blocks = new((int)count);
-                for (uint index = 1; index <= count; index++)
+                List<DacSyncBlock> blocks = [];
+                HashSet<uint> lost = [];
+                for (uint index = 1; index <= count && lost.Count < MaxLostSyncBlocks; index++)
                 {
-                    if (index > 1 && read(sos, index, &data) != S_OK)
+                    result = index == 1 ? result : read(sos, index, &data);
+                    if (result == MemoryNotRead)
+                    {
+                        lost.Add(index);
+                    }
+                    else if (result != S_OK)
                     {
                         return null;
                     }
-
-                    blocks.Add(new DacSyncBlock(
-                        index, data.Object, data.IsFree != 0, data.SyncBlockPointer, data.ComFlags, data.MonitorHeld, data.Recursion, data.HoldingThread, data.AdditionalThreadCount));
+                    else
+                    {
+                        blocks.Add(new DacSyncBlock(
+                            index, data.Object, data.IsFree != 0, data.SyncBlockPointer, data.ComFlags, data.MonitorHeld, data.Recursion, data.HoldingThread, data.AdditionalThreadCount));
+                    }
                 }
 
-                return blocks;
+                return new DacSyncBlocks(blocks, lost, LacksCount: lost.Count == MaxLostSyncBlocks);
             }
             finally
             {
@@ -1616,14 +1640,20 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     /// <summary>
-    /// Whether the dump lacks the runtime's record of a segment of the heap. A record leads to the next one, so ClrMD then lists none
-    /// of the segments behind it either.
+    /// Whether the dump lacks the runtime's record of a segment of the heap, or of one of the heaps of a server GC. A segment's
+    /// record leads to the next one, so ClrMD then lists none of the segments behind it either.
     /// </summary>
     internal static bool LacksSegments(ClrHeap heap)
     {
         if (FieldRecords.LibraryOf(heap.Runtime) is not (not 0 and var sos))
         {
             return false;
+        }
+
+        GCHeapData gc;
+        if (((delegate* unmanaged<nint, GCHeapData*, int>)(*(nint**)sos)[GetGCHeapData])(sos, &gc) == S_OK && gc.HeapCount > heap.SubHeaps.Length)
+        {
+            return true;
         }
 
         HashSet<ulong> seen = [0];
@@ -1642,18 +1672,102 @@ internal sealed unsafe class DacProcess : IDisposable
         return false;
     }
 
-    /// <summary>Whether a library, an <c>ISOSDacInterface</c>, says where the static fields of one type are, as .NET 9 and later do.</summary>
-    internal static bool HasStaticsByType(nint sos)
+    /// <summary>
+    /// Whether the dump lacks some of the runtime's GC handles: the library stops at the first part of their table that it cannot
+    /// read, and ClrMD then lists what came before it, which can be none.
+    /// </summary>
+    internal static bool LacksHandles(ClrRuntime runtime)
     {
-        Guid iid = ISOSDacInterface14;
-        nint instance;
-        if (((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)sos)[QueryInterfaceSlot])(sos, &iid, &instance) != S_OK || instance == 0)
+        nint handles;
+        if (FieldRecords.LibraryOf(runtime) is not (not 0 and var sos) ||
+            ((delegate* unmanaged<nint, nint*, int>)(*(nint**)sos)[GetHandleEnum])(sos, &handles) != S_OK || handles == 0)
         {
             return false;
         }
 
-        ReleaseInstance(instance);
-        return true;
+        try
+        {
+            const int AtOnce = 256;
+            HandleData* page = stackalloc HandleData[AtOnce];
+            uint fetched;
+            int result;
+            do
+            {
+                result = ((delegate* unmanaged<nint, uint, HandleData*, uint*, int>)(*(nint**)handles)[NextHandles])(handles, AtOnce, page, &fetched);
+            }
+            while (result >= 0 && fetched > 0);
+
+            return result is MemoryNotRead or MemoryReadInPart;
+        }
+        finally
+        {
+            ReleaseInstance(handles);
+        }
+    }
+
+    /// <summary>
+    /// Whether the dump lacks a part of the lists of the memory in which the runtime keeps its types and the stubs that lead to
+    /// its methods. ClrMD then leaves out every heap of that kind. False for a runtime before .NET 8, whose library lists them
+    /// in another way.
+    /// </summary>
+    internal static bool LacksLoaderHeaps(ClrRuntime runtime)
+    {
+        if (FieldRecords.LibraryOf(runtime) is not (not 0 and var sos) || InterfaceOf(sos, ISOSDacInterface13) is not (not 0 and var sos13))
+        {
+            return false;
+        }
+
+        try
+        {
+            ulong* heaps = stackalloc ulong[MaxLoaderHeaps];
+            int* kinds = stackalloc int[MaxLoaderHeaps];
+            foreach (ulong allocator in runtime.EnumerateModules().Select(static m => m.LoaderAllocator).Where(static a => a != 0).Distinct())
+            {
+                int count;
+                int result = ((delegate* unmanaged<nint, ulong, int, ulong*, int*, int*, int>)(*(nint**)sos13)[GetLoaderAllocatorHeaps])(sos13, allocator, MaxLoaderHeaps, heaps, kinds, &count);
+                for (int i = 0; result == S_OK && i < count; i++)
+                {
+                    result = heaps[i] == 0 ? S_OK
+                        : ((delegate* unmanaged<nint, ulong, int, delegate* unmanaged<ulong, nuint, int, void>, int>)(*(nint**)sos13)[TraverseLoaderHeapOfKind])(sos13, heaps[i], kinds[i], &PassBlock);
+                }
+
+                // Where a block cannot be read, some versions call it a bad pointer.
+                if (result < 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            ReleaseInstance(sos13);
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void PassBlock(ulong start, nuint size, int current)
+    {
+    }
+
+    /// <summary>Whether a library, an <c>ISOSDacInterface</c>, says where the static fields of one type are, as .NET 9 and later do.</summary>
+    internal static bool HasStaticsByType(nint sos)
+    {
+        nint instance = InterfaceOf(sos, ISOSDacInterface14);
+        if (instance != 0)
+        {
+            ReleaseInstance(instance);
+        }
+
+        return instance != 0;
+    }
+
+    // Another interface of what a library gave, to be released; 0 when it has none.
+    private static nint InterfaceOf(nint instance, Guid iid)
+    {
+        nint other;
+        return ((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)instance)[QueryInterfaceSlot])(instance, &iid, &other) == S_OK ? other : 0;
     }
 
     /// <summary>Where the runtime keeps the static fields of a module's types, up to .NET 8; null when the library cannot say.</summary>
@@ -1916,11 +2030,7 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    private nint Interface(Guid iid)
-    {
-        nint result;
-        return ((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)_process)[QueryInterfaceSlot])(_process, &iid, &result) == S_OK ? result : 0;
-    }
+    private nint Interface(Guid iid) => InterfaceOf(_process, iid);
 
     // DacpCodeHeaderData.
     [StructLayout(LayoutKind.Sequential)]
@@ -2051,6 +2161,30 @@ internal sealed unsafe class DacProcess : IDisposable
         public ulong FiberData;
         public ulong LastThrownObjectHandle;
         public ulong NextThread;
+    }
+
+    // DacpGcHeapData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GCHeapData
+    {
+        public int IsServer;
+        public int StructuresValid;
+        public uint HeapCount;
+        public uint MaxGeneration;
+    }
+
+    // SOSHandleData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HandleData
+    {
+        public ulong AppDomain;
+        public ulong Handle;
+        public ulong Secondary;
+        public uint Type;
+        public int StrongReference;
+        public uint RefCount;
+        public uint JupiterRefCount;
+        public int IsPegged;
     }
 
     // DacpSyncBlockData.
@@ -2665,6 +2799,16 @@ internal sealed record DacCodeHeap(bool Host, ulong Start, ulong Size);
 /// <param name="Waiters">How many threads wait in <c>Monitor.Wait</c> on the object, to be pulsed.</param>
 internal sealed record DacSyncBlock(
     uint Index, ulong Object, bool Free, ulong Address, uint ComFlags, uint MonitorHeld, uint Recursion, ulong HoldingThread, uint Waiters);
+
+/// <summary>The runtime's sync block table.</summary>
+/// <param name="Entries">Its entries that can be read, by index.</param>
+/// <param name="Lost">The indexes of entries whose memory a damaged dump lacks.</param>
+/// <param name="LacksCount">Whether other entries can be lost as well, since the dump lacks the memory that tells how many there are.</param>
+internal sealed record DacSyncBlocks(IReadOnlyList<DacSyncBlock> Entries, IReadOnlySet<uint> Lost, bool LacksCount)
+{
+    /// <summary>Whether the dump lacks part of the table.</summary>
+    public bool IsDamaged => LacksCount || Lost.Count > 0;
+}
 
 /// <summary>What the runtime keeps of a type in its method table (<c>DacpMethodTableData</c>, <c>DacpMethodTableFieldData</c>).</summary>
 /// <param name="Module">The runtime's module that defines the type.</param>

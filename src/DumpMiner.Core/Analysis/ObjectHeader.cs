@@ -176,17 +176,17 @@ internal static class ObjectHeaders
         bool stringChars = type.IsString && KeepsStringChars(runtime.ClrInfo);
         ThinLockLayout layout = ThinLockLayoutOf(runtime.ClrInfo);
         (HeaderContent content, uint payload) = Decode(value, layout);
+
+        // The entry tells the monitor and the hash code where the data descriptor does not (.NET 8 to 10), if it is this object's.
+        SyncBlockEntry? entry = content == HeaderContent.SyncBlock ? SyncBlockTable.EntryAt(session, payload) : null;
+        SyncBlockEntry? own = entry?.Target?.Address == Hex.Address(obj.Address) ? entry : null;
         uint? syncBlockHash = null;
         ObjectMonitor? monitor = content switch
         {
             HeaderContent.ThinLock => ThinLock(runtime, value, layout),
-            HeaderContent.SyncBlock => SyncBlockMonitor(runtime, obj, payload, layout, out syncBlockHash),
+            HeaderContent.SyncBlock => SyncBlockMonitor(runtime, obj, payload, own, layout, out syncBlockHash),
             _ => null,
         };
-
-        // The entry tells the hash code where the data descriptor does not (.NET 8 to 10), if it is this object's.
-        SyncBlockEntry? entry = content == HeaderContent.SyncBlock ? SyncBlockTable.EntryAt(session, payload) : null;
-        SyncBlockEntry? own = entry?.Target?.Address == Hex.Address(obj.Address) ? entry : null;
         return new ObjectHeader
         {
             Address = Hex.Address(obj.Address - (ulong)runtime.DataTarget.DataReader.PointerSize),
@@ -315,9 +315,10 @@ internal static class ObjectHeaders
 
     /// <summary>
     /// The monitor the sync block at <paramref name="index"/> holds, read through the runtime's data descriptor from .NET
-    /// 11 and through ClrMD before; <paramref name="hashCode"/> receives the hash code it holds, when the dump says.
+    /// 11 and from the table's entry before; <paramref name="hashCode"/> receives the hash code it holds, when the
+    /// descriptor says.
     /// </summary>
-    private static ObjectMonitor? SyncBlockMonitor(ClrRuntime runtime, ClrObject obj, uint index, ThinLockLayout layout, out uint? hashCode)
+    private static ObjectMonitor? SyncBlockMonitor(ClrRuntime runtime, ClrObject obj, uint index, SyncBlockEntry? own, ThinLockLayout layout, out uint? hashCode)
     {
         if (SyncTable.TryReadEntry(runtime, index) is { } entry && entry.Object == obj.Address)
         {
@@ -331,13 +332,7 @@ internal static class ObjectHeaders
         }
 
         hashCode = null;
-        if (obj.SyncBlock is not { IsMonitorHeld: true } syncBlock)
-        {
-            return null;
-        }
-
-        ClrThread? owner = runtime.Threads.FirstOrDefault(t => t.Address == syncBlock.HoldingThreadAddress);
-        return new ObjectMonitor(owner?.ManagedThreadId, owner is null ? null : ClrMapping.Thread(owner), syncBlock.RecursionCount, null);
+        return own is { Held: true } ? new ObjectMonitor(own.Owner?.Thread?.ManagedThreadId, own.Owner?.Thread, own.Recursion, null) : null;
     }
 
     /// <summary>

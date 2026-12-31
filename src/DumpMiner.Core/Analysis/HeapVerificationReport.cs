@@ -309,8 +309,9 @@ public sealed class HeapVerification
 
     /// <summary>
     /// A corruption ClrMD reports, kept unless it is about sync blocks and the table that was read from the runtime's
-    /// own data, through its data access library or its data descriptor, says otherwise: on .NET 11 dumps from Linux and
-    /// macOS ClrMD reads no sync block, so every header that holds an index looks wrong to it.
+    /// own data, through its data access library or its data descriptor, says otherwise, or a damaged dump lost the entry: on
+    /// .NET 11 dumps from Linux and macOS ClrMD reads no sync block, and in a damaged dump none behind a lost one, so every
+    /// header that holds an index looks wrong to it.
     /// </summary>
     private static (ObjectCorruption Corruption, int? TableIndex)? Corrected(ObjectCorruption corruption, SyncBlockTable table)
     {
@@ -322,7 +323,7 @@ public sealed class HeapVerification
 
         int? tableIndex = table.IndexOf.TryGetValue(corruption.Object.Address, out int index) ? index : null;
         int? headerIndex = corruption.SyncBlockIndex > 0 ? corruption.SyncBlockIndex : null;
-        return headerIndex == tableIndex ? null : (corruption, tableIndex);
+        return headerIndex == tableIndex || (headerIndex is { } lost && table.Lacks(lost)) ? null : (corruption, tableIndex);
     }
 
     private static HeapCorruption Describe(ClrRuntime runtime, ObjectCorruption corruption, int? tableIndex)

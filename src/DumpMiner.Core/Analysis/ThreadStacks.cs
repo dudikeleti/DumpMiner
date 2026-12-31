@@ -37,9 +37,9 @@ public sealed class ThreadStacks
             ulong passed = 0;
             ClrMapping.Stack stack = ClrMapping.ReadStack(Walk(), hash, dac);
             bool isLost = ThreadWalk.IsLost(thread) || (!isWindows && (HasNoMethod(innermost)
-                || (hasHeap && (LacksItsMethod(innermost, dac) || (!stack.FrameCountIsLowerBound && dac?.RuntimeFrames(thread) is [.., var outermost] && outermost != passed)))));
+                || (hasHeap && (LacksAMethod(innermost, dac) || (!stack.FrameCountIsLowerBound && dac?.RuntimeFrames(thread) is [.., var outermost] && outermost != passed)))));
             LostStacks += isLost ? 1 : 0;
-            ThreadActivity activity = ThreadActivity.Create(thread, innermost);
+            ThreadActivity activity = ThreadActivity.Create(thread, innermost) with { LacksFrames = isLost };
             activities.Add(activity);
             _activityByThread.Add(thread.Address, activity);
             string signature = Signature(hash, digest);
@@ -102,7 +102,7 @@ public sealed class ThreadStacks
     /// <summary>
     /// The threads whose stack a damaged dump lost, and those of which it lacks what the runtime keeps to find or to describe
     /// the methods: a thread called native code from managed code, as the runtime marked, and no method is found, or in a dump
-    /// with the heap the innermost method has no name, or the walk ends before the outermost of the runtime's own frames. A
+    /// with the heap a method has no name, or the walk ends before the outermost of the runtime's own frames. A
     /// whole minidump can lack that of some threads, and on Windows, where only the first is told, a heap dump of some methods.
     /// </summary>
     internal int LostStacks { get; }
@@ -130,10 +130,9 @@ public sealed class ThreadStacks
     private static bool HasNoMethod(List<ClrStackFrame> frames) =>
         frames.Exists(static f => f.FrameName == HeapGraph.NativeCallFrame) && !frames.Exists(static f => f.Kind == ClrStackFrameKind.ManagedMethod);
 
-    // Whether the innermost method has no description and is not a dynamic one, which ClrMD describes none of. That of a method
-    // further out can be gone in a whole dump too, with a collectible assembly.
-    private static bool LacksItsMethod(List<ClrStackFrame> frames, DacProcess? dac) =>
-        frames.Find(static f => f.Kind == ClrStackFrameKind.ManagedMethod) is { Method: null } innermost && !StackReport.IsDynamicMethod(StackReport.DynamicMethodAt(dac, innermost)?.Name);
+    // Whether a managed frame has no method, or one without a name, and is not of a dynamic method, which ClrMD describes none of.
+    private static bool LacksAMethod(List<ClrStackFrame> frames, DacProcess? dac) =>
+        frames.Exists(f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: null } && !StackReport.IsDynamicMethod(StackReport.DynamicMethodAt(dac, f)?.Name));
 
     /// <summary>The signature of a live thread's stack, as the group it is in has it when read with the same <paramref name="dac"/>.</summary>
     internal static string SignatureOf(ClrThread thread, DacProcess? dac)

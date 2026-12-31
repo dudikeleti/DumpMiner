@@ -78,7 +78,7 @@ public sealed record LockReport
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         OutcomeReason? shortfall = RetainedAnalysis.Shortfall(session);
         ThreadStacks? stacks = shortfall is null && session.Runtime is { } read ? new ThreadStacks(read, session.Dac, cancellationToken, hasHeap: true) : null;
-        LockTable? table = stacks is null ? null : new LockTable(session.Runtime!, stacks.Activities, cancellationToken);
+        LockTable? table = stacks is null ? null : new LockTable(session.Runtime!, session.Dac, stacks.Activities, cancellationToken);
         shortfall ??= table!.MissesWaits(stacks!) ? OutcomeReason.DumpDamaged : null;
         SyncBlockTable? syncBlocks = table is null ? null : SyncBlockTable.Read(session);
         LockEntry[] locks = [.. table?.Locks.Select(l => l.ToEntry() with { State = LockState.Of(session.Runtime!, syncBlocks!, l) }) ?? []];

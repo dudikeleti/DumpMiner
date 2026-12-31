@@ -26,11 +26,12 @@ public sealed record FinalizerQueueReport
 
     /// <summary>
     /// Complete when the queues were read and every runtime in the dump was opened; partial when the queues were read but
-    /// another runtime could not be opened; failed when they were not read, with <see cref="ReasonCode"/> saying why.
+    /// another runtime could not be opened, or a damaged dump lost a part of them; failed when they were not read.
+    /// <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the queues were not read; null when they were.</summary>
+    /// <summary>Why the queues were not read, or not all of them (<c>dump-damaged</c>); null when they were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The thread that runs finalizers; null when the runtime names none.</summary>
@@ -293,7 +294,20 @@ public sealed class FinalizationQueues
         }
 
         ThreadRef? finalizer = runtime.Threads.FirstOrDefault(t => t.IsFinalizer) is { } thread ? ClrMapping.Thread(thread) : null;
-        return new FinalizationQueues(dump, null, heap, finalizer, objects, queues);
+        return new FinalizationQueues(dump, IsLost(heap) ? OutcomeReason.DumpDamaged : null, heap, finalizer, objects, queues);
+    }
+
+    /// <summary>Whether a damaged dump lacks a slot of a queue; the runtime leaves no slot between its fill pointers empty.</summary>
+    internal static bool IsLost(ClrHeap heap) => heap.SubHeaps.Any(subHeap => PartsOf(subHeap.FinalizationPointers).Any(part => Slots(heap, part.Start, part.End).Contains(0UL)));
+
+    // What the slots from the one address to the other hold; 0 for one that cannot be read.
+    private static IEnumerable<ulong> Slots(ClrHeap heap, ulong start, ulong end)
+    {
+        IDataReader memory = heap.Runtime.DataTarget.DataReader;
+        for (ulong slot = start; slot < end; slot += (uint)memory.PointerSize)
+        {
+            yield return memory.ReadPointer(slot);
+        }
     }
 
     // The bit of the header word GC.SuppressFinalize sets (BIT_SBLK_FINALIZER_RUN in syncblk.h). Strings reuse it on
@@ -357,7 +371,7 @@ public sealed class FinalizationQueues
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = _dump,
-            Status = RetainedAnalysis.StatusOf(_dump, measured: _heap is not null),
+            Status = RetainedAnalysis.StatusOf(_dump, _reason),
             ReasonCode = _reason,
             FinalizerThread = _finalizer,
             Ready = _ready,

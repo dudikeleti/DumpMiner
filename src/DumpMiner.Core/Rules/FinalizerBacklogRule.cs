@@ -64,6 +64,15 @@ internal sealed class FinalizerBacklogRule : IRule
             type.First.Add(root.Object.Address);
         }
 
+        // The queue's own bounds count the objects whose address or type a damaged dump lost as well.
+        uint slot = (uint)context.Runtime.DataTarget.DataReader.PointerSize;
+        long slots = heap.SubHeaps.Select(static h => h.FinalizerQueueRoots).Where(static r => r.End > r.Start).Sum(r => (long)((r.End - r.Start) / slot));
+        if (slots > queued)
+        {
+            (CollectionsMarshal.GetValueRefOrAddDefault(byType, HeapGraph.UnknownType, out _) ??= new()).Count += slots - queued;
+            queued = slots;
+        }
+
         if (queued < MinQueued)
         {
             return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"{Count(queued)} objects are ready for finalization; a backlog starts at {Count(MinQueued)}."));

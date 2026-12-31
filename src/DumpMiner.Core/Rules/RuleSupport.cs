@@ -82,10 +82,10 @@ internal static class RuleSupport
     /// <summary>
     /// The frame that threw: the first managed frame outside the core library, so that a throw helper such as
     /// <c>ThrowHelper.ThrowArgumentException</c> does not hide the code that failed; the first managed frame when all are
-    /// in the core library.
+    /// in the core library. Null when the dump has nothing of the name of that method.
     /// </summary>
     public static Frame? ThrowingFrame(ExceptionDetail exception) =>
-        Thrower(exception.Frames.Where(static f => f.Kind == FrameKind.Managed), static f => ClrMapping.IsCoreLibrary(f.Module));
+        Thrower(exception.Frames.Where(static f => f.Kind == FrameKind.Managed), static f => ClrMapping.IsCoreLibrary(f.Module)) is { Name: not ExceptionFrame.Unnamed } frame ? frame : null;
 
     /// <summary>
     /// The method that threw, chosen as <see cref="ThrowingFrame"/> chooses its frame, read straight from the exception
