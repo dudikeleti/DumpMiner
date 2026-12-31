@@ -11,37 +11,46 @@ env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
   XUNIT_PRINT_MAX_STRING_LENGTH: 0
+  TURN: 0
+  SEED: 1
 
 jobs:
-  systems:
-    name: ${{ matrix.part }} ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  compare:
+    name: compare ${{ matrix.part }}
+    runs-on: ubuntu-latest
     timeout-minutes: 200
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { part: net48, os: windows-latest, set: generic-static-caches loh-fragmentation held-objects deadlock deadlock-three-way fail-fast }
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-          dotnet-version: 10.0.x
-      - if: matrix.part == 'net8.0'
-        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
-        with:
-          dotnet-version: 8.0.x
+          dotnet-version: |
+            8.0.x
+            10.0.x
       - run: dotnet restore --locked-mode
       - run: dotnet build --no-restore --configuration Release
-      - name: Run tests on a few cases
+      - run: dotnet build probe/cmp --configuration Release
+      - run: dotnet tool install DumpMiner --version 2.2.0 --tool-path "$RUNNER_TEMP/old" --source https://api.nuget.org/v3/index.json
+      - name: Compare with 2.2.0
         shell: bash
         run: |
-          set -f
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework ${{ matrix.part }} --scenario ${{ matrix.set }} | cut -c1-120
-          code=0
-          DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method '*.HeapRuleTests.*' '*.CorpusLabelTests.*' '*.AnalysisTests.*' '*.HeapDominatorTests.*' '*.ThreadPoolStateTests.*' '*.TimerRuleTests.*' '*.DamagedMemoryTests.*' '*.FieldRecordsTests.*' --output Detailed --no-progress > "$RUNNER_TEMP/o.txt" 2>&1 || code=$?
-          sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/o.txt" > "$RUNNER_TEMP/p.txt"
-          { grep -A14 "^failed " "$RUNNER_TEMP/p.txt" || true; } | cut -c1-900 | head -90
-          tail -8 "$RUNNER_TEMP/p.txt" | cut -c1-200
-          exit $code
+          export OLD="$RUNNER_TEMP/old/dumpminer"
+          "$OLD" --version
+          frameworks=(net8.0 net10.0 net11.0); i=0
+          for s in $(cat probe/sweep/scenarios.txt); do
+            i=$((i + 1)); [ $((i % 20)) = ${{ matrix.part }} ] || continue
+            f=${frameworks[$(((i + i / 20 + TURN) % 3))]}
+            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework $f --scenario $s > "$RUNNER_TEMP/g.txt" 2>&1 || true
+            d="$RUNNER_TEMP/t/$s.$f/dump.dmp"
+            if [ -f "$d" ]; then
+              WHOLE=1 MAXGROUPS=60 dotnet probe/cmp/bin/Release/net11.0/Cmp.dll "$d" src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll 8 $SEED 4 || echo "!! $s $f: the comparison ended with $?"
+              HOLES=40 SHOW=1 dotnet probe/cmp/bin/Release/net11.0/Cmp.dll "$d" src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll 8 $SEED 4 | sed 's/^/H /' || echo "!! $s $f: the comparison ended with $?"
+              rm -r "$RUNNER_TEMP/t"
+            else
+              echo "-- $s $f: no dump"
+            fi
+          done

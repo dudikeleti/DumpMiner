@@ -25,12 +25,13 @@ public sealed record SegmentReport
 
     /// <summary>
     /// Complete when the segments were read and every runtime in the dump was opened; partial when the segments were read
-    /// but another runtime could not be opened; failed when no runtime could be opened, with <see cref="ReasonCode"/>
+    /// but another runtime could not be opened, or a damaged dump lost the runtime's record of some, with
+    /// <see cref="ReasonCode"/> <c>dump-damaged</c>; failed when no runtime could be opened, with <see cref="ReasonCode"/>
     /// <c>no-runtime</c>.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the segments were not read; null when they were.</summary>
+    /// <summary>Why the segments were not read, or not all of them; null when they were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Whether the process ran the server garbage collector, with a heap per processor; null when not read.</summary>
@@ -94,14 +95,15 @@ public sealed record SegmentReport
         }
 
         ClrHeap heap = runtime.Heap;
+        OutcomeReason? shortfall = DacProcess.LacksSegments(heap) ? OutcomeReason.DumpDamaged : null;
         HeapSegment[] segments = [.. heap.Segments.OrderBy(s => s.SubHeap.Index).Select(Describe)];
         return new SegmentReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = dump,
-            Status = RetainedAnalysis.StatusOf(dump, measured: true),
-            ReasonCode = null,
+            Status = RetainedAnalysis.StatusOf(dump, shortfall),
+            ReasonCode = shortfall,
             Server = heap.IsServer,
             Regions = heap.SubHeaps.Any(h => h.HasRegions),
             Heaps = heap.SubHeaps.Length,

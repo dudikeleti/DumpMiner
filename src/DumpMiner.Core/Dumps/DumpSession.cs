@@ -526,23 +526,18 @@ public sealed partial class DumpSession : IDisposable
             // ClrMD's version check is skipped: it compares against the runtime version, which ClrMD 4.2 reads as 0.0
             // from Linux dumps. Dac.Verification says how the DAC was matched instead, or that it was not (--dac).
             runtime = clr.CreateRuntime(found.Path, ignoreMismatch: true);
-            if (WithWalkContexts(runtime, target, targetOptions, () => new NativeModuleSet(target, map, files), cancellationToken) is { } walked)
+            ClrHeap? gcHeap = HeapOf(runtime);
+            if (gcHeap is not null && WithWalkContexts(runtime, target, targetOptions, () => new NativeModuleSet(target, map, files), cancellationToken) is { } walked)
             {
                 owned.Add(walked);
                 runtime.Dispose();
                 runtime = null;
                 runtime = walked.ClrVersions.Single(c => c.ModuleInfo.ImageBase == clr.ModuleInfo.ImageBase).CreateRuntime(found.Path, ignoreMismatch: true);
+                gcHeap = HeapOf(runtime);
             }
 
-            ClrHeap gcHeap;
-            try
+            if (gcHeap is null)
             {
-                gcHeap = runtime.Heap;
-            }
-            catch (InvalidDataException)
-            {
-                // ClrMD's answer when the DAC has no GC heap data or no System.Object type for the runtime: the DAC was
-                // loaded and works, so the runtime, not the DAC, is what has no heap.
                 return Failed(
                     RuntimeOpenError.NoManagedHeap,
                     "The DAC opened the runtime but found no managed heap in it: either the runtime had not started, or not finished starting, when the dump was written, or the dump lacks or damages the runtime's memory.");
@@ -569,6 +564,20 @@ public sealed partial class DumpSession : IDisposable
         {
             // Still set only when the runtime is not handed to the caller.
             runtime?.Dispose();
+        }
+    }
+
+    // Null when the DAC has no GC heap data or no System.Object type for the runtime, for which ClrMD throws: the DAC was loaded
+    // and works, so the runtime, not the DAC, is what has no heap.
+    private static ClrHeap? HeapOf(ClrRuntime runtime)
+    {
+        try
+        {
+            return runtime.Heap;
+        }
+        catch (InvalidDataException)
+        {
+            return null;
         }
     }
 

@@ -42,6 +42,12 @@ public sealed partial record RuleDescriptor
     /// </summary>
     internal IReadOnlyList<string> Libraries { get; init; } = [];
 
+    /// <summary>
+    /// Whether a finding of the rule says that something is not there, such as code that can still complete a call. In a damaged
+    /// dump it can be among what was lost, of the runtime's own records too, so a finding there has low confidence and says so.
+    /// </summary>
+    internal bool FindsWhatIsMissing { get; init; }
+
     /// <summary>What the rule detects and when it can be wrong, in one paragraph.</summary>
     public required string Description { get; init; }
 

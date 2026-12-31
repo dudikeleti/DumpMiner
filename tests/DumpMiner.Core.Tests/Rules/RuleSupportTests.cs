@@ -68,6 +68,13 @@ public sealed class RuleSupportTests
         Assert.Null(RuleSupport.ThrowingFrame(Exception()));
     }
 
+    /// <summary>A damaged dump can have an exception's trace and lack the record of the method that threw it.</summary>
+    [Fact]
+    public void A_frame_without_a_name_is_no_throwing_frame() =>
+        Assert.Null(RuleSupport.ThrowingFrame(Exception(
+            Frame(FrameKind.Managed, ExceptionFrame.Unnamed, null),
+            Frame(FrameKind.Managed, "App.Importer.Run", "App.dll"))));
+
     [Theory]
     [InlineData(MissingValue.Null, false, "Thread 4 threw E: order.Customer was null.")]
     [InlineData(MissingValue.Zero, false, "Thread 4 threw E: order.Customer was zero.")]

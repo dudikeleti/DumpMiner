@@ -22,6 +22,9 @@ internal static unsafe class ModuleMaps
 
     private const int TypeReferences = 0x01, TypeDefinitions = 0x02;
 
+    // DacpModuleData has some twenty fields, none wider than eight bytes. The fourth is the address of the metadata.
+    private const int ModuleDataFields = 64, MetadataField = 3;
+
     // The parts of ECMA-335 II.24.2 that lead to the number of rows of a table.
     private const uint MetadataSignature = 0x424A5342;
     private const int VersionLength = 12, Version = 16, ValidTables = 8, Rows = 24;
@@ -51,6 +54,16 @@ internal static unsafe class ModuleMaps
         return result;
     }
 
+    /// <summary>
+    /// Whether the dump lacks the runtime's record of a module, which leads to its file and to its metadata: then the module, its
+    /// types and its methods have no names.
+    /// </summary>
+    public static bool LacksRecord(nint library, ulong module)
+    {
+        ulong* data = stackalloc ulong[ModuleDataFields];
+        return ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)library)[GetModuleData])(library, module, data) != 0;
+    }
+
     [UnmanagedCallersOnly]
     private static void Pass(uint row, ulong methodTable, Listing* listing)
     {
@@ -61,9 +74,8 @@ internal static unsafe class ModuleMaps
     /// <summary>How many rows a table of a module's metadata has; 0 when neither the dump nor a file has the start of the metadata.</summary>
     private static uint RowsOf(nint library, LibraryMemory memory, ulong module, int table)
     {
-        // DacpModuleData: the metadata's address is the fourth of some twenty fields, none wider than eight bytes.
-        ulong* data = stackalloc ulong[64];
-        if (((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)library)[GetModuleData])(library, module, data) != 0 || data[3] is not (not 0 and var metadata))
+        ulong* data = stackalloc ulong[ModuleDataFields];
+        if (((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)library)[GetModuleData])(library, module, data) != 0 || data[MetadataField] is not (not 0 and var metadata))
         {
             return 0;
         }

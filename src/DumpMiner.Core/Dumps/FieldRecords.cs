@@ -145,16 +145,21 @@ internal sealed unsafe class FieldRecords : IDisposable
     /// <summary>What ClrMD asks about the runtime; null when this version of ClrMD keeps it elsewhere.</summary>
     internal static object? Services(ClrRuntime runtime) => typeof(ClrRuntime).GetField("_services", Hidden)?.GetValue(runtime);
 
+    /// <summary>How many modules of <paramref name="runtime"/> have no names, since the dump lacks the runtime's record of them.</summary>
+    internal static int LostModules(ClrRuntime runtime) =>
+        LibraryOf(runtime) is not 0 and var library ? runtime.EnumerateModules().Count(m => ModuleMaps.LacksRecord(library, m.Address)) : 0;
+
     /// <summary>
-    /// Whether the dump lacks some of the types that a module defines, so a type that ClrMD does not find by its name may be one of
-    /// these. Otherwise the program has not loaded it.
+    /// Whether the dump lacks some of the types that a module defines, or their names, so a type that ClrMD does not find by its
+    /// name may be one of these. Otherwise the program has not loaded it.
     /// </summary>
     internal static bool LacksTypes(ClrModule module)
     {
         ClrRuntime runtime = module.AppDomain.Runtime;
         IReadOnlyList<(ulong MethodTable, int)> types = [.. module.EnumerateTypeDefToMethodTableMap()];
-        return OfLibraries.TryGetValue(LibraryOf(runtime), out FieldRecords? records)
-            && records._incomplete.GetOrAdd(module.Address, _ => types.Any(t => runtime.GetTypeByMethodTable(t.MethodTable) is null));
+        nint library = LibraryOf(runtime);
+        return OfLibraries.TryGetValue(library, out FieldRecords? records)
+            && records._incomplete.GetOrAdd(module.Address, a => ModuleMaps.LacksRecord(library, a) || types.Any(t => runtime.GetTypeByMethodTable(t.MethodTable) is null));
     }
 
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));

@@ -292,17 +292,6 @@ public abstract class FaultingValueChecks
         foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.Split('.')[0] is (Mixed or PassedOn or LongLoop) and var set ? $"{corpusCase.Scenario}.{set}" : corpusCase.Scenario))
         {
             int count = kind.Count();
-            string name = kind.Key.Replace("debug-moved", "debug", StringComparison.Ordinal);
-            (double right, double origin) = floors.FirstOrDefault(f => f.ContainsKey(name))?[name] ?? (1, 1);
-            lock (_whole)
-            {
-                File.AppendAllText(Path.Combine(Environment.GetEnvironmentVariable("RUNNER_TEMP") ?? Path.GetTempPath(), "floors.txt"), $"{(ReferenceEquals(floors[0], Floors) ? "heap" : ReferenceEquals(floors[^1], FloorsWithoutTheHeap) ? "mini" : "part")}\t{corpusCase.Id}\t{name}\t{count}\t{(double)kind.Count(static c => c.Verdict == CrashVerdict.Right) / count:0.000}\t{(double)kind.Count(static c => c.OriginFound) / count:0.000}\t{right}\t{origin}\n");
-            }
-        }
-
-        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.Split('.')[0] is (Mixed or PassedOn or LongLoop) and var set ? $"{corpusCase.Scenario}.{set}" : corpusCase.Scenario))
-        {
-            int count = kind.Count();
             // A garbage collection brings what the code of a debug build holds up to date, so that it costs nothing there.
             string name = kind.Key.Replace("debug-moved", "debug", StringComparison.Ordinal);
             (double right, double origin) = floors.FirstOrDefault(f => f.ContainsKey(name))?[name] ?? (1, 1);

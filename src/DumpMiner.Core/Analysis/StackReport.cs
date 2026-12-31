@@ -438,9 +438,10 @@ public sealed record StackReport
             ? new Frame { Kind = FrameKind.Managed, Name = DynamicMethodName(dynamic.Name), InstructionPointer = Hex.Address(frame.InstructionPointer) }
             : ClrMapping.Frame(frame);
 
-    // The runtime's name for a dynamic method up to its parameters, as frames are named.
+    // The runtime's name for a dynamic method up to its parameters, as frames are named. It has none for a method that a damaged
+    // dump lost, dynamic or not.
     private static string DynamicMethodName(string? signature) =>
-        signature is null ? UnnamedDynamicMethod : signature[..(signature.IndexOf('(', StringComparison.Ordinal) is >= 0 and var open ? open : signature.Length)];
+        signature is null ? ExceptionFrame.Unnamed : signature[..(signature.IndexOf('(', StringComparison.Ordinal) is >= 0 and var open ? open : signature.Length)];
 
     // The IL offset the runtime maps the instruction at ip to, read as debuggers read it: from the map of the native code
     // that holds the instruction. ClrMD reads the map of the method's current native code only, which a frame that still

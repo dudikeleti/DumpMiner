@@ -53,6 +53,12 @@ Parallel.ForEach(groups.Index(), new ParallelOptions { MaxDegreeOfParallelism = 
                 }
             }
 
+            if (d.TryGetProperty("dump", out JsonElement about) && b.TryGetProperty("dump", out JsonElement aboutWhole))
+            {
+                HashSet<string> errors = [.. Errors(aboutWhole)];
+                odd.AddRange(Errors(about).Where(e => !errors.Contains(e)).Select(static e => $"error {Cut(e)}"));
+            }
+
             HashSet<string> said = [.. Findings(b)];
             odd.AddRange(Findings(d).Where(f => !said.Contains(f)).Select(static f => $"new {Cut(f)}"));
         }
@@ -117,6 +123,13 @@ ulong[] Pages()
 
 static IEnumerable<string> Findings(JsonElement report) =>
     report.GetProperty("findings").EnumerateArray().Select(static f => $"{Text(f, "ruleId")}: {Regex.Replace(Text(f.GetProperty("message"), "text") ?? "", "0x[0-9a-f]+", "#")}");
+
+static IEnumerable<string> Errors(JsonElement element) => element.ValueKind switch
+{
+    JsonValueKind.Object => element.EnumerateObject().SelectMany(static p => p.Name is "error" or "openError" && p.Value.ValueKind == JsonValueKind.String ? [Regex.Replace(p.Value.GetString()!, "0x[0-9a-f]+", "#")] : Errors(p.Value)),
+    JsonValueKind.Array => element.EnumerateArray().SelectMany(Errors),
+    _ => [],
+};
 
 static string? Text(JsonElement element, string property) => element.TryGetProperty(property, out JsonElement value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
 

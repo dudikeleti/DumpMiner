@@ -65,16 +65,17 @@ internal sealed class LockTable
     private readonly Dictionary<ulong, ClrThread> _monitorOwners = [];
     private readonly Dictionary<ulong, ulong> _monitorOfLock = [];
     private readonly HashSet<ulong> _monitorsWithLock = [];
+    private readonly bool _lacksSyncBlocks;
     private readonly Dictionary<ulong, ContendedLock> _locks = [];
     private readonly Dictionary<ulong, ContendedLock> _waitedBy = [];
 
-    internal LockTable(ClrRuntime runtime, IEnumerable<ThreadActivity> activities, CancellationToken cancellationToken)
-        : this(runtime, activities, static thread => ThreadWalk.Roots(thread), cancellationToken)
+    internal LockTable(ClrRuntime runtime, DacProcess? dac, IEnumerable<ThreadActivity> activities, CancellationToken cancellationToken)
+        : this(runtime, dac, activities, static thread => ThreadWalk.Roots(thread), cancellationToken)
     {
     }
 
     /// <summary>Reads a thread's stack roots with <paramref name="stackRoots"/>, so that tests can leave them out as ClrMD can.</summary>
-    internal LockTable(ClrRuntime runtime, IEnumerable<ThreadActivity> activities, Func<ClrThread, IEnumerable<ClrStackRoot>> stackRoots, CancellationToken cancellationToken)
+    internal LockTable(ClrRuntime runtime, DacProcess? dac, IEnumerable<ThreadActivity> activities, Func<ClrThread, IEnumerable<ClrStackRoot>> stackRoots, CancellationToken cancellationToken)
     {
         _heap = runtime.Heap;
         _stackRoots = stackRoots;
@@ -88,11 +89,17 @@ internal sealed class LockTable
             }
         }
 
-        foreach (SyncBlock syncBlock in _heap.EnumerateSyncBlocks())
+        // ClrMD ends its list at the first sync block that a damaged dump lacks.
+        DacSyncBlocks? blocks = dac?.SyncBlocks();
+        _lacksSyncBlocks = blocks is { IsDamaged: true };
+        IEnumerable<(ulong Object, ulong Thread)> held = blocks is null
+            ? _heap.EnumerateSyncBlocks().Where(static b => b.IsMonitorHeld).Select(static b => (b.Object, b.HoldingThreadAddress))
+            : blocks.Entries.Where(static b => !b.Free && b.MonitorHeld != 0).Select(static b => (b.Object, b.HoldingThread));
+        foreach ((ulong obj, ulong thread) in held)
         {
-            if (syncBlock.IsMonitorHeld && _byAddress.TryGetValue(syncBlock.HoldingThreadAddress, out ClrThread? owner))
+            if (_byAddress.TryGetValue(thread, out ClrThread? owner))
             {
-                _monitorOwners.TryAdd(syncBlock.Object, owner);
+                _monitorOwners.TryAdd(obj, owner);
             }
         }
 
@@ -116,7 +123,7 @@ internal sealed class LockTable
             if (FindWaitedLock(activity, out bool lost) is not { } candidate)
             {
                 unknown.Add(activity.Thread);
-                LostLocks += lost && runtime.DataTarget.DataReader.TargetPlatform != OSPlatform.Windows ? 1 : 0;
+                LostLocks += _lacksSyncBlocks || (lost && runtime.DataTarget.DataReader.TargetPlatform != OSPlatform.Windows) ? 1 : 0;
                 continue;
             }
 
@@ -140,9 +147,10 @@ internal sealed class LockTable
     public IReadOnlyList<ClrThread> UnknownWaiters { get; }
 
     /// <summary>
-    /// How many of <see cref="UnknownWaiters"/> wait for a lock that a damaged dump lost: the runtime reports no reference from
-    /// their stacks, or the blocking call refers to an object whose type cannot be read. Not told on Windows, where a whole
-    /// heap dump can lack what tells the references of a frame.
+    /// How many of <see cref="UnknownWaiters"/> wait for a lock that a damaged dump lost: it lacks some of the sync blocks, which
+    /// tell who holds a monitor, the runtime reports no reference from their stacks, or the blocking call refers to an object
+    /// whose type cannot be read. Only the first is told on Windows, where a whole heap dump can lack what tells the references
+    /// of a frame.
     /// </summary>
     internal int LostLocks { get; }
 
@@ -152,7 +160,7 @@ internal sealed class LockTable
     /// on the stacks no lock counts as lost, since the file can be what tells the references.
     /// </summary>
     internal bool MissesWaits(ThreadStacks stacks) =>
-        stacks.LostThreads > 0 || stacks.LostStacks > 0 || (LostLocks > 0 && stacks.FilesOfNames.Count == 0) || BasicTypeTable.LacksLibrary(_heap.Runtime);
+        stacks.LostThreads > 0 || stacks.LostStacks > 0 || (LostLocks > 0 && (_lacksSyncBlocks || stacks.FilesOfNames.Count == 0)) || BasicTypeTable.LacksLibrary(_heap.Runtime);
 
     /// <summary>The lock a thread waits for; null when it waits for none or the lock could not be identified.</summary>
     public ContendedLock? WaitedBy(ClrThread thread) => _waitedBy.GetValueOrDefault(thread.Address);

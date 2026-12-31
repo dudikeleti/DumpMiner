@@ -265,20 +265,31 @@ internal static class CaughtExceptions
     /// Whether the exception was raised in the very call that the caller makes now. A method that caught an exception, and
     /// then calls native code from the same frame, makes another call.
     /// </summary>
-    private static bool RaisedByCall(ClrStackFrame? caller, ClrException? exception) => PassedThrough(caller, exception).Any(f =>
-    {
-        // The trace has the return address, or an address inside the call. Precompiled code of the core library announces
-        // a call to native code before it loads the arguments, and the frame has the address of that.
-        long ahead = (long)(f.InstructionPointer - caller!.InstructionPointer);
-        return ahead is >= -4 and <= 0
-            || ahead is > 0 and <= MaxCallSetup && caller.Method is { CompilationType: MethodCompilationType.Ngen } method && ClrMapping.IsCoreLibrary(method);
-    });
+    private static bool RaisedByCall(ClrStackFrame? caller, ClrException? exception) => PassedThrough(caller, exception).Any(f => AreAtSameCall(f, caller!)
+        // Precompiled code of the core library announces a call to native code before it loads the arguments, and the frame
+        // has the address of that.
+        || (long)(f.InstructionPointer - caller!.InstructionPointer) is > 0 and <= MaxCallSetup && caller.Method is { CompilationType: MethodCompilationType.Ngen } method && ClrMapping.IsCoreLibrary(method));
 
-    /// <summary>The exception's frames that are the caller's: of the same method, at the same stack address.</summary>
+    /// <summary>
+    /// The exception's frames that are the caller's: of the same method, at the same stack address. ClrMD describes no dynamic
+    /// method, such as a compiled expression, so a frame of one is known by the call it makes.
+    /// </summary>
     private static IEnumerable<ClrStackFrame> PassedThrough(ClrStackFrame? caller, ClrException? exception) =>
-        caller is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } && exception is not null
-            ? ExceptionStack.Frames(exception).Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer && f.Method?.MethodDesc == method.MethodDesc)
+        caller is { Kind: ClrStackFrameKind.ManagedMethod } && exception is not null
+            ? ExceptionStack.Frames(exception).Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer
+                && (caller.Method is { } method ? f.Method?.MethodDesc == method.MethodDesc : AreAtSameCall(f, caller)))
             : [];
+
+    // The trace has the return address, or an address inside the call.
+    private static bool AreAtSameCall(ClrStackFrame traced, ClrStackFrame caller) => (long)(traced.InstructionPointer - caller.InstructionPointer) is >= -4 and <= 0;
+
+    /// <summary>
+    /// Whether the exception went through every managed method that the thread's frames still show. The trace of one that was
+    /// caught ends in the method that caught it, so methods further out are not in it.
+    /// </summary>
+    public static bool WentThroughAll(IReadOnlyList<ClrStackFrame> frames, ClrException? exception) =>
+        exception is null || ExceptionStack.Frames(exception).LastOrDefault() is not { } outermost
+        || !frames.Any(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer > outermost.StackPointer);
 
     /// <summary>Whether the exception's trace starts at the method that the prestub's frame prepares.</summary>
     private static bool Prepared(ClrStackFrame prestub, ClrException? exception) =>

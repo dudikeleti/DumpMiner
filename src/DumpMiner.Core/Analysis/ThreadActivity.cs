@@ -98,6 +98,9 @@ internal sealed record ThreadActivity(
     // A blocking call and its caller take a few kilobytes of stack; more than this is not a stack worth scanning.
     private const ulong MaxCallStackBytes = 64 << 10;
 
+    /// <summary>Whether a damaged dump lacks frames of the thread, or the methods of some.</summary>
+    public bool LacksFrames { get; init; }
+
     /// <summary>Whether the thread is blocked, other than sleeping or in I/O.</summary>
     public bool IsBlocked => Blocking is Blocking.Lock or Blocking.Wait or Blocking.Join || WaitsForTask;
 

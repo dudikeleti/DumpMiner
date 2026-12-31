@@ -42,6 +42,14 @@ internal sealed class RaisedByRuntimeScenario : Scenario
         "PriceOfItem",
         static () => PriceEngine.QuoteItem("espresso"));
 
+    public static RaisedByRuntimeScenario MissingLibraryInExpression { get; } = new(
+        "missing-library-expression-crash",
+        "Crash on a call that a compiled expression makes to a native library that is not there",
+        "As missing-library-crash, with the call in an expression that the program compiled: a method that no assembly has.",
+        typeof(DllNotFoundException),
+        "PriceOf",
+        static () => PriceEngine.QuoteByExpression(3));
+
     public static RaisedByRuntimeScenario WrongCast { get; } = new(
         "wrong-cast-crash",
         "Crash on a value of another type than the code expects",

@@ -23,11 +23,9 @@ internal readonly record struct UnreadStretch(ulong Start, ulong End, GCSegmentK
 /// </summary>
 /// <param name="LostBytes">The bytes of the heap in which no object can be read although objects were there.</param>
 /// <param name="LostStacks">The managed threads whose stacks are lost, or that the dump no longer lists.</param>
-internal sealed record HeapDamage(long LostBytes, int LostStacks)
+/// <param name="LostRecord">Which of the runtime's own records of its heap is lost, as a clause; null when none is.</param>
+internal sealed record HeapDamage(long LostBytes, int LostStacks, string? LostRecord = null)
 {
-    /// <summary>Whether the runtime's record of a segment cannot be read, so neither that segment nor those behind it are known.</summary>
-    public bool LacksSegments { get; init; }
-
     /// <summary>
     /// A smaller stretch does not count: it is an object that was overwritten in the process, whose references are few, and not
     /// a part that the file lost, which is at least a page. It does where the file lost the object's type instead.
@@ -48,8 +46,8 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks)
         ulong[]? handles = null;
         AddressRanges? types = null;
         long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, IsReferredTo) is > 0 and var bytes ? bytes : LacksItsType(stretch.Start) ? (long)(stretch.End - stretch.Start) : 0);
-        bool lacksSegments = DacProcess.LacksSegments(heap);
-        return lost == 0 && lostStacks == 0 && !lacksSegments ? null : new HeapDamage(lost, lostStacks) { LacksSegments = lacksSegments };
+        string? record = LostRecordOf(heap, lostStacks);
+        return lost == 0 && lostStacks == 0 && record is null ? null : new HeapDamage(lost, lostStacks, record);
 
         bool IsReferredTo(ulong start, ulong end)
         {
@@ -83,6 +81,14 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks)
             }
         }
     }
+
+    // The runtime keeps lists that ClrMD ends, without a word, at the first part that the dump lacks.
+    private static string? LostRecordOf(ClrHeap heap, int lostStacks) =>
+        DacProcess.LacksSegments(heap) ? "it lacks the runtime's record of a part of its heap, so a heap walk misses the objects in it"
+        : lostStacks > 0 && heap.Runtime.Threads.IsEmpty ? "it lacks the runtime's list of its managed threads, so an object that only their stacks hold looks like garbage"
+        : DacProcess.LacksHandles(heap.Runtime) ? "it lacks some of the runtime's GC handles, so an object that only a handle holds looks like garbage"
+        : FinalizationQueues.IsLost(heap) ? "it lacks a part of the runtime's finalization queue, so an object that waits there for its finalizer looks like garbage"
+        : null;
 
     /// <summary>
     /// How many managed threads of <paramref name="runtime"/> a damaged dump lost the stacks of: it lacks the stack's memory
@@ -120,8 +126,8 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks)
     }
 
     /// <summary>What is lost, as a clause that fits after "because".</summary>
-    public override string ToString() => LacksSegments
-        ? "the dump is damaged: it lacks the runtime's record of a part of its heap, so a heap walk misses the objects in it"
+    public override string ToString() => LostRecord is { } record
+        ? $"the dump is damaged: {record}"
         : LostBytes > 0
         ? $"the dump is damaged: in {HeapFindings.Bytes(LostBytes)} of its heap no object can be read, as when a file was copied in part, so a heap walk misses objects"
         : $"the dump is damaged: it lacks the stacks of {RuleSupport.Count(LostStacks, "thread", "threads")}, so an object that only they hold looks like garbage";

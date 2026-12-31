@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Linq.Expressions;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -19,6 +20,13 @@ internal static class PriceEngine
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void QuoteItem(string item) => s_last = PriceOfItem(item);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static void QuoteByExpression(int item)
+    {
+        Expression<Func<int>> quote = () => PriceOf(item);
+        s_last = quote.Compile()();
+    }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static void Limit(object setting) => s_last = (int)setting;

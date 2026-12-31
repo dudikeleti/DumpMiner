@@ -290,6 +290,7 @@ public sealed class CorpusLabelTests
 
             case "missing-library-crash":
             case "missing-library-text-crash":
+            case "missing-library-expression-crash":
             case "wrong-cast-crash":
             case "missing-assembly-crash":
             case "unhandled-exception":
@@ -1181,10 +1182,12 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "event-handler-leak":
+            case "event-handler-leak" or "event-handler-leak-server-gc":
                 {
                     string leakedType = facts["leakedType"]!.GetValue<string>();
                     int leaked = facts["leakedCount"]!.GetValue<int>();
+                    bool server = corpusCase.Scenario == "event-handler-leak-server-gc";
+                    Assert.Equal((server, server), (dump.Heap.IsServer, dump.Objects(leakedType).Select(o => dump.Heap.GetSegmentByAddress(o.Address)!.SubHeap.Index).Distinct().Count() > 1));
                     Assert.Equal(leaked, dump.Objects(leakedType).Count());
                     Assert.Equal(leaked, OpenDump.InvocationCount(dump.StaticObject(facts["retainedBy"]!.GetValue<string>())));
                     AssertOnlyDelegatesReference(dump, leakedType);
@@ -3673,7 +3676,7 @@ public sealed class CorpusLabelTests
     {
         Assert.NotNull(exception);
         Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Type.DisplayName);
-        Assert.Contains(facts["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(exception.StackTrace));
+        Assert.Contains(facts["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(ExceptionStack.Frames(exception)));
         return exception;
     }
 
