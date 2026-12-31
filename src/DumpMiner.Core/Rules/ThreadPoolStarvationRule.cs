@@ -75,7 +75,10 @@ internal sealed class ThreadPoolStarvationRule : IRule
         {
             return new RuledOut(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{reason} Queued work items: {(lacksItems ? "at least " : null)}{queued}; thread-pool threads: {pool.Count}, blocked: {blocked.Count}, running: {running.Count}, idle: {idle}."));
+                $"{reason} Queued work items: {(lacksItems ? "at least " : null)}{queued}; thread-pool threads: {pool.Count}, blocked: {blocked.Count}, running: {running.Count}, idle: {idle}."))
+            {
+                RestsOnObjects = true,
+            };
         }
 
         if (queued == 0)

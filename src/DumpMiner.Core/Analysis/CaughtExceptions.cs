@@ -272,12 +272,12 @@ internal static class CaughtExceptions
 
     /// <summary>
     /// The exception's frames that are the caller's: of the same method, at the same stack address. ClrMD describes no dynamic
-    /// method, such as a compiled expression, so a frame of one is known by the call it makes.
+    /// method, such as a compiled expression, and none that a damaged dump lost, so a frame of one is known by the call it makes.
     /// </summary>
     private static IEnumerable<ClrStackFrame> PassedThrough(ClrStackFrame? caller, ClrException? exception) =>
         caller is { Kind: ClrStackFrameKind.ManagedMethod } && exception is not null
             ? ExceptionStack.Frames(exception).Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer
-                && (caller.Method is { } method ? f.Method?.MethodDesc == method.MethodDesc : AreAtSameCall(f, caller)))
+                && (caller.Method is { } method && f.Method is { } traced ? traced.MethodDesc == method.MethodDesc : AreAtSameCall(f, caller)))
             : [];
 
     // The trace has the return address, or an address inside the call.

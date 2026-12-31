@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Frozen;
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
@@ -20,6 +21,10 @@ internal static class RuleSupport
 
     /// <summary>The threads that a sentence names when there are more than <see cref="MostThreadsNamed"/>.</summary>
     private const int FirstThreadsNamed = 5;
+
+    // The exceptions that the search for what was null or zero looks into.
+    private static readonly FrozenSet<string> ThrownForValues =
+        FrozenSet.Create("System.NullReferenceException", "System.DivideByZeroException", "System.ArgumentNullException", "System.InvalidOperationException");
 
     /// <summary>The thread-pool worker and I/O completion threads.</summary>
     public static List<ThreadActivity> ThreadPoolThreads(this RuleContext context) =>
@@ -175,11 +180,21 @@ internal static class RuleSupport
     }
 
     /// <summary>
-    /// What to say when threads throw exceptions for a null or a zero and nothing was found out about it, as neither the
-    /// dump nor this machine has the code that would show which value it was; null when there is no such exception.
+    /// What to say when threads throw exceptions for a null or a zero and nothing was found out about it, as a damaged dump
+    /// lacks a part of the exception, or neither the dump nor this machine has the code that would show which value it was;
+    /// null when there is no such exception.
     /// </summary>
     public static Inconclusive? ValuesNotSearched(RuleContext context)
     {
+        // A dump whose fields are in files that this machine lacks is not damaged.
+        ClrThread[] lost = context.Session is { LacksFields: true } ? [] : [.. ThrowingForValues(context, LacksWhatFailed)];
+        if (lost.Length > 0)
+        {
+            return new Inconclusive(
+                OutcomeReason.DumpDamaged,
+                $"The dump is damaged: it lacks the stack or the cause of the exception that {(lost is [var one] ? $"thread {Id(one)} throws" : $"{lost.Length} threads throw")}, so whether a null or a zero is behind it is not known.");
+        }
+
         (ClrThread Thread, string File)[] throwing =
         [
             .. context.Runtime.Threads
@@ -192,6 +207,26 @@ internal static class RuleSupport
             OutcomeReason.ImageNotFound,
             (throwing is [var only] ? $"Thread {Id(only.Thread)} throws an exception for a null or a zero" : $"{Count(throwing.Length, "thread", "threads")} throw exceptions for a null or a zero")
             + $", but neither the dump nor this machine has the code of {List([.. throwing.Select(static t => t.File).Distinct()])}, which would show which value it was.");
+    }
+
+    /// <summary>Whether a thread throws an exception that can be of a null or a zero, or that lost what caused it.</summary>
+    public static bool MayThrowForValue(RuleContext context) => ThrowingForValues(context, static _ => true).Any();
+
+    private static IEnumerable<ClrThread> ThrowingForValues(RuleContext context, Func<ClrException, bool> which) => context.Runtime.Threads
+        .Where(t => t.IsAlive && !context.EndedByFatalError(t) && t.LastThrown is { } thrown && CauseOf(thrown) is var cause
+            && (cause.LostItsCause || ThrownForValues.Contains(cause.Type.DisplayName ?? "")) && which(cause));
+
+    // Whether a damaged dump lost where the exception was thrown, or what caused it.
+    private static bool LacksWhatFailed(ClrException exception) => exception.LostItsCause || ExceptionStack.IsLost(exception);
+
+    private static ClrException CauseOf(ClrException exception)
+    {
+        for (int depth = 0; depth < ClrMapping.MaxInnerExceptionDepth && exception.Held is { } cause; depth++)
+        {
+            exception = cause;
+        }
+
+        return exception;
     }
 
     /// <summary>

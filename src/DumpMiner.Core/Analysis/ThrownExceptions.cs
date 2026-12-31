@@ -24,6 +24,9 @@ internal static class ThrownExceptions
     {
         /// <summary>The inner exception; null when there is none, or when a damaged dump lost the object, where ClrMD's <see cref="ClrException.Inner"/> throws.</summary>
         public ClrException? Held => Read(() => exception.Inner).Exception;
+
+        /// <summary>Whether the exception has an inner one, and a damaged dump lost the object.</summary>
+        public bool LostItsCause => Read(() => exception.Inner).Lost;
     }
 
     private static (ClrException? Exception, bool Lost) Read(ClrThread thread) => Read(() => thread.CurrentException);
