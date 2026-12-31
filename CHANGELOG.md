@@ -708,6 +708,10 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - `runtime --type` and the desktop app's view of a type named no method for the slots of a
   method table on .NET 8 and earlier: the runtime's library says there only which method
   compiled code is of, and most slots lead to a stub.
+- Where a dump lacks what the runtime keeps of a type's base type, the type got fields of
+  another type next to its own. On Linux, the analysis of such a dump of .NET 8 could end
+  without a result. A dump of .NET Framework has such types too: those that the process
+  never loaded from a precompiled assembly.
 - An object whose fields all hold the object itself looks like a type that is its own
   base type. A command that came to one as a type, as the walk through a heap of which the
   dump lacks parts can, ended without a word. It is no type now.
