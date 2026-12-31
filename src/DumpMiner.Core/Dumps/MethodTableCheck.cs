@@ -125,11 +125,26 @@ internal static class MethodTableCheck
 
     /// <summary>
     /// False when the memory at <paramref name="field"/> cannot be the runtime's record of a field, which starts with the method table
-    /// of the type that has the field. ClrMD reads as many records in a row as the type has fields that its base types do not have,
-    /// and goes past the type's own when the dump lacks a base type.
+    /// of the type that has the field.
     /// </summary>
     public static bool IsPossibleField(LibraryMemory memory, ulong field) =>
         !memory.ReadPointer(field, out ulong methodTable) || (!IsNull(methodTable) && IsPossibleOwner(memory, TableOf(memory, field, methodTable)));
+
+    /// <summary>
+    /// False when the record of a field at <paramref name="field"/> is of another type than <paramref name="methodTable"/>. The types
+    /// that one generic type makes and that share its code share the records too, which then name the method table they all lead to.
+    /// </summary>
+    public static bool IsFieldOf(LibraryMemory memory, ulong field, ulong methodTable)
+    {
+        if (!memory.ReadPointer(field, out ulong named) || !ReadPointerField(memory, methodTable, ToClass(memory), out ulong pointer)
+            || ((pointer & TagOf(memory)) == LeadsToCell && !memory.ReadPointer(pointer & ~TagOf(memory), out pointer)))
+        {
+            return true;
+        }
+
+        ulong owner = TableOf(memory, field, named);
+        return owner == methodTable || owner == (pointer & ~TagOf(memory));
+    }
 
     /// <summary>
     /// Where the chunk that the descriptor at <paramref name="methodDesc"/> is in starts, with its method table; null when the dump

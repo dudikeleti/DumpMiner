@@ -122,6 +122,41 @@ public sealed class FieldRecordsTests
         }
     }
 
+    /// <summary>The same where the dump lacks what the runtime keeps of the base types: a type then has the fields that it declares, and no others.</summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_type_without_its_base_type_has_the_fields_that_it_declares(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, $"{id}: ClrMD reads what the dump lacks of a precompiled image from its file.");
+        using OpenDump whole = corpusCase.Open();
+        ClrType[] types = [.. whole.Runtime.Heap.EnumerateObjects(carefully: true).Select(static o => o.Type).OfType<ClrType>().DistinctBy(static t => t.MethodTable)
+            .Where(static t => t.BaseType is { Fields.Length: > 0 })];
+        // Without the type of all exceptions ClrMD opens no heap.
+        HashSet<ulong> bases = [.. types.Select(static t => t.BaseType!.MethodTable)];
+        bases.Remove(whole.Runtime.Heap.ExceptionType.MethodTable);
+        types = [.. types.Where(t => bases.Contains(t.BaseType!.MethodTable) && !bases.Contains(t.MethodTable))];
+        Assert.NotEmpty(types);
+
+        // The runtime's library describes no type whose base type has no method table, so that stays, and its EEClass goes. Since .NET 9
+        // it describes few types without that as well.
+        nint library = FieldRecords.LibraryOf(whole.Runtime);
+        MemoryRange[] classes = [.. bases.Select(b => DacProcess.MethodTableAt(library, b)!.Class).Distinct().Select(static c => new MemoryRange(c, c + sizeof(ulong)))];
+        var memory = new MemoryWithout(whole.Runtime.DataTarget.DataReader, classes);
+        using OpenDump lacking = corpusCase.Open(memory);
+        using FieldRecords? records = FieldRecords.Read(lacking.Runtime);
+
+        (ClrType Whole, ClrType Found)[] described = [.. from type in types
+            let found = lacking.Runtime.GetTypeByMethodTable(type.MethodTable)
+            where found is { BaseType: null }
+            select (type, found)];
+        Assert.True(described.Length > 0 || corpusCase.RuntimeMajorVersion >= 9);
+        Assert.All(described, static type => Assert.Equal(Declared(type.Whole), Declared(type.Found)));
+
+        static string[] Declared(ClrType type) =>
+            [.. type.Fields.Where(f => f.ContainingType == type).Cast<ClrField>().Concat(type.StaticFields).Concat(type.ThreadStaticFields).Select(static f => $"0x{f.Token:x8} at {f.Offset}")];
+    }
+
     /// <summary>
     /// Another version of the runtime can keep other bits in its records. Read as another version's, they would give wrong
     /// fields without a word, so the records of the runtime's own types have to agree with what its library says of them.
