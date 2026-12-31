@@ -22,8 +22,23 @@ jobs:
       matrix:
         include:
           - { what: win, part: net8.0, os: windows-latest, set: 1 }
-          - { what: win, part: net8.0, os: windows-latest, set: 2 }
           - { what: win, part: net10.0, os: windows-latest, set: 1 }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '1/5' }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '2/5' }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '3/5' }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '4/5' }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '5/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '1/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '2/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '3/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '4/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '5/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '1/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '2/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '3/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '4/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '5/5' }
+          - { what: ask, part: net11.0-runtime-async, os: ubuntu-latest, set: '1/1' }
           - { what: crashes, part: net8.0 }
           - { what: crashes, part: net10.0 }
           - { what: crashes, part: net11.0 }
@@ -165,6 +180,10 @@ jobs:
             rm -r "$RUNNER_TEMP/h"
           done; done
           python3 probe/hot/cmp.py "$RUNNER_TEMP/j"
+      - name: Ask about random addresses
+        if: matrix.what == 'ask'
+        shell: bash
+        run: bash probe/ask/run.sh ${{ matrix.part }} ${{ matrix.set }} 120 1232
       - name: Run random crashes
         if: matrix.what == 'fuzz'
         shell: bash

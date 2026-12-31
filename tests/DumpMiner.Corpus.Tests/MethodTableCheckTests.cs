@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Reflection.PortableExecutable;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
@@ -29,6 +30,8 @@ public sealed class MethodTableCheckTests
     private const int Stacks = 3, FreeRegions = 3, WordsOfStack = 100;
 
     private const int MaxFiles = 20, WordsOfFile = 1_000;
+
+    private const int MaxEnds = 5;
 
     private const int MaxObjects = 20_000;
 
@@ -200,21 +203,78 @@ public sealed class MethodTableCheckTests
         IGrouping<ulong, ulong>[] chunks;
         ulong[] later;
         ulong pointer, numbers;
+        IGrouping<ulong, ulong>[] loaded = [];
+        (ulong, ulong)[] changesOfLoaded = [];
         using (DumpSession session = Open(corpusCase))
         {
             IDataReader memory = session.Target.DataReader;
             pointer = (ulong)memory.PointerSize;
-            chunks = [.. Types(session.Runtime!).SelectMany(static t => t.Methods).Select(static m => m.MethodDesc).Where(static m => m != 0).Distinct()
-                .GroupBy(m => MethodTableCheck.ChunkOf(memory, m)!.Value).DistinctBy(c => memory.ReadPointer(c.Key)).Take(3)];
+            IGrouping<ulong, ulong>[] all = [.. Types(session.Runtime!).SelectMany(static t => t.Methods).Select(static m => m.MethodDesc).Where(static m => m != 0).Distinct()
+                .GroupBy(m => MethodTableCheck.ChunkOf(memory, m)!.Value).DistinctBy(c => memory.ReadPointer(c.Key))];
+            chunks = all[..3];
             later = [.. chunks[2].Where(m => memory.Read(m + 2, out byte index) && index != 0)];
             numbers = memory.ReadPointer(chunks[2].Key + (2 * pointer));
+
+            // Since .NET 9 a chunk can have the module that loaded its methods, right behind them. This one says so, and has none there.
+            if (new LibraryMemory(session.Runtime!).KeepsCodeData)
+            {
+                HashSet<ulong> used = [.. Types(session.Runtime!).Select(static t => t.MethodTable), .. all.Select(static c => c.Key)];
+                loaded = [all[3..].First(c => !used.Contains(Behind(c.Key)))];
+                changesOfLoaded = [(loaded[0].Key + (2 * pointer), memory.ReadPointer(loaded[0].Key + (2 * pointer)) | 0x8000_0000), (Behind(loaded[0].Key), 0)];
+            }
+
+            ulong Behind(ulong chunk) => chunk + (3 * pointer) + (((memory.ReadPointer(chunk + (2 * pointer)) & 0xFF) + 1) * pointer);
         }
 
         Assert.NotEmpty(later);
 
         // No address leads to the first one's next chunk, the second one's is of another type, and the third one has room for the first of its methods alone.
-        WithChanges(corpusCase, [(chunks[0].Key + pointer, 1), (chunks[1].Key + pointer, chunks[2].Key), (chunks[2].Key + (2 * pointer), numbers & ~0xFFUL)],
-            runtime => Assert.Equal([.. chunks[0], .. chunks[1], .. later], chunks.SelectMany(static c => c).Where(m => ClrCode.MethodDescribedAt(runtime, m) is null)));
+        WithChanges(corpusCase, [(chunks[0].Key + pointer, 1), (chunks[1].Key + pointer, chunks[2].Key), (chunks[2].Key + (2 * pointer), numbers & ~0xFFUL), .. changesOfLoaded],
+            runtime => Assert.Equal([.. chunks[0], .. chunks[1], .. later, .. loaded.SelectMany(static c => c)],
+                chunks.Concat(loaded).SelectMany(static c => c).Where(m => ClrCode.MethodDescribedAt(runtime, m) is null)));
+    }
+
+    /// <summary>
+    /// The library reads what it takes for the class of a type as a whole. From a module's file it gets what the file has behind the
+    /// first byte, also where the part of the file that is mapped there ends in between.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CasesOfOneProgram))]
+    public void A_type_whose_class_runs_over_the_end_of_a_part_of_a_file_is_none(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), NoCheck);
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        ulong[] types, ends;
+        ulong pointer;
+        using (DumpSession session = Open(corpusCase))
+        {
+            ClrRuntime runtime = session.Runtime!;
+            IDataReader dump = runtime.DataTarget.DataReader;
+            var memory = new LibraryMemory(runtime);
+            pointer = (ulong)dump.PointerSize;
+            HashSet<ulong> bases = [.. Types(runtime).Select(static t => t.BaseType?.MethodTable ?? 0)];
+            types = [.. Types(runtime).Where(t => t.Module != runtime.CoreLibrary && !bases.Contains(t.MethodTable)).Select(static t => t.MethodTable).Take(MaxEnds)];
+
+            // The class leads to its type behind two pointers. The file has null there, and nothing is mapped to it.
+            byte[] bytes = new byte[3 * pointer];
+            ends = [.. from module in runtime.EnumerateModules().Where(static m => m.ImageBase != 0 && File.Exists(m.Name))
+                from end in EndsOfParts(module.Name!)
+                let address = (module.ImageBase + end - 1) & ~(pointer - 1)
+                where !dump.ReadPointer(address, out _) && !memory.ReadPointer(address + (2 * pointer), out _) && memory.Read(address, bytes) == bytes.Length
+                    && BitConverter.ToUInt64(bytes, 2 * sizeof(ulong)) == 0
+                select address];
+            ends = [.. ends.Take(MaxEnds)];
+        }
+
+        Assert.NotEmpty(ends);
+        WithChanges(corpusCase, types.Zip(ends, (type, end) => (type + 16 + (3 * pointer), end)),
+            runtime => Assert.All(types[..ends.Length], t => Assert.Null(runtime.GetTypeByMethodTable(t))));
+
+        static IEnumerable<ulong> EndsOfParts(string file)
+        {
+            using var image = new PEReader(File.OpenRead(file));
+            return [.. image.PEHeaders.SectionHeaders.Select(static s => (ulong)s.VirtualAddress + (ulong)s.VirtualSize)];
+        }
     }
 
     /// <summary>
@@ -245,7 +305,8 @@ public sealed class MethodTableCheckTests
         }
 
         // The first type has no module, and the second one's is not one. The second field of the third is of no type, and
-        // that of the fourth of one without a module. Since .NET 9 the module that loaded the type is where the runtime writes to.
+        // that of the fourth of one without a module. Since .NET 9 the module that loaded the type is where the runtime writes to:
+        // the fifth type has none there, and the sixth no such place.
         ulong toModule = 16 + pointer;
         (ulong, ulong)[] changes =
         [
@@ -253,12 +314,13 @@ public sealed class MethodTableCheckTests
             (types[1].Table + toModule, types[0].Table),
             (types[2].FirstField + pointer + (2 * sizeof(uint)), 0),
             (types[3].FirstField + pointer + (2 * sizeof(uint)), types[0].Table),
-            .. keepsCodeData ? [(types[4].Written + pointer, 0UL)] : Array.Empty<(ulong, ulong)>(),
+            .. keepsCodeData ? [(types[4].Written + pointer, 0UL), (types[5].Table + toModule + pointer, 0UL)] : Array.Empty<(ulong, ulong)>(),
         ];
         WithChanges(corpusCase, changes, runtime =>
         {
-            Assert.Equal([.. types[0].Methods, .. types[1].Methods, .. keepsCodeData ? types[4].Methods : []],
-                types.Take(6).SelectMany(static t => t.Methods).Where(m => ClrCode.MethodDescribedAt(runtime, m) is null));
+            var none = types.Take(7).Where((_, i) => i < 2 || (keepsCodeData && i is 4 or 5)).ToArray();
+            Assert.Equal(none.SelectMany(static t => t.Methods), types.Take(7).SelectMany(static t => t.Methods).Where(m => ClrCode.MethodDescribedAt(runtime, m) is null));
+            Assert.Equal(none, types.Take(7).Where(t => runtime.GetTypeByMethodTable(t.Table) is null));
             Assert.All(types[2..4], t => Assert.Equal(1, OwnFields(runtime.GetTypeByMethodTable(t.Table)!)));
         });
 

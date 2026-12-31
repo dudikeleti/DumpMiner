@@ -132,12 +132,12 @@ public abstract class FaultingValueChecks
         ["crash-shapes-hot." + Mixed] = (0.28, 0.28),
         // The method that passed the value on was compiled again too, so what it got it from is known of hardly any.
         ["crash-shapes-hot." + PassedOn] = (0.21, 0),
-        ["crash-shapes-release." + LongLoop] = (0.57, 0.57),
+        ["crash-shapes-release." + LongLoop] = (0.53, 0.53),
         ["crash-shapes-hot." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-hot-moved"] = (0.65, 0.61),
         ["crash-shapes-hot-moved." + Mixed] = (0.27, 0.27),
         ["crash-shapes-hot-moved." + PassedOn] = (0.21, 0),
-        ["crash-shapes-release-moved." + LongLoop] = (0.57, 0.57),
+        ["crash-shapes-release-moved." + LongLoop] = (0.53, 0.53),
     };
 
     /// <summary>

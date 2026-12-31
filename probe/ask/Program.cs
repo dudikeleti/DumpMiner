@@ -11,6 +11,7 @@ string Where(ulong a) => areas.FirstOrDefault(r => a >= r.Start && a < r.Start +
 if (args[2].StartsWith("0x"))
 {
     ulong at = Convert.ToUInt64(args[2], 16); var seen = new HashSet<ulong>();
+    if (args[1] == "show") Console.WriteLine("before: " + string.Join(" ", Enumerable.Range(1, 48).Reverse().Select(i => m.ReadPointer((at & ~7UL) - (ulong)i * 8, out ulong v) ? v.ToString("x") : "-")));
     Show(at & ~7UL, 0);
     void Show(ulong a, int depth)
     {

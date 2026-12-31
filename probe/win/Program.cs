@@ -21,6 +21,19 @@ if (args[0] == "run")
         var near = new byte[48]; int got48 = m.Read(ip - 24, near); Console.WriteLine($"   code at ip: {Code(ip)} bytes {got48} {Convert.ToHexString(near)} code versions of the program's {string.Join(" ", rt.EnumerateModules().Where(x => x.Name?.Contains("DumpMiner.Corpus.dll") == true).SelectMany(x => x.EnumerateTypeDefToMethodTableMap()).Select(x => rt.GetTypeByMethodTable(x.MethodTable)).Where(x => x?.Name?.Contains("RouteKey") == true || x?.Name?.Contains("HashCollisions") == true || x?.Name?.Contains("TravelTimes") == true).SelectMany(x => x.Methods).Select(x => (x, v: dac.CodeVersions(x.MethodDesc))).Where(x => x.v is { Count: > 0 }).Select(x => $"{x.x.Name}={string.Join("/", x.v.Select(c => $"{H(c.Start)}:{c.Tier}"))}"))}");
         if (f.Length == 0) { for (ulong q = sp; q < sp + 0x1800; q += 8) if (m.ReadPointer(q, out ulong w) && rt.GetMethodByInstructionPointer(w) is { } x) Console.WriteLine($"   +{q - sp:x} {H(w)} {x.Signature}"); }
     }
+if (args[0] == "maps")
+{
+    // the map of each stop's code in the small dump next to that in the whole one
+    using DumpSession small = DumpSession.Open(Path.ChangeExtension(args[1], ".mini.dmp"), new DumpOpenOptions(), default);
+    foreach (var f in small.Runtime.Threads.SelectMany(t => t.EnumerateStackTrace().Take(100)).Where(f => f.Method is not null).DistinctBy(f => f.InstructionPointer))
+        foreach (var code in DumpMiner.Code.NativeCode.Regions(session, f.InstructionPointer))
+        {
+            var one = small.Dac.IlOffsets(code.Start, code.Size, f.InstructionPointer); var all = dac.IlOffsets(code.Start, code.Size, f.InstructionPointer);
+            if (one.Count == 0 || one.SequenceEqual(all)) continue;
+            var x = rt.GetMethodByInstructionPointer(f.InstructionPointer); string S(IReadOnlyList<(ulong Start, int Offset)> l) => $"{l.Count}: {string.Join(" ", l.Take(14).Select(y => $"{y.Start - code.Start:x}={y.Offset}"))}";
+            Console.WriteLine($"DIFF {H(f.InstructionPointer)} {f.Method.Signature} now {H(f.Method.NativeCode)} whole says {x?.Name} now {H(x?.NativeCode ?? 0)} code {H(code.Start)}+{code.Size:x}\n   small {S(one)}\n   whole {S(all)}\n   {Code(f.InstructionPointer)}");
+        }
+}
 if (args[0] == "inner")
     foreach (var t in rt.Threads)
         for (var e = t.CurrentException; e is not null; e = e.Inner)

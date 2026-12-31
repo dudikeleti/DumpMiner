@@ -757,22 +757,29 @@ public sealed class ThreadRuleTests
         string type = cause["exceptionType"]!.GetValue<string>(), method = cause["throwingMethod"]!.GetValue<string>();
 
         AnalysisReport report = AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { RuleIds = new HashSet<string> { "DM0001", "DM0002" } }, TestContext.Current.CancellationToken);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
 
         foreach (string rule in new[] { "DM0001", "DM0002" })
         {
             Finding finding = Assert.Single(report.Findings, f => f.RuleId == rule);
+            ExceptionDetail exception = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>()).Exception;
+            ExceptionDetail inner = exception.InnerException!;
             // Registers and arguments are read on x64 only.
-            string missing = corpusCase.Facts["field"] is null || corpusCase.Architecture != "x64" ? "." : ": invoice.Payer was null.";
+            string missing = corpusCase.Facts["field"] is null || corpusCase.Architecture != "x64" || LacksThrower(session, inner) ? "." : ": invoice.Payer was null.";
             string held = corpusCase.Facts["innerExceptions"] is { } count ? $"{count} exceptions, the first " : "";
             Assert.EndsWith($", caused by {held}{type} thrown in {method}{missing}", finding.Message.Text, StringComparison.Ordinal);
             Assert.Contains(AnalysisSubject.Type(type), finding.Subjects);
-            ExceptionDetail exception = Assert.Single(finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ExceptionEvidence>()).Exception;
             Assert.Equal(corpusCase.Facts["innerExceptions"]?.GetValue<int>(), exception.InnerExceptionCount);
-            ExceptionDetail inner = exception.InnerException!;
             Assert.Equal((type, null), (inner.Type, inner.InnerException));
             Assert.Contains(method, inner.KeptStack is { } kept ? [kept.ThrownIn!] : inner.Frames.Select(static f => f.Name));
         }
     }
+
+    // Whether the dump lacks what the runtime keeps about the code that threw an exception. A dump of Windows holds that for the frames of
+    // the runtime's own walk of the stacks, which has none of an inner exception, and for other code by chance.
+    private static bool LacksThrower(DumpSession session, ExceptionDetail exception) =>
+        OperatingSystem.IsWindows() && ExceptionStack.Frames(session.Runtime!.Heap.GetObject(Convert.ToUInt64(exception.Address, 16)).AsException()!).FirstOrDefault() is { } frame
+        && session.Dac!.CodeHeaderAt(frame.InstructionPointer) is null;
 
     // Only Linux dumps carry a crash record, so the stack path that Windows and macOS rely on is run on every OS.
     [Theory]

@@ -17,6 +17,7 @@ public sealed class FaultingValueTests : FaultingValueChecks
     public void An_error_in_the_search_costs_only_the_value_and_is_told(string id)
     {
         CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = session.Runtime!;
 

@@ -175,7 +175,7 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     [UnmanagedCallersOnly]
     private static int CountFields(nint library, ulong methodTable, void* data) =>
-        AskOfTable(GetMethodTableFieldData, library, methodTable, data, static (records, table) => !MethodTableCheck.IsWithoutClass(records._libraryMemory, table) && MethodTableCheck.IsPossible(records._libraryMemory, table));
+        AskOfTable(GetMethodTableFieldData, library, methodTable, data, static (records, table) => MethodTableCheck.IsPossibleOwner(records._libraryMemory, table));
 
     private static int AskOfTable(int method, nint library, ulong methodTable, void* data, Func<FieldRecords, ulong, bool> check) =>
         Refused(library, methodTable, check) is not Done and var refused ? refused

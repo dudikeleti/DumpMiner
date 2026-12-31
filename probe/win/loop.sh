@@ -1,6 +1,6 @@
 #!/bin/bash
 # loop.sh <framework> <seconds>: makes the same two dumps again and again, and shows those that lack what names an inner exception's cause or the method that a thread runs
-f=$1; T=$RUNNER_TEMP; end=$((SECONDS+$2)); n=0; unnamed=0; empty=0; lost=0
+f=$1; T=$RUNNER_TEMP; end=$((SECONDS+$2)); n=0; unnamed=0; empty=0; lost=0; diffs=0
 g() { dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$T/t" --framework $f --scenario "$@" > /dev/null; }
 w() { echo "## round $n: $1 $2"; dotnet "$T/l/DumpMiner.Corpus.Tests.dll" $1 "$T/t/$2.$f/dump.dmp" $3 2>&1 | cut -c1-2500; }
 while [ $SECONDS -lt $end ] && [ $lost -lt 4 ]; do n=$((n+1))
@@ -9,6 +9,7 @@ while [ $SECONDS -lt $end ] && [ $lost -lt 4 ]; do n=$((n+1))
   fi
   g colliding-struct-keys; w run colliding-struct-keys 0 > "$T/x.txt"
   if grep -q LOST "$T/x.txt"; then lost=$((lost+1)); cat "$T/x.txt"; elif grep -q EMPTY "$T/x.txt"; then empty=$((empty+1)); [ $empty -gt 4 ] || cat "$T/x.txt"; fi
+  [ $diffs -ge 4 ] || { w maps colliding-struct-keys > "$T/m.txt"; ! grep -q DIFF "$T/m.txt" || { diffs=$((diffs+1)); cat "$T/m.txt"; }; }
   rm -r "$T/t"
 done
-echo "$n rounds: $unnamed without a name, $empty empty, $lost lost"
+echo "$n rounds: $unnamed without a name, $empty empty, $lost lost, $diffs with another map"
