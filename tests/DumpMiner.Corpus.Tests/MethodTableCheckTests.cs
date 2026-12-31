@@ -38,6 +38,8 @@ public sealed class MethodTableCheckTests
 
     private const ulong StackBytes = 0x4000;
 
+    private const string NoCheck = "The library is asked about any method on Windows, and a macOS core cannot be written to.";
+
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
     public static TheoryData<string> CasesOfDelegates => CorpusCase.Ids(static c => c.Scenario == "delegate-kinds");
@@ -54,12 +56,36 @@ public sealed class MethodTableCheckTests
         ClrRuntime runtime = session.Runtime!;
         var memory = new LibraryMemory(runtime);
 
-        ClrMethod[] methods = [.. Types(runtime).SelectMany(static t => t.Methods).Concat(runtime.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Select(static f => f.Method).OfType<ClrMethod>())
-            .Where(static m => m.MethodDesc != 0).DistinctBy(static m => m.MethodDesc)];
+        // The session's library is not asked about what the check refuses, so ClrMD's own says whose the compiled code is.
+        using OpenDump plain = corpusCase.Open();
+        ClrMethod[] compiled = [.. CompiledCode(session).Select(plain.Runtime.GetMethodByInstructionPointer).OfType<ClrMethod>()];
+        ClrMethod[] methods = [.. Types(runtime).SelectMany(static t => t.Methods).Concat(compiled).Where(static m => m.MethodDesc != 0).DistinctBy(static m => m.MethodDesc)];
 
+        Assert.True(compiled.Length > 0 || OperatingSystem.IsWindows(), $"{id} has no compiled code.");
         Assert.NotEmpty(methods);
         Assert.Empty(methods.Where(m => !MethodTableCheck.IsPossibleMethod(memory, m.MethodDesc)).Select(static m => $"{m.MethodDesc:x} {m.Signature}"));
         Assert.Empty(Types(runtime).Where(t => !MethodTableCheck.IsPossible(memory, t.MethodTable)).Select(static t => $"{t.MethodTable:x} {t.DisplayName}"));
+    }
+
+    // Where each piece of code starts that the JIT compiler made: 32 bytes hold one start at most.
+    private static IEnumerable<ulong> CompiledCode(DumpSession session)
+    {
+        const ulong Bucket = 32;
+        foreach (MemoryRange heap in session.Runtime!.EnumerateJitManagers().SelectMany(static m => m.EnumerateNativeHeaps()).Select(static h => h.MemoryRange))
+        {
+            for (ulong address = heap.Start; address < heap.End;)
+            {
+                if (session.Dac?.CodeHeaderAt(address) is { Size: > 0 } code && code.Start + code.Size > address)
+                {
+                    yield return code.Start;
+                    address = code.Start + code.Size;
+                }
+                else
+                {
+                    address = (address / Bucket * Bucket) + Bucket;
+                }
+            }
+        }
     }
 
     /// <summary>
@@ -146,35 +172,97 @@ public sealed class MethodTableCheckTests
     {
         Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
         CorpusCase corpusCase = CorpusCase.Load(id);
-        string folder = Directory.CreateTempSubdirectory("dumpminer-types-").FullName;
-        try
+        ulong[] tables, chosen;
+        using (DumpSession session = Open(corpusCase))
         {
-            string copy = Path.Combine(folder, "dump.dmp");
-            File.Copy(corpusCase.DumpPath, copy);
-            ulong[] tables, chosen;
-            using (DumpSession session = Open(corpusCase))
-            {
-                ClrType[] types = [.. Types(session.Runtime!)];
-                HashSet<ulong> bases = [.. types.Select(static t => t.BaseType?.MethodTable ?? 0)];
-                tables = [.. types.Select(static t => t.MethodTable)];
-                chosen = [.. types.Where(t => t.BaseType is not null && !bases.Contains(t.MethodTable)).Select(static t => t.MethodTable).Take(3)];
-            }
-
-            // The first is its own base type, and the other two are each other's. The pointer comes behind 16 bytes of numbers.
-            ulong[] parents = [chosen[0], chosen[2], chosen[1]];
-            foreach ((ulong table, ulong parent) in chosen.Zip(parents))
-            {
-                DumpMemory.Write(copy, table + 16, parent);
-            }
-
-            using DumpSession changed = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-
-            Assert.Equal(chosen, tables.Where(t => changed.Runtime!.GetTypeByMethodTable(t) is null));
+            ClrType[] types = [.. Types(session.Runtime!)];
+            HashSet<ulong> bases = [.. types.Select(static t => t.BaseType?.MethodTable ?? 0)];
+            tables = [.. types.Select(static t => t.MethodTable)];
+            chosen = [.. types.Where(t => t.BaseType is not null && !bases.Contains(t.MethodTable)).Select(static t => t.MethodTable).Take(3)];
         }
-        finally
+
+        // The first is its own base type, and the other two are each other's. The pointer comes behind 16 bytes of numbers.
+        ulong[] parents = [chosen[0], chosen[2], chosen[1]];
+        WithChanges(corpusCase, chosen.Zip(parents, static (table, parent) => (table + 16, parent)),
+            runtime => Assert.Equal(chosen, tables.Where(t => runtime.GetTypeByMethodTable(t) is null)));
+    }
+
+    /// <summary>
+    /// The runtime has other things of its own in the memory of the descriptors, and some start as a chunk of these does, with the
+    /// address of a method table.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CasesOfOneProgram))]
+    public void A_method_in_what_can_be_no_chunk_is_none(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), NoCheck);
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        IGrouping<ulong, ulong>[] chunks;
+        ulong[] later;
+        ulong pointer, numbers;
+        using (DumpSession session = Open(corpusCase))
         {
-            Directory.Delete(folder, recursive: true);
+            IDataReader memory = session.Target.DataReader;
+            pointer = (ulong)memory.PointerSize;
+            chunks = [.. Types(session.Runtime!).SelectMany(static t => t.Methods).Select(static m => m.MethodDesc).Where(static m => m != 0).Distinct()
+                .GroupBy(m => MethodTableCheck.ChunkOf(memory, m)!.Value).DistinctBy(c => memory.ReadPointer(c.Key)).Take(3)];
+            later = [.. chunks[2].Where(m => memory.Read(m + 2, out byte index) && index != 0)];
+            numbers = memory.ReadPointer(chunks[2].Key + (2 * pointer));
         }
+
+        Assert.NotEmpty(later);
+
+        // No address leads to the first one's next chunk, the second one's is of another type, and the third one has room for the first of its methods alone.
+        WithChanges(corpusCase, [(chunks[0].Key + pointer, 1), (chunks[1].Key + pointer, chunks[2].Key), (chunks[2].Key + (2 * pointer), numbers & ~0xFFUL)],
+            runtime => Assert.Equal([.. chunks[0], .. chunks[1], .. later], chunks.SelectMany(static c => c).Where(m => ClrCode.MethodDescribedAt(runtime, m) is null)));
+    }
+
+    /// <summary>
+    /// The library goes from a method to the module that loaded the method's type, and from a field to the module of the type that has the
+    /// field.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CasesOfOneProgram))]
+    public void No_type_without_a_module_has_a_method_or_a_field(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), NoCheck);
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        (ulong Table, ulong Written, ulong FirstField, ulong[] Methods)[] types;
+        ulong pointer;
+        bool keepsCodeData;
+        using (DumpSession session = Open(corpusCase))
+        {
+            IDataReader memory = session.Target.DataReader;
+            pointer = (ulong)memory.PointerSize;
+            nint library = FieldRecords.LibraryOf(session.Runtime!);
+            keepsCodeData = new LibraryMemory(session.Runtime!).KeepsCodeData;
+            // As a session opens, ClrMD looks through the names of all types of the runtime's own library.
+            types = [.. from type in Types(session.Runtime!)
+                where type.Module != session.Runtime!.CoreLibrary && type.BaseType is not null && OwnFields(type) >= 2
+                let methods = type.Methods.Select(static m => m.MethodDesc).Where(m => MethodTableCheck.ChunkOf(memory, m) is { } chunk && memory.ReadPointer(chunk) == type.MethodTable).ToArray()
+                where methods.Length != 0
+                select (type.MethodTable, memory.ReadPointer(type.MethodTable + 16 + (2 * pointer)), DacProcess.MethodTableAt(library, type.MethodTable)!.FirstField, methods)];
+        }
+
+        // The first type has no module, and the second one's is not one. The second field of the third is of no type, and
+        // that of the fourth of one without a module. Since .NET 9 the module that loaded the type is where the runtime writes to.
+        ulong toModule = 16 + pointer;
+        (ulong, ulong)[] changes =
+        [
+            (types[0].Table + toModule, 0),
+            (types[1].Table + toModule, types[0].Table),
+            (types[2].FirstField + pointer + (2 * sizeof(uint)), 0),
+            (types[3].FirstField + pointer + (2 * sizeof(uint)), types[0].Table),
+            .. keepsCodeData ? [(types[4].Written + pointer, 0UL)] : Array.Empty<(ulong, ulong)>(),
+        ];
+        WithChanges(corpusCase, changes, runtime =>
+        {
+            Assert.Equal([.. types[0].Methods, .. types[1].Methods, .. keepsCodeData ? types[4].Methods : []],
+                types.Take(6).SelectMany(static t => t.Methods).Where(m => ClrCode.MethodDescribedAt(runtime, m) is null));
+            Assert.All(types[2..4], t => Assert.Equal(1, OwnFields(runtime.GetTypeByMethodTable(t.Table)!)));
+        });
+
+        static int OwnFields(ClrType type) => type.Fields.Count(f => f.ContainingType == type) + type.StaticFields.Length + type.ThreadStaticFields.Length;
     }
 
     /// <summary>
@@ -185,7 +273,9 @@ public sealed class MethodTableCheckTests
     [MemberData(nameof(Cases))]
     public void A_place_for_a_dynamic_method_that_no_method_has_is_no_method(string id)
     {
-        using DumpSession session = Open(CorpusCase.Load(id));
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.IsNetFramework, "The check is made for the libraries of .NET.");
+        using DumpSession session = Open(corpusCase);
         ClrRuntime runtime = session.Runtime!;
         IDataReader memory = runtime.DataTarget.DataReader;
         ulong[] methods = [.. runtime.Heap.EnumerateObjects().Where(static o => o.Type?.Name == "System.Reflection.Emit.DynamicMethod")
@@ -195,16 +285,21 @@ public sealed class MethodTableCheckTests
         var library = new LibraryMemory(runtime);
         Assert.All(methods, m => Assert.True(MethodTableCheck.IsPossibleMethod(library, m)));
 
+        ulong pointer = (ulong)memory.PointerSize;
+        ulong toResolver = (library.KeepsCodeData ? 5UL : 4) * pointer;
+        ulong toHandle = (library.MajorVersion >= 10 ? 3UL : 2) * pointer;
         int unused = 0;
+        bool known = false;
         foreach (ulong chunk in methods.Select(m => MethodTableCheck.ChunkOf(memory, m)).OfType<ulong>().Distinct())
         {
-            for (ulong place = chunk; place < chunk + PlacesOfMethods; place += (ulong)memory.PointerSize)
+            for (ulong place = chunk; place < chunk + PlacesOfMethods; place += pointer)
             {
                 if (MethodTableCheck.ChunkOf(memory, place) != chunk)
                 {
                     continue;
                 }
 
+                known |= !methods.Contains(place) && memory.ReadPointer(place + toResolver, out ulong resolver) && memory.ReadPointer(resolver + toHandle, out _);
                 ClrMethod? method = runtime.GetMethodByHandle(place);
                 if (!MethodTableCheck.IsPossibleMethod(library, place))
                 {
@@ -215,9 +310,8 @@ public sealed class MethodTableCheckTests
             }
         }
 
-        // Dumps of Windows can lack the places, or what they lead to.
-        ulong toResolver = (library.KeepsCodeData ? 5UL : 4) * (ulong)memory.PointerSize;
-        Assert.SkipWhen(unused == 0 && methods.All(m => !memory.ReadPointer(m + toResolver, out ulong resolver) || !memory.ReadPointer(resolver, out _)), $"{id} lacks what the places lead to.");
+        // Dumps of Windows can lack the places that no method has, or what they lead to.
+        Assert.SkipWhen(unused == 0 && !known, $"{id} lacks what the places lead to.");
         Assert.NotEqual(0, unused);
     }
 
@@ -295,6 +389,28 @@ public sealed class MethodTableCheckTests
             {
                 Assert.IsAssignableFrom<TUnknown>(exception);
             }
+        }
+    }
+
+    // A copy of a case's dump that holds other words at some addresses.
+    private static void WithChanges(CorpusCase corpusCase, IEnumerable<(ulong Address, ulong Word)> changes, Action<ClrRuntime> check)
+    {
+        string folder = Directory.CreateTempSubdirectory("dumpminer-changed-").FullName;
+        try
+        {
+            string copy = Path.Combine(folder, "dump.dmp");
+            File.Copy(corpusCase.DumpPath, copy);
+            foreach ((ulong address, ulong word) in changes)
+            {
+                DumpMemory.Write(copy, address, word);
+            }
+
+            using DumpSession changed = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            check(changed.Runtime!);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
         }
     }
 

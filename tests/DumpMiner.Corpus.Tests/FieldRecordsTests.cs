@@ -78,6 +78,43 @@ public sealed class FieldRecordsTests
     }
 
     /// <summary>
+    /// ClrMD reads as many records in a row as a type has fields that its base types do not have. A minidump can lack a base type, and
+    /// then what follows the type's own fields is no field of it: the first of another type's, or null.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void No_type_has_a_field_of_another(string id)
+    {
+        CorpusCase corpusCase = CorpusCase.Load(id);
+        foreach (string dump in corpusCase.Variants.Select(static v => v.Path).Prepend(corpusCase.DumpPath))
+        {
+            using var session = DumpSession.Open(dump, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            ClrRuntime runtime = session.Runtime!;
+            nint library = FieldRecords.LibraryOf(runtime);
+            IDataReader memory = runtime.DataTarget.DataReader;
+            ulong pointer = (ulong)memory.PointerSize;
+
+            IEnumerable<ClrType?> types = runtime.Heap.EnumerateObjects(carefully: true).Select(static o => o.Type)
+                .Concat(runtime.EnumerateModules().SelectMany(static m => m.EnumerateTypeDefToMethodTableMap()).Select(t => runtime.GetTypeByMethodTable(t.MethodTable)));
+            string[] others = [.. from type in types.OfType<ClrType>().DistinctBy(static t => t.MethodTable)
+                let first = DacProcess.MethodTableAt(library, type.MethodTable)?.FirstField ?? 0
+                where first != 0
+                from i in Enumerable.Range(0, type.Fields.Count(f => f.ContainingType == type) + type.StaticFields.Length + type.ThreadStaticFields.Length)
+                let owner = memory.ReadPointer(first + ((ulong)i * (pointer + (2 * sizeof(uint)))))
+                where ClassOf(owner) != ClassOf(type.MethodTable)
+                select $"{Path.GetFileName(dump)}: {type.DisplayName}, base {type.BaseType?.DisplayName ?? "unknown"}, record {i} of {owner:x}"];
+
+            Assert.Empty(others);
+
+            // The EEClass of a method table, or that of the method table it leads to.
+            ulong? ClassOf(ulong methodTable) => !memory.ReadPointer(methodTable + 16 + (3 * pointer), out ulong leads) ? null
+                : (leads & 1) == 0 ? leads
+                : memory.ReadPointer((leads & ~1UL) + 16 + (3 * pointer), out ulong shared) ? shared
+                : null;
+        }
+    }
+
+    /// <summary>
     /// Another version of the runtime can keep other bits in its records. Read as another version's, they would give wrong
     /// fields without a word, so the records of the runtime's own types have to agree with what its library says of them.
     /// </summary>

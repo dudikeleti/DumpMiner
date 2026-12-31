@@ -21,8 +21,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { what: win, part: net8.0, os: windows-latest }
-          - { what: win, part: net10.0, os: windows-latest }
+          - { what: win, part: net8.0, os: windows-latest, set: 1 }
+          - { what: win, part: net8.0, os: windows-latest, set: 2 }
+          - { what: win, part: net8.0, os: windows-latest, set: 3 }
+          - { what: win, part: net10.0, os: windows-latest, set: 1 }
           - { what: tests, part: '1/2', os: ubuntu-latest }
           - { what: tests, part: '2/2', os: ubuntu-latest }
           - { what: tests, part: 'net8.0', os: ubuntu-latest }
@@ -83,8 +85,8 @@ jobs:
           dotnet build probe/win -c Release -o "$RUNNER_TEMP/l" -v q 2>&1 | grep -E " error |Elapsed" | head -3
           g() { dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/$1" --framework ${{ matrix.part }} --scenario "${@:2}" | cut -c1-120; }
           w() { echo "## $1 $2 $3"; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" $1 "$RUNNER_TEMP/$2/$3.${{ matrix.part }}/dump.dmp" 2>&1 | cut -c1-900; }
-          g a logged-exceptions aspnetcore-sync-over-async; w exceptions a logged-exceptions; w places a aspnetcore-sync-over-async
-          end=$((SECONDS+1500)); n=0; bad=0; while [ $SECONDS -lt $end ] && [ $bad -lt 3 ]; do n=$((n+1)); g t finalizer-short-call > /dev/null; w threads t finalizer-short-call > "$RUNNER_TEMP/x.txt"; if grep -q "<<<<" "$RUNNER_TEMP/x.txt"; then bad=$((bad+1)); echo "round $n"; cat "$RUNNER_TEMP/x.txt"; fi; rm -r "$RUNNER_TEMP/t"; done; echo "$n rounds"
+          g a logged-exceptions failed-tasks-crash colliding-struct-keys; w exceptions a logged-exceptions | grep "clrmd -" | head -20; w inner a failed-tasks-crash; w run a colliding-struct-keys 0
+          end=$((SECONDS+3000)); n=0; bad=0; while [ $SECONDS -lt $end ] && [ $bad -lt 8 ]; do n=$((n+1)); g t failed-tasks-crash colliding-struct-keys > /dev/null; { w inner t failed-tasks-crash; w run t colliding-struct-keys 0; } > "$RUNNER_TEMP/x.txt"; dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll analyze "$RUNNER_TEMP/t/failed-tasks-crash.${{ matrix.part }}/dump.dmp" --rule DM0001 2>/dev/null | grep -q "Label: invoice.Payer was null" || echo "<<<< no name" >> "$RUNNER_TEMP/x.txt"; if grep -q "<<<<" "$RUNNER_TEMP/x.txt"; then bad=$((bad+1)); echo "round $n"; cat "$RUNNER_TEMP/x.txt"; fi; rm -r "$RUNNER_TEMP/t"; done; echo "$n rounds, $bad bad"
       - name: Generate a part
         if: matrix.what == 'tests'
         shell: bash

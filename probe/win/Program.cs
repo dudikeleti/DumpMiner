@@ -12,6 +12,38 @@ if (args[0] == "threads")
         Console.WriteLine($"thread {t.ManagedThreadId} os {t.OSThreadId:x} alive {t.IsAlive} state {t.State} finalizer {t.IsFinalizer} in dump {has} context {got} frames {frames} walked {walked?.ToString() ?? "NULL"}{(walked is null && t.IsAlive ? " <<<<" : "")}");
     }
 }
+if (args[0] == "run")
+    foreach (var t in rt.Threads.Where(t => t.IsAlive && t.ManagedThreadId > 1 && !t.IsFinalizer))
+    {
+        var ctx = new byte[1232]; bool got = m.GetThreadContext(t.OSThreadId, 0x10000F, ctx); ulong ip = BitConverter.ToUInt64(ctx, 0xF8), sp = BitConverter.ToUInt64(ctx, 0x98); var f = ThreadWalk.Frames(t).ToArray();
+        var caller = (m as WalkContextReader)?.ManagedCaller(t.OSThreadId); var native = rt.DataTarget.EnumerateModules().FirstOrDefault(x => ip >= x.ImageBase && ip < x.ImageBase + (ulong)x.ImageSize);
+        Console.WriteLine($"thread {t.ManagedThreadId} state {t.State} gc {t.GCMode} context {got} ip {H(ip)} in {(native is null ? "no module" : Path.GetFileName(native.FileName))} code {dac.MethodAt(ip) is not null} caller {caller} frames {f.Length}: {string.Join(" < ", f.Take(6).Select(x => x.Method?.Name ?? x.FrameName ?? x.Kind.ToString()))}{(f.Length == 0 ? (t.ManagedThreadId > 3 ? " <<<< EMPTY" : " empty") : "")}");
+        if (f.Length == 0) { for (ulong q = sp; q < sp + 0x1800; q += 8) if (m.ReadPointer(q, out ulong w) && rt.GetMethodByInstructionPointer(w) is { } x) Console.WriteLine($"   +{q - sp:x} {H(w)} {x.Signature}"); }
+    }
+if (args[0] == "inner")
+    foreach (var t in rt.Threads)
+        for (var e = t.CurrentException; e is not null; e = e.Inner)
+        {
+            ulong[] rec = ExceptionStack.Recorded(e); Console.WriteLine($"thread {t.ManagedThreadId} {e.Type.Name} {H(e.Address)}");
+            foreach (var f in ExceptionStack.Frames(e).Take(6))
+            {
+                ulong ip = f.InstructionPointer, d = ExceptionStack.MethodDescOf(rec, ip, f.StackPointer); var x = d == 0 ? null : rt.GetMethodByHandle(d); var h = dac.CodeHeaderAt(ip); var v = d == 0 ? null : dac.CodeVersions(d);
+                Console.WriteLine($"   ip {H(ip)} clrmd {f.Method?.Name ?? "-"} desc {H(d)} {x?.Name} now {H(x?.NativeCode ?? 0)} byte {m.Read(ip, out byte _)} header {(h is null ? "NONE" : $"{H(h.Start)}+{h.Size:x}")} il {dac.IlOffset(ip)?.ToString() ?? "NONE"} versions {string.Join(" ", (v ?? []).Select(c => $"{H(c.Start)}:{c.Tier}"))} map {Map(ip)}");
+            }
+        }
+string Map(ulong ip)
+{
+    foreach (var j in rt.EnumerateJitManagers())
+    {
+        ulong first = Enumerable.Range(0, 64).Select(i => m.ReadPointer(j.Address + (ulong)i * 8)).FirstOrDefault(p => p != 0 && j.EnumerateNativeHeaps().Any(n => m.ReadPointer(p + 0x10) is var s && s >= n.MemoryRange.Start && s - n.MemoryRange.Start < 0x1000));
+        for (ulong h = first; h != 0; h = m.ReadPointer(h))
+        {
+            ulong b = m.ReadPointer(h + 0x20), end = m.ReadPointer(h + 0x18), map = m.ReadPointer(h + 0x28);
+            if (ip >= b && ip < end) return string.Join("", Enumerable.Range(-6, 10).Select(i => m.Read(map + (ulong)((long)((ip - b) / 256) + i) * 4, out uint w) ? (w == 0 ? "0" : "x") : "?"));
+        }
+    }
+    return "no heap";
+}
 if (args[0] == "exceptions")
     foreach (var e in rt.Heap.EnumerateObjects().Where(o => o.IsException).Select(o => o.AsException()))
     {

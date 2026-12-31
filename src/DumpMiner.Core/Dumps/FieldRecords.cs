@@ -19,7 +19,7 @@ namespace DumpMiner.Dumps;
 /// The runtime's own record of a field says all but the field's name and its declared type
 /// (<see cref="FieldRecordLayout"/>), so ClrMD gets the field from there.
 /// <para>
-/// What ClrMD asks the library about a method table or a method goes through here as well, for <see cref="MethodTableCheck"/> and
+/// What ClrMD asks the library about a method table, a method or a field goes through here as well, for <see cref="MethodTableCheck"/> and
 /// for method tables that ClrMD would not come back from (<see cref="IsBasedOnItself"/>).
 /// </para>
 /// </summary>
@@ -202,6 +202,11 @@ internal sealed unsafe class FieldRecords : IDisposable
     [UnmanagedCallersOnly]
     private static int Describe(nint library, ulong field, DacProcess.FieldDescData* data)
     {
+        if (Refused(library, field, static (records, field) => OperatingSystem.IsWindows() || MethodTableCheck.IsPossibleField(records._libraryMemory, field)) is not Done and var refused)
+        {
+            return refused;
+        }
+
         // The library's own table is the one that its object starts with.
         int result = ((delegate* unmanaged<nint, ulong, DacProcess.FieldDescData*, int>)(*(nint**)library)[GetFieldDescData])(library, field, data);
         try
