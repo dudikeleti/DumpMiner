@@ -25,8 +25,11 @@ public abstract class FaultingValueChecks
     private const string PassedOn = "PassedOnShapes";
 
     // And those that crash after a loop which ran so long that the runtime replaced their code meanwhile: the new code holds less of
-    // what was before the loop. They are 15, and each floor leaves one more of them out than the least of the measured dumps.
+    // what was before the loop. They are 16, and each floor leaves one more of them out than the least of the measured dumps.
     private const string LongLoop = "LongLoopShapes";
+
+    /// <summary>The rule that says what was null: all that is asked of a dump without some of its parts, since the others take almost as long.</summary>
+    private protected static readonly IReadOnlySet<string> OnlyWhatWasNull = new HashSet<string>(StringComparer.Ordinal) { "DM0001" };
 
     // A boxed number ends where its type says. Where the dump lacks that type, the object behind the number is not found.
     private protected const string BehindBoxedNumber = "MixedShapes.OutOfBoxInArray";
@@ -213,7 +216,7 @@ public abstract class FaultingValueChecks
                 DumpMemory.Rename(copy, $"{program}.dll", $"{program}.old");
             }
 
-            AssertSame(corpusCase, Score(corpusCase, copy));
+            AssertSame(corpusCase, Score(corpusCase, copy, OnlyWhatWasNull));
         }
         finally
         {
@@ -251,11 +254,11 @@ public abstract class FaultingValueChecks
         }
     }
 
-    private protected static IReadOnlyList<CrashResult> Score(CorpusCase corpusCase, string dump)
+    private protected static IReadOnlyList<CrashResult> Score(CorpusCase corpusCase, string dump, IReadOnlySet<string>? rules = null)
     {
         EvaluationReport evaluation = Evaluator.Evaluate(
             [new Evaluation.CorpusCase(corpusCase.Directory, corpusCase.Parsed)],
-            (_, cancellationToken) => AnalysisRunner.CreateDefault().Analyze(dump, new AnalysisOptions { Dump = corpusCase.OpenOptions }, cancellationToken),
+            (_, cancellationToken) => AnalysisRunner.CreateDefault().Analyze(dump, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = rules }, cancellationToken),
             ToolInfo.Current,
             TestContext.Current.CancellationToken);
 
