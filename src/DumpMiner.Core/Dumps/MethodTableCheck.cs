@@ -23,6 +23,8 @@ namespace DumpMiner.Dumps;
 /// them, or a method table, can seem to be a descriptor in a chunk before it.</item>
 /// <item>The runtime keeps the descriptor of a <c>DynamicMethod</c> that the program has let go of for the next one. What the library
 /// asks for the method's object has no handle to one then.</item>
+/// <item>From a method it goes to the module that loaded the method's type, and from a field to the module of the type that has it.
+/// What only looks like one of them leads to a type without a module, or to none.</item>
 /// <item>From an address in a method's code it goes to the method's code in each type made of the same generic one, and looks there for
 /// the slot that the method has. What the runtime writes to call a delegate that has several targets is of the delegate's type and
 /// has no slot.</item>
@@ -63,7 +65,7 @@ internal static class MethodTableCheck
     /// </summary>
     public static bool IsPossibleMethod(LibraryMemory memory, ulong methodDesc)
     {
-        if (IsNull(methodDesc) || memory.HasObjectOfRuntime(methodDesc) || LeadsBack(memory, methodDesc) == true)
+        if (IsNull(methodDesc) || memory.HasObjectOfRuntime(methodDesc) || (!IsDynamic(memory, methodDesc) && LeadsBack(memory, methodDesc) == true))
         {
             return false;
         }
@@ -95,8 +97,16 @@ internal static class MethodTableCheck
             : memory.ReadPointer(chunk - pointer, out ulong entries) && IsNull(entries);
 
         ulong table = TableOf(memory, chunk, methodTable);
-        return !isOther && !IsUnusedDynamicMethod(memory, methodDesc) && !LacksMethods(memory, table) && IsPossible(memory, table);
+        return !isOther && !IsUnusedDynamicMethod(memory, methodDesc) && !LacksMethods(memory, table) && IsPossibleOwner(memory, table);
     }
+
+    /// <summary>
+    /// False when the memory at <paramref name="field"/> cannot be the runtime's record of a field, which starts with the method table
+    /// of the type that has the field. ClrMD reads as many records in a row as the type has fields that its base types do not have,
+    /// and goes past the type's own when the dump lacks a base type.
+    /// </summary>
+    public static bool IsPossibleField(LibraryMemory memory, ulong field) =>
+        !memory.ReadPointer(field, out ulong methodTable) || (!IsNull(methodTable) && IsPossibleOwner(memory, TableOf(memory, field, methodTable)));
 
     /// <summary>
     /// Where the chunk that the descriptor at <paramref name="methodDesc"/> is in starts, with its method table; null when the dump
@@ -113,12 +123,32 @@ internal static class MethodTableCheck
     /// False when the library cannot go through a method's code in each instantiation of its type, which it does to map the code to IL.
     /// </summary>
     public static bool HasInstances(IMemoryReader memory, ulong methodDesc) =>
-        !(memory.Read(methodDesc + ToMethodKind, out ushort kind) && (kind & Kinds) == Dynamic
-            && ChunkOf(memory, methodDesc) is { } chunk && memory.ReadPointer(chunk, out ulong methodTable)
+        !(IsDynamic(memory, methodDesc) && ChunkOf(memory, methodDesc) is { } chunk && memory.ReadPointer(chunk, out ulong methodTable)
             && memory.Read(TableOf(memory, chunk, methodTable), out uint flags) && (flags & Instantiated) != 0);
 
     /// <summary>Whether a method table has no <c>EEClass</c>, as that of the heap's free space.</summary>
     public static bool IsWithoutClass(IMemoryReader memory, ulong methodTable) => memory.ReadPointer(methodTable + ToClass(memory), out ulong pointer) && pointer == 0;
+
+    // Whether a descriptor is of code that no metadata describes. What has the IL of such code leads back to the descriptor, as an
+    // EEClass does to its method table.
+    private static bool IsDynamic(IMemoryReader memory, ulong methodDesc) => memory.Read(methodDesc + ToMethodKind, out ushort kind) && (kind & Kinds) == Dynamic;
+
+    // False when no type that has methods or fields of its own is at a method table: such a type has an EEClass and a module.
+    private static bool IsPossibleOwner(LibraryMemory memory, ulong methodTable) =>
+        !IsWithoutClass(memory, methodTable) && !IsOfNoModule(memory, methodTable) && IsPossible(memory, methodTable);
+
+    // Whether one of a type's modules is none. The type's own is behind the base type. The one that loaded the type is there too up to
+    // .NET 8, and since then in what the runtime writes to, behind the flags.
+    private static bool IsOfNoModule(LibraryMemory memory, ulong methodTable)
+    {
+        ulong pointer = (ulong)memory.PointerSize;
+        ulong module = methodTable + ToClass(memory) - (2 * pointer);
+        return IsNone(module) || (memory.KeepsCodeData && memory.ReadPointer(module + pointer, out ulong written) && IsNone(written + pointer));
+
+        // Before .NET 7 it can be how far away the module is.
+        bool IsNone(ulong address) =>
+            memory.ReadPointer(address, out ulong found) && (IsNull(found) || (memory.MajorVersion >= 7 && memory.HasNoModule(found)));
+    }
 
     // Whether a method table's EEClass leads to a method table of the same EEClass; null when the dump does not tell.
     private static bool? LeadsBack(LibraryMemory memory, ulong methodTable)
@@ -153,8 +183,7 @@ internal static class MethodTableCheck
     {
         ulong pointer = (ulong)memory.PointerSize;
         ulong signature = methodDesc + sizeof(ulong) + (memory.KeepsCodeData ? pointer : 0);
-        if (!memory.Read(methodDesc + ToMethodKind, out ushort kind) || (kind & Kinds) != Dynamic
-            || !memory.Read(signature + pointer + sizeof(uint), out uint flags) || (flags & (memory.MajorVersion < 7 ? OfProgramBefore7 : OfProgram)) == 0
+        if (!IsDynamic(memory, methodDesc) || !memory.Read(signature + pointer + sizeof(uint), out uint flags) || (flags & (memory.MajorVersion < 7 ? OfProgramBefore7 : OfProgram)) == 0
             || !memory.ReadPointer(signature + (2 * pointer) + sizeof(ulong), out ulong resolver) || IsNull(resolver))
         {
             return false;
