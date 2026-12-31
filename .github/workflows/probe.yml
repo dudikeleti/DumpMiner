@@ -22,7 +22,7 @@ jobs:
       matrix:
         include:
           - { what: tests, part: net48, os: windows-latest, set: deadlock-three-way memory-shapes wpf-sync-over-async winforms-wait-all held-objects stored-orders, filter: '*.FieldRecordsTests.*' }
-          - { what: tests, part: net11.0, os: macos-latest, set: deadlock regex-backtracking-compiled native-waits finalizer-lock-wait sync-over-async crash-shapes-release busy-lock, filter: '*.AnalysisTests.*' }
+          - { what: tests, part: net11.0, os: macos-latest, set: deadlock clock-polling regex-backtracking-compiled native-waits finalizer-lock-wait sync-over-async crash-shapes-release busy-lock, filter: '*.AnalysisTests.*' }
           - { what: tests, part: net10.0, os: macos-latest, set: deadlock, filter: '*.DamagedMemoryTests.*' }
           - { what: tests, part: net8.0, os: windows-latest, set: deadlock, filter: '*.DamagedMemoryTests.*' }
     steps:

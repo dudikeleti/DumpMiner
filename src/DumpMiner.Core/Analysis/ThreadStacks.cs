@@ -18,7 +18,7 @@ public sealed class ThreadStacks
     private readonly Dictionary<ulong, ThreadGroupEvidence> _groupByThread = [];
     private readonly Dictionary<ulong, ThreadActivity> _activityByThread = [];
 
-    internal ThreadStacks(ClrRuntime runtime, DacProcess? dac, CancellationToken cancellationToken)
+    internal ThreadStacks(ClrRuntime runtime, DacProcess? dac, CancellationToken cancellationToken, bool hasHeap = false)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
@@ -36,8 +36,9 @@ public sealed class ThreadStacks
             List<ClrStackFrame> innermost = [];
             ulong passed = 0;
             ClrMapping.Stack stack = ClrMapping.ReadStack(Walk(), hash, dac);
-            bool isCut = !stack.FrameCountIsLowerBound && dac?.RuntimeFrames(thread) is [.., var outermost] && outermost != passed;
-            LostStacks += ThreadWalk.IsLost(thread) || (!isWindows && (isCut || LacksItsMethod(innermost, dac))) ? 1 : 0;
+            bool isLost = ThreadWalk.IsLost(thread) || (!isWindows && (HasNoMethod(innermost)
+                || (hasHeap && (LacksItsMethod(innermost, dac) || (!stack.FrameCountIsLowerBound && dac?.RuntimeFrames(thread) is [.., var outermost] && outermost != passed)))));
+            LostStacks += isLost ? 1 : 0;
             ThreadActivity activity = ThreadActivity.Create(thread, innermost);
             activities.Add(activity);
             _activityByThread.Add(thread.Address, activity);
@@ -100,8 +101,9 @@ public sealed class ThreadStacks
 
     /// <summary>
     /// The threads whose stack a damaged dump lost, and those of which it lacks what the runtime keeps to find or to describe
-    /// the methods: the innermost one has no name, or the walk ends before the outermost of the runtime's own frames, which it
-    /// passes in a whole dump. The latter are not told on Windows, where a whole heap dump can lack that of some methods.
+    /// the methods: a thread called native code from managed code, as the runtime marked, and no method is found, or in a dump
+    /// with the heap the innermost method has no name, or the walk ends before the outermost of the runtime's own frames. A
+    /// whole minidump can lack that of some threads, and on Windows, where only the first is told, a heap dump of some methods.
     /// </summary>
     internal int LostStacks { get; }
 
@@ -124,12 +126,14 @@ public sealed class ThreadStacks
     /// <summary>What a live thread is doing; <see langword="null"/> for a thread that is not alive.</summary>
     internal ThreadActivity? ActivityOf(ClrThread thread) => _activityByThread.GetValueOrDefault(thread.Address);
 
-    // Whether the dump does not tell which method a thread runs: it called native code from managed code, as the runtime marked on
-    // its stack, and no managed method is found, or the innermost one has no description and is not a dynamic method, which ClrMD
-    // describes none of. That of a method further out can be gone in a whole dump too, with a collectible assembly.
-    private static bool LacksItsMethod(List<ClrStackFrame> frames, DacProcess? dac) => frames.Find(static f => f.Kind == ClrStackFrameKind.ManagedMethod) is { } innermost
-        ? innermost.Method is null && !StackReport.IsDynamicMethod(StackReport.DynamicMethodAt(dac, innermost)?.Name)
-        : frames.Exists(static f => f.FrameName == HeapGraph.NativeCallFrame);
+    // Whether a thread called native code from managed code, as the runtime marked on its stack, and no managed method is found.
+    private static bool HasNoMethod(List<ClrStackFrame> frames) =>
+        frames.Exists(static f => f.FrameName == HeapGraph.NativeCallFrame) && !frames.Exists(static f => f.Kind == ClrStackFrameKind.ManagedMethod);
+
+    // Whether the innermost method has no description and is not a dynamic one, which ClrMD describes none of. That of a method
+    // further out can be gone in a whole dump too, with a collectible assembly.
+    private static bool LacksItsMethod(List<ClrStackFrame> frames, DacProcess? dac) =>
+        frames.Find(static f => f.Kind == ClrStackFrameKind.ManagedMethod) is { Method: null } innermost && !StackReport.IsDynamicMethod(StackReport.DynamicMethodAt(dac, innermost)?.Name);
 
     /// <summary>The signature of a live thread's stack, as the group it is in has it when read with the same <paramref name="dac"/>.</summary>
     internal static string SignatureOf(ClrThread thread, DacProcess? dac)
