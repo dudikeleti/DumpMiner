@@ -53,6 +53,16 @@ public sealed class DamagedMemoryTests
     /// <summary>An exception that has a cause ended the process.</summary>
     public static TheoryData<string> CrashesWithACause => Cases("static-constructor-crash");
 
+    /// <summary>The runtime raised the exception inside a call to native code, whose library it did not find.</summary>
+    public static TheoryData<string> CrashesInACall => Cases("missing-library-crash");
+
+    /// <summary>What was null, and the code that left it so, are found from the stack of an exception, in the second from that of its cause.</summary>
+    public static TheoryData<string, string> CrashesForAValue =>
+    [
+        .. CorpusCase.IdsOf("imported-order-crash").Select(static id => (id, "_stackTrace")),
+        .. CorpusCase.IdsOf("failed-tasks-crash").Select(static id => (id, "_innerException")),
+    ];
+
     public static TheoryData<string> LargeTables => Cases("large-hash-tables");
 
     public static TheoryData<string> ManyThreads => Cases("parked-threads");
@@ -335,20 +345,75 @@ public sealed class DamagedMemoryTests
     {
         Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
         var corpusCase = CorpusCase.Load(id);
-        ulong[] parts;
-        using (OpenDump dump = corpusCase.Open())
+        Assert.All(["_innerException", "_stackTrace"], part =>
         {
-            ClrObject exception = dump.Runtime.Heap.GetObject(Assert.Single(dump.Runtime.Threads, static t => t.CurrentException is not null).CurrentException!.Address);
-            parts = [exception.ReadObjectField("_innerException").Address, exception.ReadObjectField("_stackTrace").Address];
-        }
-
-        Assert.All(parts, part =>
-        {
-            Assert.NotEqual(0UL, part);
-            AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Zero(copy, part, part + sizeof(ulong)));
+            AnalysisReport report = WithoutPartOfException(corpusCase, part);
 
             Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
             Assert.Contains("System.TypeInitializationException", Assert.Single(report.Findings, static f => f.RuleId == "DM0002").Message.Text, StringComparison.Ordinal);
+        });
+    }
+
+    private static AnalysisReport WithoutPartOfException(CorpusCase corpusCase, string field)
+    {
+        ulong part;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            part = dump.Runtime.Heap.GetObject(Assert.Single(dump.Runtime.Threads, static t => t.CurrentException is not null).CurrentException!.Address).ReadObjectField(field).Address;
+        }
+
+        Assert.NotEqual(0UL, part);
+        return Analyze(corpusCase, copy => DumpMemory.Zero(copy, part, part + sizeof(ulong)));
+    }
+
+    /// <summary>
+    /// The stack of an exception tells that the runtime raised it in the call to native code that the thread is in. Without the
+    /// stack, or without the runtime's record of the fields that lead to it, the abort is not said to be the native code's.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CrashesInACall))]
+    public void An_exception_without_its_stack_is_no_native_crash(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Only a Linux dump records the abort that an exception ends the process with.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong field;
+        using (OpenDump whole = corpusCase.Open())
+        {
+            field = DacProcess.MethodTableAt(FieldRecords.LibraryOf(whole.Runtime), whole.Runtime.Heap.ExceptionType.MethodTable)!.FirstField;
+        }
+
+        Check(WithoutPartOfException(corpusCase, "_stackTrace"));
+        Check(Analyze(corpusCase, copy => DumpMemory.Hide(copy, [Word(field)])));
+
+        void Check(AnalysisReport report)
+        {
+            Assert.DoesNotContain(report.Findings, static f => f.RuleId == "DM0013");
+            Finding unhandled = Assert.Single(report.Findings, static f => f.RuleId == "DM0002");
+            Assert.Contains("System.DllNotFoundException", unhandled.Message.Text, StringComparison.Ordinal);
+
+            // Since .NET 11 the runtime marks the exception.
+            if (corpusCase.RuntimeMajorVersion < 11)
+            {
+                Assert.Equal(Confidence.Medium, unhandled.Confidence);
+                Assert.StartsWith("The dump is damaged: it lacks the stack of the exception", unhandled.Doubt, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>Without the stack of an exception, or its cause, nothing leads to what was null, which does not mean that nothing was.</summary>
+    [Theory]
+    [MemberData(nameof(CrashesForAValue))]
+    public void No_value_is_ruled_out_when_a_part_of_its_exception_is_lost(string id, string part)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+
+        AnalysisReport report = WithoutPartOfException(CorpusCase.Load(id), part);
+
+        Assert.All(["DM0015", "DM0016"], rule =>
+        {
+            RuleRun run = Assert.Single(report.Rules, r => r.RuleId == rule);
+            Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (run.Outcome, run.ReasonCode));
+            Assert.StartsWith("The dump is damaged: it lacks the stack or the cause of the exception that thread ", run.Message, StringComparison.Ordinal);
         });
     }
 
@@ -667,6 +732,26 @@ public sealed class DamagedMemoryTests
         Assert.Contains(string.Create(CultureInfo.InvariantCulture, $"its queues hold at least {left:N0} work item"), Assert.Single(report.Findings, static f => f.RuleId == "DM0007").Message.Text, StringComparison.Ordinal);
         Assert.Equal((AnalysisStatus.Partial, OutcomeReason.DumpDamaged, left), (pool.Status, pool.ReasonCode, pool.QueuedWorkItems));
         Assert.Contains(pool.Notes, static n => n.StartsWith("The dump is damaged: ", StringComparison.Ordinal));
+    }
+
+    /// <summary>Up to .NET 8 an array on the heap holds the static fields, so without it the pool looks like one that never had work.</summary>
+    [Theory]
+    [MemberData(nameof(BusyPools))]
+    public void No_starvation_is_ruled_out_when_the_field_of_the_queues_is_lost(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.RuntimeMajorVersion < 9, "The static fields are not on the heap.");
+        (ulong Start, ulong End) page;
+        using (OpenDump whole = corpusCase.Open())
+        {
+            ulong field = whole.Runtime.BaseClassLibrary.GetTypeByName("System.Threading.ThreadPool")!.GetStaticFieldByName("s_workQueue")!.GetAddress(Assert.Single(whole.Runtime.AppDomains));
+            page = PagesOf(field, field + sizeof(ulong));
+        }
+
+        RuleRun pool = Assert.Single(Analyze(corpusCase, copy => DumpMemory.Zero(copy, page.Start, page.End)).Rules, static r => r.RuleId == "DM0007");
+
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (pool.Outcome, pool.ReasonCode));
     }
 
     /// <summary>

@@ -97,8 +97,9 @@ internal sealed class UnhandledExceptionRule : IRule
             };
         }
 
-        Confidence confidence = crash.Kind == CrashRecordKind.Signal ? Confidence.High : Confidence.Medium;
-        return new Detected([Report(context, thread, exception, confidence, crashId)]);
+        bool unsure = dispatched is null && context.Stacks.ActivityOf(thread) is { } activity && FatalErrors.MayBeEndedByAnother(crash, activity);
+        Confidence confidence = crash.Kind == CrashRecordKind.Signal && !unsure ? Confidence.High : Confidence.Medium;
+        return new Detected([Report(context, thread, exception, confidence, crashId, doubt: unsure ? "The dump is damaged: it lacks the stack of the exception, so the native code that the thread called may have ended the process." : null)]);
     }
 
     /// <summary>The threads whose exception the runtime marked unhandled (see <see cref="ExceptionTracker"/>).</summary>
@@ -162,7 +163,7 @@ internal sealed class UnhandledExceptionRule : IRule
             : new RuledOut("The dump does not record a crash, and no thread is stopped at the throw of an exception.");
     }
 
-    private static Finding Report(RuleContext context, ClrThread thread, ExceptionEvidence exception, Confidence confidence, string? crashId, bool again = false)
+    private static Finding Report(RuleContext context, ClrThread thread, ExceptionEvidence exception, Confidence confidence, string? crashId, bool again = false, string? doubt = null)
     {
         string exceptionId = context.AddEvidence(exception);
         string? stackId = context.AddStackOf(thread);
@@ -191,9 +192,9 @@ internal sealed class UnhandledExceptionRule : IRule
             subjects: subjects,
             evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>(), .. RuleSupport.ValueNotSearched(context, exception.Exception)],
             messageFormat: RuleSupport.WithReason(format, reason),
-            doubt: confidence == Confidence.High ? null
+            doubt: doubt ?? (confidence == Confidence.High ? null
                 // The sentence already says that no handler had run.
                 : crashId is null ? "The dump does not record a crash, so a handler may still have caught the exception."
-                : "A dump can be written when an exception is raised, before any handler runs, so the exception may still have been caught.");
+                : "A dump can be written when an exception is raised, before any handler runs, so the exception may still have been caught."));
     }
 }

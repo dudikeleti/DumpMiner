@@ -229,14 +229,29 @@ internal static class FatalErrors
     /// dispatch of it. So another signal is of another error, and so is a SIGABRT inside a call to native code, unless the
     /// runtime's dispatch made the call, or the runtime raised the exception in it, as for a P/Invoke whose library is missing.
     /// Where a damaged dump lacks frames that would show either, an exception that no method caught is the one that ended it.
+    /// Where it lost the stack of the exception, nothing tells, see <see cref="MayBeEndedByAnother"/>.
     /// </summary>
     private static bool EndedByAnother(CrashRecord? crash, ThreadActivity activity) =>
         crash is { Kind: CrashRecordKind.Signal } && IsCrash(crash)
         && (crash.Code != SigAbrt
-            || NativeMethod(activity.Frames) is not null
-                && Caller(activity.Frames, FatalErrorKind.NativeCrash) is not { Type.DisplayName: "System.Runtime.EH" }
-                && !CaughtExceptions.IsAtThrow(session: null, activity.Frames, activity.Thread.LastThrown, out _)
-                && !(activity.LacksFrames && CaughtExceptions.WentThroughAll(activity.Frames, activity.Thread.LastThrown)));
+            || AbortedInCall(activity)
+                && !(activity.LacksFrames && CaughtExceptions.WentThroughAll(activity.Frames, activity.Thread.LastThrown))
+                && !LostStackOfException(activity));
+
+    /// <summary>
+    /// Whether an abort can be of the exception that the thread holds as well as of the native code that it called, since a
+    /// damaged dump lost the stack of the exception.
+    /// </summary>
+    internal static bool MayBeEndedByAnother(CrashRecord crash, ThreadActivity activity) =>
+        crash is { Kind: CrashRecordKind.Signal, Code: SigAbrt } && AbortedInCall(activity) && LostStackOfException(activity);
+
+    // Whether a thread stopped in a call to native code that neither the runtime's dispatch of an exception made nor raised one.
+    private static bool AbortedInCall(ThreadActivity activity) =>
+        NativeMethod(activity.Frames) is not null
+        && Caller(activity.Frames, FatalErrorKind.NativeCrash) is not { Type.DisplayName: "System.Runtime.EH" }
+        && !CaughtExceptions.IsAtThrow(session: null, activity.Frames, activity.Thread.LastThrown, out _);
+
+    private static bool LostStackOfException(ThreadActivity activity) => activity.Thread.LastThrown is { } exception && ExceptionStack.IsLost(exception);
 
     /// <summary>
     /// Whether the thread's innermost frame is a managed method that has a name. A walk that starts in the runtime's own
