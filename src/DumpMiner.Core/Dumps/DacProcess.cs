@@ -86,6 +86,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetMethodTableSlot = 38;
     private const int GetMethodTableFieldData = 39;
     private const int GetFieldDescData = 42;
+    private const int GetHeapSegmentData = 50;
     private const int GetMethodTableSlotEnumerator = 3;
     private const int MethodEnumNext = 6;
     private const int TraverseEHInfo = 64;
@@ -1614,6 +1615,33 @@ internal sealed unsafe class DacProcess : IDisposable
             hasFields ? fields.FirstField : 0);
     }
 
+    /// <summary>
+    /// Whether the dump lacks the runtime's record of a segment of the heap. A record leads to the next one, so ClrMD then lists none
+    /// of the segments behind it either.
+    /// </summary>
+    internal static bool LacksSegments(ClrHeap heap)
+    {
+        if (FieldRecords.LibraryOf(heap.Runtime) is not (not 0 and var sos))
+        {
+            return false;
+        }
+
+        HashSet<ulong> seen = [0];
+        foreach (ClrGenerationData generation in heap.SubHeaps.SelectMany(static h => h.GenerationTable))
+        {
+            HeapSegmentData data;
+            for (ulong segment = generation.StartSegment; seen.Add(segment); segment = data.Next)
+            {
+                if (((delegate* unmanaged<nint, ulong, HeapSegmentData*, int>)(*(nint**)sos)[GetHeapSegmentData])(sos, segment, &data) != S_OK)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>Whether a library, an <c>ISOSDacInterface</c>, says where the static fields of one type are, as .NET 9 and later do.</summary>
     internal static bool HasStaticsByType(nint sos)
     {
@@ -1970,6 +1998,23 @@ internal sealed unsafe class DacProcess : IDisposable
         public int IsShared;
         public int IsDynamic;
         public int ContainsPointers;
+    }
+
+    // DacpHeapSegmentData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HeapSegmentData
+    {
+        public ulong Address;
+        public ulong Allocated;
+        public ulong Committed;
+        public ulong Reserved;
+        public ulong Used;
+        public ulong Start;
+        public ulong Next;
+        public ulong Heap;
+        public ulong HighAllocationMark;
+        public ulong Flags;
+        public ulong BackgroundAllocated;
     }
 
     // DacpThreadStoreData.

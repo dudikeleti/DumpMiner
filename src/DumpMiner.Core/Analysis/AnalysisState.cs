@@ -142,6 +142,7 @@ internal sealed class AnalysisState : IDisposable
             { LostThreads: > 1 and var threads } => string.Create(CultureInfo.InvariantCulture, $"it lacks {threads:N0} of the managed threads that the runtime counts"),
             { LostStacks: > 0 and var stacks } => string.Create(CultureInfo.InvariantCulture, $"some or all of the methods that {stacks:N0} {(stacks == 1 ? "thread runs" : "threads run")} cannot be found"),
             // A dump without the heap, such as a minidump, has the locks of no thread.
+            _ when HeapState.Walkable == true && Runtime.CoreLibrary is { } library && FieldRecords.LacksTypes(library) => "it lacks the runtime's record of some of the types of its own library, which checks look for by name",
             _ when HeapState.Walkable == true && Locks.MissesWaits(Stacks) => string.Create(CultureInfo.InvariantCulture, $"the lock that {Locks.LostLocks:N0} {(Locks.LostLocks == 1 ? "thread waits" : "threads wait")} for cannot be read"),
             _ => null,
         };

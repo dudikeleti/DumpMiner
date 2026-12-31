@@ -17,4 +17,16 @@ internal static class ClrArrayTypeExtensions
         /// </summary>
         public ulong ElementsOffset => (ulong)(arrayType.StaticSize - arrayType.Heap.Runtime.DataTarget.DataReader.PointerSize);
     }
+
+    extension(ClrArray array)
+    {
+        /// <summary>
+        /// The object that <paramref name="field"/> of the struct at <paramref name="index"/> refers to; not a valid one when there
+        /// is none. ClrMD reads no struct of an array where the dump lost System.ValueType: it then takes every struct for a class.
+        /// </summary>
+        public ClrObject ObjectIn(int index, string field) =>
+            array.Type.ComponentType?.GetFieldByName(field) is { IsObjectReference: true } reference
+                ? reference.ReadObject(array.Address + array.Type.ElementsOffset + ((ulong)index * (ulong)array.Type.ComponentSize), interior: true)
+                : default;
+    }
 }

@@ -59,7 +59,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
         // .NET Framework keeps the queues in other fields.
         if (context.IsNetFramework || ThreadPoolQueue.CountQueuedWorkItems(context.Runtime) is not { } queued)
         {
-            return RuleContext.RuntimeNotSupported("The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out.");
+            return context.Damage() ?? RuleContext.RuntimeNotSupported("The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out.");
         }
 
         var (blocked, running) = Occupation(pool);

@@ -330,6 +330,13 @@ public sealed class RuleContext
         HeapState.Shortfall(access) is { } code ? new Inconclusive(code, Sentence(HeapState.Explain(code))) : null;
 
     /// <summary>
+    /// Returns the result for a rule that could not read what it needs because the dump lost it, or null when nothing shows
+    /// that the dump is damaged.
+    /// </summary>
+    internal Inconclusive? Damage() =>
+        _state.Shortfall(Rule) is (OutcomeReason.DumpDamaged, var why) ? new Inconclusive(OutcomeReason.DumpDamaged, Sentence(why)) : null;
+
+    /// <summary>
     /// Returns the result for a rule that cannot decide because the dump does not describe the process's memory, or
     /// null when it does.
     /// </summary>

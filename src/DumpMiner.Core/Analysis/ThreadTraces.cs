@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -143,7 +144,7 @@ internal sealed class ThreadTraces
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            if (ValueOf(pairs.GetStructValue(i), keys) is { } value)
+            if (pairs.ObjectIn(i, "key") is { IsValid: true } key && keys.Contains(key.Address) && pairs.ObjectIn(i, "value") is { IsValid: true } value)
             {
                 return value;
             }

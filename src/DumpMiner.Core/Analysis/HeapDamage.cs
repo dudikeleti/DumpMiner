@@ -25,6 +25,9 @@ internal readonly record struct UnreadStretch(ulong Start, ulong End, GCSegmentK
 /// <param name="LostStacks">The managed threads whose stacks are lost, or that the dump no longer lists.</param>
 internal sealed record HeapDamage(long LostBytes, int LostStacks)
 {
+    /// <summary>Whether the runtime's record of a segment cannot be read, so neither that segment nor those behind it are known.</summary>
+    public bool LacksSegments { get; init; }
+
     /// <summary>
     /// A smaller stretch does not count: it is an object that was overwritten in the process, whose references are few, and not
     /// a part that the file lost, which is at least a page. It does where the file lost the object's type instead.
@@ -45,7 +48,8 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks)
         ulong[]? handles = null;
         AddressRanges? types = null;
         long lost = walk.Unread.Sum(stretch => Lost(stretch, contexts, IsReferredTo) is > 0 and var bytes ? bytes : LacksItsType(stretch.Start) ? (long)(stretch.End - stretch.Start) : 0);
-        return lost == 0 && lostStacks == 0 ? null : new HeapDamage(lost, lostStacks);
+        bool lacksSegments = DacProcess.LacksSegments(heap);
+        return lost == 0 && lostStacks == 0 && !lacksSegments ? null : new HeapDamage(lost, lostStacks) { LacksSegments = lacksSegments };
 
         bool IsReferredTo(ulong start, ulong end)
         {
@@ -116,7 +120,9 @@ internal sealed record HeapDamage(long LostBytes, int LostStacks)
     }
 
     /// <summary>What is lost, as a clause that fits after "because".</summary>
-    public override string ToString() => LostBytes > 0
+    public override string ToString() => LacksSegments
+        ? "the dump is damaged: it lacks the runtime's record of a part of its heap, so a heap walk misses the objects in it"
+        : LostBytes > 0
         ? $"the dump is damaged: in {HeapFindings.Bytes(LostBytes)} of its heap no object can be read, as when a file was copied in part, so a heap walk misses objects"
         : $"the dump is damaged: it lacks the stacks of {RuleSupport.Count(LostStacks, "thread", "threads")}, so an object that only they hold looks like garbage";
 }

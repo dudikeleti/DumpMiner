@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -58,7 +59,7 @@ internal static class ClrServiceScopes
                 ClrArray array = entries.AsArray();
                 for (int i = 0; i < array.Length; i++)
                 {
-                    if (array.GetStructValue(i).ReadObjectField("value") is { IsValid: true } service)
+                    if (array.ObjectIn(i, "value") is { IsValid: true } service)
                     {
                         services.Add(service.Address);
                     }

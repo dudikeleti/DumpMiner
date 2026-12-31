@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -66,7 +67,7 @@ internal static class ClrChangeTrackers
                 ClrArray entries = storage.AsArray();
                 for (int i = 0; i < entries.Length && read < sample; i++)
                 {
-                    if (entries.GetStructValue(i).ReadObjectField("key") is { IsValid: true, Type.DisplayName: { } entityType })
+                    if (entries.ObjectIn(i, "key") is { IsValid: true, Type.DisplayName: { } entityType })
                     {
                         types[entityType] = types.GetValueOrDefault(entityType) + 1;
                         read++;

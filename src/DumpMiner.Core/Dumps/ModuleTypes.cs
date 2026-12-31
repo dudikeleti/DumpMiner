@@ -6,8 +6,7 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Dumps;
 
 /// <summary>
-/// The types of a module by their tokens. The lists that ClrMD gives of them end at the first type whose method table the dump
-/// lacks, and a minidump lacks many; the runtime's library finds each type alone.
+/// The types of a module by their tokens, without the list that ClrMD makes of all of them.
 /// </summary>
 internal static class ModuleTypes
 {

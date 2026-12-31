@@ -1872,7 +1872,8 @@ internal sealed class HeapGraph
 
         if (!_shapes.TryGetValue(type.MethodTable, out Shape shape))
         {
-            bool referenceArray = type is { IsArray: true, ElementType: ClrElementType.SZArray, ComponentType.IsObjectReference: true };
+            // Not by the type of its elements: where the dump lost a part of that type, ClrMD takes a struct for a class.
+            bool referenceArray = type is { IsArray: true, ElementType: ClrElementType.SZArray, ContainsPointers: true } && type.ComponentSize == _pointerSize;
             shape = new Shape(ClrDelegates.Layout(type), ClrCollections.Layout(type), referenceArray);
             _shapes.Add(type.MethodTable, shape);
             if (_threadStatics is { } threadStatics && type.Module is { } module

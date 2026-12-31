@@ -20,7 +20,8 @@ namespace DumpMiner.Dumps;
 /// (<see cref="FieldRecordLayout"/>), so ClrMD gets the field from there.
 /// <para>
 /// What ClrMD asks the library about a method table, a method or a field goes through here as well, for <see cref="MethodTableCheck"/> and
-/// for method tables that ClrMD would not come back from (<see cref="IsBasedOnItself"/>).
+/// for method tables that ClrMD would not come back from (<see cref="IsBasedOnItself"/>), and so do a module's types, for
+/// <see cref="ModuleMaps"/>.
 /// </para>
 /// <para>
 /// ClrMD asks how many fields a type has, and reads as many records in a row, less those of its base type. When the dump lacks the
@@ -30,6 +31,7 @@ namespace DumpMiner.Dumps;
 /// </summary>
 internal sealed unsafe class FieldRecords : IDisposable
 {
+    private const int TraverseModuleMap = 14;
     private const int GetMethodDescData = 20;
     private const int GetMethodTableData = 37;
     private const int GetMethodTableFieldData = 39;
@@ -58,6 +60,9 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     // The method tables that lead to one without a base type.
     private readonly ConcurrentDictionary<ulong, bool> _based = [];
+
+    // Whether the dump lacks some of a module's types.
+    private readonly ConcurrentDictionary<ulong, bool> _incomplete = [];
 
     // The type whose fields ClrMD counted last. It holds its lock until it has read them all.
     private ulong _counted;
@@ -102,6 +107,7 @@ internal sealed unsafe class FieldRecords : IDisposable
     {
         nint* copy = (nint*)NativeMemory.Alloc(Methods, (nuint)sizeof(nint));
         Of(original).CopyTo(new Span<nint>(copy, Methods));
+        copy[TraverseModuleMap] = (nint)(delegate* unmanaged<nint, int, ulong, delegate* unmanaged<uint, ulong, nint, void>, nint, int>)&ListTypes;
         copy[GetFieldDescData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.FieldDescData*, int>)&Describe;
         copy[GetMethodTableData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.MethodTableData*, int>)&DescribeTable;
         copy[GetMethodTableFieldData] = (nint)(delegate* unmanaged<nint, ulong, void*, int>)&CountFields;
@@ -117,7 +123,7 @@ internal sealed unsafe class FieldRecords : IDisposable
     {
         for (int i = 0; i < Methods; i++)
         {
-            if (i is not (GetMethodDescData or GetMethodTableData or GetMethodTableFieldData or GetFieldDescData) && Of(original)[i] != Of(copy)[i])
+            if (i is not (TraverseModuleMap or GetMethodDescData or GetMethodTableData or GetMethodTableFieldData or GetFieldDescData) && Of(original)[i] != Of(copy)[i])
             {
                 return false;
             }
@@ -139,7 +145,39 @@ internal sealed unsafe class FieldRecords : IDisposable
     /// <summary>What ClrMD asks about the runtime; null when this version of ClrMD keeps it elsewhere.</summary>
     internal static object? Services(ClrRuntime runtime) => typeof(ClrRuntime).GetField("_services", Hidden)?.GetValue(runtime);
 
+    /// <summary>
+    /// Whether the dump lacks some of the types that a module defines, so a type that ClrMD does not find by its name may be one of
+    /// these. Otherwise the program has not loaded it.
+    /// </summary>
+    internal static bool LacksTypes(ClrModule module)
+    {
+        ClrRuntime runtime = module.AppDomain.Runtime;
+        IReadOnlyList<(ulong MethodTable, int)> types = [.. module.EnumerateTypeDefToMethodTableMap()];
+        return OfLibraries.TryGetValue(LibraryOf(runtime), out FieldRecords? records)
+            && records._incomplete.GetOrAdd(module.Address, _ => types.Any(t => runtime.GetTypeByMethodTable(t.MethodTable) is null));
+    }
+
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));
+
+    [UnmanagedCallersOnly]
+    private static int ListTypes(nint library, int list, ulong module, delegate* unmanaged<uint, ulong, nint, void> each, nint state)
+    {
+        try
+        {
+            OfLibraries.TryGetValue(library, out FieldRecords? records);
+            int result = ModuleMaps.Traverse(library, records?._libraryMemory, list, module, each, state);
+            if (result != Done && list == ModuleMaps.Defined)
+            {
+                records?._incomplete[module] = true;
+            }
+
+            return result;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return Failed;
+        }
+    }
 
     [UnmanagedCallersOnly]
     private static int DescribeTable(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>

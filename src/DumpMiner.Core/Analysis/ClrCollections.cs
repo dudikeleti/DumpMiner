@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -258,7 +259,7 @@ internal static class ClrCollections
     {
         for (int i = 0; i < entries.Length; i++)
         {
-            if (entries.GetStructValue(i).ReadObjectField(field) is { IsValid: true } item)
+            if (entries.ObjectIn(i, field) is { IsValid: true } item)
             {
                 yield return item;
             }

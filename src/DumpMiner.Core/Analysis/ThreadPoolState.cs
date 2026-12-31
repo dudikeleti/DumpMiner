@@ -245,7 +245,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
     /// The queues of .NET 6 and later: the global queues, which <c>ThreadPool.s_workQueue</c> holds, and each worker's
     /// local queue, which <c>ThreadPoolWorkQueue.WorkStealingQueueList</c> lists and the worker's
     /// <c>[ThreadStatic] ThreadPoolWorkQueueThreadLocals.threadLocals</c> names. Empty when the pool never had work;
-    /// null when the queues' fields are not the ones this reader knows, or one of them cannot be read.
+    /// null when the queues' fields are not the ones this reader knows, or the dump lacks a part of them.
     /// </summary>
     public static WorkQueues? Read(ClrRuntime runtime, CancellationToken cancellationToken)
     {
@@ -256,7 +256,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
 
         if (coreLibrary.GetTypeByName("System.Threading.ThreadPool") is not { } threadPool)
         {
-            return new WorkQueues([], 0);
+            return FieldRecords.LacksTypes(coreLibrary) ? null : new WorkQueues([], 0);
         }
 
         if (runtime.AppDomains.FirstOrDefault() is not { } domain || threadPool.GetStaticFieldByName("s_workQueue") is not { } field)
@@ -265,14 +265,10 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         }
 
         // The queue is created with the pool's first work item.
-        if (field.ReadObject(domain) is not { IsValid: true } workQueue)
+        ClrObject workQueue = field.ReadObject(domain);
+        if (!workQueue.IsValid)
         {
-            return new WorkQueues([], 0);
-        }
-
-        if (!workQueue.TryReadObjectField("workItems", out ClrObject workItems))
-        {
-            return null;
+            return workQueue.IsNull ? new WorkQueues([], 0) : null;
         }
 
         List<WorkQueue> queues = [];
@@ -288,7 +284,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
             ClrArray array = assignable.AsArray();
             for (int i = 0; i < Math.Min(array.Length, MaxQueues); i++)
             {
-                if (array.GetObjectValue(i) is { IsValid: true } queue)
+                if (array.GetObjectValue(i) is { IsNull: false } queue)
                 {
                     if (WorkQueue.Segmented(WorkQueueKind.Assignable, i, queue) is not { } read)
                     {
@@ -310,9 +306,9 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         bool Add(WorkQueueKind kind, string name)
         {
             // Only the global queue is always there; the low-priority one exists only when the runtime enables it.
-            if (!workQueue.TryReadObjectField(name, out ClrObject queue) || !queue.IsValid)
+            if (!workQueue.TryReadObjectField(name, out ClrObject queue) || queue.IsNull)
             {
-                return true;
+                return kind != WorkQueueKind.Global;
             }
 
             if (WorkQueue.Segmented(kind, -1, queue) is not { } read)
@@ -331,7 +327,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         // The list is created with the first worker that queues locally; before that there are no local items.
         if (coreLibrary.GetTypeByName("System.Threading.ThreadPoolWorkQueue+WorkStealingQueueList") is not { } lists)
         {
-            return true;
+            return !FieldRecords.LacksTypes(coreLibrary);
         }
 
         // The second name is the one before .NET 9.
@@ -340,9 +336,10 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
             return false;
         }
 
-        if (field.ReadObject(domain) is not { IsValid: true, IsArray: true } list)
+        ClrObject list = field.ReadObject(domain);
+        if (list is not { IsValid: true, IsArray: true })
         {
-            return true;
+            return list.IsNull;
         }
 
         Dictionary<ulong, ClrThread> owners = Owners(runtime, coreLibrary, cancellationToken);
@@ -350,7 +347,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count)
         ClrArray array = list.AsArray();
         for (int i = 0; i < Math.Min(array.Length, MaxQueues); i++)
         {
-            if (array.GetObjectValue(i) is not { IsValid: true } queue)
+            if (array.GetObjectValue(i) is not { IsNull: false } queue)
             {
                 continue;
             }
@@ -469,6 +466,11 @@ internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue,
             segment = read.Next;
         }
 
+        if (!segment.IsNull && !segment.IsValid)
+        {
+            return null;
+        }
+
         return new WorkQueue(kind, index, queue, Owner: null, ExitedOwner: null, count);
     }
 
@@ -496,7 +498,7 @@ internal sealed record WorkQueue(WorkQueueKind Kind, int Index, ClrObject Queue,
             for (long at = read.Head; at < read.Tail; at++)
             {
                 // A slot is a struct of the item and its sequence number; the queue's index wraps with the mask.
-                ClrObject item = slots.GetStructValue((int)(at & read.Mask)).ReadObjectField("Item");
+                ClrObject item = slots.ObjectIn((int)(at & read.Mask), "Item");
                 yield return new QueuedWorkItem(this, item);
             }
 
