@@ -321,6 +321,18 @@ internal sealed class HeapGraph
     /// <summary>An array in which the runtime stores static fields; its references are the static fields themselves.</summary>
     internal bool IsStaticStorage(ulong address) => _staticStorage.Contains(address);
 
+    /// <summary>
+    /// Whether a root is the handle to an array in which the runtime stores static fields. The fields that the dump names
+    /// are roots of their own, so what hangs from the array is what the others hold. Where the dump names none, only the
+    /// runtime makes such an array: on the heap for pinned objects, or, before there was one, with a pinned handle, which
+    /// .NET refuses a program for an array of objects.
+    /// </summary>
+    internal bool IsStaticStorage(GraphRoot root) =>
+        root.Kind == RootKind.Handle
+        && (IsStaticStorage(root.Object)
+            || (ObjectArray(root.Object) is not null
+                && (_heap.GetSegmentByAddress(root.Object)?.Kind == GCSegmentKind.Pinned || root.Name.StartsWith(HandleName(ClrHandleKind.Pinned), StringComparison.Ordinal))));
+
     internal ClrObject GetObject(ulong address) => _heap.GetObject(address);
 
     /// <summary>

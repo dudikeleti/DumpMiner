@@ -538,6 +538,36 @@ public sealed class HeapRuleTests
             Assert.EndsWith($", on {facts["threadIds"]!.AsArray().Count} threads", retention.EvidenceIds.Select(id => report.Evidence[id]).OfType<CounterEvidence>().Single(c => c.Name == "retained-bytes").Title, StringComparison.Ordinal);
         }
 
+        if (Has("named", "thumbnails", "profiles"))
+        {
+            // Each field is told from the others, also where the dump does not name them.
+            bool named = facts["named"]!.GetValue<bool>();
+            foreach (JsonNode? kept in facts["thumbnails"]!.AsArray())
+            {
+                string field = kept!["field"]!.GetValue<string>();
+                string type = kept["type"]!.GetValue<string>();
+                long bytes = kept["count"]!.GetValue<long>() * kept["bytesOfEach"]!.GetValue<long>();
+                Finding retention = Single("DM0102", type);
+                Assert.Equal(named, retention.Subjects.Contains(Subject.Field(field)));
+                Assert.StartsWith(named ? $"{field} keeps 18.0 MiB alive, " : "A static field that the dump does not name keeps 18.0 MiB alive, ", retention.Message.Text, StringComparison.Ordinal);
+                Assert.EndsWith($" of the live heap, through {type}[]; the type with the most bytes is {type}.", retention.Message.Text, StringComparison.Ordinal);
+                Assert.InRange(Counter(retention, "retained-bytes"), bytes, bytes * 1.01);
+                ObjectPathEvidence path = Assert.Single(retention.EvidenceIds.Select(id => report.Evidence[id]).OfType<ObjectPathEvidence>());
+                Assert.Equal(named ? [$"{type}[]"] : ["System.Object[]", $"{type}[]"], path.Steps.Select(static s => s.Type));
+            }
+
+            // What DM0101 reports is not reported again.
+            JsonNode profiles = facts["profiles"]!;
+            Finding growth = Assert.Single(report.Findings, static f => f.RuleId == "DM0101");
+            Assert.Equal(profiles["count"]!.GetValue<long>(), Counter(growth, "collection-items"));
+            Assert.Contains(growth.Id, Cited("DM0102"));
+            Assert.Equal(3, Cited("DM0102").Count);
+            Assert.StartsWith(
+                named ? $"{profiles["field"]!.GetValue<string>()} keeps " : "A static field that the dump does not name keeps ",
+                report.Rules.Single(static r => r.RuleId == "DM0102").Message,
+                StringComparison.Ordinal);
+        }
+
         if (Has("documents", "uploadBytes") && report.Findings.SingleOrDefault(f => f.RuleId == "DM0104") is { } fragmentation)
         {
             Assert.Equal(Fact("documents"), Counter(fragmentation, "loh-holes"));

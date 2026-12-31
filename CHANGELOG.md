@@ -386,6 +386,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - When only a GC handle led to a collection, DM0101 named the collection's type in its
   message but not among the finding's subjects. DumpMiner looks there for the names that
   it hides from a model when they read like instructions.
+- DM0102 said that no static field keeps 16 MiB alive when it was a field of a generic
+  class that did, in a dump of .NET Framework or of .NET 8 and earlier, and in many of .NET 10
+  on Windows. Such a dump does not name the field, and neither does a damaged one that lost
+  its type. The finding now says so, with the way to what the field holds
+  ([DM0102](docs/rules/DM0102.md#when-it-can-be-wrong)).
 - The desktop app's Async calls, in the plain view, counts a call that many
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of

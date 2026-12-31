@@ -86,11 +86,9 @@ internal sealed class SubscriptionLeaksScenario : Scenario
             ])),
     ];
 
-    // A heap dump that .NET 10 writes on Windows lacks a generic class that no object is of, and before .NET 9 the runtime keeps
-    // the values of such a class where nothing leads back to it. So nothing names its static field: only the type of the
-    // event's delegate is known.
+    // Where nothing names the static field of a generic class, only the type of the event's delegate is known.
     private static string? KnownBy(string? field) =>
-        Environment.Version.Major < (OperatingSystem.IsWindows() ? 11 : 9) && field?.IndexOf('<', StringComparison.Ordinal) is > 0 and var arguments
+        !ScenarioContext.NamesStaticsOfGenericClasses && field?.IndexOf('<', StringComparison.Ordinal) is > 0 and var arguments
             ? $"System.Action{field[arguments..field.LastIndexOf('.')]}"
             : null;
 

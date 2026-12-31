@@ -21,6 +21,7 @@ internal static class ScenarioCatalog
             UiSyncOverAsyncScenario.WaitWithTimeout, UiSyncOverAsyncScenario.NoContext, new ObjectHeadersScenario(), new MemoryShapesScenario(),
             new TypeLayoutsScenario(), new StoredOrdersScenario(), new CollectionShapesScenario(), new HeldObjectsScenario(), new ClinicRecordsScenario(),
             new EventLeakShapesScenario(), new EventSubscribersInUseScenario(), new LoggedExceptionsScenario(),
+            new GenericStaticCachesScenario(),
         ];
 #else
     [
@@ -178,6 +179,7 @@ internal static class ScenarioCatalog
         ManyPoolThreadsScenario.Blocked,
         ManyPoolThreadsScenario.Idle,
         new ThreadStaticCacheScenario(),
+        new GenericStaticCachesScenario(),
         new InFlightWorkSetScenario(),
         new LiveCallsScenario(),
         new KeptPartsScenario(),

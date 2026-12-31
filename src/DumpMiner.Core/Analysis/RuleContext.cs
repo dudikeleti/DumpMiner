@@ -317,7 +317,8 @@ public sealed class RuleContext
         }
     }
 
-    private Evidence? EvidenceOf(string id) =>
+    /// <summary>Evidence that an earlier rule added, or this one.</summary>
+    internal Evidence? EvidenceOf(string id) =>
         _state.Evidence.TryGetValue(id, out Evidence? evidence) ? evidence : _added.FirstOrDefault(a => a.Id == id).Evidence;
 
     /// <summary>
