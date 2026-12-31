@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
@@ -38,9 +39,16 @@ public sealed class RuntimeTypeTests
         Assert.SkipWhen(called.Length == 0, $"{id} lacks the code that the slots lead to.");
         Assert.All(called, slot =>
         {
-            ClrMethod? method = slot.MethodDesc is null ? null : runtime.GetMethodByHandle(Address(slot.MethodDesc));
-            Assert.Equal(method?.Signature, slot.Method);
-            Assert.True(method?.Type == text || method?.Type == text.BaseType, $"Slot {slot.Slot} at {slot.Entry} leads to {slot.Method ?? "no method"}.");
+            // ClrMD lists no method whose code it does not find, as it does for most of them on macOS.
+            if (slot.MethodDesc is not null && runtime.GetMethodByHandle(Address(slot.MethodDesc)) is { } method)
+            {
+                Assert.Equal(method.Signature, slot.Method);
+                Assert.True(method.Type == text || method.Type == text.BaseType, $"Slot {slot.Slot} at {slot.Entry} leads to {slot.Method}.");
+            }
+            else
+            {
+                Assert.Matches($@"^{Regex.Escape(text.Name!)}\.|^{Regex.Escape(text.BaseType!.Name!)}\.", slot.Method);
+            }
         });
     }
 
