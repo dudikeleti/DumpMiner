@@ -119,6 +119,37 @@ public sealed class NativeUnwindingTests
         Assert.InRange(entries.ToList().IndexOf(stub), 0, called - 1);
     }
 
+    // Before .NET 10, the runtime also names a method at the first instruction of the native function in its own library that
+    // implements it. A thread can stop right there, and then runs native code. The function has saved nothing yet, so its caller is
+    // the return address on top of the stack. Here a thread is stopped there, called from its innermost managed frame.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_stopped_where_a_function_of_the_runtime_starts_is_unwound_to_the_code_that_called_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.RuntimeMajorVersion >= 10, $"{id}: the runtime names no method at its own functions.");
+        using OpenDump dump = corpusCase.Open();
+        ClrRuntime runtime = dump.Runtime;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+        ulong function = FunctionOfMethod(runtime);
+        Assert.SkipWhen(function == 0, $"{id}: the dump does not keep which functions implement methods.");
+        var called = runtime.Threads.Where(static t => t.IsAlive)
+            .Select(static t => (Thread: t.OSThreadId, Caller: ThreadWalk.Frames(t).FirstOrDefault(static f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null, StackPointer: > 8 })))
+            .FirstOrDefault(static t => t.Caller is not null);
+        Assert.SkipWhen(called.Caller is null, $"{id}: no thread runs managed code.");
+        (ulong ip, ulong sp) = (called.Caller.InstructionPointer, called.Caller.StackPointer);
+
+        var stopped = new ThreadStoppedAt(memory, called.Thread, function, sp - 8, ip);
+        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], stopped, _ => null);
+        X64Registers? caller = NativeStack.ManagedCaller(modules, stopped, runtime, called.Thread, TestContext.Current.CancellationToken);
+        NativeEntry frame = Assert.Single(NativeStack.Read(modules, stopped, runtime, called.Thread, [], cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>());
+
+        Assert.False(ClrCode.IsCompiledCode(runtime, function));
+        Assert.Equal((ip, sp), (caller?.Rip, caller?.StackPointer));
+        Assert.Equal((function, sp - 8, runtime.ClrInfo.ModuleInfo.ImageBase, UnwindNote.ManagedCodeNotListed), (frame.InstructionPointer, frame.StackPointer, frame.Module?.Base, frame.Note));
+    }
+
     // The runtime compiles a method outside every module. ClrMD names no method for the code of a dynamic one, such as a
     // compiled regular expression's, and it also lists a thread's native instruction as a frame without a method.
     [Theory]
@@ -340,15 +371,7 @@ public sealed class NativeUnwindingTests
     {
         MapRegion[] code = [.. regions.Where(r => r is { Backing: not RegionBacking.Image, Protection: { } p } && p.HasFlag(RegionProtection.Execute)
             && modules.Find(r.Range.Start) is null && !heaps.Any(h => h.Contains(r.Range.Start)))];
-        ModuleInfo module = runtime.ClrInfo.ModuleInfo;
-        HashSet<ulong> words = [];
-        ulong[] page = new ulong[0x1000 / sizeof(ulong)];
-        for (ulong start = module.ImageBase; start < module.ImageBase + (ulong)module.ImageSize; start += 0x1000)
-        {
-            int read = runtime.DataTarget.DataReader.Read(start, MemoryMarshal.AsBytes(page.AsSpan()));
-            words.UnionWith(page.Take(read / sizeof(ulong)));
-        }
-
+        HashSet<ulong> words = WordsOfRuntime(runtime);
         ulong[][] pointed = [.. code.Select(r => (ulong[])[.. words.Where(w => r.Range.Start <= w && w < r.Range.End).Order()]).OrderByDescending(p => p.Length)];
         Assert.True(pointed is [[_, ..], ..], $"The runtime's data points to none of {code.Length} regions of code in no module and no heap.");
         return pointed[0];
@@ -405,6 +428,35 @@ public sealed class NativeUnwindingTests
         }
 
         return 0;
+    }
+
+    // The first native function in the runtime's library that the runtime names a method at. It keeps them in lists that its data
+    // leads to: each entry holds the next one, the function and the method's descriptor.
+    private static ulong FunctionOfMethod(ClrRuntime runtime)
+    {
+        IDataReader memory = runtime.DataTarget.DataReader;
+        ulong[] entry = new ulong[3];
+        HashSet<ulong> tables = [.. runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap().Select(static t => t.MethodTable)];
+        return WordsOfRuntime(runtime)
+            .Select(w => memory.Read(w, MemoryMarshal.AsBytes(entry.AsSpan())) == entry.Length * sizeof(ulong) ? (Function: entry[1], Method: entry[2]) : default)
+            .FirstOrDefault(e => ClrCode.InRuntime(runtime, e.Function)
+                && MethodTableCheck.ChunkOf(memory, e.Method) is { } chunk && tables.Contains(memory.ReadPointer(chunk))
+                && runtime.GetMethodByInstructionPointer(e.Function)?.MethodDesc == e.Method)
+            .Function;
+    }
+
+    private static HashSet<ulong> WordsOfRuntime(ClrRuntime runtime)
+    {
+        ModuleInfo module = runtime.ClrInfo.ModuleInfo;
+        HashSet<ulong> words = [];
+        ulong[] page = new ulong[0x1000 / sizeof(ulong)];
+        for (ulong start = module.ImageBase; start < module.ImageBase + (ulong)module.ImageSize; start += 0x1000)
+        {
+            int read = runtime.DataTarget.DataReader.Read(start, MemoryMarshal.AsBytes(page.AsSpan()));
+            words.UnionWith(page.Take(read / sizeof(ulong)));
+        }
+
+        return words;
     }
 
     // The dump's memory and registers, with one thread stopped at another instruction and the return address to its caller on top of its stack.
