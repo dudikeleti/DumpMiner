@@ -85,7 +85,7 @@ internal static class ExceptionStack
 
     /// <summary>
     /// The name of the dynamic method at a descriptor that the runtime recorded, as the program gave it; null when the exception
-    /// keeps none for that descriptor. A heap dump that .NET 8 writes on Windows lacks what the runtime knows of such a method,
+    /// keeps none for that descriptor. A heap dump that .NET writes on Windows can lack what the runtime knows of such a method,
     /// but it has the objects that the exception keeps alive so that its stack can be printed: the resolvers of the
     /// <c>DynamicMethod</c>s that it went through, which are in an array of their own up to .NET 8 and behind the frames since .NET 9.
     /// </summary>
@@ -93,7 +93,7 @@ internal static class ExceptionStack
     {
         ClrObject thrown = exception.Type.Heap.GetObject(exception.Address);
         if ((!thrown.TryReadObjectField("_dynamicMethods", out ClrObject keeper) && !thrown.TryReadObjectField("_stackTrace", out keeper))
-            || !keeper.IsArray || keeper.Type?.ComponentType is not { IsObjectReference: true })
+            || keeper is not { IsValid: true, Type: { IsArray: true, ComponentType.IsObjectReference: true } })
         {
             return null;
         }
@@ -173,7 +173,7 @@ internal static class ExceptionStack
 
         ClrArray array = trace.AsArray();
         return trace.Type?.ComponentType is not { IsObjectReference: true } ? (array, false)
-            : array.Length > 0 && array.GetObjectValue(0) is { IsNull: false, IsArray: true } frames ? (frames.AsArray(), true)
+            : array.Length > 0 && array.GetObjectValue(0) is { IsValid: true, IsArray: true } frames ? (frames.AsArray(), true)
             : null;
     }
 

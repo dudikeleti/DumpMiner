@@ -323,8 +323,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   completes a `TaskCompletionSource` at the next event, were reported too.
 - An exception that went through a method that the program made as it ran, such as a
   compiled expression, was shown without a stack on .NET 9 and later. Many frameworks call
-  the program's code through such methods. A heap dump that .NET 8 writes on Windows had
-  `?.?` for one; its name is now read from the exception.
+  the program's code through such methods. A heap dump from Windows could have `?.?` for
+  one; its name is now read from the exception.
 - `stack` could show the line of the statement before the one that failed, or no line,
   for a `NullReferenceException` in optimized code: in 25 of 153 such crashes in the test
   programs. It took the method for one that waits for a call to return.

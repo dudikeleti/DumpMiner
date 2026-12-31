@@ -182,6 +182,15 @@ public sealed class ExceptionStackTests
         }
     }
 
+    /// <summary>Few exceptions go through a dynamic method, and .NET 8 has null in place of the array for the others.</summary>
+    [Theory]
+    [MemberData(nameof(CorpusCase.Ids), MemberType = typeof(CorpusCase))]
+    public void An_exception_keeps_no_name_for_what_is_no_dynamic_method(string id)
+    {
+        using DumpSession session = Open(id);
+        Assert.All(Exceptions(session), static e => Assert.Null(ExceptionStack.KeptMethod(e, 1)));
+    }
+
     // The runtime leaves some of the recorded frames out of its text, such as those that only throw an exception again.
     private static bool StackMatches(ExceptionDetail exception, JsonNode told)
     {

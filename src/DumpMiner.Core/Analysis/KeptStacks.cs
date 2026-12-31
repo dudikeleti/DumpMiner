@@ -56,14 +56,14 @@ internal static partial class KeptStacks
     public static int InnerExceptions(ClrException exception)
     {
         ClrObject obj = exception.Type.Heap.GetObject(exception.Address);
-        if (obj.TryReadObjectField("_innerExceptions", out ClrObject all) && all is { IsNull: false, IsArray: true })
+        if (obj.TryReadObjectField("_innerExceptions", out ClrObject all) && all is { IsValid: true, IsArray: true })
         {
             return all.AsArray().Length;
         }
 
         // .NET Framework keeps them in a ReadOnlyCollection over an array.
         return obj.TryReadObjectField("m_innerExceptions", out ClrObject view) && !view.IsNull
-            && view.TryReadObjectField("list", out ClrObject list) && list is { IsNull: false, IsArray: true }
+            && view.TryReadObjectField("list", out ClrObject list) && list is { IsValid: true, IsArray: true }
                 ? list.AsArray().Length
                 : exception.Inner is null ? 0 : 1;
     }
