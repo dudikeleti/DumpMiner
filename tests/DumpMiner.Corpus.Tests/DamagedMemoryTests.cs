@@ -23,6 +23,8 @@ public sealed class DamagedMemoryTests
 
     public static TheoryData<string> Leaks => Cases("event-handler-leak");
 
+    public static TheoryData<string> Comparisons => Cases("crash-comparisons-release");
+
     /// <summary>The heap is made of several, one for each processor.</summary>
     public static TheoryData<string> ServerHeaps => Cases("event-handler-leak-server-gc");
 
@@ -103,6 +105,30 @@ public sealed class DamagedMemoryTests
         Assert.StartsWith("Likely cause, not proven: ", report.Verdict.Text, StringComparison.Ordinal);
         Assert.Contains("part of the dump is damaged", report.Verdict.Text, StringComparison.Ordinal);
         Assert.Contains("copy the dump file again", report.Verdict.Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>How many objects of a type lack a value is not known where some of the objects are lost.</summary>
+    [Theory]
+    [MemberData(nameof(Comparisons))]
+    public void Objects_are_not_compared_when_some_of_the_heap_is_lost(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End) pages;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ulong[] objects = [.. dump.Runtime.Heap.Segments.MaxBy(static s => s.ObjectRange.Length)!.EnumerateObjects().Select(static o => o.Address)];
+            ulong middle = objects[objects.Length / 2];
+            pages = PagesOf(middle, middle + PageSize);
+        }
+
+        Assert.Equal(RuleOutcome.Found, Comparison(AnalysisOf(corpusCase.DumpPath, corpusCase)).Outcome);
+
+        RuleRun damaged = Comparison(Analyze(corpusCase, copy => DumpMemory.Zero(copy, pages.Start, pages.End)));
+
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (damaged.Outcome, damaged.ReasonCode));
+
+        static RuleRun Comparison(AnalysisReport report) => report.Rules.Single(static r => r.RuleId == "DM0015");
     }
 
     /// <summary>
