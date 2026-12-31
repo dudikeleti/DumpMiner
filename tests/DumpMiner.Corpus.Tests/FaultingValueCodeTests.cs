@@ -38,7 +38,7 @@ public sealed class FaultingValueCodeTests : FaultingValueChecks
                 File.Copy(path, copy);
                 DumpMemory.Hide(copy, away);
 
-                IReadOnlyList<CrashResult> crashes = Score(corpusCase, copy);
+                IReadOnlyList<CrashResult> crashes = Score(corpusCase, copy, OnlyWhatWasNull);
 
                 AssertSame(corpusCase, crashes);
                 if (path == corpusCase.DumpPath)
@@ -86,7 +86,7 @@ public sealed class FaultingValueCodeTests : FaultingValueChecks
             {
                 File.Copy(path, copy);
                 DumpMemory.Hide(copy, away);
-                AssertSame(corpusCase, Score(corpusCase, copy));
+                AssertSame(corpusCase, Score(corpusCase, copy, OnlyWhatWasNull));
             }
             finally
             {

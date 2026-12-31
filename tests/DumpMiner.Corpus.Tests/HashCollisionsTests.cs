@@ -19,6 +19,8 @@ public sealed class HashCollisionsTests
 
     public static TheoryData<string> CollidingCases => Cases($"{Colliding}struct-keys", $"{Colliding}hash-methods");
 
+    public static TheoryData<string> ComparerCases => Cases($"{Colliding}hash-methods");
+
     public static TheoryData<string> SpreadCases => Cases(Spread);
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
@@ -65,6 +67,60 @@ public sealed class HashCollisionsTests
 
         // The table that a thread works with comes first.
         Assert.Equal(report.Findings.Max(static f => f.Severity), report.Findings[0].Severity);
+    }
+
+    /// <summary>
+    /// A method that compares a table's keys can have the table's address among its own words, left there by the table's code.
+    /// Where the dump does not say which of them the method uses, as in many that Windows writes, the look-up is still that of
+    /// the method that called the table.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ComparerCases))]
+    public void A_method_that_compares_keys_is_not_the_one_that_looks_up(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Only a Linux core and a Windows minidump can be written to.");
+        var corpusCase = CorpusCase.Load(id);
+        JsonNode table = Assert.Single(corpusCase.Facts["tables"]!.AsArray(), static t => t!["thread"] is not null)!;
+        string[] named = [table["hashMethod"]!.GetValue<string>(), table["lookUp"]!.GetValue<string>()];
+
+        ulong address;
+        List<ulong> words = [];
+        using (OpenDump dump = corpusCase.Open())
+        {
+            address = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.RoutePlanning.RouteMap")).ReadObjectField("_vans").Address;
+            ulong home = (ulong)FrameReferences.HomeOfArguments(dump.Runtime.DataTarget.DataReader);
+            ClrStackFrame[] frames = [.. ThreadWalk.Frames(dump.Thread(table["thread"]!.GetValue<int>()))];
+            foreach ((ClrStackFrame frame, ClrStackFrame caller) in frames.Zip(frames.Skip(1)).Where(static f => f.First.Method?.Type.Name == "DumpMiner.Corpus.Scenarios.RoutePlanning.PlateComparer"))
+            {
+                // The last word of a frame is the address that it returns to.
+                for (ulong at = frame.StackPointer + home; at < caller.StackPointer - 8; at += 8)
+                {
+                    words.Add(at);
+                }
+            }
+        }
+
+        Assert.SkipWhen(words.Count == 0, "The thread stopped where it compares no keys.");
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            foreach (ulong at in words)
+            {
+                File.Copy(corpusCase.DumpPath, copy, overwrite: true);
+                DumpMemory.Write(copy, at, address);
+                if (OperatingSystem.IsLinux())
+                {
+                    DumpMemory.Hide(copy, FrameReferencesTests.GCInformation(corpusCase, start: true));
+                }
+
+                Finding finding = Assert.Single(Analyze(corpusCase, copy).Findings, f => f.Subjects.Contains(Subject.Field(table["field"]!.GetValue<string>())));
+                Assert.All(finding.Subjects.Where(static s => s.Kind == SubjectKind.Method), s => Assert.Contains(s.Id, named));
+            }
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
     }
 
     /// <summary>
@@ -141,6 +197,9 @@ public sealed class HashCollisionsTests
     {
         var corpusCase = CorpusCase.Load(id);
         facts = corpusCase.Facts;
-        return AnalysisRunner.CreateDefault().Analyze(corpusCase.DumpPath, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0109" } }, Cancellation);
+        return Analyze(corpusCase, corpusCase.DumpPath);
     }
+
+    private static AnalysisReport Analyze(CorpusCase corpusCase, string dump) =>
+        AnalysisRunner.CreateDefault().Analyze(dump, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0109" } }, Cancellation);
 }
