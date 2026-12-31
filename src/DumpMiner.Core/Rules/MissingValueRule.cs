@@ -43,8 +43,7 @@ internal sealed class MissingValueRule : IRule
             return RuleSupport.ValuesNotSearched(context) ?? (RuleResult)new RuledOut("No thread was throwing an exception for a null or a zero that a field of an object or an element of an array or a list held.");
         }
 
-        // The finding is how many of all objects lack the value, and a damaged heap has only some of them.
-        if ((context.HeapShortfall(HeapAccess.Objects) ?? context.Damage()) is { } shortfall)
+        if ((context.HeapShortfall(HeapAccess.Objects) ?? context.LostObjects()) is { } shortfall)
         {
             return shortfall;
         }

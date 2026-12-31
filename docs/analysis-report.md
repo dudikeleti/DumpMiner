@@ -381,7 +381,7 @@ looks endless without the thread that is about to end it. So when the heap or th
 are damaged, each finding of a rule that walks the heap has one level less confidence than
 in a whole dump, and `doubt` names what is lost. The findings of DM0010, DM0105 and DM0106,
 which say that something is not there, have low confidence in any damaged dump. DM0015
-gives none there, since it counts all objects of a type.
+gives none when objects are lost, since it counts all of a type.
 
 ## Verdict
 
