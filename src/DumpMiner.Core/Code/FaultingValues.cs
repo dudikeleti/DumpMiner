@@ -58,6 +58,7 @@ internal sealed class FaultingValues(DumpSession session, ClrRuntime runtime, So
         catch (Exception ex) when (ex is not OperationCanceledException && OutOfResources.What(ex) is null)
         {
             // A mistake in the search itself must not cost what the dump tells of this exception, and of all others.
+            Console.Error.WriteLine("RULEEX " + ex.ToString().ReplaceLineEndings(" | "));
             _errors.TryAdd(Hex.Address(exception.Address), ex.GetType().Name);
             return null;
         }

@@ -18,6 +18,7 @@ if (args[0] == "run")
         var ctx = new byte[1232]; bool got = m.GetThreadContext(t.OSThreadId, 0x10000F, ctx); ulong ip = BitConverter.ToUInt64(ctx, 0xF8), sp = BitConverter.ToUInt64(ctx, 0x98); var f = ThreadWalk.Frames(t).ToArray();
         var caller = (m as WalkContextReader)?.ManagedCaller(t.OSThreadId); var native = rt.DataTarget.EnumerateModules().FirstOrDefault(x => ip >= x.ImageBase && ip < x.ImageBase + (ulong)x.ImageSize);
         Console.WriteLine($"thread {t.ManagedThreadId} state {t.State} gc {t.GCMode} context {got} ip {H(ip)} in {(native is null ? "no module" : Path.GetFileName(native.FileName))} code {dac.MethodAt(ip) is not null} caller {caller} frames {f.Length}: {string.Join(" < ", f.Take(6).Select(x => x.Method?.Name ?? x.FrameName ?? x.Kind.ToString()))}{(f.Length == 0 ? (t.ManagedThreadId > 3 ? " <<<< EMPTY" : " empty") : "")}");
+        var near = new byte[48]; int got48 = m.Read(ip - 24, near); Console.WriteLine($"   code at ip: {Code(ip)} bytes {got48} {Convert.ToHexString(near)} code versions of the program's {string.Join(" ", rt.EnumerateModules().Where(x => x.Name?.Contains("DumpMiner.Corpus.dll") == true).SelectMany(x => x.EnumerateTypeDefToMethodTableMap()).Select(x => rt.GetTypeByMethodTable(x.MethodTable)).Where(x => x?.Name?.Contains("RouteKey") == true || x?.Name?.Contains("HashCollisions") == true || x?.Name?.Contains("TravelTimes") == true).SelectMany(x => x.Methods).Select(x => (x, v: dac.CodeVersions(x.MethodDesc))).Where(x => x.v is { Count: > 0 }).Select(x => $"{x.x.Name}={string.Join("/", x.v.Select(c => $"{H(c.Start)}:{c.Tier}"))}"))}");
         if (f.Length == 0) { for (ulong q = sp; q < sp + 0x1800; q += 8) if (m.ReadPointer(q, out ulong w) && rt.GetMethodByInstructionPointer(w) is { } x) Console.WriteLine($"   +{q - sp:x} {H(w)} {x.Signature}"); }
     }
 if (args[0] == "inner")
@@ -28,9 +29,33 @@ if (args[0] == "inner")
             foreach (var f in ExceptionStack.Frames(e).Take(6))
             {
                 ulong ip = f.InstructionPointer, d = ExceptionStack.MethodDescOf(rec, ip, f.StackPointer); var x = d == 0 ? null : rt.GetMethodByHandle(d); var h = dac.CodeHeaderAt(ip); var v = d == 0 ? null : dac.CodeVersions(d);
-                Console.WriteLine($"   ip {H(ip)} clrmd {f.Method?.Name ?? "-"} desc {H(d)} {x?.Name} now {H(x?.NativeCode ?? 0)} byte {m.Read(ip, out byte _)} header {(h is null ? "NONE" : $"{H(h.Start)}+{h.Size:x}")} il {dac.IlOffset(ip)?.ToString() ?? "NONE"} versions {string.Join(" ", (v ?? []).Select(c => $"{H(c.Start)}:{c.Tier}"))} map {Map(ip)}");
+                Console.WriteLine($"   ip {H(ip)} clrmd {f.Method?.Name ?? "-"} desc {H(d)} {x?.Name} now {H(x?.NativeCode ?? 0)} byte {m.Read(ip, out byte _)} header {(h is null ? "NONE" : $"{H(h.Start)}+{h.Size:x}")} il {dac.IlOffset(ip)?.ToString() ?? "NONE"} versions {string.Join(" ", (v ?? []).Select(c => $"{H(c.Start)}:{c.Tier}"))} map {Map(ip)} code {Code(ip)}");
             }
         }
+string Code(ulong ip)
+{
+    foreach (var j in rt.EnumerateJitManagers())
+    {
+        ulong first = Enumerable.Range(0, 64).Select(i => m.ReadPointer(j.Address + (ulong)i * 8)).FirstOrDefault(p => p != 0 && j.EnumerateNativeHeaps().Any(n => m.ReadPointer(p + 0x10) is var s && s >= n.MemoryRange.Start && s - n.MemoryRange.Start < 0x1000));
+        for (ulong h = first; h != 0; h = m.ReadPointer(h))
+        {
+            ulong b = m.ReadPointer(h + 0x20), end = m.ReadPointer(h + 0x18), map = m.ReadPointer(h + 0x28);
+            if (ip < b || ip >= end) continue;
+            long bucket = (long)((ip - b) / 32); int pos = (int)(ip - b) % 32;
+            for (long k = bucket; k >= 0 && k > bucket - 4096; k--)
+            {
+                if (!m.Read(map + (ulong)(k / 8) * 4, out uint w)) return $"word of {H(b + (ulong)k * 32)} is missing";
+                uint nib = (w >> (28 - (int)(k % 8) * 4)) & 15; if (nib == 0 || k == bucket && (nib - 1) * 4 > pos) continue;
+                ulong start = b + (ulong)k * 32 + (nib - 1) * 4; string head = W(start - 8);
+                if (head == "-") return $"start {H(start)} header cell MISSING, code there {m.Read(start, out byte _)}, first missing byte {Enumerable.Range(0, 4096).FirstOrDefault(i => !m.Read(start + (ulong)i, out byte _), -1):x}";
+                ulong real = m.ReadPointer(start - 8); ulong gc = m.ReadPointer(real + 16);
+                return $"start {H(start)} header {head}: debug {W(real)} eh {W(real + 8)} gc {W(real + 16)} -> {W(gc)} method {W(real + 24)} -> {rt.GetMethodByHandle(m.ReadPointer(real + 24))?.Name}";
+            }
+            return "no start";
+        }
+    }
+    return "no heap";
+}
 string Map(ulong ip)
 {
     foreach (var j in rt.EnumerateJitManagers())

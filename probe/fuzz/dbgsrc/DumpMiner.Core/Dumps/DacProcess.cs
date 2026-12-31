@@ -24,6 +24,12 @@ namespace DumpMiner.Dumps;
 /// </remarks>
 internal sealed unsafe class DacProcess : IDisposable
 {
+    /// <summary>What the runtime's map has for the instructions that set up a method's part of the stack.</summary>
+    public const int Prolog = -2;
+
+    /// <summary>What the runtime's map has for the instructions that take a method's part of the stack down.</summary>
+    public const int Epilog = -3;
+
     private const int S_OK = 0;
     private const int E_FAIL = unchecked((int)0x80004005);
     private const int E_NOTIMPL = unchecked((int)0x80004001);
@@ -238,7 +244,7 @@ internal sealed unsafe class DacProcess : IDisposable
     /// </summary>
     public static IEnumerable<(ClrElementType Kind, ulong MethodTable)> BasicTypesOf(ClrRuntime runtime)
     {
-        foreach ((ulong type, _) in runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap())
+        foreach ((ulong type, _) in runtime.CoreLibrary?.EnumerateTypeDefToMethodTableMap() ?? [])
         {
             if (runtime.GetTypeByMethodTable(type) is { IsPrimitive: true, IsEnum: false, ElementType: var kind })
             {
@@ -386,8 +392,8 @@ internal sealed unsafe class DacProcess : IDisposable
             }
         }
 
-        // The last entry has no end. Older libraries give it for the bytes after its start only when it is an epilog.
-        if (IlOffsets(instance, map[^1].Start, 1) is [var (_, last)] && last == map[^1].Offset)
+        // The last entry has no end: it is of all bytes from its start on, as the library says when it is asked about one of them.
+        if (map[^1].End <= map[^1].Start)
         {
             map[^1] = map[^1] with { End = ulong.MaxValue };
         }
@@ -405,6 +411,8 @@ internal sealed unsafe class DacProcess : IDisposable
         return found;
     }
 
+    // Empty when the library does not know the code of each byte: a heap dump of Windows and a minidump hold what tells it the
+    // method of an address only for the 256 bytes around a frame's stop, and the map would seem to change where that ends.
     private static List<(ulong Start, int Offset)> IlOffsets(nint instance, ulong start, ulong size)
     {
         List<(ulong Start, int Offset)> found = [];
@@ -413,8 +421,13 @@ internal sealed unsafe class DacProcess : IDisposable
         {
             uint count;
             uint offset;
-            if (((delegate* unmanaged<nint, ulong, uint, uint*, uint*, int>)methods[GetILOffsetsByAddress])(instance, address, 1, &count, &offset) == S_OK && count >= 1
-                && (found.Count == 0 || found[^1].Offset != (int)offset))
+            int status = ((delegate* unmanaged<nint, ulong, uint, uint*, uint*, int>)methods[GetILOffsetsByAddress])(instance, address, 1, &count, &offset);
+            if (status is not (S_OK or E_NOINTERFACE))
+            {
+                return [];
+            }
+
+            if (status == S_OK && count >= 1 && (found.Count == 0 || found[^1].Offset != (int)offset))
             {
                 found.Add((address, (int)offset));
             }

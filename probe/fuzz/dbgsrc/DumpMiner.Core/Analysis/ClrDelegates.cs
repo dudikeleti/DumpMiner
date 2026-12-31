@@ -152,14 +152,16 @@ internal static class ClrDelegates
             && recorded is { IsValid: true, Type.DisplayName: DynamicMethodType })
         {
             bool? isStatic = recorded.TryReadField("_attributes", out int attributes) ? ((MethodAttributes)attributes & MethodAttributes.Static) != 0 : null;
-            // Read as an object: ClrMD can describe the field without its type, as from a Windows dump of .NET 10, and
-            // ReadStringField then refuses it.
-            string? name = recorded.TryReadObjectField("_name", out ClrObject text) && text.Type?.IsString == true ? text.AsString(MaxDynamicMethodName) : null;
-            return (recorded, name, isStatic);
+            return (recorded, DynamicMethodName(recorded), isStatic);
         }
 
         return (null, null, null);
     }
+
+    /// <summary>The name that a <c>System.Reflection.Emit.DynamicMethod</c> keeps, at most <see cref="MaxDynamicMethodName"/> characters; null when it is not read.</summary>
+    // Read as an object: ClrMD can describe the field without its type, as from a Windows dump of .NET 10, and ReadStringField then refuses it.
+    internal static string? DynamicMethodName(ClrObject method) =>
+        method.TryReadObjectField("_name", out ClrObject text) && text.Type?.IsString == true ? text.AsString(MaxDynamicMethodName) : null;
 
     private const int MaxDynamicMethodName = 256;
     private const string DynamicMethodType = "System.Reflection.Emit.DynamicMethod";
