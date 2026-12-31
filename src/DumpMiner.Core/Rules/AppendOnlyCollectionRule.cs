@@ -444,7 +444,7 @@ internal sealed class AppendOnlyCollectionRule : IRule
     private static IEnumerable<Subject> SubjectsOf(Held holder, HeapCollection collection) =>
         [
             .. holder.Place is { Subject: { Kind: not SubjectKind.Field } subject } ? [subject, .. FieldSubjects(null, collection.Root)] : FieldSubjects(holder.Field, collection.Root),
-            .. holder.Place is { IsAmongOthers: true } place ? ProgramPlace.TypeIn(holder.TypeName, place) : [],
+            .. holder is { Place: null, Field: not null } ? [] : ProgramPlace.TypeIn(holder.TypeName, holder.Place),
         ];
 
     /// <param name="Collection">A collection nothing was ever removed from.</param>

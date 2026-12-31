@@ -383,6 +383,9 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - In a damaged dump that lacks the runtime's record of a type, no object of the type can be
   read, nor what only such objects hold. The reports of the heap were still called complete,
   so a leak of such objects was ruled out. They are partial now, as with other damage.
+- When only a GC handle led to a collection, DM0101 named the collection's type in its
+  message but not among the finding's subjects. DumpMiner looks there for the names that
+  it hides from a model when they read like instructions.
 - The desktop app's Async calls, in the plain view, counts a call that many
   chains lead to once, and names a thread that blocks on it once. With 100 calls
   under one `Task.WhenAll`, it said "100 of them" of the `Task.WhenAll` and of
