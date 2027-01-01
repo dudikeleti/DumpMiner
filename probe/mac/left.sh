@@ -9,7 +9,7 @@ for round in 1 2 3; do
     n=$(basename "$(dirname "$d")"); e="$RUNNER_TEMP/r.err"
     dotnet $cli analyze "$d" --json > "$RUNNER_TEMP/r.json" 2> "$e"; x=$?
     echo "R$round $n exit $x $(grep -c 'THROW LEFT' "$e") left, $(grep -c 'THROW SHORT' "$e") short, $(grep -c '^ROOTS' "$e") roots $(grep -oE 'analysis engine[^.]*' "$RUNNER_TEMP/r.json" "$e" | head -1 | cut -c1-120)"
-    grep 'THROW threads' "$e" | cut -c1-300 | head -3
+    grep -E 'THROW (threads|first)' "$e" | cut -c1-900 | head -4
     grep -E 'THROW (LEFT|SHORT)' "$e" | sort -u | head -4 | cut -c1-500
     grep -n '^ROOTS.*:False' "$e" | head -3 | cut -c1-300
     grep -E '^ROOTS' "$e" | tail -3 | cut -c1-400

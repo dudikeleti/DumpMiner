@@ -86,6 +86,8 @@ internal sealed class ThrowRegisters
         if (Environment.GetEnvironmentVariable("THROWDIAG") is not null)
         {
             Console.Error.WriteLine($"THROW threads {runtime.Threads.Length} alive {runtime.Threads.Count(static t => t.IsAlive)} lost {lostStacks.Count} frames {frames.Count} place {found?._start:x} count {values.Count} version {runtime.ClrInfo.Version} file {DumpSession.ProductVersion(runtime.ClrInfo.ModuleInfo.FileName)}");
+            ulong[] first = GC.AllocateUninitializedArray<ulong>(Math.Max(values.Count, 1), pinned: true);
+            Console.Error.WriteLine($"THROW first {AddressOf(first):x} held {HoldsAny(dump, AddressOf(first), (ulong)first.Length * sizeof(ulong))} segments {string.Join(' ', runtime.Heap.Segments.Select(static g => $"{g.Kind}:{g.Start:x}-{g.CommittedMemory.End:x}").Take(12))} of {runtime.Heap.Segments.Length}");
             foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
             {
                 foreach (ulong frame in DacProcess.RuntimeFrames(runtime, [thread], FrameName))
