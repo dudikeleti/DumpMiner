@@ -14,7 +14,7 @@ namespace DumpMiner.Dumps;
 /// crashes the process that asked, as SOS's <c>gcroot</c> does, or reports what happens to be there. .NET 11's library reads
 /// them from the dump. For the earlier ones, the frame is read with addresses in this process, where the registers' values are.
 /// </summary>
-internal sealed class ThrowRegisters
+internal sealed unsafe class ThrowRegisters
 {
     // The frame starts with its kind, the next frame and the return address. The pointers come next, and then a CONTEXT.
     private const int ReturnAddressOffset = 2 * sizeof(ulong);
@@ -33,14 +33,18 @@ internal sealed class ThrowRegisters
 
     private readonly Dictionary<ulong, int> _frames;
     private readonly int[] _slots;
-    private readonly ArraySegment<ulong> _values;
-    private readonly ulong _start;
+    private readonly ulong* _place;
+    private readonly ulong* _values;
+    private readonly int _count;
 
-    private ThrowRegisters(Dictionary<ulong, int> frames, int[] slots, ArraySegment<ulong> values)
+    private ThrowRegisters(Dictionary<ulong, int> frames, int[] slots, IDataReader dump, List<ulong> values)
     {
-        (_frames, _slots, _values) = (frames, slots, values);
-        _start = AddressOf(values);
+        (_frames, _slots, _count) = (frames, slots, values.Count);
+        _place = PlaceFor(dump, values.Count, out _values);
+        CollectionsMarshal.AsSpan(values).CopyTo(new Span<ulong>(_values, _count));
     }
+
+    ~ThrowRegisters() => NativeMemory.Free(_place);
 
     /// <summary>The name of the runtime's frame below the code that threw an exception.</summary>
     public const string FrameName = "SoftwareExceptionFrame";
@@ -79,19 +83,18 @@ internal sealed class ThrowRegisters
             }
         }
 
-        return frames.Count > 0 && CopyOutside(dump, values) is { } copy ? new ThrowRegisters(frames, slots, copy) : null;
+        return frames.Count > 0 ? new ThrowRegisters(frames, slots, dump, values) : null;
     }
 
     /// <summary>Reads the memory of <paramref name="dump"/>, and the values that the frames' pointers lead to.</summary>
     public int Read(IDataReader dump, ulong address, Span<byte> buffer)
     {
-        ReadOnlySpan<byte> values = MemoryMarshal.AsBytes(_values.AsSpan());
-        if (address >= _start && address - _start < (ulong)values.Length)
+        // It reads each value by itself. What else the dump holds there is the dump's, if it does (see PlaceFor).
+        ulong offset = address - (ulong)_values;
+        if (buffer.Length == sizeof(ulong) && address >= (ulong)_values && offset < (ulong)_count * sizeof(ulong) && offset % sizeof(ulong) == 0)
         {
-            values = values[(int)(address - _start)..];
-            int length = Math.Min(values.Length, buffer.Length);
-            values[..length].CopyTo(buffer);
-            return length;
+            MemoryMarshal.Write(buffer, _values[offset / sizeof(ulong)]);
+            return sizeof(ulong);
         }
 
         int read = dump.Read(address, buffer);
@@ -100,7 +103,7 @@ internal sealed class ThrowRegisters
         {
             for (int i = 0; i < _slots.Length; i++)
             {
-                MemoryMarshal.Write(buffer[(PointersOffset + _slots[i] * sizeof(ulong))..], _start + (ulong)(first + i) * sizeof(ulong));
+                MemoryMarshal.Write(buffer[(PointersOffset + _slots[i] * sizeof(ulong))..], (ulong)(_values + first + i));
             }
         }
 
@@ -146,31 +149,39 @@ internal sealed class ThrowRegisters
             && dump.ReadPointer(context + (ulong)(firstSlot + slot * sizeof(ulong)), out value);
     }
 
-    // The library also reads the values as if from the dump, so they have to be where the dump holds nothing. The process that
-    // it was written of can have had its heap where this one has it.
-    private static ArraySegment<ulong>? CopyOutside(IDataReader dump, List<ulong> values)
+    // The library also reads the values as if from the dump, so they are best where the dump holds nothing. The heap of the GC
+    // is no such place: on macOS, two processes often have theirs at the same address. Where all places tried are taken, the
+    // last one is used all the same, since without one the library ends this process.
+    private static ulong* PlaceFor(IDataReader dump, int count, out ulong* values)
     {
-        List<ulong[]> taken = [];
-        for (int length = values.Count; ; length *= 8)
+        List<nint> taken = [];
+        try
         {
-            ulong[] place = GC.AllocateUninitializedArray<ulong>(length, pinned: true);
-            for (int first = 0; first + values.Count <= length; first += PageSize / sizeof(ulong))
+            for (int length = count; ; length *= 8)
             {
-                var part = new ArraySegment<ulong>(place, first, values.Count);
-                if (!HoldsAny(dump, AddressOf(part), (ulong)values.Count * sizeof(ulong)))
+                ulong* place = (ulong*)NativeMemory.Alloc((nuint)length, sizeof(ulong));
+                for (int first = 0; first + count <= length; first += PageSize / sizeof(ulong))
                 {
-                    values.CopyTo(place, first);
-                    return part;
+                    values = place + first;
+                    if (!HoldsAny(dump, (ulong)values, (ulong)count * sizeof(ulong)))
+                    {
+                        return place;
+                    }
                 }
-            }
 
-            if (length > LargestPlace / sizeof(ulong))
-            {
-                return null;
-            }
+                if (length > LargestPlace / sizeof(ulong))
+                {
+                    values = place;
+                    return place;
+                }
 
-            // Kept until the search ends, so that the next one is elsewhere.
-            taken.Add(place);
+                // Kept until the search ends, so that the next one is elsewhere.
+                taken.Add((nint)place);
+            }
+        }
+        finally
+        {
+            taken.ForEach(static p => NativeMemory.Free((void*)p));
         }
     }
 
@@ -186,6 +197,4 @@ internal sealed class ThrowRegisters
 
         return dump.Read(start + length - 1, out byte _);
     }
-
-    private static ulong AddressOf(ArraySegment<ulong> pinned) => (ulong)Marshal.UnsafeAddrOfPinnedArrayElement(pinned.Array!, pinned.Offset);
 }

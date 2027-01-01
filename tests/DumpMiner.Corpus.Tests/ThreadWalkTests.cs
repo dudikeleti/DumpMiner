@@ -218,14 +218,14 @@ public sealed class ThreadWalkTests
         static (_, frames) => Zeroed([.. frames.SelectMany(static f => Enumerable.Range(0, 32).Select(i => f + (ulong)(3 + i) * sizeof(ulong)))]),
         static _ => { });
 
-    // The process that the dump was written of can have had its heap where this one has it.
+    // The process that the dump was written of can have had its memory where this one has it, and a large heap everywhere near it.
     [Theory]
     [MemberData(nameof(Crashes))]
-    public void The_registers_of_a_throw_are_put_where_the_dump_holds_nothing(string id) => AssertThrowIsReadWithout(
+    public void The_registers_of_a_throw_are_read_where_the_dump_holds_something_too(string id) => AssertThrowIsReadWithout(
         CorpusCase.Load(id),
         static (_, _) => static copy =>
         {
-            const ulong Region = 4 * 1024 * 1024;
+            const ulong Region = 1UL << 40;
             ulong here = (ulong)Marshal.UnsafeAddrOfPinnedArrayElement(GC.AllocateUninitializedArray<ulong>(1, pinned: true), 0);
             DumpMemory.AddZeros(copy, here & ~(Region - 1), (here | (Region - 1)) + 1);
         },
