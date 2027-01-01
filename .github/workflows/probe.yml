@@ -10,32 +10,170 @@ permissions:
 env:
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
+  XUNIT_PRINT_MAX_STRING_LENGTH: 0
 
 jobs:
-  mac:
-    runs-on: macos-latest
-    timeout-minutes: 60
+  older:
+    name: ${{ matrix.what }} ${{ matrix.part }} ${{ matrix.os }} ${{ matrix.set }}
+    runs-on: ${{ matrix.os || 'windows-latest' }}
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '1/5' }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '2/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '1/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '2/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '5/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '3/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '5/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '3/5' }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '3/5' }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '4/5' }
+          - { what: ask, part: net8.0, os: ubuntu-latest, set: '5/5' }
+          - { what: ask, part: net10.0, os: ubuntu-latest, set: '4/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '1/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '2/5' }
+          - { what: ask, part: net11.0, os: ubuntu-latest, set: '4/5' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
-      - name: Build
+          dotnet-version: 10.0.x
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: |
+            8.0.x
+            9.0.x
+      - run: dotnet restore --locked-mode
+      - run: dotnet build --no-restore --configuration Release
+      - name: Run tests on a few cases
+        if: matrix.what == 'tests'
+        shell: bash
         run: |
-          dotnet build --configuration Release --framework net11.0 corpus/DumpMiner.Corpus -v q -p:RunAnalyzers=false 2>&1 | tail -3
-          dotnet build --configuration Release tests/DumpMiner.Cli.Tests -v q -p:RunAnalyzers=false 2>&1 | tail -3
-          dotnet build --configuration Release tests/DumpMiner.Corpus.Tests -v q -p:RunAnalyzers=false 2>&1 | tail -3
-      - name: Dumps
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework ${{ matrix.part }} --scenario ${{ matrix.set }} | cut -c1-120
+          DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method "${{ matrix.filter }}" --output Detailed --no-progress 2>&1 | cut -c1-400 | tail -60
+      - name: Count the objects of a scenario that a minidump holds
+        if: matrix.what == 'pages'
+        shell: bash
         run: |
-          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/c" --framework net11.0 --scenario deadlock-three-way --scenario finalizer-lock-wait --scenario batch-in-progress --scenario deadlock --scenario threading-lock-deadlock --scenario deadlock-mixed-waits --scenario missing-library-crash 2>&1 | tail -8
-      - name: What the library answers
+          for r in 1 2 3 4 5 6 7 8; do for f in net10.0 net11.0; do
+            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework $f --scenario finalizer-socket-answer slow-finalizer > "$RUNNER_TEMP/g.txt"
+            DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method "*.Minidump_variant_has_the_threads_but_not_the_heap" --no-progress > "$RUNNER_TEMP/o.txt" 2>&1 || true
+            grep -E "Scenario objects|total:|failed:" "$RUNNER_TEMP/o.txt" | cut -c1-200 || true
+            rm -r "$RUNNER_TEMP/t"
+          done; done
+      - name: Show what Windows writes
+        if: matrix.what == 'win'
+        shell: bash
         run: |
-          dac=$(ls -d "$DOTNET_ROOT"/shared/Microsoft.NETCore.App/11*/ | tail -1)libmscordaccore.dylib; ls -l "$dac"
-          mkdir "$RUNNER_TEMP/d"; cp probe/mac/sync.cs "$RUNNER_TEMP/d/"; cd "$RUNNER_TEMP/d"
-          dotnet run sync.cs "$dac" "$RUNNER_TEMP"/c/deadlock*/dump.dmp "$RUNNER_TEMP"/c/batch*/dump.dmp 2>&1 | cut -c1-300 | head -40
-        continue-on-error: true
-      - name: Tests
+          dotnet build probe/win -c Release -o "$RUNNER_TEMP/l" -v q 2>&1 | grep -E " error |Elapsed" | head -3
+          g() { dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/$1" --framework ${{ matrix.part }} --scenario "${@:2}" | cut -c1-120; }
+          w() { echo "## $1 $2 $3"; dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" $1 "$RUNNER_TEMP/$2/$3.${{ matrix.part }}/dump.dmp" 2>&1 | cut -c1-2500; }
+          g a logged-exceptions failed-tasks-crash colliding-struct-keys; w exceptions a logged-exceptions | grep "clrmd -" | head -20; w inner a failed-tasks-crash; w run a colliding-struct-keys 0
+          bash probe/win/loop.sh ${{ matrix.part }} 1800
+      - name: Make one dump again and again
+        if: matrix.what == 'hold'
+        shell: bash
         run: |
-          export DUMPMINER_CORPUS="$RUNNER_TEMP/c"
-          dotnet tests/DumpMiner.Cli.Tests/bin/Release/net11.0/DumpMiner.Cli.Tests.dll -class "*.LocksCommandTests" -class "*.HeapHealthCommandTests" -class "*.StackCommandTests" 2>&1 | grep -v SKIP | tail -40 | cut -c1-300
-          dotnet tests/DumpMiner.Corpus.Tests/bin/Release/net11.0/DumpMiner.Corpus.Tests.dll -class "*.HeapVerificationTests" -class "*.AnalysisTests" -class "*.ThreadRuleTests" -class "*.HeapRuleTests" -class "*.ThreadPoolStateTests" 2>&1 | grep -v SKIP | tail -60 | cut -c1-400
+          dotnet build probe/win -c Release -o "$RUNNER_TEMP/l" -v q 2>&1 | grep -E " error |Elapsed" | head -3
+          bash probe/win/hold.sh ${{ matrix.part }} 1800 ${{ matrix.set }}
+      - name: Compare the code of a program of .NET Framework
+        if: matrix.what == 'fw'
+        shell: bash
+        run: |
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/f" --framework net48 --scenario idle | cut -c1-120
+          DUMPMINER_CORPUS="$RUNNER_TEMP/f" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-class "*.MemberUsageReportTests" --filter-class "*.MemberUsageTests"
+      - name: Compare runs of the hot shapes
+        if: matrix.what == 'hot'
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/j"; end=$((SECONDS+1200)); n=0
+          while [ $SECONDS -lt $end ] && [ $n -lt 14 ]; do n=$((n+1)); for f in net11.0 net11.0-runtime-async; do
+            dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/h" --framework $f --scenario crash-shapes-hot | cut -c1-200
+            dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll analyze "$RUNNER_TEMP/h/crash-shapes-hot.$f/dump.dmp" --rule DM0001 --rule DM0015 --rule DM0016 --format json > "$RUNNER_TEMP/j/$f.$n.json"
+            rm -r "$RUNNER_TEMP/h"
+          done; done
+          python3 probe/hot/cmp.py "$RUNNER_TEMP/j"
+      - name: Ask about random addresses
+        if: matrix.what == 'ask'
+        shell: bash
+        run: bash probe/ask/run.sh ${{ matrix.part }} ${{ matrix.set }} 120 1232
+      - name: Run random crashes
+        if: matrix.what == 'fuzz'
+        shell: bash
+        run: bash probe/fuzz/run.sh ${{ matrix.rounds }}
+      - name: Compare engines
+        if: matrix.what == 'progs'
+        shell: bash
+        run: bash probe/fuzz/progs.sh ${{ matrix.args }}
+      - name: Show what the finder saw
+        if: matrix.what == 'seen'
+        shell: bash
+        run: bash probe/fuzz/look.sh ${{ matrix.args }}
+      - name: Make the same dump again and again
+        if: matrix.what == 'rep'
+        shell: bash
+        run: bash probe/rep/run.sh ${{ matrix.args }}
+      - name: Show the waits
+        if: matrix.what == 'waits'
+        shell: bash
+        run: |
+          dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/w" --framework ${{ matrix.part }} --scenario deadlock-through-signals
+          dotnet build probe/waits -c Release -o "$RUNNER_TEMP/l" -v q
+          dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/w/deadlock-through-signals.${{ matrix.part }}/dump.dmp"
+      - name: Generate what to look at
+        if: matrix.what == 'look'
+        shell: bash
+        run: |
+          g() { dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/look$1" --framework $2 --scenario ${@:3}; }
+          dotnet build probe/look -c Release -o "$RUNNER_TEMP/l" -v q
+          end=$((SECONDS+900)); n=0; while [ $SECONDS -lt $end ]; do n=$((n+1)); g $n net8.0 finalizer-short-call finalizer-native-sleep > /dev/null; for c in finalizer-short-call finalizer-native-sleep; do dotnet "$RUNNER_TEMP/l/DumpMiner.Corpus.Tests.dll" "$RUNNER_TEMP/look$n/$c.net8.0/dump.dmp" caller > o.txt 2>&1; if grep -q "  last " o.txt || ! grep -q "^caller" o.txt || [ $n = 1 ]; then echo "#### $c $n"; tr -d '\r' < o.txt | cut -c1-900; fi; done; rm -r "$RUNNER_TEMP/look$n"; done; echo "#### dumps $n"
+      - name: Look at one program
+        if: matrix.what == 'program'
+        shell: bash
+        run: |
+          set +e
+          dotnet build probe/values -c Release -o "$RUNNER_TEMP/v" -v q
+          for f in net8.0 net10.0; do
+            dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/p" --framework $f --scenario crash-programs-optimized
+            for d in "$RUNNER_TEMP/p/crash-programs-optimized.$f/"*.dmp; do echo "#### $f $(basename "$d")"; ONLY=InvoiceMailer dotnet "$RUNNER_TEMP/v/DumpMiner.Corpus.Tests.dll" "$d" 2>&1 | tr -d '\r' | cut -c1-900; done
+          done
+      - name: Generate the corpus
+        if: matrix.what == 'corpus'
+        shell: bash
+        run: |
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 -- generate --out "$RUNNER_TEMP/corpus" --framework net8.0
+          df -h "$RUNNER_TEMP"
+      - name: Test the corpus
+        if: matrix.what == 'corpus' && !cancelled()
+        run: dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/corpus
+      - name: Generate the crashes
+        if: matrix.what == 'crashes'
+        run: >-
+          dotnet run --project corpus/DumpMiner.Corpus --no-build --configuration Release --framework net11.0 --
+          generate --out "${{ runner.temp }}/crashes" --framework ${{ matrix.part }} ${{ matrix.part == 'net11.0' && 'net11.0-runtime-async' || '' }} --scenario ${{ matrix.set == 'moved' && 'crash-shapes-debug-moved crash-shapes-release-moved crash-shapes-optimized-moved crash-shapes-hot-moved' || 'crash-programs-debug crash-programs-release crash-programs-optimized crash-programs-hot crash-comparisons-debug crash-comparisons-release crash-comparisons-optimized crash-comparisons-hot crash-usages-debug crash-usages-release crash-usages-optimized crash-usages-hot crash-shapes-debug crash-shapes-release crash-shapes-optimized crash-shapes-hot crashed-debug-order-discount crashed-release-batch-number crashed-optimized-report-mailer-guard' }}
+      - name: Test the crashes
+        if: matrix.what == 'crashes' && !cancelled()
+        run: >-
+          dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
+          --filter-class "*.FaultingValueTests" --filter-class "*.FaultingValueCodeTests" --filter-class "*.FaultingValueGapTests" --filter-class "*.ExceptionStackTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests" --filter-class "*.ThreadWalkTests" --filter-class "*.MethodTableCheckTests" --filter-class "*.CrashFrameTests"
+        env:
+          DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
+      - name: Shares by kind
+        if: always() && matrix.what == 'crashes'
+        shell: bash
+        run: sort "$RUNNER_TEMP/floors.txt" | sed 's/^/FLOOR /' || true
+      - name: Measure
+        if: matrix.what == 'crashes' && !cancelled()
+        shell: bash
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/crashes" --format json > "$RUNNER_TEMP/eval.json" || true; jq -r -f probe/sums.jq "$RUNNER_TEMP/eval.json"
+      - name: Measure the corpus
+        if: matrix.what == 'corpus' && !cancelled()
+        shell: bash
+        run: dotnet src/DumpMiner.Cli/bin/Release/net11.0/dumpminer.dll eval "$RUNNER_TEMP/corpus" --format json > "$RUNNER_TEMP/eval.json" || true; jq -r -f probe/sums.jq "$RUNNER_TEMP/eval.json"
