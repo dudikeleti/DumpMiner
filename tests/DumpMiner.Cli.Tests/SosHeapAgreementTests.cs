@@ -5,6 +5,8 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Cli;
 
@@ -58,7 +60,7 @@ public sealed partial class SosAgreementTests
         Assert.Equal(objects, tally.Live.Count + tally.Dead.Count + tally.Free.Count);
         Assert.Equal(bytes, tally.Live.Bytes + tally.Dead.Bytes + tally.Free.Bytes);
 
-        AssertLiveToBoth(all, outputs[1]);
+        AssertLiveToBoth(all, outputs[1], dump);
         Assert.Equal(live.Types!.Items.Sum(t => t.Count), all.Types!.Items.Sum(t => t.Live!.Count));
         Assert.All(all.Types.Items, t => Assert.Equal(t.Count, t.Live!.Count + t.Dead!.Count));
 
@@ -334,7 +336,7 @@ public sealed partial class SosAgreementTests
 
     // dumpheap -stat -live: SOS does not follow thread-static fields, so an object only one reaches is dead to it and live
     // here. Every method table has at least as many live objects here, and as many live and dead together.
-    private static void AssertLiveToBoth(TypeReport report, string output)
+    private static void AssertLiveToBoth(TypeReport report, string output, string dump)
     {
         Dictionary<ulong, LiveType> byTable = report.Types!.Items.ToDictionary(t => Address(t.MethodTable!));
         // The runtime keeps thread-static fields in arrays of Object, which SOS counts as live objects. Here each field is a
@@ -342,12 +344,40 @@ public sealed partial class SosAgreementTests
         // SOS also takes the weak handles that the runtime has to the types of an assembly it can unload for roots, so what
         // is left of a load context that nothing holds is live to it: of each type, at most one object for each context.
         int dropped = report.Types.Items.Where(static t => t.Type == "System.Reflection.LoaderAllocator").Sum(static t => (int)(t.Count - t.Live!.Count));
+        var misread = new Lazy<Dictionary<ulong, int>>(() => ReachedThroughVariables(dump));
         string[] missed = [.. SosStatistics(output)
             .Where(r => r.Name is not ("Free" or "System.Object[]"))
             .Select(r => (Sos: r, Live: byTable[r.Table].Live!))
-            .Where(r => r.Live.Count < r.Sos.Count - dropped || (r.Live.Bytes < r.Sos.Bytes && r.Live.Count >= r.Sos.Count))
+            .Where(r => (r.Sos.Count - r.Live.Count > dropped && r.Sos.Count - r.Live.Count > dropped + misread.Value.GetValueOrDefault(r.Sos.Table))
+                || (r.Live.Bytes < r.Sos.Bytes && r.Live.Count >= r.Sos.Count))
             .Select(static r => $"{r.Sos.Name} ({r.Sos.Table:x}): SOS {r.Sos.Count} live objects of {r.Sos.Bytes} bytes, DumpMiner {r.Live.Count} of {r.Live.Bytes}.")];
         Assert.True(missed.Length == 0, string.Join('\n', missed));
+    }
+
+    // The objects of each method table that SOS can take for live because a method has a variable of its caller by reference:
+    // SOS reads what the variable holds as an address of an object. Of a bool only one byte is the variable's, and the other
+    // seven can be left of an address that was there before.
+    private static Dictionary<ulong, int> ReachedThroughVariables(string dump)
+    {
+        using var session = DumpSession.Open(dump, new DumpOpenOptions { Symbols = new() { Offline = true } }, TestContext.Current.CancellationToken);
+        ClrHeap heap = session.Runtime!.Heap;
+        IDataReader memory = session.Runtime.DataTarget.DataReader;
+        Dictionary<ulong, ClrObject> reached = [];
+        var pending = new Stack<ClrObject>(session.Runtime.Threads.Where(static t => t.IsAlive).SelectMany(static t => t.EnumerateStackRoots())
+            .Where(r => r is { IsInterior: true, Address: not 0 } && memory.ReadPointer(r.Address, out ulong variable) && heap.GetSegmentByAddress(variable) is null)
+            .Select(static r => r.Object));
+        while (pending.TryPop(out ClrObject next))
+        {
+            if (next.IsValid && reached.TryAdd(next.Address, next))
+            {
+                foreach (ClrObject reference in next.EnumerateReferences())
+                {
+                    pending.Push(reference);
+                }
+            }
+        }
+
+        return reached.Values.GroupBy(static o => o.Type!.MethodTable).ToDictionary(static g => g.Key, static g => g.Count());
     }
 
     private static IEnumerable<(ulong Table, long Count, long Bytes, string Name)> SosStatistics(string output) =>

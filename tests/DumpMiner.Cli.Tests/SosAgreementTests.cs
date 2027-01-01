@@ -118,7 +118,7 @@ public sealed partial class SosAgreementTests
         if (live)
         {
             Assert.Subset(listed, Addresses(outputs[next++]).ToHashSet());
-            AssertLiveToBoth(types, outputs[next++]);
+            AssertLiveToBoth(types, outputs[next++], dump);
         }
 
         foreach (ObjectReport obj in objects)

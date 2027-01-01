@@ -89,6 +89,7 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetMethodTableSlot = 38;
     private const int GetMethodTableFieldData = 39;
     private const int GetFieldDescData = 42;
+    private const int GetFrameName = 43;
     private const int GetGCHeapData = 46;
     private const int GetHeapSegmentData = 50;
     private const int GetMethodTableSlotEnumerator = 3;
@@ -1472,14 +1473,70 @@ internal sealed unsafe class DacProcess : IDisposable
     /// Where the runtime's frames on a thread's stack are, innermost first: what the runtime puts there where managed code
     /// calls its own code or native code, and where managed code starts. Empty for a thread that runs none.
     /// </summary>
-    public IReadOnlyList<ulong> RuntimeFrames(ClrThread thread)
+    public IReadOnlyList<ulong> RuntimeFrames(ClrThread thread) => RuntimeFrames(_reader, DataOf(thread.Address)?.Frame ?? 0);
+
+    /// <summary>
+    /// Where the runtime's frames of one kind are on the stacks of <paramref name="threads"/>. Unlike a walk of the stacks, it
+    /// reads no method and no reference of them.
+    /// </summary>
+    internal static IReadOnlyList<ulong> RuntimeFrames(ClrRuntime runtime, IEnumerable<ClrThread> threads, string name)
+    {
+        if (FieldRecords.LibraryOf(runtime) is not (not 0 and var sos))
+        {
+            return [];
+        }
+
+        IDataReader reader = runtime.DataTarget.DataReader;
+        Dictionary<ulong, bool> kinds = [];
+        List<ulong> frames = [];
+        foreach (ClrThread thread in threads)
+        {
+            ThreadData data;
+            if (((delegate* unmanaged<nint, ulong, ThreadData*, int>)(*(nint**)sos)[GetThreadData])(sos, thread.Address, &data) != S_OK)
+            {
+                continue;
+            }
+
+            foreach (ulong frame in RuntimeFrames(reader, data.Frame))
+            {
+                // A frame starts with its kind, which the library names.
+                if (!reader.ReadPointer(frame, out ulong kind))
+                {
+                    continue;
+                }
+
+                if (!kinds.TryGetValue(kind, out bool isNamed))
+                {
+                    kinds.Add(kind, isNamed = IsNamed(sos, kind, name));
+                }
+
+                if (isNamed)
+                {
+                    frames.Add(frame);
+                }
+            }
+        }
+
+        return frames;
+    }
+
+    private static bool IsNamed(nint sos, ulong kind, string name)
+    {
+        const int MaxName = 256;
+        char* buffer = stackalloc char[MaxName];
+        uint needed;
+        return ((delegate* unmanaged<nint, ulong, uint, char*, uint*, int>)(*(nint**)sos)[GetFrameName])(sos, kind, MaxName, buffer, &needed) == S_OK
+            && MemoryMarshal.CreateReadOnlySpanFromNullTerminated(buffer).SequenceEqual(name);
+    }
+
+    private static List<ulong> RuntimeFrames(IDataReader reader, ulong first)
     {
         List<ulong> frames = [];
-        ulong end = _reader.PointerSize == sizeof(uint) ? uint.MaxValue : ulong.MaxValue;
-        for (ulong frame = DataOf(thread.Address)?.Frame ?? 0; frame != 0 && frame != end && frames.Count <= ClrMapping.MaxStackDepth;)
+        ulong end = reader.PointerSize == sizeof(uint) ? uint.MaxValue : ulong.MaxValue;
+        for (ulong frame = first; frame != 0 && frame != end && frames.Count <= ClrMapping.MaxStackDepth;)
         {
             frames.Add(frame);
-            if (!_reader.ReadPointer(frame + (ulong)_reader.PointerSize, out ulong next) || next <= frame)
+            if (!reader.ReadPointer(frame + (ulong)reader.PointerSize, out ulong next) || next <= frame)
             {
                 break;
             }
