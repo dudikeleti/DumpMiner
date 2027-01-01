@@ -78,6 +78,9 @@ public sealed class DamagedMemoryTests
     /// <summary>A collection ran right before the dump, so the threads have taken little memory since.</summary>
     public static TheoryData<string> CollectedHeaps => Cases("finalizer-touched-cache");
 
+    /// <summary>A thread makes short strings all the time.</summary>
+    public static TheoryData<string> BusyAllocators => Cases("colliding-hash-methods");
+
     /// <summary>More than 10,000 objects wait for their finalizers.</summary>
     public static TheoryData<string> FinalizerBacklogs => Cases("blocked-finalizer");
 
@@ -256,6 +259,38 @@ public sealed class DamagedMemoryTests
         });
 
         Assert.Equal((AnalysisStatus.Partial, OutcomeReason.DumpDamaged), (report.Status, report.ReasonCode));
+    }
+
+    /// <summary>
+    /// A dump can catch a thread that has written the type of a string and not yet its length. What the thread holds is then where the
+    /// memory starts that it takes for its next objects, and a walk of the heap finds no object there. Nothing is lost.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BusyAllocators))]
+    public void A_string_that_a_thread_is_still_making_is_no_damage(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong next, type, slot;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrHeap heap = dump.Runtime.Heap;
+            next = heap.EnumerateAllocationContexts().First().Start;
+            type = heap.StringType.MethodTable;
+            slot = dump.Runtime.Threads.SelectMany(static t => t.EnumerateStackRoots()).First(static r => r is { IsInterior: false, Address: not 0, Object.Type.IsString: true }).Address;
+        }
+
+        Assert.Equal(Outcomes(static _ => { }), Outcomes(copy =>
+        {
+            DumpMemory.Write(copy, next, type);
+            DumpMemory.Write(copy, slot, next);
+        }));
+
+        (AnalysisStatus Status, string Rules) Outcomes(Action<string> change)
+        {
+            AnalysisReport report = Analyze(corpusCase, change);
+            return (report.Status, string.Join(", ", report.Rules.Select(static r => $"{r.RuleId} {r.Outcome} {r.ReasonCode}")));
+        }
     }
 
     private static ulong[] Live(DumpSession session)

@@ -143,15 +143,18 @@ public sealed partial class SosAgreementTests
         Assert.SkipWhen(
             id.EndsWith(".net10.0", StringComparison.Ordinal) && stacks.Any(s => s.Frames!.Items.Any(static f => f is { Kind: FrameKind.Managed, Module: null })),
             $"gcroot crashes SOS on {id}: a thread runs a dynamic method on .NET 10.");
+        // A thread can be caught while it makes an object whose type is written and nothing else: it holds the address then, and
+        // no walk of the heap finds an object there yet. 3 of 450 Windows dumps of a thread that makes strings all the time had one.
+        HashSet<ulong> unmade = [.. session.Runtime!.Heap.EnumerateAllocationContexts().Select(static c => c.Start)];
         string[] objects = [.. stacks
-            .SelectMany(s => s.Frames!.Items.SelectMany(f => f.Roots ?? []).Select(r => r.Target?.Address).OfType<string>().Distinct(StringComparer.Ordinal).Take(2))
+            .SelectMany(s => s.Frames!.Items.SelectMany(f => f.Roots ?? []).Select(r => r.Target?.Address).OfType<string>().Where(o => !unmade.Contains(Address(o))).Distinct(StringComparer.Ordinal).Take(2))
             .Distinct(StringComparer.Ordinal)
             .Take(MaxStackHeldObjects)];
         Assert.SkipWhen(objects.Length == 0, $"No frame of {id} holds an object.");
         string[] outputs = Sos(sos, dump, runtimeDirectory, [.. objects.Select(o => $"gcroot {o}")]);
 
         using RootIndex index = RootIndex.Build(session, TestContext.Current.CancellationToken);
-        ClrHeap heap = session.Runtime!.Heap;
+        ClrHeap heap = session.Runtime.Heap;
         IDataReader memory = session.Runtime.DataTarget.DataReader;
         ulong[] staticSlots = StaticFieldSlots(session.Runtime);
         HashSet<(uint, ulong, string)> interior = [.. stacks.SelectMany(s => s.Frames!.Items.SelectMany(f => (f.Roots ?? [])
