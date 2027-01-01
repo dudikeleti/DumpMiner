@@ -147,7 +147,7 @@ internal sealed unsafe class FieldRecords : IDisposable
 
     /// <summary>How many modules of <paramref name="runtime"/> have no names, since the dump lacks the runtime's record of them.</summary>
     internal static int LostModules(ClrRuntime runtime) =>
-        LibraryOf(runtime) is not 0 and var library ? runtime.EnumerateModules().Count(m => ModuleMaps.LacksRecord(library, m.Address)) : 0;
+        LibraryOf(runtime) is not 0 and var library ? runtime.EnumerateModules().Count(m => ModuleMaps.LacksRecord(library, m)) : 0;
 
     /// <summary>
     /// Whether the dump lacks some of the types that a module defines, or their names, so a type that ClrMD does not find by its
@@ -162,7 +162,7 @@ internal sealed unsafe class FieldRecords : IDisposable
         // another method table.
         bool refusesSome = runtime.ClrInfo.Flavor == ClrFlavor.Desktop;
         return OfLibraries.TryGetValue(library, out FieldRecords? records)
-            && records._incomplete.GetOrAdd(module.Address, a => ModuleMaps.LacksRecord(library, a) || (!refusesSome && types.Any(t => runtime.GetTypeByMethodTable(t.MethodTable) is null)));
+            && records._incomplete.GetOrAdd(module.Address, _ => ModuleMaps.LacksRecord(library, module) || (!refusesSome && types.Any(t => runtime.GetTypeByMethodTable(t.MethodTable) is null)));
     }
 
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));
