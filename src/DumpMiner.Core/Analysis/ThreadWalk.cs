@@ -22,7 +22,22 @@ internal static class ThreadWalk
     public static bool IsLost(ClrThread thread) => thread.Runtime.DataTarget.DataReader is WalkContextReader walk && walk.LacksStack(thread.OSThreadId);
 
     /// <summary>What the runtime reports that <paramref name="thread"/> references from its stack and registers; nothing where the dump lost the stack.</summary>
-    public static IEnumerable<ClrStackRoot> Roots(ClrThread thread) => IsLost(thread) ? [] : thread.EnumerateStackRoots();
+    public static IEnumerable<ClrStackRoot> Roots(ClrThread thread) => IsLost(thread) ? [] : Shown(thread).EnumerateStackRoots();
+
+    private static ClrThread Shown(ClrThread thread)
+    {
+        if (Environment.GetEnvironmentVariable("THROWDIAG") is not null)
+        {
+            var walk = thread.Runtime.DataTarget.DataReader as WalkContextReader;
+            string frames = string.Join(' ', DacProcess.RuntimeFrames(thread.Runtime, [thread], ThrowRegisters.FrameName).Select(f => $"{f:x}:{walk?.Throws?.Has(f)}"));
+            byte[] context = new byte[ThreadRegisters.ContextSize];
+            (ulong, ulong, ulong)? at = ThreadRegisters.Pointers(thread.Runtime.DataTarget.DataReader, thread.OSThreadId, context) is { } p ? (p.Item1, p.Item2, 0) : null;
+            Console.Error.WriteLine($"ROOTS {thread.OSThreadId:x} alive {thread.IsAlive} walk {walk is not null} base {thread.StackBase:x} limit {thread.StackLimit:x} at {at} throws [{frames}]");
+            Console.Error.Flush();
+        }
+
+        return thread;
+    }
 
     /// <summary>
     /// The frames the runtime's walk lists for <paramref name="thread"/>, innermost first; none where it finds none, as on a

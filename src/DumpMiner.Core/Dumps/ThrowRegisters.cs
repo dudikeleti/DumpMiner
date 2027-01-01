@@ -35,6 +35,9 @@ internal sealed class ThrowRegisters
     private readonly int[] _slots;
     private readonly ArraySegment<ulong> _values;
     private readonly ulong _start;
+    private static readonly bool _diag = Environment.GetEnvironmentVariable("THROWDIAG") is not null;
+
+    public bool Has(ulong frame) => _frames.ContainsKey(frame);
 
     private ThrowRegisters(Dictionary<ulong, int> frames, int[] slots, ArraySegment<ulong> values)
     {
@@ -79,7 +82,29 @@ internal sealed class ThrowRegisters
             }
         }
 
-        return frames.Count > 0 && CopyOutside(dump, values) is { } copy ? new ThrowRegisters(frames, slots, copy) : null;
+        ThrowRegisters? found = frames.Count > 0 && CopyOutside(dump, values) is { } copy ? new ThrowRegisters(frames, slots, copy) : null;
+        if (Environment.GetEnvironmentVariable("THROWDIAG") is not null)
+        {
+            Console.Error.WriteLine($"THROW threads {runtime.Threads.Length} alive {runtime.Threads.Count(static t => t.IsAlive)} lost {lostStacks.Count} frames {frames.Count} place {found?._start:x} count {values.Count} version {runtime.ClrInfo.Version} file {DumpSession.ProductVersion(runtime.ClrInfo.ModuleInfo.FileName)}");
+            foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
+            {
+                foreach (ulong frame in DacProcess.RuntimeFrames(runtime, [thread], FrameName))
+                {
+                    if (!frames.ContainsKey(frame))
+                    {
+                        string at = string.Join(' ', slots.Select(i => dump.ReadPointer(frame + PointersOffset + (ulong)i * sizeof(ulong), out ulong p) ? $"{(long)(p - frame):x}{(dump.ReadPointer(p, out _) ? "" : "!")}{(TryReadKept(dump, frame, i, out _) ? "k" : "-")}" : "?"));
+                        dump.ReadPointer(frame + ReturnAddressOffset, out ulong ra);
+                        dump.ReadPointer(frame + 192 + 0x108, out ulong pc);
+                        byte[] whole = new byte[1200];
+                        Console.Error.WriteLine($"THROW LEFT thread {thread.OSThreadId:x} lost {lostStacks.Contains(thread.OSThreadId)} frame {frame:x} ra {ra:x} pc {pc:x} read {dump.Read(frame, whole)} at {at}");
+                    }
+                }
+            }
+
+            Console.Error.Flush();
+        }
+
+        return found;
     }
 
     /// <summary>Reads the memory of <paramref name="dump"/>, and the values that the frames' pointers lead to.</summary>
@@ -95,6 +120,12 @@ internal sealed class ThrowRegisters
         }
 
         int read = dump.Read(address, buffer);
+        if (_diag && _frames.ContainsKey(address) && buffer.Length > 256 && read < LeastFrameSize)
+        {
+            Console.Error.WriteLine($"THROW SHORT {address:x} asked {buffer.Length} read {read}");
+            Console.Error.Flush();
+        }
+
         // The library reads the frame as a whole. A read of a part of it, or from another place, gets what the dump holds.
         if (read >= LeastFrameSize && _frames.TryGetValue(address, out int first))
         {
