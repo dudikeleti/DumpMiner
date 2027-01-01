@@ -22,9 +22,8 @@ jobs:
       max-parallel: 16
       matrix:
         include:
-          - { what: cc, part: net11.0, set: colliding-hash-methods }
-          - { what: cc, part: net11.0, set: colliding-struct-keys }
-          - { what: cc, part: net10.0, set: colliding-hash-methods }
+          - { what: tests, part: net8.0 net10.0 net11.0, set: deadlock, filter: "*.HashChainTests.*", os: windows-latest }
+          - { what: tests, part: net8.0 net10.0 net11.0, set: deadlock, filter: "*.HashChainTests.*", os: macos-latest }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0

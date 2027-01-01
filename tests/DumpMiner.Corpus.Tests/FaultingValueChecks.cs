@@ -111,7 +111,9 @@ public abstract class FaultingValueChecks
         ["crash-shapes-hot." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-release-moved"] = (0.93, 0.91),
         ["crash-shapes-optimized-moved"] = (0.85, 0.83),
-        ["crash-shapes-hot-moved"] = (0.79, 0.78),
+        // Of the 226, 173 are named in each of 17 dumps, and 14 more in some of them: the more of the framework's code the JIT puts in
+        // place, the longer a method's start, which is then not in the part that is there.
+        ["crash-shapes-hot-moved"] = (0.76, 0.75),
         ["crash-shapes-release-moved." + Mixed] = (0.60, 0.60),
         ["crash-shapes-optimized-moved." + Mixed] = (0.43, 0.43),
         ["crash-shapes-hot-moved." + Mixed] = (0.34, 0.34),

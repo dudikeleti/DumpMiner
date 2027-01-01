@@ -35,15 +35,15 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
     /// </summary>
     public bool IsLoadedFromMemory => !module.IsDynamic && FileName is { } name && DacLocator.DirectoryName(name) is null;
 
-    /// <summary>The module's metadata and where it was read; null when neither the dump nor a file of the same build has it.</summary>
+    /// <summary>The module's metadata and where it was read; null when neither the dump, undamaged, nor a file of the same build has it.</summary>
     public (MetadataReaderProvider Provider, ModuleFileSource Source)? Metadata()
     {
         if (module.MetadataLength is > 0 and <= MaxMetadataBytes && module.MetadataAddress != 0)
         {
             byte[] image = new byte[module.MetadataLength];
-            if (session.Target.DataReader.Read(module.MetadataAddress, image) == image.Length && image.AsSpan().StartsWith("BSJB"u8))
+            if (session.Target.DataReader.Read(module.MetadataAddress, image) == image.Length && image.AsSpan().StartsWith("BSJB"u8) && Opened(image) is { } provider)
             {
-                return (MetadataReaderProvider.FromMetadataImage(ImmutableCollectionsMarshal.AsImmutableArray(image)), ModuleFileSource.Dump);
+                return (provider, ModuleFileSource.Dump);
             }
         }
 
@@ -59,6 +59,22 @@ internal sealed class ModuleSources(DumpSession session, ClrModule module)
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or BadImageFormatException)
         {
+            return null;
+        }
+    }
+
+    /// <summary>Metadata that a reader can start to read; null when the dump damaged what it starts with, so that no table of it is found.</summary>
+    private static MetadataReaderProvider? Opened(byte[] image)
+    {
+        var provider = MetadataReaderProvider.FromMetadataImage(ImmutableCollectionsMarshal.AsImmutableArray(image));
+        try
+        {
+            provider.GetMetadataReader();
+            return provider;
+        }
+        catch (Exception ex) when (DumpOrigin.IsDamage(ex))
+        {
+            provider.Dispose();
             return null;
         }
     }

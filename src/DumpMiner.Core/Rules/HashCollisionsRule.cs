@@ -331,14 +331,22 @@ internal sealed class HashCollisionsRule : IRule
                 return null;
             }
 
-            using (provider)
+            try
             {
-                MetadataReader metadata = provider.GetMetadataReader();
-                TypeDefinition definition = metadata.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(current.MetadataToken & 0xFFFFFF));
-                if (definition.GetMethods().Select(metadata.GetMethodDefinition).Any(m => IsHashMethod(metadata, m)))
+                using (provider)
                 {
-                    return name.Contains('<', StringComparison.Ordinal) ? null : $"{name}.{HashMethod}";
+                    MetadataReader metadata = provider.GetMetadataReader();
+                    TypeDefinition definition = metadata.GetTypeDefinition(MetadataTokens.TypeDefinitionHandle(current.MetadataToken & 0xFFFFFF));
+                    if (definition.GetMethods().Select(metadata.GetMethodDefinition).Any(m => IsHashMethod(metadata, m)))
+                    {
+                        return name.Contains('<', StringComparison.Ordinal) ? null : $"{name}.{HashMethod}";
+                    }
                 }
+            }
+            catch (BadImageFormatException)
+            {
+                // The dump has damaged the metadata.
+                return null;
             }
         }
 

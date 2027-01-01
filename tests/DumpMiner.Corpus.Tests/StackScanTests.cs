@@ -365,11 +365,13 @@ public sealed class StackScanTests
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         var heap = new HeapGraph(session.Runtime!, TestContext.Current.CancellationToken, session: session);
         ILookup<string, ulong> counted = heap.RootReferences.Where(static r => r.Kind == RootKind.Stack).ToLookup(static r => r.Name, static r => r.Object);
+        // A thread can be caught while it makes an object whose type is written and nothing else, which no walk of the heap finds yet.
+        HashSet<ulong> unmade = [.. session.Runtime!.Heap.EnumerateAllocationContexts().Select(static c => c.Start)];
         int references = 0;
-        foreach (ClrThread thread in session.Runtime!.Threads.Where(static t => t.IsAlive))
+        foreach (ClrThread thread in session.Runtime.Threads.Where(static t => t.IsAlive))
         {
             // The runtime of .NET Framework also reports values that are no object's address, such as 1.
-            ClrStackRoot[] held = [.. thread.EnumerateStackRoots().Where(static r => !r.IsInterior && r.Object.IsValid)];
+            ClrStackRoot[] held = [.. thread.EnumerateStackRoots().Where(r => !r.IsInterior && r.Object.IsValid && !unmade.Contains(r.Object.Address))];
             HashSet<ulong> found = [.. counted[HeapGraph.StackRootName(thread.ManagedThreadId)]];
             Assert.All(held.Where(r => !found.Contains(r.Object.Address)), r => Assert.Fail(
                 $"{r.Object} of {r.StackFrame} is not found, in slot {r.Address:x} ({r.RegisterName} {r.RegisterOffset}). In the dump: {DumpMemory.Copies(corpusCase.DumpPath, r.Address)}"));

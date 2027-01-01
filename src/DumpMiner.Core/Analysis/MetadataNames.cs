@@ -65,11 +65,8 @@ internal sealed class MetadataNames
     /// <summary>The name that <see cref="Of(ClrType)"/> would give a type if the runtime's library named none.</summary>
     internal static string? WithoutLibrary(ClrType type) => OfRuntimes.TryGetValue(type.Heap.Runtime, out MetadataNames? names) ? names.NameOf(type) : null;
 
-    /// <summary>The name of a method that has none, without its type; null when the metadata of its module is missing.</summary>
-    public static string? Of(ClrMethod method) => OfRuntimes.TryGetValue(method.Type.Heap.Runtime, out MetadataNames? names)
-        && names.Reader(method.Type.Module) is { } reader && TokenLookup.Has(reader, method.MetadataToken) && MetadataTokens.EntityHandle(method.MetadataToken) is { Kind: HandleKind.MethodDefinition } handle
-            ? reader.GetString(reader.GetMethodDefinition((MethodDefinitionHandle)handle).Name)
-            : null;
+    /// <summary>The name of a method that has none, without its type; null when the metadata of its module is missing or damaged.</summary>
+    public static string? Of(ClrMethod method) => OfRuntimes.TryGetValue(method.Type.Heap.Runtime, out MetadataNames? names) ? names.NameOf(method) : null;
 
     /// <summary>The file that would name a method, when neither the dump nor this machine has it; null for a method that has its name.</summary>
     public static string? MissingFileOf(ClrMethod method) => !ClrMapping.IsNamed(method) && method.Type.Module is { IsDynamic: false } module
@@ -117,6 +114,20 @@ internal sealed class MetadataNames
                 _ => LambdaClass.None,
             }
             : LambdaClass.None;
+    }
+
+    private string? NameOf(ClrMethod method)
+    {
+        try
+        {
+            return Reader(method.Type.Module) is { } reader && TokenLookup.Has(reader, method.MetadataToken) && MetadataTokens.EntityHandle(method.MetadataToken) is { Kind: HandleKind.MethodDefinition } handle
+                ? reader.GetString(reader.GetMethodDefinition((MethodDefinitionHandle)handle).Name)
+                : null;
+        }
+        catch (Exception ex) when (DumpOrigin.IsDamage(ex))
+        {
+            return null;
+        }
     }
 
     private string? NameOf(ClrType type)
