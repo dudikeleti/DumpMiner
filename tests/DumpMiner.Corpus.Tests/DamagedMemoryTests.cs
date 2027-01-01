@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Reflection.Metadata;
+using System.Reflection.Metadata.Ecma335;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Diff;
@@ -1299,6 +1301,41 @@ public sealed class DamagedMemoryTests
             Assert.DoesNotContain(report.Rules, static r => r.ReasonCode == OutcomeReason.DumpDamaged);
             Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, static r => r.RuleId == "DM0003").Outcome);
             return [.. report.Evidence.Values.OfType<ThreadGroupEvidence>().SelectMany(static g => g.Frames).Where(f => f.Module == corpusCase.ProgramFile).Select(static f => f.Name)];
+        }
+    }
+
+    /// <summary>A method is shown by its token too when the metadata in the dump is there but damaged, and every check still runs.</summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void A_method_whose_name_is_damaged_is_shown_by_its_token(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        string[] whole = Methods(static _ => { });
+        ulong metadata, names;
+        string token;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation))
+        {
+            ClrMethod method = session.Runtime!.Threads.SelectMany(static t => t.EnumerateStackTrace()).Select(static f => f.Method).OfType<ClrMethod>()
+                .First(m => Path.GetFileName(m.Type.Module.Name) == corpusCase.ProgramFile && whole.Contains(ClrMapping.MethodName(m)));
+            token = $"{corpusCase.ProgramFile}!0x{method.MetadataToken:x8}";
+            metadata = method.Type.Module.MetadataAddress;
+            MetadataReader reader = new TokenLookup(session, session.Runtime).Reader(method.Type.Module)!;
+            // A row starts with the address of the method's code and two sets of flags; the places of its name and its signature follow (ECMA-335, II.22.26).
+            int row = (method.MetadataToken & 0xffffff) - 1;
+            names = metadata + (ulong)(reader.GetTableMetadataOffset(TableIndex.MethodDef) + (row * reader.GetTableRowSize(TableIndex.MethodDef)) + 8);
+        }
+
+        Assert.DoesNotContain(token, whole);
+        Assert.Contains(token, Methods(copy => DumpMemory.Write(copy, names, ulong.MaxValue)));
+        // Without the length of the version that the metadata starts with, none of it can be read, and the file has the names.
+        Assert.Equal(whole, Methods(copy => DumpMemory.Write(copy, metadata + 12, ulong.MaxValue)));
+
+        string[] Methods(Action<string> damage)
+        {
+            AnalysisReport report = Analyze(corpusCase, damage);
+            Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
+            return [.. report.Evidence.Values.OfType<ThreadGroupEvidence>().SelectMany(static g => g.Frames).Select(static f => f.Name)];
         }
     }
 

@@ -71,7 +71,7 @@ internal sealed class BusyMethods(DumpSession? session, ClrRuntime runtime)
 
     /// <summary>The file with the code of the method that <see cref="CodeOf"/> starts with, when nothing has that code, so whether it only passed the thread on is not known.</summary>
     public string? NotRead(ThreadActivity activity) =>
-        Of(activity).FirstOrDefault() is { Method: { } method, Index: > 0 and var index } && !MatchesRegex(activity, index) && _code?.Lacks(method) == true ? CodeTarget.FileName(method.Type.Module) : null;
+        Of(activity).FirstOrDefault() is { Method: { } method, Index: > 0 and var index } && !MatchesRegex(activity, index) && Lacks(method) ? CodeTarget.FileName(method.Type.Module) : null;
 
     private bool PassesOn(ThreadActivity activity, ClrMethod method, int index)
     {
@@ -84,11 +84,32 @@ internal sealed class BusyMethods(DumpSession? session, ClrRuntime runtime)
         string? called = activity.Frames.Take(index).LastOrDefault(static f => f.Method is not null)?.Method?.Name;
         if (!_passesOn.TryGetValue((method.MethodDesc, address, called), out bool passes))
         {
-            passes = PassesOn(new CrashFrame(session!, runtime, _code, method, address, faulted: false, live: null, allRegisters: false, StaleObjects.None, resumed: false), called);
+            try
+            {
+                passes = PassesOn(new CrashFrame(session!, runtime, _code, method, address, faulted: false, live: null, allRegisters: false, StaleObjects.None, resumed: false), called);
+            }
+            catch (BadImageFormatException)
+            {
+                // The dump has damaged the metadata of the method, which tells nothing then.
+                passes = false;
+            }
+
             _passesOn.Add((method.MethodDesc, address, called), passes);
         }
 
         return passes;
+    }
+
+    private bool Lacks(ClrMethod method)
+    {
+        try
+        {
+            return _code?.Lacks(method) == true;
+        }
+        catch (BadImageFormatException)
+        {
+            return true;
+        }
     }
 
     private static bool PassesOn(CrashFrame frame, string? called)
