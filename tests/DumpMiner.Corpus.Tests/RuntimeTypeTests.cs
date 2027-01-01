@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
@@ -34,8 +35,11 @@ public sealed class RuntimeTypeTests
             return;
         }
 
-        // A dump can leave out the stubs, as some of Windows do.
-        RuntimeSlot[] called = [.. type.Slots!.Where(s => s.Entry is not null && runtime.DataTarget.DataReader.Read(Address(s.Entry), out byte _))];
+        // A dump can leave out the stubs, as some of Windows do, and keep a method's code without the record that says whose it is:
+        // one of .NET 8 on Windows has the code around where each thread stopped, which can reach into the method before.
+        bool lacksRecords = runtime.DataTarget.DataReader.TargetPlatform == OSPlatform.Windows && corpusCase.RuntimeMajorVersion <= 10;
+        RuntimeSlot[] called = [.. type.Slots!.Where(s => s.Entry is not null && runtime.DataTarget.DataReader.Read(Address(s.Entry), out byte _)
+            && !(lacksRecords && ClrCode.IsCompiledCaller(runtime, Address(s.Entry)) && session.Dac.CodeHeaderAt(Address(s.Entry)) is null))];
         Assert.SkipWhen(called.Length == 0, $"{id} lacks the code that the slots lead to.");
         Assert.All(called, slot =>
         {

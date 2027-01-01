@@ -58,7 +58,7 @@ internal static class ThreadWalk
 
         var registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(last.Context));
         registers.RipIsExact = CodeAddress(last, frames.Length > 1 ? frames[^2] : null, dac) == last.InstructionPointer;
-        return PeUnwindTable.OfCompiled(memory, code.Start, code.Size).Unwind(registers, new StackMemory(memory)).Caller is { } caller && runtime.GetMethodByInstructionPointer(caller.Rip) is not null;
+        return PeUnwindTable.OfCompiled(memory, code.Start, code.Size).Unwind(registers, new StackMemory(memory)).Caller is { } caller && ClrCode.IsCompiledCaller(runtime, caller.Rip);
     }
 
     // What the library lists; null when that is nothing.
