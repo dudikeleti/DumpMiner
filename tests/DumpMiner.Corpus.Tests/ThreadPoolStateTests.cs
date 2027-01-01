@@ -324,6 +324,12 @@ public sealed class ThreadPoolStateTests
         Assert.InRange(blocked, state.Counters!.ActiveWorkerThreads - WorkersBeingStarted(dump), state.Counters.ActiveWorkerThreads);
         Assert.Equal(corpusCase.Facts["queuedWorkItems"]!.GetValue<int>(), state.Queues!.Count + blocked);
         QueuedWorkItem[] items = [.. state.Queues.Items];
+        if (items.Length == 0)
+        {
+            // On a machine with many processors the pool can have a worker for each request by then.
+            return;
+        }
+
         Assert.All(items, item => Assert.Equal(WorkQueueKind.Global, item.Queue.Kind));
         WorkItemCallback[] callbacks = [.. items.Select(i => i.Callback)];
         Assert.All(callbacks, c => Assert.Equal(WorkItemKind.Callback, c.Kind));
