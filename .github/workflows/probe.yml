@@ -26,9 +26,12 @@ jobs:
         with:
           global-json-file: global.json
           dotnet-version: 10.0.x
+      - name: Restore
+        run: dotnet restore --locked-mode
       - name: Build
         run: |
-          dotnet build --configuration Release corpus/DumpMiner.Corpus --framework net11.0 -v q -p:RunAnalyzers=false 2>&1 | tail -3
-          dotnet build --configuration Release src/DumpMiner.Cli -v q -p:RunAnalyzers=false 2>&1 | tail -3
+          dotnet build --no-restore --configuration Release corpus/DumpMiner.Corpus -v q -p:RunAnalyzers=false -p:TreatWarningsAsErrors=false 2>&1 | grep -E "error|Elapsed" | sort -u | head
+          dotnet build --no-restore --configuration Release src/DumpMiner.Cli -v q -p:RunAnalyzers=false -p:TreatWarningsAsErrors=false 2>&1 | grep -E "error|Elapsed" | sort -u | head
+          dotnet build --no-restore --configuration Release tests/DumpMiner.Corpus.Tests -v q -p:RunAnalyzers=false -p:TreatWarningsAsErrors=false 2>&1 | grep -E "error|Elapsed" | sort -u | head
       - name: Dumps and their throws
         run: bash probe/mac/throws.sh

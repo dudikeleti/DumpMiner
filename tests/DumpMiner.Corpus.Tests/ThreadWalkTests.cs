@@ -197,6 +197,64 @@ public sealed class ThreadWalkTests
         Assert.True(inRegisters > 0 || corpusCase is not { Architecture: "x64", Scenario: "crash-programs-hot" }, "No frame refers to an object through a register.");
     }
 
+    // The runtime links its frame below the code that throws before it notes the exception for the thread.
+    [Theory]
+    [MemberData(nameof(Crashes))]
+    public void A_thread_that_throws_has_its_registers_before_its_exception_is_noted(string id) => AssertThrowIsReadWithout(
+        CorpusCase.Load(id),
+        static (runtime, _) =>
+        {
+            Dictionary<ulong, ulong> handles = runtime.EnumerateHandles().ToDictionary(static h => h.Address, static h => h.Object.Address);
+            return [.. runtime.Threads.Where(static t => t.LastThrown is not null).SelectMany(t => WordsOf(runtime, t.Address, t.LastThrown!.Address, handles))];
+        },
+        static runtime => Assert.All(runtime.Threads, static t => Assert.Null(t.LastThrown)));
+
+    [Theory]
+    [MemberData(nameof(Crashes))]
+    public void A_register_whose_place_the_dump_does_not_tell_is_read_from_the_frame(string id) => AssertThrowIsReadWithout(
+        CorpusCase.Load(id),
+        static (_, frames) => [.. frames.SelectMany(static f => Enumerable.Range(0, 32).Select(i => f + (ulong)(3 + i) * sizeof(ulong)))],
+        static _ => { });
+
+    private static IEnumerable<ulong> WordsOf(ClrRuntime runtime, ulong thread, ulong thrown, Dictionary<ulong, ulong> handles) =>
+        Enumerable.Range(0, 512).Select(i => thread + (ulong)i * sizeof(ulong))
+            .Where(at => runtime.DataTarget.DataReader.ReadPointer(at, out ulong handle) && handles.GetValueOrDefault(handle) == thrown);
+
+    private static void AssertThrowIsReadWithout(CorpusCase corpusCase, Func<ClrRuntime, IReadOnlyList<ulong>, ulong[]> lost, Action<ClrRuntime> assertIsLost)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux() && corpusCase.Architecture == "x64", "Memory is changed in an x64 Linux core only.");
+        Assert.SkipUnless(corpusCase.RuntimeMajorVersion == 10, "Only the library of .NET 10 reads the registers from its own memory.");
+        ulong[] zeroed;
+        List<(ulong, ulong, string?)> references;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            ulong[] frames = [.. session.Runtime!.Threads.Where(static t => t.IsAlive).SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.FrameName == ThrowRegisters.FrameName).Select(static f => f.StackPointer)];
+            Assert.NotEmpty(frames);
+            zeroed = lost(session.Runtime, frames);
+            Assert.NotEmpty(zeroed);
+            references = References(session.Runtime);
+        }
+
+        string copy = Path.GetTempFileName();
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy, overwrite: true);
+            Array.ForEach(zeroed, at => DumpMemory.Write(copy, at, 0));
+            using var session = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            assertIsLost(session.Runtime!);
+            // Without them, the library can crash the test.
+            Assert.NotNull(ThrowRegisters.Find(session.Runtime!, new HashSet<uint>(), TestContext.Current.CancellationToken));
+            Assert.Equal(references, References(session.Runtime!));
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+
+        static List<(ulong, ulong, string?)> References(ClrRuntime runtime) =>
+            [.. runtime.Threads.Where(static t => t.IsAlive).SelectMany(static t => t.EnumerateStackRoots()).Select(static r => (r.Address, r.Object.Address, r.RegisterName))];
+    }
+
     // Before .NET 9, the runtime on Windows does not keep whether a method's own instruction was refused or a helper's. All
     // others do, and there the code and the registers must tell the same.
     [Theory]
