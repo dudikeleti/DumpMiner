@@ -65,9 +65,9 @@ public sealed class HashChainTests
     private static ulong OfAnother(ulong number) => (number + (1UL << 20)) | 0x3F;
 
     /// <summary>
-    /// Where every other chain ends of the types that the runtime made of generic ones, with the number there. A module leads to
-    /// this table, which starts with the module. Its third pointer leads to how many chains there are, and two words further
-    /// each chain starts. An entry has a type, and then the next entry, or the number.
+    /// Where every other chain of a module's tables ends, with the number there. The module leads to each table, which starts with
+    /// the module. Its third pointer leads to how many chains there are; two words further is what the numbers are made of, and
+    /// then each chain starts. An entry has one word, or two in the table of names, and then the next entry, or the number.
     /// </summary>
     private static Dictionary<ulong, ulong> EveryOtherEnd(ClrRuntime runtime)
     {
@@ -91,29 +91,32 @@ public sealed class HashChainTests
                     continue;
                 }
 
-                var ofTable = new Dictionary<ulong, ulong>();
-                for (ulong chain = 3; chain < count + 3; chain += 2)
+                foreach (ulong words in (ReadOnlySpan<ulong>)[1, 2])
                 {
-                    ulong end = chains + (chain * Word);
-                    ulong number = memory.ReadPointer(end);
-                    for (int entries = 0; number % 2 == 0 && number != 0 && entries < 100; entries++)
+                    var ofTable = new Dictionary<ulong, ulong>();
+                    for (ulong chain = 3; chain < count + 3; chain += 2)
                     {
-                        end = number + Word;
-                        number = memory.ReadPointer(end);
+                        ulong end = chains + (chain * Word);
+                        ulong number = memory.ReadPointer(end);
+                        for (int entries = 0; number % 2 == 0 && number != 0 && entries < 100; entries++)
+                        {
+                            end = number + (words * Word);
+                            number = memory.ReadPointer(end);
+                        }
+
+                        if (number == (chain << 6) + first)
+                        {
+                            ofTable[end] = number;
+                        }
                     }
 
-                    if (number == (chain << 6) + first)
+                    // Taken for entries of the other kind, few chains end as they should.
+                    if ((ulong)ofTable.Count == (count + 1) / 2)
                     {
-                        ofTable[end] = number;
-                    }
-                }
-
-                // In the table of names an entry has another word, so few chains end as they should.
-                if ((ulong)ofTable.Count == (count + 1) / 2)
-                {
-                    foreach ((ulong end, ulong number) in ofTable)
-                    {
-                        ends[end] = number;
+                        foreach ((ulong end, ulong number) in ofTable)
+                        {
+                            ends[end] = number;
+                        }
                     }
                 }
             }

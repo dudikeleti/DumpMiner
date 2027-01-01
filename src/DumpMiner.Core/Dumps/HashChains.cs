@@ -97,9 +97,10 @@ internal static class HashChains
 
     private static void Check(IDataReader memory, ulong chains, Dictionary<ulong, ulong> ends)
     {
-        // An entry starts with one pointer, or with two in the table of a module's types by their names.
-        List<End> found = EndsOf(memory, chains, 1);
-        if (EndsOf(memory, chains, 2) is var others && others.Count(static e => e.IsOfItsChain) > found.Count(static e => e.IsOfItsChain))
+        // An entry starts with one pointer, or with two in the table of a module's types by their names. An entry taken for one of the
+        // other kind is of another chain.
+        (List<End> found, int fits) = EndsOf(memory, chains, 1);
+        if (EndsOf(memory, chains, 2) is ({ } others, var fit) && fit > fits)
         {
             found = others;
         }
@@ -124,9 +125,11 @@ internal static class HashChains
         }
     }
 
-    private static List<End> EndsOf(IDataReader memory, ulong chains, ulong toNext)
+    // Where the chains end, and how many entries and ends are of the chain that they are in. An entry has its hash behind the next entry.
+    private static (List<End> Ends, int Fits) EndsOf(IDataReader memory, ulong chains, ulong toNext)
     {
         List<End> ends = [];
+        int fits = 0;
         uint count = (uint)memory.ReadPointer(chains);
         for (ulong chain = ToFirst; chain < count + (ulong)ToFirst && memory.ReadPointer(Slot(memory, chains, chain), out ulong next); chain++)
         {
@@ -134,22 +137,25 @@ internal static class HashChains
             int entries = 0;
             while (!IsEnd(next) && entries++ < MaxEntries && memory.ReadPointer(Slot(memory, next, toNext), out ulong following))
             {
+                fits += memory.Read(Slot(memory, next, toNext + 1), out uint hash) && (hash % count) + ToFirst == chain ? 1 : 0;
                 (at, next) = (Slot(memory, next, toNext), following);
             }
 
             if (IsEnd(next))
             {
-                ends.Add(new End(at, next, chain << PlaceShift));
+                var end = new End(at, next, chain << PlaceShift);
+                ends.Add(end);
+                fits += end.IsOfItsChain ? 1 : 0;
             }
 
             // Something else in the module's record leads here.
-            if (chain == MostWithoutAnEnd && !ends.Exists(static e => e.IsOfItsChain))
+            if (chain == MostWithoutAnEnd && fits == 0)
             {
-                return [];
+                break;
             }
         }
 
-        return ends;
+        return (ends, fits);
     }
 
     private static bool IsEnd(ulong next) => (next & 1) != 0;
