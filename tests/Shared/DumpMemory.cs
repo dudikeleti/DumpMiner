@@ -48,19 +48,22 @@ internal static class DumpMemory
     }
 
     /// <summary>Lets a part of the process's memory read as zeros, as the parts of a file that a copy left out do.</summary>
-    public static void Zero(string path, ulong start, ulong end)
+    public static void Zero(string path, ulong start, ulong end) => Write(path, start, new byte[end - start]);
+
+    /// <summary>Changes the process's memory from <paramref name="start"/> on.</summary>
+    public static void Write(string path, ulong start, byte[] bytes)
     {
         using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
-        byte[] zeros = new byte[end - start];
         long? Offset(ulong address) => IsMinidump(file) ? MinidumpOffset(file, address) : CoreOffset(file, address);
+        ulong end = start + (ulong)bytes.Length;
         for (ulong address = start; address < end;)
         {
             // A page is next to each other in the file, unless a range of the dump starts or ends in it.
             ulong page = Math.Min(end, (address & ~0xFFFUL) + 0x1000);
             long at = Offset(address) ?? throw new InvalidOperationException($"The dump holds no memory at 0x{address:x}.");
-            ulong length = Offset(page - sizeof(ulong)) == at + (long)(page - address) - sizeof(ulong) ? page - address : sizeof(ulong);
+            ulong length = Offset(page - sizeof(ulong)) == at + (long)(page - address) - sizeof(ulong) ? page - address : Math.Min(sizeof(ulong), end - address);
             file.Position = at;
-            file.Write(zeros, 0, (int)length);
+            file.Write(bytes, (int)(address - start), (int)length);
             address += length;
         }
     }

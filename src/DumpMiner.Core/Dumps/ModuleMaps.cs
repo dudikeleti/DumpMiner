@@ -15,16 +15,20 @@ namespace DumpMiner.Dumps;
 /// </summary>
 internal static unsafe class ModuleMaps
 {
-    /// <summary>The list of the types that a module defines; that of those it refers to is 1.</summary>
-    public const int Defined = 0;
+    /// <summary>The list of the types that a module defines, and that of those it refers to.</summary>
+    public const int Defined = 0, Referred = 1;
+
+    /// <summary>What a list has in the lowest bits of a type's address.</summary>
+    public const ulong Flags = 3;
 
     private const int GetModuleData = 13;
     private const int TraverseModuleMap = 14;
 
     private const int TypeReferences = 0x01, TypeDefinitions = 0x02;
 
-    // DacpModuleData has some twenty fields, none wider than eight bytes. The fourth is the address of the metadata.
-    private const int ModuleDataFields = 64, MetadataField = 3;
+    // DacpModuleData has some twenty fields, none wider than eight bytes. The fourth is the address of the metadata, and the 11th
+    // and 12th are those of the two lists.
+    private const int ModuleDataFields = 64, MetadataField = 3, ListField = 10;
 
     // The parts of ECMA-335 II.24.2 that lead to the number of rows of a table.
     private const uint MetadataSignature = 0x424A5342;
@@ -54,6 +58,33 @@ internal static unsafe class ModuleMaps
 
         return result;
     }
+
+    /// <summary>The types of a list, each with the place in the runtime's memory where the list has it.</summary>
+    public static IReadOnlyList<(ulong Place, ulong MethodTable)> Types(nint library, LibraryMemory memory, int list, ulong module)
+    {
+        ulong* data = stackalloc ulong[ModuleDataFields];
+        if (((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)library)[GetModuleData])(library, module, data) != 0)
+        {
+            return [];
+        }
+
+        List<(uint Row, ulong MethodTable)> types = [];
+        var state = GCHandle.Alloc(types);
+        try
+        {
+            Traverse(library, memory, list, module, &Collect, GCHandle.ToIntPtr(state));
+        }
+        finally
+        {
+            state.Free();
+        }
+
+        ulong start = data[ListField + list];
+        return [.. types.Select(t => (start + (t.Row * (ulong)memory.PointerSize), t.MethodTable))];
+    }
+
+    [UnmanagedCallersOnly]
+    private static void Collect(uint row, ulong methodTable, nint state) => ((List<(uint Row, ulong MethodTable)>)GCHandle.FromIntPtr(state).Target!).Add((row, methodTable));
 
     /// <summary>
     /// Whether the dump lacks the runtime's record of a module, which leads to its file and to its metadata: then the module, its

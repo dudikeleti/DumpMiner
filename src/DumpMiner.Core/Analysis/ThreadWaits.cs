@@ -384,6 +384,10 @@ internal sealed class ThreadWaits
             {
                 Add(new(activity.Thread, thread.Thread, WaitKind.Signal, Object: null, forGood) { Signal = signal });
             }
+            else if (code.MissingFile(activity.Caller!) is { } file)
+            {
+                _signalsNotRead.Add((activity.Thread, file));
+            }
         }
     }
 

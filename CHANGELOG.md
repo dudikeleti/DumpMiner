@@ -420,9 +420,11 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   and called the report complete, or listed no queue, and DM0007 could say that no work item
   waits. The report is partial now, and DM0007 finds a starved pool from what is left or says
   that it cannot decide.
-- The analysis of some damaged dumps of .NET 8 and later ran until the time limit, and other
-  commands for ever: where a part of the runtime's hash table of types is lost, its data
-  access library looks for a type without an end. DumpMiner gives it what belongs there.
+- The analysis of some damaged dumps of .NET 8 and later ran until the time limit or ended
+  half way, and other commands ran for ever: where a part of the runtime's hash table of types
+  or the record of a type is lost, its data access library looks for a type without an end or
+  ends the process. DumpMiner gives it what belongs there. Where the lost record is that of
+  objects on the heap, the walk of the heap could take minutes.
 - When a list of timers in a damaged dump led to anything but a timer, DM0105 could rule a
   leak out from the timers before that point. It now says that it cannot decide.
 - DM0010, DM0105 and DM0106 report calls, timers and clients that nothing uses or completes.

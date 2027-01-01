@@ -31,13 +31,16 @@ namespace DumpMiner.Dumps;
 /// A thread in <paramref name="lostStacks"/>, whose stack the dump lost (see <see cref="LostStacks"/>), is not walked at all.
 /// </item>
 /// </list>
-/// It also gives the library the numbers in <paramref name="chainEnds"/>, without which it would not come back (see <see cref="HashChains"/>).
+/// It also gives the library what is in <paramref name="repairs"/>.
 /// </summary>
 /// <remarks><paramref name="dump"/> is its owner's to dispose.</remarks>
-internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<uint, X64Registers> managedCallers, ThrowRegisters? throws = null, IReadOnlySet<uint>? lostStacks = null, IReadOnlyDictionary<ulong, ulong>? chainEnds = null) : IDataReader, IThreadReader, IDumpInfoProvider, IMemoryRegionReader
+internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<uint, X64Registers> managedCallers, ThrowRegisters? throws = null, IReadOnlySet<uint>? lostStacks = null, LibraryRepairs? repairs = null) : IDataReader, IThreadReader, IDumpInfoProvider, IMemoryRegionReader
 {
     /// <summary>Gets the dump's own reader, which gives each thread the registers the dump saved for it.</summary>
     public IDataReader Dump => dump;
+
+    /// <summary>Gets what the library reads in place of what the dump has; null for most dumps.</summary>
+    public LibraryRepairs? Repairs => repairs;
 
     /// <summary>
     /// The registers of the managed code that called the native code the thread runs, from which its stack is walked; null
@@ -99,9 +102,9 @@ internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<ui
     public int Read(ulong address, Span<byte> buffer)
     {
         int read = throws?.Read(dump, address, buffer) ?? dump.Read(address, buffer);
-        if (chainEnds is not null)
+        if (repairs is not null)
         {
-            HashChains.Put(chainEnds, address, buffer[..read], PointerSize);
+            repairs.Put(address, buffer[..read]);
         }
 
         return read;

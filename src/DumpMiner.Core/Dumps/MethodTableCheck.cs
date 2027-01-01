@@ -31,6 +31,8 @@ namespace DumpMiner.Dumps;
 /// <item>From an address in a method's code it goes to the method's code in each type made of the same generic one, and looks there for
 /// the slot that the method has. What the runtime writes to call a delegate that has several targets is of the delegate's type and
 /// has no slot.</item>
+/// <item>A damaged dump can have something else where the flags and the size of a method table were, with all its pointers. The library
+/// goes by the flags to what the type does not have.</item>
 /// </list>
 /// </summary>
 internal static class MethodTableCheck
@@ -39,8 +41,17 @@ internal static class MethodTableCheck
     // images that .NET Framework precompiles there can be a cell on the way. Since .NET 7 it is one bit (TagOf).
     private const ulong LeadsToTableBefore7 = 2, LeadsToCell = 3;
 
-    // Behind the flags and the size of the type's objects.
-    private const ulong ToVirtualMethodCount = 12;
+    // Behind the flags: the size of the type's objects, and how many virtual methods it has.
+    private const ulong ToSize = 4, ToVirtualMethodCount = 12;
+
+    // Behind these and other numbers.
+    private const ulong ToBaseType = 16;
+
+    // No object without elements is larger.
+    private const uint MostSize = 1 << 27;
+
+    // A type has no more fields, and so no more groups of references in a row.
+    private const int MostReferences = ushort.MaxValue;
 
     // Of a method descriptor's byte at offset 3 since .NET 9: its record on the method's code has the address of a precode.
     private const byte HasTemporaryEntry = 0x04;
@@ -66,7 +77,17 @@ internal static class MethodTableCheck
     /// the way, which the library says itself.
     /// </summary>
     public static bool IsPossible(LibraryMemory memory, ulong methodTable) =>
-        LeadsBack(memory, methodTable) != false && (IsWithoutClass(memory, methodTable) || !IsOfNoModule(memory, methodTable));
+        LeadsBack(memory, methodTable) != false && (IsWithoutClass(memory, methodTable) || (!IsOfNoModule(memory, methodTable) && HasPossibleStart(memory, methodTable)));
+
+    /// <summary>
+    /// False when what says where the references of a type's objects are, which ends right before the method table with the number of
+    /// groups, cannot be that. For elements of an array the number is less than 0.
+    /// </summary>
+    public static bool HasPossibleReferences(LibraryMemory memory, ulong methodTable) =>
+        !memory.Read(methodTable - (ulong)memory.PointerSize, out int groups) || groups is >= -MostReferences and <= MostReferences and not 0;
+
+    /// <summary>Whether the memory at <paramref name="methodTable"/> is a method table; null when the dump does not tell.</summary>
+    public static bool? IsType(LibraryMemory memory, ulong methodTable) => IsPossible(memory, methodTable) ? LeadsBack(memory, methodTable) : false;
 
     /// <summary>False also for the method table of what is no type: it has no methods and fields that the library can count.</summary>
     public static bool IsPossibleOwner(LibraryMemory memory, ulong methodTable) => !IsWithoutClass(memory, methodTable) && IsPossible(memory, methodTable);
@@ -169,6 +190,13 @@ internal static class MethodTableCheck
     // Whether a descriptor is of code that no metadata describes. What has the IL of such code leads back to the descriptor, as an
     // EEClass does to its method table.
     private static bool IsDynamic(IMemoryReader memory, ulong methodDesc) => ReadField(memory, methodDesc, ToMethodKind, out ushort kind) && (kind & Kinds) == Dynamic;
+
+    // Whether a method table starts with the size of an object, and then has a base type that is one. Before .NET 7 the base type can be
+    // in a cell on the way.
+    private static bool HasPossibleStart(LibraryMemory memory, ulong methodTable) =>
+        (!ReadField(memory, methodTable, ToSize, out uint size) || size <= MostSize)
+        && (memory.MajorVersion is not >= 7 || !ReadPointerField(memory, methodTable, ToBaseType, out ulong baseType) || baseType == 0
+            || (baseType % (uint)memory.PointerSize == 0 && LeadsBack(memory, baseType) != false));
 
     // Whether one of a type's modules is none. The type's own is behind the base type. The one that loaded the type is there too up to
     // .NET 8, and since then in what the runtime writes to, behind the flags.
@@ -273,7 +301,7 @@ internal static class MethodTableCheck
     private static ulong TagOf(LibraryMemory memory) => memory.MajorVersion >= 7 ? 1UL : 3;
 
     // What comes before the pointer: 16 bytes of numbers, and the base type, the module and what the runtime writes to.
-    private static ulong ToClass(IMemoryReader memory) => (ulong)(16 + (3 * memory.PointerSize));
+    private static ulong ToClass(IMemoryReader memory) => ToBaseType + (ulong)(3 * memory.PointerSize);
 
     // What an EEClass has before the pointer to its method table: what it keeps for COM, and a pointer to what few types have.
     private static ulong ToTable(LibraryMemory memory) => (ulong)(2 * memory.PointerSize);

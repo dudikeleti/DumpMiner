@@ -48,7 +48,7 @@ internal static class MachOThreadStates
     /// <summary>
     /// Opens the dump of <paramref name="target"/> once more, so that the runtime's data access library finds no registers
     /// for a thread that has none, and those of <paramref name="managedCallers"/> and <paramref name="throws"/> for their
-    /// threads, and so that no thread of <paramref name="lostStacks"/> is walked and that <paramref name="chainEnds"/> are read
+    /// threads, and so that no thread of <paramref name="lostStacks"/> is walked and that <paramref name="repairs"/> are read
     /// (see <see cref="WalkContextReader"/>). It reads through <paramref name="target"/>, which has to stay open. Its heap is
     /// walked about a third slower, without ClrMD's memory-mapped reader.
     /// </summary>
@@ -57,10 +57,10 @@ internal static class MachOThreadStates
         IReadOnlyDictionary<uint, X64Registers> managedCallers,
         ThrowRegisters? throws,
         IReadOnlySet<uint> lostStacks,
-        IReadOnlyDictionary<ulong, ulong> chainEnds,
+        LibraryRepairs? repairs,
         DataTargetOptions options)
     {
-        var walked = new DataTarget(new WalkContextReader(target.DataReader, managedCallers, throws, lostStacks, chainEnds.Count > 0 ? chainEnds : null), options);
+        var walked = new DataTarget(new WalkContextReader(target.DataReader, managedCallers, throws, lostStacks, repairs), options);
         if (HiddenThreads.TryGetValue(target, out IReadOnlySet<uint>? threads))
         {
             HiddenThreads.Add(walked, threads);

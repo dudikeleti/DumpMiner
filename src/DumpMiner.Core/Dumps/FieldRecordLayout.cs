@@ -25,6 +25,9 @@ internal sealed record FieldRecordLayout(uint WholeRow, int AccessShift)
     // Larger numbers stand for a place that the runtime keeps elsewhere, such as that of an edited type's new field.
     private const uint LastOffset = OffsetMask - 7;
 
+    // The versions of .NET from the first with this layout on for which it is known to be that of the runtime.
+    private const int FirstWhole = 8, LastKnown = 11;
+
     // Enough types to tell the layouts apart: each has several fields, and one field that differs is enough.
     private const int TypesToTry = 400;
 
@@ -32,13 +35,18 @@ internal sealed record FieldRecordLayout(uint WholeRow, int AccessShift)
     internal static readonly FieldRecordLayout Whole = new(0, 27), Packed = new(1u << 30, 27), Framework = new(1u << 31, 28);
 
     /// <summary>
-    /// The layout of a runtime's records: the one that reads the fields of its own library's types as the runtime's data access
-    /// library describes them. Null when none does, as for a runtime that is newer than this code.
+    /// The layout of a runtime's records. For a version that it is not known for, it is the one that reads the fields of the runtime's
+    /// own types as its data access library describes them; null when none does.
     /// </summary>
     /// <param name="runtime">The runtime.</param>
     /// <param name="library">Its data access library, an <c>ISOSDacInterface</c>.</param>
     public static FieldRecordLayout? Of(ClrRuntime runtime, nint library)
     {
+        if (runtime.ClrInfo.Flavor == ClrFlavor.Core && DumpSession.MajorVersion(runtime.ClrInfo) is >= FirstWhole and <= LastKnown)
+        {
+            return Whole;
+        }
+
         IDataReader memory = runtime.DataTarget.DataReader;
         (ulong Field, DacProcess.FieldDescData Described)[] known = [.. KnownFields(runtime, library)];
         return known.Length == 0 ? null

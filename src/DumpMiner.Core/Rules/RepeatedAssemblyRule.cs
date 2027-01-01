@@ -6,6 +6,7 @@ using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
 using DumpMiner.Code;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -267,17 +268,25 @@ internal sealed class RepeatedAssemblyRule : IRule
                 continue;
             }
 
-            foreach (var handle in reader.TypeDefinitions)
+            string[] names;
+            try
             {
-                if (reader.StringComparer.Equals(reader.GetTypeDefinition(handle).Name, simpleName) && CodeTarget.FullName(reader, handle) is var name && name != found)
-                {
-                    if (found is not null)
-                    {
-                        return null;
-                    }
+                names = [.. reader.TypeDefinitions.Where(h => reader.StringComparer.Equals(reader.GetTypeDefinition(h).Name, simpleName)).Select(h => CodeTarget.FullName(reader, h))];
+            }
+            catch (Exception ex) when (DumpOrigin.IsDamage(ex))
+            {
+                // Which type it is for, damaged metadata does not tell.
+                return null;
+            }
 
-                    found = name;
+            foreach (string name in names.Where(n => n != found))
+            {
+                if (found is not null)
+                {
+                    return null;
                 }
+
+                found = name;
             }
         }
 

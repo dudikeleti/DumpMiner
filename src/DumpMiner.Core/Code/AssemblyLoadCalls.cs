@@ -7,6 +7,7 @@ using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
 using System.Runtime.InteropServices;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Code;
@@ -48,22 +49,33 @@ internal sealed record AssemblyLoadCall(string Method, string Module, string Cal
         foreach (ClrModule module in runtime.EnumerateModules().Where(static m => !m.IsDynamic && MemberScan.IsProgram(m)).DistinctBy(static m => m.Address))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (code.Reader(module) is not { } reader)
+            try
             {
+                if (code.Reader(module) is not { } reader)
+                {
+                    missing.Add(CodeTarget.FileName(module));
+                }
+                else if (Calls(reader, module, kind) is { Count: > 0 } calls && seen.Add($"{CodeTarget.FileName(module)} {reader.GetGuid(reader.GetModuleDefinition().Mvid)}"))
+                {
+                    // Many copies of one assembly have the same code.
+                    Search(module, reader, calls);
+                }
+            }
+            catch (Exception ex) when (DumpOrigin.IsDamage(ex))
+            {
+                // The dump has damaged metadata of the module.
                 missing.Add(CodeTarget.FileName(module));
-                continue;
             }
+        }
 
-            // Many copies of one assembly have the same code.
-            if (Calls(reader, module, kind) is not { Count: > 0 } calls || !seen.Add($"{CodeTarget.FileName(module)} {reader.GetGuid(reader.GetModuleDefinition().Mvid)}"))
-            {
-                continue;
-            }
+        return ([.. found.Where(c => c.NamesType || !found.Exists(static f => f.NamesType)).Select(static c => c.Call).Distinct()], [.. missing]);
 
+        void Search(ClrModule module, MetadataReader reader, Dictionary<int, (string Call, bool IsConstructor)> calls)
+        {
             if (code.Sources(module).Image() is not (var image, _))
             {
                 missing.Add(CodeTarget.FileName(module));
-                continue;
+                return;
             }
 
             using var file = new PEReader(ImmutableCollectionsMarshal.AsImmutableArray(image));
@@ -91,8 +103,6 @@ internal sealed record AssemblyLoadCall(string Method, string Module, string Cal
                 }
             }
         }
-
-        return ([.. found.Where(c => c.NamesType || !found.Exists(static f => f.NamesType)).Select(static c => c.Call).Distinct()], [.. missing]);
     }
 
     // The tokens by which a module's code names a type.
