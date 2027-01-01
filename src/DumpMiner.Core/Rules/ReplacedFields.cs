@@ -28,6 +28,20 @@ internal sealed class ReplacedFields(DumpSession session, ClrRuntime runtime)
     /// <param name="missing">The type's file, when no method was found and neither the dump nor this machine has all code of the type; null otherwise.</param>
     public string? ReplacedBy(ClrType declaring, string field, out string? missing)
     {
+        try
+        {
+            return Replacing(declaring, field, out missing);
+        }
+        catch (Exception ex) when (DumpOrigin.IsDamage(ex))
+        {
+            // The dump has damaged metadata of the code.
+            missing = CodeTarget.FileName(declaring.Module);
+            return null;
+        }
+    }
+
+    private string? Replacing(ClrType declaring, string field, out string? missing)
+    {
         missing = null;
         MetadataReader? reader = _code.Reader(declaring.Module);
         MethodDefinitionHandle[]? defined = reader is not null && TokenLookup.Has(reader, declaring.MetadataToken)

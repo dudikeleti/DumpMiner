@@ -7,12 +7,13 @@ using Microsoft.Diagnostics.Runtime;
 namespace DumpMiner.Dumps;
 
 /// <summary>
-/// The chains of entries in the hash tables that the runtime keeps of each module's types and generic methods.
+/// The hash tables that the runtime keeps of each module's types and generic methods, where a dump damaged them.
 /// <para>
 /// Since .NET 8 the last entry of a chain has a number in place of the next entry, made of the chain's place in the table and
 /// of how often the table has grown. Where the runtime comes to the number of another chain, the table grew while it looked,
 /// so it looks again. Its data access library does the same, but in a dump it finds that number each time, and never comes
-/// back. A dump can have such a number when it is damaged, or was written while a table grew.
+/// back. A dump can have such a number when it is damaged, or was written while a table grew. Where there is no number but
+/// zero, the library ends the process that asked, and the same when it takes a table for longer than it is.
 /// </para>
 /// </summary>
 internal static class HashChains
@@ -31,138 +32,222 @@ internal static class HashChains
     private const int PlaceShift = 6;
     private const ulong Growth = (1 << PlaceShift) - 1;
 
-    private const int MostWithoutAnEnd = 64;
+    // More than a page has, so that one which reads as zeros does not look like the end of the table.
+    private const int MostWithoutAnEnd = 1024;
+
+    // How many more chains than a table says are looked for, since it says less than it has when one of these has its end.
+    private const int Behind = 16;
+
+    // A module has no more types, since their tokens have 24 bits for the number of one.
+    private const int MostChains = 1 << 24;
+
+    // Of an entry's value: what marks a type that the program has not loaded, or that is a pointer.
+    private const ulong Marks = 3;
 
     // No chain of a whole table has as many.
-    private const int MaxEntries = 10_000;
+    private const int MaxEntries = 1000;
 
     /// <summary>
-    /// What to read, by address, in place of each number that the runtime's library would not come back from: the number that
-    /// belongs there. Empty for most dumps.
+    /// Adds what has to be read in the tables of the <paramref name="module"/> for the runtime's library to come back from them to
+    /// <paramref name="repairs"/>, by address. An entry for what <paramref name="isType"/> says is no type is left out.
     /// </summary>
-    public static IReadOnlyDictionary<ulong, ulong> Ends(ClrRuntime runtime, CancellationToken cancellationToken)
+    public static void Repair(IDataReader memory, ulong module, Func<ulong, bool?> isType, IDictionary<ulong, ulong> repairs)
     {
-        Dictionary<ulong, ulong> ends = [];
-        if (runtime.ClrInfo.Flavor != ClrFlavor.Core)
-        {
-            return ends;
-        }
-
-        IDataReader memory = runtime.DataTarget.DataReader;
         HashSet<ulong> seen = [];
         byte[] record = new byte[PointersOfModule * memory.PointerSize];
-        foreach (ClrModule module in runtime.EnumerateModules())
+        int read = memory.Read(module, record);
+        for (int i = 0; i + memory.PointerSize <= read; i += memory.PointerSize)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            int read = memory.Read(module.Address, record);
-            for (int i = 0; i + memory.PointerSize <= read; i += memory.PointerSize)
+            ulong table = memory.PointerSize == sizeof(ulong) ? MemoryMarshal.Read<ulong>(record.AsSpan(i)) : MemoryMarshal.Read<uint>(record.AsSpan(i));
+            if (table != 0 && table % (uint)memory.PointerSize == 0 && memory.ReadPointer(table, out ulong owner)
+                && memory.ReadPointer(Slot(memory, table, ToChains)) is not 0 and var chains
+                && (owner == module || (memory.ReadPointer(Slot(memory, chains, ToNumber)) is <= Growth and var number && IsEnd(number))) && seen.Add(chains))
             {
-                ulong table = memory.PointerSize == sizeof(ulong) ? MemoryMarshal.Read<ulong>(record.AsSpan(i)) : MemoryMarshal.Read<uint>(record.AsSpan(i));
-                if (table != 0 && table % (uint)memory.PointerSize == 0 && memory.ReadPointer(table, out ulong owner) && owner == module.Address)
-                {
-                    for (ulong chains = memory.ReadPointer(Slot(memory, table, ToChains)); chains != 0 && seen.Add(chains); chains = memory.ReadPointer(Slot(memory, chains, ToNext)))
-                    {
-                        Check(memory, chains, ends);
-                    }
-                }
-            }
-        }
-
-        return ends;
-    }
-
-    /// <summary>Puts each of <paramref name="ends"/> that is in the memory from <paramref name="address"/> on into <paramref name="memory"/>.</summary>
-    public static void Put(IReadOnlyDictionary<ulong, ulong> ends, ulong address, Span<byte> memory, int pointerSize)
-    {
-        foreach ((ulong at, ulong end) in ends)
-        {
-            if (at < address || at + (uint)pointerSize > address + (uint)memory.Length)
-            {
-                continue;
-            }
-
-            Span<byte> place = memory[(int)(at - address)..];
-            if (pointerSize == sizeof(ulong))
-            {
-                MemoryMarshal.Write(place, end);
-            }
-            else
-            {
-                MemoryMarshal.Write(place, (uint)end);
+                RepairTable(memory, chains, isType, repairs, seen);
             }
         }
     }
 
     private static ulong Slot(IDataReader memory, ulong start, ulong slot) => start + (slot * (uint)memory.PointerSize);
 
-    private static void Check(IDataReader memory, ulong chains, Dictionary<ulong, ulong> ends)
+    /// <summary>False when there is no table at <paramref name="address"/>.</summary>
+    private static bool RepairTable(IDataReader memory, ulong address, Func<ulong, bool?> isType, IDictionary<ulong, ulong> repairs, HashSet<ulong> seen)
     {
-        // An entry starts with one pointer, or with two in the table of a module's types by their names. An entry taken for one of the
-        // other kind is of another chain.
-        (List<End> found, int fits) = EndsOf(memory, chains, 1);
-        if (EndsOf(memory, chains, 2) is ({ } others, var fit) && fit > fits)
+        uint count = (uint)memory.ReadPointer(address);
+        Table? table = Read(memory, address, count, MostWithoutAnEnd);
+        if (table is not { HasItsCount: true })
         {
-            found = others;
+            table = Read(memory, address, null, MostWithoutAnEnd);
+        }
+        else if (table.Chains.Count < count)
+        {
+            table = Read(memory, address, count, int.MaxValue);
         }
 
-        if (found.Where(static e => e.IsOfItsChain).GroupBy(static e => e.Number & Growth).MaxBy(static n => n.Count()) is not { Key: var number })
+        if (table is null)
         {
-            return;
+            return false;
         }
 
-        if (memory.ReadPointer(Slot(memory, chains, ToNumber)) != number)
+        Put(address, table.Count, count);
+        Put(Slot(memory, address, ToNumber), table.Number);
+        if (memory.ReadPointer(Slot(memory, address, ToNext)) is not 0 and var next
+            && (memory.ReadPointer(Slot(memory, next, ToNumber)) <= table.Number || !seen.Add(next) || !RepairTable(memory, next, isType, repairs, seen)))
         {
-            ends[Slot(memory, chains, ToNumber)] = number;
+            repairs[Slot(memory, address, ToNext)] = 0;
         }
 
-        foreach (End end in found)
+        List<Chain> chains = table.Chains[..(int)Math.Min(table.Count, (uint)table.Chains.Count)];
+
+        // A table has types, with what marks another kind in the lowest bits, or methods.
+        bool hasTypes = chains.Sum(c => c.Entries.Count(static e => (e.Value & Marks) == 0 && e.Value != 0)) / 2 < chains.Sum(c => c.Entries.Count(e => (e.Value & Marks) == 0 && isType(e.Value) == true));
+        foreach (Chain chain in chains)
         {
-            // The library also takes the end of a chain that the table had before it grew.
-            if (end.Number != (end.Place | number) && (end.Number & Growth) >= number)
+            // The library also takes the end of a chain that the table had before it grew. The entries before the first one of
+            // another chain are still found.
+            bool lostItsEnd = !chain.IsCut && chain.End != chain.EndOf(table.Number) && (!IsEnd(chain.End) || (chain.End & Growth) >= table.Number);
+            List<Entry> entries = [.. (lostItsEnd ? chain.Entries.TakeWhile(e => chain.Has(e.Hash, table.Count)) : chain.Entries).Where(e => e.Value != 0 && !(hasTypes && (e.Value & Marks) == 0 && isType(e.Value) == false))];
+            if (lostItsEnd || entries.Count < chain.Entries.Count)
             {
-                ends[end.Address] = end.Place | number;
+                ulong link = Slot(memory, address, chain.Place);
+                foreach (Entry entry in entries)
+                {
+                    Put(link, entry.Address);
+                    link = entry.Link;
+                }
+
+                Put(link, lostItsEnd ? chain.EndOf(table.Number) : chain.End);
+            }
+        }
+
+        return true;
+
+        void Put(ulong at, ulong value, ulong? present = null)
+        {
+            if ((present ?? memory.ReadPointer(at)) != value)
+            {
+                repairs[at] = value;
             }
         }
     }
 
-    // Where the chains end, and how many entries and ends are of the chain that they are in. An entry has its hash behind the next entry.
-    private static (List<End> Ends, int Fits) EndsOf(IDataReader memory, ulong chains, ulong toNext)
+    /// <summary>
+    /// Reads <paramref name="count"/> chains and what comes behind them, or as many as the table seems to have, until <paramref name="mostWithoutAnEnd"/>
+    /// in a row have no end of their own. Null when this is no table.
+    /// </summary>
+    private static Table? Read(IDataReader memory, ulong address, uint? count, int mostWithoutAnEnd)
     {
-        List<End> ends = [];
-        int fits = 0;
-        uint count = (uint)memory.ReadPointer(chains);
-        for (ulong chain = ToFirst; chain < count + (ulong)ToFirst && memory.ReadPointer(Slot(memory, chains, chain), out ulong next); chain++)
+        // An entry starts with one pointer, or with two in the table of a module's types by their names. Of one that is taken for the
+        // other kind, neither the hash nor the next entry is where it is looked for. What is there instead of a hash can still fit
+        // some greater number of chains.
+        return new[] { ReadWith(1), ReadWith(2) }.OfType<Table>().OrderByDescending(static t => t.Fits).ThenBy(static t => t.Count).FirstOrDefault();
+
+        Table? ReadWith(ulong toNext)
         {
-            ulong at = Slot(memory, chains, chain);
-            int entries = 0;
-            while (!IsEnd(next) && entries++ < MaxEntries && memory.ReadPointer(Slot(memory, next, toNext), out ulong following))
+            List<Chain> chains = [];
+            int without = 0;
+            for (ulong place = ToFirst; place < ToFirst + (ulong)(count ?? uint.MaxValue) + Behind && without < mostWithoutAnEnd; place++)
             {
-                fits += memory.Read(Slot(memory, next, toNext + 1), out uint hash) && (hash % count) + ToFirst == chain ? 1 : 0;
-                (at, next) = (Slot(memory, next, toNext), following);
+                Chain chain = ReadChain(memory, place, Slot(memory, address, place), toNext);
+                chains.Add(chain);
+                without = chain.HasItsEnd ? 0 : without + 1;
             }
 
-            if (IsEnd(next))
-            {
-                var end = new End(at, next, chain << PlaceShift);
-                ends.Add(end);
-                fits += end.IsOfItsChain ? 1 : 0;
-            }
+            return Table.Of(chains, memory.ReadPointer(Slot(memory, address, ToNumber)), count);
+        }
+    }
 
-            // Something else in the module's record leads here.
-            if (chain == MostWithoutAnEnd && fits == 0)
+    private static Chain ReadChain(IDataReader memory, ulong place, ulong link, ulong toNext)
+    {
+        List<Entry> entries = [];
+        bool isCut = !memory.ReadPointer(link, out ulong next);
+        while (!isCut && next != 0 && !IsEnd(next) && entries.Count < MaxEntries && !entries.Exists(e => e.Address == next))
+        {
+            link = Slot(memory, next, toNext);
+            if (memory.ReadPointer(next, out ulong value) && memory.Read(Slot(memory, next, toNext + 1), out uint hash) && memory.ReadPointer(link, out ulong following))
             {
-                break;
+                entries.Add(new Entry(next, value, link, hash));
+                next = following;
+            }
+            else
+            {
+                isCut = true;
             }
         }
 
-        return (ends, fits);
+        return new Chain(place, entries, next, isCut);
     }
 
     private static bool IsEnd(ulong next) => (next & 1) != 0;
 
-    /// <summary>The end of a chain: where it is, the number there, and the chain's place in the table as it is in that number.</summary>
-    private readonly record struct End(ulong Address, ulong Number, ulong Place)
+    /// <param name="Chains">The chains that were read, which can be more than the table has.</param>
+    /// <param name="Number">What the ends of the chains have in common.</param>
+    /// <param name="Count">How many chains the table has.</param>
+    /// <param name="Known">Up to where they have their ends.</param>
+    private sealed record Table(List<Chain> Chains, ulong Number, uint Count, int Known)
     {
-        public bool IsOfItsChain => (Number & ~Growth) == Place;
+        /// <summary>
+        /// Gets whether the chains that have their ends are as many as the table says. Where the last ones lost them, most entries are
+        /// where their hashes lead. Where the dump lacks the last ones, as a minidump does, the library refuses to go on.
+        /// </summary>
+        public bool HasItsCount => Known == Count
+            || (Known < Count && Count < MostChains && (Chains[Known].IsCut || EntriesThatFit(Count) > Chains.Take(Known).Sum(static c => c.Entries.Count) / 2));
+
+        /// <summary>Gets how much of the table is as it would be in a whole one.</summary>
+        public int Fits => EntriesThatFit(Count) + Chains.Count(static c => c.HasItsEnd);
+
+        /// <summary>
+        /// Null when <paramref name="chains"/> are of no table: then most have no end, or one that isn't made of the
+        /// <paramref name="number"/> that the table says. Without a <paramref name="count"/>, it is what fits most entries.
+        /// </summary>
+        public static Table? Of(List<Chain> chains, ulong number, uint? count)
+        {
+            if (chains.Where(static c => c.HasItsEnd).GroupBy(static c => c.End & Growth).MaxBy(static g => g.Count()) is not { Key: var common })
+            {
+                return null;
+            }
+
+            // What comes behind the last chain can look like an end by chance, but not most of it.
+            (int known, int most, int ends) = (0, int.MinValue, 0);
+            for (int i = 0; i < chains.Count; i++)
+            {
+                ends += chains[i].HasItsEnd ? 1 : -1;
+                if (chains[i].HasItsEnd && ends >= most)
+                {
+                    (known, most) = (i + 1, ends);
+                }
+            }
+
+            if (common != number && most <= 0)
+            {
+                return null;
+            }
+
+            var table = new Table(chains, common, count ?? (uint)known, known);
+            return count is not null ? table : table with { Count = Enumerable.Range(known, MostWithoutAnEnd).Select(static c => (uint)c).MaxBy(table.EntriesThatFit) };
+        }
+
+        private int EntriesThatFit(uint count) => Chains.Take(Known).Sum(c => c.Entries.Count(e => c.Has(e.Hash, count)));
     }
+
+    /// <summary>A chain of a table.</summary>
+    /// <param name="Place">Its place in the table.</param>
+    /// <param name="Entries">Its entries.</param>
+    /// <param name="End">What the last one has in place of the next one.</param>
+    /// <param name="IsCut">Whether the dump lacks what <paramref name="End"/> leads to, or the start of the chain. The library refuses to go on there.</param>
+    private sealed record Chain(ulong Place, List<Entry> Entries, ulong End, bool IsCut)
+    {
+        public bool HasItsEnd => IsEnd(End) && (End & ~Growth) == EndOf(0);
+
+        public ulong EndOf(ulong number) => (Place << PlaceShift) | number;
+
+        public bool Has(uint hash, uint count) => count != 0 && (hash % count) + ToFirst == Place;
+    }
+
+    /// <summary>An entry of a chain.</summary>
+    /// <param name="Address">Where it is.</param>
+    /// <param name="Value">The type or method that it stands for; 0 when the dump lost it, and then the library ends the process too.</param>
+    /// <param name="Link">Where the address of the next one is.</param>
+    /// <param name="Hash">The hash of its name.</param>
+    private readonly record struct Entry(ulong Address, ulong Value, ulong Link, uint Hash);
 }

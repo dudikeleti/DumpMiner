@@ -19,9 +19,26 @@ jobs:
     timeout-minutes: 200
     strategy:
       fail-fast: false
-      max-parallel: 16
+      max-parallel: 19
       matrix:
         include:
+          - { what: fuzz, part: 901, rounds: gen19 211 net8.0 gen191 9001 net8.0 }
+          - { what: fuzz, part: 902, os: ubuntu-latest, rounds: gen19 211 net8.0 gen191 9002 net8.0 }
+          - { what: fuzz, part: 903, rounds: gen191 9003 net10.0 gen191 9004 net11.0 }
+          - { what: fuzz, part: 904, os: ubuntu-latest, rounds: gen191 9005 net10.0 gen191 9006 net11.0-runtime-async }
+          - { what: fuzz, part: 905, rounds: gen19 21 net11.0-runtime-async gen19 201 net11.0-runtime-async gen19 202 net11.0-runtime-async }
+          - { what: fuzz, part: 906, rounds: gen19 217 net11.0-runtime-async gen19 218 net11.0-runtime-async gen19 195 net8.0 }
+          - { what: fuzz, part: 907, rounds: gen19 196 net8.0 gen19 197 net10.0 gen19 198 net10.0 }
+          - { what: fuzz, part: 908, rounds: gen19 199 net11.0 gen19 200 net11.0 gen19 212 net8.0 }
+          - { what: fuzz, part: 909, rounds: gen19 213 net10.0 gen19 214 net10.0 gen19 215 net11.0 }
+          - { what: fuzz, part: 910, rounds: gen19 216 net11.0 }
+          - { what: fuzz, part: 911, os: ubuntu-latest, rounds: gen19 205 net10.0 gen19 206 net10.0 gen19 207 net11.0 }
+          - { what: fuzz, part: 912, os: ubuntu-latest, rounds: gen19 208 net11.0 gen19 20 net11.0-runtime-async gen19 171 net8.0 }
+          - { what: fuzz, part: 913, os: ubuntu-latest, rounds: gen19 4234 net9.0 gen19 203 net8.0 gen19 204 net8.0 }
+          - { what: fuzz, part: 914, os: ubuntu-latest, rounds: gen19 219 net8.0 gen19 220 net8.0 gen19 221 net10.0 }
+          - { what: fuzz, part: 915, os: ubuntu-latest, rounds: gen19 222 net10.0 gen19 223 net11.0 gen19 224 net11.0 }
+          - { what: fuzz, part: 916, os: ubuntu-latest, rounds: gen19 209 net11.0-runtime-async gen19 210 net11.0-runtime-async gen19 225 net11.0-runtime-async }
+          - { what: fuzz, part: 917, os: ubuntu-latest, rounds: gen19 226 net11.0-runtime-async }
           - { what: tests, part: net8.0 net10.0 net11.0, set: deadlock, filter: "*.HashChainTests.*", os: windows-latest }
           - { what: tests, part: net8.0 net10.0 net11.0, set: deadlock, filter: "*.HashChainTests.*", os: macos-latest }
     steps:
@@ -36,7 +53,7 @@ jobs:
             8.0.x
             9.0.x
       - run: dotnet restore --locked-mode
-      - run: dotnet build tests/DumpMiner.Corpus.Tests --no-restore --configuration Release
+      - run: dotnet build ${{ matrix.what == 'tests' && 'tests/DumpMiner.Corpus.Tests' || '' }} --no-restore --configuration Release
       - name: Look at what frames hold
         if: matrix.what == 'cc'
         shell: bash

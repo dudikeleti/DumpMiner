@@ -6,6 +6,7 @@ using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
 using DumpMiner.Diff;
 using DumpMiner.Dumps;
 using DumpMiner.Rules;
@@ -105,6 +106,29 @@ public sealed class DamagedMemoryTests
     }
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
+
+    /// <summary>Cases of each rule that reads the program's code for more than the names of methods, with each table of names.</summary>
+    public static TheoryData<string, TableIndex> ReadersOfCode
+    {
+        get
+        {
+            string[] scenarios =
+            [
+                "never-emptied-tables", "replaced-tables", "repeating-work-in-use", "timer-leak-loops", "deadlock-through-signals", "semaphore-workers",
+                "assemblies-loaded-again", "unhandled-exception",
+            ];
+            var data = new TheoryData<string, TableIndex>();
+            foreach (string id in scenarios.SelectMany(CorpusCase.IdsOf))
+            {
+                foreach (TableIndex table in (ReadOnlySpan<TableIndex>)[TableIndex.TypeDef, TableIndex.Field, TableIndex.MethodDef, TableIndex.MemberRef])
+                {
+                    data.Add(id, table);
+                }
+            }
+
+            return data;
+        }
+    }
 
     private static TheoryData<string> Cases(string scenario) => [.. CorpusCase.IdsOf(scenario)];
 
@@ -1375,6 +1399,59 @@ public sealed class DamagedMemoryTests
     }
 
     /// <summary>
+    /// A rule that reads the program's code says that it does not know where the metadata of the code is damaged. Here the names of
+    /// one table are, in every module of the program.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ReadersOfCode))]
+    public void A_rule_that_reads_code_runs_to_its_end_on_damaged_names(string id, TableIndex table)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        List<(ulong Address, byte[] Rows)> damage = [];
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation))
+        {
+            var lookup = new TokenLookup(session, session.Runtime!);
+            foreach (ClrModule module in session.Runtime!.EnumerateModules().Where(static m => m.MetadataAddress != 0 && CodeReader.IsOfProgram(m)))
+            {
+                MetadataReader reader = lookup.Reader(module)!;
+                if (reader.GetTableRowCount(table) == 0)
+                {
+                    continue;
+                }
+
+                int size = reader.GetTableRowSize(table), name = PlaceOfName(reader, table);
+                ulong start = module.MetadataAddress + (ulong)reader.GetTableMetadataOffset(table);
+                byte[] rows = new byte[size * reader.GetTableRowCount(table)];
+                Assert.Equal(rows.Length, session.Runtime.DataTarget.DataReader.Read(start, rows));
+                for (int row = 0; row < rows.Length; row += size)
+                {
+                    rows.AsSpan(row + name, WidthOf(reader, HeapIndex.String)).Fill(byte.MaxValue);
+                }
+
+                damage.Add((start, rows));
+            }
+        }
+
+        Assert.NotEmpty(damage);
+        AnalysisReport report = Analyze(corpusCase, copy => damage.ForEach(d => DumpMemory.Write(copy, d.Address, d.Rows)));
+
+        Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
+
+        // ECMA-335, II.22: what a row has before its name, or behind it.
+        static int PlaceOfName(MetadataReader reader, TableIndex table) => table switch
+        {
+            TableIndex.TypeDef => 4,
+            TableIndex.Field => 2,
+            TableIndex.MethodDef => 8,
+            TableIndex.MemberRef => reader.GetTableRowSize(table) - WidthOf(reader, HeapIndex.Blob) - WidthOf(reader, HeapIndex.String),
+            _ => throw new ArgumentOutOfRangeException(nameof(table)),
+        };
+
+        static int WidthOf(MetadataReader reader, HeapIndex heap) => reader.GetHeapSize(heap) > ushort.MaxValue ? sizeof(uint) : sizeof(ushort);
+    }
+
+    /// <summary>
     /// A dump opens without the page in which the runtime keeps the record of its first assembly, although no module can be listed
     /// then, and no field of a type of the runtime's library read.
     /// </summary>
@@ -1413,6 +1490,56 @@ public sealed class DamagedMemoryTests
         AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Hide(copy, pages));
 
         Assert.All(report.Rules, static r => Assert.Equal((r.RuleId, RuleOutcome.Inconclusive), (r.RuleId, r.Outcome)));
+    }
+
+    /// <summary>
+    /// The runtime's library goes to the type that a field is declared with on its own, and ends the process where the record of that type
+    /// is something else. Here this is so for types that no object has, which takes nothing from the heap.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void The_types_of_fields_can_have_lost_their_records(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] types;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrHeap heap = dump.Runtime.Heap;
+            HashSet<ulong> onHeap = [.. heap.EnumerateObjects().Select(static o => o.Type!.MethodTable)];
+            types = [.. dump.Runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap().Select(t => dump.Runtime.GetTypeByMethodTable(t.MethodTable)).OfType<ClrType>()
+                .SelectMany(static t => t.Fields.Select(static f => f.Type).Concat(t.StaticFields.Select(static f => f.Type))).OfType<ClrType>()
+                .Where(t => t.IsValueType && !t.IsPrimitive && !onHeap.Contains(t.MethodTable) && t.Module == dump.Runtime.BaseClassLibrary).Select(static t => t.MethodTable).Distinct()];
+        }
+
+        Assert.NotEmpty(types);
+        AnalysisReport report = Analyze(corpusCase, copy => Array.ForEach(types, t =>
+        {
+            // What a .NET 8 dump had after random damage: the flags, the sizes, and the numbers of methods and interfaces.
+            DumpMemory.Write(copy, t, 0xa0da8863cdaeff55);
+            DumpMemory.Write(copy, t + sizeof(ulong), 0x3b715639ba919372);
+        }));
+
+        Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, static r => r.RuleId == "DM0003").Outcome);
+    }
+
+    /// <summary>
+    /// How many groups of references a type's objects have is right before the type's record. ClrMD makes room for as many as the dump
+    /// says each time that it comes to such an object.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Leaks))]
+    public void The_objects_of_a_type_with_an_impossible_number_of_references_are_damaged(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        (_, ulong type) = LeakedObject(corpusCase);
+
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Write(copy, type - sizeof(ulong), 0x02000000));
+
+        Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), Assert.Single(report.Rules, static r => r.RuleId == "DM0101") is var rule ? (rule.Outcome, rule.ReasonCode) : default);
     }
 
     /// <summary>The type that all others derive from leads to the heap: without it there is none to read, for which the runtime's library is not to blame.</summary>

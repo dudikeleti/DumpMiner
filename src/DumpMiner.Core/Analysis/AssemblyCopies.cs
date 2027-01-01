@@ -217,8 +217,15 @@ internal sealed class AssemblyCopies
     {
         if (!module.IsDynamic && new ModuleSources(session, module).Metadata() is { } metadata)
         {
-            MetadataReader reader = metadata.Provider.GetMetadataReader();
-            return ([.. reader.TypeDefinitions.Skip(1).Take(MaxTypes).Select(t => CodeTarget.FullName(reader, t))], reader.GetGuid(reader.GetModuleDefinition().Mvid));
+            try
+            {
+                MetadataReader reader = metadata.Provider.GetMetadataReader();
+                return ([.. reader.TypeDefinitions.Skip(1).Take(MaxTypes).Select(t => CodeTarget.FullName(reader, t))], reader.GetGuid(reader.GetModuleDefinition().Mvid));
+            }
+            catch (Exception ex) when (DumpOrigin.IsDamage(ex))
+            {
+                // The runtime still has the types that it loaded.
+            }
         }
 
         return

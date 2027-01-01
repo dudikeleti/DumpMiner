@@ -42,7 +42,8 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
         var key = (callback.MethodDesc, string.Join('|', fields.Order(StringComparer.Ordinal)));
         if (!_starts.TryGetValue(key, out bool? starts))
         {
-            starts = _code.Method(callback) is { } method ? StartsAgain(method, fields, MaxCalls, []) : _code.Lacks(callback) ? NotKnown(callback.Type.Module) : false;
+            starts = Read(callback.Type.Module, () =>
+                _code.Method(callback) is { } method ? StartsAgain(method, fields, MaxCalls, []) : _code.Lacks(callback) ? NotKnown(callback.Type.Module) : false);
             _starts.Add(key, starts);
         }
 
@@ -73,8 +74,9 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
 
         if (!_loops.TryGetValue((machine.Type.MethodTable, state), out bool? loops))
         {
-            loops = MoveNext(machine.Type.Module, machine.Type.MetadataToken) is { } method ? ILFlow.Of(_code, method) is { } flow && IsInLoop(flow, state)
-                : CodeReader.IsOfProgram(machine.Type.Module) ? NotKnown(machine.Type.Module) : false;
+            loops = Read(machine.Type.Module, () =>
+                MoveNext(machine.Type.Module, machine.Type.MetadataToken) is { } method ? ILFlow.Of(_code, method) is { } flow && IsInLoop(flow, state)
+                    : CodeReader.IsOfProgram(machine.Type.Module) ? NotKnown(machine.Type.Module) : false);
             _loops.Add((machine.Type.MethodTable, state), loops);
         }
 
@@ -91,8 +93,9 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
 
         if (!_loops.TryGetValue((method.MethodDesc, offset), out bool? loops))
         {
-            loops = _code.Method(method) is not { } read ? _code.Lacks(method) ? NotKnown(method.Type.Module) : false
-                : ILFlow.Of(_code, read) is { } flow && Enumerable.Range(0, read.Operations.Count).LastOrDefault(i => read.Operations[i].Offset <= offset, -1) is >= 0 and var at && flow.Reaches(at, at);
+            loops = Read(method.Type.Module, () =>
+                _code.Method(method) is not { } read ? _code.Lacks(method) ? NotKnown(method.Type.Module) : false
+                    : ILFlow.Of(_code, read) is { } flow && Enumerable.Range(0, read.Operations.Count).LastOrDefault(i => read.Operations[i].Offset <= offset, -1) is >= 0 and var at && flow.Reaches(at, at));
             _loops.Add((method.MethodDesc, offset), loops);
         }
 
@@ -101,6 +104,19 @@ internal sealed class RepeatingCode(DumpSession session, ClrRuntime runtime)
 
     /// <summary>Adds the file with the async method of a call to <see cref="Missing"/>, as the answer to a question about its loop.</summary>
     public bool? NotKnown(ClrObject call) => ClrTasks.StateMachineIn(call) is { } machine ? NotKnown(machine.Type.Module) : null;
+
+    // What the code tells, which is not known when the dump has damaged metadata of it.
+    private bool? Read(ClrModule module, Func<bool?> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex) when (DumpOrigin.IsDamage(ex))
+        {
+            return NotKnown(module);
+        }
+    }
 
     private bool? NotKnown(ClrModule module)
     {

@@ -346,6 +346,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             ILCall { Method.MayInline: true } call => expressions.Enter(address.Scope, call) is { } callee && ExpressionReader.Returned(callee).ToList() is [_, ..] returned
                 ? Best(returned.Select(r => Through(r, value, depth + 1)))
                 : Unread(address.Scope, call.Method),
+            // A field of a struct can have the address. The code goes on with the one that it put there, and needs no field.
+            ILField => _stored.Before(address) is { Count: > 0 } kept ? Best(kept.Select(k => Through(k, value, depth + 1))) : Agreement.Unknown,
+            ILChoice { Values: var values } => Best(values.Select(v => Through(address.With(v), value, depth + 1))),
             ILArithmetic or ILOther => Agreement.Unknown,
             _ => read,
         }]);
@@ -715,6 +718,12 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             if (at.Target is not ILField { Target: not null } outer)
             {
                 return InVariable(place.With(at), offset, value, depth);
+            }
+
+            if (outer.Field.ValueType.Kind == ClrElementType.ByRef)
+            {
+                // That field has the address of the struct, which is somewhere else.
+                return Agreement.Unknown;
             }
 
             at = outer;

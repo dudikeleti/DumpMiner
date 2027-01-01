@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using static DumpMiner.Rules.HeapFindings;
 
@@ -90,27 +91,41 @@ internal static class NothingTakenOut
                 continue;
             }
 
-            string[] files = [.. held.Select(h => TypeWith(heap, h, address)).OfType<ClrType>().DistinctBy(static t => t.Module.Address).SelectMany(code.MissingFiles)];
-            if (files.Length > 0)
+            ClrType[] types = [.. held.Select(h => TypeWith(heap, h, address)).OfType<ClrType>().DistinctBy(static t => t.Module.Address)];
+            try
             {
-                // The number of changes of a collection that counts them shows already that items left it.
-                if (!counted.Contains(address) && IsLargeByItems(context, address))
+                string[] files = [.. types.SelectMany(code.MissingFiles)];
+                if (files.Length > 0)
                 {
-                    missing.AddRange(files);
-                    notTold++;
+                    AddNotTold(address, files);
+                }
+                else if (code.Of(held.Select(static h => h.Field).Distinct(StringComparer.Ordinal), out string? reason) is { } use && (use.AddsWithin || IsLargeByItems(context, address)) && EndedBy(heap, chain, code, heap.TypeOf(address)) is null)
+                {
+                    findings.Add(Report(context, heap, address, bytes, place, chain, use));
+                }
+                else if (!counted.Contains(address))
+                {
+                    largest ??= new NotGrowing(place.Name, bytes, reason ?? (EndedBy(heap, chain, code, heap.TypeOf(address)) is { } ending ? $"it goes with the object that has it when {ending} runs" : "it holds only a few items, which are large"));
                 }
             }
-            else if (code.Of(held.Select(static h => h.Field).Distinct(StringComparer.Ordinal), out string? reason) is { } use && (use.AddsWithin || IsLargeByItems(context, address)) && EndedBy(heap, chain, code, heap.TypeOf(address)) is null)
+            catch (Exception ex) when (DumpOrigin.IsDamage(ex))
             {
-                findings.Add(Report(context, heap, address, bytes, place, chain, use));
-            }
-            else if (!counted.Contains(address))
-            {
-                largest ??= new NotGrowing(place.Name, bytes, reason ?? (EndedBy(heap, chain, code, heap.TypeOf(address)) is { } ending ? $"it goes with the object that has it when {ending} runs" : "it holds only a few items, which are large"));
+                // The code cannot be read where the metadata that the dump has of it is damaged.
+                AddNotTold(address, types.Select(static t => CodeTarget.FileName(t.Module)));
             }
         }
 
         return (findings, [.. missing.Distinct(StringComparer.OrdinalIgnoreCase)], notTold, largest);
+
+        // The number of changes of a collection that counts them shows already that items left it.
+        void AddNotTold(ulong address, IEnumerable<string> files)
+        {
+            if (!counted.Contains(address) && IsLargeByItems(context, address))
+            {
+                missing.AddRange(files);
+                notTold++;
+            }
+        }
     }
 
     /// <summary>Whether objects of a type are collections of .NET that keep what is added to them, not a part of one.</summary>

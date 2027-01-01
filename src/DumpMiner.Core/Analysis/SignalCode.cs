@@ -39,8 +39,11 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
 
     private readonly CodeReader _code = new(session, runtime);
 
-    /// <summary>The file with a method's code, when neither the dump nor this machine has it; null otherwise.</summary>
-    public string? MissingFile(ClrMethod method) => _code.Lacks(method) ? CodeTarget.FileName(method.Type.Module) : null;
+    // The methods whose code could not be followed, because the dump has damaged metadata of it.
+    private readonly HashSet<ulong> _damaged = [];
+
+    /// <summary>The file with a method's code, when neither the dump nor this machine has it, or what the dump has is damaged; null otherwise.</summary>
+    public string? MissingFile(ClrMethod method) => _code.Lacks(method) || _damaged.Contains(method.MethodDesc) ? CodeTarget.FileName(method.Type.Module) : null;
 
     /// <summary>What a field has: of an object, or, for a static one, of the program; null when that is no object.</summary>
     public ClrObject? ValueOf(CodeMember field, ClrObject of)
@@ -60,12 +63,10 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     }
 
     /// <summary>What a method waits on, when all its waits are on one field, and whether none has a timeout; null otherwise.</summary>
-    public (CodeMember Field, bool ForGood)? WaitedOn(ClrMethod method)
+    public (CodeMember Field, bool ForGood)? WaitedOn(ClrMethod method) => Read(method, WaitedOn);
+
+    private (CodeMember Field, bool ForGood)? WaitedOn(ILMethod code)
     {
-        if (_code.Method(method) is not { } code)
-        {
-            return null;
-        }
 
         // The compiler can put a method that only waits into its caller.
         List<(CodeMember Field, bool ForGood, int At)> waits = [.. CallsOn(code, Waits)];
@@ -83,7 +84,7 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     /// not all on the same, when something else has the thread, such as an array, and when another variable has the type of
     /// that one, so that the objects in the method's frame don't tell the two apart.
     /// </summary>
-    public IReadOnlyList<CodeMember>? JoinedOn(ClrMethod method) => _code.Method(method) is { } code ? JoinedOn(code) : null;
+    public IReadOnlyList<CodeMember>? JoinedOn(ClrMethod method) => Read(method, JoinedOn);
 
     /// <inheritdoc cref="JoinedOn(ClrMethod)"/>
     public IReadOnlyList<CodeMember>? JoinedOn(ILMethod code)
@@ -149,8 +150,10 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     /// <c>Release</c> does, and so does each other method that gives it. Where one gives it without a wait of its own, it
     /// announces something, such as an item to take or a place that is free again.
     /// </summary>
-    public bool TakesTurns(ClrMethod method) =>
-        _code.Method(method) is { } code && Waiting(code) is [_, ..] waiting && waiting.All(w => w.Fields.All(f =>
+    public bool TakesTurns(ClrMethod method) => Read(method, TakesTurns);
+
+    private bool TakesTurns(ILMethod code) =>
+        Waiting(code) is [_, ..] waiting && waiting.All(w => w.Fields.All(f =>
             f.Definition is (var module, var reader, _) && Givers(module, reader, f) is var givers && givers.Any(g => g.Token == w.Code.Token) &&
                 givers.All(g => Endings.Contains(g.Member.Name) || Uses(g, Turns, f))));
 
@@ -172,7 +175,10 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     /// <param name="waiter">The thread that waits for the signal.</param>
     /// <param name="waiting">The threads that cannot go on before that one does.</param>
     /// <param name="others">The other threads.</param>
-    public (ThreadActivity Thread, SignalField Signal)? GivenBy(CodeMember field, ThreadActivity waiter, IReadOnlyList<ThreadActivity> waiting, IEnumerable<ThreadActivity> others)
+    public (ThreadActivity Thread, SignalField Signal)? GivenBy(CodeMember field, ThreadActivity waiter, IReadOnlyList<ThreadActivity> waiting, IEnumerable<ThreadActivity> others) =>
+        Read(waiter.Caller!, _ => FoundGiving(field, waiter, waiting, others));
+
+    private (ThreadActivity Thread, SignalField Signal)? FoundGiving(CodeMember field, ThreadActivity waiter, IReadOnlyList<ThreadActivity> waiting, IEnumerable<ThreadActivity> others)
     {
         if (field.Definition is not (var module, var reader, _))
         {
@@ -295,6 +301,20 @@ internal sealed class SignalCode(DumpSession session, ClrRuntime runtime)
     }
 
     private static bool IsCall(ILOperation operation) => operation.Code == OpCodes.Call || operation.Code == OpCodes.Callvirt;
+
+    // What the code of a method tells; nothing when it is missing or cannot be followed.
+    private T? Read<T>(ClrMethod method, Func<ILMethod, T?> read)
+    {
+        try
+        {
+            return _code.Method(method) is { } code ? read(code) : default;
+        }
+        catch (Exception ex) when (DumpOrigin.IsDamage(ex))
+        {
+            _damaged.Add(method.MethodDesc);
+            return default;
+        }
+    }
 
     // The field of an automatic property has a name that code cannot write, so the property stands for it.
     private static string Id(CodeMember member) => $"{ClrTasks.WithoutTypeArguments(member.Type)}.{member.PropertyName ?? member.Name}";

@@ -76,6 +76,10 @@ internal sealed unsafe class FieldRecords : IDisposable
         _memory = runtime.DataTarget.DataReader;
         _libraryMemory = new LibraryMemory(runtime);
         _layout = new(() => FieldRecordLayout.Of(runtime, library));
+        if (_memory is WalkContextReader { Repairs: { } repairs })
+        {
+            _incomplete = new(repairs.ModulesWithLostTypes.Select(static module => KeyValuePair.Create(module, true)));
+        }
     }
 
     /// <summary>Whether the runtime keeps its records in a layout that is known. When not, the fields stay left out.</summary>
@@ -190,7 +194,7 @@ internal sealed unsafe class FieldRecords : IDisposable
     [UnmanagedCallersOnly]
     private static int DescribeTable(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>
         AskOfTable(library, methodTable, data) is not Done and var refused ? refused
-            : IsOfNoModule(library, data) || IsBasedOnItself(library, methodTable, data->ParentMethodTable) ? InvalidArgument
+            : IsOfNoModule(library, data) || HasLostReferences(library, methodTable, data) || IsBasedOnItself(library, methodTable, data->ParentMethodTable) ? InvalidArgument
             : Done;
 
     private static int AskOfTable(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>
@@ -199,6 +203,11 @@ internal sealed unsafe class FieldRecords : IDisposable
     // The library looks up the name of a type in its module, also where what it took for a method table has none.
     private static bool IsOfNoModule(nint library, DacProcess.MethodTableData* data) =>
         data->IsFree == 0 && OfLibraries.TryGetValue(library, out FieldRecords? records) && (data->Module == 0 || records._libraryMemory.HasNoModule(data->Module));
+
+    // ClrMD makes room for what says where the references of an object are each time that it comes to one, also when that is too
+    // much to be true, until it has read it.
+    private static bool HasLostReferences(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>
+        data->ContainsPointers != 0 && OfLibraries.TryGetValue(library, out FieldRecords? records) && !MethodTableCheck.HasPossibleReferences(records._libraryMemory, methodTable);
 
     /// <summary>
     /// Whether the base type of a method table's type is that type, or leads back to it. Where a dump lacks a type of the heap, what
