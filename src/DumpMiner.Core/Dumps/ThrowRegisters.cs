@@ -70,6 +70,28 @@ internal sealed class ThrowRegisters
             }
         }
 
+        if (Environment.GetEnvironmentVariable("THROWDIAG") is not null && slots.Length > 0)
+        {
+            foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
+            {
+                foreach (ClrStackFrame frame in thread.EnumerateStackTrace().Where(static f => f is { Kind: ClrStackFrameKind.Runtime, FrameName: FrameName }))
+                {
+                    if (frames.ContainsKey(frame.StackPointer))
+                    {
+                        Console.Error.WriteLine($"THROW kept thread {thread.OSThreadId:x} frame {frame.StackPointer:x}");
+                        continue;
+                    }
+
+                    string at = string.Join(' ', slots.Select(i => dump.ReadPointer(frame.StackPointer + PointersOffset + (ulong)i * sizeof(ulong), out ulong p) ? $"{(long)(p - frame.StackPointer):x}{(dump.ReadPointer(p, out _) ? "" : "!")}" : "?"));
+                    Console.Error.WriteLine($"THROW LEFT OUT thread {thread.OSThreadId:x} frame {frame.StackPointer:x} thrown {thread.LastThrown is not null} lost {thread.LostItsException} lostStack {lostStacks.Contains(thread.OSThreadId)} walked {ThreadWalk.Frames(thread).Any(f => f.StackPointer == frame.StackPointer && f.Kind == ClrStackFrameKind.Runtime)} saved at {at}");
+                }
+            }
+
+            ulong[] probe = GC.AllocateUninitializedArray<ulong>(Math.Max(values.Count, 1), pinned: true);
+            Console.Error.WriteLine($"THROW frames {frames.Count} copy at {AddressOf(probe):x} taken {dump.Read(AddressOf(probe), out byte _)}");
+            GC.KeepAlive(probe);
+        }
+
         if (frames.Count == 0)
         {
             return null;
