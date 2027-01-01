@@ -13,7 +13,7 @@
     <!-- One shape reads through a null pointer. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <!-- Their defects and their size are the point: public fields, no argument checks, exceptions thrown by hand. -->
-    <NoWarn>$(NoWarn);CA1001;CA1051;CA1062;CA1510;CA1711;CA1716;CA1720;CA1822;CA1859;CA1861;CA2201;CA2211;CA2214;CS0649</NoWarn>
+    <NoWarn>$(NoWarn);CA1001;CA1051;CA1062;CA1510;CA1711;CA1716;CA1720;CA1822;CA1859;CA1861;CA2012;CA2201;CA2211;CA2214;CS0649</NoWarn>
   </PropertyGroup>
 
   <Import Project="../OlderRuntime.props" />
