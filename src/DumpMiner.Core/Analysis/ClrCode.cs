@@ -199,7 +199,8 @@ internal static class ClrCode
     private static MemoryRange[] Heaps(ClrRuntime runtime, params ReadOnlySpan<NativeHeapKind> kinds)
     {
         List<MemoryRange> heaps = [];
-        foreach (ClrNativeHeapInfo heap in runtime.EnumerateClrNativeHeaps())
+        // ClrMD's list of all native heaps has the runtime's handles too, and its library ends the process where a dump lost those.
+        foreach (ClrNativeHeapInfo heap in runtime.EnumerateJitManagers().SelectMany(static m => m.EnumerateNativeHeaps()).Concat(LoaderHeaps.Of(runtime)))
         {
             if (kinds.Contains(heap.Kind) && !heaps.Contains(heap.MemoryRange))
             {

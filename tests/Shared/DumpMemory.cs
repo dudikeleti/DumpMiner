@@ -69,10 +69,13 @@ internal static class DumpMemory
     }
 
     /// <summary>Gives a file that the process had loaded another name of the same length, wherever the dump names it.</summary>
-    public static void Rename(string path, string name, string other)
+    public static void Rename(string path, string name, string other) =>
+        Replace(path, [.. ((Encoding[])[Encoding.Unicode, Encoding.UTF8]).Select(e => (e.GetBytes(name), e.GetBytes(other)))]);
+
+    /// <summary>Writes other bytes of the same number wherever the dump has some, which tells where the runtime keeps what ClrMD gives as a copy.</summary>
+    public static void Replace(string path, params (byte[] From, byte[] To)[] encoded)
     {
         using FileStream file = File.Open(path, FileMode.Open, FileAccess.ReadWrite);
-        (byte[] From, byte[] To)[] encoded = [.. ((Encoding[])[Encoding.Unicode, Encoding.UTF8]).Select(e => (e.GetBytes(name), e.GetBytes(other)))];
         byte[] part = new byte[1 << 20];
         int kept = encoded.Max(static e => e.From.Length) - 1;
         for (long start = 0; start < file.Length; start += part.Length - kept)

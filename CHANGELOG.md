@@ -424,7 +424,12 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
   half way, and other commands ran for ever: where a part of the runtime's hash table of types
   or the record of a type is lost, its data access library looks for a type without an end or
   ends the process. DumpMiner gives it what belongs there. Where the lost record is that of
-  objects on the heap, the walk of the heap could take minutes.
+  objects on the heap, the walk of the heap could take minutes. The same happened where the
+  ends of the finalization queue, the handle tables or the records of a module's methods were
+  damaged. DumpMiner reads what is left of them, and DM0014 says that it cannot decide.
+- In a damaged dump, an array or a string whose length was overwritten hid every object behind
+  it in its part of the heap, and the reports of the heap called themselves complete. They are
+  partial now.
 - When a list of timers in a damaged dump led to anything but a timer, DM0105 could rule a
   leak out from the timers before that point. It now says that it cannot decide.
 - DM0010, DM0105 and DM0106 report calls, timers and clients that nothing uses or completes.

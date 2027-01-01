@@ -134,7 +134,8 @@ internal sealed class MetadataNames
     {
         try
         {
-            return Name(type);
+            // A damaged record of a type can lead to an empty text.
+            return Name(type) is { Length: > 0 } name ? name : null;
         }
         catch (Exception ex) when (DumpOrigin.IsDamage(ex) || DumpSession.ClrMDFailure(ex) is not null)
         {

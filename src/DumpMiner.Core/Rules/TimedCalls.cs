@@ -162,7 +162,10 @@ internal sealed class TimedCalls
             (ClrClosures.IsClosure(type) && type.Fields.Any(f => f.IsObjectReference && f.ReadObject(target.Address, interior: false) is { IsValid: true, Type: { } captured } held &&
                 (held.Address == subscriber || (ClrDelegates.IsDelegate(captured) && Leads(held, subscriber, depth + 1))))));
 
-    private static string? NameOf(ClrObject @delegate) => ClrDelegates.Method(@delegate) is { } method ? Subject.Method(ClrMapping.MethodName(method)).Id : null;
+    private static string? NameOf(ClrObject @delegate) =>
+        ClrDelegates.Method(@delegate) is { } method ? Subject.Method(ClrMapping.MethodName(method)).Id
+            : ClrDelegates.TypeOfLostMethod(@delegate) is { } type ? $"{type.DisplayName ?? "?"}.?"
+            : null;
 
     // Whether the timer runs until something stops it, so that what it calls was looked at.
     private bool Add(ActiveTimer timer, Dictionary<ulong, ClrObject> holders)

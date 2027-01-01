@@ -14,6 +14,9 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class HashChainTests
 {
+    private const int KindsOfDamage = 6;
+    private const string Longer = "a greater length";
+
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
     public static TheoryData<string> Deadlocks => [.. CorpusCase.IdsOf("deadlock").Where(static id => !CorpusCase.Load(id).IsNetFramework)];
@@ -24,15 +27,28 @@ public sealed class HashChainTests
     {
         var corpusCase = CorpusCase.Load(id);
         using OpenDump dump = corpusCase.Open();
-        List<Loss> losses = Losses(dump.Runtime);
-        Assert.NotEmpty(losses);
         Assert.Null(LibraryRepairs.Find(dump.Runtime, Cancellation));
 
-        using OpenDump damaged = corpusCase.Open(new WithPointers(dump.Runtime.DataTarget.DataReader, losses.ToDictionary(static l => l.Address, static l => l.Value)));
-        IReadOnlyDictionary<ulong, ulong> repairs = Assert.IsType<LibraryRepairs>(LibraryRepairs.Find(damaged.Runtime, Cancellation)).Values;
+        // Each table with each damage.
+        foreach (int first in Enumerable.Range(0, KindsOfDamage))
+        {
+            HashSet<ulong> tables = [];
+            List<Loss> losses = Losses(dump.Runtime, tables, first);
+            Assert.NotEmpty(losses);
 
-        Assert.All(losses, l => Assert.Equal((l.What, l.Repair.Value), (l.What, repairs.GetValueOrDefault(l.Repair.Address))));
-        Assert.Equal(losses.Count, repairs.Count);
+            // What lies behind a table looks like another chain then, whose entries a small dump would lack.
+            Dictionary<ulong, ulong> there = losses.ToDictionary(static l => l.Address, static l => l.Value);
+            foreach (ulong behind in losses.Where(static l => l.What == Longer).Select(static l => l.Address + ((l.Repair.Value + 3) * sizeof(ulong))).Where(a => !tables.Contains(a)))
+            {
+                there.TryAdd(behind, sizeof(ulong));
+            }
+
+            using OpenDump damaged = corpusCase.Open(new WithPointers(dump.Runtime.DataTarget.DataReader, there));
+            IReadOnlyDictionary<ulong, ulong> repairs = Assert.IsType<LibraryRepairs>(LibraryRepairs.Find(damaged.Runtime, Cancellation)).Values;
+
+            Assert.All(losses, l => Assert.Equal((l.What, l.Repair.Value), (l.What, repairs.GetValueOrDefault(l.Repair.Address))));
+            Assert.Equal(losses.Count, repairs.Count);
+        }
     }
 
     /// <summary>Without what belongs there, the analysis does not end, or the process does.</summary>
@@ -45,7 +61,7 @@ public sealed class HashChainTests
         List<Loss> losses;
         using (OpenDump dump = corpusCase.Open())
         {
-            losses = Losses(dump.Runtime);
+            losses = Losses(dump.Runtime, []);
         }
 
         Assert.Equal(Outcomes(static _ => { }), Outcomes(copy =>
@@ -77,14 +93,13 @@ public sealed class HashChainTests
     /// Something else for each table of each module, and for some of its chains. The module leads to each table, which starts with
     /// the module. Its third pointer leads to how many chains there are, then the table that takes this one's place, what the
     /// numbers are made of, and where each chain starts. An entry has one word, or two in the table of names, and then the next
-    /// entry, or the number of the chain.
+    /// entry, or the number of the chain. Adds where the tables are to <paramref name="tables"/>.
     /// </summary>
-    private static List<Loss> Losses(ClrRuntime runtime)
+    private static List<Loss> Losses(ClrRuntime runtime, HashSet<ulong> tables, int first = 0)
     {
         const int Word = sizeof(ulong);
         IDataReader memory = runtime.DataTarget.DataReader;
         List<Loss> losses = [];
-        HashSet<ulong> tables = [];
         foreach (ClrModule module in runtime.EnumerateModules())
         {
             for (ulong at = module.Address; at < module.Address + (128 * Word); at += Word)
@@ -99,10 +114,10 @@ public sealed class HashChainTests
                 ulong count = memory.ReadPointer(chains);
                 if (number is < 64 and > 0 && count < 100_000 && (ChainsOf(1) ?? ChainsOf(2)) is { } links && tables.Add(chains))
                 {
-                    losses.Add((tables.Count % 6) switch
+                    losses.Add(((first + tables.Count) % KindsOfDamage) switch
                     {
                         0 => new("no length", chains, count, 0),
-                        1 => new("a greater length", chains, count, (count * 16) + 5),
+                        1 => new(Longer, chains, count, (count * 16) + 5),
                         2 => new("a smaller length", chains, count, count / 2),
                         3 => new("another number", chains + (2 * Word), number, 0),
                         4 => new("a next table that is none", chains + Word, 0, links.First(static l => l.Count > 0)[0]),

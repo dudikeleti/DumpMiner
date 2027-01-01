@@ -68,6 +68,9 @@ public sealed class MethodTableCheckTests
         Assert.NotEmpty(methods);
         Assert.Empty(methods.Where(m => !MethodTableCheck.IsPossibleMethod(memory, m.MethodDesc)).Select(static m => $"{m.MethodDesc:x} {m.Signature}"));
         Assert.Empty(Types(runtime).Where(t => !MethodTableCheck.IsPossible(memory, t.MethodTable)).Select(static t => $"{t.MethodTable:x} {t.DisplayName}"));
+        Assert.Empty(Types(runtime).Where(t => !MethodTableCheck.HasItsMethods(memory, t.MethodTable)).Select(static t => $"{t.MethodTable:x} {t.DisplayName}"));
+        Assert.Empty(Types(runtime).Where(t => !MethodTableCheck.IsMadeOfTypes(memory, t.MethodTable)).Select(static t => $"{t.MethodTable:x} {t.DisplayName}"));
+        Assert.Empty(runtime.EnumerateModules().Where(FieldRecords.LacksMethods).Select(static m => m.Name));
     }
 
     // Where each piece of code starts that the JIT compiler made: 32 bytes hold one start at most.

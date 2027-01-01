@@ -33,6 +33,7 @@ internal sealed unsafe class FieldRecords : IDisposable
 {
     private const int TraverseModuleMap = 14;
     private const int GetMethodDescData = 20;
+    private const int GetMethodTableName = 36;
     private const int GetMethodTableData = 37;
     private const int GetMethodTableFieldData = 39;
     private const int GetFieldDescData = 42;
@@ -113,6 +114,7 @@ internal sealed unsafe class FieldRecords : IDisposable
         Of(original).CopyTo(new Span<nint>(copy, Methods));
         copy[TraverseModuleMap] = (nint)(delegate* unmanaged<nint, int, ulong, delegate* unmanaged<uint, ulong, nint, void>, nint, int>)&ListTypes;
         copy[GetFieldDescData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.FieldDescData*, int>)&Describe;
+        copy[GetMethodTableName] = (nint)(delegate* unmanaged<nint, ulong, uint, void*, uint*, int>)&NameTable;
         copy[GetMethodTableData] = (nint)(delegate* unmanaged<nint, ulong, DacProcess.MethodTableData*, int>)&DescribeTable;
         copy[GetMethodTableFieldData] = (nint)(delegate* unmanaged<nint, ulong, void*, int>)&CountFields;
         if (!OperatingSystem.IsWindows())
@@ -127,7 +129,7 @@ internal sealed unsafe class FieldRecords : IDisposable
     {
         for (int i = 0; i < Methods; i++)
         {
-            if (i is not (TraverseModuleMap or GetMethodDescData or GetMethodTableData or GetMethodTableFieldData or GetFieldDescData) && Of(original)[i] != Of(copy)[i])
+            if (i is not (TraverseModuleMap or GetMethodDescData or GetMethodTableName or GetMethodTableData or GetMethodTableFieldData or GetFieldDescData) && Of(original)[i] != Of(copy)[i])
             {
                 return false;
             }
@@ -169,6 +171,15 @@ internal sealed unsafe class FieldRecords : IDisposable
             && records._incomplete.GetOrAdd(module.Address, _ => ModuleMaps.LacksRecord(library, module) || (!refusesSome && types.Any(t => runtime.GetTypeByMethodTable(t.MethodTable) is null)));
     }
 
+    /// <summary>
+    /// Whether a damaged dump has something else where a type of the module was, or the methods that one declares. The library ends the
+    /// process that asks it about all methods of such a module.
+    /// </summary>
+    internal static bool LacksMethods(ClrModule module) =>
+        OfLibraries.TryGetValue(LibraryOf(module.AppDomain.Runtime), out FieldRecords? records)
+        && (records._memory is WalkContextReader { Repairs: { } repairs } && repairs.ModulesWithLostTypes.Contains(module.Address)
+            || module.EnumerateTypeDefToMethodTableMap().Any(t => !MethodTableCheck.HasItsMethods(records._libraryMemory, t.MethodTable)));
+
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));
 
     [UnmanagedCallersOnly]
@@ -196,6 +207,11 @@ internal sealed unsafe class FieldRecords : IDisposable
         AskOfTable(library, methodTable, data) is not Done and var refused ? refused
             : IsOfNoModule(library, data) || HasLostReferences(library, methodTable, data) || IsBasedOnItself(library, methodTable, data->ParentMethodTable) ? InvalidArgument
             : Done;
+
+    [UnmanagedCallersOnly]
+    private static int NameTable(nint library, ulong methodTable, uint count, void* name, uint* needed) =>
+        Refused(library, methodTable, static (records, table) => OperatingSystem.IsWindows() || MethodTableCheck.IsMadeOfTypes(records._libraryMemory, table)) is not Done and var refused ? refused
+            : ((delegate* unmanaged<nint, ulong, uint, void*, uint*, int>)(*(nint**)library)[GetMethodTableName])(library, methodTable, count, name, needed);
 
     private static int AskOfTable(nint library, ulong methodTable, DacProcess.MethodTableData* data) =>
         AskOfTable(GetMethodTableData, library, methodTable, data, static (records, table) => OperatingSystem.IsWindows() || MethodTableCheck.IsPossible(records._libraryMemory, table));
