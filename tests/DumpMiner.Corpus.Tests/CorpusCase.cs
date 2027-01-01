@@ -302,20 +302,35 @@ public sealed class CorpusCase
     }
 
     /// <summary>The cells that the methods on the threads' stacks call other methods through, each with its address, in order.</summary>
-    internal static IReadOnlyCollection<ulong> CellsOfCalls(DumpSession session)
-    {
-        SortedSet<ulong> cells = [];
-        foreach (ClrStackFrame frame in session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.Method?.Type is not null).DistinctBy(static f => f.InstructionPointer))
-        {
-            if (NativeCode.At(session, session.Runtime, frame.Method!.Type.Module, frame.InstructionPointer, returns: true) is { } code)
-            {
-                cells.UnionWith(Enumerable.Range(0, code.Instructions.Count).Where(code.IsCall).Select(i => code.Target(i)?.Cell).OfType<string>()
-                    .Select(static c => ulong.Parse(c.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)));
-            }
-        }
+    internal static IReadOnlyCollection<ulong> CellsOfCalls(DumpSession session) => new SortedSet<ulong>(FramesOfThreads(session)
+        .SelectMany(f => NativeCodeOf(session, f, returns: true) is { } code ? Enumerable.Range(0, code.Instructions.Count).Where(code.IsCall).Select(i => CellOf(code, i)) : []).OfType<ulong>());
 
-        return cells;
+    /// <summary>
+    /// The cells through which the methods that threw the threads' exceptions made the last call before the throw. Those that a
+    /// call on a stack went through are left out, by which the frames under that call are known.
+    /// </summary>
+    internal static IReadOnlyCollection<ulong> CellsOfLastCalls(DumpSession session)
+    {
+        ClrStackFrame[] throwing =
+        [
+            .. session.Runtime!.Threads.Select(static t => t.LastThrown).OfType<ClrException>()
+                .Select(static e => ExceptionStack.Frames(e).FirstOrDefault(static f => f.Method?.Type is not null)).OfType<ClrStackFrame>().DistinctBy(static f => f.InstructionPointer),
+        ];
+        HashSet<ulong> methods = [.. throwing.Select(static f => f.Method!.MethodDesc)];
+        HashSet<ulong?> ofOthers = [.. FramesOfThreads(session).Where(f => !methods.Contains(f.Method!.MethodDesc)).Select(f => LastCell(f, returns: true))];
+        return new SortedSet<ulong>(throwing.Select(f => LastCell(f, returns: false)).Where(c => !ofOthers.Contains(c)).OfType<ulong>());
+
+        ulong? LastCell(ClrStackFrame frame, bool returns) => NativeCodeOf(session, frame, returns) is { } code
+            && Enumerable.Range(0, code.Instructions.Count).LastOrDefault(i => code.Instructions[i].NextIP <= frame.InstructionPointer && code.IsCall(i), -1) is >= 0 and var at ? CellOf(code, at) : null;
     }
+
+    private static IEnumerable<ClrStackFrame> FramesOfThreads(DumpSession session) => session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t))
+        .Where(static f => f.Method?.Type is not null).DistinctBy(static f => f.InstructionPointer);
+
+    private static NativeCode? NativeCodeOf(DumpSession session, ClrStackFrame frame, bool returns) => NativeCode.At(session, session.Runtime!, frame.Method!.Type.Module, frame.InstructionPointer, returns);
+
+    private static ulong? CellOf(NativeCode code, int call) =>
+        code.Target(call)?.Cell is { } cell ? ulong.Parse(cell.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) : null;
 
     /// <summary>The IL of the program's methods that no thread is in, which a dump has only by chance: where it shares a page with other memory.</summary>
     internal static List<(ulong Start, ulong End)> IntermediateCodeAwayFromFrames(DumpSession session)
