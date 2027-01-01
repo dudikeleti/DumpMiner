@@ -158,8 +158,11 @@ internal sealed unsafe class FieldRecords : IDisposable
         ClrRuntime runtime = module.AppDomain.Runtime;
         IReadOnlyList<(ulong MethodTable, int)> types = [.. module.EnumerateTypeDefToMethodTableMap()];
         nint library = LibraryOf(runtime);
+        // .NET Framework's library refuses a type of a whole dump too: that of the proxies of remoting, whose class belongs to
+        // another method table.
+        bool refusesSome = runtime.ClrInfo.Flavor == ClrFlavor.Desktop;
         return OfLibraries.TryGetValue(library, out FieldRecords? records)
-            && records._incomplete.GetOrAdd(module.Address, a => ModuleMaps.LacksRecord(library, a) || types.Any(t => runtime.GetTypeByMethodTable(t.MethodTable) is null));
+            && records._incomplete.GetOrAdd(module.Address, a => ModuleMaps.LacksRecord(library, a) || (!refusesSome && types.Any(t => runtime.GetTypeByMethodTable(t.MethodTable) is null)));
     }
 
     public void Dispose() => OfLibraries.TryRemove(KeyValuePair.Create(_library, this));
