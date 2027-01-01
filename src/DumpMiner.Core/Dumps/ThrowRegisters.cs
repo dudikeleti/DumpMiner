@@ -79,25 +79,6 @@ internal sealed class ThrowRegisters
             }
         }
 
-        if (Environment.GetEnvironmentVariable("THROWDIAG") is not null)
-        {
-            foreach (ClrThread thread in runtime.Threads.Where(static t => t.IsAlive))
-            {
-                foreach (ulong frame in DacProcess.RuntimeFrames(runtime, [thread], FrameName))
-                {
-                    string at = string.Join(' ', slots.Select(i => dump.ReadPointer(frame + PointersOffset + (ulong)i * sizeof(ulong), out ulong p) ? $"{(long)(p - frame):x}{(dump.ReadPointer(p, out _) ? "" : "!")}" : "?"));
-                    bool noted = thread.LastThrown is not null || thread.LostItsException;
-                    bool walked = ThreadWalk.Frames(thread).Any(f => f.StackPointer == frame && f.FrameName == FrameName);
-                    bool near = slots.All(i => dump.ReadPointer(frame + PointersOffset + (ulong)i * sizeof(ulong), out ulong p) && p > frame && p - frame <= MaxDistance && dump.ReadPointer(p, out _));
-                    bool kept = slots.All(i => TryReadKept(dump, frame, i, out ulong k) && dump.ReadPointer(frame + PointersOffset + (ulong)i * sizeof(ulong), out ulong p) && dump.ReadPointer(p, out ulong v) && v == k);
-                    Console.Error.WriteLine($"THROW {(noted && walked && near && !lostStacks.Contains(thread.OSThreadId) ? "before" : "ONLY NOW")} thread {thread.OSThreadId:x} frame {frame:x} now {frames.ContainsKey(frame)} noted {noted} walked {walked} near {near} context-equal {kept} at {at}");
-                }
-            }
-
-            ulong[] first = GC.AllocateUninitializedArray<ulong>(Math.Max(values.Count, 1), pinned: true);
-            Console.Error.WriteLine($"THROW frames {frames.Count} first place {AddressOf(first):x} taken {HoldsAny(dump, AddressOf(first), (ulong)first.Length * sizeof(ulong))} place found {frames.Count > 0 && CopyOutside(dump, values) is not null}");
-        }
-
         return frames.Count > 0 && CopyOutside(dump, values) is { } copy ? new ThrowRegisters(frames, slots, copy) : null;
     }
 
