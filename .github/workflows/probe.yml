@@ -47,6 +47,7 @@ jobs:
         if: matrix.what == 'tests'
         shell: bash
         run: |
+          dotnet build corpus/DumpMiner.Corpus --no-restore --configuration Release -v q
           dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$RUNNER_TEMP/t" --framework ${{ matrix.part }} --scenario ${{ matrix.set }} | cut -c1-120
           DUMPMINER_CORPUS="$RUNNER_TEMP/t" dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release --filter-method "${{ matrix.filter }}" --output Detailed --no-progress 2>&1 | cut -c1-400 | tail -60
       - name: Count the objects of a scenario that a minidump holds
