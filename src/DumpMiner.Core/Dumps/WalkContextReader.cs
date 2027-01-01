@@ -47,8 +47,6 @@ internal sealed class WalkContextReader(IDataReader dump, IReadOnlyDictionary<ui
     /// <summary>Whether the dump lost the thread's stack, so that nothing is known of it but the registers.</summary>
     public bool LacksStack(uint osThreadId) => lostStacks?.Contains(osThreadId) == true;
 
-    public ThrowRegisters? Throws => throws;
-
     public string DisplayName => dump.DisplayName;
 
     public bool IsThreadSafe => dump.IsThreadSafe;

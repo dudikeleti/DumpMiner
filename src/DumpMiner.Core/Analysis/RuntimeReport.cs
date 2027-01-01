@@ -270,6 +270,16 @@ public sealed record RuntimeReport
             // An entry can lead to a stub, which jumps to the method or has it compiled first.
             ClrMethod? method = given.MethodDesc != 0 ? runtime.GetMethodByHandle(given.MethodDesc) : ClrCode.MethodAt(runtime, given.Entry);
             DacSlot slot = given.MethodDesc == 0 && method is not null ? dac.WithMethod(given, method.MethodDesc) : given;
+            if (method is null && Environment.GetEnvironmentVariable("PROBEDIAG") is not null)
+            {
+                IDataReader m = runtime.DataTarget.DataReader;
+                byte[] near = new byte[32];
+                int got = m.Read(slot.Entry, near);
+                string held = string.Concat(Enumerable.Range(-32, 96).Select(i => m.Read(slot.Entry + (ulong)(long)i, out byte _) ? '#' : '.'));
+                Console.WriteLine($"DIAG slot {slot.Slot} entry {slot.Entry:x} desc {slot.MethodDesc:x} code {slot.Code} native {slot.NativeCode:x} name {slot.Name} read {got} {Convert.ToHexString(near.AsSpan(0, Math.Max(0, got)))} held {held} stub {ClrCode.InStubHeap(runtime, slot.Entry)} method {runtime.GetMethodByInstructionPointer(slot.Entry)?.Signature} heaps {string.Join(' ', runtime.EnumerateClrNativeHeaps().Where(h => slot.Entry - h.MemoryRange.Start < h.MemoryRange.End - h.MemoryRange.Start).Select(h => h.Kind))} clr {runtime.ClrInfo.ModuleInfo.ImageBase:x} header {dac.CodeHeaderAt(slot.Entry)?.Kind}");
+                Console.WriteLine("DIAG threads at " + string.Join(' ', runtime.Threads.SelectMany(t => ThreadWalk.Frames(t)).Where(f => f.InstructionPointer - slot.Entry < 0x400).Select(f => $"{f.InstructionPointer:x} {f.Method?.Signature}")));
+            }
+
             listed.Add(new RuntimeSlot(
                 slot.Slot is { } number ? (int)number : null,
                 slot.Entry == 0 ? null : Hex.Address(slot.Entry),
