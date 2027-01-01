@@ -350,9 +350,9 @@ public sealed class DamagedMemoryTests
             AnalysisReport report = WithoutPartOfException(corpusCase, part);
 
             Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
-            // The dumps that the runtime writes on Windows record no crash. Up to .NET 8 only the exception's stack tells there
-            // that the thread stopped where it was thrown.
-            string rule = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion < 9 && part == "_stackTrace" ? "DM0001" : "DM0002";
+            // The dumps that the runtime writes on Windows record no crash. Before .NET 11, which marks the exception, only its
+            // stack tells there that the thread stopped where a static constructor failed.
+            string rule = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion < 11 && part == "_stackTrace" ? "DM0001" : "DM0002";
             Assert.Contains("System.TypeInitializationException", Assert.Single(report.Findings, f => f.RuleId == rule).Message.Text, StringComparison.Ordinal);
             Assert.DoesNotContain(report.Rules, static r => r is { RuleId: "DM0002", Outcome: RuleOutcome.RuledOut });
         });
