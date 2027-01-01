@@ -72,7 +72,11 @@ public sealed class FaultingValueCodeTests : FaultingValueChecks
         CorpusCase corpusCase = CorpusCase.Load(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         ((int, int) Before, (int, int) After)[] parts = [((15, 200), (15, 200)), ((0, 8), (15, 60))];
-        foreach ((string path, var part) in ((string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)]).SelectMany(p => parts.Select(part => (p, part))))
+
+        // In the small dumps also with the few instructions that gave the value, and not the other ways which lead to them.
+        ((int, int) Before, (int, int) After) few = ((20, 60), (15, 60));
+        foreach ((string path, var part) in ((string[])[corpusCase.DumpPath, .. corpusCase.Variants.Select(static v => v.Path)]).SelectMany(p => parts.Select(part => (p, part)))
+            .Concat(corpusCase.Variants.Select(v => (v.Path, few))))
         {
             List<(ulong Start, ulong End)> away;
             using (DumpSession session = DumpSession.Open(path, corpusCase.OpenOptions, TestContext.Current.CancellationToken))

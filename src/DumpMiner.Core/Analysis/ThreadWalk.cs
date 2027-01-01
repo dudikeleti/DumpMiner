@@ -50,24 +50,6 @@ internal static class ThreadWalk
     /// <param name="dac">The runtime's data access library.</param>
     public static bool IsCalledByManaged(ClrStackFrame[] frames, DacProcess dac)
     {
-        if (Environment.GetEnvironmentVariable("PROBEDIAG") is not null && frames is [.., { Kind: ClrStackFrameKind.ManagedMethod } end])
-        {
-            ClrRuntime r = end.Thread!.Runtime;
-            IDataReader m = r.DataTarget.DataReader;
-            DacCodeHeader? header = dac.CodeHeaderAt(end.InstructionPointer);
-            Console.WriteLine($"DIAG end {end.Method?.Signature} ip {end.InstructionPointer:x} sp {end.StackPointer:x} frames {frames.Length} context {end.Context.Length} header {header?.Kind} {header?.Start:x} {header?.Size:x}");
-            if (header is not null && end.Context.Length >= Marshal.SizeOf<AMD64Context>())
-            {
-                foreach (bool exact in new[] { true, false })
-                {
-                    var regs = X64Registers.From(MemoryMarshal.Read<AMD64Context>(end.Context));
-                    regs.RipIsExact = exact;
-                    var step = PeUnwindTable.OfCompiled(m, header.Start, header.Size).Unwind(regs, new StackMemory(m));
-                    Console.WriteLine($"DIAG exact {exact} step stop {step.Stop} caller {step.Caller?.Rip:x} sp {step.Caller?.StackPointer:x} method {(step.Caller is { } c ? r.GetMethodByInstructionPointer(c.Rip)?.Signature : null)} compiled {(step.Caller is { } d ? ClrCode.IsCompiledCaller(r, d.Rip) : null)} walk {m.GetType().Name} caller-of-native {(m as WalkContextReader)?.ManagedCaller(end.Thread.OSThreadId)?.Rip:x}");
-                }
-            }
-        }
-
         if (frames is not [.., { Kind: ClrStackFrameKind.ManagedMethod, Thread.Runtime: { DataTarget.DataReader: { Architecture: Architecture.X64 } memory } runtime } last]
             || last.Context.Length < Marshal.SizeOf<AMD64Context>() || dac.CodeHeaderAt(last.InstructionPointer) is not { Kind: DacJitKind.Jit } code)
         {
@@ -76,7 +58,7 @@ internal static class ThreadWalk
 
         var registers = X64Registers.From(MemoryMarshal.Read<AMD64Context>(last.Context));
         registers.RipIsExact = CodeAddress(last, frames.Length > 1 ? frames[^2] : null, dac) == last.InstructionPointer;
-        return PeUnwindTable.OfCompiled(memory, code.Start, code.Size).Unwind(registers, new StackMemory(memory)).Caller is { } caller && runtime.GetMethodByInstructionPointer(caller.Rip) is not null;
+        return PeUnwindTable.OfCompiled(memory, code.Start, code.Size).Unwind(registers, new StackMemory(memory)).Caller is { } caller && ClrCode.IsCompiledCaller(runtime, caller.Rip);
     }
 
     // What the library lists; null when that is nothing.

@@ -569,25 +569,38 @@ internal sealed class ILFlow
         ? Enumerable.Range(0, Method.Operations.Count).Select(i => Write(i, variable)).Where(static w => w.Written).Take(2).ToList() is [var only] ? only.Value : null
         : null;
 
-    /// <summary>The values that the method stores where one of its arguments points to.</summary>
+    /// <summary>The values that the method, or one that it passes the reference on to, stores where one of its arguments points to.</summary>
     public IEnumerable<ILExpression> StoredThrough(int argument)
     {
         for (int i = 0; i < Method.Operations.Count; i++)
         {
-            if (Method.Operations[i].Code is not { } code || _inputs[i] is not { IsDefaultOrEmpty: false } inputs || inputs[0] is not ILArgument { Index: var index } || index != argument)
+            if (Method.Operations[i].Code is not { } code || _inputs[i] is not { IsDefaultOrEmpty: false } inputs)
             {
                 continue;
             }
 
-            if (code == OpCodes.Initobj)
+            if (CallAt(i) is { } call)
+            {
+                for (int input = 0; input < inputs.Length; input++)
+                {
+                    if (IsReference(inputs[input]) && PassedAs(call, input) is { IsRef: true })
+                    {
+                        yield return new ILWritten(i, call, input);
+                    }
+                }
+            }
+            else if (code == OpCodes.Initobj && IsReference(inputs[0]))
             {
                 yield return new ILConstant(i, null);
             }
-            else if (inputs.Length == 2 && (code == OpCodes.Stobj || code.Name!.StartsWith("stind", StringComparison.Ordinal)))
+            else if (inputs.Length == 2 && (code == OpCodes.Stobj || code.Name!.StartsWith("stind", StringComparison.Ordinal)) && IsReference(inputs[0]))
             {
                 yield return inputs[1];
             }
         }
+
+        // A method such as Unsafe.As gives back the reference that it got.
+        bool IsReference(ILExpression expression) => expression is ILArgument { Index: var index } ? index == argument : expression is ILCall { Creates: false, Arguments: var given } && given.Any(IsReference);
     }
 
     /// <summary>The objects whose field the method writes, each with the value it stores there.</summary>
@@ -661,14 +674,9 @@ internal sealed class ILFlow
 
             if (CallAt(index) is { } call)
             {
-                int parameter = call.Method.IsStatic || call.Creates ? i : i - 1;
-                if (parameter < 0)
-                {
-                    // A struct's constructor called on the variable makes its value; other methods of a struct may change it.
-                    return call.Making is { } made ? (true, made, true) : default;
-                }
-
-                return call.Method.Parameters[parameter] is { IsRef: true } passed ? (true, new ILWritten(index, call, i), passed.IsOut) : default;
+                // A struct's constructor called on the variable makes its value; other methods of a struct may change it.
+                return PassedAs(call, i) is not { } passed ? call.Making is { } made ? (true, made, true) : default
+                    : passed.IsRef ? (true, new ILWritten(index, call, i), passed.IsOut) : default;
             }
 
             if (i == 0 && code == OpCodes.Initobj)
@@ -684,6 +692,10 @@ internal sealed class ILFlow
 
         return default;
     }
+
+    // The parameter that an input of a call is for; null for the object that the method is called on.
+    private static CodeParameter? PassedAs(ILCall call, int input) =>
+        (call.Method.IsStatic || call.Creates ? input : input - 1) is >= 0 and var parameter ? call.Method.Parameters[parameter] : null;
 
     private void Link()
     {
@@ -844,8 +856,7 @@ internal sealed class ILFlow
         {
             if (CallAt(index) is { } call)
             {
-                int parameter = call.Method.IsStatic || call.Creates ? input : input - 1;
-                return parameter < 0 ? call.Method.IsConstructor : call.Method.Parameters[parameter] is { IsRef: true, IsOut: var isOut } ? isOut : null;
+                return PassedAs(call, input) is not { } passed ? call.Method.IsConstructor : passed.IsRef ? passed.IsOut : null;
             }
 
             return Method.Operations[index].Code switch

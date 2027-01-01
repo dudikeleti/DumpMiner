@@ -300,7 +300,7 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     /// </summary>
     public static IEnumerable<CodePlace> Returned(CodeScope scope) => scope.Flow.Method.IsRuntimeAsync ? [] : Results(scope);
 
-    /// <summary>The expressions that a method called puts in the variable whose address it is passed.</summary>
+    /// <summary>The expressions that a method called, or one that it passes the address on to, puts in the variable whose address it is passed.</summary>
     public static IEnumerable<CodePlace> Written(CodeScope called, ILWritten written) =>
         called.Flow.StoredThrough(written.Call.Creates ? written.Argument + 1 : written.Argument).Select(s => new CodePlace(called, s));
 
@@ -387,6 +387,21 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         ILLocal when Sources(place).OfType<CodePlace>().ToList() is var sources && sources.Count == Sources(place).Count => sources,
         _ => [],
     };
+
+    /// <summary>Whether a value can be of a method whose code is not read, and that the compiler can have put into the one that called it.</summary>
+    public bool MayBeOfUnread(CodePlace place)
+    {
+        HashSet<CodePlace> seen = [];
+        return IsOfUnread(place);
+
+        bool IsOfUnread(CodePlace at)
+        {
+            Step();
+            CodePlace simple = Simplify(at);
+            return seen.Add(simple) && (((simple.Expression as ILWritten)?.Call ?? simple.Expression) is ILCall { Creates: false, Method: { MayInline: true } or { IsIntrinsic: true } } call && Enter(simple.Scope, call) is null
+                || (simple.Expression is not ILConversion { Boxes: true } && HandedOnFrom(simple).Any(IsOfUnread)));
+        }
+    }
 
     /// <summary>Whether each branch of a method that gives back one of several values goes by what the compiler cannot have known.</summary>
     public bool IsDecidedAsItRuns(CodeScope called) => Returned(called).Skip(1).Any()

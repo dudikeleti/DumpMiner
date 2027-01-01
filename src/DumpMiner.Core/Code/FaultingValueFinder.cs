@@ -445,7 +445,7 @@ internal sealed class FaultingValueFinder
 
             // Where the code itself puts null there, a method whose code is not read can be what does.
             bool putsNull = Native?.CodeNull is not null;
-            List<FaultingCandidate> agreeing = [.. candidates.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && (c.Origin == Agreement.Agrees || (putsNull && c.Origin == Agreement.Unknown && IsUnread(c))))];
+            List<FaultingCandidate> agreeing = [.. candidates.Where(c => told ? c.Shape != Agreement.Contradicts : c.Shape >= least && (c.Origin == Agreement.Agrees || (putsNull && c.Origin == Agreement.Unknown && _expressions.MayBeOfUnread(c.Place))))];
             Decide([.. agreeing.Where(c => MayBeCounted(c, failing))], at, proven: told);
             bool isCut = StatementOperations.LacksCalled(method, _expressions);
             if (Found is { } one && (isCut || MayBeAnother(one, candidates.Where(c => MayBeCounted(c, failing)))))
@@ -879,9 +879,6 @@ internal sealed class FaultingValueFinder
         Decide(candidates, at, proven: true);
     }
 
-    // Whether it is what a method gave back whose code is not read.
-    private bool IsUnread(FaultingCandidate candidate) => _expressions.Simplify(candidate.Place) is { Expression: ILCall { Creates: false } call, Scope: var scope } && _expressions.Enter(scope, call) is null;
-
     private FaultingCandidate Weigh(ScopedOperation by, ILExpression needed, int frame, Agreement shape, NativeValue? native) =>
         Weigh(by.Place(needed), frame, shape, native, by.Index) with { By = by };
 
@@ -925,15 +922,18 @@ internal sealed class FaultingValueFinder
         {
             // Of the places the instruction fits, those that do not read a value now are the ones it can have read null from. Null
             // itself, put there by the code on one of the ways, is what any method that is not read can have returned as well.
-            // Where the code itself puts null on one of the ways, only an expression that is null there has the values of all of them.
+            // Where the code itself puts null on one of the ways, only an expression that is null there, and known to have the values of
+            // the others, tells more.
             NativeValue? none = Native?.CodeNull;
-            Found = none is not null && distinct.Exists(c => c.Origin == Agreement.Unknown && IsUnread(c)) && (none == Native || !certain.Exists(IsNone)) ? null
+            Found = none is not null && distinct.Exists(c => c.Origin == Agreement.Unknown && _expressions.MayBeOfUnread(c.Place)) && !certain.Exists(c => IsNone(c) && HasOthers(c)) ? null
                 : certain is [var one] ? (none is null || one.Missing == true || (_origins.Match(one.Place, none) != Agreement.Contradicts && !IsLoaded(one.Place)) ? one : null)
                 : certain.Where(static c => c.Missing != false).ToList() is [{ Missing: true } still, .. var others] && (others.Count == 0 || IsFirst(still, others)) ? still
                 : none is not null && certain.Where(IsNone).ToList() is [var whole] ? whole
                 : null;
             _undecided = Found is null;
             bool IsNone(FaultingCandidate candidate) => _origins.Match(candidate.Place, none!) == Agreement.Agrees;
+            bool HasOthers(FaultingCandidate candidate) => Native!.Choices.RemoveAll(static c => c.Kind == NativeValueKind.Unknown || c.CodeNull is not null) is [_, ..] others
+                && others.All(o => _origins.Match(candidate.Place, o) > Agreement.Unknown);
 
             // Whether the code gets a value by a load alone, whichever way it comes.
             bool IsLoaded(CodePlace place) => _expressions.Simplify(place).Expression is ILField { Field.OfStruct: false } or ILElement;
@@ -1008,7 +1008,7 @@ internal sealed class FaultingValueFinder
         // Where a check of a type did, each that the compiler can have put the code of here, which is not read, can have made it.
         bool MayReturn(FaultingCandidate candidate) => Native is not null && (Native is { Kind: NativeValueKind.Choice, Choices: var ways } ? ways : [Native]).Any(w =>
             w is { Kind: NativeValueKind.Returned, LooksUp: false, Target: null or { Method: null, Helper: null } } ? _expressions.Simplify(candidate.Place).Expression is ILCall
-                : w is { Kind: NativeValueKind.Returned, Target: var target } && OriginMatcher.IsCastHelper(target) && IsUnread(candidate));
+                : w is { Kind: NativeValueKind.Returned, Target: var target } && OriginMatcher.IsCastHelper(target) && _expressions.MayBeOfUnread(candidate.Place));
     }
 
     // Whether what a candidate needed can as well be there, and something that was got from it be what is missing.

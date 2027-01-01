@@ -331,8 +331,10 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
         {
             possible = [.. possible.Where(p => origins.Match(p, came) != Agreement.Contradicts)];
 
-            // When the instruction can have got the value in several ways too, each place agrees with its own.
-            if (came.Kind != NativeValueKind.Choice && possible.Where(p => origins.Match(p, came) == Agreement.Agrees).ToList() is [var agrees])
+            // When the instruction can have got the value in several ways too, each place agrees with its own. Null that the code puts
+            // there can also be of a method that is not read.
+            if (came.Kind != NativeValueKind.Choice && possible.Where(p => origins.Match(p, came) == Agreement.Agrees).ToList() is [var agrees]
+                && (came.CodeNull is null || !possible.Exists(p => !p.Is(agrees) && expressions.MayBeOfUnread(p))))
             {
                 return agrees;
             }

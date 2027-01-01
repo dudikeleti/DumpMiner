@@ -150,8 +150,8 @@ internal sealed unsafe class ThrowRegisters
     }
 
     // The library also reads the values as if from the dump, so they are best where the dump holds nothing. The heap of the GC
-    // is no such place: macOS gives it the same address in every process. Where all places tried are taken, the last one is
-    // used all the same, since without one the library ends this process.
+    // is no such place: on macOS, two processes often have theirs at the same address. Where all places tried are taken, the
+    // last one is used all the same, since without one the library ends this process.
     private static ulong* PlaceFor(IDataReader dump, int count, out ulong* values)
     {
         List<nint> taken = [];

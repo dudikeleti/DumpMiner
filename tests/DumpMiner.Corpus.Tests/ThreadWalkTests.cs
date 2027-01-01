@@ -129,6 +129,10 @@ public sealed class ThreadWalkTests
             using (var session = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
             {
                 Assert.Single(Methods(session));
+
+                // The library says here that it lacks memory. On Windows it can end the walk without a word, and then only where the
+                // compiler keeps its code tells of the caller.
+                Assert.True(ThreadWalk.IsCalledByManaged([.. ThreadWalk.Frames(session.Runtime!.Threads.Single(static t => t.IsFinalizer), includeContext: true)], session.Dac!));
             }
 
             Assert.Equal(UnwindNote.CallerMemoryMissing, NoteOfNativeCall(corpusCase, copy));
