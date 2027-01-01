@@ -1445,7 +1445,7 @@ public sealed class DamagedMemoryTests
         return (leaked.Address, leaked.Type!.MethodTable);
     }
 
-    private static AnalysisReport Analyze(CorpusCase corpusCase, Action<string> damage) => OnDamaged(corpusCase, damage, copy => AnalysisOf(copy, corpusCase));
+    internal static AnalysisReport Analyze(CorpusCase corpusCase, Action<string> damage) => OnDamaged(corpusCase, damage, copy => AnalysisOf(copy, corpusCase));
 
     private static AnalysisReport AnalysisOf(string copy, CorpusCase corpusCase) =>
         Assert.IsType<AnalysisCompleted>(AnalysisRunner.CreateDefault().Run(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions }, Cancellation).Last().Value).Report;
