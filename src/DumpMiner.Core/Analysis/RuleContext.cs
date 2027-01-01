@@ -227,6 +227,11 @@ public sealed class RuleContext
             confidence = Rule.FindsWhatIsMissing ? Confidence.Low : HeapFindings.GivenStackGaps(confidence, unscannedStacks: 1);
             doubt = $"{(doubt is null ? null : $"{doubt} ")}{lost} What was lost, such as another reference, can change this finding.";
         }
+        else if (Rule.FindsWhatIsMissing && HeapState.Damage is not null)
+        {
+            // Of lost stacks the rule says itself what they leave open.
+            confidence = Confidence.Low;
+        }
 
         var finding = new Finding
         {

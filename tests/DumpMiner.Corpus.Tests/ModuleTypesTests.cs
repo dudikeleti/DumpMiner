@@ -42,8 +42,8 @@ public sealed class ModuleTypesTests
             using var lacking = DumpSession.Open(copy, corpusCase.OpenOptions, cancellationToken);
             ClrModule left = lacking.Runtime!.BaseClassLibrary;
 
-            // The list ends there, which is why each type is asked for alone.
-            Assert.InRange(left.EnumerateTypeDefToMethodTableMap().Count(), 0, types.Length / 2);
+            // The runtime's library ends its list there; the types behind it are read one by one.
+            Assert.Equal(types.Where(t => t != missing), left.EnumerateTypeDefToMethodTableMap());
             Assert.All(types, t => Assert.Equal(t == missing ? 0 : t.MethodTable, ModuleTypes.MethodTableOf(left, t.Token)));
         }
         finally

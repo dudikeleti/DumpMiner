@@ -89,6 +89,8 @@ public abstract class FaultingValueChecks
     private static readonly Dictionary<string, (double Right, double Origin)> FloorsWithPartOfTheCode = new(StringComparer.Ordinal)
     {
         ["crash-programs-optimized"] = (0.85, 0.60),
+        // Most dumps name 40 of the 46, and about one in 15 names 39: what the JIT compiles again is not the same in each run.
+        ["crash-programs-hot"] = (0.82, 0.60),
         // A copy of the Linux dump names one of the 35 less.
         ["crash-usages-optimized"] = (OperatingSystem.IsWindows() ? 0.90 : 0.88, 0.60),
         ["crash-shapes-debug"] = (0.96, 0.94),
