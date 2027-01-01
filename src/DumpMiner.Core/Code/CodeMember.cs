@@ -68,6 +68,18 @@ internal sealed record CodeMember
     public bool IsComparison => Type is "System.Collections.Generic.IEqualityComparer<T>" or "System.Collections.Generic.EqualityComparer<T>"
         or "System.Collections.Generic.IComparer<T>" or "System.Collections.Generic.Comparer<T>" or "System.IEquatable<T>" or "System.IComparable<T>";
 
+    /// <summary>Whether it gives the result of the task, or of the awaiter of one, that it is called with.</summary>
+    public bool TakesResult => this is { Name: "Await", Type: "System.Runtime.CompilerServices.AsyncHelpers" } or { Name: "get_Result", Type: "System.Threading.Tasks.Task<TResult>" or "System.Threading.Tasks.ValueTask<TResult>" }
+        || (Name == "GetResult" && Type.StartsWith("System.Runtime.CompilerServices.", StringComparison.Ordinal));
+
+    /// <summary>Whether it gives the task that it is called with in another form, such as an awaiter.</summary>
+    public bool HandsOnTask => Name is "GetAwaiter" or "ConfigureAwait" or "AsTask" or "Preserve"
+        && (Type.StartsWith("System.Threading.Tasks.", StringComparison.Ordinal) || Type.StartsWith("System.Runtime.CompilerServices.Configured", StringComparison.Ordinal));
+
+    /// <summary>Whether it makes a task that has its result already, which is the argument that it is called with.</summary>
+    public bool MakesTask => this is { Name: "FromResult", Type: "System.Threading.Tasks.Task" or "System.Threading.Tasks.ValueTask" }
+        or { Name: ".ctor", Type: "System.Threading.Tasks.ValueTask<TResult>", Parameters: [{ Type.Kind: ClrElementType.Var }] };
+
     /// <summary>Whether the compiler may put the code of the method into its callers.</summary>
     public bool MayInline => !OfArray && (Definition is not (_, { } reader, { Kind: HandleKind.MethodDefinition } handle)
         || (reader.GetMethodDefinition((MethodDefinitionHandle)handle).ImplAttributes & MethodImplAttributes.NoInlining) == 0);

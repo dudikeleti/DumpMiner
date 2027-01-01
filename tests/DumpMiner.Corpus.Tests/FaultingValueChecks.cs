@@ -28,6 +28,10 @@ public abstract class FaultingValueChecks
     // what was before the loop. They are 16, and each floor leaves one more of them out than the least of the measured dumps.
     private const string LongLoop = "LongLoopShapes";
 
+    // And those that take a value back out of a task. Which value that was shows only in the code from where the method got it, so
+    // a part of the code leaves hardly any. They are 17, and each floor leaves one more of them out than the least of the measured dumps.
+    private const string Tasks = "TaskShapes";
+
     /// <summary>The rule that says what was null: all that is asked of a dump without some of its parts, since the others take almost as long.</summary>
     private protected static readonly IReadOnlySet<string> OnlyWhatWasNull = new HashSet<string>(StringComparer.Ordinal) { "DM0001" };
 
@@ -80,6 +84,8 @@ public abstract class FaultingValueChecks
         ["crash-shapes-release-moved." + LongLoop] = (0.71, 0.71),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.50, 0.50),
         ["crash-shapes-hot-moved." + LongLoop] = (0.50, 0.50),
+        ["crash-shapes-optimized-moved." + Tasks] = (0.41, 0.35),
+        ["crash-shapes-hot-moved." + Tasks] = (0.52, 0.47),
     };
 
     /// <summary>
@@ -109,6 +115,8 @@ public abstract class FaultingValueChecks
         ["crash-shapes-release." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-optimized." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-hot." + LongLoop] = (0.64, 0.64),
+        ["crash-shapes-optimized." + Tasks] = (0.29, 0.23),
+        ["crash-shapes-hot." + Tasks] = (0, 0),
         ["crash-shapes-release-moved"] = (0.93, 0.91),
         ["crash-shapes-optimized-moved"] = (0.85, 0.83),
         // Of the 226, 173 are named in each of 17 dumps, and 14 more in some of them: the more of the framework's code the JIT puts in
@@ -123,6 +131,8 @@ public abstract class FaultingValueChecks
         ["crash-shapes-release-moved." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-optimized-moved." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-hot-moved." + LongLoop] = (0.14, 0.14),
+        ["crash-shapes-optimized-moved." + Tasks] = (0.23, 0.17),
+        ["crash-shapes-hot-moved." + Tasks] = (0, 0),
     };
 
     /// <summary>
@@ -296,15 +306,16 @@ public abstract class FaultingValueChecks
             Regex.IsMatch(all, $"^{Regex.Escape(less).Replace(ExpressionText.Unnamed, ".*", StringComparison.Ordinal).Replace(Regex.Escape(ExpressionText.Nameless), ".*", StringComparison.Ordinal)}$", RegexOptions.CultureInvariant);
     }
 
-    // The first of the tables that has a kind gives its floor; where none does, all must be named.
+    // The first of the tables that has a kind gives its floor; where none does, all must be named. A set of statements is a kind of
+    // its own where a table has a floor for it.
     private protected static void AssertNamed(CorpusCase corpusCase, List<CrashResult> crashes, Dictionary<string, (double Right, double Origin)>[] floors)
     {
-        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => c.Program.Split('.')[0] is (Mixed or PassedOn or LongLoop) and var set ? $"{corpusCase.Scenario}.{set}" : corpusCase.Scenario))
+        // A garbage collection brings what the code of a debug build holds up to date, so that it costs nothing there.
+        string scenario = corpusCase.Scenario.Replace("debug-moved", "debug", StringComparison.Ordinal);
+        foreach (IGrouping<string, CrashResult> kind in crashes.GroupBy(c => $"{scenario}.{c.Program.Split('.')[0]}" is var set && floors.Any(f => f.ContainsKey(set)) ? set : scenario))
         {
             int count = kind.Count();
-            // A garbage collection brings what the code of a debug build holds up to date, so that it costs nothing there.
-            string name = kind.Key.Replace("debug-moved", "debug", StringComparison.Ordinal);
-            (double right, double origin) = floors.FirstOrDefault(f => f.ContainsKey(name))?[name] ?? (1, 1);
+            (double right, double origin) = floors.FirstOrDefault(f => f.ContainsKey(kind.Key))?[kind.Key] ?? (1, 1);
             string missed = string.Join("; ", kind.Where(static c => c is not { Verdict: CrashVerdict.Right, OriginFound: true }).Select(static c => Shown(c, $"{c.Verdict}: {c.Expression ?? "nothing"}")));
             Assert.True(kind.Count(static c => c.Verdict == CrashVerdict.Right) >= right * count, $"Too few of {count} named right. {missed}");
             Assert.True(kind.Count(static c => c.OriginFound) >= origin * count, $"Too few of {count} followed back. {missed}");
