@@ -108,6 +108,8 @@ public class Node
 
     public StrongBox<Node> InBox() => new(this);
 
+    public StrongBox<Node> InBoxOrNext(int i) => new(i > 50 ? Next : this);
+
     public void Give(out Node own) => own = this;
 
     public Node[] Row() => [this, Others.Node];

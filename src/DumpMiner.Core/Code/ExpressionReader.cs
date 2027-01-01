@@ -370,6 +370,44 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
     };
 
     /// <summary>
+    /// What a variable has its value from in the end, one for each way it can have come: where the code made it or read it, before it
+    /// only handed it on. Any other expression is that itself.
+    /// </summary>
+    public IReadOnlyList<CodePlace> Beginnings(CodePlace place)
+    {
+        if (Simplify(place) is not { Expression: ILLocal } variable)
+        {
+            return [place];
+        }
+
+        List<CodePlace> beginnings = [];
+        HashSet<CodePlace> seen = [];
+        var open = new Stack<CodePlace>([variable]);
+        while (open.TryPop(out CodePlace at))
+        {
+            Step();
+            CodePlace simple = Simplify(at);
+            if (!seen.Add(simple))
+            {
+                continue;
+            }
+
+            if (HandedOnFrom(simple) is not { Count: > 0 } from)
+            {
+                beginnings.Add(simple);
+                continue;
+            }
+
+            foreach (CodePlace one in from)
+            {
+                open.Push(one);
+            }
+        }
+
+        return beginnings;
+    }
+
+    /// <summary>
     /// What the task was made with whose result an expression takes, one for each way it can have come. Optimized code needs no such
     /// task, and goes on with the value itself. Null for any other expression, and where the code does not show each of them.
     /// </summary>

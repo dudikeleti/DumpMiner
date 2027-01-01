@@ -67,7 +67,12 @@ public sealed class FaultingValueTests : FaultingValueChecks
         // Registers and arguments are read on x64 only, so elsewhere much of the code says too little to name a value.
         if (crashes.Count > 0 && corpusCase.Architecture == "x64")
         {
-            AssertNamed(corpusCase, crashes, OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion is 8 or 10 ? WithPartOfTheCode(corpusCase) : [Floors]);
+            bool hasPartOfTheCode = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion is 8 or 10;
+            AssertNamed(corpusCase, crashes, hasPartOfTheCode ? WithPartOfTheCode(corpusCase) : [Floors]);
+
+            // Since .NET 10 the compiler leaves out an object that only hands another one on, and the check of that one with it.
+            string left = string.Join("; ", crashes.Where(static c => c.Program.StartsWith("VariableShapes.OutOfNewObject", StringComparison.Ordinal) && c.Verdict != CrashVerdict.Right).Select(static c => $"{c.Program} {c.Verdict}"));
+            Assert.True(left.Length == 0 || hasPartOfTheCode || corpusCase.RuntimeMajorVersion < 10, left);
         }
     }
 
