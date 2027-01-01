@@ -150,6 +150,13 @@ internal sealed class HeapInstances
                     unread = null;
                 }
 
+                if (!ObjectReader.FitsIn(segment, obj))
+                {
+                    // Its number of elements was overwritten, so nothing tells where the next object starts.
+                    unread = obj.Address;
+                    break;
+                }
+
                 previous = obj;
                 if (!ReferenceEquals(type, last))
                 {

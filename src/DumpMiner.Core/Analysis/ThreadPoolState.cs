@@ -392,7 +392,7 @@ internal sealed record WorkQueues(IReadOnlyList<WorkQueue> Queues, long Count, b
         }
 
         ClrHeap heap = runtime.Heap;
-        foreach (ClrObject state in heap.EnumerateFinalizableObjects().Concat(heap.EnumerateFinalizerRoots().Select(static r => r.Object)))
+        foreach (ClrObject state in FinalizationQueues.Registered(heap).Concat(FinalizationQueues.Ready(heap)))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (state.Type?.MethodTable == locals.MethodTable &&

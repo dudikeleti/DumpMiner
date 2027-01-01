@@ -47,6 +47,12 @@ internal static class MethodTableCheck
     // Behind these and other numbers.
     private const ulong ToBaseType = 16;
 
+    // Since this version an EEClass has the pointer to its method table, that to the records of its fields, and that to the chunks.
+    private const int FirstWithKnownClass = 8;
+
+    // Each has one method at least, and the token of a method has 16 bits that differ in a type.
+    private const int MostChunks = 1 << 16;
+
     // No object without elements is larger.
     private const uint MostSize = 1 << 27;
 
@@ -69,6 +75,15 @@ internal static class MethodTableCheck
     // Of a method table's flags, for a type whose objects all have one size: whether it is made of a generic type.
     private const uint Instantiated = 0x30;
 
+    // And for one whose objects have elements: whether it is an array.
+    private const uint HasElements = 0x8000_0000, OfArrays = 0x000C_0000, OfArray = 0x0008_0000;
+
+    // Of the address of a type: it leads to something else than a method table, and that starts with the kind of type.
+    private const ulong WithoutTable = 2;
+    private const byte PointerType = 0x0F, ReferenceType = 0x10, TypeParameter = 0x13, FunctionType = 0x1B, MethodParameter = 0x1E;
+
+    private const int MostNested = 16;
+
     // Of a dynamic method's flags: it is a DynamicMethod, and not code that the runtime makes for its own use.
     private const uint OfProgram = 0x4000, OfProgramBefore7 = 0x20000;
 
@@ -86,8 +101,92 @@ internal static class MethodTableCheck
     public static bool HasPossibleReferences(LibraryMemory memory, ulong methodTable) =>
         !memory.Read(methodTable - (ulong)memory.PointerSize, out int groups) || groups is >= -MostReferences and <= MostReferences and not 0;
 
-    /// <summary>Whether the memory at <paramref name="methodTable"/> is a method table; null when the dump does not tell.</summary>
-    public static bool? IsType(LibraryMemory memory, ulong methodTable) => IsPossible(memory, methodTable) ? LeadsBack(memory, methodTable) : false;
+    /// <summary>
+    /// Whether the memory at <paramref name="methodTable"/> is the method table of a type that a module has; null when the dump does
+    /// not tell. Memory that reads as zeros is none: of all method tables, only that of the heap's free space has no <c>EEClass</c>.
+    /// </summary>
+    public static bool? IsType(LibraryMemory memory, ulong methodTable) => IsPossibleOwner(memory, methodTable) ? LeadsBack(memory, methodTable) : false;
+
+    /// <summary>
+    /// False when a type is made of one that a damaged dump lost: an array of its elements' type, and an instance of a generic type
+    /// of its arguments. The library goes to these for the name of the type.
+    /// </summary>
+    public static bool IsMadeOfTypes(LibraryMemory memory, ulong methodTable) => IsMadeOfTypes(memory, methodTable, 0);
+
+    private static bool IsMadeOfTypes(LibraryMemory memory, ulong methodTable, int depth)
+    {
+        ulong pointer = (ulong)memory.PointerSize;
+        if (depth == MostNested || !(memory.MajorVersion >= FirstWithKnownClass) || !memory.Read(methodTable, out uint flags) || !ReadPointerField(memory, methodTable, ToClass(memory) + pointer, out ulong parts))
+        {
+            return true;
+        }
+
+        if ((flags & HasElements) != 0)
+        {
+            return (flags & OfArrays) != OfArray || IsPart(parts);
+        }
+
+        // The arguments are behind those of the base types, in the last of several lists. How many lists and arguments there are is right before
+        // the first list's address.
+        if ((flags & Instantiated) == 0 || !memory.Read(parts - sizeof(uint), out ushort lists) || !memory.Read(parts - sizeof(ushort), out ushort count)
+            || lists == 0 || !memory.ReadPointer(parts + ((lists - 1UL) * pointer), out ulong arguments))
+        {
+            return true;
+        }
+
+        for (uint i = 0; i < count; i++)
+        {
+            if (memory.ReadPointer(arguments + (i * pointer), out ulong argument) && !IsPart(argument))
+            {
+                return false;
+            }
+        }
+
+        return true;
+
+        bool IsPart(ulong type) => (type & WithoutTable) != 0 ? IsPossibleParameter(memory, type & ~WithoutTable) : IsType(memory, type) != false && IsMadeOfTypes(memory, type, depth + 1);
+    }
+
+    // False when what stands for a type without a method table cannot be one: it starts with the kind of type, and the parameter of a generic
+    // type or method then has the module that declares it, since .NET 9 or 10 behind a handle to the object that stands for the type.
+    private static bool IsPossibleParameter(LibraryMemory memory, ulong type) =>
+        !memory.Read(type, out byte kind)
+        || kind is PointerType or ReferenceType or FunctionType
+        || (kind is TypeParameter or MethodParameter && !(IsNoModule(memory, type, (ulong)memory.PointerSize) && IsNoModule(memory, type, 2 * (ulong)memory.PointerSize)));
+
+    /// <summary>
+    /// False when the library cannot go through the methods that a type declares: from the type's <c>EEClass</c> it goes to the chunks of
+    /// their descriptors, each of which starts with the type's method table. True also when the dump lacks memory on the way, and
+    /// for a runtime whose records are not known.
+    /// </summary>
+    public static bool HasItsMethods(LibraryMemory memory, ulong methodTable)
+    {
+        if (!(memory.MajorVersion >= FirstWithKnownClass) || !ReadPointerField(memory, methodTable, ToClass(memory), out ulong pointer) || ClassAt(memory, pointer) is not { } eeClass
+            || !ReadPointerField(memory, eeClass, ToTable(memory) + (2 * (ulong)memory.PointerSize), out ulong chunk))
+        {
+            return true;
+        }
+
+        for (int count = 0; chunk != 0; count++)
+        {
+            if (!memory.ReadPointer(chunk, out ulong owner))
+            {
+                return true;
+            }
+
+            if (owner != methodTable || count == MostChunks || LacksDescriptors(memory, chunk))
+            {
+                return false;
+            }
+
+            if (!ReadPointerField(memory, chunk, (ulong)memory.PointerSize, out chunk))
+            {
+                return true;
+            }
+        }
+
+        return true;
+    }
 
     /// <summary>False also for the method table of what is no type: it has no methods and fields that the library can count.</summary>
     public static bool IsPossibleOwner(LibraryMemory memory, ulong methodTable) => !IsWithoutClass(memory, methodTable) && IsPossible(memory, methodTable);
@@ -183,6 +282,31 @@ internal static class MethodTableCheck
     public static bool HasInstances(IMemoryReader memory, ulong methodDesc) =>
         !(IsDynamic(memory, methodDesc) && ChunkOf(memory, methodDesc) is { } chunk && memory.ReadPointer(chunk, out ulong methodTable)
             && memory.Read(TableOf(memory, chunk, methodTable), out uint flags) && (flags & Instantiated) != 0);
+
+    // Whether a chunk has fewer descriptors than it says: each has at its offset 2 how many pointers behind the chunk's header it is. Right behind the
+    // chunk's two pointers are how many pointers all of them take, and how many there are, both less one.
+    private static bool LacksDescriptors(LibraryMemory memory, ulong chunk)
+    {
+        if (!ReadField(memory, chunk, 2 * (ulong)memory.PointerSize, out ushort sizes))
+        {
+            return false;
+        }
+
+        Span<byte> descriptors = stackalloc byte[(byte.MaxValue + 1) * memory.PointerSize];
+        descriptors = descriptors[..(((sizes & byte.MaxValue) + 1) * memory.PointerSize)];
+        if (memory.Read(chunk + HeaderOfChunk(memory), descriptors) < descriptors.Length)
+        {
+            return false;
+        }
+
+        int found = 0;
+        for (int i = 0; i < descriptors.Length / memory.PointerSize; i++)
+        {
+            found += descriptors[(i * memory.PointerSize) + (int)ToIndex] == i ? 1 : 0;
+        }
+
+        return found <= sizes >> 8;
+    }
 
     // Whether a method table has no EEClass, as that of the heap's free space.
     private static bool IsWithoutClass(IMemoryReader memory, ulong methodTable) => ReadPointerField(memory, methodTable, ToClass(memory), out ulong pointer) && pointer == 0;

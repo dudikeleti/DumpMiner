@@ -1342,7 +1342,7 @@ internal sealed class AsyncHangRule(int maxWaitingObjects = AsyncHangRule.MaxWai
 
         // An object whose finalizer was suppressed, as Dispose does, stays registered until the next collection, but no
         // code of it runs again.
-        foreach (ClrObject finalizable in runtime.Heap.EnumerateFinalizableObjects())
+        foreach (ClrObject finalizable in FinalizationQueues.Registered(runtime.Heap))
         {
             Step();
             if (!heap.IsLive(finalizable.Address) && finalizable.Type?.IsFinalizeSuppressed(finalizable.Address) == false)

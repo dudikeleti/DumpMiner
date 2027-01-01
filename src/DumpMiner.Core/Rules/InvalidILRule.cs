@@ -136,7 +136,8 @@ internal sealed class InvalidILRule : IRule
             findings.Add(ReportRunning(context, activity, method, check));
         }
 
-        foreach (ClrMethod method in Rewritten(session, cancellationToken))
+        HashSet<ClrModule> damaged = [.. session.Runtime?.EnumerateModules().Where(static m => !m.IsDynamic && FieldRecords.LacksMethods(m)) ?? []];
+        foreach (ClrMethod method in Rewritten(session, damaged, cancellationToken))
         {
             if (findings.Count == MaxFindings)
             {
@@ -171,6 +172,13 @@ internal sealed class InvalidILRule : IRule
                 OutcomeReason.ImageNotFound,
                 $"{RuleSupport.Count(notChecked.Count, "method", "methods")} with IL that a profiler gave, or that threw an exception the runtime throws for IL it cannot compile, could not be checked: "
                     + $"neither the dump nor this machine has the code of {RuleSupport.List(files)}, which the check needs.");
+        }
+
+        if (damaged.Count > 0)
+        {
+            return new Inconclusive(
+                OutcomeReason.DumpDamaged,
+                $"The dump is damaged: it lost methods of {RuleSupport.List([.. damaged.Select(static m => Path.GetFileName(m.Name) ?? "a module without a name").Distinct()])}, so whether a profiler gave any of them IL cannot be told.");
         }
 
         return new RuledOut(examined.Count == 0
@@ -339,9 +347,9 @@ internal sealed class InvalidILRule : IRule
     /// a body with <c>SetILFunctionBody</c> where the runtime describes the module's table of such bodies (.NET 11 and
     /// later). A body of a method the runtime has not loaded has no method descriptor and is left out. A module emitted
     /// while the program ran has none: a profiler can neither ReJIT nor rewrite it, and the runtime keeps the module's own
-    /// IL where it keeps a profiler's.
+    /// IL where it keeps a profiler's. The runtime's library is not asked about a module whose methods the dump lost.
     /// </summary>
-    private static IEnumerable<ClrMethod> Rewritten(DumpSession session, CancellationToken cancellationToken)
+    private static IEnumerable<ClrMethod> Rewritten(DumpSession session, HashSet<ClrModule> damaged, CancellationToken cancellationToken)
     {
         if (session.Dac is not { } dac || session.Runtime is not { } runtime)
         {
@@ -351,7 +359,7 @@ internal sealed class InvalidILRule : IRule
         foreach (ClrModule module in runtime.EnumerateModules().Where(static m => !m.IsDynamic))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            IEnumerable<ulong> rejit = dac.RejitMethods(module.Address, out _) ?? [];
+            IEnumerable<ulong> rejit = damaged.Contains(module) ? [] : dac.RejitMethods(module.Address, out _) ?? [];
             IEnumerable<ulong> bodies = (session.ProfilerBodies(module, out _) ?? []).Select(b => dac.MethodDescOf(module.Address, b.Token, methodTable: 0));
             foreach (ulong methodDesc in rejit.Concat(bodies).Where(static md => md != 0).Distinct())
             {

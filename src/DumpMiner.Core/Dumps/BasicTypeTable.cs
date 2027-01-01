@@ -22,10 +22,13 @@ internal static class BasicTypeTable
 
     /// <summary>
     /// Whether the dump lacks the table: every exception has a message, which is a string. Not known, so false, where the dump
-    /// <see cref="LacksLibrary"/>.
+    /// <see cref="LacksLibrary"/>, and on Linux and macOS, whose dumps have the table, where it lost any type: the library can end the
+    /// process when it looks for the type of a field then.
     /// </summary>
     public static bool IsMissing(ClrRuntime runtime) =>
-        !LacksLibrary(runtime) && runtime.Heap.ExceptionType.GetFieldByName("_message") is { ElementType: not ClrElementType.String };
+        !LacksLibrary(runtime)
+        && (runtime.DataTarget.DataReader is not WalkContextReader { Repairs.ModulesWithLostTypes.Count: > 0 } reader || reader.TargetPlatform == OSPlatform.Windows)
+        && runtime.Heap.ExceptionType.GetFieldByName("_message") is { ElementType: not ClrElementType.String };
 
     /// <summary>
     /// Whether a damaged dump lacks the runtime's record of its own library: ClrMD then gives the library's types no module, and

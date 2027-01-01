@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Code;
@@ -22,6 +23,9 @@ namespace DumpMiner.Tests.Corpus;
 public sealed class DamagedMemoryTests
 {
     private const ulong PageSize = 0x1000;
+
+    // The first words of a method table, which lead to its base type, its module and its class.
+    private const int MethodTableWords = 8;
 
     public static TheoryData<string> SubscribersInUse => Cases("event-subscribers-in-use");
 
@@ -47,6 +51,12 @@ public sealed class DamagedMemoryTests
 
     public static TheoryData<string> RunningTimers => Cases("timer-leak");
 
+    /// <summary>Threads of the pool wait for tasks that need one.</summary>
+    public static TheoryData<string> BlockedPools => Cases("sync-over-async");
+
+    /// <summary>The records of a type's methods start with the address of its method table, and the first method's behind three words.</summary>
+    public static TheoryData<string, ulong> PartsOfMethods => [.. CorpusCase.IdsOf("deadlock").SelectMany(static id => ((ulong[])[0, 3 * sizeof(ulong)]).Select(offset => (id, offset)))];
+
     /// <summary>Threads wait for a lock that is an object of its own, with no monitor.</summary>
     public static TheoryData<string> WriterLocks => Cases("writer-lock-contention");
 
@@ -65,6 +75,8 @@ public sealed class DamagedMemoryTests
         .. CorpusCase.IdsOf("imported-order-crash").Select(static id => (id, "_stackTrace")),
         .. CorpusCase.IdsOf("failed-tasks-crash").Select(static id => (id, "_innerException")),
     ];
+
+    public static TheoryData<string> FailedTasks => Cases("failed-tasks-crash");
 
     public static TheoryData<string> LargeTables => Cases("large-hash-tables");
 
@@ -1498,7 +1510,21 @@ public sealed class DamagedMemoryTests
     /// </summary>
     [Theory]
     [MemberData(nameof(Deadlocks))]
-    public void The_types_of_fields_can_have_lost_their_records(string id)
+    public void The_types_of_fields_can_have_lost_their_records(string id) =>
+        AssertDeadlockIsFoundWithoutTypes(id, static (copy, type) =>
+        {
+            // What a .NET 8 dump had after random damage: the flags, the sizes, and the numbers of methods and interfaces.
+            DumpMemory.Write(copy, type, 0xa0da8863cdaeff55);
+            DumpMemory.Write(copy, type + sizeof(ulong), 0x3b715639ba919372);
+        });
+
+    /// <summary>In memory that reads as zeros, a type has no class, as the one of the heap's free space.</summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void The_types_of_fields_can_read_as_zeros(string id) =>
+        AssertDeadlockIsFoundWithoutTypes(id, static (copy, type) => DumpMemory.Zero(copy, type, type + (MethodTableWords * sizeof(ulong))));
+
+    private static void AssertDeadlockIsFoundWithoutTypes(string id, Action<string, ulong> lose)
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
         var corpusCase = CorpusCase.Load(id);
@@ -1513,15 +1539,211 @@ public sealed class DamagedMemoryTests
         }
 
         Assert.NotEmpty(types);
-        AnalysisReport report = Analyze(corpusCase, copy => Array.ForEach(types, t =>
-        {
-            // What a .NET 8 dump had after random damage: the flags, the sizes, and the numbers of methods and interfaces.
-            DumpMemory.Write(copy, t, 0xa0da8863cdaeff55);
-            DumpMemory.Write(copy, t + sizeof(ulong), 0x3b715639ba919372);
-        }));
+        AnalysisReport report = Analyze(corpusCase, copy => Array.ForEach(types, t => lose(copy, t)));
 
         Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
         Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, static r => r.RuleId == "DM0003").Outcome);
+    }
+
+    /// <summary>
+    /// To tell whether a profiler gave a method its IL, the runtime's library goes through the methods of all types, from one group of
+    /// their records to the next, and ends the process where one is something else. The other checks still run.
+    /// </summary>
+    /// <param name="id">The corpus case.</param>
+    /// <param name="offset">Which part of the first group of each type is lost: its type, or what its first method's record starts with.</param>
+    [Theory]
+    [MemberData(nameof(PartsOfMethods))]
+    public void Profiler_code_is_not_ruled_out_when_records_of_methods_are_lost(string id, ulong offset)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] groups;
+        string library;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrRuntime runtime = dump.Runtime;
+            library = Path.GetFileName(runtime.BaseClassLibrary.Name)!;
+            HashSet<ulong> onHeap = [.. runtime.Heap.EnumerateObjects().Select(static o => o.Type!.MethodTable)];
+            groups = [.. runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap().Where(t => !onHeap.Contains(t.MethodTable))
+                .Select(t => runtime.GetTypeByMethodTable(t.MethodTable)).OfType<ClrType>().Where(static t => t.IsValueType && !t.IsPrimitive)
+                .Select(t => t.Methods.FirstOrDefault(m => m.Type == t)).OfType<ClrMethod>()
+                .Select(m => MethodTableCheck.ChunkOf(runtime.DataTarget.DataReader, m.MethodDesc)).OfType<ulong>().Distinct()];
+        }
+
+        Assert.NotEmpty(groups);
+        AnalysisReport report = Analyze(corpusCase, copy => Array.ForEach(groups, g => DumpMemory.Write(copy, g + offset, offset == 0 ? 0 : ulong.MaxValue)));
+
+        Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, static r => r.RuleId == "DM0003").Outcome);
+        RuleRun profilers = Assert.Single(report.Rules, static r => r.RuleId == "DM0014");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (profilers.Outcome, profilers.ReasonCode));
+        Assert.Contains($"it lost methods of {library}", profilers.Message!, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The name of a generic type has those of the types that it is made with, and the runtime's library ends the process where the record
+    /// of one is something else. ClrMD asks for the names of all types that it has come across.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BlockedPools))]
+    public void What_generic_types_are_made_with_can_be_lost(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] parameters;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            IDataReader memory = dump.Runtime.DataTarget.DataReader;
+            parameters = [.. dump.Runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap().Where(t => memory.Read<uint>(t.MethodTable) is var flags && (flags & 0x8000_0030) == 0x30)
+                .Select(t => memory.ReadPointer(memory.ReadPointer(memory.ReadPointer(t.MethodTable + (6 * sizeof(ulong)))))).Where(static t => (t & 2) != 0).Select(static t => t & ~2UL).Distinct()];
+        }
+
+        Assert.True(parameters.Length > 100, $"Only {parameters.Length} generic types have a parameter.");
+        AnalysisReport report = Analyze(corpusCase, copy => Array.ForEach(parameters, p =>
+        {
+            DumpMemory.Write(copy, p, 0xe5f0c4c7da30902d);
+            DumpMemory.Write(copy, p + sizeof(ulong), 0x7ff7ddd71529fb91);
+        }));
+
+        Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, static r => r.RuleId == "DM0007").Outcome);
+    }
+
+    /// <summary>
+    /// A damaged finalization queue can end anywhere, such as behind all memory of the process. What reads it ends all the same.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Leaks))]
+    public async Task A_finalization_queue_without_an_end_is_read_as_far_as_the_dump_has_it(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] bounds, damaged;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrSubHeap heap = Assert.Single(dump.Runtime.Heap.SubHeaps);
+            bounds = [.. heap.FinalizationPointers];
+            damaged = [.. bounds.Select((b, i) => i < bounds.Length / 2 ? b : b + (1UL << 44))];
+        }
+
+        // ClrMD goes on for hours, and a check can't be cancelled meanwhile.
+        AnalysisReport report = await Task.Run(() => Analyze(corpusCase, copy => DumpMemory.Replace(copy, (Bytes(bounds), Bytes(damaged)))), Cancellation).WaitAsync(TimeSpan.FromMinutes(3), Cancellation);
+
+        Assert.DoesNotContain(report.Rules, static r => r.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled);
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, static r => r.RuleId == "DM0100").Outcome);
+        AssertNoHeapCheckIsSure(report, "it lacks a part of the runtime's finalization queue, so an object that waits there for its finalizer looks like garbage.");
+
+        static byte[] Bytes(ulong[] addresses) => MemoryMarshal.AsBytes(addresses.AsSpan()).ToArray();
+    }
+
+    /// <summary>The runtime's tables of handles lead to their parts. What tells managed code from the runtime's own needs none of them.</summary>
+    [Theory]
+    [MemberData(nameof(FailedTasks))]
+    public void A_crash_is_explained_when_the_parts_of_the_handle_tables_are_lost(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] parts;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            parts = [.. dump.Runtime.EnumerateClrNativeHeaps().Where(static h => h.Kind == NativeHeapKind.HandleTable).Select(static h => h.MemoryRange.Start)];
+        }
+
+        Assert.NotEmpty(parts);
+        AnalysisReport report = OnDamaged(
+            corpusCase,
+            copy => DumpMemory.Replace(copy, [.. parts.Select(static p => (BitConverter.GetBytes(p), new byte[sizeof(ulong)]))]),
+            copy => Assert.IsType<AnalysisCompleted>(AnalysisRunner.CreateDefault().Run(copy, new AnalysisOptions { Dump = corpusCase.OpenOptions, RuleIds = new HashSet<string> { "DM0002" } }, Cancellation).Last().Value).Report);
+
+        Assert.Equal(RuleOutcome.Found, Assert.Single(report.Rules, static r => r.RuleId == "DM0002").Outcome);
+    }
+
+    /// <summary>Where the metadata of a type gives it an empty name, the type has none, and the deadlock on objects of it is still one.</summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void A_deadlock_on_objects_whose_type_has_an_empty_name_is_found(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        string locked = corpusCase.Parsed.Expected.SelectMany(static e => e.Subjects).Single(static s => s.Kind == SubjectKind.Type).Id;
+        ulong names;
+        int bytes;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, Cancellation))
+        {
+            ClrType type = session.Runtime!.Heap.EnumerateObjects().First(o => o.Type?.DisplayName == locked).Type!;
+            MetadataReader reader = new TokenLookup(session, session.Runtime).Reader(type.Module)!;
+            // A row starts with the type's flags; the places of its name and its namespace follow (ECMA-335, II.22.37).
+            int row = (type.MetadataToken & 0xffffff) - 1;
+            names = type.Module.MetadataAddress + (ulong)(reader.GetTableMetadataOffset(TableIndex.TypeDef) + (row * reader.GetTableRowSize(TableIndex.TypeDef)) + 4);
+            bytes = 2 * (reader.GetHeapSize(HeapIndex.String) > ushort.MaxValue ? sizeof(uint) : sizeof(ushort));
+        }
+
+        AnalysisReport report = Analyze(corpusCase, copy => DumpMemory.Write(copy, names, new byte[bytes]));
+
+        Finding deadlock = Assert.Single(report.Findings, static f => f.RuleId == "DM0003");
+        Assert.Contains("an object whose type the dump lacks", deadlock.Message.Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A periodic timer that calls an object keeps it alive, whichever method it calls, so the objects count also where the dump lost the
+    /// runtime's record of that method.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RunningTimers))]
+    public void Objects_that_timers_keep_count_when_the_method_called_is_lost(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        const string Monitor = "DumpMiner.Corpus.Scenarios.Monitoring.IdleSessionMonitor";
+        ulong group;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrMethod called = dump.Objects(Monitor).First().Type!.Methods.Single(static m => m.Name == "OnIdleCheck");
+            group = Assert.NotNull(MethodTableCheck.ChunkOf(dump.Runtime.DataTarget.DataReader, called.MethodDesc));
+        }
+
+        string[] whole = Found(static _ => { });
+        string[] damaged = Found(copy =>
+        {
+            // The next group of the type's methods, and how many this one has.
+            DumpMemory.Write(copy, group + sizeof(ulong), 0xee3ec318ba850000);
+            DumpMemory.Write(copy, group + (2 * sizeof(ulong)), 0xe782194ced4485d8);
+        });
+
+        Assert.Contains(whole, static m => m.Contains($"{Monitor}.OnIdleCheck ", StringComparison.Ordinal));
+        Assert.Equal(whole.Select(static m => m.Replace($"{Monitor}.OnIdleCheck ", $"{Monitor}.? ", StringComparison.Ordinal)), damaged);
+
+        string[] Found(Action<string> damage) => [.. Analyze(corpusCase, damage).Findings.Where(static f => f.RuleId == "DM0105").Select(static f => f.Message.Text)];
+    }
+
+    /// <summary>
+    /// An array that would end behind the memory of its heap had its length overwritten. It does not count with that length, by which it
+    /// would keep more alive than the process ever had.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void An_array_with_an_impossible_length_keeps_nothing(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is changed in a Linux dump only.");
+        var corpusCase = CorpusCase.Load(id);
+        ulong array;
+        using (OpenDump dump = corpusCase.Open())
+        {
+            ClrModule library = dump.Runtime.BaseClassLibrary;
+            array = library.GetTypeByName("System.Environment")!.GetStaticFieldByName("s_commandLineArgs")!.ReadObject(library.AppDomain).Address;
+        }
+
+        Assert.NotEqual(0UL, array);
+        (AnalysisReport report, TypeReport types) = OnDamaged(corpusCase, copy => DumpMemory.Write(copy, array + sizeof(ulong), int.MaxValue), copy =>
+        {
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            return (AnalysisOf(copy, corpusCase), TypeReport.Read(session, new TypeOptions { Liveness = Liveness.All }, Cancellation));
+        });
+
+        RuleRun retention = Assert.Single(report.Rules, static r => r.RuleId == "DM0102");
+        Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (retention.Outcome, retention.ReasonCode));
+        Assert.Contains("of its heap no object can be read", retention.Message!, StringComparison.Ordinal);
+        Assert.InRange(types.AllObjects!.Live.Bytes + types.AllObjects.Dead.Bytes, 1, new FileInfo(corpusCase.DumpPath).Length);
     }
 
     /// <summary>

@@ -39,6 +39,8 @@ public sealed class VariableShapes : ShapeSet
         Null(nameof(WalkedToTheEnd), () => WalkedToTheEnd(new Node { Next = new Node { Next = new Node() } }), Local("current"), Field("Node.Next").AsKey()),
         Null(nameof(WalkedArgument), () => WalkedArgument(new Customer { Parent = new Customer { Name = "p" } }), Argument("customer"), Field("Customer.Parent").AsKey()),
         Null(nameof(WalkedArgumentFurther), () => WalkedArgumentFurther(new Customer { Parent = new Customer { Name = "p", Parent = new Customer() } }), Argument("customer"), Field("Customer.Parent").AsKey()),
+        Null(nameof(OutOfNewObject), () => OutOfNewObject(new Node(), new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(OutOfNewObjectOnceMore), () => OutOfNewObjectOnceMore(new Node(), new Node(), 1), Field("Node.Next").AsKey()),
     ];
 
     // Its variable gets its value here, so that nothing about it is an argument.
@@ -338,6 +340,25 @@ public sealed class VariableShapes : ShapeSet
         }
 
         return customer.Name;
+    }
+
+    // An object that only hands another one on need never be made: the code then first needs the other one where it uses the variable.
+    [MethodImpl(OnTheStack)]
+    private static string OutOfNewObject(Node node, Node other, int i)
+    {
+        Node held = node.Next.InBox().Value;
+        other.Prop = held.MarkedOr(other, i == 1);
+        return "" + node.Prop.InBoxOrNext(i).Value.Count;
+    }
+
+    // The same through two such objects and a second variable.
+    [MethodImpl(OnTheStack)]
+    private static string OutOfNewObjectOnceMore(Node node, Node other, int i)
+    {
+        Node held = node.Next.InBox().Value;
+        Node again = held.InBox().Value;
+        other.Prop = again.MarkedOr(other, i == 1);
+        return "" + node.Prop.InBoxOrNext(i).Value.Later(i).Count;
     }
 
     [MethodImpl(OnTheStack)]

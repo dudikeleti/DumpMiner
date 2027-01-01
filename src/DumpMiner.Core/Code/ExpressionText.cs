@@ -149,9 +149,7 @@ internal sealed partial class ExpressionText(SourceLines sources)
     /// <summary>The task or the like whose result an expression waits for; null for any other expression.</summary>
     public static CodePlace? Awaited(CodePlace place)
     {
-        if (place.Expression is not ILCall { Arguments: [var waited, ..], Method: var method }
-            || !(method is { Name: "GetResult", Type: var awaiter } && awaiter.StartsWith("System.Runtime.CompilerServices.", StringComparison.Ordinal))
-                && method is not ({ Name: "Await", Type: "System.Runtime.CompilerServices.AsyncHelpers" } or { Name: "get_Result", Type: "System.Threading.Tasks.Task<TResult>" or "System.Threading.Tasks.ValueTask<TResult>" }))
+        if (place.Expression is not ILCall { Arguments: [var waited, ..], Method.TakesResult: true })
         {
             return null;
         }

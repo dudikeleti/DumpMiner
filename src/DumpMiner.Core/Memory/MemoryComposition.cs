@@ -471,7 +471,7 @@ public static class MemoryComposition
             }
 
             ClrHeap heap = _runtime.Heap;
-            foreach (ClrObject handle in heap.EnumerateFinalizableObjects().Concat(heap.EnumerateFinalizerRoots().Select(static r => r.Object)))
+            foreach (ClrObject handle in FinalizationQueues.Registered(heap).Concat(FinalizationQueues.Ready(heap)))
             {
                 _cancellationToken.ThrowIfCancellationRequested();
                 if (handle.Type?.DisplayName == ViewHandleType

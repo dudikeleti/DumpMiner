@@ -44,6 +44,9 @@ internal static class HashChains
     // Of an entry's value: what marks a type that the program has not loaded, or that is a pointer.
     private const ulong Marks = 3;
 
+    // Fewer can be where their hashes lead by chance.
+    private const int EntriesThatTell = 3;
+
     // No chain of a whole table has as many.
     private const int MaxEntries = 1000;
 
@@ -188,10 +191,12 @@ internal static class HashChains
     {
         /// <summary>
         /// Gets whether the chains that have their ends are as many as the table says. Where the last ones lost them, most entries are
-        /// where their hashes lead. Where the dump lacks the last ones, as a minidump does, the library refuses to go on.
+        /// where their hashes lead. Where too few entries tell, as in a minidump, nothing else is where a chain would start.
         /// </summary>
-        public bool HasItsCount => Known == Count
-            || (Known < Count && Count < MostChains && (Chains[Known].IsCut || EntriesThatFit(Count) > Chains.Take(Known).Sum(static c => c.Entries.Count) / 2));
+        public bool HasItsCount => Known == Count || (Known < Count && Count < MostChains
+            && Chains.Take(Known).SelectMany(c => c.Entries.Where(e => e.Hash >= Known).Select(e => c.Has(e.Hash, Count))).ToList() is var fits
+            && (fits.Count == 0 || fits.Count(static f => f) > fits.Count / 2)
+            && (fits.Count >= EntriesThatTell || Chains.Skip(Known).Take((int)Count - Known).All(static c => c.IsCut || c.HasItsEnd)));
 
         /// <summary>Gets how much of the table is as it would be in a whole one.</summary>
         public int Fits => EntriesThatFit(Count) + Chains.Count(static c => c.HasItsEnd);

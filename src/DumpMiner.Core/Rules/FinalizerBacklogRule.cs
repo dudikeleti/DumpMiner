@@ -52,21 +52,20 @@ internal sealed class FinalizerBacklogRule : IRule
         ClrHeap heap = context.Runtime.Heap;
         long queued = 0;
         Dictionary<string, Queued> byType = new(StringComparer.Ordinal);
-        foreach (ClrRoot root in heap.EnumerateFinalizerRoots())
+        foreach (ClrObject waiting in FinalizationQueues.Ready(heap))
         {
             if (++queued % CancellationInterval == 0)
             {
                 cancellationToken.ThrowIfCancellationRequested();
             }
 
-            Queued type = CollectionsMarshal.GetValueRefOrAddDefault(byType, root.Object.Type?.DisplayName ?? HeapGraph.UnknownType, out _) ??= new();
+            Queued type = CollectionsMarshal.GetValueRefOrAddDefault(byType, waiting.Type?.DisplayName ?? HeapGraph.UnknownType, out _) ??= new();
             type.Count++;
-            type.First.Add(root.Object.Address);
+            type.First.Add(waiting.Address);
         }
 
         // The queue's own bounds count the objects whose address or type a damaged dump lost as well.
-        uint slot = (uint)context.Runtime.DataTarget.DataReader.PointerSize;
-        long slots = heap.SubHeaps.Select(static h => h.FinalizerQueueRoots).Where(static r => r.End > r.Start).Sum(r => (long)((r.End - r.Start) / slot));
+        long slots = FinalizationQueues.CountReady(heap);
         if (slots > queued)
         {
             (CollectionsMarshal.GetValueRefOrAddDefault(byType, HeapGraph.UnknownType, out _) ??= new()).Count += slots - queued;

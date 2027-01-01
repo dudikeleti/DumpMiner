@@ -188,6 +188,9 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
             {
                 case ILArgument { Index: var index }:
                     return ExpressionReader.Sources(used).SelectMany(s => s is { } written ? Uses(by, written) : used.Scope.Passed(index) is { } passed ? Uses(CalledOn(used) ?? by, passed) : [(by, used)]);
+                // What a method gave to a task, and the code took out of it again.
+                case ILCall { Method.TakesResult: true } taken when !StaysCall(taken, used.Scope) && expressions.GivenToTask(used, IsKeptApart) is { } given:
+                    return given.SelectMany(g => Uses(by, g)).Concat(isNotNamed ? [(by, used)] : []);
                 // The object of a call was checked before it, unless the compiler wrote the method here and knew what it gives back.
                 case ILCall { ByObject: true } call when IsKeptApart(call, used.Scope):
                     return [(by, used)];
@@ -203,9 +206,10 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
         }
 
         // Another method can run than the one that is read, and one can find its way to what it gives back only as it runs.
-        bool IsKeptApart(ILCall call, CodeScope scope) => expressions.MayOverride(call.Method) || !call.Method.MayInline
-            || (missing is { Kind: NativeValueKind.Returned, Displacement: 0, Target: var target } && origins.IsMethod(target, call.Method, scope))
-            || (expressions.Enter(scope, call) is { } called && expressions.IsDecidedAsItRuns(called));
+        bool IsKeptApart(ILCall call, CodeScope scope) => StaysCall(call, scope) || (expressions.Enter(scope, call) is { } called && expressions.IsDecidedAsItRuns(called));
+
+        bool StaysCall(ILCall call, CodeScope scope) => expressions.MayOverride(call.Method) || !call.Method.MayInline
+            || (missing is { Kind: NativeValueKind.Returned, Displacement: 0, Target: var target } && origins.IsMethod(target, call.Method, scope));
 
         // The call that led to a method, when it needed the object that the method runs on.
         static ScopedOperation? CalledOn(CodePlace place) =>

@@ -42,6 +42,9 @@ internal sealed class HeapGraph
     // The runtime's own smaller arrays there hold static fields and get no owner.
     private const ulong MinLargeObjectBytes = 8000;
 
+    // Finding the segment of every object would take long, and a smaller size that is wrong changes no result much.
+    private const ulong MinCheckedBytes = 85_000;
+
     // How far into the runtime's native thread object to look for its thread-local data and cached stack bounds, where
     // no descriptor says.
     private const int MaxThreadObjectScan = 2048;
@@ -333,7 +336,17 @@ internal sealed class HeapGraph
             || (ObjectArray(root.Object) is not null
                 && (_heap.GetSegmentByAddress(root.Object)?.Kind == GCSegmentKind.Pinned || root.Name.StartsWith(HandleName(ClrHandleKind.Pinned), StringComparison.Ordinal))));
 
-    internal ClrObject GetObject(ulong address) => _heap.GetObject(address);
+    /// <summary>
+    /// The object at an address. One without a type where the dump shows none: also where its number of elements was overwritten and
+    /// it would end behind its segment, as what it takes and refers to is not known then.
+    /// </summary>
+    internal ClrObject GetObject(ulong address)
+    {
+        ClrObject obj = _heap.GetObject(address);
+        bool isCut = obj.Type is { IsArray: true } or { IsString: true } && obj.Size >= MinCheckedBytes
+            && _heap.GetSegmentByAddress(address) is { } segment && !ObjectReader.FitsIn(segment, obj);
+        return isCut ? default : obj;
+    }
 
     /// <summary>
     /// What the object keeps alive by itself: the object, and every object reachable from it through objects that
@@ -378,7 +391,7 @@ internal sealed class HeapGraph
 
             if (frame.Next == Unvisited)
             {
-                ClrObject obj = _heap.GetObject(frame.Address);
+                ClrObject obj = GetObject(frame.Address);
                 if (obj.Type is not { IsFree: false } type)
                 {
                     stack[index] = frame with { Next = Done };
@@ -913,9 +926,9 @@ internal sealed class HeapGraph
             .Select(static h => new HeapRoot(RootKind.Handle, $"{HandleName(h.HandleKind)} to {h.Object.Type?.DisplayName ?? UnknownType}", h.Object.Address));
 
     private static IEnumerable<HeapRoot> FinalizerRoots(ClrHeap heap) =>
-        heap.EnumerateFinalizerRoots()
-            .Where(static r => r.Object.IsValid)
-            .Select(static r => new HeapRoot(RootKind.FinalizerQueue, "finalization queue", r.Object.Address));
+        FinalizationQueues.Ready(heap)
+            .Where(static o => o.IsValid)
+            .Select(static o => new HeapRoot(RootKind.FinalizerQueue, "finalization queue", o.Address));
 
     private static string HandleName(ClrHandleKind kind) => kind switch
     {
@@ -961,7 +974,7 @@ internal sealed class HeapGraph
             ulong address = frame.Address;
             if (frame.Next == Unvisited)
             {
-                ClrObject obj = _heap.GetObject(address);
+                ClrObject obj = GetObject(address);
                 if (obj.Type is not { IsFree: false } type)
                 {
                     if (obj.Type is null && _broken.Count < MaxBrokenReferences)

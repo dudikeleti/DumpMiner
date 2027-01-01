@@ -100,6 +100,14 @@ internal static class ClrDelegates
             type.GetFieldByName(field) is { } f ? runtime.DataTarget.DataReader.ReadPointer(f.GetAddress(@delegate.Address)) : 0;
     }
 
+    /// <summary>
+    /// The type of the object that a delegate calls a method of, when a damaged dump lost the runtime's record of that method: the
+    /// delegate goes through the stub that calls to a method start with, but no method is found from there. Null for any other.
+    /// </summary>
+    public static ClrType? TypeOfLostMethod(ClrObject @delegate) =>
+        Method(@delegate) is null && DynamicMethodOf(@delegate).Method is null && Target(@delegate) is { Type: { } type }
+            && CodeAddresses(@delegate).Any(a => ClrCode.InPrecodeHeap(type.Heap.Runtime, a)) ? type : null;
+
     /// <summary>The code addresses a delegate that is not multicast holds: <c>_methodPtrAux</c>, then <c>_methodPtr</c>, each when set.</summary>
     public static IEnumerable<ulong> CodeAddresses(ClrObject @delegate)
     {

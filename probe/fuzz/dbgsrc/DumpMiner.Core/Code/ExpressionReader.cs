@@ -388,6 +388,90 @@ internal sealed class ExpressionReader(DumpSession session, ClrRuntime runtime, 
         _ => [],
     };
 
+    /// <summary>
+    /// What a variable has its value from in the end, one for each way it can have come: where the code made it or read it, before it
+    /// only handed it on. Any other expression is that itself.
+    /// </summary>
+    public IReadOnlyList<CodePlace> Beginnings(CodePlace place)
+    {
+        if (Simplify(place) is not { Expression: ILLocal } variable)
+        {
+            return [place];
+        }
+
+        List<CodePlace> beginnings = [];
+        HashSet<CodePlace> seen = [];
+        var open = new Stack<CodePlace>([variable]);
+        while (open.TryPop(out CodePlace at))
+        {
+            Step();
+            CodePlace simple = Simplify(at);
+            if (!seen.Add(simple))
+            {
+                continue;
+            }
+
+            if (HandedOnFrom(simple) is not { Count: > 0 } from)
+            {
+                beginnings.Add(simple);
+                continue;
+            }
+
+            foreach (CodePlace one in from)
+            {
+                open.Push(one);
+            }
+        }
+
+        return beginnings;
+    }
+
+    /// <summary>
+    /// What the task was made with whose result an expression takes, one for each way it can have come. Optimized code needs no such
+    /// task, and goes on with the value itself. Null for any other expression, and where the code does not show each of them.
+    /// </summary>
+    /// <param name="place">The expression.</param>
+    /// <param name="staysCall">Tells which calls the compiler left as calls, so that what they did was done before the result was there.</param>
+    public IReadOnlyList<CodePlace>? GivenToTask(CodePlace place, Func<ILCall, CodeScope, bool> staysCall)
+    {
+        return place.Expression is ILCall { Method.TakesResult: true, Arguments: [var task, ..] } ? Given(place.With(task), 0) : null;
+
+        IReadOnlyList<CodePlace>? Given(CodePlace task, int depth)
+        {
+            Step();
+            return depth > MaxDepth ? null : ((task.Expression as ILWritten)?.Call.Making ?? task.Expression) switch
+            {
+                ILCall { Method.MakesTask: true, Arguments: [var value] } => [task.With(value)],
+                ILCall { Method.HandsOnTask: true, Arguments: [var same, ..] } => Given(task.With(same), depth + 1),
+                ILAddress { Of: var of } => Given(task.With(of), depth + 1),
+                ILCall { Creates: false } call => staysCall(call, task.Scope) || Enter(task.Scope, call) is not { } called ? null
+                    : called.Flow.Method.IsRuntimeAsync ? [.. Results(called)]
+                    : OfEach(Returned(called)),
+
+                // The awaiter comes back from the state machine only where the method went on after a wait, which a task with a result never needs.
+                ILLocal or ILArgument => OfEach(Sources(task).Where(static s => s?.Expression is not ILField { Field.Name: ['<', '>', 'u', ..] })
+                    .Select(s => s ?? (task.Expression is ILArgument given ? task.Scope.Passed(given.Index) : null))),
+                _ => null,
+            };
+
+            IReadOnlyList<CodePlace>? OfEach<T>(IEnumerable<T> tasks)
+            {
+                List<CodePlace> all = [];
+                foreach (T one in tasks)
+                {
+                    if (one is not CodePlace known || Given(known, depth + 1) is not { } values)
+                    {
+                        return null;
+                    }
+
+                    all.AddRange(values);
+                }
+
+                return all.Count > 0 ? all : null;
+            }
+        }
+    }
+
     /// <summary>Whether a value can be of a method whose code is not read, and that the compiler can have put into the one that called it.</summary>
     public bool MayBeOfUnread(CodePlace place)
     {

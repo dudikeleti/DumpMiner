@@ -346,6 +346,7 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
             ILCall { Method.MayInline: true } call => expressions.Enter(address.Scope, call) is { } callee && ExpressionReader.Returned(callee).ToList() is [_, ..] returned
                 ? Best(returned.Select(r => Through(r, value, depth + 1)))
                 : Unread(address.Scope, call.Method),
+
             // A field of a struct can have the address. The code goes on with the one that it put there, and needs no field.
             ILField => _stored.Before(address) is { Count: > 0 } kept ? Best(kept.Select(k => Through(k, value, depth + 1))) : Agreement.Unknown,
             ILChoice { Values: var values } => Best(values.Select(v => Through(address.With(v), value, depth + 1))),
@@ -946,9 +947,9 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
                     pointer = inner;
                     break;
                 case { Kind: NativeValueKind.Choice, Choices: var choices }:
-                    // What the last round left is the same pointer, further on.
-                    (NativeValue From, long Distance)[] starts = [.. choices.Select(Start).OfType<(NativeValue, long)>()];
-                    return starts is [var only] || (starts.Length > 1 && starts.All(s => ReferenceEquals(s.From, starts[0].From))) ? (starts[0].From, starts[0].Distance) : null;
+                    // What the last round left is the same pointer, further on. Any other way has to start at the same object.
+                    (NativeValue From, long Distance)?[] starts = [.. choices.Where(static c => !IsNotFollowed(c)).Select(Start)];
+                    return starts is [{ } first, ..] && Array.TrueForAll(starts, s => ReferenceEquals(s?.From, first.From)) ? first : null;
                 case { Kind: NativeValueKind.Loaded or NativeValueKind.Passed or NativeValueKind.Returned }:
                     return (pointer, distance);
                 default:
@@ -958,6 +959,14 @@ internal sealed class OriginMatcher(ClrRuntime runtime, ExpressionReader express
 
         return null;
     }
+
+    private static bool IsNotFollowed(NativeValue pointer) => pointer switch
+    {
+        { Kind: NativeValueKind.Unknown } => true,
+        { Kind: NativeValueKind.Computed, Base: { } inner, Index: null } => IsNotFollowed(inner),
+        { Kind: NativeValueKind.Choice, Choices: var choices } => choices.All(IsNotFollowed),
+        _ => false,
+    };
 
     // Whether a value was loaded from a distance into the object or struct that a part of an expression reads. A minidump can
     // lack the distance; that it was loaded from another object then still shows.

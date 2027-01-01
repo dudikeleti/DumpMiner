@@ -368,9 +368,10 @@ internal sealed class FaultingValueFinder
             var asked = new HashSet<ScopedOperation>();
             while (open.TryPop(out FaultingCandidate? user))
             {
-                // The method can also have put its object where the code reads it.
-                IReadOnlyList<CodePlace> stored = _origins.StoredBefore(user.Place);
-                CodePlace used = stored is [var only] ? only : user.Place;
+                // The method can also have put its object where the code reads it, and the code that in a variable.
+                IReadOnlyList<CodePlace> read = _expressions.Beginnings(user.Place);
+                CodePlace[] stored = [.. read.SelectMany(_origins.StoredBefore)];
+                CodePlace used = (read, stored) is ([_], [var only]) ? only : user.Place;
                 foreach (CodePlace call in _returning.CallsBefore(user.Place, user.By).Concat(stored.SelectMany(s => _returning.CallsBefore(s, new ScopedOperation(s.Scope, s.Expression.At))))
                     .Where(static c => c.Expression is ILCall { ByObject: true }))
                 {
