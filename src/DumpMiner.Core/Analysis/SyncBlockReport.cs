@@ -267,7 +267,7 @@ public sealed class SyncBlockTable
         ClrRuntime runtime = session.Runtime!;
         Dictionary<ulong, ClrThread> threads = LiveThreads(runtime);
         Dictionary<uint, SyncTableEntry> described = (SyncTable.TryRead(runtime) ?? []).ToDictionary(static e => e.Index);
-        if (throughLibrary && session.Dac?.SyncBlocks() is { } read)
+        if (throughLibrary && SyncTable.FromLibrary(runtime, session.Dac) is { } read)
         {
             return new(
                 dump,

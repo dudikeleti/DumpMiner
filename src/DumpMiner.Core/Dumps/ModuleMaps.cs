@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using System.Runtime.InteropServices;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Dumps;
 
@@ -56,12 +57,14 @@ internal static unsafe class ModuleMaps
 
     /// <summary>
     /// Whether the dump lacks the runtime's record of a module, which leads to its file and to its metadata: then the module, its
-    /// types and its methods have no names.
+    /// types and its methods have no names. The library fails for a module with a name too, where neither the dump nor this
+    /// machine has its file.
     /// </summary>
-    public static bool LacksRecord(nint library, ulong module)
+    public static bool LacksRecord(nint library, ClrModule module)
     {
         ulong* data = stackalloc ulong[ModuleDataFields];
-        return ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)library)[GetModuleData])(library, module, data) != 0;
+        return ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)library)[GetModuleData])(library, module.Address, data) != 0
+            && string.IsNullOrEmpty(module.Name);
     }
 
     [UnmanagedCallersOnly]

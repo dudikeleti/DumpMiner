@@ -56,6 +56,13 @@ internal static class SyncTable
     }
 
     /// <summary>
+    /// The table as the runtime's library reads it; null when the library cannot be asked, or when it fails for entries that the
+    /// dump holds, as on macOS from .NET 11 for each sync block with a <c>System.Threading.Lock</c>.
+    /// </summary>
+    public static DacSyncBlocks? FromLibrary(ClrRuntime runtime, DacProcess? dac) =>
+        dac?.SyncBlocks() is { } read && !(read.IsDamaged && Layout.TryRead(runtime) is { IsWhole: true }) ? read : null;
+
+    /// <summary>
     /// The sync block of the entry at <paramref name="index"/>, as an object's header gives it; null when the runtime
     /// publishes no descriptor, the dump lacks it, or the entry is free or out of range.
     /// </summary>
@@ -89,12 +96,29 @@ internal static class SyncTable
                 descriptor.TryGetOffset("SyncBlock", "HashCode", out int hashCodeOffset) ? hashCodeOffset : null);
         }
 
+        /// <summary>Whether the dump has the memory of every entry, of its sync block and of that one's lock.</summary>
+        public bool IsWhole
+        {
+            get
+            {
+                uint count = Math.Min(FreeIndex, MaxEntries);
+                for (uint index = 1; index < count; index++)
+                {
+                    if (!Holds(index))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
         public SyncBlockState? Entry(uint index)
         {
-            ulong entry = Table + (index * (ulong)EntrySize);
+            ulong entry = AddressOf(index);
 
-            // Bit 0 of the object pointer marks a free entry.
-            if (!Memory.ReadPointer(entry + (ulong)ObjectOffset, out ulong obj) || obj == 0 || (obj & 1) != 0)
+            if (!Memory.ReadPointer(entry + (ulong)ObjectOffset, out ulong obj) || IsFree(obj))
             {
                 return null;
             }
@@ -112,6 +136,27 @@ internal static class SyncTable
 
             return new SyncBlockState(obj, lockObject, Field(syncBlock, ThinLockOffset), Field(syncBlock, HashCodeOffset));
         }
+
+        private bool Holds(uint index)
+        {
+            ulong entry = AddressOf(index);
+            if (!Memory.ReadPointer(entry + (ulong)ObjectOffset, out ulong obj) || !Memory.ReadPointer(entry + (ulong)SyncBlockOffset, out ulong syncBlock))
+            {
+                return false;
+            }
+
+            return IsFree(obj) || syncBlock == 0
+                || (Memory.ReadPointer(syncBlock + (ulong)LockOffset, out ulong lockHandle)
+                    && (ThinLockOffset is null || Field(syncBlock, ThinLockOffset) is not null)
+                    && (HashCodeOffset is null || Field(syncBlock, HashCodeOffset) is not null)
+                    && (lockHandle == 0 || (Memory.ReadPointer(lockHandle, out ulong lockObject)
+                        && (lockObject == 0 || (Memory.ReadPointer(lockObject, out ulong type) && type != 0)))));
+        }
+
+        // Bit 0 of the object pointer marks a free entry.
+        private static bool IsFree(ulong obj) => obj == 0 || (obj & 1) != 0;
+
+        private ulong AddressOf(uint index) => Table + (index * (ulong)EntrySize);
 
         private uint? Field(ulong syncBlock, int? offset) => offset is { } at && Memory.Read(syncBlock + (ulong)at, out uint value) ? value : null;
     }
