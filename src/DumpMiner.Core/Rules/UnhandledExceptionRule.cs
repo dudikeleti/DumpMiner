@@ -160,7 +160,25 @@ internal sealed class UnhandledExceptionRule : IRule
             {
                 EvidenceIds = [context.AddEvidence(fatal.Evidence)],
             }
-            : new RuledOut("The dump does not record a crash, and no thread is stopped at the throw of an exception.");
+            : LostThrows(context) ?? (RuleResult)new RuledOut("The dump does not record a crash, and no thread is stopped at the throw of an exception.");
+    }
+
+    // The stack of an exception tells where it was thrown. A dump whose fields are in files that this machine lacks is not damaged.
+    private static Inconclusive? LostThrows(RuleContext context)
+    {
+        ClrThread[] lost = context.Session is { LacksFields: true }
+            ? []
+            : [.. context.Stacks.Activities.Select(static a => a.Thread).Where(t => t.LastThrown is { } exception && ExceptionStack.IsLost(exception) && MayBeUnhandled(context, t))];
+        return lost switch
+        {
+            [] => null,
+            [var one] => new Inconclusive(
+                OutcomeReason.DumpDamaged,
+                string.Create(CultureInfo.InvariantCulture, $"The dump is damaged: it lacks the stack of the exception that thread {one.ManagedThreadId} threw last, so whether the thread stopped at that throw is not known.")),
+            _ => new Inconclusive(
+                OutcomeReason.DumpDamaged,
+                string.Create(CultureInfo.InvariantCulture, $"The dump is damaged: it lacks the stacks of the exceptions that {lost.Length:N0} threads threw last, so whether one of them stopped at such a throw is not known.")),
+        };
     }
 
     private static Finding Report(RuleContext context, ClrThread thread, ExceptionEvidence exception, Confidence confidence, string? crashId, bool again = false, string? doubt = null)

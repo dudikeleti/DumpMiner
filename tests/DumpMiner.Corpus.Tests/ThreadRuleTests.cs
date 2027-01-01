@@ -1159,8 +1159,10 @@ public sealed class ThreadRuleTests
         RuleRun run = report.Rules.Single(r => r.RuleId == "DM0007");
         if (report.Findings.SingleOrDefault(f => f.RuleId == "DM0007") is not { } starvation)
         {
+            // On a machine with many processors the pool can have started a thread for each of them by then.
+            bool allTaken = corpusCase.Facts["queuedWorkItems"]?.GetValue<int>() is { } items && run.Message!.Contains(string.Create(CultureInfo.InvariantCulture, $", blocked: {items},"), StringComparison.Ordinal);
             bool ruledOutOnThreads = run.Outcome == RuleOutcome.RuledOut && run.Message!.Contains("Queued work items: ", StringComparison.Ordinal)
-                && !run.Message.StartsWith("No work item", StringComparison.Ordinal);
+                && (allTaken || !run.Message.StartsWith("No work item", StringComparison.Ordinal));
             Assert.True(ruledOutOnThreads, $"DM0007: {run.Outcome}: {run.Message}{Environment.NewLine}{DescribeThreads(corpusCase)}");
             return;
         }

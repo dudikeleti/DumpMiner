@@ -414,7 +414,8 @@ on. The JSON formats are at `schemaVersion` 1.3, which only adds to 1.2.
 - When a damaged dump lost the cause of an exception or the array that holds its stack, every
   check that reads exceptions failed, and so did `exceptions`. They now show the rest of it.
   DM0015 and DM0016 no longer rule out a null whose exception lost either: they say that they
-  cannot decide.
+  cannot decide. So does DM0002 about a dump that records no crash, as many of Windows do not,
+  when it lost the stack by which a thread is known to have stopped at a throw.
 - When a damaged dump lost a part of the thread pool's queues, `threadpool` counted the rest
   and called the report complete, or listed no queue, and DM0007 could say that no work item
   waits. The report is partial now, and DM0007 finds a starved pool from what is left or says
