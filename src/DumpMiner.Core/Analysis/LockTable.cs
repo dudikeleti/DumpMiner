@@ -90,7 +90,7 @@ internal sealed class LockTable
         }
 
         // ClrMD ends its list at the first sync block that a damaged dump lacks.
-        DacSyncBlocks? blocks = dac?.SyncBlocks();
+        DacSyncBlocks? blocks = SyncTable.FromLibrary(runtime, dac);
         _lacksSyncBlocks = blocks is { IsDamaged: true };
         IEnumerable<(ulong Object, ulong Thread)> held = blocks is null
             ? _heap.EnumerateSyncBlocks().Where(static b => b.IsMonitorHeld).Select(static b => (b.Object, b.HoldingThreadAddress))

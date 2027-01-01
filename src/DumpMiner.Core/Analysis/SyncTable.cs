@@ -56,6 +56,15 @@ internal static class SyncTable
     }
 
     /// <summary>
+    /// The table as the runtime's library reads it; null when the library cannot be asked, or reads nothing of a table that the
+    /// dump holds, as on macOS from .NET 11.
+    /// </summary>
+    public static DacSyncBlocks? FromLibrary(ClrRuntime runtime, DacProcess? dac) =>
+        dac?.SyncBlocks() is not { } read ? null
+            : read.Entries.Count == 0 && Layout.TryRead(runtime) is { } layout && (read.IsDamaged || layout.FreeIndex > 1) && layout.IsWhole ? null
+            : read;
+
+    /// <summary>
     /// The sync block of the entry at <paramref name="index"/>, as an object's header gives it; null when the runtime
     /// publishes no descriptor, the dump lacks it, or the entry is free or out of range.
     /// </summary>
@@ -89,9 +98,27 @@ internal static class SyncTable
                 descriptor.TryGetOffset("SyncBlock", "HashCode", out int hashCodeOffset) ? hashCodeOffset : null);
         }
 
+        /// <summary>Whether the dump has the memory of every entry.</summary>
+        public bool IsWhole
+        {
+            get
+            {
+                uint count = Math.Min(FreeIndex, MaxEntries);
+                for (uint index = 1; index < count; index++)
+                {
+                    if (!Memory.ReadPointer(AddressOf(index) + (ulong)ObjectOffset, out _))
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
         public SyncBlockState? Entry(uint index)
         {
-            ulong entry = Table + (index * (ulong)EntrySize);
+            ulong entry = AddressOf(index);
 
             // Bit 0 of the object pointer marks a free entry.
             if (!Memory.ReadPointer(entry + (ulong)ObjectOffset, out ulong obj) || obj == 0 || (obj & 1) != 0)
@@ -112,6 +139,8 @@ internal static class SyncTable
 
             return new SyncBlockState(obj, lockObject, Field(syncBlock, ThinLockOffset), Field(syncBlock, HashCodeOffset));
         }
+
+        private ulong AddressOf(uint index) => Table + (index * (ulong)EntrySize);
 
         private uint? Field(ulong syncBlock, int? offset) => offset is { } at && Memory.Read(syncBlock + (ulong)at, out uint value) ? value : null;
     }
