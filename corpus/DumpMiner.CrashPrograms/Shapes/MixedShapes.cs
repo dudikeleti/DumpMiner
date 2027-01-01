@@ -180,6 +180,8 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(ReadAfterAwait), () => ReadAfterAwait(new(2), [new Stall { Last = new() }]).GetAwaiter().GetResult(), Field("Walker.Partner").AsKey()),
         Null(nameof(ReachedFromGetter), () => ReachedFromGetter(new(2) { Partner = new(2) }), Return("Walker.Reach").AsKey()) with { Expression = "walker.Ahead.Reach(\"to\").Reach(\"the\")" },
         Null(nameof(FoundAfterGetter), () => FoundAfterGetter(new(2) { Partner = new(2) }), Return("Walker.Find").AsKey()) with { Expression = "found.Find(2)" },
+        Null(nameof(KeptThenSteered), () => KeptThenSteered(new(2), 1), ValueSource.Return("DumpMiner.CrashContract.Lent.Kept").AsKey()),
+        Null(nameof(PickedBeforeItem), () => PickedBeforeItem(new Node { Nodes = [new() { Nodes = [new(), new()] }] }, new Tray([new(), null])), Local("picked"), Return("Tray.TryPick").AsKey()),
         Null(nameof(KeptOnStack), () => KeptOnStack([new Scale()], 1, 2, 3, 4, 5), Field("Scale.Pans").AsKey()),
         Zero(nameof(DividedBefore), () => DividedBefore(new Scale { Width = 4 }), Return("Scale.Weighed"), Field("Scale.Weight").AsKey()),
         Null(nameof(BoxedAfterAwait), () => BoxedAfterAwait(new Node { List = [new Node { List = [new(), new()] }] }).GetAwaiter().GetResult(), Field("System.ValueTuple<T1, T2>.Item1").AsKey(), Field("Node.Prop")) with { HeldAtThrow = true },
@@ -618,6 +620,19 @@ public sealed class MixedShapes : ShapeSet
     {
         Walker found = walker.Ahead.Find(1);
         return $"{found} {found.Find(2).Sign}";
+    }
+
+    // Two methods that can each give null by themselves. Where only the code of the second is there, the null can still be from the first.
+    [MethodImpl(OnTheStack)]
+    private static string KeptThenSteered(Walker walker, int mark) =>
+        $"{Lent.Kept(walker.Partner, mark).Steer(mark switch { 1 => 2, _ => 3 }).Sign} {walker.Steps}";
+
+    // A method puts null in the variable when it has nothing, and hands the variable on to another, which puts there what it has.
+    [MethodImpl(OnTheStack)]
+    private static string PickedBeforeItem(Node node, Tray tray)
+    {
+        tray.TryPick(out _);
+        return tray.TryPick(out Node picked) ? "" + picked.Count + string.IsNullOrEmpty(node.Nodes[0].Nodes[0].Count + "") : "none";
     }
 
     // The compiler knows what the delegate runs, and calls it by its address: that one passed the next method what it did, and left
@@ -2470,8 +2485,33 @@ public sealed class Scale
     public long Weighed() => Weight;
 }
 
+public sealed class Tray(Node[] kept)
+{
+    private int _next;
+
+    public bool TryPick(out Node picked)
+    {
+        if (TryNext(out picked))
+        {
+            return true;
+        }
+
+        picked = null;
+        return false;
+    }
+
+    private bool TryNext(out Node next)
+    {
+        bool isLeft = _next < kept.Length;
+        next = isLeft ? kept[_next++] : null;
+        return isLeft;
+    }
+}
+
 public class Walker(int end)
 {
+    private static int s_turns;
+
     private readonly int _end = end;
 
     public int Steps;
@@ -2485,6 +2525,18 @@ public class Walker(int end)
     public string Sign { get; } = "to the lake";
 
     public static Walker Led(Walker walker, int mark) => mark == walker._end ? null : new Walker(walker._end) { Steps = walker.Steps };
+
+    public Walker Steer(int mark)
+    {
+        switch (mark)
+        {
+            case 7: return null;
+            case 8: return new(8);
+            case 9: s_turns++; break;
+        }
+
+        return this;
+    }
 
     public Walker Past(int mark) => mark == _end ? null : this;
 

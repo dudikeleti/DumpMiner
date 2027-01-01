@@ -32,7 +32,7 @@ public sealed class FaultingValueGapTests : FaultingValueChecks
 
         foreach ((string path, bool withNativeCode) in paths.SelectMany(p => nativeCode.Select(n => (p, n))))
         {
-            AssertSameWithout(corpusCase, path, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)], withProgram: false);
+            AssertSameWithout(corpusCase, path, withNativeCode ? away : [.. away, .. AwayFromFrames(corpusCase, path, withMaps: true)], Program);
         }
     }
 
@@ -47,11 +47,13 @@ public sealed class FaultingValueGapTests : FaultingValueChecks
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         ulong[] cells;
         List<(ulong Start, ulong End)> last;
+        List<(ulong Start, ulong End)> next;
         List<(ulong Start, ulong End)> code;
         using (DumpSession session = DumpSession.Open(variant.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
         {
             cells = [.. CorpusCase.CellsOfCalls(session)];
-            last = [.. CorpusCase.CellsOfLastCalls(session).Select(static c => (c, c + sizeof(ulong)))];
+            last = [.. CorpusCase.CellsAtThrows(session, next: false).Select(static c => (c, c + sizeof(ulong)))];
+            next = [.. CorpusCase.CellsAtThrows(session, next: true).Select(static c => (c, c + sizeof(ulong)))];
         }
 
         using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
@@ -64,11 +66,15 @@ public sealed class FaultingValueGapTests : FaultingValueChecks
         {
             List<(ulong Start, ulong End)> away = [.. cells.Where((_, i) => i % 2 == half).Select(static c => (c, c + sizeof(ulong)))];
             AssertSameWithout(corpusCase, variant.Path, away);
-            AssertSameWithout(corpusCase, variant.Path, [.. away, .. code], withProgram: false);
+            AssertSameWithout(corpusCase, variant.Path, [.. away, .. code], Program);
         }
 
         // And without only what the code called last before it failed: all else tells what the value can be of.
         AssertSameWithout(corpusCase, variant.Path, last);
+
+        // Or without what it would have called next, where the machine has the program's files and lacks those of a library: some of the
+        // methods that can have given the value are then read, and others are not.
+        AssertSameWithout(corpusCase, variant.Path, [.. next, .. code], Library);
     }
 
     // The same without the metadata of the modules, whose files are there. The runtime's data access library then does not tell

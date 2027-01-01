@@ -204,7 +204,13 @@ public abstract class FaultingValueChecks
 
     public static TheoryData<string> ReleaseShapes => CorpusCase.CrashIds("crash-shapes-release.");
 
-    private protected static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away, bool withProgram = true)
+    /// <summary>The program's files, and that of a library which it calls, as a machine can lack them.</summary>
+    private protected static readonly string[] Program = ["DumpMiner.CrashPrograms", "DumpMiner.CrashPrograms.Debug"];
+
+    /// <inheritdoc cref="Program"/>
+    private protected static readonly string[] Library = ["DumpMiner.CrashContract"];
+
+    private protected static void AssertSameWithout(CorpusCase corpusCase, string dump, List<(ulong Start, ulong End)> away, params string[] files)
     {
         string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
         try
@@ -215,9 +221,9 @@ public abstract class FaultingValueChecks
                 DumpMemory.Hide(copy, away);
             }
 
-            foreach (string program in withProgram ? [] : (string[])["DumpMiner.CrashPrograms", "DumpMiner.CrashPrograms.Debug"])
+            foreach (string file in files)
             {
-                DumpMemory.Rename(copy, $"{program}.dll", $"{program}.old");
+                DumpMemory.Rename(copy, $"{file}.dll", $"{file}.old");
             }
 
             AssertSame(corpusCase, Score(corpusCase, copy, OnlyWhatWasNull));

@@ -306,10 +306,10 @@ public sealed class CorpusCase
         .SelectMany(f => NativeCodeOf(session, f, returns: true) is { } code ? Enumerable.Range(0, code.Instructions.Count).Where(code.IsCall).Select(i => CellOf(code, i)) : []).OfType<ulong>());
 
     /// <summary>
-    /// The cells through which the methods that threw the threads' exceptions made the last call before the throw. Those that a
-    /// call on a stack went through are left out, by which the frames under that call are known.
+    /// The cells through which the methods that threw the threads' exceptions made the last call before the throw, or would have
+    /// made the next one. Those that a call on a stack went through are left out, by which the frames under that call are known.
     /// </summary>
-    internal static IReadOnlyCollection<ulong> CellsOfLastCalls(DumpSession session)
+    internal static IReadOnlyCollection<ulong> CellsAtThrows(DumpSession session, bool next)
     {
         ClrStackFrame[] throwing =
         [
@@ -318,10 +318,13 @@ public sealed class CorpusCase
         ];
         HashSet<ulong> methods = [.. throwing.Select(static f => f.Method!.MethodDesc)];
         HashSet<ulong?> ofOthers = [.. FramesOfThreads(session).Where(f => !methods.Contains(f.Method!.MethodDesc)).Select(f => LastCell(f, returns: true))];
-        return new SortedSet<ulong>(throwing.Select(f => LastCell(f, returns: false)).Where(c => !ofOthers.Contains(c)).OfType<ulong>());
+        return new SortedSet<ulong>(throwing.Select(f => next ? NextCell(f) : LastCell(f, returns: false)).Where(c => !ofOthers.Contains(c)).OfType<ulong>());
 
         ulong? LastCell(ClrStackFrame frame, bool returns) => NativeCodeOf(session, frame, returns) is { } code
             && Enumerable.Range(0, code.Instructions.Count).LastOrDefault(i => code.Instructions[i].NextIP <= frame.InstructionPointer && code.IsCall(i), -1) is >= 0 and var at ? CellOf(code, at) : null;
+
+        ulong? NextCell(ClrStackFrame frame) => NativeCodeOf(session, frame, returns: false) is { } code
+            && Enumerable.Range(0, code.Instructions.Count).FirstOrDefault(i => code.Instructions[i].IP >= frame.InstructionPointer && code.IsCall(i), -1) is >= 0 and var at ? CellOf(code, at) : null;
     }
 
     private static IEnumerable<ClrStackFrame> FramesOfThreads(DumpSession session) => session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t))
