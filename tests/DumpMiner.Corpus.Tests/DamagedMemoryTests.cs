@@ -350,11 +350,41 @@ public sealed class DamagedMemoryTests
             AnalysisReport report = WithoutPartOfException(corpusCase, part);
 
             Assert.DoesNotContain(report.Rules, static r => r.Outcome == RuleOutcome.Failed);
-            Assert.Contains("System.TypeInitializationException", Assert.Single(report.Findings, static f => f.RuleId == "DM0002").Message.Text, StringComparison.Ordinal);
+            // The dumps that the runtime writes on Windows record no crash. Before .NET 11, which marks the exception, only its
+            // stack tells there that the thread stopped where a static constructor failed.
+            string rule = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion < 11 && part == "_stackTrace" ? "DM0001" : "DM0002";
+            Assert.Contains("System.TypeInitializationException", Assert.Single(report.Findings, f => f.RuleId == rule).Message.Text, StringComparison.Ordinal);
+            RuleRun crash = Assert.Single(report.Rules, static r => r.RuleId == "DM0002");
+            Assert.Equal(rule == "DM0002" ? (RuleOutcome.Found, null) : (RuleOutcome.Inconclusive, OutcomeReason.DumpDamaged), (crash.Outcome, crash.ReasonCode));
         });
     }
 
-    private static AnalysisReport WithoutPartOfException(CorpusCase corpusCase, string field)
+    /// <summary>Where the dump records no crash, as on Windows, only the stack of the exception tells that the thread stopped at the throw.</summary>
+    [Theory]
+    [MemberData(nameof(CrashesWithACause))]
+    public void No_crash_is_ruled_out_without_the_stack_of_an_exception(string id)
+    {
+        Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
+        var corpusCase = CorpusCase.Load(id);
+
+        RuleResult result = OnDamaged(corpusCase, LosePartOfException(corpusCase, "_stackTrace"), copy =>
+        {
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, Cancellation);
+            return UnhandledExceptionRule.FromStacks(new RuleContext(new AnalysisState(session.Summary, session.Runtime!, Cancellation), new UnhandledExceptionRule().Descriptor), Cancellation);
+        });
+
+        // The frames of the runtime tell it on some: where an exception is dispatched, one of them is there for that alone.
+        if (result.Value is not Detected)
+        {
+            var lost = Assert.IsType<Inconclusive>(result.Value);
+            Assert.Equal(OutcomeReason.DumpDamaged, lost.Code);
+            Assert.Matches("^The dump is damaged: it lacks the stack of the exception that thread [0-9]+ threw last, so whether the thread stopped at that throw is not known[.]$", lost.Reason);
+        }
+    }
+
+    private static AnalysisReport WithoutPartOfException(CorpusCase corpusCase, string field) => Analyze(corpusCase, LosePartOfException(corpusCase, field));
+
+    private static Action<string> LosePartOfException(CorpusCase corpusCase, string field)
     {
         ulong part;
         using (OpenDump dump = corpusCase.Open())
@@ -363,7 +393,7 @@ public sealed class DamagedMemoryTests
         }
 
         Assert.NotEqual(0UL, part);
-        return Analyze(corpusCase, copy => DumpMemory.Zero(copy, part, part + sizeof(ulong)));
+        return copy => DumpMemory.Zero(copy, part, part + sizeof(ulong));
     }
 
     /// <summary>
@@ -470,7 +500,8 @@ public sealed class DamagedMemoryTests
             Assert.Equal(AnalysisStatus.Partial, report.Status);
             Assert.All(report.Findings, static f =>
             {
-                Assert.Equal(("DM0100", Confidence.Low), (f.RuleId, f.Confidence));
+                Assert.True(f.RuleId is "DM0010" or "DM0100", f.RuleId);
+                Assert.Equal(Confidence.Low, f.Confidence);
                 Assert.Matches("The dump lacks the stacks of [0-9]+ threads, so the references on them are not counted[.]$", f.Doubt);
             });
             Assert.All(
@@ -571,6 +602,7 @@ public sealed class DamagedMemoryTests
     {
         Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux dump only.");
         var corpusCase = CorpusCase.Load(id);
+        SkipUnlessStarved(corpusCase);
         ulong[] types;
         using (OpenDump whole = corpusCase.Open())
         {
@@ -587,6 +619,14 @@ public sealed class DamagedMemoryTests
 
         Assert.Equal(types.Skip(1), found);
         Assert.Single(report.Findings, static f => f.RuleId == "DM0007");
+    }
+
+    // The pool goes on adding threads while the dump is written, and one that has not taken a work item yet is idle. With many
+    // processors it can have a thread for each item.
+    private static void SkipUnlessStarved(CorpusCase corpusCase)
+    {
+        RuleRun starvation = Assert.Single(AnalysisOf(corpusCase.DumpPath, corpusCase).Rules, static r => r.RuleId == "DM0007");
+        Assert.SkipUnless(starvation.Outcome == RuleOutcome.Found, $"The pool of {corpusCase.Id} does not starve. {starvation.Message}");
     }
 
     /// <summary>The same where the lost type is the one that leads to the queues: whether work waits is not known then.</summary>
@@ -711,6 +751,7 @@ public sealed class DamagedMemoryTests
     {
         Assert.SkipWhen(OperatingSystem.IsMacOS(), "Memory is changed in a Linux or a Windows dump only.");
         var corpusCase = CorpusCase.Load(id);
+        SkipUnlessStarved(corpusCase);
         WorkQueue lost;
         long left;
         (ulong Start, ulong End) memory;

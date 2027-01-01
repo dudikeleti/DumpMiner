@@ -1159,8 +1159,10 @@ public sealed class ThreadRuleTests
         RuleRun run = report.Rules.Single(r => r.RuleId == "DM0007");
         if (report.Findings.SingleOrDefault(f => f.RuleId == "DM0007") is not { } starvation)
         {
+            // On a machine with many processors the pool can have started a thread for each of them by then.
+            bool allTaken = corpusCase.Facts["queuedWorkItems"]?.GetValue<int>() is { } items && run.Message!.Contains(string.Create(CultureInfo.InvariantCulture, $", blocked: {items},"), StringComparison.Ordinal);
             bool ruledOutOnThreads = run.Outcome == RuleOutcome.RuledOut && run.Message!.Contains("Queued work items: ", StringComparison.Ordinal)
-                && !run.Message.StartsWith("No work item", StringComparison.Ordinal);
+                && (allTaken || !run.Message.StartsWith("No work item", StringComparison.Ordinal));
             Assert.True(ruledOutOnThreads, $"DM0007: {run.Outcome}: {run.Message}{Environment.NewLine}{DescribeThreads(corpusCase)}");
             return;
         }
@@ -1538,7 +1540,8 @@ public sealed class ThreadRuleTests
     public void Without_stack_roots_the_stack_memory_names_the_locks_the_roots_name(string id)
     {
         // ClrMD can leave out a frame's stack roots, and the stack memory then stands in for them: it must name the
-        // owned lock the roots name, and never a lock they do not.
+        // owned lock the roots name, and never a lock they do not. Where the calling frame still holds another one, as of an
+        // earlier round of a loop, it says nothing.
         var corpusCase = CorpusCase.Load(id);
         using OpenDump dump = corpusCase.Open();
         CancellationToken cancellationToken = TestContext.Current.CancellationToken;
@@ -1556,7 +1559,8 @@ public sealed class ThreadRuleTests
                 Assert.Equal(fromRoots, fromMemory);
             }
 
-            if (fromRoots is not null && rooted.WaitedBy(activity.Thread) is { Owner: not null } waited && waited.LockObject.Address == fromRoots)
+            if (fromRoots is not null && rooted.WaitedBy(activity.Thread) is { Owner: not null } waited && waited.LockObject.Address == fromRoots
+                && (fromMemory is not null || LocksOnStack(dump, activity).Where(l => l.At >= activity.Frames[activity.CallerIndex].StackPointer).DistinctBy(static l => l.Lock).Count() < 2))
             {
                 Assert.True(fromRoots == fromMemory, $"The roots name {fromRoots}, the stack memory {fromMemory ?? "nothing"}. {StackLocks(dump, activity)}");
                 recovered++;
@@ -1730,23 +1734,27 @@ public sealed class ThreadRuleTests
     private static string StackLocks(OpenDump dump, ThreadActivity activity)
     {
         IEnumerable<string> frames = activity.Frames.Take(activity.CallerIndex + 2).Select(f => $"{f.StackPointer:x} {Describe(f)}");
-        string[] locks = activity.ReadCallStack(dump.Runtime.DataTarget.DataReader, (stack, start) =>
+        IEnumerable<string> locks = LocksOnStack(dump, activity).Select(static l => $"{l.At:x}={l.Lock:x}");
+        return $"Frames: {string.Join(" < ", frames)}. Lock references: {string.Join(", ", locks)}.";
+    }
+
+    /// <summary>Where the stack refers to a <c>Lock</c>, from the blocking call to the end of the calling frame.</summary>
+    private static (ulong At, ulong Lock)[] LocksOnStack(OpenDump dump, ThreadActivity activity) =>
+        activity.ReadCallStack(dump.Runtime.DataTarget.DataReader, (stack, start) =>
         {
             int size = dump.Runtime.DataTarget.DataReader.PointerSize;
-            List<string> found = [];
+            List<(ulong, ulong)> found = [];
             for (int offset = 0; offset + size <= stack.Length; offset += size)
             {
                 ulong value = ThreadActivity.Word(stack[offset..], size);
                 if (dump.Heap.GetObject(value) is { IsValid: true, Type.DisplayName: "System.Threading.Lock" })
                 {
-                    found.Add($"{start + (ulong)offset:x}={value:x}");
+                    found.Add((start + (ulong)offset, value));
                 }
             }
 
             return found.ToArray();
-        }) ?? ["no call stack"];
-        return $"Frames: {string.Join(" < ", frames)}. Lock references: {string.Join(", ", locks)}.";
-    }
+        }) ?? [];
 
     /// <summary>Whether the case blocks thread-pool threads on tasks, as opposed to a UI thread or threads the program started.</summary>
     private static bool BlocksPoolThreads(CorpusCase corpusCase) =>

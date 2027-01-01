@@ -172,6 +172,8 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
     {
         HashSet<CodePlace> seen = [];
         CodePlace own = operation.Place(operation.Inputs[0]);
+        bool isNotNamed = missing is { Choices: var ways } && (missing.Kind == NativeValueKind.Choice ? ways : [missing])
+            .Any(static v => v is { Kind: NativeValueKind.Returned, Target: null or { Method: null, Helper: null } });
         return operation.Scope.Frame.IsOptimized ? [.. Uses(operation, own)] : [(operation, own)];
 
         IEnumerable<(ScopedOperation, CodePlace)> Uses(ScopedOperation by, CodePlace used)
@@ -194,8 +196,10 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
                     return Uses(by, used.With(value)).Append((by, used));
             }
 
-            // What a field of an object holds can also be what it held before the code stored something there.
-            return expressions.HandedOnFrom(used) is { Count: > 0 } from ? from.SelectMany(f => Uses(by, f)) : origins.StoredBefore(used).SelectMany(s => Uses(by, s)).Append((by, used));
+            // What a field of an object holds can also be what it held before the code stored something there. Where the dump lacks
+            // which method the native code called for the object, that can be the one that hands it on, which then needed it first.
+            return expressions.HandedOnFrom(used) is { Count: > 0 } from ? from.SelectMany(f => Uses(by, f)).Concat(isNotNamed ? [(by, used)] : [])
+                : origins.StoredBefore(used).SelectMany(s => Uses(by, s)).Append((by, used));
         }
 
         // Another method can run than the one that is read, and one can find its way to what it gives back only as it runs.

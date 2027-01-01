@@ -48,6 +48,22 @@ using (DumpSession session = DumpSession.Open(args[0], new DumpOpenOptions(), de
         byte[] w = new byte[30]; int n = m.Read(stop - 15, w);
         for (int i = 0; i + 6 <= n; i++) if (w[i] == 0xFF && w[i + 1] == 0x15) { ulong t = stop - 15 + (ulong)i + 6 + (ulong)(long)BitConverter.ToInt32(w, i + 2); away.Add((t, t + 8)); }
     }
+    if (o.Contains("inner"))
+    {
+        // What the innermost frame of each exception called last, where no other frame is in a call through the same cell.
+        Dictionary<ulong, ClrStackFrame> first = [];
+        foreach (var f in rt.Threads.Select(static t => t.LastThrown).Where(static e => e is not null).Select(static e => ExceptionStack.Frames(e).FirstOrDefault(static f => f.Method?.Type is not null)).Where(static f => f is not null)) first.TryAdd(f.InstructionPointer, f);
+        ulong? Cell(ClrStackFrame f, bool returns)
+        {
+            if (NativeCode.At(session, rt, f.Method.Type.Module, f.InstructionPointer, returns) is not { } code) return null;
+            int at = Enumerable.Range(0, code.Instructions.Count).LastOrDefault(i => code.Instructions[i].NextIP <= f.InstructionPointer && code.IsCall(i), -1);
+            return at >= 0 && code.Target(at)?.Cell is { } cell ? ulong.Parse(cell.AsSpan(2), System.Globalization.NumberStyles.HexNumber) : null;
+        }
+        HashSet<ulong> failing = [.. first.Values.Select(static f => f.Method.MethodDesc)]; HashSet<ulong> outer = [.. frames.Where(f => !failing.Contains(f.Method.MethodDesc)).DistinctBy(static f => f.InstructionPointer).Select(f => Cell(f, true)).OfType<ulong>()];
+        var inner = first.Values.Select(f => Cell(f, false)).OfType<ulong>().Distinct().ToArray(); int kept = inner.Count(outer.Contains);
+        foreach (ulong c in inner) if (!outer.Contains(c)) away.Add((c, c + 8));
+        Console.WriteLine($"inner {inner.Length}, {kept} kept, of {first.Count}");
+    }
     if (o.Contains("odd") || o.Contains("even"))
     {
         SortedSet<ulong> cells = [];

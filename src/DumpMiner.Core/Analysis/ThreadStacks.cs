@@ -37,7 +37,7 @@ public sealed class ThreadStacks
             ulong passed = 0;
             ClrMapping.Stack stack = ClrMapping.ReadStack(Walk(), hash, dac);
             bool isLost = ThreadWalk.IsLost(thread) || (!isWindows && (HasNoMethod(innermost)
-                || (hasHeap && (LacksAMethod(innermost, dac) || (!stack.FrameCountIsLowerBound && dac?.RuntimeFrames(thread) is [.., var outermost] && outermost != passed)))));
+                || (hasHeap && (LacksAMethod(innermost, dac) || (!stack.FrameCountIsLowerBound && HasRegisters(thread) && dac?.RuntimeFrames(thread) is [.., var outermost] && outermost != passed)))));
             LostStacks += isLost ? 1 : 0;
             ThreadActivity activity = ThreadActivity.Create(thread, innermost) with { LacksFrames = isLost };
             activities.Add(activity);
@@ -133,6 +133,10 @@ public sealed class ThreadStacks
     // Whether a managed frame has no method, or one without a name, and is not of a dynamic method, which ClrMD describes none of.
     private static bool LacksAMethod(List<ClrStackFrame> frames, DacProcess? dac) =>
         frames.Exists(f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: null } && !StackReport.IsDynamicMethod(StackReport.DynamicMethodAt(dac, f)?.Name));
+
+    // A whole dump lacks the registers of a thread that ended while it was written, and nothing walks such a thread's stack.
+    private static bool HasRegisters(ClrThread thread) =>
+        ThreadRegisters.Pointers(thread.Runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not null;
 
     /// <summary>The signature of a live thread's stack, as the group it is in has it when read with the same <paramref name="dac"/>.</summary>
     internal static string SignatureOf(ClrThread thread, DacProcess? dac)

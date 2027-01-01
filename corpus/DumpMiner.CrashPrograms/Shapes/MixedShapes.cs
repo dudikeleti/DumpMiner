@@ -179,6 +179,7 @@ public sealed class MixedShapes : ShapeSet
         Null(nameof(KeptOverAwait), () => KeptOverAwait(new Node { Next = new Node(), Nodes = [new Node { Numbers = [1] }] }).GetAwaiter().GetResult(), Field("Node.Name").AsKey()),
         Null(nameof(ReadAfterAwait), () => ReadAfterAwait(new(2), [new Stall { Last = new() }]).GetAwaiter().GetResult(), Field("Walker.Partner").AsKey()),
         Null(nameof(ReachedFromGetter), () => ReachedFromGetter(new(2) { Partner = new(2) }), Return("Walker.Reach").AsKey()) with { Expression = "walker.Ahead.Reach(\"to\").Reach(\"the\")" },
+        Null(nameof(FoundAfterGetter), () => FoundAfterGetter(new(2) { Partner = new(2) }), Return("Walker.Find").AsKey()) with { Expression = "found.Find(2)" },
         Null(nameof(KeptOnStack), () => KeptOnStack([new Scale()], 1, 2, 3, 4, 5), Field("Scale.Pans").AsKey()),
         Zero(nameof(DividedBefore), () => DividedBefore(new Scale { Width = 4 }), Return("Scale.Weighed"), Field("Scale.Weight").AsKey()),
         Null(nameof(BoxedAfterAwait), () => BoxedAfterAwait(new Node { List = [new Node { List = [new(), new()] }] }).GetAwaiter().GetResult(), Field("System.ValueTuple<T1, T2>.Item1").AsKey(), Field("Node.Prop")) with { HeldAtThrow = true },
@@ -609,6 +610,14 @@ public sealed class MixedShapes : ShapeSet
     {
         Func<string> tell = () => "" + walker.Ahead.Reach("to").Reach("the").Reach("near").Reach("lake").Steps;
         return tell();
+    }
+
+    // Where the dump lacks which method gave the null, it is as likely the one that gives its own object back as the getter before it.
+    [MethodImpl(OnTheStack)]
+    private static string FoundAfterGetter(Walker walker)
+    {
+        Walker found = walker.Ahead.Find(1);
+        return $"{found} {found.Find(2).Sign}";
     }
 
     // The compiler knows what the delegate runs, and calls it by its address: that one passed the next method what it did, and left
@@ -2478,6 +2487,8 @@ public class Walker(int end)
     public static Walker Led(Walker walker, int mark) => mark == walker._end ? null : new Walker(walker._end) { Steps = walker.Steps };
 
     public Walker Past(int mark) => mark == _end ? null : this;
+
+    public Walker Find(object mark) => (mark is int number ? number : -1) == _end ? null : this;
 
     public Walker Turn(int mark) => mark == _end ? null : Partner;
 

@@ -82,7 +82,9 @@ public sealed class ThreadWalkTests
             File.Copy(corpusCase.DumpPath, copy, overwrite: true);
             DumpMemory.Hide(copy, [(end, end + 8)]);
 
-            Assert.Equal((caller, message, end), Finalizer(copy, walks: false));
+            (string? callerLeft, string? messageLeft, ulong endLeft) = Finalizer(copy, walks: false);
+            Assert.Equal((caller, end), (callerLeft, endLeft));
+            Assert.Equal($"{message} This does not rule the problem out, because the dump is damaged: some or all of the methods that 1 thread runs cannot be found.", messageLeft);
             Assert.Equal(UnwindNote.CallerMemoryMissing, NoteOfNativeCall(corpusCase, copy));
         }
         finally
@@ -205,7 +207,7 @@ public sealed class ThreadWalkTests
         static (runtime, _) =>
         {
             Dictionary<ulong, ulong> handles = runtime.EnumerateHandles().ToDictionary(static h => h.Address, static h => h.Object.Address);
-            return [.. runtime.Threads.Where(static t => t.LastThrown is not null).SelectMany(t => WordsOf(runtime, t.Address, t.LastThrown!.Address, handles))];
+            return Zeroed([.. runtime.Threads.Where(static t => t.LastThrown is not null).SelectMany(t => WordsOf(runtime, t.Address, t.LastThrown!.Address, handles))]);
         },
         static runtime => Assert.All(runtime.Threads, static t => Assert.Null(t.LastThrown)));
 
@@ -213,25 +215,43 @@ public sealed class ThreadWalkTests
     [MemberData(nameof(Crashes))]
     public void A_register_whose_place_the_dump_does_not_tell_is_read_from_the_frame(string id) => AssertThrowIsReadWithout(
         CorpusCase.Load(id),
-        static (_, frames) => [.. frames.SelectMany(static f => Enumerable.Range(0, 32).Select(i => f + (ulong)(3 + i) * sizeof(ulong)))],
+        static (_, frames) => Zeroed([.. frames.SelectMany(static f => Enumerable.Range(0, 32).Select(i => f + (ulong)(3 + i) * sizeof(ulong)))]),
         static _ => { });
+
+    // The process that the dump was written of can have had its heap where this one has it.
+    [Theory]
+    [MemberData(nameof(Crashes))]
+    public void The_registers_of_a_throw_are_put_where_the_dump_holds_nothing(string id) => AssertThrowIsReadWithout(
+        CorpusCase.Load(id),
+        static (_, _) => static copy =>
+        {
+            const ulong Region = 4 * 1024 * 1024;
+            ulong here = (ulong)Marshal.UnsafeAddrOfPinnedArrayElement(GC.AllocateUninitializedArray<ulong>(1, pinned: true), 0);
+            DumpMemory.AddZeros(copy, here & ~(Region - 1), (here | (Region - 1)) + 1);
+        },
+        static _ => { });
+
+    private static Action<string> Zeroed(ulong[] words)
+    {
+        Assert.NotEmpty(words);
+        return copy => Array.ForEach(words, at => DumpMemory.Write(copy, at, 0));
+    }
 
     private static IEnumerable<ulong> WordsOf(ClrRuntime runtime, ulong thread, ulong thrown, Dictionary<ulong, ulong> handles) =>
         Enumerable.Range(0, 512).Select(i => thread + (ulong)i * sizeof(ulong))
             .Where(at => runtime.DataTarget.DataReader.ReadPointer(at, out ulong handle) && handles.GetValueOrDefault(handle) == thrown);
 
-    private static void AssertThrowIsReadWithout(CorpusCase corpusCase, Func<ClrRuntime, IReadOnlyList<ulong>, ulong[]> lost, Action<ClrRuntime> assertIsLost)
+    private static void AssertThrowIsReadWithout(CorpusCase corpusCase, Func<ClrRuntime, IReadOnlyList<ulong>, Action<string>> change, Action<ClrRuntime> assertIsChanged)
     {
         Assert.SkipUnless(OperatingSystem.IsLinux() && corpusCase.Architecture == "x64", "Memory is changed in an x64 Linux core only.");
         Assert.SkipUnless(corpusCase.RuntimeMajorVersion == 10, "Only the library of .NET 10 reads the registers from its own memory.");
-        ulong[] zeroed;
+        Action<string> changed;
         List<(ulong, ulong, string?)> references;
         using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
         {
             ulong[] frames = [.. session.Runtime!.Threads.Where(static t => t.IsAlive).SelectMany(static t => ThreadWalk.Frames(t)).Where(static f => f.FrameName == ThrowRegisters.FrameName).Select(static f => f.StackPointer)];
             Assert.NotEmpty(frames);
-            zeroed = lost(session.Runtime, frames);
-            Assert.NotEmpty(zeroed);
+            changed = change(session.Runtime, frames);
             references = References(session.Runtime);
         }
 
@@ -239,9 +259,9 @@ public sealed class ThreadWalkTests
         try
         {
             File.Copy(corpusCase.DumpPath, copy, overwrite: true);
-            Array.ForEach(zeroed, at => DumpMemory.Write(copy, at, 0));
+            changed(copy);
             using var session = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
-            assertIsLost(session.Runtime!);
+            assertIsChanged(session.Runtime!);
             // Without them, the library can crash the test.
             Assert.NotNull(ThrowRegisters.Find(session.Runtime!, new HashSet<uint>(), TestContext.Current.CancellationToken));
             Assert.Equal(references, References(session.Runtime!));

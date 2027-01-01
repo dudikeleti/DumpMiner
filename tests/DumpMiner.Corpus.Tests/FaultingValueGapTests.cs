@@ -46,10 +46,12 @@ public sealed class FaultingValueGapTests : FaultingValueChecks
         (CorpusCase corpusCase, DumpVariant variant) = CorpusCase.LoadVariant(id);
         Assert.SkipUnless(corpusCase.Architecture == "x64", "Registers and arguments are read on x64 only.");
         ulong[] cells;
+        List<(ulong Start, ulong End)> last;
         List<(ulong Start, ulong End)> code;
         using (DumpSession session = DumpSession.Open(variant.Path, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
         {
             cells = [.. CorpusCase.CellsOfCalls(session)];
+            last = [.. CorpusCase.CellsOfLastCalls(session).Select(static c => (c, c + sizeof(ulong)))];
         }
 
         using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
@@ -64,6 +66,9 @@ public sealed class FaultingValueGapTests : FaultingValueChecks
             AssertSameWithout(corpusCase, variant.Path, away);
             AssertSameWithout(corpusCase, variant.Path, [.. away, .. code], withProgram: false);
         }
+
+        // And without only what the code called last before it failed: all else tells what the value can be of.
+        AssertSameWithout(corpusCase, variant.Path, last);
     }
 
     // The same without the metadata of the modules, whose files are there. The runtime's data access library then does not tell
