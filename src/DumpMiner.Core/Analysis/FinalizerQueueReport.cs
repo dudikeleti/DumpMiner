@@ -26,11 +26,12 @@ public sealed record FinalizerQueueReport
 
     /// <summary>
     /// Complete when the queues were read and every runtime in the dump was opened; partial when the queues were read but
-    /// another runtime could not be opened; failed when they were not read, with <see cref="ReasonCode"/> saying why.
+    /// another runtime could not be opened, or a damaged dump lost a part of them; failed when they were not read.
+    /// <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the queues were not read; null when they were.</summary>
+    /// <summary>Why the queues were not read, or not all of them (<c>dump-damaged</c>); null when they were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The thread that runs finalizers; null when the runtime names none.</summary>
@@ -264,7 +265,7 @@ public sealed class FinalizationQueues
             foreach ((FinalizationQueuePart part, ulong start, ulong end) in PartsOf(subHeap.FinalizationPointers))
             {
                 parts.Add(new FinalizationQueueRange(part, Hex.Address(start), Hex.Address(end), (long)((end - start) / pointer)));
-                for (ulong slot = start; slot < end; slot += pointer)
+                for (ulong slot = start, last = InDump(heap, new(start, end)).End; slot < last; slot += pointer)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     if (memory.ReadPointer(slot) is not 0 and var address && heap.GetObject(address) is { IsValid: true } obj)
@@ -293,8 +294,58 @@ public sealed class FinalizationQueues
         }
 
         ThreadRef? finalizer = runtime.Threads.FirstOrDefault(t => t.IsFinalizer) is { } thread ? ClrMapping.Thread(thread) : null;
-        return new FinalizationQueues(dump, null, heap, finalizer, objects, queues);
+        return new FinalizationQueues(dump, IsLost(heap) ? OutcomeReason.DumpDamaged : null, heap, finalizer, objects, queues);
     }
+
+    /// <summary>Whether a damaged dump lacks a slot of a queue; the runtime leaves no slot between its fill pointers empty.</summary>
+    internal static bool IsLost(ClrHeap heap) => heap.SubHeaps.Any(subHeap => PartsOf(subHeap.FinalizationPointers).Any(part => Slots(heap, part.Start, part.End).Contains(0UL)));
+
+    /// <summary>The objects that the runtime runs the finalizer of when nothing refers to them any more.</summary>
+    internal static IEnumerable<ClrObject> Registered(ClrHeap heap) => Objects(heap, static h => h.FinalizerQueueObjects);
+
+    /// <summary>The objects that wait for the finalizer thread.</summary>
+    internal static IEnumerable<ClrObject> Ready(ClrHeap heap) => Objects(heap, static h => h.FinalizerQueueRoots);
+
+    /// <summary>How many slots the queue has for the objects that wait for the finalizer thread, also where the dump lost the object.</summary>
+    internal static long CountReady(ClrHeap heap) =>
+        heap.SubHeaps.Select(static h => h.FinalizerQueueRoots)
+            .Select(r => r.End > r.Start && r.End - r.Start > MostLost ? InDump(heap, r) : r)
+            .Sum(r => r.End > r.Start ? (long)((r.End - r.Start) / (uint)heap.Runtime.DataTarget.DataReader.PointerSize) : 0);
+
+    private static IEnumerable<ClrObject> Objects(ClrHeap heap, Func<ClrSubHeap, MemoryRange> part) =>
+        heap.SubHeaps.Select(h => InDump(heap, part(h))).SelectMany(r => Slots(heap, r.Start, r.End)).Where(static a => a != 0).Select(a => heap.GetObject(a)).Where(static o => o.Type is not null);
+
+    // A part of the queue as far as the dump has it. A damaged one can have anything as the ends, such as all memory in between,
+    // and ClrMD goes through that slot by slot.
+    private static MemoryRange InDump(ClrHeap heap, MemoryRange part)
+    {
+        IDataReader memory = heap.Runtime.DataTarget.DataReader;
+        ulong end = part.Start;
+        for (ulong offset = 0; part.End > part.Start && offset < part.End - part.Start && part.Start + offset - end < MostLost; offset += PageSize)
+        {
+            if (memory.ReadPointer(part.Start + offset, out _))
+            {
+                end = part.Start + Math.Min(offset + PageSize, part.End - part.Start);
+            }
+        }
+
+        return new(part.Start, end);
+    }
+
+    // What the slots from the one address to the other hold; 0 for one that cannot be read.
+    private static IEnumerable<ulong> Slots(ClrHeap heap, ulong start, ulong end)
+    {
+        IDataReader memory = heap.Runtime.DataTarget.DataReader;
+        for (ulong slot = start; slot < end; slot += (uint)memory.PointerSize)
+        {
+            yield return memory.ReadPointer(slot);
+        }
+    }
+
+    private const ulong PageSize = 4096;
+
+    // A queue with such a gap has nothing behind it.
+    private const ulong MostLost = 1 << 28;
 
     // The bit of the header word GC.SuppressFinalize sets (BIT_SBLK_FINALIZER_RUN in syncblk.h). Strings reuse it on
     // some runtimes, but a string has no finalizer, so no string is in a finalization queue.
@@ -357,7 +408,7 @@ public sealed class FinalizationQueues
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = _dump,
-            Status = RetainedAnalysis.StatusOf(_dump, measured: _heap is not null),
+            Status = RetainedAnalysis.StatusOf(_dump, _reason),
             ReasonCode = _reason,
             FinalizerThread = _finalizer,
             Ready = _ready,

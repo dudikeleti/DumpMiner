@@ -146,6 +146,10 @@
                 "description": "The heap walk failed; the note gives the error."
               },
               {
+                "const": "dump-damaged",
+                "description": "The dump opened, but part of its heap is lost, as when the file was copied in part, so its counts would be too low."
+              },
+              {
                 "type": "null"
               }
             ],

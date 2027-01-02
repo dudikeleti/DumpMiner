@@ -32,6 +32,7 @@ public sealed class EngineServer : IDisposable
     private readonly CancellationTokenSource _sessionCancellation;
     private readonly HashSet<string> _queued = [];
     private readonly HashSet<string> _cancelledBeforeStart = [];
+    private readonly IdleCollector _idle = new();
     private DumpSession? _session;
     private ThreadReport? _threads;
     private LockReport? _locks;
@@ -84,6 +85,7 @@ public sealed class EngineServer : IDisposable
     public void Dispose()
     {
         _sessionCancellation.Cancel();
+        _idle.Dispose();
         _roots?.Dispose();
         _heap?.Dispose();
         _members?.Dispose();
@@ -204,12 +206,14 @@ public sealed class EngineServer : IDisposable
                 continue;
             }
 
+            _idle.Enter();
             try
             {
                 await DispatchAsync(id, method, parameters, opening ? _sessionCancellation.Token : requestCancellation.Token).ConfigureAwait(false);
             }
             finally
             {
+                _idle.Exit();
                 lock (_currentLock)
                 {
                     _current = null;

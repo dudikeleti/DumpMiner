@@ -24,10 +24,22 @@ namespace DumpMiner.Dumps;
 /// </remarks>
 internal sealed unsafe class DacProcess : IDisposable
 {
+    /// <summary>What the runtime's map has for the instructions that set up a method's part of the stack.</summary>
+    public const int Prolog = -2;
+
+    /// <summary>What the runtime's map has for the instructions that take a method's part of the stack down.</summary>
+    public const int Epilog = -3;
+
     private const int S_OK = 0;
     private const int E_FAIL = unchecked((int)0x80004005);
     private const int E_NOTIMPL = unchecked((int)0x80004001);
     private const int E_NOINTERFACE = unchecked((int)0x80004002);
+
+    // CORDBG_E_READVIRTUAL_FAILURE: the dump lacks memory that the library asked for.
+    private const int MemoryNotRead = unchecked((int)0x80131C49);
+
+    // What the library answers where ClrMD, whose reads never fail, gives it fewer bytes than it asked for.
+    private const int MemoryReadInPart = unchecked((int)0x8007012B);
 
     private static readonly Guid IUnknown = new("00000000-0000-0000-C000-000000000046");
     private static readonly Guid ICLRDataTarget = new("3E11CCEE-D08B-43e5-AF01-32717A64DA03");
@@ -37,18 +49,23 @@ internal sealed unsafe class DacProcess : IDisposable
     private static readonly Guid ISOSDacInterface5 = new("127d6abe-6c86-4e48-8e7b-220781c58101");
     private static readonly Guid ISOSDacInterface7 = new("c1020dde-fe98-4536-a53b-f35a74c327eb");
     private static readonly Guid ISOSDacInterface13 = new("3176a8ed-597b-4f54-a71f-83695c6a8c5e");
+    private static readonly Guid ISOSDacInterface14 = new("9aa22aca-6dc6-4a0c-b4e0-70d2416b9837");
     private static readonly Guid ISOSDacInterface15 = new("7ed81261-52a9-4a23-a358-c3313dea30a8");
 
     // Slots in the interfaces' tables of methods, IUnknown's three first.
     private const int QueryInterfaceSlot = 0;
     private const int ReleaseSlot = 2;
+    private const int Flush = 3;
     private const int GetTaskByOSThreadID = 7;
     private const int StartEnumMethodInstancesByAddress = 27;
     private const int EnumMethodInstanceByAddress = 28;
     private const int EndEnumMethodInstancesByAddress = 29;
     private const int GetILOffsetsByAddress = 12;
+    private const int GetILAddressMap = 14;
+    private const int GetRepresentativeEntryAddress = 19;
     private const int CreateStackWalk = 11;
     private const int StackWalkGetContext = 3;
+    private const int StackWalkSetContext = 4;
     private const int StackWalkNext = 5;
     private const int StackWalkGetFrame = 8;
     private const int StackWalkRequest = 9;
@@ -61,6 +78,8 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int ValueGetBytes = 6;
     private const int ValueGetNumLocations = 28;
     private const int ValueGetLocationByIndex = 29;
+    private const int GetThreadStoreData = 3;
+    private const int GetThreadData = 17;
     private const int GetMethodDescData = 20;
     private const int GetMethodDescPtrFromIP = 21;
     private const int GetMethodDescName = 22;
@@ -70,12 +89,22 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int GetMethodTableSlot = 38;
     private const int GetMethodTableFieldData = 39;
     private const int GetFieldDescData = 42;
+    private const int GetFrameName = 43;
+    private const int GetGCHeapData = 46;
+    private const int GetHeapSegmentData = 50;
     private const int GetMethodTableSlotEnumerator = 3;
     private const int MethodEnumNext = 6;
     private const int TraverseEHInfo = 64;
+    private const int GetDomainLocalModuleDataFromModule = 57;
     private const int GetSyncBlockData = 59;
+    private const int GetHandleEnum = 61;
+    private const int NextHandles = 6;
     private const int GetCodeHeapList = 68;
     private const int TraverseLoaderHeapOfKind = 3;
+    private const int GetLoaderAllocatorHeaps = 6;
+
+    // Some ten of a loader allocator, a list that new versions of .NET make longer.
+    private const int MaxLoaderHeaps = 64;
     private const int GetTieredVersions = 3;
     private const int GetReJITInformation = 4;
     private const int GetProfilerModifiedILInformation = 5;
@@ -88,6 +117,8 @@ internal sealed unsafe class DacProcess : IDisposable
     // An x64 CONTEXT: its size, the flags of its control and integer registers, and where it holds Rsp and Rip.
     private const int X64ContextSize = 0x4D0;
     private const uint X64ContextControlInteger = 0x100003;
+    private const int X64ContextFlags = 0x30;
+    private const int X64Rax = 0x78;
     private const int X64Rsp = 0x98;
     private const int X64Rip = 0xF8;
 
@@ -109,6 +140,9 @@ internal sealed unsafe class DacProcess : IDisposable
     private const int LoaderHeapKindExplicitControl = 1;
     private const uint NoSlot = 0xFFFFFFFF;
     private const int MaxSyncBlocks = 1 << 22;
+
+    // Each lost entry costs the library an exception.
+    private const int MaxLostSyncBlocks = 1 << 16;
 
     private static readonly nint TargetMethods = Table(
         (nint)(delegate* unmanaged<nint, Guid*, nint*, int>)&QueryInterface,
@@ -144,8 +178,21 @@ internal sealed unsafe class DacProcess : IDisposable
     // The entries that the dump lacks of the runtime's table of basic types, by address; null before one was needed.
     private Dictionary<ulong, ulong>? _basicTypes;
 
-    // The last address of a pointer that the library asked for and the dump lacks.
+    // Where the runtime's table of basic types starts when the dump lacks one that is a number, a character or a truth value, 0
+    // when it does not; null before that was needed.
+    private ulong? _lackingTable;
+
+    // The method table of string, while the library gets it for the table's entry of each such type; 0 otherwise.
+    private ulong _standIn;
+
+    // Where the library read each pointer, by its value, while that is asked for.
+    private Dictionary<ulong, ulong>? _pointers;
+
+    // The last address of a pointer that the library asked for and the dump lacks, or that leads to memory that the dump lacks.
     private ulong _missed;
+
+    // What the library gets for the registers of managed code that are lost, since native code it called need not keep them.
+    private ulong _lostRegister;
 
     private GCHandle _self;
     private nint _target;
@@ -204,27 +251,36 @@ internal sealed unsafe class DacProcess : IDisposable
     /// Sets what gives <see cref="BasicTypesOf"/> the dump's runtime, for a dump that lacks the runtime's own table of them.
     /// The library reads no variable of such a type without it.
     /// </summary>
-    public Func<IEnumerable<(ulong Type, ulong Owner)>>? BasicTypes { private get; set; }
+    public Func<IEnumerable<(ClrElementType Kind, ulong MethodTable)>>? BasicTypes { private get; set; }
 
     /// <summary>
-    /// The method tables of the types that a signature names by a number alone, such as <c>int</c> and <c>string</c>, each with
-    /// that of a type that has a field of it: the type itself, such as the value of an <c>int</c>, except for <c>object</c>.
+    /// The types that a signature names by a number alone, such as <c>int</c> and <c>string</c>, by that number and method
+    /// table. A minidump tells those of <c>string</c> and <c>object</c> alone.
     /// </summary>
-    public static IEnumerable<(ulong Type, ulong Owner)> BasicTypesOf(ClrRuntime runtime)
+    public static IEnumerable<(ClrElementType Kind, ulong MethodTable)> BasicTypesOf(ClrRuntime runtime)
     {
-        ClrModule library = runtime.BaseClassLibrary;
-        foreach ((ulong type, _) in library.EnumerateTypeDefToMethodTableMap())
+        foreach ((ulong type, _) in runtime.CoreLibrary?.EnumerateTypeDefToMethodTableMap() ?? [])
         {
-            if (runtime.GetTypeByMethodTable(type) is { IsPrimitive: true, IsEnum: false })
+            if (runtime.GetTypeByMethodTable(type) is { IsPrimitive: true, IsEnum: false, ElementType: var kind })
             {
-                yield return (type, type);
+                yield return (kind, type);
             }
         }
 
-        yield return (runtime.Heap.StringType.MethodTable, runtime.Heap.StringType.MethodTable);
-        if (runtime.Heap.GetTypeByName(library, "System.Delegate") is { } target)
+        yield return (ClrElementType.String, runtime.Heap.StringType.MethodTable);
+        yield return (ClrElementType.Object, runtime.Heap.ObjectType.MethodTable);
+    }
+
+    /// <summary>
+    /// The entries that the dump lacks of the runtime's table of those types: the address of each, and that of the method
+    /// table it holds.
+    /// </summary>
+    public IReadOnlyDictionary<ulong, ulong> LackingBasicTypes()
+    {
+        lock (_lock)
         {
-            yield return (runtime.Heap.ObjectType.MethodTable, target.MethodTable);
+            SupplyBasicTypes();
+            return _basicTypes ?? [];
         }
     }
 
@@ -289,7 +345,7 @@ internal sealed unsafe class DacProcess : IDisposable
     {
         lock (_lock)
         {
-            if (_process == 0)
+            if (_process == 0 || !HasInstances(known))
             {
                 return [];
             }
@@ -308,7 +364,7 @@ internal sealed unsafe class DacProcess : IDisposable
                 {
                     try
                     {
-                        if (IlOffsets(instance, start, size) is { Count: > 0 } found)
+                        if ((OffsetsOfCurrent(instance, start, size, known) ?? IlOffsets(instance, start, size)) is { Count: > 0 } found)
                         {
                             return found;
                         }
@@ -328,6 +384,49 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
+    // The same from the whole map, which the library reads once and not for each byte: only where the code is the method's
+    // current one, whose map that is. Null for other code.
+    private List<(ulong Start, int Offset)>? OffsetsOfCurrent(nint instance, ulong start, ulong size, ulong known)
+    {
+        nint* methods = *(nint**)instance;
+        ulong code;
+        uint count;
+        if (size == 1 || ((delegate* unmanaged<nint, ulong*, int>)methods[GetRepresentativeEntryAddress])(instance, &code) != S_OK || CodeHeaderAt(known)?.Start != code
+            || ((delegate* unmanaged<nint, uint, uint*, DacILAddress*, int>)methods[GetILAddressMap])(instance, 0, &count, null) != S_OK || count == 0)
+        {
+            return null;
+        }
+
+        DacILAddress[] map = new DacILAddress[count];
+        fixed (DacILAddress* entries = map)
+        {
+            if (((delegate* unmanaged<nint, uint, uint*, DacILAddress*, int>)methods[GetILAddressMap])(instance, count, &count, entries) != S_OK || count != map.Length)
+            {
+                return null;
+            }
+        }
+
+        // The last entry has no end: it is of all bytes from its start on, as the library says when it is asked about one of them.
+        if (map[^1].End <= map[^1].Start)
+        {
+            map[^1] = map[^1] with { End = ulong.MaxValue };
+        }
+
+        List<(ulong Start, int Offset)> found = [];
+        foreach (ulong at in map.SelectMany(static e => (ulong[])[e.Start, e.End]).Append(start).Where(a => a >= start && a - start < size).Distinct().Order())
+        {
+            int entry = Array.FindIndex(map, e => at >= e.Start && at < e.End);
+            if (entry >= 0 && (found.Count == 0 || found[^1].Offset != map[entry].Offset))
+            {
+                found.Add((at, map[entry].Offset));
+            }
+        }
+
+        return found;
+    }
+
+    // Empty when the library does not know the code of each byte: a heap dump of Windows and a minidump hold what tells it the
+    // method of an address only for the 256 bytes around a frame's stop, and the map would seem to change where that ends.
     private static List<(ulong Start, int Offset)> IlOffsets(nint instance, ulong start, ulong size)
     {
         List<(ulong Start, int Offset)> found = [];
@@ -336,8 +435,13 @@ internal sealed unsafe class DacProcess : IDisposable
         {
             uint count;
             uint offset;
-            if (((delegate* unmanaged<nint, ulong, uint, uint*, uint*, int>)methods[GetILOffsetsByAddress])(instance, address, 1, &count, &offset) == S_OK && count >= 1
-                && (found.Count == 0 || found[^1].Offset != (int)offset))
+            int status = ((delegate* unmanaged<nint, ulong, uint, uint*, uint*, int>)methods[GetILOffsetsByAddress])(instance, address, 1, &count, &offset);
+            if (status is not (S_OK or E_NOINTERFACE))
+            {
+                return [];
+            }
+
+            if (status == S_OK && count >= 1 && (found.Count == 0 || found[^1].Offset != (int)offset))
             {
                 found.Add((address, (int)offset));
             }
@@ -367,40 +471,146 @@ internal sealed unsafe class DacProcess : IDisposable
             return null;
         }
 
+        if (_reader is WalkContextReader reader && reader.LacksStack(osThreadId))
+        {
+            return [];
+        }
+
         lock (_lock)
         {
-            if (_process == 0)
+            List<DacFrame>? frames = Walk(osThreadId, last);
+            if (frames is [var first, ..] && (_reader as WalkContextReader)?.ManagedCaller(osThreadId) is not null)
             {
-                return null;
+                // The library tells that a variable is in a register, not in which: one in a lost register changes with it.
+                _lostRegister = ulong.MaxValue;
+                try
+                {
+                    if (Walk(osThreadId, (first.StackPointer, first.InstructionPointer)) is [var changed, ..])
+                    {
+                        frames[0] = first.WithoutWhatChangedIn(changed);
+                    }
+                }
+                finally
+                {
+                    _lostRegister = 0;
+                }
             }
 
-            nint task;
-            if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)_process)[GetTaskByOSThreadID])(_process, osThreadId, &task) != S_OK || task == 0)
+            return frames;
+        }
+    }
+
+    /// <summary>
+    /// A frame that a fault interrupted, with the registers that its variables live in. The library tells only that one is in
+    /// a register, so it reads the frame again with a number of its own in each.
+    /// </summary>
+    /// <param name="osThreadId">The thread's operating system ID.</param>
+    /// <param name="frame">The frame, as <see cref="Frames"/> gives it.</param>
+    public DacFrame AtFault(uint osThreadId, DacFrame frame)
+    {
+        lock (_lock)
+        {
+            return Marked(osThreadId, frame, frame.InstructionPointer - 1, frame.InstructionPointer + 1) is [var before, var within] ? frame.Located(before, within) : frame;
+        }
+    }
+
+    /// <summary>
+    /// A frame as if it had stopped within another instruction of its method, with a <see cref="DacVariable.Mark"/> in each
+    /// register: the variables that the JIT recorded to be in one there; null when the library does not read it.
+    /// </summary>
+    /// <param name="osThreadId">The thread's operating system ID.</param>
+    /// <param name="frame">The frame, as <see cref="Frames"/> gives it.</param>
+    /// <param name="instruction">The address of the instruction, which is longer than a byte.</param>
+    public DacFrame? MarkedWithin(uint osThreadId, DacFrame frame, ulong instruction)
+    {
+        lock (_lock)
+        {
+            return Marked(osThreadId, frame, instruction + 1) is [var within] ? within : null;
+        }
+    }
+
+    private List<DacFrame>? Walk(uint osThreadId, (ulong StackPointer, ulong InstructionPointer)? last) => Completed(() => WithWalk(osThreadId, walk => Walk(walk, last)));
+
+    // A minidump can lack int and the like, as those that .NET 8 and 10 write on Windows always do. By the type of string, the
+    // library says where a variable of such a type is and gives the eight bytes there, so a second walk completes the first.
+    private List<DacFrame>? Completed(Func<List<DacFrame>?> read)
+    {
+        List<DacFrame>? frames = read();
+        if (frames?.Exists(static f => f.Failed) != true || (_lackingTable ??= FindLackingTable()) == 0)
+        {
+            return frames;
+        }
+
+        // The library keeps what it read, and nothing else may be read by a type that is not its own.
+        Forget();
+        _standIn = BasicTypes!().Single(static t => t.Kind == ClrElementType.String).MethodTable;
+        try
+        {
+            return read() is { } others && others.Count == frames.Count ? [.. frames.Zip(others, static (one, other) => one.CompletedBy(other))] : frames;
+        }
+        finally
+        {
+            _standIn = 0;
+            Forget();
+        }
+    }
+
+    private void Forget() => _ = ((delegate* unmanaged<nint, int>)(*(nint**)_process)[Flush])(_process);
+
+    // Where the runtime's table of basic types starts when the dump lacks one that is a number, a character or a truth value; 0 otherwise.
+    private ulong FindLackingTable()
+    {
+        Forget();
+        if (FindBasicTypeTable() is not (not 0 and var table) || Interface(ISOSDacInterface) is not (not 0 and var sos))
+        {
+            return 0;
+        }
+
+        try
+        {
+            return Enum.GetValues<ClrElementType>().Where(static k => k.IsPrimitive).Select(kind => EntryOf(table, kind))
+                .All(entry => (_reader.ReadPointer(entry, out ulong type) || _basicTypes?.TryGetValue(entry, out type) == true) && MethodTableAt(sos, type) is not null) ? 0 : table;
+        }
+        finally
+        {
+            ReleaseInstance(sos);
+        }
+    }
+
+    private T? WithWalk<T>(uint osThreadId, Func<nint, T?> read)
+        where T : class
+    {
+        if (_process == 0)
+        {
+            return null;
+        }
+
+        nint task;
+        if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)_process)[GetTaskByOSThreadID])(_process, osThreadId, &task) != S_OK || task == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            nint walk;
+            if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)task)[CreateStackWalk])(task, AllFrames, &walk) != S_OK || walk == 0)
             {
                 return null;
             }
 
             try
             {
-                nint walk;
-                if (((delegate* unmanaged<nint, uint, nint*, int>)(*(nint**)task)[CreateStackWalk])(task, AllFrames, &walk) != S_OK || walk == 0)
-                {
-                    return null;
-                }
-
-                try
-                {
-                    return Walk(walk, last);
-                }
-                finally
-                {
-                    ReleaseInstance(walk);
-                }
+                return read(walk);
             }
             finally
             {
-                ReleaseInstance(task);
+                ReleaseInstance(walk);
             }
+        }
+        finally
+        {
+            ReleaseInstance(task);
         }
     }
 
@@ -410,6 +620,7 @@ internal sealed unsafe class DacProcess : IDisposable
         nint* methods = *(nint**)walk;
         byte* context = stackalloc byte[X64ContextSize];
         ulong interruption = 0;
+        int next = S_OK;
         do
         {
             uint size;
@@ -427,36 +638,99 @@ internal sealed unsafe class DacProcess : IDisposable
                 continue;
             }
 
-            nint frame;
-            if (((delegate* unmanaged<nint, nint*, int>)methods[StackWalkGetFrame])(walk, &frame) != S_OK || frame == 0)
+            if (ReadFrame(walk, context, interruption) is not { } frame)
             {
                 continue;
             }
 
-            try
-            {
-                List<DacVariable?>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex);
-                List<DacVariable?>? locals = Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex);
-                frames.Add(new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), arguments, locals)
-                {
-                    Registers = X64Registers.From(*(AMD64Context*)context),
-                    RuntimeFrame = interruption,
-                });
-                interruption = 0;
-            }
-            finally
-            {
-                ReleaseInstance(frame);
-            }
+            frames.Add(frame);
+            interruption = 0;
 
             if (last is { } stop && frames[^1].StackPointer == stop.StackPointer && frames[^1].InstructionPointer == stop.InstructionPointer)
             {
                 break;
             }
         }
-        while (((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk) == S_OK);
+        while ((next = ((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk)) == S_OK);
+
+        if (next == MemoryNotRead && frames is [.., var outermost])
+        {
+            frames[^1] = outermost with { LacksCaller = true };
+        }
 
         return frames;
+    }
+
+    private DacFrame? ReadFrame(nint walk, byte* context, ulong interruption)
+    {
+        nint frame;
+        if (((delegate* unmanaged<nint, nint*, int>)(*(nint**)walk)[StackWalkGetFrame])(walk, &frame) != S_OK || frame == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            List<DacVariable?>? arguments = Variables(frame, FrameGetNumArguments, FrameGetArgumentByIndex);
+            List<DacVariable?>? locals = Variables(frame, FrameGetNumLocalVariables, FrameGetLocalVariableByIndex);
+            return new DacFrame(*(ulong*)(context + X64Rsp), *(ulong*)(context + X64Rip), arguments, locals)
+            {
+                Registers = X64Registers.From(*(AMD64Context*)context),
+                RuntimeFrame = interruption,
+            };
+        }
+        finally
+        {
+            ReleaseInstance(frame);
+        }
+    }
+
+    private List<DacFrame>? Marked(uint osThreadId, DacFrame frame, params ulong[] at) => Completed(() => WithWalk(osThreadId, walk => ReadMarked(walk, frame, at)));
+
+    // A frame read as if it had stopped at each of some addresses, with a mark in each register. At the start of the instruction
+    // that failed, the library takes the registers from what the runtime kept of the fault.
+    private List<DacFrame>? ReadMarked(nint walk, DacFrame frame, ulong[] addresses)
+    {
+        nint* methods = *(nint**)walk;
+        byte* context = stackalloc byte[X64ContextSize];
+        do
+        {
+            uint size;
+            ulong explicitFrame = 0;
+            if (((delegate* unmanaged<nint, uint, uint, uint*, byte*, int>)methods[StackWalkGetContext])(walk, X64ContextControlInteger, X64ContextSize, &size, context) != S_OK
+                || *(ulong*)(context + X64Rsp) != frame.StackPointer || *(ulong*)(context + X64Rip) != frame.InstructionPointer
+                || (((delegate* unmanaged<nint, uint, uint, byte*, uint, ulong*, int>)methods[StackWalkRequest])(walk, RequestFrameData, 0, null, sizeof(ulong), &explicitFrame) == S_OK && explicitFrame != 0))
+            {
+                continue;
+            }
+
+            // The flags of a dump's context can speak of more than fits here.
+            *(uint*)(context + X64ContextFlags) = X64ContextControlInteger;
+            for (int register = 0; register < X64Registers.Count; register++)
+            {
+                if (register is not (X64Registers.Rsp or X64Registers.Rbp))
+                {
+                    ((ulong*)(context + X64Rax))[register] = DacVariable.Mark + (ulong)register;
+                }
+            }
+
+            List<DacFrame> frames = [];
+            foreach (ulong address in addresses)
+            {
+                *(ulong*)(context + X64Rip) = address;
+                if (((delegate* unmanaged<nint, uint, byte*, int>)methods[StackWalkSetContext])(walk, X64ContextSize, context) != S_OK || ReadFrame(walk, context, frame.RuntimeFrame) is not { } read)
+                {
+                    return null;
+                }
+
+                frames.Add(read);
+            }
+
+            return frames;
+        }
+        while (((delegate* unmanaged<nint, int>)methods[StackWalkNext])(walk) == S_OK);
+
+        return null;
     }
 
     // The arguments, or the local variables, of a frame, null for each that the library fails to read; null when it cannot
@@ -506,9 +780,9 @@ internal sealed unsafe class DacProcess : IDisposable
         return variables;
     }
 
-    // The library finds a basic type in a table that the runtime keeps. The heap dumps that .NET 10 writes on Windows lack it,
-    // though not the types. The address that the library asks for in vain when it describes a field of such a type is the
-    // type's entry in the table, and with the entry it names the type. Whether any was found, the first time only.
+    // The library finds a basic type in a table that the runtime keeps, at the number that a signature has for it. The heap
+    // dumps that .NET 10 writes on Windows lack the table, though not the types. Whether the dump lacks an entry whose type is
+    // known, the first time only.
     private bool SupplyBasicTypes()
     {
         if (_basicTypes is not null)
@@ -517,50 +791,74 @@ internal sealed unsafe class DacProcess : IDisposable
         }
 
         _basicTypes = [];
-        if (Interface(ISOSDacInterface) is not (not 0 and var sos))
+        if (FindBasicTypeTable() is not (not 0 and var table))
         {
             return false;
         }
 
+        foreach ((ClrElementType kind, ulong methodTable) in BasicTypes!())
+        {
+            if (!_reader.ReadPointer(EntryOf(table, kind), out _))
+            {
+                _basicTypes.TryAdd(EntryOf(table, kind), methodTable);
+            }
+        }
+
+        return _basicTypes.Count > 0;
+    }
+
+    private static ulong EntryOf(ulong table, ClrElementType kind) => table + ((ulong)kind * sizeof(ulong));
+
+    // When the library describes a field of a basic type, it asks for the type's entry in the table, and says what the field's
+    // signature names also when the dump lacks the entry or the type. 0 when it asks for none, as when it has read them before.
+    private ulong FindBasicTypeTable()
+    {
+        if (BasicTypes is null || Interface(ISOSDacInterface) is not (not 0 and var sos))
+        {
+            return 0;
+        }
+
+        _pointers = [];
         try
         {
-            nint* methods = *(nint**)sos;
-            var describe = (delegate* unmanaged<nint, ulong, FieldDescData*, int>)methods[GetFieldDescData];
-            foreach ((ulong type, ulong owner) in BasicTypes?.Invoke() ?? [])
+            foreach ((_, ulong methodTable) in BasicTypes())
             {
                 MethodTableFieldData fields;
-                if (((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)methods[GetMethodTableFieldData])(sos, owner, &fields) != S_OK)
+                if (((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)(*(nint**)sos)[GetMethodTableFieldData])(sos, methodTable, &fields) != S_OK)
                 {
                     continue;
                 }
 
-                ulong field = fields.FirstField;
-                for (int left = fields.NumInstanceFields + fields.NumStaticFields; left > 0 && field != 0; left--)
+                ulong next = fields.FirstField;
+                for (int left = fields.NumInstanceFields + fields.NumStaticFields; left > 0 && next != 0; left--)
                 {
-                    FieldDescData described;
                     _missed = 0;
-                    describe(sos, field, &described);
-                    if (_missed is not 0 and var entry && _basicTypes.TryAdd(entry, type))
+                    if (FieldAt(sos, next) is not { } field)
                     {
-                        if (describe(sos, field, &described) == S_OK && described.MethodTableOfType == type)
-                        {
-                            break;
-                        }
-
-                        _basicTypes.Remove(entry);
+                        break;
                     }
 
-                    field = described.NextField;
+                    ulong entry = field.MethodTableOfType == 0 ? _missed : _pointers.GetValueOrDefault(field.MethodTableOfType);
+                    if (entry != 0 && ((ClrElementType)field.SignatureType).IsPrimitive && entry - EntryOf(0, (ClrElementType)field.SignatureType) is var table && IsBasicTypeTable(table))
+                    {
+                        return table;
+                    }
+
+                    next = field.NextField;
                 }
             }
         }
         finally
         {
+            _pointers = null;
             ReleaseInstance(sos);
         }
 
-        return _basicTypes.Count > 0;
+        return 0;
     }
+
+    // Whether nothing in the dump says that it is another place that has a pointer to a basic type.
+    private bool IsBasicTypeTable(ulong table) => BasicTypes!().All(type => !_reader.ReadPointer(EntryOf(table, type.Kind), out ulong entry) || entry == type.MethodTable);
 
     private static DacVariable Read(string name, nint value)
     {
@@ -745,10 +1043,14 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    private static ulong Mapped(nint sos, ulong module, uint token)
+    /// <summary>
+    /// What a library, an <c>ISOSDacInterface</c>, says that a module maps one of its tokens to: the method descriptor of a
+    /// method, the method table of a type; 0 when the map holds none, or when the dump lacks it.
+    /// </summary>
+    internal static ulong Mapped(nint sos, ulong module, uint token)
     {
-        ulong methodDesc;
-        return ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodDescFromToken])(sos, module, token, &methodDesc) == S_OK ? methodDesc : 0;
+        ulong mapped;
+        return ((delegate* unmanaged<nint, ulong, uint, ulong*, int>)(*(nint**)sos)[GetMethodDescFromToken])(sos, module, token, &mapped) == S_OK ? mapped : 0;
     }
 
     /// <summary>
@@ -1132,10 +1434,148 @@ internal sealed unsafe class DacProcess : IDisposable
     }
 
     /// <summary>
-    /// The runtime's sync block table as SOS's <c>syncblk -all</c> reads it (<c>DacpSyncBlockData</c>), one entry per index
-    /// from 1, free ones included; null when the library cannot read it.
+    /// How many of the managed threads that the runtime counts are not in <paramref name="runtime"/>'s list, which in a damaged
+    /// dump ends at the first thread that cannot be read; 1 when the dump lists no thread and the library cannot read how many
+    /// there are, as it does not without the first thread or the finalizer thread. A dump can also catch the runtime between
+    /// taking a thread off its list and counting it off: the list then ends as it should, and none is lost.
     /// </summary>
-    public IReadOnlyList<DacSyncBlock>? SyncBlocks()
+    public int LostThreads(ClrRuntime runtime) => ThreadCount() is not { } count
+        ? runtime.Threads.IsEmpty ? 1 : 0
+        : count > runtime.Threads.Length && (runtime.Threads is not [.., var last] || NextThread(last.Address) != 0) ? count - runtime.Threads.Length
+        : 0;
+
+    /// <summary>
+    /// How many managed threads the runtime counts, ones that ended or never started included; null when the library cannot
+    /// read it.
+    /// </summary>
+    private int? ThreadCount()
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                ThreadStoreData data;
+                return ((delegate* unmanaged<nint, ThreadStoreData*, int>)(*(nint**)sos)[GetThreadStoreData])(sos, &data) == S_OK ? data.ThreadCount : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Where the runtime's frames on a thread's stack are, innermost first: what the runtime puts there where managed code
+    /// calls its own code or native code, and where managed code starts. Empty for a thread that runs none.
+    /// </summary>
+    public IReadOnlyList<ulong> RuntimeFrames(ClrThread thread) => RuntimeFrames(_reader, DataOf(thread.Address)?.Frame ?? 0);
+
+    /// <summary>
+    /// Where the runtime's frames of one kind are on the stacks of <paramref name="threads"/>. Unlike a walk of the stacks, it
+    /// reads no method and no reference of them.
+    /// </summary>
+    internal static IReadOnlyList<ulong> RuntimeFrames(ClrRuntime runtime, IEnumerable<ClrThread> threads, string name)
+    {
+        if (FieldRecords.LibraryOf(runtime) is not (not 0 and var sos))
+        {
+            return [];
+        }
+
+        IDataReader reader = runtime.DataTarget.DataReader;
+        Dictionary<ulong, bool> kinds = [];
+        List<ulong> frames = [];
+        foreach (ClrThread thread in threads)
+        {
+            ThreadData data;
+            if (((delegate* unmanaged<nint, ulong, ThreadData*, int>)(*(nint**)sos)[GetThreadData])(sos, thread.Address, &data) != S_OK)
+            {
+                continue;
+            }
+
+            foreach (ulong frame in RuntimeFrames(reader, data.Frame))
+            {
+                // A frame starts with its kind, which the library names.
+                if (!reader.ReadPointer(frame, out ulong kind))
+                {
+                    continue;
+                }
+
+                if (!kinds.TryGetValue(kind, out bool isNamed))
+                {
+                    kinds.Add(kind, isNamed = IsNamed(sos, kind, name));
+                }
+
+                if (isNamed)
+                {
+                    frames.Add(frame);
+                }
+            }
+        }
+
+        return frames;
+    }
+
+    private static bool IsNamed(nint sos, ulong kind, string name)
+    {
+        const int MaxName = 256;
+        char* buffer = stackalloc char[MaxName];
+        uint needed;
+        return ((delegate* unmanaged<nint, ulong, uint, char*, uint*, int>)(*(nint**)sos)[GetFrameName])(sos, kind, MaxName, buffer, &needed) == S_OK
+            && MemoryMarshal.CreateReadOnlySpanFromNullTerminated(buffer).SequenceEqual(name);
+    }
+
+    private static List<ulong> RuntimeFrames(IDataReader reader, ulong first)
+    {
+        List<ulong> frames = [];
+        ulong end = reader.PointerSize == sizeof(uint) ? uint.MaxValue : ulong.MaxValue;
+        for (ulong frame = first; frame != 0 && frame != end && frames.Count <= ClrMapping.MaxStackDepth;)
+        {
+            frames.Add(frame);
+            if (!reader.ReadPointer(frame + (ulong)reader.PointerSize, out ulong next) || next <= frame)
+            {
+                break;
+            }
+
+            frame = next;
+        }
+
+        return frames;
+    }
+
+    /// <summary>The thread after the one at <paramref name="thread"/> in the runtime's list, 0 for the last; null when the library cannot read it.</summary>
+    private ulong? NextThread(ulong thread) => DataOf(thread)?.NextThread;
+
+    private ThreadData? DataOf(ulong thread)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return null;
+            }
+
+            try
+            {
+                ThreadData data;
+                return ((delegate* unmanaged<nint, ulong, ThreadData*, int>)(*(nint**)sos)[GetThreadData])(sos, thread, &data) == S_OK ? data : null;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The runtime's sync block table as SOS's <c>syncblk -all</c> reads it (<c>DacpSyncBlockData</c>), one entry per index
+    /// from 1, free ones included; null when the library does not answer.
+    /// </summary>
+    public DacSyncBlocks? SyncBlocks()
     {
         lock (_lock)
         {
@@ -1147,27 +1587,36 @@ internal sealed unsafe class DacProcess : IDisposable
             try
             {
                 var read = (delegate* unmanaged<nint, uint, SyncBlockData*, int>)(*(nint**)sos)[GetSyncBlockData];
-                SyncBlockData data;
-                if (read(sos, 1, &data) != S_OK)
+                SyncBlockData data = default;
+                int result = read(sos, 1, &data);
+                if (data.SyncBlockCount == 0)
                 {
-                    // An empty table answers the first index with a failure and a count of 0.
-                    return data.SyncBlockCount == 0 ? [] : null;
+                    // An empty table can answer the first index with a failure too, but then its count was read.
+                    return new DacSyncBlocks([], new HashSet<uint>(), LacksCount: result == MemoryNotRead);
                 }
 
                 uint count = Math.Min(data.SyncBlockCount, MaxSyncBlocks);
-                List<DacSyncBlock> blocks = new((int)count);
-                for (uint index = 1; index <= count; index++)
+                List<DacSyncBlock> blocks = [];
+                HashSet<uint> lost = [];
+                for (uint index = 1; index <= count && lost.Count < MaxLostSyncBlocks; index++)
                 {
-                    if (index > 1 && read(sos, index, &data) != S_OK)
+                    result = index == 1 ? result : read(sos, index, &data);
+                    if (result == MemoryNotRead)
+                    {
+                        lost.Add(index);
+                    }
+                    else if (result != S_OK)
                     {
                         return null;
                     }
-
-                    blocks.Add(new DacSyncBlock(
-                        index, data.Object, data.IsFree != 0, data.SyncBlockPointer, data.ComFlags, data.MonitorHeld, data.Recursion, data.HoldingThread, data.AdditionalThreadCount));
+                    else
+                    {
+                        blocks.Add(new DacSyncBlock(
+                            index, data.Object, data.IsFree != 0, data.SyncBlockPointer, data.ComFlags, data.MonitorHeld, data.Recursion, data.HoldingThread, data.AdditionalThreadCount));
+                    }
                 }
 
-                return blocks;
+                return new DacSyncBlocks(blocks, lost, LacksCount: lost.Count == MaxLostSyncBlocks);
             }
             finally
             {
@@ -1219,18 +1668,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
             try
             {
-                MethodTableData data;
-                if (((delegate* unmanaged<nint, ulong, MethodTableData*, int>)(*(nint**)sos)[GetMethodTableData])(sos, methodTable, &data) != S_OK || data.IsFree != 0)
-                {
-                    return null;
-                }
-
-                MethodTableFieldData fields;
-                bool hasFields = ((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)(*(nint**)sos)[GetMethodTableFieldData])(sos, methodTable, &fields) == S_OK;
-                return new DacMethodTable(
-                    data.Module, data.Class, data.ParentMethodTable, data.NumInterfaces, data.NumMethods, data.NumVtableSlots, data.NumVirtuals, data.BaseSize,
-                    data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0,
-                    hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null);
+                return MethodTableAt(sos, methodTable);
             }
             finally
             {
@@ -1239,10 +1677,194 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
+    /// <summary>What <see cref="MethodTableAt(ulong)"/> gives, from the library that <paramref name="sos"/> is an <c>ISOSDacInterface</c> of.</summary>
+    internal static DacMethodTable? MethodTableAt(nint sos, ulong methodTable)
+    {
+        MethodTableData data;
+        if (((delegate* unmanaged<nint, ulong, MethodTableData*, int>)(*(nint**)sos)[GetMethodTableData])(sos, methodTable, &data) != S_OK || data.IsFree != 0)
+        {
+            return null;
+        }
+
+        MethodTableFieldData fields;
+        bool hasFields = ((delegate* unmanaged<nint, ulong, MethodTableFieldData*, int>)(*(nint**)sos)[GetMethodTableFieldData])(sos, methodTable, &fields) == S_OK;
+        return new DacMethodTable(
+            data.Module, data.Class, data.ParentMethodTable, data.NumInterfaces, data.NumMethods, data.NumVtableSlots, data.NumVirtuals, data.BaseSize,
+            data.ComponentSize, data.Token, data.AttrClass, data.ContainsPointers != 0, data.IsDynamic != 0,
+            hasFields ? fields.NumInstanceFields : null, hasFields ? fields.NumStaticFields : null, hasFields ? fields.NumThreadStaticFields : null,
+            hasFields ? fields.FirstField : 0);
+    }
+
+    /// <summary>
+    /// Whether the dump lacks the runtime's record of a segment of the heap, or of one of the heaps of a server GC. A segment's
+    /// record leads to the next one, so ClrMD then lists none of the segments behind it either.
+    /// </summary>
+    internal static bool LacksSegments(ClrHeap heap)
+    {
+        if (FieldRecords.LibraryOf(heap.Runtime) is not (not 0 and var sos))
+        {
+            return false;
+        }
+
+        GCHeapData gc;
+        if (((delegate* unmanaged<nint, GCHeapData*, int>)(*(nint**)sos)[GetGCHeapData])(sos, &gc) == S_OK && gc.HeapCount > heap.SubHeaps.Length)
+        {
+            return true;
+        }
+
+        HashSet<ulong> seen = [0];
+        foreach (ClrGenerationData generation in heap.SubHeaps.SelectMany(static h => h.GenerationTable))
+        {
+            HeapSegmentData data;
+            for (ulong segment = generation.StartSegment; seen.Add(segment); segment = data.Next)
+            {
+                if (((delegate* unmanaged<nint, ulong, HeapSegmentData*, int>)(*(nint**)sos)[GetHeapSegmentData])(sos, segment, &data) != S_OK)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Whether the dump lacks some of the runtime's GC handles: the library stops at the first part of their table that it cannot
+    /// read, and ClrMD then lists what came before it, which can be none.
+    /// </summary>
+    internal static bool LacksHandles(ClrRuntime runtime)
+    {
+        nint handles;
+        if (FieldRecords.LibraryOf(runtime) is not (not 0 and var sos) ||
+            ((delegate* unmanaged<nint, nint*, int>)(*(nint**)sos)[GetHandleEnum])(sos, &handles) != S_OK || handles == 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            const int AtOnce = 256;
+            HandleData* page = stackalloc HandleData[AtOnce];
+            uint fetched;
+            int result;
+            do
+            {
+                result = ((delegate* unmanaged<nint, uint, HandleData*, uint*, int>)(*(nint**)handles)[NextHandles])(handles, AtOnce, page, &fetched);
+            }
+            while (result >= 0 && fetched > 0);
+
+            return result is MemoryNotRead or MemoryReadInPart;
+        }
+        finally
+        {
+            ReleaseInstance(handles);
+        }
+    }
+
+    /// <summary>
+    /// Whether the dump lacks a part of the lists of the memory in which the runtime keeps its types and the stubs that lead to
+    /// its methods. ClrMD then leaves out every heap of that kind. False for a runtime before .NET 8, whose library lists them
+    /// in another way.
+    /// </summary>
+    internal static bool LacksLoaderHeaps(ClrRuntime runtime)
+    {
+        if (FieldRecords.LibraryOf(runtime) is not (not 0 and var sos) || InterfaceOf(sos, ISOSDacInterface13) is not (not 0 and var sos13))
+        {
+            return false;
+        }
+
+        try
+        {
+            ulong* heaps = stackalloc ulong[MaxLoaderHeaps];
+            int* kinds = stackalloc int[MaxLoaderHeaps];
+            foreach (ulong allocator in runtime.EnumerateModules().Select(static m => m.LoaderAllocator).Where(static a => a != 0).Distinct())
+            {
+                int count;
+                int result = ((delegate* unmanaged<nint, ulong, int, ulong*, int*, int*, int>)(*(nint**)sos13)[GetLoaderAllocatorHeaps])(sos13, allocator, MaxLoaderHeaps, heaps, kinds, &count);
+                for (int i = 0; result == S_OK && i < count; i++)
+                {
+                    result = heaps[i] == 0 ? S_OK
+                        : ((delegate* unmanaged<nint, ulong, int, delegate* unmanaged<ulong, nuint, int, void>, int>)(*(nint**)sos13)[TraverseLoaderHeapOfKind])(sos13, heaps[i], kinds[i], &PassBlock);
+                }
+
+                // Where a block cannot be read, some versions call it a bad pointer.
+                if (result < 0)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+        finally
+        {
+            ReleaseInstance(sos13);
+        }
+    }
+
+    [UnmanagedCallersOnly]
+    private static void PassBlock(ulong start, nuint size, int current)
+    {
+    }
+
+    /// <summary>Whether a library, an <c>ISOSDacInterface</c>, says where the static fields of one type are, as .NET 9 and later do.</summary>
+    internal static bool HasStaticsByType(nint sos)
+    {
+        nint instance = InterfaceOf(sos, ISOSDacInterface14);
+        if (instance != 0)
+        {
+            ReleaseInstance(instance);
+        }
+
+        return instance != 0;
+    }
+
+    // Another interface of what a library gave, to be released; 0 when it has none.
+    private static nint InterfaceOf(nint instance, Guid iid)
+    {
+        nint other;
+        return ((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)instance)[QueryInterfaceSlot])(instance, &iid, &other) == S_OK ? other : 0;
+    }
+
+    /// <summary>Where the runtime keeps the static fields of a module's types, up to .NET 8; null when the library cannot say.</summary>
+    internal static ModuleStatics? StaticsOf(nint sos, ulong module)
+    {
+        ModuleStatics statics;
+        return ((delegate* unmanaged<nint, ulong, ModuleStatics*, int>)(*(nint**)sos)[GetDomainLocalModuleDataFromModule])(sos, module, &statics) == S_OK ? statics : null;
+    }
+
+    /// <summary>What a library says of the field whose record is at <paramref name="field"/>; null when it cannot describe it.</summary>
+    internal static FieldDescData? FieldAt(nint sos, ulong field)
+    {
+        FieldDescData data;
+        return ((delegate* unmanaged<nint, ulong, FieldDescData*, int>)(*(nint**)sos)[GetFieldDescData])(sos, field, &data) == S_OK ? data : null;
+    }
+
+    // Whether the library can go through the instances of the method whose code is at an address: see MethodTableCheck.
+    private bool HasInstances(ulong address)
+    {
+        if (Interface(ISOSDacInterface) is not (not 0 and var sos))
+        {
+            return true;
+        }
+
+        try
+        {
+            ulong methodDesc;
+            return ((delegate* unmanaged<nint, ulong, ulong*, int>)(*(nint**)sos)[GetMethodDescPtrFromIP])(sos, address, &methodDesc) != S_OK
+                || methodDesc == 0 || MethodTableCheck.HasInstances(_reader, methodDesc);
+        }
+        finally
+        {
+            ReleaseInstance(sos);
+        }
+    }
+
     /// <summary>
     /// The slots of the method table at <paramref name="methodTable"/>, as SOS's <c>dumpmt -md</c> lists them: those of
     /// its virtual table, then the methods it introduces, each with the method descriptor and the address the runtime
-    /// calls; null when the library cannot list them.
+    /// calls; null when the library cannot list them. Libraries before .NET 9 give the descriptor only where the address is
+    /// in compiled code; <see cref="WithMethod"/> takes one that is found another way.
     /// </summary>
     /// <param name="methodTable">The method table.</param>
     /// <param name="methods">How many methods the method table has, which libraries before .NET 9 list by slot number.</param>
@@ -1295,6 +1917,27 @@ internal sealed unsafe class DacProcess : IDisposable
                 }
 
                 return slots;
+            }
+            finally
+            {
+                ReleaseInstance(sos);
+            }
+        }
+    }
+
+    /// <summary>A slot whose method descriptor the library did not give, with what it tells of the method at <paramref name="methodDesc"/>.</summary>
+    public DacSlot WithMethod(DacSlot slot, ulong methodDesc)
+    {
+        lock (_lock)
+        {
+            if (_process == 0 || Interface(ISOSDacInterface) is not (not 0 and var sos))
+            {
+                return slot;
+            }
+
+            try
+            {
+                return Described(sos, slot.Slot, slot.Entry, methodDesc, slot.Token);
             }
             finally
             {
@@ -1443,11 +2086,7 @@ internal sealed unsafe class DacProcess : IDisposable
         }
     }
 
-    private nint Interface(Guid iid)
-    {
-        nint result;
-        return ((delegate* unmanaged<nint, Guid*, nint*, int>)(*(nint**)_process)[QueryInterfaceSlot])(_process, &iid, &result) == S_OK ? result : 0;
-    }
+    private nint Interface(Guid iid) => InterfaceOf(_process, iid);
 
     // DacpCodeHeaderData.
     [StructLayout(LayoutKind.Sequential)]
@@ -1508,7 +2147,7 @@ internal sealed unsafe class DacProcess : IDisposable
 
     // DacpMethodTableData.
     [StructLayout(LayoutKind.Sequential)]
-    private struct MethodTableData
+    internal struct MethodTableData
     {
         public int IsFree;
         public ulong Module;
@@ -1525,6 +2164,83 @@ internal sealed unsafe class DacProcess : IDisposable
         public int IsShared;
         public int IsDynamic;
         public int ContainsPointers;
+    }
+
+    // DacpHeapSegmentData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HeapSegmentData
+    {
+        public ulong Address;
+        public ulong Allocated;
+        public ulong Committed;
+        public ulong Reserved;
+        public ulong Used;
+        public ulong Start;
+        public ulong Next;
+        public ulong Heap;
+        public ulong HighAllocationMark;
+        public ulong Flags;
+        public ulong BackgroundAllocated;
+    }
+
+    // DacpThreadStoreData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThreadStoreData
+    {
+        public int ThreadCount;
+        public int UnstartedThreadCount;
+        public int BackgroundThreadCount;
+        public int PendingThreadCount;
+        public int DeadThreadCount;
+        public ulong FirstThread;
+        public ulong FinalizerThread;
+        public ulong GCThread;
+        public uint HostConfig;
+    }
+
+    // DacpThreadData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ThreadData
+    {
+        public uint ManagedThreadId;
+        public uint OSThreadId;
+        public int State;
+        public uint PreemptiveGCDisabled;
+        public ulong AllocationContextPointer;
+        public ulong AllocationContextLimit;
+        public ulong Context;
+        public ulong Domain;
+        public ulong Frame;
+        public uint LockCount;
+        public ulong FirstNestedException;
+        public ulong Teb;
+        public ulong FiberData;
+        public ulong LastThrownObjectHandle;
+        public ulong NextThread;
+    }
+
+    // DacpGcHeapData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GCHeapData
+    {
+        public int IsServer;
+        public int StructuresValid;
+        public uint HeapCount;
+        public uint MaxGeneration;
+    }
+
+    // SOSHandleData.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct HandleData
+    {
+        public ulong AppDomain;
+        public ulong Handle;
+        public ulong Secondary;
+        public uint Type;
+        public int StrongReference;
+        public uint RefCount;
+        public uint JupiterRefCount;
+        public int IsPegged;
     }
 
     // DacpSyncBlockData.
@@ -1555,9 +2271,21 @@ internal sealed unsafe class DacProcess : IDisposable
         public ushort ContextStaticsSize;
     }
 
+    // DacpDomainLocalModuleData.
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct ModuleStatics
+    {
+        public ulong Domain;
+        public ulong ModuleId;
+        public ulong Flags;
+        public ulong DynamicTypes;
+        public ulong Objects;
+        public ulong Values;
+    }
+
     // DacpFieldDescData.
     [StructLayout(LayoutKind.Sequential)]
-    private struct FieldDescData
+    internal struct FieldDescData
     {
         public int Type;
         public int SignatureType;
@@ -1863,6 +2591,13 @@ internal sealed unsafe class DacProcess : IDisposable
         try
         {
             DacProcess lookup = Of(instance);
+            if (lookup._standIn != 0 && size == sizeof(ulong) && lookup._lackingTable is { } table && address > table && ((ClrElementType)((address - table) / sizeof(ulong))).IsPrimitive)
+            {
+                *(ulong*)buffer = lookup._standIn;
+                *read = size;
+                return S_OK;
+            }
+
             var span = new Span<byte>(buffer, checked((int)size));
             int count = lookup._reader.Read(address, span);
             if (count <= 0)
@@ -1881,6 +2616,15 @@ internal sealed unsafe class DacProcess : IDisposable
                 {
                     lookup._missed = address;
                 }
+            }
+            else if (count <= 0 && lookup._pointers?.TryGetValue(address, out ulong pointer) == true)
+            {
+                lookup._missed = pointer;
+            }
+
+            if (count == sizeof(ulong) && size == sizeof(ulong))
+            {
+                lookup._pointers?.TryAdd(*(ulong*)buffer, address);
             }
 
             if (count <= 0 && lookup._process == 0 && lookup._unreadable.Count < 5)
@@ -1927,7 +2671,12 @@ internal sealed unsafe class DacProcess : IDisposable
     {
         try
         {
-            return Of(instance)._reader.GetThreadContext(threadId, flags, new Span<byte>(context, checked((int)size))) ? S_OK : E_FAIL;
+            DacProcess process = Of(instance);
+            var registers = new Span<byte>(context, checked((int)size));
+            bool read = process._reader is WalkContextReader walk
+                ? walk.GetThreadContext(threadId, flags, registers, process._lostRegister)
+                : process._reader.GetThreadContext(threadId, flags, registers);
+            return read ? S_OK : E_FAIL;
         }
         catch (Exception)
         {
@@ -1983,17 +2732,100 @@ internal sealed record DacFrame(ulong StackPointer, ulong InstructionPointer, IR
     /// </summary>
     public ulong RuntimeFrame { get; init; }
 
+    /// <summary>
+    /// Whether the library's walk ended at this frame because the dump lacks memory that it needs to find the caller, such
+    /// as what the runtime keeps about the caller's code.
+    /// </summary>
+    public bool LacksCaller { get; init; }
+
+    /// <summary>
+    /// The frame without the values that differ in <paramref name="other"/>, the same frame read with other values in the
+    /// registers that the dump lost.
+    /// </summary>
+    public DacFrame WithoutWhatChangedIn(DacFrame other)
+    {
+        return new DacFrame(StackPointer, InstructionPointer, Unchanged(ReadArguments, other.ReadArguments), Unchanged(ReadLocals, other.ReadLocals)) { Registers = Registers, RuntimeFrame = RuntimeFrame, LacksCaller = LacksCaller };
+
+        static IReadOnlyList<DacVariable?>? Unchanged(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
+            others is null || others.Count != variables?.Count ? variables
+            : [.. variables.Zip(others, static (one, two) => one is { Bytes: { } bytes } && two?.Bytes?.AsSpan().SequenceEqual(bytes) != true ? one with { Bytes = null, Home = null, InRegister = false } : one)];
+    }
+
+    /// <summary>
+    /// The frame with the variables that the library failed to read as <paramref name="other"/> has them, the same frame read
+    /// with another type in place of those that the dump lacks. That type says nothing of what kind of value one is.
+    /// </summary>
+    public DacFrame CompletedBy(DacFrame other)
+    {
+        return new DacFrame(StackPointer, InstructionPointer, Completed(ReadArguments, other.ReadArguments), Completed(ReadLocals, other.ReadLocals)) { Registers = Registers, RuntimeFrame = RuntimeFrame, LacksCaller = LacksCaller };
+
+        static IReadOnlyList<DacVariable?>? Completed(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
+            others is null || others.Count != variables?.Count ? variables : [.. variables.Zip(others, static (one, two) => one ?? (two is null ? null : two with { Flags = 0 }))];
+    }
+
+    /// <summary>
+    /// The frame with the registers that its variables are in, by the same frame read with a <see cref="DacVariable.Mark"/> in
+    /// each: a byte before its instruction, and within it.
+    /// </summary>
+    public DacFrame Located(DacFrame before, DacFrame within)
+    {
+        return new DacFrame(StackPointer, InstructionPointer, Of(ReadArguments, before.ReadArguments, within.ReadArguments), Of(ReadLocals, before.ReadLocals, within.ReadLocals)) { Registers = Registers, RuntimeFrame = RuntimeFrame, LacksCaller = LacksCaller };
+
+        IReadOnlyList<DacVariable?>? Of(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? earlier, IReadOnlyList<DacVariable?>? inside) =>
+            earlier is null || inside is null || earlier.Count != variables?.Count || inside.Count != variables.Count ? variables : [.. variables.Select((v, i) => v is null ? null : OneOf(v, earlier[i], inside[i]))];
+
+        // The library finds a variable also right behind its place, and there rather than in the one that starts there.
+        DacVariable OneOf(DacVariable variable, DacVariable? earlier, DacVariable? inside) => inside switch
+        {
+            { Marked: { } register } when variable.Bytes is not null && Registers.TryGet(register, out ulong value) =>
+                variable with { Bytes = BitConverter.GetBytes(value)[..Math.Min(inside.Bytes!.Length, sizeof(ulong))], Home = null, InRegister = true, Register = register },
+            { Home: { } home } when home != variable.Home => inside,
+            { Bytes: null } when variable.InRegister => variable with { Register = earlier?.Marked, IsEnding = true },
+            _ => variable,
+        };
+    }
+
     private static IReadOnlyList<DacVariable>? Whole(IReadOnlyList<DacVariable?>? variables, IReadOnlyList<DacVariable?>? others) =>
         variables is null || variables.Contains(null) || others?.Contains(null) == true ? null : [.. variables.OfType<DacVariable>()];
 }
 
 /// <summary>An argument or a local variable of a frame as the runtime's data access library reads it.</summary>
 /// <param name="Name">The parameter's name, or <c>this</c>; empty when the library does not know it, as for every local.</param>
-/// <param name="Flags">What kind of value it is.</param>
-/// <param name="Bytes">The value: an object's address for a reference; null when the JIT did not record where it lives at the frame's instruction.</param>
+/// <param name="Flags">What kind of value it is; none when the dump lacks its type, so that only its declared type says it.</param>
+/// <param name="Bytes">
+/// The value: an object's address for a reference; null when the JIT did not record where it lives at the frame's instruction.
+/// Where the dump lacks its type, they can be more than the value has.
+/// </param>
 /// <param name="Home">The stack address the value lives at; null when it lives in a register, in more than one place, or nowhere.</param>
 /// <param name="InRegister">Whether it lives in a register, wholly or in part.</param>
-internal sealed record DacVariable(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home, bool InRegister);
+internal sealed record DacVariable(string Name, DacValueFlags Flags, byte[]? Bytes, ulong? Home, bool InRegister)
+{
+    /// <summary>What a register gets that the library is to find: no address and no small number.</summary>
+    public const ulong Mark = 0x5EED_0000_5EED_0000;
+
+    /// <summary>The register it lives in, by its number in a CONTEXT record; null when that is not known, or it lives in none.</summary>
+    public int? Register { get; init; }
+
+    /// <summary>Whether the place ends at the frame's instruction: that is the last to read it, or comes after code that did not run.</summary>
+    public bool IsEnding { get; init; }
+
+    /// <summary>The register whose <see cref="Mark"/> the value is.</summary>
+    public int? Marked
+    {
+        get
+        {
+            for (int register = 0; InRegister && register < X64Registers.Count; register++)
+            {
+                if (Bytes is { Length: > 0 and <= sizeof(ulong) } bytes && BitConverter.GetBytes(Mark + (ulong)register).AsSpan().StartsWith(bytes))
+                {
+                    return register;
+                }
+            }
+
+            return null;
+        }
+    }
+}
 
 /// <summary>The header the runtime keeps of a range of native code (<c>DacpCodeHeaderData</c>).</summary>
 /// <param name="Start">Where the code starts.</param>
@@ -2024,6 +2856,16 @@ internal sealed record DacCodeHeap(bool Host, ulong Start, ulong Size);
 internal sealed record DacSyncBlock(
     uint Index, ulong Object, bool Free, ulong Address, uint ComFlags, uint MonitorHeld, uint Recursion, ulong HoldingThread, uint Waiters);
 
+/// <summary>The runtime's sync block table.</summary>
+/// <param name="Entries">Its entries that can be read, by index.</param>
+/// <param name="Lost">The indexes of entries whose memory a damaged dump lacks.</param>
+/// <param name="LacksCount">Whether other entries can be lost as well, since the dump lacks the memory that tells how many there are.</param>
+internal sealed record DacSyncBlocks(IReadOnlyList<DacSyncBlock> Entries, IReadOnlySet<uint> Lost, bool LacksCount)
+{
+    /// <summary>Whether the dump lacks part of the table.</summary>
+    public bool IsDamaged => LacksCount || Lost.Count > 0;
+}
+
 /// <summary>What the runtime keeps of a type in its method table (<c>DacpMethodTableData</c>, <c>DacpMethodTableFieldData</c>).</summary>
 /// <param name="Module">The runtime's module that defines the type.</param>
 /// <param name="Class">
@@ -2039,12 +2881,14 @@ internal sealed record DacSyncBlock(
 /// <param name="Token">The type's metadata token.</param>
 /// <param name="Attributes">The type's attributes as its metadata gives them.</param>
 /// <param name="ContainsPointers">Whether instances hold references the garbage collector follows.</param>
+/// <param name="HasOwnStatics">Before .NET 9, whether its static fields are apart from those of its module, as a generic type's are.</param>
 /// <param name="InstanceFields">How many instance fields, those of base types included; null when the library does not say.</param>
 /// <param name="StaticFields">How many static fields it declares; null when the library does not say.</param>
 /// <param name="ThreadStaticFields">How many thread-static fields it declares; null when the library does not say.</param>
+/// <param name="FirstField">The record of the first field it declares; those of the others follow, the static ones last. 0 when the library does not say.</param>
 internal sealed record DacMethodTable(
     ulong Module, ulong Class, ulong Parent, int Interfaces, int Methods, int VtableSlots, int Virtuals, uint BaseSize, uint ComponentSize, uint Token,
-    uint Attributes, bool ContainsPointers, int? InstanceFields, int? StaticFields, int? ThreadStaticFields);
+    uint Attributes, bool ContainsPointers, bool HasOwnStatics, int? InstanceFields, int? StaticFields, int? ThreadStaticFields, ulong FirstField);
 
 /// <summary>One slot of a method table, as SOS's <c>dumpmt -md</c> lists it.</summary>
 /// <param name="Slot">Its number; null for a method added by edit and continue, which has none.</param>
@@ -2124,6 +2968,14 @@ internal static class DacCodeTiers
         _ => null,
     };
 }
+
+/// <summary>An entry of the library's map from native code to IL (<c>CLRDATA_IL_ADDRESS_MAP</c>).</summary>
+/// <param name="Offset">The IL offset, or one of the runtime's marks.</param>
+/// <param name="Start">Where its code starts.</param>
+/// <param name="End">Where its code ends; no end for the last entry, which then has the start of the method's code.</param>
+/// <param name="Source">What the JIT compiler recorded of the place.</param>
+[StructLayout(LayoutKind.Sequential)]
+internal readonly record struct DacILAddress(int Offset, ulong Start, ulong End, uint Source);
 
 /// <summary>Which code manager of the runtime made native code (<c>JITTypes</c>).</summary>
 internal enum DacJitKind

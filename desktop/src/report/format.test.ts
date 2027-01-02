@@ -10,6 +10,7 @@ import {
     plural,
     rootKind,
     rootName,
+    share,
     ruleGloss,
     storedShortMember,
     storedShortName,
@@ -33,11 +34,35 @@ describe('format', () => {
         expect(bytes(1023)).toBe('1,023\u00a0bytes');
         expect(bytes(1536)).toBe('1.5\u00a0KiB');
         expect(bytes(64 * 1024 * 1024)).toBe('64.0\u00a0MiB');
+        expect(bytes(1)).toBe('1\u00a0byte');
+    });
+
+    it('gives a share as the number it is, when that is a decimal', () => {
+        expect(share(0.29, 1, 1)).toBe('29.0%');
+    });
+
+    it('gives a size that rounds up to a unit in that unit', () => {
+        expect(bytes(1024 * 1024 - 1)).toBe('1.0\u00a0MiB');
+        expect(bytes(1023.9 * 1024)).toBe('1023.9\u00a0KiB');
+        expect(bytes(1024 ** 3 - 1)).toBe('1.0\u00a0GiB');
+    });
+
+    it('rounds a share down, and never to nothing or to the whole', () => {
+        expect(share(1, 2)).toBe('50%');
+        expect(share(987, 1000)).toBe('98%');
+        expect(share(999_999, 1_000_000)).toBe('99%');
+        expect(share(5, 5)).toBe('100%');
+        expect(share(1, 1000)).toBe('<1%');
+        expect(share(0, 1000)).toBe('0%');
+        expect(share(1, 0)).toBe('');
+        expect(share(0.9996, 1, 1)).toBe('99.9%');
+        expect(share(0.0004, 1, 1)).toBe('<0.1%');
     });
 
     it('shows short times in milliseconds and long ones in seconds', () => {
         expect(duration(12.4)).toBe('12\u00a0ms');
         expect(duration(1250)).toBe('1.3\u00a0s');
+        expect(duration(999.6)).toBe('1.0\u00a0s');
     });
 
     it('splits names only on dots outside generic arguments', () => {

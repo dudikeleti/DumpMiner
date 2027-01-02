@@ -197,6 +197,11 @@ public static class MarkdownExceptionListWriter
                 writer.WriteLine($"  - Message: {Escape(Visible(message))}");
             }
 
+            if (exception.KeptThrowSite is { } first)
+            {
+                writer.WriteLine($"  - {(exception.ThrowSite is null ? "Thrown" : "First thrown")} in {Escape(first)}, by the stack that .NET kept as text");
+            }
+
             if (exception.ThrowSite is { } site)
             {
                 writer.WriteLine(string.Create(Invariant, $"  - Thrown in {Escape(site.Name)}, {exception.FrameCount:N0} frames"));

@@ -53,9 +53,22 @@ internal static class ModuleImageReader
     {
         using var handle = File.OpenHandle(path);
         long length = RandomAccess.GetLength(handle);
-        int ReadFile(ulong offset, Span<byte> buffer) =>
-            offset >= (ulong)length ? 0 : RandomAccess.Read(handle, buffer[..(int)Math.Min(buffer.Length, length - (long)offset)], (long)offset);
+        long mapped = (length + PeImageRebuilder.PageSize - 1) / PeImageRebuilder.PageSize * PeImageRebuilder.PageSize;
         return Read(ReadFile, 0, ImageLayout.Flat, source, path, notes, out _) with { ImageBase = imageBase };
+
+        // As a mapped file reads: zeros from its end to the end of its last page. A small assembly is less than a page.
+        int ReadFile(ulong offset, Span<byte> buffer)
+        {
+            if (offset >= (ulong)mapped)
+            {
+                return 0;
+            }
+
+            int held = offset >= (ulong)length ? 0 : RandomAccess.Read(handle, buffer[..(int)Math.Min(buffer.Length, length - (long)offset)], (long)offset);
+            int end = (int)Math.Min(buffer.Length, mapped - (long)offset);
+            buffer[held..end].Clear();
+            return end;
+        }
     }
 
     private static ModuleImageInfo Read(ReadMemory read, ulong imageBase, ImageLayout? layout, ModuleFileSource source, string? sourcePath, IEnumerable<string> notes, out (int TimeStamp, int SizeOfImage)? build)
@@ -463,7 +476,10 @@ internal static class ModuleImageReader
         // A page at a time: the table ends with a zero thunk, and a page past it may be one the dump lacks.
         for (int counted = 0; counted < MaxImportsPerModule;)
         {
-            if (view.ReadToPageEnd(rva + (counted * thunkSize), PageSize) is not { Length: > 0 } thunks)
+            // A thunk lies across the end of a page where the table is not aligned to its thunks.
+            int at = rva + (counted * thunkSize);
+            byte[]? thunks = view.ReadToPageEnd(at, PageSize);
+            if (thunks is null || (thunks.Length < thunkSize && (thunks = view.Read(at, thunkSize)) is null))
             {
                 return counted;
             }

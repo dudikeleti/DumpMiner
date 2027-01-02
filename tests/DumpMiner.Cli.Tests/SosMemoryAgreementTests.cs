@@ -31,12 +31,17 @@ public sealed partial class SosAgreementTests
     {
         (string sos, string dump, _, string runtimeDirectory) = SosCase(id);
 
-        // A string from its header on, the main thread's stack from its innermost frame, and the start of a .NET module.
+        // A string from its header on, the main thread's stack from its innermost .NET method, and the start of a .NET module.
+        // Frames before that can be on another stack, where the thread handles its crash. Where no .NET method is found on the
+        // main thread, as can be with damaged-reference, another stands in for it.
         string text = Read(AnalysisJsonContext.Default.ObjectListReport, "objects", dump, "--offline", "--type", "System.String").Objects!.Items[0].Address;
-        ThreadDetails main = Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump, "--offline").ThreadList.First(t => t.Roles.Contains(ThreadRole.Main));
-        string stackPointer = Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--offline", "--thread", main.ManagedThreadId!.Value.ToString(CultureInfo.InvariantCulture)).Frames!.Items
-            .First(f => Address(f.StackPointer) != 0).StackPointer;
-        string? stackBase = main.StackBase;
+        (string stackPointer, string? stackBase) = Read(AnalysisJsonContext.Default.ThreadReport, "threads", dump, "--offline").ThreadList
+            .Where(t => t.ManagedThreadId is not null)
+            .OrderByDescending(t => t.Roles.Contains(ThreadRole.Main))
+            .Select(t => (Frames: Read(AnalysisJsonContext.Default.StackReport, "stack", dump, "--offline", "--thread", t.ManagedThreadId!.Value.ToString(CultureInfo.InvariantCulture)).Frames!.Items, t.StackBase))
+            .Where(t => t.Frames.Any(f => f.Kind == FrameKind.Managed))
+            .Select(t => (t.Frames.First(f => f.Kind == FrameKind.Managed).StackPointer, t.StackBase))
+            .First();
         DumpModule[] modules = [.. Read(AnalysisJsonContext.Default.ModuleReport, "modules", dump, "--offline").Modules];
         string module = modules.First(m => m.Name == "System.Private.CoreLib.dll").ImageBase;
         (string Address, int Length)[] ranges = [(Hex(Address(text) - 8), 72), (stackPointer, 4096), (module, 64)];

@@ -103,7 +103,7 @@ public sealed partial class Explainer(ModelConnection connection, TimeProvider? 
         var context = GroundingContext.Build(report, request);
         ChatMessage[] messages =
         [
-            new(ChatRole.System, context.Hidden.Any ? $"{Prompt.Instructions}\n- {HiddenNames.Instruction}" : Prompt.Instructions),
+            new(ChatRole.System, string.Join("\n- ", [Prompt.Instructions, .. context.OmittedFindings + context.OmittedEvidence > 0 ? [Prompt.LeftOut] : Array.Empty<string>(), .. context.Hidden.Any ? [HiddenNames.Instruction] : Array.Empty<string>()])),
             new(ChatRole.User, Prompt.Request(request, context)),
         ];
         return new Request(context, messages, messages.Sum(m => m.Text.Length));
@@ -122,6 +122,8 @@ public sealed partial class Explainer(ModelConnection connection, TimeProvider? 
             Characters = prepared.Characters,
             WithheldExceptionMessages = prepared.Context.WithheldExceptionMessages,
             OmittedFrames = prepared.Context.OmittedFrames,
+            OmittedFindings = prepared.Context.OmittedFindings,
+            OmittedEvidence = prepared.Context.OmittedEvidence,
         },
         Statements = [],
         Timing = new ExplanationTiming { TotalMs = _time.GetElapsedTime(start).TotalMilliseconds },

@@ -31,8 +31,10 @@ internal sealed class NativeModule : IDisposable
     /// <param name="memory">The dump's memory.</param>
     /// <param name="findFile">Finds the same build of the module's file, for what the dump's memory lacks.</param>
     /// <param name="findSymbols">Finds the names of the module's functions beyond its exports; null to read its exports only.</param>
-    public NativeModule(ModuleInfo info, IDataReader memory, Func<ModuleInfo, LoadedImageFile?> findFile, Func<NativeModule, SymbolTable?>? findSymbols = null)
+    /// <param name="size">The size of its image; null for the one the dump records.</param>
+    public NativeModule(ModuleInfo info, IDataReader memory, Func<ModuleInfo, LoadedImageFile?> findFile, Func<NativeModule, SymbolTable?>? findSymbols = null, ulong? size = null)
     {
+        End = info.ImageBase + (size ?? (ulong)Math.Max(info.ImageSize, 0));
         Info = info;
         _memory = memory;
         _findFile = findFile;
@@ -47,7 +49,7 @@ internal sealed class NativeModule : IDisposable
 
     public ulong Base => Info.ImageBase;
 
-    public ulong End => Info.ImageBase + (ulong)Math.Max(Info.ImageSize, 0);
+    public ulong End { get; }
 
     public bool IsPE => Info.Kind == ModuleKind.PortableExecutable;
 

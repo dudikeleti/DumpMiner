@@ -171,7 +171,7 @@
                 }
               },
               "threads": {
-                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "description": "Number of live .NET threads, or null when the runtime could not be opened. Threads that have ended or not started yet, which the runtime still lists, are not counted.",
                 "type": [
                   "integer",
                   "null"
@@ -324,7 +324,7 @@
               "type": "integer"
             },
             "notFound": {
-              "description": "The others: first those of which the folder given holds another build, then by name; at most 20 of them, so the numbers tell how many more there are.",
+              "description": "The others: first those of which the folder given holds another build, last those the process loaded from memory, each by name; at most 20 names, so the numbers tell how many more there are.",
               "type": "array",
               "items": {
                 "description": "An assembly of the program that can be read neither from the dump nor from a file.",
@@ -337,11 +337,27 @@
                   "otherBuildInFolder": {
                     "description": "Whether the folder with the program's files holds a file of that name, but of another build than the dump records.",
                     "type": "boolean"
+                  },
+                  "loadedFromMemory": {
+                    "description": "Whether the process loaded it from memory, such as bytes it had read or generated, not from a file: then no folder has it, and a full dump does. Null in a document of a version before 1.3.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "count": {
+                    "description": "How many assemblies of that name the process had loaded, which are listed once; null in a document of a version before 1.3.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
                   "name",
-                  "otherBuildInFolder"
+                  "otherBuildInFolder",
+                  "loadedFromMemory",
+                  "count"
                 ]
               }
             }
@@ -402,6 +418,10 @@
           "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
         },
         {
+          "const": "dump-damaged",
+          "description": "The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or their stacks. An intact copy can decide."
+        },
+        {
           "const": "memory-map-not-in-dump",
           "description": "The dump does not describe the process's address space, only the memory it saved, such as a Windows minidump written without the memory information list. A dump with the memory map can decide."
         },
@@ -436,6 +456,10 @@
         {
           "const": "resource-limit",
           "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
+        },
+        {
+          "const": "platform-not-supported",
+          "description": "The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it did not look for its problem. Another dump of the same program on the same platform cannot decide either."
         },
         {
           "type": "null"
@@ -655,7 +679,7 @@
             ],
             "properties": {
               "name": {
-                "description": "The field's name; a property's backing field is named after the property. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
+                "description": "The field's name; a property's backing field is named after the property, and the field that keeps a primary constructor's parameter after the parameter. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
                 "type": "string"
               },
               "storedName": {
@@ -793,7 +817,7 @@
             ],
             "properties": {
               "name": {
-                "description": "The field's name; a property's backing field is named after the property. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
+                "description": "The field's name; a property's backing field is named after the property, and the field that keeps a primary constructor's parameter after the parameter. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
                 "type": "string"
               },
               "storedName": {
@@ -1053,7 +1077,7 @@
                       "type": "object",
                       "properties": {
                         "name": {
-                          "description": "The field's name; a property's backing field is named after the property. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
+                          "description": "The field's name; a property's backing field is named after the property, and the field that keeps a primary constructor's parameter after the parameter. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
                           "type": "string"
                         },
                         "storedName": {

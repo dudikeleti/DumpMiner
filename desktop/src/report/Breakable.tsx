@@ -16,6 +16,11 @@ const NATIVE_BREAK = /^![A-Za-z_]$/;
 const UNDERSCORE_BREAK = /^[A-Za-z0-9]_[A-Za-z]$/;
 const ACCESSOR_PREFIX = /(^|[^A-Za-z0-9])(get|set|add|remove|op)_$/;
 
+// A generic type and its first argument are one piece, as in Dictionary<System.Int64>, unless that is a long one: then
+// also after the angle, as in ObserveOnObserverLongRunning<DumpMiner., which is wider than a button in a narrow window.
+const LONG_PIECE = 30;
+const GENERIC = /.*?[A-Za-z0-9_]<(?=[A-Za-z_])|.+/g;
+
 // Characters a piece never starts with: another break character, a space, which breaks anyway, or a closing bracket.
 const NO_BREAK_BEFORE = new Set([...BREAK_AFTER, '!', ' ', ')', ']']);
 
@@ -23,6 +28,10 @@ const NO_BREAK_BEFORE = new Set([...BREAK_AFTER, '!', ' ', ')', ']']);
 // generic and the bracket of an array or the parenthesis of a signature, as in Task<Int32>[]. A word that holds one is
 // kept whole.
 const BREAKS_INSIDE = /[-?!}%]|>[[(]/;
+
+// As many letters as a narrow window's line has room for in a list. A longer word kept whole would widen the page, so it
+// may break where it stands in text (styles.css).
+const LONGEST_WHOLE = 32;
 
 /** The pieces of a name, an IL operand or a path, each ending at a point where it may break. */
 export function breakPoints(text: string): string[] {
@@ -40,7 +49,7 @@ export function breakPoints(text: string): string[] {
     }
 
     parts.push(text.slice(start));
-    return parts;
+    return parts.flatMap((part) => (part.length > LONG_PIECE ? (part.match(GENERIC) ?? []) : [part]));
 }
 
 /**
@@ -74,7 +83,7 @@ function whole(piece: string) {
     return BREAKS_INSIDE.test(piece)
         ? piece.split(/( +)/).map((word, i) =>
               BREAKS_INSIDE.test(word) ? (
-                  <span key={i} className="nowrap">
+                  <span key={i} className={word.length > LONGEST_WHOLE ? 'nowrap long' : 'nowrap'}>
                       {word}
                   </span>
               ) : (

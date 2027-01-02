@@ -38,7 +38,7 @@ public sealed class SaveObjectToolTests : IDisposable
     [MemberData(nameof(CorpusToolTests.Cases), MemberType = typeof(CorpusToolTests))]
     public async Task An_object_is_saved_as_the_cli_saves_it_and_contents_only_when_the_user_allows_them(string id)
     {
-        string dump = CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == id) ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Dump(id);
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(["--write-files-to", FilesFolder, "--offline"]);
         string handle = (await Call(server, "open_dump", new { path = dump })).GetProperty("handle").GetString()!;
         string text = (await Call(server, "list_objects", new { handle, type = "System.String", maxItems = 1 })).GetProperty("objects")[0].GetProperty("address").GetString()!;

@@ -31,11 +31,33 @@ internal abstract record ILExpression(int At)
         (ILArithmetic a, ILArithmetic b) => a.Operation == b.Operation && Same(a.Left, b.Left) && Same(a.Right, b.Right),
         (ILConstant a, ILConstant b) => Equals(a.Value, b.Value),
         (ILChoice a, ILChoice b) => Same(a.Values, b.Values),
-        (ILFunction a, ILFunction b) => a.Method.Is(b.Method),
+        (ILFunction a, ILFunction b) => a.Method.Is(b.Method) && a.ByObject == b.ByObject,
         (ILWritten a, ILWritten b) => a.At == b.At && a.Argument == b.Argument,
         (ILOther a, ILOther b) => a.At == b.At,
         _ => false,
     };
+
+    /// <summary>The expressions that this one is computed from.</summary>
+    public IEnumerable<ILExpression> Parts => this switch
+    {
+        ILAddress address => [address.Of],
+        ILIndirect indirect => [indirect.Address],
+        ILField { Target: { } target } => [target],
+        ILElement element => [element.Array, .. element.Indexes],
+        ILLength length => [length.Array],
+        ILCall call => call.Arguments,
+        ILCast cast => [cast.Value],
+        ILConversion conversion => [conversion.Value],
+        ILArithmetic { Left: var left, Right: var right } => right is null ? [left] : [left, right],
+        ILChoice choice => choice.Values,
+        _ => [],
+    };
+
+    /// <summary>The arguments and local variables that the expression reads, or takes the address of.</summary>
+    public IEnumerable<ILExpression> Variables => this is ILArgument or ILLocal ? [this] : Parts.SelectMany(static p => p.Variables);
+
+    /// <summary>Whether it is computed from what the call at an operation returned.</summary>
+    public bool NeedsCall(int at) => (this is ILCall && At == at) || Parts.Any(p => p.NeedsCall(at));
 
     private static bool Same(ImmutableArray<ILExpression> left, ImmutableArray<ILExpression> right) =>
         left.Length == right.Length && left.Zip(right).All(static p => Same(p.First, p.Second));
@@ -71,6 +93,15 @@ internal sealed record ILCall(int At, CodeMember Method, ImmutableArray<ILExpres
     /// <summary>Whether the object decides which override runs.</summary>
     public bool ByObject { get; init; }
 
+    /// <summary>Whether what it runs depends on the object: an override of a virtual method, or the method of a delegate.</summary>
+    public bool IsOpen => ByObject && (Method.IsVirtual || Method.CallsDelegate);
+
+    /// <summary>
+    /// The call as what makes an object or a struct; null when it makes none. A struct's constructor can be called on the variable
+    /// that it fills.
+    /// </summary>
+    public ILCall? Making => Creates ? this : Method.IsConstructor && Arguments is [ILAddress, ..] ? this with { Creates = true, Arguments = Arguments.RemoveAt(0) } : null;
+
     /// <summary>What the call passes as an argument of the method, counting <c>this</c>; null for the object a constructor makes.</summary>
     public ILExpression? Argument(int index) => (Creates ? index - 1 : index) is >= 0 and var at && at < Arguments.Length ? Arguments[at] : null;
 }
@@ -96,6 +127,9 @@ internal sealed record ILConversion(int At, ILExpression Value) : ILExpression(A
 {
     /// <summary>Whether it makes an object of a struct's value.</summary>
     public bool Boxes { get; init; }
+
+    /// <summary>Whether it reads a struct out of such an object.</summary>
+    public bool Unboxes { get; init; }
 }
 
 /// <summary>The result of an arithmetic operation or a comparison; <paramref name="Right"/> is null for one that takes a single value.</summary>
@@ -111,7 +145,10 @@ internal sealed record ILConstant(int At, object? Value) : ILExpression(At);
 internal sealed record ILChoice(int At, ImmutableArray<ILExpression> Values, ImmutableArray<int> From) : ILExpression(At);
 
 /// <summary>The address of a method's code, as a delegate is made of.</summary>
-internal sealed record ILFunction(int At, CodeMember Method) : ILExpression(At);
+/// <param name="At">The operation.</param>
+/// <param name="Method">The method that the code names.</param>
+/// <param name="ByObject">Whether it is the method that the object runs, which can be an override of the one named.</param>
+internal sealed record ILFunction(int At, CodeMember Method, bool ByObject) : ILExpression(At);
 
 /// <summary>Anything else: a new array, a caught exception, a token.</summary>
 internal sealed record ILOther(int At) : ILExpression(At);

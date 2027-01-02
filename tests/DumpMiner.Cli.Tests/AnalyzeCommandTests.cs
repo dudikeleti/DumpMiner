@@ -110,10 +110,5 @@ public sealed class AnalyzeCommandTests
     }
 
     // The crash case has a finding, so these tests also cover the Markdown and JSON of a found problem.
-    private static string CorpusDump()
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, "unhandled-exception.net11.0", "dump.dmp");
-    }
+    private static string CorpusDump() => CorpusFolder.Dump("unhandled-exception.net11.0");
 }

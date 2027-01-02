@@ -40,7 +40,7 @@ internal sealed class MemberUsageRule : IRule
             .Select(m => context.OriginOf(m.Value) is { } origin ? new Missed(m.Exception, m.Value.Missing, origin) : null)
             .OfType<Missed>()];
         List<Finding> findings = [];
-        Inconclusive? undecided = null;
+        Inconclusive? undecided = RuleSupport.ValuesNotSearched(context);
         while (missed is [var first, ..])
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -63,7 +63,10 @@ internal sealed class MemberUsageRule : IRule
         }
 
         return findings.Count > 0 ? new Detected(findings) : undecided is not null ? undecided
-            : new RuledOut("No thread was throwing an exception for a null or a zero of the program's own field, or of a method whose result other code uses without a check.");
+            : new RuledOut("No thread was throwing an exception for a null or a zero of the program's own field, or of a method whose result other code uses without a check.")
+            {
+                RestsOnObjects = RuleSupport.MayThrowForValue(context),
+            };
     }
 
     /// <summary>What to say when nothing was found and there was code that could not be searched; null otherwise.</summary>

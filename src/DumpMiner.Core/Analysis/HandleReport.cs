@@ -26,11 +26,12 @@ public sealed record HandleReport
 
     /// <summary>
     /// Complete when the handles were read and every runtime in the dump was opened; partial when the handles were read
-    /// but another runtime could not be opened; failed when they were not read, with <see cref="ReasonCode"/> saying why.
+    /// but another runtime could not be opened, or a damaged dump lost some of them; failed when they were not read.
+    /// <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the handles were not read; null when they were.</summary>
+    /// <summary>Why the handles were not read, or not all of them (<c>dump-damaged</c>); null when they were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Number of handles of each kind the dump has, filters left out, most first; empty when they were not read.</summary>
@@ -229,7 +230,7 @@ public sealed class HandleTable
             });
         }
 
-        return new HandleTable(dump, null, handles, table);
+        return new HandleTable(dump, DacProcess.LacksHandles(session.Runtime) ? OutcomeReason.DumpDamaged : null, handles, table);
     }
 
     /// <summary>The report of these handles with <paramref name="options"/>.</summary>
@@ -237,7 +238,7 @@ public sealed class HandleTable
     public HandleReport Report(HandleOptions options)
     {
         HandleOptions.Validate(options);
-        bool read = _reason is null;
+        bool read = RetainedAnalysis.IsMeasured(_reason);
         List<GCHandleEntry> kept = [.. _handles.Where(h =>
             (options.Kinds.Count == 0 || options.Kinds.Contains(h.Kind)) &&
             (options.Type is null || string.Equals(h.Target?.Type, options.Type, StringComparison.Ordinal)))];
@@ -248,7 +249,7 @@ public sealed class HandleTable
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = _dump,
-            Status = RetainedAnalysis.StatusOf(_dump, measured: read),
+            Status = RetainedAnalysis.StatusOf(_dump, _reason),
             ReasonCode = _reason,
             Kinds = [.. _handles.GroupBy(h => h.Kind).Select(g => new HandleKindCount(g.Key, g.Count())).OrderByDescending(k => k.Count).ThenBy(k => k.Kind)],
             Handles = read ? new HandleList(page.Total, page.Skip, page.Truncated, listed) : null,
@@ -262,6 +263,13 @@ public sealed class HandleTable
     // The kinds gcinterface.h adds after HNDTYPE_WEAK_NATIVE_COM (9), which ClrMD 4.2 does not name.
     internal const ClrHandleKind WeakInteriorPointer = (ClrHandleKind)10;
     internal const ClrHandleKind CrossReference = (ClrHandleKind)11;
+
+    /// <summary>
+    /// Whether a handle keeps its object alive by itself. ClrMD takes each kind that it does not name for a strong one, so
+    /// the handles the runtime has to the RuntimeType and the statics of each type that can be unloaded, which are weak,
+    /// would look like what keeps an assembly from being unloaded.
+    /// </summary>
+    internal static bool IsRoot(ClrHandle handle) => handle.IsStrong && handle.HandleKind != WeakInteriorPointer;
 
     internal static GCHandleKind KindOf(ClrHandleKind kind) => kind switch
     {

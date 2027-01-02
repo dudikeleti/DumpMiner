@@ -26,6 +26,8 @@ internal static class RuleOutputValidator
             RuledOut ruledOut when ruledOut.EvidenceIds.Any(static id => id is null) || ruledOut.Subjects.Any(static subject => subject is null) => "RuledOut has a null item.",
             RuledOut { Reason: var reason } when string.IsNullOrWhiteSpace(reason) => "RuledOut has no reason.",
             RuledOut ruledOut => NoFindings(context) ?? Cite(ruledOut.EvidenceIds, context, cited),
+            Inconclusive { EvidenceIds: var ids } when ids is null || ids.Any(static id => id is null) => "Inconclusive has a null list or item.",
+            Inconclusive inconclusive => NoFindings(context) ?? Cite(inconclusive.EvidenceIds, context, cited),
             NotApplicable { Reason: var reason } when string.IsNullOrWhiteSpace(reason) => "NotApplicable has no reason.",
             _ => NoFindings(context),
         };

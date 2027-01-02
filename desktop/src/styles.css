@@ -71,6 +71,11 @@ td {
     white-space: nowrap;
 }
 
+/* A piece of a name that can be longer than a line of a narrow window, unless its box is as wide as what it holds. */
+.nowrap.long:not(:is(.react-aria-Button, .react-aria-ToggleButton, .react-aria-Tab, th, td) *) {
+    white-space: normal;
+}
+
 b,
 strong,
 th {
@@ -540,6 +545,8 @@ p.elapsed {
 /* Two classes, to win over the plain list's margins and padding. */
 .plain.chain {
     display: grid;
+    /* Not as wide as its longest word, such as a name on a button, which would widen the page. */
+    grid-template-columns: minmax(0, 1fr);
     gap: 0.5rem;
     margin-bottom: 1.5rem;
 }

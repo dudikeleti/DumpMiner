@@ -86,6 +86,25 @@ internal static class ILDecoder
     /// <param name="token">The token of the field or the method.</param>
     public static bool NextMember(ReadOnlySpan<byte> il, ref int offset, out int start, out OpCode opCode, out int token)
     {
+        while (NextToken(il, ref offset, out start, out opCode, out token))
+        {
+            if (opCode.OperandType is not OperandType.InlineTok)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>As <see cref="NextMember"/>, but finds <c>ldtoken</c> too, which names a type, a field or a method, as <c>typeof</c> does.</summary>
+    /// <param name="il">The IL.</param>
+    /// <param name="offset">Where to go on; afterwards, where the operation after the one found starts.</param>
+    /// <param name="start">Where the operation found starts.</param>
+    /// <param name="opCode">Its operation code.</param>
+    /// <param name="token">What it names.</param>
+    public static bool NextToken(ReadOnlySpan<byte> il, ref int offset, out int start, out OpCode opCode, out int token)
+    {
         while (offset < il.Length)
         {
             start = offset;
@@ -103,7 +122,7 @@ internal static class ILDecoder
 
             int operand = offset;
             offset += size;
-            if (opCode.OperandType is OperandType.InlineField or OperandType.InlineMethod)
+            if (opCode.OperandType is OperandType.InlineField or OperandType.InlineMethod or OperandType.InlineTok)
             {
                 token = BinaryPrimitives.ReadInt32LittleEndian(il[operand..]);
                 return true;

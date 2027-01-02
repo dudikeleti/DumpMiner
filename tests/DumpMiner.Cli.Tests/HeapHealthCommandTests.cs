@@ -162,22 +162,29 @@ public sealed class HeapHealthCommandTests
     }
 
     [Fact]
-    public void An_allocation_the_heap_could_not_commit_is_recorded_and_a_healthy_heap_records_none()
+    public void An_allocation_the_heap_could_not_commit_is_recorded()
     {
-        OutOfMemoryReport failed = Read(CorpusDump("loh-fragmentation-oom.net11.0"), "out-of-memory", AnalysisJsonContext.Default.OutOfMemoryReport);
-        OutOfMemoryReport healthy = Read(CorpusDump(Case), "out-of-memory", AnalysisJsonContext.Default.OutOfMemoryReport);
-        var (_, markdown, _) = Run("out-of-memory", CorpusDump("loh-fragmentation-oom.net11.0"));
+        string dump = CorpusDump("loh-fragmentation-oom.net11.0");
+        OutOfMemoryReport failed = Read(dump, "out-of-memory", AnalysisJsonContext.Default.OutOfMemoryReport);
+        var (_, markdown, _) = Run("out-of-memory", dump);
 
         OutOfMemoryRecord record = Assert.Single(failed.Records);
         // The runtime records no failure to get memory here, so it leaves the heap unrecorded; the 24 MiB array's size
         // says it was for the large object heap.
         Assert.Equal((OomReason.CantCommit, OomFailure.None, null), (record.Reason, record.Failure, record.LargeObjectHeap));
         Assert.True(record.AllocationBytes >= OutOfMemoryRecord.LargeObjectHeapThreshold);
-        Assert.Equal((AnalysisStatus.Complete, 1), (healthy.Status, healthy.Heaps));
-        Assert.Empty(healthy.Records);
         Assert.Contains("- Reason (cant commit): Didn't have enough memory to commit", markdown, StringComparison.Ordinal);
         Assert.Contains("on a heap the runtime did not record (by its size, the large object heap,", markdown, StringComparison.Ordinal);
         Assert.DoesNotContain("small object heap", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_healthy_heap_records_no_failed_allocation()
+    {
+        OutOfMemoryReport healthy = Read(CorpusDump(Case), "out-of-memory", AnalysisJsonContext.Default.OutOfMemoryReport);
+
+        Assert.Equal((AnalysisStatus.Complete, 1), (healthy.Status, healthy.Heaps));
+        Assert.Empty(healthy.Records);
     }
 
     [Theory]

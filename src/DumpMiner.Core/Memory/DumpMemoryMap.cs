@@ -51,7 +51,7 @@ internal enum RegionProtection
 /// <param name="Backing">What backs it.</param>
 /// <param name="AllocationBase">The start of the allocation the region belongs to, or the region's own start when unknown.</param>
 /// <param name="File">The mapped file, when the dump names it.</param>
-/// <param name="Protection">What code may do with its memory, when the dump records it: a minidump's memory information, or an ELF core's segment flags.</param>
+/// <param name="Protection">What code may do with its memory, when the dump records it: a minidump's memory information, or an ELF core's segment flags. Null when it does not.</param>
 internal readonly record struct MapRegion(AddressRange Range, bool Committed, RegionBacking Backing, ulong AllocationBase, string? File, RegionProtection? Protection = null);
 
 /// <summary>The CPU time a thread used, as the dump file records it.</summary>
@@ -96,6 +96,8 @@ internal sealed class DumpMemoryMap
     /// <summary>Offset of fs_base in a 64-bit x64 elf_prstatus: pr_reg starts at 112, and fs_base is its 22nd register.</summary>
     private const int StatusThreadPointer = 112 + (21 * 8);
 
+    // What the runtime names the memory that it maps twice, once to run and once to write.
+    private const string DoubleMapped = "/memfd:doublemapper";
     private const int MaxIndexBytes = 256 * 1024 * 1024;
     private const ulong DefaultPageSize = 0x1000;
     private const ulong MachOArm64PageSize = 0x4000;
@@ -113,7 +115,8 @@ internal sealed class DumpMemoryMap
         ulong pageSize = DefaultPageSize,
         ulong? kernelImage = null,
         IEnumerable<(ulong Start, ulong End)>? held = null,
-        IReadOnlyDictionary<uint, ThreadCpuTime>? threadTimes = null)
+        IReadOnlyDictionary<uint, ThreadCpuTime>? threadTimes = null,
+        bool protectionIsOfRangeStart = false)
     {
         Source = source;
         Regions = Disjoint(regions);
@@ -124,6 +127,7 @@ internal sealed class DumpMemoryMap
         PageSize = pageSize;
         KernelImage = kernelImage;
         ThreadTimes = threadTimes ?? ReadOnlyDictionary<uint, ThreadCpuTime>.Empty;
+        ProtectionIsOfRangeStart = protectionIsOfRangeStart;
     }
 
     public MemoryMapKind Source { get; }
@@ -199,6 +203,13 @@ internal sealed class DumpMemoryMap
     /// <c>clock_gettime</c> without entering the kernel, as an ELF core's auxiliary vector records it; null when none does.
     /// </summary>
     public ulong? KernelImage { get; }
+
+    /// <summary>
+    /// Whether a region's protection can be that of a page before it. createdump, which writes the .NET runtime's dumps on
+    /// Linux, copies ranges of pages and gives each the protection of its first page, whatever the others have: for the
+    /// code a thread runs the first is the page before, and where that one is not mapped, it writes <c>rwx</c>.
+    /// </summary>
+    public bool ProtectionIsOfRangeStart { get; }
 
     /// <summary>Whether the description includes reserved (uncommitted) regions.</summary>
     public bool KnowsReserved => Source == MemoryMapKind.MinidumpMemoryInfo;
@@ -429,7 +440,8 @@ internal sealed class DumpMemoryMap
         int entryBytes = BinaryPrimitives.ReadUInt16LittleEndian(header[54..]);
         Require(entryBytes >= DumpFormat.ElfProgramHeaderSize);
         byte[] table = ReadBytes(file, Offset(BinaryPrimitives.ReadUInt64LittleEndian(header[32..])), count * entryBytes);
-        var loads = new List<(AddressRange Range, bool Accessible, RegionProtection Protection)>();
+        var loads = new List<(AddressRange Range, bool Accessible, RegionProtection? Protection)>();
+        bool whole = true;
         var files = new List<(AddressRange Range, string Name)>();
         Dictionary<uint, ulong>? threadPointers = BinaryPrimitives.ReadUInt16LittleEndian(header[18..]) == MachineX64 ? [] : null;
         ulong? pageSize = null;
@@ -446,11 +458,11 @@ internal sealed class DumpMemoryMap
             ulong memorySize = BinaryPrimitives.ReadUInt64LittleEndian(p[40..]);
             if (type == DumpFormat.ElfLoad && memorySize > 0 && memorySize <= ulong.MaxValue - address)
             {
-                // p_flags: PF_X 1, PF_W 2, PF_R 4.
-                uint flags = BinaryPrimitives.ReadUInt32LittleEndian(p[4..]);
-                RegionProtection protection = ((flags & 4) != 0 ? RegionProtection.Read : 0) | ((flags & 2) != 0 ? RegionProtection.Write : 0) | ((flags & 1) != 0 ? RegionProtection.Execute : 0);
-                loads.Add((new(address, address + memorySize), flags != 0, protection));
-                held.Add((address, address + Math.Min(memorySize, BinaryPrimitives.ReadUInt64LittleEndian(p[32..]))));
+                RegionProtection protection = ElfProtection(BinaryPrimitives.ReadUInt32LittleEndian(p[4..]));
+                ulong fileSize = BinaryPrimitives.ReadUInt64LittleEndian(p[32..]);
+                loads.Add((new(address, address + memorySize), protection != RegionProtection.None, protection));
+                held.Add((address, address + Math.Min(memorySize, fileSize)));
+                whole &= fileSize >= memorySize;
             }
             else if (type == DumpFormat.ElfNote)
             {
@@ -459,10 +471,23 @@ internal sealed class DumpMemoryMap
             }
         }
 
+        // createdump writes only pages it could read, so all of its segments are whole; a kernel-written core also lists
+        // memory it leaves out. createdump marks a range with the access of the page it starts in, and for the code a
+        // thread runs that is the page before. So its segment without access is memory in use, which follows a page that
+        // is only reserved, and what may be done with it is not known.
+        if (whole)
+        {
+            loads = loads.ConvertAll(static l => l.Accessible ? l : (l.Range, Accessible: true, Protection: null));
+        }
+
         // A kernel-written core also lists the reserved (no access) mappings, such as the gaps a shared library leaves
         // between its segments, which are file mappings too. The rest of a file mapping is committed and backed by
         // the file; a loaded segment outside every file mapping is private memory.
-        AddressRanges reserved = AddressRanges.From(loads.Where(static l => !l.Accessible).Select(static l => l.Range));
+        // The runtime reserves more of the memory that it maps twice, for its code, than it uses, and up to .NET 8
+        // createdump lists all of that as file mappings: no file holds what it did not write of them.
+        AddressRanges reserved = whole
+            ? AddressRanges.From(files.Where(static f => f.Name.StartsWith(DoubleMapped, StringComparison.Ordinal)).Select(static f => f.Range)).Subtract(AddressRanges.From(loads.Select(static l => l.Range)))
+            : AddressRanges.From(loads.Where(static l => !l.Accessible).Select(static l => l.Range));
         AddressRanges mapped = AddressRanges.From(files.Select(static f => f.Range)).Subtract(reserved);
         var regions = new List<MapRegion>();
         int cursor = 0;
@@ -499,8 +524,12 @@ internal sealed class DumpMemoryMap
             times = used.ToDictionary(static t => t.Key, static t => new ThreadCpuTime(t.Value, Started: null));
         }
 
-        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, kernelImage: kernelImage, held: held, threadTimes: times);
+        return new DumpMemoryMap(MemoryMapKind.ElfCore, regions, savedRanges: null, threadPointers: threadPointers, pageSize: pageSize ?? DefaultPageSize, kernelImage: kernelImage, held: held, threadTimes: times, protectionIsOfRangeStart: whole);
     }
+
+    /// <summary>What the flags of an ELF segment (<c>p_flags</c>) let code do: PF_X is 1, PF_W is 2 and PF_R is 4.</summary>
+    internal static RegionProtection ElfProtection(uint flags) =>
+        ((flags & 4) != 0 ? RegionProtection.Read : 0) | ((flags & 2) != 0 ? RegionProtection.Write : 0) | ((flags & 1) != 0 ? RegionProtection.Execute : 0);
 
     /// <summary>
     /// Reads NT_FILE (count, page size, count × (start, end, page offset), then count NUL-terminated names), each

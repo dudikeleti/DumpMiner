@@ -469,6 +469,39 @@ internal static class TenantBilling
     }
 }
 
+#pragma warning disable CS0649 // The fields that stay zero.
+
+/// <summary>The fields of a connection pool of .NET 6 to 8, which the corpus's runtimes lay out in another way.</summary>
+internal sealed class EarlierPool(string use, int connections = 0, int idle = 0, object? http3 = null)
+{
+    public readonly string Use = use;
+    public readonly List<object> _availableHttp11Connections = [.. Enumerable.Range(0, idle).Select(static _ => new object())];
+    public readonly int _associatedHttp11ConnectionCount = connections;
+    public readonly int _pendingHttp11ConnectionCount;
+    public readonly int _associatedHttp2ConnectionCount;
+    public readonly bool _pendingHttp2Connection;
+    public readonly object? _http3Connection = http3;
+}
+
+/// <summary>The fields of a handler's settings on .NET 6 and 7, whose TLS options have no certificate context.</summary>
+internal sealed class EarlierSettings(X509Certificate2 certificate)
+{
+    public readonly X509Certificate2 Certificate = certificate;
+    public readonly ICredentials? _credentials;
+    public readonly EarlierSslOptions _sslOptions = EarlierSslOptions.With(certificate);
+}
+
+#pragma warning restore CS0649
+
+internal sealed class EarlierSslOptions
+{
+    public LocalCertificateSelectionCallback? LocalCertificateSelectionCallback { get; init; }
+
+    public X509CertificateCollection? ClientCertificates { get; init; }
+
+    public static EarlierSslOptions With(X509Certificate2 certificate) => new() { ClientCertificates = new X509CertificateCollection((X509Certificate[])[certificate]) };
+}
+
 /// <summary>Uploads a report to the billing service, with a new HttpClient each time: the defect, but done only a few times.</summary>
 internal static class ReportUploader
 {

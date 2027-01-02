@@ -275,7 +275,7 @@ describe('ThreadsView', () => {
         // A DateTime reads as its date; the field it keeps it in is for Expert.
         expect(shown).toContain('startedAtDateTime2021-07-11 00:43:19.1684096 UTC');
         expect(shown).not.toContain('_dateData');
-        expect(shown).toContain('feedecimalnot kept hereNot kept here: optimized code keeps a variable only while it still needs it.');
+        expect(shown).toContain('feedecimalno location recordedNo location recorded: the JIT compiler did not record where the variable is at this point.');
         expect(shown).toContain('V_0 and V_1 have no name: the compiler made them for itself, and the PDB names only the source’s variables.');
         expect(shown).not.toContain('Where it lives');
         // The frame outside the user's code: its button would say what it holds; this one holds no arguments and its locals were not read.
@@ -347,7 +347,7 @@ describe('ThreadsView', () => {
         );
 
         const [, , , startedAt, fee] = locals as [FrameVariable, FrameVariable, FrameVariable, FrameVariable, FrameVariable];
-        expect(whereItLives(fee)).toBe('nowhere here');
+        expect(whereItLives(fee)).toBe('not recorded');
         expect(whereItLives({ ...startedAt, home: null })).toBe('more than one place');
         const inRegisters = { ...startedAt, home: null, inRegister: true, fields: null };
         const generic = { ...startedAt, type: 'System.Collections.Generic.KeyValuePair<System.String, System.Int32>', fields: null };
@@ -415,6 +415,9 @@ describe('ThreadsView', () => {
         );
         expect(unwindNoteWords('no-caller-registers')).toBe(
             'The native frames past this one are not shown: native code called it; the runtime kept no record of the caller’s registers, and DumpMiner reads unwind information only for precompiled methods.',
+        );
+        expect(unwindNoteWords('caller-memory-missing')).toBe(
+            'This is not where the thread started. The frames past this one are not shown: the dump lacks what .NET needs to find them, such as what it keeps about the caller’s code.',
         );
         expect(unwindNoteWords('from-a-newer-engine')).toBe('The native frames past this one are not shown: native unwinding could not go on.');
         expect(foundByWords('from-a-newer-engine')).toBe('found by native unwinding');
@@ -521,6 +524,13 @@ describe('ThreadsView', () => {
         const { text } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack });
         const shown = text(<ThreadsView thread={5} />);
         expect(shown).toContain('Thread 5 · finalizer. It had ended when the dump was written; its ID was not yet reused.');
+        // A thread that has not started is in the runtime's list as well.
+        const row = { ...goldenStack.threadDetails, name: null, roles: [], isAlive: false, stateFlags: ['background', 'unstarted', 'clr-owns'] };
+        const { text: early } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], {
+            ...GOLDEN,
+            stack: { ...stack, thread: { ...stack.thread, isFinalizer: false }, threadDetails: row },
+        });
+        expect(early(<ThreadsView thread={5} />)).toContain('Thread 5. It had not started when the dump was written.');
         // Without the thread's row, the runtime's flags still name the finalizer.
         const { text: older } = await explorer([ask.threads(), ask.locks(), ask.stack(5)], { ...GOLDEN, stack: { ...stack, threadDetails: null } });
         expect(older(<ThreadsView thread={5} />)).toContain('Thread 5, the thread that runs finalizers. It had ended');
@@ -1729,6 +1739,29 @@ describe('HeapView', () => {
         expect(shown).toContain('passes through the PriceBoard at 0x7f3a29c0a010: freeing that object frees this one too.');
     });
 
+    it('calls an object that no root reaches in a damaged dump neither garbage nor kept', async () => {
+        const damaged = { status: 'partial', reasonCode: 'dump-damaged' } as const;
+        const place = { kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 } as const;
+        const answers = {
+            ...GOLDEN,
+            object: ({ retained }: { retained?: boolean }) =>
+                Promise.resolve(retained === true ? { ...goldenObject, ...damaged, retained: null } : goldenObject),
+            roots: { ...goldenRoots, ...damaged, live: null, roots: { ...goldenRoots.roots, total: 0, items: [], truncated: false } },
+        };
+        const { text } = await explorer(
+            [ask.object('0x7f3a29c0b088'), ask.object('0x7f3a29c0b088', 0, undefined, true), ask.roots('0x7f3a29c0b088'), ask.referrers('0x7f3a29c0b088')],
+            answers,
+        );
+        for (const shown of [text(<HeapView place={place} />), text(<HeapView place={{ ...place, graph: true }} />)]) {
+            expect(shown).toContain('No root reaches it in what is left of the dump. What kept it alive can be in the lost part.');
+            expect(shown).not.toContain('it is garbage');
+        }
+
+        const shown = text(<HeapView place={place} />);
+        expect(shown.split('Partly read: part of the dump is damaged.')).toHaveLength(3);
+        expect(shown).toContain('Copy the dump file again from where it was written, and open the copy.');
+    });
+
     it("saves an object's memory into a folder typed in a browser, and says what it wrote", async () => {
         const { render, session } = await explorer([ask.object('0x7f3a29c0b088')]);
         const shown = textOf(render(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />));
@@ -2089,6 +2122,36 @@ describe('HeapView', () => {
         expect(textOf(render(<HeapView place={{ kind: 'exceptions', skip: 0 }} />))).toContain('System.NullReferenceException11');
     });
 
+    it('names the method that threw an exception first when .NET kept that stack as text', async () => {
+        const listed = structuredClone(goldenExceptions);
+        const [thrown, atStart] = listed.exceptions.items as unknown as Parameters<typeof exceptionsSummary>[0];
+        Object.assign(thrown ?? {}, { keptThrowSite: 'Shop.Tariffs.Read' });
+        Object.assign(atStart ?? {}, { keptThrowSite: 'Shop.Quotas.Read', type: 'System.FormatException' });
+        const { text } = await explorer([ask.exceptions(0)], { ...GOLDEN, exceptions: listed });
+        const shown = text(<HeapView place={{ kind: 'exceptions', skip: 0 }} />);
+        expect(shown).toContain('Tariffs.Read, then again in OrderService.Apply');
+        expect(shown).toContain('Quotas.Read');
+        expect(shown).not.toContain('never thrown');
+        // It was thrown, so it is not one that the runtime made at start.
+        expect(exceptionsSummary(listed.exceptions.items as unknown as Parameters<typeof exceptionsSummary>[0], true)).toContain(
+            '1 was thrown before the dump',
+        );
+    });
+
+    it('shows the kept stack of an exception object and how many exceptions it holds', async () => {
+        const thrown = (goldenAnalysis.evidence.E6 as unknown as { exception: NonNullable<ObjectReport['exception']> }).exception;
+        const object = {
+            ...structuredClone(goldenObject),
+            exception: { ...thrown, frames: [], frameCount: 0, keptStack: thrown.innerException?.keptStack, innerExceptionCount: 3 },
+        };
+        const { text } = await explorer([ask.object('0x7f3a29c0b088')], { ...GOLDEN, object });
+        const shown = text(<HeapView place={{ kind: 'object', address: '0x7f3a29c0b088', elementOffset: 0 }} />);
+        expect(shown).toContain('Where it was thrownIts stack, as text');
+        expect(shown).toContain(thrown.innerException?.keptStack?.lines[0]);
+        expect(shown).not.toContain('It was never thrown');
+        expect(shown).toContain('It holds 3 exceptions. Here is the first');
+    });
+
     it('sums up the exceptions: being thrown, thrown before, and the ones the runtime made at start', () => {
         const items = structuredClone(goldenExceptions.exceptions.items) as unknown as Parameters<typeof exceptionsSummary>[0];
         const atStart = items.find((i) => i.thread === null);
@@ -2096,6 +2159,11 @@ describe('HeapView', () => {
         const before = { ...items[0], thread: null, live: false } as (typeof items)[number];
         expect(exceptionsSummary([...items, before], true)).toBe(
             '1 is being thrown (NullReferenceException), by thread 4. 1 was thrown before the dump: 0 still referenced. 1 was never thrown: the runtime makes it at start, to have it ready.',
+        );
+        // The exception of a stack overflow is one the runtime made at start, with no stack, and is being thrown.
+        const overflow = { ...atStart, type: 'System.StackOverflowException', thread: items.find((i) => i.thread !== null)?.thread } as (typeof items)[number];
+        expect(exceptionsSummary([overflow, ...items.filter((i) => i.thread === null)], true)).toBe(
+            '1 is being thrown (StackOverflowException), by thread 4. 1 was never thrown: the runtime makes it at start, to have it ready.',
         );
     });
 
@@ -2336,7 +2404,7 @@ describe('Reproduction', () => {
         expect(shown).toContain('The dump’s exception: DivideByZeroException, “Attempted to divide by zero.”.');
         expect(shown).toContain('2 frames of your program, the innermost first:');
         expect(shown).toContain(
-            'Arguments: this not held by the dump, guessed as 0x7f894dc05028; order not held by the dump, guessed as 0x7f894dc05098 of 2 candidates.',
+            'Arguments: this not read from the dump, guessed as 0x7f894dc05028; order not read from the dump, guessed as 0x7f894dc05098 of 2 candidates.',
         );
         expect(shown).toContain('Threw the dump’s exception againWith the fixed build: Returned without throwingFrame 1 ');
         // Where each frame is in its IL, and the tier of its code, are for the expert.

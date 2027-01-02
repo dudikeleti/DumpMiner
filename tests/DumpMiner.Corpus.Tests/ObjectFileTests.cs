@@ -28,9 +28,11 @@ public sealed class ObjectFileTests : IDisposable
         int pointerSize = session.Runtime.DataTarget.DataReader.PointerSize;
         ClrObject[] objects = [.. heap.EnumerateObjects().Where(o => o is { IsValid: true, IsFree: false, Type: not null })];
 
-        // The longest string, the largest array of bytes or characters, and an object with fields.
+        // The longest string, the largest array of bytes or characters, and an object with fields. An array that the dump
+        // lacks part of is not saved: macOS leaves memory out that the process never wrote, as in a web server's new buffer.
         ClrObject text = objects.Where(o => o.Type!.IsString).MaxBy(o => o.Size);
-        ClrObject buffer = objects.Where(o => o.Type!.DisplayName is "System.Byte[]" or "System.Char[]" && o.AsArray().Length > 0).MaxBy(o => o.Size);
+        ClrObject[] buffers = [.. objects.Where(o => o.Type!.DisplayName is "System.Byte[]" or "System.Char[]" && o.AsArray().Length > 0).OrderByDescending(o => o.Size)];
+        ClrObject buffer = buffers.First(o => Elements(o) is not null);
         ClrObject plain = objects.First(o => !o.Type!.IsString && !o.Type.IsArray && o.Type.Fields.Length > 1);
 
         SavedObject savedText = Save(session, text, raw: false);
@@ -40,12 +42,14 @@ public sealed class ObjectFileTests : IDisposable
         Assert.Equal(new FileInfo(savedText.Path).Length, savedText.Bytes);
 
         SavedObject savedBuffer = Save(session, buffer, raw: false);
-        ClrArray array = buffer.AsArray();
-        byte[] elements = buffer.Type!.DisplayName == "System.Byte[]"
-            ? array.ReadValues<byte>(0, array.Length)!
-            : MemoryMarshal.AsBytes(array.ReadValues<char>(0, array.Length)!.AsSpan()).ToArray();
         Assert.Equal(SavedContent.Elements, savedBuffer.Content);
-        Assert.Equal(elements, File.ReadAllBytes(savedBuffer.Path));
+        Assert.Equal(Elements(buffer), File.ReadAllBytes(savedBuffer.Path));
+        if (buffers[0] != buffer)
+        {
+            string[] saved = Directory.GetFiles(_folder.FullName);
+            Assert.Throws<InvalidDataException>(() => Save(session, buffers[0], raw: false));
+            Assert.Equal(saved, Directory.GetFiles(_folder.FullName));
+        }
 
         // The memory of an object, and of the string with raw: the header word, the method table, then the rest.
         foreach ((ClrObject obj, bool raw) in new[] { (plain, false), (text, true) })
@@ -62,6 +66,15 @@ public sealed class ObjectFileTests : IDisposable
         byte[] before = File.ReadAllBytes(savedText.Path);
         Assert.Throws<ObjectSaveException>(() => ObjectReport.Read(session, plain.Address, new ObjectOptions { Save = new ObjectSave { Path = savedText.Path } }, TestContext.Current.CancellationToken));
         Assert.Equal(before, File.ReadAllBytes(savedText.Path));
+    }
+
+    // The bytes of an array's elements; null when the dump lacks part of them.
+    private static byte[]? Elements(ClrObject obj)
+    {
+        ClrArray array = obj.AsArray();
+        return obj.Type!.DisplayName == "System.Byte[]"
+            ? array.ReadValues<byte>(0, array.Length)
+            : array.ReadValues<char>(0, array.Length) is { } characters ? MemoryMarshal.AsBytes(characters.AsSpan()).ToArray() : null;
     }
 
     private SavedObject Save(DumpSession session, ClrObject obj, bool raw)

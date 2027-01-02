@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Reflection;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -14,7 +15,20 @@ namespace DumpMiner.Analysis;
 /// </summary>
 internal static class ClrDelegates
 {
+    /// <summary>Where a delegate keeps the address that code calls.</summary>
+    public const int MethodOffset = 24;
+
     private const string WrapperArray = "System.Delegate+Wrapper[]";
+
+    // .NET 11 put the object right before the address that code calls.
+    private const int FirstVersionWithTargetNextToMethod = 11;
+
+    /// <summary>
+    /// Where a delegate keeps the object that its method is called on, as code reads it; also when the dump does not hold the
+    /// type of a delegate.
+    /// </summary>
+    public static int TargetOffset(ClrRuntime runtime) => runtime.ClrInfo is { Flavor: ClrFlavor.Core } clr
+        && ObjectHeaders.MajorVersion(DumpSession.ProductVersion(clr.ModuleInfo.FileName), clr.Version) >= FirstVersionWithTargetNextToMethod ? 16 : 8;
 
     /// <summary>The fields that hold a delegate type's invocation list; null when the type is not a delegate.</summary>
     public static DelegateLayout? Layout(ClrType type)
@@ -62,7 +76,7 @@ internal static class ClrDelegates
         bool wrapped = list.Array.Type?.DisplayName == WrapperArray;
         for (int i = offset; i < list.Count; i++)
         {
-            yield return (i, wrapped ? array.GetStructValue(i).ReadObjectField("Value") : array.GetObjectValue(i));
+            yield return (i, wrapped ? array.ObjectIn(i, "Value") : array.GetObjectValue(i));
         }
     }
 
@@ -85,6 +99,14 @@ internal static class ClrDelegates
         ulong Pointer(string field) =>
             type.GetFieldByName(field) is { } f ? runtime.DataTarget.DataReader.ReadPointer(f.GetAddress(@delegate.Address)) : 0;
     }
+
+    /// <summary>
+    /// The type of the object that a delegate calls a method of, when a damaged dump lost the runtime's record of that method: the
+    /// delegate goes through the stub that calls to a method start with, but no method is found from there. Null for any other.
+    /// </summary>
+    public static ClrType? TypeOfLostMethod(ClrObject @delegate) =>
+        Method(@delegate) is null && DynamicMethodOf(@delegate).Method is null && Target(@delegate) is { Type: { } type }
+            && CodeAddresses(@delegate).Any(a => ClrCode.InPrecodeHeap(type.Heap.Runtime, a)) ? type : null;
 
     /// <summary>The code addresses a delegate that is not multicast holds: <c>_methodPtrAux</c>, then <c>_methodPtr</c>, each when set.</summary>
     public static IEnumerable<ulong> CodeAddresses(ClrObject @delegate)
@@ -138,14 +160,16 @@ internal static class ClrDelegates
             && recorded is { IsValid: true, Type.DisplayName: DynamicMethodType })
         {
             bool? isStatic = recorded.TryReadField("_attributes", out int attributes) ? ((MethodAttributes)attributes & MethodAttributes.Static) != 0 : null;
-            // Read as an object: ClrMD can describe the field without its type, as from a Windows dump of .NET 10, and
-            // ReadStringField then refuses it.
-            string? name = recorded.TryReadObjectField("_name", out ClrObject text) && text.Type?.IsString == true ? text.AsString(MaxDynamicMethodName) : null;
-            return (recorded, name, isStatic);
+            return (recorded, DynamicMethodName(recorded), isStatic);
         }
 
         return (null, null, null);
     }
+
+    /// <summary>The name that a <c>System.Reflection.Emit.DynamicMethod</c> keeps, at most <see cref="MaxDynamicMethodName"/> characters; null when it is not read.</summary>
+    // Read as an object: ClrMD can describe the field without its type, as from a Windows dump of .NET 10, and ReadStringField then refuses it.
+    internal static string? DynamicMethodName(ClrObject method) =>
+        method.TryReadObjectField("_name", out ClrObject text) && text.Type?.IsString == true ? text.AsString(MaxDynamicMethodName) : null;
 
     private const int MaxDynamicMethodName = 256;
     private const string DynamicMethodType = "System.Reflection.Emit.DynamicMethod";

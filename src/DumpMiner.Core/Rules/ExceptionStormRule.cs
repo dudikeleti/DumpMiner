@@ -73,7 +73,7 @@ internal sealed class ExceptionStormRule : IRule
 
             // A thrown exception's inner exception is part of its failure; one that code only wraps, as a faulted task
             // does in its AggregateException, still counts by itself.
-            if (exception.Inner is { } held && SiteOf(exception, dac) is not null)
+            if (exception.Held is { } held && SiteOf(exception, dac) is not null)
             {
                 inner.Add(held.Address);
             }
@@ -173,7 +173,7 @@ internal sealed class ExceptionStormRule : IRule
                 (0, _) => $"No {site.Type} thrown in {site.Method} is still referenced",
                 (_, 0) => stillReferenced,
                 (_, 1) => $"{stillReferenced}, 1 of them by thread {RuleSupport.Id(throwing[0].Thread)}, which is throwing it",
-                _ => $"{stillReferenced}, {Count(throwing.Count)} of them by threads {RuleSupport.List([.. throwing.Select(static t => RuleSupport.Id(t.Thread))])}, which are throwing them",
+                _ => $"{stillReferenced}, {Count(throwing.Count)} of them by threads {RuleSupport.Threads(throwing.Select(static t => t.Thread))}, which are throwing them",
             },
             Name = "live-exceptions",
             Value = referenced.Count,
@@ -185,7 +185,7 @@ internal sealed class ExceptionStormRule : IRule
             Exception = context.Describe(dropped[0]),
         });
 
-        int unscanned = heap.UnscannedThreads.Count;
+        int unscanned = heap.UnscannedStacks;
         Confidence dense = ConfidenceOf(dropped.Count, allocated);
         return context.CreateFinding(
             FindingRole.Cause,

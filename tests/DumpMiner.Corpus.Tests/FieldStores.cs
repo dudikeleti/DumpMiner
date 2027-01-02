@@ -37,7 +37,7 @@ internal sealed partial class FieldStores
             {
                 var place = (token, int.Parse(line.Groups["offset"].ValueSpan, NumberStyles.HexNumber, CultureInfo.InvariantCulture));
                 (string code, string operand) = (line.Groups["code"].Value, line.Groups["operand"].Value);
-                bool passes = code is "call" or "callvirt" or "newobj" && operand.Contains('&', StringComparison.Ordinal) && !operand.Contains("System.Threading.Volatile::Read", StringComparison.Ordinal);
+                bool passes = code is "call" or "callvirt" or "newobj" && operand.Contains('&', StringComparison.Ordinal) && !OnlyReads().IsMatch(operand);
                 if (code is "stfld" or "stsfld")
                 {
                     Field(operand).Certain.Add(place);
@@ -97,6 +97,10 @@ internal sealed partial class FieldStores
 
     [GeneratedRegex(@"^\s*IL_(?<offset>[0-9a-f]{4,}): (?<code>[\w.]+)(?: (?<operand>.*?))?\s*$", RegexOptions.Multiline)]
     private static partial Regex Operation();
+
+    // Before .NET 9 their parameter is "ref" too.
+    [GeneratedRegex(@"System\.Threading\.(Volatile|Interlocked)::Read\b")]
+    private static partial Regex OnlyReads();
 
     // The last parameter is "ref" or "out", and not "in".
     [GeneratedRegex(@"&\s*\)\s*$")]

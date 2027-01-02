@@ -31,7 +31,7 @@ public sealed class VariableShapes : ShapeSet
         Null(nameof(EachOfNullList), () => EachOfNullList(new Node()), Field("Node.List").AsKey()),
         Null(nameof(EachOfArray), () => EachOfArray(Node.Full()), Local("item"), Element("Node.Nodes[0]").AsKey()),
         Null(nameof(EachOfList), () => EachOfList(Node.Full()), Local("item"), Element("Node.List[1]").AsKey()),
-        Null(nameof(EachOfInterface), () => EachOfInterface(Node.Full().List), Local("item"), Element("Node.List[1]").Or(Return("System.Collections.Generic.IEnumerator<T>.get_Current")).AsKey()),
+        Null(nameof(EachOfInterface), () => EachOfInterface(Node.Full().List), Local("item"), Element("Node.List[1]").Or(ValueSource.Element("nodes[1]"), Return("System.Collections.Generic.IEnumerator<T>.get_Current")).AsKey()),
         Null(nameof(EachOfDictionary), () => EachOfDictionary(new() { ["a"] = "x", ["b"] = null }), Local("pair"), Field("System.Collections.Generic.KeyValuePair<TKey, TValue>.Value").Or(Return("System.Collections.Generic.KeyValuePair<TKey, TValue>.get_Value")).AsKey()),
         Null(nameof(EachOfNullString), () => EachOfNullString(new Line()), Local("text"), Field("Line.Note").AsKey()),
         Null(nameof(SecondRound), () => SecondRound(new Node { Nodes = [new Node { Name = "a" }, null, new Node()] }), Local("item"), Element("Node.Nodes[1]").AsKey()),

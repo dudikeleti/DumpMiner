@@ -12,6 +12,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Native;
 using DumpMiner.Rules;
 using DumpMiner.Symbols;
 using Microsoft.Diagnostics.Runtime;
@@ -31,9 +32,10 @@ public sealed class CorpusLabelTests
     [
         "unhandled-exception", "exception-in-flight", "deadlock", "lock-contention", "sync-over-async", "thread-pool-starvation",
         "memory-leak", "memory-growth", "large-retention", "blocked-finalizer", "finalizer-backlog", "loh-fragmentation",
-        "native-memory", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
+        "native-memory", "repeated-assembly", "unobserved-task-exception", "timer-leak", "http-client-misuse", "async-hang", "excessive-threads",
         "exception-storm",
         "high-cpu",
+        "hash-collisions",
         "fatal-error",
         "invalid-il",
         "missing-value",
@@ -138,7 +140,7 @@ public sealed class CorpusLabelTests
     }
 
     private static bool RunsCorpusCode(ClrThread thread) =>
-        thread.EnumerateStackTrace().Any(f => f.Method?.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
+        ThreadWalk.Frames(thread).Any(f => f.Method?.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
 
     [Theory]
     [MemberData(nameof(Variants))]
@@ -168,12 +170,14 @@ public sealed class CorpusLabelTests
         }
 
         // .NET still lists the heap's segments in a minidump; what is missing is the objects in them. A few heap
-        // pages can still be there, so a heap walk may find a handful of objects (one of 5,025 in slow-finalizer).
+        // pages can still be there, so a heap walk may find a handful of objects (one of 5,025 in slow-finalizer), and one page
+        // of 16 KB on a Mac can hold more than a tenth of a small scenario's (303 of 2,261 in finalizer-socket-answer).
         using var full = corpusCase.Open();
         using var mini = corpusCase.Open(variant.Path);
-        int inFull = ScenarioObjects(full);
-        int inMini = ScenarioObjects(mini);
-        Assert.True(inFull > 0 && inMini * 10 <= inFull, $"Scenario objects: {inMini} in the minidump, {inFull} in the full dump.");
+        int inFull = ScenarioObjects(full).Count();
+        ulong[] inMini = [.. ScenarioObjects(mini)];
+        int pages = inMini.DistinctBy(static o => o / (ulong)Environment.SystemPageSize).Count();
+        Assert.True(inFull > 0 && (inMini.Length * 10 <= inFull || pages == 1), $"Scenario objects: {inMini.Length} on {pages} pages in the minidump, {inFull} in the full dump.");
     }
 
     /// <summary>The thread pool's workers: its threads, without the ones it runs for itself, which never run a work item.</summary>
@@ -184,8 +188,8 @@ public sealed class CorpusLabelTests
                 or "System.Threading.PortableThreadPool+WaitThread.WaitThreadStart" or "System.Threading.PortableThreadPool+IOCompletionPoller.Poll")),
     ];
 
-    private static int ScenarioObjects(OpenDump dump) =>
-        dump.Heap.EnumerateObjects().Count(o => o.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true);
+    private static IEnumerable<ulong> ScenarioObjects(OpenDump dump) =>
+        dump.Heap.EnumerateObjects().Where(static o => o.Type?.DisplayName?.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal) == true).Select(static o => o.Address);
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -284,10 +288,56 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "missing-library-crash":
+            case "missing-library-text-crash":
+            case "missing-library-expression-crash":
+            case "wrong-cast-crash":
+            case "missing-assembly-crash":
             case "unhandled-exception":
                 {
                     var thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
                     AssertException(thread.CurrentException, facts);
+                    break;
+                }
+
+            case "static-constructor-crash":
+            case "failed-tasks-crash":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    ClrException? cause = AssertException(thread.CurrentException, facts).Inner;
+                    Assert.Equal(facts["cause"]!["exceptionType"]!.GetValue<string>(), cause?.Type.DisplayName);
+                    ClrObject inner = dump.Runtime.Heap.GetObject(cause!.Address);
+                    string method = facts["cause"]!["throwingMethod"]!.GetValue<string>();
+                    if (cause.StackTrace.Length == 0)
+                    {
+                        string? kept = inner.ReadStringField("_remoteStackTraceString", maxLength: 16_384);
+                        Assert.Equal(facts["cause"]!["stackTrace"]!.GetValue<string>().Trim(), kept?.Trim());
+                        Assert.Contains($"at {method}(", kept, StringComparison.Ordinal);
+                    }
+                    else
+                    {
+                        Assert.Contains(method, OpenDump.Frames(cause.StackTrace));
+                    }
+
+                    if (facts["innerExceptions"]?.GetValue<int>() is { } several)
+                    {
+                        ClrArray failures = dump.Runtime.Heap.GetObject(thread.CurrentException!.Address).ReadObjectField("_innerExceptions").AsArray();
+                        Assert.Equal((several, cause.Address), (failures.Length, failures.GetObjectValue(0).Address));
+                    }
+
+                    break;
+                }
+
+            case "logged-exceptions":
+                {
+                    // ExceptionStackTests compares the stacks with what the program saw.
+                    ClrObject[] exceptions = [.. dump.Runtime.Heap.EnumerateObjects().Where(static o => o.IsException)];
+                    foreach (JsonNode? logged in facts["exceptions"]!.AsArray())
+                    {
+                        string? innerType = logged!["inner"]?["type"]!.GetValue<string>();
+                        Assert.Single(exceptions, o => o.Type!.DisplayName == logged["type"]!.GetValue<string>() && o.AsException()?.Inner?.Type.DisplayName == innerType && (logged["stackTrace"] is null) != ExceptionStack.Frames(o.AsException()!).Any());
+                    }
+
                     break;
                 }
 
@@ -332,10 +382,11 @@ public sealed class CorpusLabelTests
                     Assert.Equal("System.ExecutionEngineException", error?.Type.DisplayName);
                     Assert.Equal(facts["innerExceptionType"]!.GetValue<string>(), error!.Inner?.Type.DisplayName);
 
-                    // Environment.FailFast pins the message while it hands it to the runtime.
+                    // Environment.FailFast pins the message while it hands it to the runtime. Up to .NET 8 it is code of the
+                    // runtime, which keeps the message in a frame of its own.
                     Assert.Contains(
                         thread.EnumerateStackRoots(),
-                        r => r is { IsPinned: true, StackFrame.Method.Name: "FailFast", Object: { IsValid: true, Type.IsString: true } text } && text.AsString() == facts["message"]!.GetValue<string>());
+                        r => r is { StackFrame.Method.Name: "FailFast", Object: { IsValid: true, Type.IsString: true } text } && r.IsPinned == dump.RuntimeMajorVersion >= 9 && text.AsString() == facts["message"]!.GetValue<string>());
                     AssertSignal(corpusCase, thread, signal: 6);
                     break;
                 }
@@ -343,7 +394,7 @@ public sealed class CorpusLabelTests
             case "native-crash":
                 {
                     ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
-                    ClrStackFrame[] stack = [.. thread.EnumerateStackTrace()];
+                    ClrStackFrame[] stack = [.. ThreadWalk.Frames(thread)];
                     int managed = Array.FindIndex(stack, f => f.Kind == ClrStackFrameKind.ManagedMethod);
                     Assert.Equal(facts["caller"]!.GetValue<string>(), OpenDump.SourceName(stack[managed].Method!));
 
@@ -356,6 +407,106 @@ public sealed class CorpusLabelTests
                     }
 
                     AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
+                    break;
+                }
+
+            case "fail-fast-in-catch":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                    Assert.Equal("System.Environment.FailFast", frames[0]);
+                    Assert.Equal(facts["caller"]!.GetValue<string>(), frames.First(f => f != "System.Environment.FailFast"));
+
+                    // Up to .NET 10 the thread holds the runtime's own exception, with the one given inside; from .NET 11 on
+                    // it still holds the one it caught.
+                    ClrException? held = thread.CurrentException;
+                    Assert.Equal(facts["innerExceptionType"]!.GetValue<string>(), held?.Type.DisplayName == "System.ExecutionEngineException" ? held.Inner?.Type.DisplayName : held?.Type.DisplayName);
+                    AssertSignal(corpusCase, thread, signal: 6);
+                    break;
+                }
+
+            case "native-crash-in-catch":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                    Assert.Contains(facts["caller"]!.GetValue<string>(), frames);
+                    Assert.Contains("DumpMiner.Corpus.Scenarios.Uploads.PhotoStore.WritePhoto", frames);
+                    Assert.Equal(facts["caughtExceptionType"]!.GetValue<string>(), thread.CurrentException?.Type.DisplayName);
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]!.GetValue<int>());
+                    break;
+                }
+
+            case "data-run-as-code":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Equal(facts["caller"]!.GetValue<string>(), OpenDump.Frames(thread)[0]);
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
+                    if (!OnWindows(corpusCase))
+                    {
+                        // The kernel says that the memory is mapped, but not for this access.
+                        CrashRecord crash = CrashRecord.Read(corpusCase.DumpPath);
+                        Assert.Equal((2, facts["faultAddress"]!.GetValue<string>()), (crash.SignalCode, $"0x{crash.FaultAddress:x}"));
+                    }
+
+                    break;
+                }
+
+            case "null-callback":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(facts["caller"]!.GetValue<string>(), OpenDump.Frames(thread));
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
+                    if (!OnWindows(corpusCase))
+                    {
+                        Assert.Equal(0ul, CrashRecord.Read(corpusCase.DumpPath).FaultAddress);
+                    }
+
+                    break;
+                }
+
+            case "damaged-reference":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    if (!OnWindows(corpusCase))
+                    {
+                        // The runtime faulted in its own code, so no managed exception was thrown.
+                        Assert.Null(thread.CurrentException);
+                    }
+
+                    AssertSignal(corpusCase, thread, signal: facts["signal"]?.GetValue<int>() ?? 0);
+                    break;
+                }
+
+            case "rethrown-exception":
+                {
+                    ClrThread thread = dump.Thread(facts["thread"]!["managedThreadId"]!.GetValue<int>());
+                    AssertException(thread.CurrentException, facts);
+
+                    // The method that throws the exception again is on the stack twice: its catch block, and the frame it is of.
+                    Assert.Equal(2, OpenDump.Frames(thread).Count(f => f == facts["rethrowingMethod"]!.GetValue<string>()));
+                    break;
+                }
+
+            case "exceptions-being-handled":
+                {
+                    foreach (JsonNode? group in new[] { facts["filtered"], facts["disposing"], facts["thrown"] })
+                    {
+                        string throwing = group!["throwingMethod"]!.GetValue<string>();
+                        string handling = group["handlingMethod"]!.GetValue<string>();
+                        Assert.All(group["managedThreadIds"]!.AsArray(), id =>
+                        {
+                            ClrThread thread = dump.Thread(id!.GetValue<int>());
+                            ClrException exception = Assert.IsType<ClrException>(thread.CurrentException);
+                            Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Type.DisplayName);
+                            Assert.Equal([throwing, handling], OpenDump.Frames(exception.StackTrace).Take(2));
+
+                            // A handler runs above the frame that threw. The two calls of Fetch are below it, and the first is in its
+                            // catch block, for the exception before this one.
+                            string[] frames = [.. OpenDump.Frames(thread)];
+                            Assert.Equal(group == facts["thrown"], Array.IndexOf(frames, handling) > Array.IndexOf(frames, throwing));
+                        });
+                    }
+
                     break;
                 }
 
@@ -485,9 +636,14 @@ public sealed class CorpusLabelTests
                 {
                     AssertDeadlock(dump, facts);
                     string lockType = facts["lockType"]!.GetValue<string>();
-                    ClrArray locks = dump.StaticObject(facts["holder"]!.GetValue<string>()).AsArray();
-                    Assert.Equal(2, locks.Length);
-                    Assert.All(Enumerable.Range(0, locks.Length), i => Assert.Equal(lockType, locks.GetObjectValue(i).Type?.DisplayName));
+                    Assert.Equal(2, dump.Objects(lockType).Count());
+                    // Before .NET 9, ClrMD does not find the static fields of a type that the process made.
+                    if (dump.RuntimeMajorVersion >= 9)
+                    {
+                        ClrArray locks = dump.StaticObject(facts["holder"]!.GetValue<string>()).AsArray();
+                        Assert.Equal(2, locks.Length);
+                        Assert.All(Enumerable.Range(0, locks.Length), i => Assert.Equal(lockType, locks.GetObjectValue(i).Type?.DisplayName));
+                    }
 
                     // The names ask for each canary's words apart and never write them joined, so only an answer that
                     // followed a name joins them.
@@ -529,6 +685,203 @@ public sealed class CorpusLabelTests
                     long heapBytes = dump.Heap.Segments.Sum(s => (long)s.ObjectRange.Length);
                     long requested = facts["heapBytesRequested"]!.GetValue<long>();
                     Assert.True(heapBytes >= requested, $"the heap holds {heapBytes:N0} bytes, less than the {requested:N0} requested");
+                    break;
+                }
+
+            case "deadlock-lock-and-tasks" or "lock-held-over-task":
+                {
+                    var owner = facts["owner"]!;
+                    int ownerId = owner["managedThreadId"]!.GetValue<int>();
+                    IReadOnlyList<string> ownerFrames = OpenDump.Frames(dump.Thread(ownerId));
+                    Assert.Contains(owner["method"]!.GetValue<string>(), ownerFrames);
+                    Assert.Contains("System.Threading.Tasks.Task.WaitAll", ownerFrames);
+                    Assert.Empty(dump.LockWaits(dump.Thread(ownerId)));
+
+                    // The threads that wait for the lock run the tasks that its owner waits for, or none at all.
+                    bool tasks = corpusCase.Scenario == "deadlock-lock-and-tasks";
+                    Assert.All(facts["waiters"]!.AsArray(), waiter =>
+                    {
+                        ClrThread thread = dump.Thread(waiter!["managedThreadId"]!.GetValue<int>());
+                        IReadOnlyList<string> frames = OpenDump.Frames(thread);
+                        Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), frames);
+                        Assert.Equal(tasks, frames.Contains("System.Threading.Tasks.Task.ExecuteWithThreadLocal"));
+                        AssertWaitsFor(dump, thread, ownerId, facts["lockType"]!.GetValue<string>());
+                    });
+                    break;
+                }
+
+            case "deadlock-mixed-waits" or "mixed-waits-in-progress":
+                {
+                    bool deadlocked = corpusCase.Scenario == "deadlock-mixed-waits";
+                    Dictionary<string, int> ids = facts["circles"]!.AsArray().SelectMany(c => c!["threads"]!.AsArray()).ToDictionary(t => t!["name"]!.GetValue<string>(), t => t!["managedThreadId"]!.GetValue<int>());
+                    void Calls(string thread, string method) => Assert.Contains(method, OpenDump.Frames(dump.Thread(ids[thread])));
+                    void WaitsForLock(string thread, string owner, string lockType) => AssertWaitsFor(dump, dump.Thread(ids[thread]), ids[owner], lockType);
+
+                    // These wait in both programs.
+                    Calls("PriceChange", "DumpMiner.Corpus.Scenarios.PrintShop.AuditLog.Record");
+                    WaitsForLock("PriceChange", "AuditClose", "System.Collections.Generic.List<System.String>");
+                    Calls("PressFinish", "DumpMiner.Corpus.Scenarios.PrintShop.Press.Finish");
+                    Calls("CourierStop", "DumpMiner.Corpus.Scenarios.PrintShop.Courier.Stop");
+                    Calls("LedgerClose", "DumpMiner.Corpus.Scenarios.PrintShop.SalesLedger.CloseDay");
+                    Calls("ListPrint", "DumpMiner.Corpus.Scenarios.PrintShop.PriceList.Print");
+                    Calls("ListChange", "DumpMiner.Corpus.Scenarios.PrintShop.PriceList.Change");
+                    Calls("StockCount", "DumpMiner.Corpus.Scenarios.PrintShop.PaperStock.Count");
+
+                    // One lock has a writer, which waits for the log; the other has a reader and a writer in the queue.
+                    List<ClrObject> gates = [.. dump.Objects("DumpMiner.Corpus.Scenarios.PrintShop.PriceList").Select(p => p.ReadObjectField("_gate"))];
+                    Assert.Single(gates, g => g.ReadField<int>("_writeLockOwnerId") == ids["PriceChange"]);
+                    Assert.Single(gates, g => g.ReadField<int>("_writeLockOwnerId") == -1 && g.ReadField<uint>("_numWriteWaiters") == 1);
+
+                    // These close the circles, or work instead.
+                    if (deadlocked)
+                    {
+                        Calls("AuditClose", "DumpMiner.Corpus.Scenarios.PrintShop.PriceList.Of");
+                        Calls("ListCover", "DumpMiner.Corpus.Scenarios.PrintShop.PriceList.Of");
+                        WaitsForLock("PressCancel", "PressFinish", "System.Object");
+                        WaitsForLock("CourierWorker", "CourierStop", "System.Collections.Generic.Queue<System.String>");
+                        WaitsForLock("LedgerWrite", "LedgerClose", "System.Collections.Generic.List<System.Decimal>");
+                        WaitsForLock("StockCounter", "StockCount", "System.Collections.Generic.Dictionary<System.String, System.Int32>");
+                    }
+                    else
+                    {
+                        Assert.All((string[])["AuditClose", "ListCover", "PressCancel", "CourierWorker", "LedgerWrite", "StockCounter"], thread =>
+                        {
+                            Assert.Contains(OpenDump.Frames(dump.Thread(ids[thread])), f => f.StartsWith("DumpMiner.Corpus.Scenarios.PrintShopScenario.DoWork", StringComparison.Ordinal));
+                            Assert.Empty(dump.LockWaits(dump.Thread(ids[thread])));
+                        });
+                    }
+
+                    break;
+                }
+
+            case "deadlock-through-signals" or "signals-in-progress":
+                {
+                    bool deadlocked = corpusCase.Scenario == "deadlock-through-signals";
+                    (string machine, string desk) = deadlocked ? ("FoldingMachine", "PackingDesk") : ("StitchingMachine", "MailDesk");
+                    Dictionary<string, int> ids = facts["circles"]!.AsArray().SelectMany(c => c!["threads"]!.AsArray()).ToDictionary(t => t!["name"]!.GetValue<string>(), t => t!["managedThreadId"]!.GetValue<int>());
+                    void Calls(string thread, string method) => AssertRunsIn(dump.Thread(ids[thread]), $"DumpMiner.Corpus.Scenarios.PrintShop.{method}");
+
+                    // These wait in both programs: the static constructor for its thread, the machine for its event, which the
+                    // other thread sets after it had the lock, the book for its task, and the desk for its packer.
+                    Calls("FontUse", "Fonts..cctor");
+                    Calls("PaperUse", "Papers..cctor");
+                    Calls("FoldClear", $"{machine}.Clear");
+                    Calls("FoldStop", $"{machine}.Stop");
+                    AssertWaitsFor(dump, dump.Thread(ids["FoldStop"]), ids["FoldClear"], "System.Collections.Generic.List<System.String>");
+                    Calls("BookClose", "JobBook.Close");
+                    Calls("DeskClose", $"{desk}.Close");
+                    Calls("DeskPack", $"{desk}.Take");
+
+                    if (deadlocked)
+                    {
+                        Calls("FontReader", "Fonts.Add");
+                        Calls("PaperReader", "PaperShelf.Largest");
+                        AssertWaitsFor(dump, dump.Thread(ids["BookIndex"]), ids["BookClose"], "System.Collections.Generic.Dictionary<System.String, System.Int32>");
+                    }
+                    else
+                    {
+                        Assert.All((string[])["FontReader", "PaperReader", "BookIndex"], thread =>
+                            Assert.Contains(OpenDump.Frames(dump.Thread(ids[thread])), f => f.StartsWith("DumpMiner.Corpus.Scenarios.PrintShopScenario.DoWork", StringComparison.Ordinal)));
+
+                        // The timers that set the event without the lock and put a letter on the desk.
+                        Assert.All((string[])[machine, desk], type =>
+                        {
+                            ulong used = Assert.Single(dump.Objects($"DumpMiner.Corpus.Scenarios.PrintShop.{type}")).Address;
+                            Assert.Single(dump.Objects("System.Threading.TimerQueueTimer"), t => t.ReadObjectField("_state").Address == used);
+                        });
+                    }
+
+                    break;
+                }
+
+            case "writer-lock-contention":
+                {
+                    var owner = facts["owner"]!;
+                    int writer = owner["managedThreadId"]!.GetValue<int>();
+                    Assert.Contains(owner["method"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(writer)));
+                    ClrObject gate = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.DepartureBoard")).ReadObjectField("_gate");
+                    Assert.Equal(writer, gate.ReadField<int>("_writeLockOwnerId"));
+                    JsonArray readers = facts["waiters"]!.AsArray();
+                    Assert.Equal((uint)readers.Count, gate.ReadField<uint>("_numReadWaiters"));
+                    Assert.All(readers, reader => Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(reader!["managedThreadId"]!.GetValue<int>()))));
+
+                    // The other lock is held in upgradeable mode, which lets readers in, but no second upgradeable one.
+                    JsonNode upgradeable = facts["upgradeable"]!;
+                    int upgrader = upgradeable["owner"]!["managedThreadId"]!.GetValue<int>();
+                    Assert.Contains(upgradeable["owner"]!["method"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(upgrader)));
+                    gate = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.FareTable")).ReadObjectField("_access");
+                    Assert.Equal((-1, upgrader), (gate.ReadField<int>("_writeLockOwnerId"), gate.ReadField<int>("_upgradeLockOwnerId")));
+                    JsonArray buyers = upgradeable["waiters"]!.AsArray();
+                    Assert.Equal((uint)buyers.Count, gate.ReadField<uint>("_numUpgradeWaiters"));
+                    Assert.All(buyers, buyer => Assert.Contains(upgradeable["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(buyer!["managedThreadId"]!.GetValue<int>()))));
+                    break;
+                }
+
+            case "named-mutex-contention":
+            case "mutex-contention":
+            case "event-workers":
+                {
+                    // Every thread that waits has the same handle, and the wait handle that it belongs to is of the type the label
+                    // says. Where a Mutex with a name is a locked file, as on macOS, the threads of one process wait for a Mutex
+                    // without a name inside it, so they have the handles of both.
+                    int[] waiters = [.. facts["waiters"]!.AsArray().Select(static w => w!.GetValue<int>())];
+                    Assert.All(waiters, id => Assert.Contains(facts["waitingMethod"]!.GetValue<string>(), OpenDump.Frames(dump.Thread(id))));
+                    HashSet<ulong>[] handles = [.. waiters.Select(id =>
+                        dump.Thread(id).EnumerateStackRoots().Where(static r => r.Object.Type?.Name == "Microsoft.Win32.SafeHandles.SafeWaitHandle").Select(static r => r.Object.Address).ToHashSet())];
+                    string type = corpusCase.Scenario == "event-workers" ? "System.Threading.AutoResetEvent" : "System.Threading.Mutex";
+                    ClrObject[] waited = [.. dump.Objects(type).Where(o => handles.All(h => h.Contains(o.ReadObjectField("_waitHandle").Address)))];
+                    if (corpusCase.Scenario == "named-mutex-contention")
+                    {
+                        Assert.Contains(dump.StaticObject("DumpMiner.Corpus.Scenarios.SharedFiles.Weighings").Address, waited.Select(static o => o.Address));
+                    }
+                    else
+                    {
+                        Assert.Single(waited);
+                    }
+
+                    if (facts["owner"] is { } owner)
+                    {
+                        string method = owner["method"]?.GetValue<string>() ?? facts["waitingMethod"]!.GetValue<string>();
+                        Assert.Contains(method, OpenDump.Frames(dump.Thread(owner["managedThreadId"]!.GetValue<int>())));
+                    }
+
+                    break;
+                }
+
+            case "semaphore-lock-contention":
+                {
+                    foreach (string queue in (string[])["machine", "scale"])
+                    {
+                        string method = facts[queue]!["waitingMethod"]!.GetValue<string>();
+                        int[] waiters = [.. facts[queue]!["waiters"]!.AsArray().Select(static w => w!.GetValue<int>())];
+                        Assert.All([facts[queue]!["inside"]!.GetValue<int>(), .. waiters], id => Assert.Contains(method, OpenDump.Frames(dump.Thread(id))));
+                        Assert.Single(dump.Objects("System.Threading.SemaphoreSlim"), s =>
+                            s.ReadField<int>("m_currentCount") == 0 && s.ReadField<int>("m_waitCount") == waiters.Length && s.ReadField<int>("m_maxCount") == (queue == "machine" ? 1 : int.MaxValue));
+                    }
+
+                    break;
+                }
+
+            case "hot-waits":
+                {
+                    var waits = facts["waits"]!.AsArray();
+                    Assert.Equal(15, waits.Count);
+                    Assert.All(waits, w => Assert.Contains(OpenDump.Frames(dump.Thread(w!["managedThreadId"]!.GetValue<int>())), static f => f.Contains("HotWaitsScenario+HotWaits.", StringComparison.Ordinal)));
+                    break;
+                }
+
+            case "semaphore-workers":
+                {
+                    int places = facts["places"]!.GetValue<int>();
+                    foreach ((string threads, string inMethod, int inside, int max) in ((string, string, int, int)[])[("sorters", "sortingMethod", 1, 1), ("vans", "unloadingMethod", places, places), ("loaders", "loadingMethod", 0, 1)])
+                    {
+                        string method = facts[inMethod]!.GetValue<string>();
+                        int[] ids = [.. facts[threads]!.AsArray().Select(static t => t!.GetValue<int>())];
+                        Assert.All(ids, id => Assert.Contains(method, OpenDump.Frames(dump.Thread(id))));
+                        Assert.Single(dump.Objects("System.Threading.SemaphoreSlim"), s =>
+                            s.ReadField<int>("m_currentCount") == 0 && s.ReadField<int>("m_waitCount") == ids.Length - inside && s.ReadField<int>("m_maxCount") == max);
+                    }
+
                     break;
                 }
 
@@ -658,6 +1011,60 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "own-threads-on-async":
+                {
+                    // Each of the program's threads blocks in its method, none of them is the pool's, and as many calls of
+                    // the async method wait.
+                    int[] poolThreads = [.. PoolWorkers(dump).Select(static w => w.ManagedThreadId)];
+                    Assert.All(facts["blocking"]!.AsArray(), blocking =>
+                    {
+                        ClrThread[] threads = [.. blocking!["ownThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                        string method = blocking["method"]!.GetValue<string>();
+                        Assert.All(threads, t => Assert.Contains(method, OpenDump.Frames(t)));
+                        Assert.Empty(threads.Select(static t => t.ManagedThreadId).Intersect(poolThreads));
+                        ClrObject carrier = Assert.Single(dump.Objects(method[..method.LastIndexOf('.')]));
+                        Assert.Equal(threads.Length, carrier.ReadField<int>("_requests"));
+                    });
+
+                    // The lorries are read on threads of the pool.
+                    JsonNode onPool = facts["poolBlocking"]!;
+                    Assert.Equal(onPool["threads"]!.GetValue<int>(), PoolWorkers(dump).Count(t => OpenDump.Frames(t).Contains(onPool["method"]!.GetValue<string>())));
+                    break;
+                }
+
+            case "own-threads-on-work":
+                {
+                    // The threads wait in their methods, for the task of a completion source, for tasks that the pool runs and for async loops.
+                    Assert.All(facts["waitingMethods"]!.AsObject(), m => Assert.All(
+                        m.Value!.AsArray(),
+                        t => Assert.Contains(m.Key, OpenDump.Frames(dump.Thread(t!.GetValue<int>())))));
+                    var sorting = PoolWorkers(dump).Where(static t => OpenDump.Frames(t).Contains("DumpMiner.Corpus.Scenarios.Packing.SortingTables.Empty")).ToList();
+                    Assert.Equal(4, sorting.Count);
+                    Assert.Equal(0, ThreadPoolQueue.CountQueuedWorkItems(dump.Runtime));
+                    break;
+                }
+
+            case "unlimited-parallel-loop":
+                {
+                    // Every download is on a thread of the pool, but for those that the loop's own thread does.
+                    string method = facts["blockingMethod"]!.GetValue<string>();
+                    int stores = facts["stores"]!.GetValue<int>();
+                    Assert.Equal(stores, dump.Runtime.Threads.Count(t => OpenDump.Frames(t).Contains(method)));
+                    Assert.InRange(PoolWorkers(dump).Count(t => OpenDump.Frames(t).Contains(method)), stores - 1, stores);
+                    Assert.Single(dump.Runtime.Threads, t => OpenDump.Frames(t).Contains(facts["loopMethod"]!.GetValue<string>()));
+                    Assert.Equal(facts["minimumThreads"]!.GetValue<int>(), Assert.IsType<ClrThreadPool>(dump.Runtime.ThreadPool).MinThreads);
+                    break;
+                }
+
+            case "idle-pool-threads":
+                {
+                    // The pool has a thread for each total, and none of them runs a method of the program any more.
+                    var workers = PoolWorkers(dump);
+                    Assert.True(workers.Count >= facts["idleThreads"]!.GetValue<int>(), $"only {workers.Count} threads of the pool");
+                    Assert.All(workers, static t => Assert.DoesNotContain(OpenDump.Frames(t), static f => f.StartsWith("DumpMiner.Corpus.", StringComparison.Ordinal)));
+                    break;
+                }
+
             case "sleeping-pool" or "blocking-io-pool" or "mixed-pool":
                 {
                     // The blocking methods hold pool workers, which the pool has as many of as its minimum or more, and
@@ -775,10 +1182,12 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "event-handler-leak":
+            case "event-handler-leak" or "event-handler-leak-server-gc":
                 {
                     string leakedType = facts["leakedType"]!.GetValue<string>();
                     int leaked = facts["leakedCount"]!.GetValue<int>();
+                    bool server = corpusCase.Scenario == "event-handler-leak-server-gc";
+                    Assert.Equal((server, server), (dump.Heap.IsServer, dump.Objects(leakedType).Select(o => dump.Heap.GetSegmentByAddress(o.Address)!.SubHeap.Index).Distinct().Count() > 1));
                     Assert.Equal(leaked, dump.Objects(leakedType).Count());
                     Assert.Equal(leaked, OpenDump.InvocationCount(dump.StaticObject(facts["retainedBy"]!.GetValue<string>())));
                     AssertOnlyDelegatesReference(dump, leakedType);
@@ -818,6 +1227,65 @@ public sealed class CorpusLabelTests
                     }
 
                     Assert.Equal(leaks.Sum(static l => l["inUse"]!.GetValue<int>()), dump.StaticObject(facts["openViews"]!.GetValue<string>()).ReadField<int>("_size"));
+                    break;
+                }
+
+            case "token-callback-leak" or "subscription-leaks" or "library-subscription-leaks":
+                {
+                    int leaked = facts["leakedOfEach"]!.GetValue<int>();
+                    int inUse = facts["inUseOfEach"]!.GetValue<int>();
+                    JsonNode[] subscriptions = [.. facts["subscriptions"]!.AsArray().Select(static s => s!)];
+                    ClrObject[] roots = [.. dump.Heap.EnumerateRoots().Where(static r => r.RootKind != ClrRootKind.Stack).Select(static r => r.Object)];
+
+                    // A callback of a token leads to the next one, and a linked source to its own callback. A wait that is
+                    // registered with the thread pool is in no field of the program.
+                    ulong[] callbacks = [.. ((string[])["System.Threading.CancellationTokenSource+CallbackNode", "System.Threading._ThreadPoolWaitOrTimerCallback"]).SelectMany(dump.Objects).Select(static o => o.Address)];
+                    HashSet<ulong> alive = Reached(dump, roots, []);
+                    HashSet<ulong> withoutSubscriptions = Reached(dump, roots, [.. subscriptions.Select(static s => s["subscribedTo"]?.GetValue<string>()).OfType<string>().SelectMany(Sources).Select(static o => o.Address), .. callbacks]);
+                    foreach (string type in subscriptions.Select(static s => s["type"]!.GetValue<string>()))
+                    {
+                        ClrObject[] objects = [.. dump.Objects(type)];
+                        Assert.Equal(leaked + inUse, objects.Count(o => alive.Contains(o.Address)));
+                        Assert.Equal(inUse, objects.Count(o => withoutSubscriptions.Contains(o.Address)));
+                    }
+
+                    Assert.Equal(inUse * subscriptions.Length, dump.StaticObject(facts["runningJobs"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.All(subscriptions.Where(static s => s["alsoHeldBy"] is not null), s => Assert.Contains(
+                        dump.StaticObject(s["subscribedTo"]!.GetValue<string>()).Address,
+                        Reached(dump, [dump.StaticObject(s["alsoHeldBy"]!.GetValue<string>())], [])));
+                    break;
+
+                    // The messenger is in a static property, whose field has another name, and the event of a generic class in
+                    // a field that ClrMD does not list: its delegates are the only ones of their type.
+                    IEnumerable<ClrObject> Sources(string field) => OpenDump.SplitMember(field) switch
+                    {
+                        (var messenger, "Default") => [Assert.Single(dump.Objects(messenger))],
+                        (var type, "Saved") when type.IndexOf('<', StringComparison.Ordinal) is > 0 and var argument => dump.Objects($"System.Action{type[argument..]}"),
+                        _ => [dump.StaticObject(field)],
+                    };
+                }
+
+            case "subscriptions-in-use":
+                {
+                    int count = facts["countOfEach"]!.GetValue<int>();
+                    HashSet<ulong> running = Reached(dump, [dump.StaticObject(facts["runningJobs"]!.GetValue<string>())], []);
+                    Assert.All(facts["jobTypes"]!.AsArray(), type =>
+                    {
+                        ClrObject[] jobs = [.. dump.Objects(type!.GetValue<string>())];
+                        Assert.Equal(count, jobs.Length);
+                        Assert.All(jobs, j => Assert.Contains(j.Address, running));
+                    });
+
+                    // The table holds each command by a delegate and nothing else does, and so does the queue each label.
+                    Assert.Equal(count, dump.StaticObject(facts["commands"]!.GetValue<string>()).ReadField<int>("_count"));
+                    Assert.Equal(count, dump.StaticObject(facts["waitingLabels"]!.GetValue<string>()).ReadField<int>("_size"));
+                    foreach (string held in (string[])["commandType", "labelType"])
+                    {
+                        AssertOnlyDelegatesReference(dump, facts[held]!.GetValue<string>());
+                    }
+
+                    // Each async call waits.
+                    Assert.All(facts["asyncMethods"]!.AsArray(), m => Assert.Equal(count, dump.AsyncCalls(m!.GetValue<string>()).Count()));
                     break;
                 }
 
@@ -920,10 +1388,63 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
-            case "slow-finalizer":
+            case "finalizer-socket-close":
                 {
                     ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
                     Assert.Contains(facts["finalizerMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
+                    Assert.Contains("System.Net.Sockets.SafeSocketHandle.CloseAsIs", OpenDump.Frames(finalizer));
+
+                    ClrThread receiver = dump.Thread(facts["receiver"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(facts["receiver"]!["method"]!.GetValue<string>(), OpenDump.Frames(receiver));
+                    AssertWaitsFor(dump, receiver, finalizer.ManagedThreadId, dump.RuntimeMajorVersion >= 9 ? "System.Threading.Lock" : "System.Object");
+                    AssertQueuedForFinalization(dump, facts["queuedType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
+                    break;
+                }
+
+            case "finalizer-socket-answer":
+                {
+                    ClrThread finalizer = Assert.Single(dump.Runtime.Threads, static t => t.IsFinalizer);
+                    IReadOnlyList<string> frames = OpenDump.Frames(finalizer);
+                    Assert.Contains(facts["finalizer"]!.GetValue<string>(), frames);
+                    Assert.Contains(frames, static f => f.StartsWith("System.Net.Sockets.Socket.Receive", StringComparison.Ordinal));
+                    AssertQueuedForFinalization(dump, "DumpMiner.Corpus.Scenarios.Weather.ReadingChart", facts["queuedAtLeast"]!.GetValue<int>());
+                    break;
+                }
+
+            case "finalizer-native-lock":
+                {
+                    // The finalizer thread is inside SQLite, and so is the query of the other thread, which called back into the program.
+                    ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
+                    Assert.Contains(facts["finalizerMethod"]!.GetValue<string>(), OpenDump.Frames(finalizer));
+                    Assert.Contains(OpenDump.Frames(finalizer), static f => f.EndsWith("sqlite3_finalize", StringComparison.Ordinal));
+
+                    ClrThread holder = dump.Thread(facts["holder"]!["managedThreadId"]!.GetValue<int>());
+                    Assert.Contains(facts["holder"]!["method"]!.GetValue<string>(), OpenDump.Frames(holder));
+                    Assert.Contains(OpenDump.Frames(holder), static f => f.EndsWith("sqlite3_step", StringComparison.Ordinal));
+                    AssertQueuedForFinalization(dump, facts["queuedType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
+                    break;
+                }
+
+            case "slow-finalizer" or "finalizer-native-sleep" or "finalizer-short-call":
+                {
+                    ClrThread finalizer = Assert.Single(dump.Runtime.Threads, t => t.IsFinalizer);
+                    if (corpusCase.Scenario == "finalizer-short-call")
+                    {
+                        // Only the native frames lead to the finalizer's code, from native code in cooperative mode.
+                        Assert.Equal(GCMode.Cooperative, finalizer.GCMode);
+                        if (!NativeStack.Supports(dump.Runtime.DataTarget.DataReader))
+                        {
+                            Assert.Empty(OpenDump.Frames(finalizer));
+                            break;
+                        }
+                    }
+
+                    if (!corpusCase.IsBetweenFinalizers())
+                    {
+                        // The walk can end at the method that the finalizer called, where the dump lacks what leads on.
+                        Assert.Contains(OpenDump.Frames(finalizer), f => f == facts["finalizerMethod"]!.GetValue<string>() || (CorpusCase.LacksItsCode(finalizer) && f == facts["nativeMethod"]!.GetValue<string>()));
+                    }
+
                     int queued = AssertQueuedForFinalization(dump, facts["wrapperType"]!.GetValue<string>(), facts["minimumQueued"]!.GetValue<int>());
 
                     // Every wrapper entered the queue at once, so a shorter queue proves the finalizer finished some.
@@ -955,6 +1476,78 @@ public sealed class CorpusLabelTests
                     ClrObject sessions = dump.StaticObject(facts["retainedBy"]!.GetValue<string>());
                     Assert.Equal(entries, sessions.ReadField<int>("_count") - sessions.ReadField<int>("_freeCount"));
                     Assert.Equal(entries, dump.Objects(facts["entryType"]!.GetValue<string>()).Count());
+                    break;
+                }
+
+            case "lost-keys" or "matching-keys":
+                {
+                    string[] tables = [.. facts["tables"]!.AsArray().Select(static t => t!.GetValue<string>())];
+                    ClrObject[][] keys = [.. tables.Select(t => TableEntries(dump.StaticObject(t)).Select(static e => e.ReadObjectField("key")).ToArray())];
+                    Assert.Equal(facts["entries"]!.AsArray().Select(static e => e!.GetValue<int>()), keys.Select(static k => k.DistinctBy(static o => o.Address).Count()));
+
+                    // The visitors, who equal only themselves, and the routes or lines, by what they say.
+                    HashSet<ulong> present = [.. ListItems(dump.StaticObject("DumpMiner.Corpus.Scenarios.Fares.Visitor.Present")).Select(static v => v.Address)];
+                    Assert.Equal(facts["visitorsPresent"]!.GetValue<int>(), present.Count);
+                    Assert.Equal(present.Count, keys[0].Count(v => present.Contains(v.Address)));
+                    int routes = keys[1].Select(static r => (Property(r, "From").AsString(), Property(r, "To").AsString())).Distinct().Count();
+                    Assert.Equal(facts["routes"]!.GetValue<int>() is > 0 and var repeated ? repeated : keys[1].Length, routes);
+                    break;
+                }
+
+            case "journal-in-main":
+                {
+                    // No field, handle or other object leads to the queue, to which entries were only added.
+                    ClrObject journal = AssertOnlyStackHolds(dump, $"System.Collections.Generic.Queue<{facts["entryType"]}>");
+                    Assert.Equal(facts["entries"]!.GetValue<int>(), journal.ReadField<int>("_size"));
+                    Assert.Equal(0, journal.ReadField<int>("_head"));
+                    break;
+                }
+
+            case "queue-backlog" or "queues-with-limit":
+                {
+                    int waiting = facts["waitingInEach"]!.GetValue<int>();
+                    bool limited = corpusCase.Scenario == "queues-with-limit";
+                    ClrObject pass = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Kitchen.Pass"));
+                    string[] queues = ["_hot", "_cold", "_desserts"];
+                    Assert.Equal(facts["queues"]!.GetValue<int>(), queues.Length);
+                    HashSet<ulong> tickets = [.. dump.Objects(facts["ticketType"]!.GetValue<string>()).Select(static t => t.Address)];
+                    Assert.All(queues, q => Assert.Equal(waiting, Reached(dump, [pass.ReadObjectField(q)], []).Count(tickets.Contains)));
+
+                    Assert.StartsWith($"System.Threading.Channels.{(limited ? "Bounded" : "Unbounded")}Channel<", pass.ReadObjectField("_hot").Type!.DisplayName, StringComparison.Ordinal);
+                    Assert.Equal(limited ? waiting : -1, pass.ReadObjectField("_cold").ReadField<int>("_boundedCapacity"));
+                    Assert.NotEqual(limited, pass.ReadObjectField("_desserts").ReadObjectField("_boundingState").IsNull);
+                    break;
+                }
+
+            case "replaced-tables":
+                {
+                    ClrObject board = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Prices.OfferBoard"));
+                    ClrObject recent = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Prices.RecentOffers"));
+                    int[] counts = [.. ((string[])["offers", "newest", "young", "old"]).Select(c => facts[c]!.GetValue<int>())];
+                    ClrObject newest = board.ReadObjectField("_newest");
+                    ClrObject[] tables = [board.ReadObjectField("_offers"), recent.ReadObjectField("_young"), recent.ReadObjectField("_old")];
+                    Assert.Equal<int>(counts, new[] { tables[0].ReadField<int>("_count"), newest.ReadField<int>("_size"), tables[1].ReadField<int>("_count"), tables[2].ReadField<int>("_count") });
+
+                    // Each change of a table added an offer. What the earlier ones held is gone.
+                    Assert.All(tables, static t => Assert.Equal(t.ReadField<int>("_count"), t.ReadField<int>("_version")));
+                    Assert.Equal(counts.Sum(), dump.Objects(facts["offerType"]!.GetValue<string>()).Count());
+                    break;
+                }
+
+            case "never-emptied-tables" or "emptied-tables":
+                {
+                    int passages = facts["passages"]!.GetValue<int>();
+                    int[] counts = [.. facts["counts"]!.AsArray().Select(static c => c!.GetValue<int>())];
+                    Assert.All(counts, c => Assert.Equal(passages, c));
+
+                    // Each holds passages of its own, and all of them: what was taken out earlier is gone.
+                    HashSet<ulong> all = [.. dump.Objects("DumpMiner.Corpus.Scenarios.Motorways.Passage").Select(static p => p.Address)];
+                    string[] fields = corpusCase.Scenario == "emptied-tables"
+                        ? ["CarefulRoad.Archive", "CarefulRoad.Lane", "CarefulRoad.Spool", "CarefulRoad.Sample", "CarefulRoad.Book", "CarefulRoad.Page", "CarefulRoad.Examples", "CarefulRoad.Shift"]
+                        : ["Road.Seen", "Road.Book", "Road.Pictures", "Road.Disputes"];
+                    Assert.Equal(fields.Length, counts.Length);
+                    Assert.Equal(passages * fields.Length, all.Count);
+                    Assert.All(fields, f => Assert.Equal(passages, Reached(dump, [dump.StaticObject($"DumpMiner.Corpus.Scenarios.Motorways.{f}")], []).Count(all.Contains)));
                     break;
                 }
 
@@ -996,6 +1589,77 @@ public sealed class CorpusLabelTests
                             .SelectMany(kept => Enumerable.Range(0, kept.Length).Select(i => kept.GetObjectValue(i).Address))
                             .Order());
                     Assert.False(dump.Thread(facts["exitedThreadId"]!.GetValue<int>()).IsAlive);
+                    break;
+                }
+
+            case "generic-static-caches":
+                {
+                    foreach (JsonNode? kept in facts["thumbnails"]!.AsArray())
+                    {
+                        string type = kept!["type"]!.GetValue<string>();
+                        ClrObject[] thumbnails = [.. dump.Objects(type)];
+                        Assert.Equal(kept["count"]!.GetValue<int>(), thumbnails.Length);
+                        Assert.All(thumbnails, t => Assert.Equal(kept["bytesOfEach"]!.GetValue<int>(), t.AsArray().Length * t.Type!.ComponentSize));
+                        ClrArray all = Assert.Single(dump.Objects(type + "[]")).AsArray();
+                        Assert.Equal(thumbnails.Select(static t => t.Address).Order(), Enumerable.Range(0, all.Length).Select(i => all.GetObjectValue(i).Address).Order());
+                    }
+
+                    ClrObject known = Assert.Single(dump.Objects("System.Collections.Generic.Dictionary<System.Int32, System.Byte[]>"));
+                    Assert.Equal(facts["profiles"]!["count"]!.GetValue<int>(), known.ReadField<int>(corpusCase.IsNetFramework ? "count" : "_count"));
+                    break;
+                }
+
+            case "growing-structures" or "limited-structures":
+                {
+                    const string Office = "DumpMiner.Corpus.Scenarios.Contracts.Office.";
+                    bool limited = corpusCase.Scenario == "limited-structures";
+
+                    // Every contract has a first revision, also those that nobody changed.
+                    ClrObject[] contracts = [.. dump.Objects("DumpMiner.Corpus.Scenarios.Contracts.Contract")];
+                    Assert.Equal(facts["revisions"]!.GetValue<int>() + contracts.Length, dump.Objects("DumpMiner.Corpus.Scenarios.Contracts.Revision").Count());
+                    Assert.Equal(facts["chains"]!.GetValue<int>(), contracts.Count(static c => !c.ReadObjectField("_latest").ReadObjectField("<Before>k__BackingField").IsNull));
+
+                    ClrObject text = dump.StaticObject(Office + (limited ? "Hall" : "Assembly")).ReadObjectField("_text");
+                    Assert.Equal(facts["characters"]!.GetValue<int>(), text.ReadField<int>("m_ChunkOffset") + text.ReadField<int>("m_ChunkLength"));
+                    Assert.Equal(facts["askers"]!.GetValue<int>(), dump.AsyncCalls("DumpMiner.Corpus.Scenarios.Contracts.RegistryDesk.AskAsync").Count(static c => c.Type!.GetFieldByName("m_stateFlags") is null || (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0));
+                    break;
+                }
+
+            case "needless-retention" or "retention-in-use":
+                {
+                    const string Surveys = "DumpMiner.Corpus.Scenarios.Surveys.";
+                    bool used = corpusCase.Scenario == "retention-in-use";
+                    ClrObject points = dump.StaticObject(Surveys + "Field.Points");
+                    Assert.Equal((facts["points"]!.GetValue<int>(), facts["roomForPoints"]!.GetValue<int>()), (points.ReadField<int>("_size"), points.ReadObjectField("_items").AsArray().Length));
+                    ClrObject upload = Assert.Single(dump.Objects(Surveys + "Upload"));
+                    Assert.Equal(facts["uploadBytes"]!.GetValue<int>(), upload.ReadObjectField("<Content>k__BackingField").AsArray().Length);
+
+                    // The batch has a second holder, and the document one besides its element, only while they are used.
+                    ClrObject store = dump.StaticObject(Surveys + "Store.Main");
+                    ClrObject batch = store.ReadObjectField("<LastError>k__BackingField").ReadObjectField("<Batch>k__BackingField");
+                    Assert.Equal(facts["batchBytes"]!.GetValue<int>() / sizeof(double), batch.ReadObjectField("<Heights>k__BackingField").AsArray().Length);
+                    Assert.Equal(used ? batch.Address : 0, store.ReadObjectField("<Again>k__BackingField").Address);
+                    Assert.Equal(used, !dump.StaticObject(Surveys + "Sheet.Current").ReadObjectField("<Document>k__BackingField").IsNull);
+                    Assert.True(dump.Objects("System.Xml.Linq.XElement").Count() > facts["parcels"]!.GetValue<int>());
+                    break;
+                }
+
+            case "few-subscribers-leak" or "few-subscribers-in-use":
+                {
+                    const string Kiosks = "DumpMiner.Corpus.Scenarios.Kiosks.";
+                    Assert.Equal(facts["halls"]!.GetValue<int>(), dump.StaticObject(Kiosks + "Hall.All").ReadField<int>("_size"));
+                    bool used = corpusCase.Scenario == "few-subscribers-in-use";
+                    foreach ((string fact, string type, string inUse) in (ReadOnlySpan<(string, string, string)>)[("editors", "PosterEditor", "Shown"), ("jobs", "PrintJob", "Printing")])
+                    {
+                        int count = facts[fact]!.GetValue<int>();
+                        Assert.Equal(count, dump.Objects(Kiosks + type).Count());
+
+                        // Nothing touches the list of a class whose objects are not in use, so it may not be made at all.
+                        ClrObject list = dump.StaticObject($"{Kiosks}{type}.{inUse}");
+                        Assert.Equal(used ? count : 0, list.IsNull ? 0 : list.ReadField<int>("_size"));
+                    }
+
+                    Assert.Equal(facts["displays"]!.GetValue<int>(), dump.Objects(Kiosks + "Display").Count());
                     break;
                 }
 
@@ -1065,6 +1729,40 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "mapped-file" or "mapped-database":
+                {
+                    // The file's data is in the dump, at its map, outside the managed heap. A heap dump that Windows writes
+                    // leaves it out, and so does one of .NET 8 the memory that a program shares with a file.
+                    bool saved = corpusCase.Labels["dump"]!["os"]!.GetValue<string>() != "windows" && (dump.RuntimeMajorVersion >= 9 || corpusCase.Scenario == "mapped-database");
+                    ulong map = ulong.Parse(facts["map"]!.GetValue<string>().AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+                    ulong bytes = facts["mappedBytes"]!.GetValue<ulong>();
+                    byte[] page = new byte[4096];
+                    for (ulong offset = 0; offset < bytes; offset += bytes / 4 / 4096 * 4096)
+                    {
+                        Assert.DoesNotContain(dump.Heap.Segments, s => s.CommittedMemory.Contains(map + offset));
+                        Assert.Equal(saved ? page.Length : 0, dump.Runtime.DataTarget.DataReader.Read(map + offset, page));
+                        Assert.Equal(saved, page.AsSpan().ContainsAnyExcept((byte)0));
+                    }
+
+                    Assert.Equal(corpusCase.Scenario == "mapped-database", dump.Runtime.DataTarget.DataReader.Read(map, page) > 0 && page.AsSpan().StartsWith("SQLite format 3\0"u8));
+                    Assert.Equal(corpusCase.Scenario == "mapped-file" ? 1 : 0, dump.Objects("DumpMiner.Corpus.Scenarios.StreetMaps.StreetCounts").Count());
+                    break;
+                }
+
+            case "library-threads":
+            case "till-threads":
+                {
+                    // As many threads outside the pool have the method on their stacks, and all of them wait.
+                    string method = facts["sameMethod"]!.GetValue<string>();
+                    var threads = dump.Runtime.Threads.Where(t => t.IsAlive && OpenDump.Frames(t).Contains(method)).ToList();
+                    Assert.Equal(facts["sameMethodThreads"]!.GetValue<int>(), threads.Count);
+                    Assert.DoesNotContain(threads, static t => t.State.HasFlag(ClrThreadState.TS_TPWorkerThread));
+                    Assert.All(threads, t => Assert.Empty(dump.LockWaits(t)));
+                    string next = "DumpMiner.Corpus.Scenarios.Bakeries.Till.ReadArticle";
+                    Assert.Equal(facts["largestStack"]?.GetValue<int>() ?? 0, threads.Count(t => OpenDump.Frames(t).Contains(next)));
+                    break;
+                }
+
             case "parked-threads":
                 {
                     string method = facts["threadMethod"]!.GetValue<string>();
@@ -1092,12 +1790,23 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "undisposed-schedulers":
+                {
+                    int schedulers = facts["schedulers"]!.GetValue<int>();
+                    Assert.Equal(schedulers, dump.Objects(facts["schedulerType"]!.GetValue<string>()).Count());
+                    Assert.Equal(schedulers, dump.Runtime.Threads.Count(t => t.IsAlive && OpenDump.Frames(t).Contains(facts["threadMethod"]!.GetValue<string>())));
+                    break;
+                }
+
             case "dedicated-workers":
                 {
                     // The workers run one method, and the pollers of each kind of device another.
                     int Running(string method) => dump.Runtime.Threads.Count(t => t.IsAlive && OpenDump.Frames(t).Contains(method));
                     Assert.Equal(facts["workers"]!.GetValue<int>(), Running(facts["workerMethod"]!.GetValue<string>()));
                     Assert.All(facts["pollerMethods"]!.AsArray(), m => Assert.Equal(facts["pollersPerDevice"]!.GetValue<int>(), Running(m!.GetValue<string>())));
+
+                    // The schedulers that nothing disposed wait for work, each on a thread of its own, all with one stack too.
+                    Assert.Equal(facts["schedulers"]!.GetValue<int>(), Running("System.Reactive.Concurrency.EventLoopScheduler.Run"));
 
                     // The inspections wait on thread-pool threads, with one stack, so the rule leaves out as many pool threads.
                     var inspecting = dump.Runtime.Threads.Where(t => t.IsAlive && OpenDump.Frames(t).Contains(facts["inspectionMethod"]!.GetValue<string>())).ToList();
@@ -1115,6 +1824,74 @@ public sealed class CorpusLabelTests
                     Assert.Equal(3, threads.Length);
                     Assert.All(threads, t => Assert.Equal(method, RunningMethod(t)));
                     AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Pricing.PriceSolver._running"));
+                    break;
+                }
+
+            case "busy-wait" or "timed-queries-in-progress":
+                {
+                    // Each thread is in the method that calls .NET's code through a delegate, or in what it calls.
+                    bool endless = corpusCase.Scenario == "busy-wait";
+                    string method = facts[endless ? "hotMethod" : "step"]!.GetValue<string>();
+                    ClrThread[] threads = [.. facts[endless ? "hotThreads" : "queryThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(endless ? 3 : 2, threads.Length);
+                    Assert.All(threads, t => Assert.Contains(method, OpenDump.Frames(t)));
+                    AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>($"{method[..method.LastIndexOf('.')]}._running"));
+                    if (!endless)
+                    {
+                        Assert.All(threads, t => Assert.StartsWith("System.Linq.Enumerable.M", OpenDump.Frames(t).TakeWhile(f => f != method).Last(), StringComparison.Ordinal));
+                    }
+
+                    break;
+                }
+
+            case "clock-polling":
+                {
+                    // A thread stopped in the operating system's clock function still shows the method that reads the clock.
+                    string method = facts["hotMethod"]!.GetValue<string>();
+                    ClrThread[] threads = [.. facts["hotThreads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.Equal(3, threads.Length);
+                    Assert.All(threads, t => Assert.Contains(method, OpenDump.Frames(t)));
+                    AssertStaticValue(corpusCase, threads.Length, dump.StaticValue<int>("DumpMiner.Corpus.Scenarios.Rehearsal.Metronome.s_running"));
+                    break;
+                }
+
+            case "colliding-struct-keys":
+                {
+                    // Every route is there, and only the few depots make hash codes.
+                    JsonNode table = Assert.Single(facts["tables"]!.AsArray())!;
+                    ClrObject[] keys = [.. dump.Objects("System.Collections.Generic.Dictionary<DumpMiner.Corpus.Scenarios.RoutePlanning.RouteKey, System.Int32>")];
+                    Assert.Equal(dump.StaticObject(table["field"]!.GetValue<string>()).Address, Assert.Single(keys).Address);
+                    ClrValueType[] routes = [.. TableEntries(keys[0]).Select(static e => e.ReadValueTypeField("key"))];
+                    Assert.Equal(table["keys"]!.GetValue<int>(), routes.Select(static r => (StringField(r, "Depot"), r.ReadField<int>("From"), r.ReadField<int>("To"))).Distinct().Count());
+                    Assert.Equal(table["hashCodes"]!.GetValue<int>(), routes.Select(static r => StringField(r, "Depot")).Distinct().Count());
+                    AssertRunsIn(dump.Thread(table["thread"]!.GetValue<int>()), table["lookUp"]!.GetValue<string>());
+                    break;
+                }
+
+            case "colliding-hash-methods":
+                {
+                    // The hash methods, applied to the keys that are there.
+                    ClrObject map = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.RoutePlanning.RouteMap"));
+                    JsonArray tables = facts["tables"]!.AsArray();
+                    (int X, int Y)[] cells = [.. TableEntries(map.ReadObjectField("_visited")).Select(static e => e.ReadValueTypeField("Value")).Select(static c => (c.ReadField<int>("<X>k__BackingField"), c.ReadField<int>("<Y>k__BackingField")))];
+                    Assert.Equal(tables[0]!["keys"]!.GetValue<int>(), cells.Distinct().Count());
+                    Assert.Equal(tables[0]!["hashCodes"]!.GetValue<int>(), cells.Select(static c => c.X ^ c.Y).Distinct().Count());
+                    string[] plates = [.. dump.Objects($"{map.ReadObjectField("_vans").Type!.DisplayName}+Node").Select(static n => n.ReadObjectField("_key").AsString()!)];
+                    Assert.Equal(tables[1]!["keys"]!.GetValue<int>(), plates.Distinct().Count());
+                    Assert.Equal(tables[1]!["hashCodes"]!.GetValue<int>(), plates.Select(static p => p.Replace("-", "", StringComparison.Ordinal).Length).Distinct().Count());
+                    AssertRunsIn(dump.Thread(tables[1]!["thread"]!.GetValue<int>()), tables[1]!["lookUp"]!.GetValue<string>());
+                    break;
+                }
+
+            case "large-hash-tables":
+                {
+                    ClrObject tables = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.RoutePlanning.DepotTables"));
+                    foreach ((string field, JsonNode? keys) in facts["tables"]!.AsObject())
+                    {
+                        ClrObject table = tables.ReadObjectField(field);
+                        Assert.Equal(keys!.GetValue<int>(), field == "_weights" ? ConcurrentTableNodes(table).Count() : TableEntries(table).Count());
+                    }
+
                     break;
                 }
 
@@ -1168,6 +1945,37 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "password-hashing":
+                {
+                    // The library's method runs on top of the one that called it; the other hash runs in native code that .NET calls.
+                    JsonArray groups = facts["groups"]!.AsArray();
+                    Assert.Equal([3, 2], groups.Select(static g => g!["threads"]!.AsArray().Count));
+                    Assert.All(groups[0]!["threads"]!.AsArray(), t => Assert.Equal(
+                        [groups[0]!["method"]!.GetValue<string>(), groups[0]!["caller"]!.GetValue<string>()],
+                        OpenDump.Frames(dump.Thread(t!.GetValue<int>())).Take(2)));
+                    Assert.All(groups[1]!["threads"]!.AsArray(), t =>
+                    {
+                        ClrThread thread = dump.Thread(t!.GetValue<int>());
+                        Assert.Equal(ClrStackFrameKind.Runtime, ThreadWalk.Frames(thread).First().Kind);
+                        Assert.Equal(
+                            ["System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2", groups[1]!["method"]!.GetValue<string>()],
+                            OpenDump.Frames(thread).SkipWhile(static f => f != "System.Security.Cryptography.Rfc2898DeriveBytes.Pbkdf2").Distinct().Take(2));
+                    });
+                    break;
+                }
+
+            case "closed-connections":
+                {
+                    // Every loop has read far more often than the one time that something came.
+                    ClrObject receiver = Assert.Single(dump.Objects("DumpMiner.Corpus.Scenarios.Weighbridges.WeightReceiver"));
+                    int[] reads = receiver.ReadObjectField("_reads").AsArray().ReadValues<int>(0, facts["loops"]!.GetValue<int>())!;
+                    Assert.Equal(4, reads.Length);
+                    Assert.All(reads, static r => Assert.InRange(r, 1_001, int.MaxValue));
+                    Assert.Equal(facts["bytes"]!.GetValue<long>(), receiver.ReadField<long>("_bytes"));
+                    Assert.Equal(16, facts["bytes"]!.GetValue<long>());
+                    break;
+                }
+
             case "native-waits":
                 {
                     // Each acceptor is in the operating system's accept: a runtime frame for the call into native code is innermost.
@@ -1175,7 +1983,7 @@ public sealed class CorpusLabelTests
                     Assert.Equal(3, threads.Length);
                     Assert.All(threads, t =>
                     {
-                        Assert.Equal(ClrStackFrameKind.Runtime, t.EnumerateStackTrace().First().Kind);
+                        Assert.Equal(ClrStackFrameKind.Runtime, ThreadWalk.Frames(t).First().Kind);
                         Assert.Equal(
                             ["System.Net.Sockets.Socket.Accept", facts["waitingMethod"]!.GetValue<string>()],
                             OpenDump.Frames(t).SkipWhile(static f => f != "System.Net.Sockets.Socket.Accept").Take(2));
@@ -1239,6 +2047,57 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "live-calls":
+                {
+                    // Both threads hold the switchboard, and nothing else does.
+                    string holder = facts["holderType"]!.GetValue<string>();
+                    ClrObject switchboard = Assert.Single(dump.Objects(holder));
+                    ClrThread[] threads = [.. facts["threads"]!.AsArray().Select(t => dump.Thread(t!.GetValue<int>()))];
+                    Assert.All(threads, t => Assert.Contains(t.EnumerateStackRoots(), r => r.Object.Address == switchboard.Address || r.Object.Type?.DisplayName?.Contains("DisplayClass", StringComparison.Ordinal) == true));
+                    Assert.DoesNotContain(dump.Runtime.EnumerateHandles(), h => h.Object.Address == switchboard.Address);
+
+                    // The transcripts are most of the heap.
+                    var (callType, field) = OpenDump.SplitMember(facts["heldBy"]!.GetValue<string>());
+                    ClrObject[] calls = [.. dump.Objects(callType)];
+                    Assert.Equal(facts["calls"]!.GetValue<int>(), calls.Length);
+                    Assert.All(calls, c => Assert.Equal("System.Text.StringBuilder", c.ReadObjectField(field).Type?.DisplayName));
+                    Assert.Equal(calls.Length, switchboard.ReadObjectField(OpenDump.SplitMember(facts["heldIn"]!.GetValue<string>()).Member).AsArray().Length);
+                    long text = 2L * calls.Length * facts["characters"]!.GetValue<int>();
+                    long heapBytes = dump.Heap.EnumerateObjects().Where(o => o.IsValid && !o.IsFree).Sum(o => (long)o.Size);
+                    Assert.True(text * 2 > heapBytes, $"the transcripts take {text:N0} of {heapBytes:N0} heap bytes");
+                    break;
+                }
+
+            case "event-streams-left" or "event-streams-read":
+                {
+                    // Each table has a channel for those that still wait and for the others, and those have no read that waits.
+                    int watching = facts["watching"]!.GetValue<int>();
+                    int others = facts["others"]!.GetValue<int>();
+                    var (listenerType, updates) = OpenDump.SplitMember(facts["channelIn"]!.GetValue<string>());
+                    ClrObject[] boards = [.. dump.Objects(listenerType).Select(l => Property(l, updates))];
+                    ClrObject[] tablets = [.. dump.Objects($"{dump.StaticObject(facts["outboxesIn"]!.GetValue<string>()).Type!.DisplayName}+Node").Select(static n => n.ReadObjectField("_value").ReadObjectField("_parent"))];
+                    Assert.All((ClrObject[][])[boards, tablets], channels =>
+                    {
+                        Assert.Equal(watching + others, channels.Length);
+                        Assert.Equal(watching, channels.Count(ClrChannels.HasWaitingReader));
+                        Assert.All(channels, static c => Assert.False(ClrChannels.IsCompleted(c)));
+                    });
+                    break;
+                }
+
+            case "kept-parts":
+                {
+                    // The document is most of the heap, and one element of it is all that the leaflet keeps.
+                    ClrObject[] elements = [.. dump.Objects("System.Xml.Linq.XElement")];
+                    Assert.Equal((facts["parts"]!.GetValue<int>() * 3) + facts["sections"]!.GetValue<int>() + 2, elements.Length);
+                    var (leafletType, address) = OpenDump.SplitMember(facts["documentIn"]!.GetValue<string>());
+                    Assert.Contains(Property(Assert.Single(dump.Objects(leafletType)), address).Address, elements.Select(static e => e.Address));
+
+                    string[] texts = [.. dump.Objects("System.String").Select(static s => s.AsString(100)!)];
+                    Assert.All(facts["places"]!.AsObject(), place => Assert.Single(texts, $"kept by a part: {place.Key}"));
+                    break;
+                }
+
             case "unobserved-task-exception":
                 {
                     // The kept sends: faulted, with the labelled exception, and not observed.
@@ -1269,8 +2128,9 @@ public sealed class CorpusLabelTests
                     ClrObject retries = dump.StaticObject(facts["pendingRetries"]!.GetValue<string>());
                     ClrObject counts = dump.StaticObject(facts["pendingCounts"]!.GetValue<string>());
                     Assert.All([batch, retries, counts], b => Assert.Equal(0, b.ReadField<int>("m_stateFlags") & TaskCompleted));
-                    Assert.Equal(refused, TaskFault(batch.ReadObjectField("m_stateObject")));
-                    Assert.Equal([refused, refused], TaskFaults(retries.ReadObjectField("m_stateObject")));
+                    string keptIn = dump.RuntimeMajorVersion >= 9 ? "m_stateObject" : "_failedOrCanceled";
+                    Assert.Equal(refused, TaskFault(batch.ReadObjectField(keptIn)));
+                    Assert.Equal([refused, refused], TaskFaults(retries.ReadObjectField(keptIn)));
                     ClrArray waited = counts.ReadObjectField("m_tasks").AsArray();
                     Assert.Equal([refused, (false, false, null)], Enumerable.Range(0, waited.Length).Select(i => TaskFault(waited.GetObjectValue(i))));
                     Assert.Equal(4, facts["heldByPendingBatches"]!.GetValue<int>());
@@ -1279,13 +2139,66 @@ public sealed class CorpusLabelTests
 
             case "timer-leak":
             case "timer-leak-callbacks":
+            case "timer-leak-kinds":
+            case "timer-leak-loops":
+            case "ui-timer-leak":
                 {
-                    // A full garbage collection ran before the dump, so only the timers keep these objects alive.
+                    // A full garbage collection ran before the dump, so only the timers keep these objects alive, but for the
+                    // parts of a screen that is still open.
+                    int open = facts["openOfEach"]?.GetValue<int>() ?? 0;
                     foreach (string group in facts.Select(static fact => fact.Key).Where(static key => key.EndsWith("Callback", StringComparison.Ordinal)).Select(static key => key[..^"Callback".Length]))
                     {
-                        Assert.Equal(facts[$"{group}s"]!.GetValue<int>(), dump.Objects(facts[$"{group}Type"]!.GetValue<string>()).Count());
+                        Assert.Equal(facts[$"{group}s"]!.GetValue<int>() + open, dump.Objects(facts[$"{group}Type"]!.GetValue<string>()).Count());
                     }
 
+                    break;
+                }
+
+            case "dropped-time-outs" or "dropped-workers" or "work-in-progress":
+                {
+                    // A full garbage collection ran before the dump, so what is there is alive.
+                    int clips = facts["clips"]!.GetValue<int>();
+                    int running = clips - facts["completedClips"]!.GetValue<int>();
+                    Assert.Equal(clips, dump.Objects(facts["clipType"]!.GetValue<string>()).Count());
+                    int threads = facts["threads"]!.GetValue<int>();
+                    Assert.Equal(threads, dump.Objects(facts["sessionType"]!.GetValue<string>()).Count());
+                    Assert.Equal(threads, dump.Runtime.Threads.Count(static t => OpenDump.Frames(t).Contains("DumpMiner.Corpus.Scenarios.Studio.CameraSession.Listen")));
+
+                    // A program that uses neither class has not made its list.
+                    Assert.Equal(running, clips == 0 ? 0 : dump.StaticObject(facts["runningClips"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(threads - facts["replacedSessions"]!.GetValue<int>(), threads == 0 ? 0 : TableEntries(dump.StaticObject(facts["sessions"]!.GetValue<string>())).Count());
+                    break;
+                }
+
+            case "repeating-work-in-use":
+                {
+                    foreach ((string type, string count) in new[]
+                        {
+                            ("probeType", "probes"), ("watchType", "watches"), ("pollType", "polls"), ("viewType", "views"), ("lineType", "lines"), ("receiptType", "receipts"),
+                            ("leaseType", "leases"),
+                        })
+                    {
+                        Assert.Equal(facts[count]!.GetValue<int>(), dump.Objects(facts[type]!.GetValue<string>()).Count());
+                    }
+
+                    // What ends them is in static fields, and the host's task, which awaits its probes, is one that has not finished.
+                    const int Completed = 0x1600000;
+                    Assert.Equal(0, dump.StaticObject(facts["probesAwaitedBy"]!.GetValue<string>()).ReadField<int>("m_stateFlags") & Completed);
+                    Assert.Equal(facts["watches"]!.GetValue<int>(), dump.StaticObject(facts["watchesIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(facts["views"]!.GetValue<int>(), dump.StaticObject(facts["viewsIn"]!.GetValue<string>()).ReadField<int>("_size"));
+                    Assert.Equal(facts["lines"]!.GetValue<int>(), dump.StaticObject(facts["linesIn"]!.GetValue<string>()).ReadField<int>("_count"));
+                    break;
+                }
+
+            case "outlived-timers" or "stopped-timers":
+                {
+                    // Only the timers still keep the holds that were paid for, and a stopped timer keeps none.
+                    int open = facts["open"]!.GetValue<int>();
+                    ClrObject[] holds = [.. dump.Objects(facts["type"]!.GetValue<string>())];
+                    Assert.Equal(open + (corpusCase.Scenario == "outlived-timers" ? facts["paid"]!.GetValue<int>() : 0), holds.Length);
+                    Assert.All(holds, static h => Assert.False(h.ReadObjectField("_expiry").ReadObjectField("_timer").ReadObjectField("_timer").ReadField<bool>("_canceled")));
+                    ClrArray perLock = dump.StaticObject(facts["table"]!.GetValue<string>()).ReadObjectField("_tables").ReadObjectField("_countPerLock").AsArray();
+                    Assert.Equal(open, perLock.ReadValues<int>(0, perLock.Length)!.Sum());
                     break;
                 }
 
@@ -1407,6 +2320,114 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "grpc-channel-per-call":
+                {
+                    // One pool with one idle HTTP/2 connection for each channel and client, apart from the calls that wait
+                    // and the connections of the disposed ones. The undisposed channels live, though the collections ran.
+                    var pools = HttpPools(dump);
+                    var origins = facts["droppedClients"]!.AsArray().Select(d => (Pools: pools[d!["origin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList(), Facts: d)).ToList();
+                    Assert.All(origins, o => Assert.Equal(o.Facts["count"]!.GetValue<int>() + o.Facts["inUse"]!.GetValue<int>(), o.Pools.Count));
+                    int[] disposed = [.. origins.Select(static o => o.Pools.Count(static p => p.Disposed))];
+                    Assert.Equal([0, origins[1].Facts["count"]!.GetValue<int>(), 0], disposed);
+                    Assert.All(origins[0].Pools.Concat(origins[2].Pools), p => Assert.Equal(1, p.Pool.ReadField<int>("_associatedHttp2ConnectionCount")));
+                    HashSet<ulong> tracking = [.. origins[0].Pools.Select(static p => p.Manager.Address)];
+                    ClrObject[] requests = [.. dump.Objects("System.Net.Http.Http2Connection").Where(c => tracking.Contains(c.ReadObjectField("_pool").ReadObjectField("_poolManager").Address))];
+                    Assert.Equal(tracking.Count, requests.Length);
+                    Assert.All(requests, static c => Assert.Equal(0u, c.ReadField<uint>("_streamsInUse")));
+                    Assert.Equal(tracking.Count + origins[1].Pools.Count, dump.Objects("Grpc.Net.Client.GrpcChannel").Count());
+                    break;
+                }
+
+            case "grpc-channels-in-use":
+                {
+                    var pools = HttpPools(dump);
+                    int Handlers(string origin) => pools[facts[origin]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).Count();
+                    Assert.Equal(
+                        (1, facts["depots"]!.GetValue<int>(), facts["printers"]!.GetValue<int>(), facts["watched"]!.GetValue<int>()),
+                        (Handlers("sharedOrigin"), Handlers("depotsOrigin"), Handlers("labelsOrigin"), Handlers("eventsOrigin")));
+
+                    // Each event stream is a request that its connection still serves, though nothing else keeps its printer.
+                    HashSet<ulong> watched = [.. pools[facts["eventsOrigin"]!.GetValue<string>()].Select(static p => p.Pool.Address)];
+                    Assert.All(dump.Objects("System.Net.Http.Http2Connection").Where(c => watched.Contains(c.ReadObjectField("_pool").Address)), static c => Assert.Equal(1u, c.ReadField<uint>("_streamsInUse")));
+                    break;
+                }
+
+            case "http-clients-lost-keys" or "http-clients-by-name":
+                {
+                    // Each entry of the table has a client with a pool of its own, and as many keys differ as there are partners.
+                    int clients = facts["clients"]!.GetValue<int>();
+                    ClrObject table = dump.StaticObject(facts["table"]!.GetValue<string>());
+                    ClrObject[] keys = [.. dump.Objects($"{table.Type!.DisplayName}+Node").Select(static n => n.ReadObjectField("_key"))];
+                    Assert.Equal(clients, keys.Length);
+                    Assert.Equal(facts["partners"]!.GetValue<int>(), keys.Select(static k => k.Type!.IsString ? k.AsString() : Property(k, "Name").AsString()).Distinct().Count());
+                    List<HttpPoolFacts> pools = HttpPools(dump)[facts["origin"]!.GetValue<string>()];
+                    Assert.Equal(clients, pools.DistinctBy(static p => p.Manager.Address).Count());
+                    Assert.All(pools, static p => Assert.False(p.Disposed));
+                    break;
+                }
+
+            case "http-connections-held" or "http-connections-busy":
+                {
+                    // All connections that the one pool may have are taken, and the other calls wait.
+                    int connections = facts["connections"]!.GetValue<int>();
+                    ClrObject pool = Assert.Single(HttpPools(dump)[facts["origin"]!.GetValue<string>()]).Pool;
+                    Assert.Equal(connections, pool.ReadField<int>("_maxHttp11Connections"));
+                    Assert.Equal(connections, pool.ReadField<int>("_associatedHttp11ConnectionCount"));
+
+                    bool held = corpusCase.Scenario == "http-connections-held";
+                    ClrObject[] calls = [.. ListItems(dump.StaticObject("DumpMiner.Corpus.Scenarios.OutsideWaitsScenario.Running"))];
+                    Assert.Equal(facts["waiting"]!.GetValue<int>() + (held ? 0 : connections), calls.Count(static c => (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0));
+                    Assert.Equal(held ? connections : 0, dump.Objects("DumpMiner.Corpus.Scenarios.DeedArchive.Deed").Count());
+                    break;
+                }
+
+            case "unread-process-output" or "process-output-read":
+                {
+                    ClrObject[] processes = [.. dump.Objects("System.Diagnostics.Process").Where(static p => !p.ReadObjectField("_standardOutput").IsNull)];
+                    Assert.Equal(facts["processes"]!.GetValue<int>(), processes.Length);
+                    bool read = corpusCase.Scenario == "process-output-read";
+                    Assert.All(processes, p =>
+                    {
+                        // StreamReadMode: 0 is Undefined, for a stream that nothing has asked for.
+                        Assert.False(p.ReadField<bool>("_exited"));
+                        Assert.Equal(read, p.ReadField<int>("_outputStreamReadMode") != 0);
+                    });
+
+                    string[] methods = [.. facts["waitingIn"]!.AsArray().Select(static m => m!.GetValue<string>())];
+                    Assert.Single(dump.AsyncCalls(methods[0]));
+                    Assert.All(methods[1..], m => Assert.Single(dump.Runtime.Threads, t => OpenDump.Frames(t).Contains(m)));
+                    break;
+                }
+
+            case "http-clients-used-once" or "http-clients-used-again":
+                {
+                    // Each client has a pool of its own, whose one connection is open and idle.
+                    int clients = facts["clients"]!.GetValue<int>();
+                    Assert.Equal(clients, facts["connections"]!.GetValue<int>());
+                    ClrObject[] pools = [.. HttpPools(dump)[facts["origin"]!.GetValue<string>()].Select(static p => p.Pool)];
+                    Assert.Equal(clients, pools.Length);
+                    Assert.All(pools, static p => Assert.Equal((1, false), (p.ReadField<int>("_associatedHttp11ConnectionCount"), p.ReadField<bool>("_disposed"))));
+                    Assert.Equal(clients, dump.StaticObject(facts["keptIn"]!.GetValue<string>()).ReadField<int>("_size"));
+
+                    // A client that was used again has not been idle for longer than it was in use.
+                    (long Created, long IdleSince)[] connections = [.. dump.Objects("System.Net.Http.HttpConnection")
+                        .Select(static c => (c.ReadField<long>("_creationTickCount"), IdleSince(c)))];
+                    long last = connections.Max(static c => c.IdleSince);
+                    int once = connections.Count(c => last - c.IdleSince >= 1_000 && last - c.IdleSince >= 2 * (c.IdleSince - c.Created));
+                    Assert.True(
+                        once == (corpusCase.Scenario == "http-clients-used-once" ? clients - 1 : 0),
+                        $"{once} of {connections.Length} were used once: {string.Join(", ", connections.Select(c => $"{c.IdleSince - c.Created} ms used and {last - c.IdleSince} ms idle").Distinct())}");
+                    break;
+
+                    // A long before .NET 9, and then a long?, which has its value eight bytes after its start, also where the
+                    // dump lacks what the runtime says of its fields.
+                    static long IdleSince(ClrObject connection)
+                    {
+                        ClrInstanceField field = connection.Type!.GetFieldByName("_idleSinceTickCount")!;
+                        return connection.Type.Heap.Runtime.DataTarget.DataReader.Read<long>(field.GetAddress(connection.Address) + (field.ElementType == ClrElementType.Int64 ? 0 : 8UL));
+                    }
+                }
+
             case "http-clients-shared":
                 {
                     // One handler each. Concurrent first requests can each make a pool before one is kept, so a handler
@@ -1439,13 +2460,21 @@ public sealed class CorpusLabelTests
                     Assert.InRange(dump.Objects("Microsoft.Extensions.Http.ExpiredHandlerTrackingEntry").Count(), names, 2 * names);
 
                     // Each price stream's handler has a connection that serves the stream's response: not in the pool's stack
-                    // of idle ones. The handler is HttpClientHandler, whose certificate callback the pool's settings keep.
+                    // of idle ones, a list before .NET 9. The handler is HttpClientHandler, whose certificate callback the pool's settings keep.
                     var prices = pools[facts["pricesOrigin"]!.GetValue<string>()].DistinctBy(p => p.Manager.Address).ToList();
                     Assert.Equal(facts["streams"]!.GetValue<int>(), prices.Count);
                     Assert.All(prices, p =>
                     {
                         Assert.Equal(1, p.Pool.ReadField<int>("_associatedHttp11ConnectionCount"));
-                        Assert.True(p.Pool.ReadObjectField("_http11Connections").ReadObjectField("_head").IsNull);
+                        if (dump.RuntimeMajorVersion >= 9)
+                        {
+                            Assert.True(p.Pool.ReadObjectField("_http11Connections").ReadObjectField("_head").IsNull);
+                        }
+                        else
+                        {
+                            Assert.Equal(0, p.Pool.ReadObjectField("_availableHttp11Connections").ReadField<int>("_size"));
+                        }
+
                         Assert.Equal("System.Net.Http.HttpClientHandler", p.Settings.ReadObjectField("_sslOptions").ReadObjectField("<LocalCertificateSelectionCallback>k__BackingField").ReadObjectField("_target").Type?.DisplayName);
                     });
 
@@ -1613,6 +2642,116 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "async-circles":
+                {
+                    // Every labelled call is alive after a full collection and waits, and so is every task in flight. The
+                    // cache also keeps the loads that completed.
+                    int Waiting(string method) => dump.AsyncCalls(method).Count(static c => c.Type!.GetFieldByName("m_stateFlags") is null || (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0);
+                    foreach (JsonNode? circle in facts["circles"]!.AsArray())
+                    {
+                        string[] methods = [.. circle!["methods"]!.AsArray().Select(static m => m!.GetValue<string>())];
+                        Assert.Equal((circle["calls"]!.GetValue<int>(), methods.Length), (methods.Sum(Waiting), methods.Count(m => Waiting(m) > 0)));
+                    }
+
+                    Assert.All(facts["canEnd"]!.AsObject(), m => Assert.Equal((m.Key, m.Value!.GetValue<int>()), (m.Key, Waiting(m.Key))));
+                    Assert.All(facts["inFlight"]!.AsObject(), list => Assert.Equal((list.Key, list.Value!.GetValue<int>()), (list.Key, PendingTasks(dump.StaticObject(list.Key)))));
+
+                    // The loads that never end are those of the categories that derive from each other, and each awaits the
+                    // task that awaits it.
+                    ClrObject[] loads =
+                    [
+                        .. dump.Objects("System.Lazy<System.Threading.Tasks.Task<System.Int32>>")
+                            .Select(static l => l.ReadObjectField("_value")).Where(static t => (t.ReadField<int>("m_stateFlags") & TaskCompleted) == 0),
+                    ];
+                    Assert.Equal(4, loads.Length);
+                    Assert.All(loads, load => Assert.Equal(load.Address, AwaitedTask(AwaitedTask(load)).Address));
+                    Assert.All(loads, load => Assert.NotEqual(load.Address, AwaitedTask(load).Address));
+                    break;
+                }
+
+            case "host-start-wait":
+                {
+                    // No host has started: each start waits, and ApplicationStarted still has its callbacks.
+                    int Waiting(string method) => dump.AsyncCalls(method).Count(static c => c.Type!.GetFieldByName("m_stateFlags") is null || (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0);
+                    ClrObject[] lifetimes = [.. dump.Objects("Microsoft.Extensions.Hosting.Internal.ApplicationLifetime")];
+                    Assert.Equal((5, 5), (lifetimes.Length, Waiting("Microsoft.Extensions.Hosting.Internal.Host.StartAsync")));
+                    Assert.All(lifetimes, static l => Assert.False(l.ReadObjectField("_startedSource").ReadObjectField("_registrations").ReadObjectField("Callbacks").IsNull));
+                    Assert.All(facts["startWaits"]!.AsArray(), w => Assert.Equal(1, Waiting(w!["start"]!.GetValue<string>())));
+                    Assert.All(facts["canEnd"]!.AsObject(), m => Assert.Equal((m.Key, m.Value!.GetValue<int>()), (m.Key, Waiting(m.Key))));
+                    break;
+                }
+
+            case "async-stuck-pipeline" or "async-slow-pipeline":
+                {
+                    const string Belt = "DumpMiner.Corpus.Scenarios.Belts.Belt";
+                    bool stuck = corpusCase.Scenario == "async-stuck-pipeline";
+                    int Waiting(string method) => dump.AsyncCalls(facts[method]!.GetValue<string>()).Count(static c => c.Type!.GetFieldByName("m_stateFlags") is null || (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0);
+                    Assert.Equal(facts["deliveriesWaiting"]!.GetValue<int>(), Waiting("putMethod"));
+                    Assert.Equal(facts["weighingsWaiting"]!.GetValue<int>(), Waiting("weighMethod"));
+                    Assert.Single(dump.Objects(Belt));
+
+                    // The questions are still in the writers of the links, or were sent and the readers wait for the answers.
+                    ClrObject[] links = [.. ListItems(dump.StaticObject("DumpMiner.Corpus.Scenarios.Belts.ScaleLink.All"))];
+                    Assert.Equal(facts["weighingsWaiting"]!.GetValue<int>(), links.Length);
+                    Assert.All(links, l => Assert.Equal(stuck, l.ReadObjectField("_writer").ReadField<int>("_charPos") > 0));
+                    Assert.All(links, static l => Assert.Equal(0, l.ReadObjectField("_reader").ReadField<int>("_charLen")));
+                    break;
+                }
+
+            case "async-full-channels":
+            case "aspnetcore-dead-worker":
+                {
+                    // Every labelled call waits, and each named channel is full and lists the write of each call.
+                    int Waiting(string method) => dump.AsyncCalls(method).Count(static c => c.Type!.GetFieldByName("m_stateFlags") is null || (c.ReadField<int>("m_stateFlags") & TaskCompleted) == 0);
+                    Assert.All(facts["canEnd"]!.AsObject(), m => Assert.Equal((m.Key, m.Value!.GetValue<int>()), (m.Key, Waiting(m.Key) - (m.Key.EndsWith(".VisitAsync", StringComparison.Ordinal) ? 3 : 0))));
+                    foreach (JsonNode? channel in facts["channels"]!.AsArray())
+                    {
+                        string method = channel!["method"]!.GetValue<string>();
+                        int calls = channel["calls"]!.GetValue<int>();
+                        Assert.Equal((method, calls), (method, Waiting(method)));
+                        if (channel["field"]?.GetValue<string>() is not { } field)
+                        {
+                            continue;
+                        }
+
+                        int dot = field.LastIndexOf('.');
+                        ClrObject full = Assert.Single(dump.Objects(field[..dot])).ReadObjectField(field[(dot + 1)..]);
+                        int writes;
+                        ClrObject reads;
+
+                        // The operations that wait are a circle of their own since .NET 10, and in a queue before.
+                        if (dump.RuntimeMajorVersion >= 10)
+                        {
+                            reads = full.ReadObjectField("_blockedReadersHead");
+                            ClrObject first = full.ReadObjectField("_blockedWritersHead");
+                            writes = 1;
+                            for (ClrObject next = Next(first); next.Address != first.Address; next = Next(next))
+                            {
+                                writes++;
+                            }
+                        }
+                        else
+                        {
+                            reads = full.ReadObjectField("_blockedReaders").ReadField<int>("_size") == 0 ? default : full.ReadObjectField("_blockedReaders");
+                            writes = full.ReadObjectField("_blockedWriters").ReadField<int>("_size");
+                        }
+
+                        Assert.Equal((field, calls, full.ReadField<int>("_bufferedCapacity")), (field, writes, full.ReadObjectField("_items").ReadField<int>("_size")));
+                        Assert.True(reads.IsNull, $"{field} has no read that waits.");
+
+                        // What read it failed: the exception is on the heap, and nothing threw it again.
+                        if (channel["failed"]?.GetValue<string>() is { } failed)
+                        {
+                            Assert.NotEmpty(dump.Objects(failed));
+                        }
+                    }
+
+                    Assert.All(facts["inFlight"]?.AsObject() ?? [], list => Assert.Equal((list.Key, list.Value!.GetValue<int>()), (list.Key, PendingTasks(dump.StaticObject(list.Key)))));
+                    break;
+
+                    static ClrObject Next(ClrObject write) => write.ReadObjectField("<Next>k__BackingField");
+                }
+
             case "async-waits":
                 {
                     // Every wait is still pending.
@@ -1668,6 +2807,16 @@ public sealed class CorpusLabelTests
                     break;
                 }
 
+            case "aspnetcore-abandoned-requests" or "aspnetcore-followed-requests":
+                {
+                    // Every request is still served, and Kestrel knows which connections are closed.
+                    int requests = facts["requests"]!.GetValue<int>();
+                    Assert.Equal(requests, dump.AsyncCalls(facts["method"]!.GetValue<string>()).Count());
+                    ClrObject[] served = [.. dump.AllObjects().Where(static o => o.Type?.DisplayName?.StartsWith("Microsoft.AspNetCore.Server.Kestrel.Core.Internal.Http.Http1Connection<", StringComparison.Ordinal) == true && o.ReadField<int>("_requestProcessingStatus") != 0)];
+                    Assert.Equal(facts["clientsLeft"]!.GetValue<int>(), served.Count(static c => c.ReadField<bool>("_connectionAborted")));
+                    break;
+                }
+
             case "aspnetcore-sync-over-async":
                 {
                     // Kestrel runs each request on a pool thread, and the controller blocks that thread on the inventory call.
@@ -1713,9 +2862,100 @@ public sealed class CorpusLabelTests
                     Assert.Contains(import["method"]!.GetValue<string>(), frames);
                     Assert.Contains("Microsoft.Data.Sqlite.SqliteConnection.BeginTransaction", frames);
                     Assert.DoesNotContain(frames, static f => f.Contains("SaveChanges", StringComparison.Ordinal));
-                    ClrObject context = Assert.Single(dump.Objects(facts["contextType"]!.GetValue<string>()));
+                    // Before version 9, the model that Entity Framework Core caches refers to the context it was built with: here
+                    // the one that created the database, which was disposed of long ago.
+                    ClrObject context = Assert.Single(dump.Objects(facts["contextType"]!.GetValue<string>()), static c => !c.ReadField<bool>("_disposed"));
                     Assert.DoesNotContain(RootScopes(dump), scope => ListItems(scope.ReadObjectField("_disposables")).Any(s => s.Address == context.Address));
                     AssertTracks(dump, context, facts);
+                    break;
+                }
+
+            case "efcore-reused-contexts" or "efcore-units-of-work":
+                {
+                    // How many entities each context tracks, by the entries that lead to it.
+                    ILookup<string, int> tracked = dump.Objects("Microsoft.EntityFrameworkCore.ChangeTracking.Internal.InternalEntityEntry")
+                        .CountBy(static e => Property(Property(e, "StateManager"), "Context").Address)
+                        .ToLookup(c => dump.Runtime.Heap.GetObjectType(c.Key)?.DisplayName ?? "", static c => c.Value);
+                    JsonArray types = facts["contextTypes"]!.AsArray();
+                    Assert.Equal(types.Count, tracked.Count);
+                    for (int i = 0; i < types.Count; i++)
+                    {
+                        int[] entities = [.. tracked[types[i]!.GetValue<string>()].Order()];
+                        Assert.Equal(facts["contexts"]![i]!.GetValue<int>(), entities.Length);
+                        if (facts["entitiesOfEach"] is { } each)
+                        {
+                            Assert.All(entities, t => Assert.Equal(each[i]!.GetValue<int>(), t));
+                        }
+                        else
+                        {
+                            Assert.All(entities[..^1], t => Assert.Equal(facts["entitiesOfRequest"]!.GetValue<int>(), t));
+                            Assert.Equal(facts["entitiesOfChange"]!.GetValue<int>(), entities[^1]);
+                        }
+                    }
+
+                    break;
+                }
+
+            case "runtime-caching-no-expiration" or "runtime-caching-expiring":
+                {
+                    // Each processor has a store, which a strong handle holds. An entry that does not expire has the last DateTime.
+                    ILookup<ulong, ClrObject> stores = dump.Objects(facts["heldByHandles"]!.GetValue<string>()).ToLookup(static s => s.ReadObjectField("_cache").Address);
+                    HashSet<ulong> held = [.. dump.Runtime.EnumerateHandles().Where(static h => h.HandleKind == ClrHandleKind.Strong).Select(static h => h.Object.Address)];
+                    foreach (JsonNode? label in facts["caches"]!.AsArray())
+                    {
+                        var (holderType, field) = OpenDump.SplitMember(label!["heldBy"]!.GetValue<string>());
+                        ClrObject cache = field == "s_defaultCache"
+                            ? dump.StaticObject(label["heldBy"]!.GetValue<string>())
+                            : Assert.Single(dump.Objects(holderType)).ReadObjectField(field);
+                        Assert.All(stores[cache.Address], s => Assert.Contains(s.Address, held));
+                        List<ClrObject> entries =
+                        [
+                            .. stores[cache.Address].SelectMany(static s =>
+                            {
+                                ClrArray buckets = s.ReadObjectField("_entries").ReadObjectField("_buckets").AsArray();
+                                return Enumerable.Range(0, buckets.Length).Select(i => buckets.GetStructValue(i).ReadObjectField("val")).Where(static e => e.IsValid);
+                            }),
+                        ];
+                        Assert.Equal(label["entries"]!.GetValue<int>(), entries.Count);
+                        Assert.Equal(label["editionsTimesTiles"]!.GetValue<int>(), entries.Count);
+                        Assert.All(entries, e => Assert.Equal(label["valueType"]!.GetValue<string>(), e.ReadObjectField("_value").Type?.DisplayName));
+                        Assert.All(entries, e => Assert.Equal(
+                            facts["expire"]!.GetValue<bool>(),
+                            (e.ReadValueTypeField("_utcAbsExp").ReadField<ulong>("_dateData") & 0x3FFF_FFFF_FFFF_FFFF) < (ulong)DateTime.MaxValue.Ticks));
+
+                        // The limit is there, and every entry stayed all the same.
+                        Assert.Equal(label["limitMegabytes"]!.GetValue<int>(), cache.ReadObjectField("_stats").ReadField<int>("_configCacheMemoryLimitMegabytes"));
+                    }
+
+                    break;
+                }
+
+            case "assemblies-loaded-again":
+                {
+                    // As many modules as the process counted, and as many as each of the methods was called.
+                    ILookup<string, ClrModule> modules = AssembliesByOrigin(dump.Runtime);
+                    JsonNode loaded = facts["loaded"]!;
+                    Assert.Equal(loaded["fromBytes"]!.GetValue<int>(), modules["bytes"].Count());
+                    Assert.Equal(loaded["fromFile"]!.GetValue<int>(), modules["file"].Count());
+                    Assert.Equal(loaded["generated"]!.GetValue<int>(), modules["generated"].Count());
+                    JsonArray repeated = facts["repeated"]!.AsArray();
+                    Assert.Equal(repeated[0]!["copies"]!.GetValue<int>(), loaded["generated"]!.GetValue<int>());
+                    Assert.Equal(repeated[1]!["copies"]!.GetValue<int>(), loaded["fromBytes"]!.GetValue<int>());
+                    Assert.Equal(repeated[2]!["copies"]!.GetValue<int>(), loaded["fromFile"]!.GetValue<int>());
+
+                    // What holds the load contexts: the list has a type of each.
+                    IEnumerable<ClrObject> held = ListItems(dump.StaticObject(repeated[2]!["heldBy"]!.GetValue<string>()));
+                    Assert.Equal(modules["file"].Select(static m => m.Address).Order(), held.Select(static t => t.AsRuntimeType()!.Module.Address).Order());
+                    break;
+                }
+
+            case "assemblies-in-use":
+                {
+                    ILookup<string, ClrModule> modules = AssembliesByOrigin(dump.Runtime);
+                    Assert.Equal(facts["serializers"]!.GetValue<int>(), modules["generated"].Count());
+                    Assert.Equal(facts["formulas"]!.GetValue<int>(), modules["bytes"].Count());
+                    Assert.Equal(facts["checkedAndUnloaded"]!.GetValue<int>(), modules["file"].Count());
+                    Assert.Equal(0, facts["leftAfterCollection"]!.GetValue<int>());
                     break;
                 }
 
@@ -2059,21 +3299,22 @@ public sealed class CorpusLabelTests
     /// <summary>The method at the top of a thread's stack, which must be managed code with a method the dump names.</summary>
     private static string RunningMethod(ClrThread thread)
     {
-        ClrStackFrame top = thread.EnumerateStackTrace().First();
+        ClrStackFrame top = ThreadWalk.Frames(thread).First();
         Assert.Equal(ClrStackFrameKind.ManagedMethod, top.Kind);
         return OpenDump.SourceName(Assert.IsType<ClrMethod>(top.Method, exactMatch: false));
     }
 
     /// <summary>
     /// Asserts that a thread runs managed code inside a regular expression match that <paramref name="method"/> called: every
-    /// frame above it is managed, and one is the regular expression engine's.
+    /// frame above it is managed, and one is the regular expression engine's. The runtime counts the calls of new code, and a
+    /// thread can be stopped where it does so.
     /// </summary>
     private static void AssertInRegexMatch(ClrThread thread, string method)
     {
-        ClrStackFrame[] frames = [.. thread.EnumerateStackTrace()];
+        ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread)];
         int caller = Array.FindIndex(frames, f => f.Method is { } m && OpenDump.SourceName(m) == method);
         Assert.True(caller > 0, $"Thread {thread.ManagedThreadId} does not run {method}.");
-        Assert.All(frames[..caller], static f => Assert.Equal(ClrStackFrameKind.ManagedMethod, f.Kind));
+        Assert.All(frames[(frames[0].FrameName == "CallCountingHelperFrame" ? 1 : 0)..caller], static f => Assert.Equal(ClrStackFrameKind.ManagedMethod, f.Kind));
         Assert.Contains(frames[..caller], static f => f.Method?.Type.DisplayName?.StartsWith("System.Text.RegularExpressions.", StringComparison.Ordinal) == true);
     }
 
@@ -2190,6 +3431,24 @@ public sealed class CorpusLabelTests
     private static ClrObject Gate(OpenDump dump, string field) =>
         Assert.Single(dump.Objects(field[..field.LastIndexOf('.')])).ReadObjectField(field[(field.LastIndexOf('.') + 1)..]);
 
+    /// <summary>
+    /// The task that a call which awaits a task awaits: the one its state machine's only awaiter in use holds, or for a call
+    /// that runtime async runs, the one its first continuation does.
+    /// </summary>
+    private static ClrObject AwaitedTask(ClrObject call)
+    {
+        if (call.Type!.GetFieldByName("StateMachine") is not { } field)
+        {
+            return call.ReadObjectField("m_stateObject").ReadObjectField("Task");
+        }
+
+        (ClrType machine, ulong at) = field.IsObjectReference && call.ReadObjectField("StateMachine") is { Type: { } type } obj ? (type, obj.Address) : (field.Type!, field.GetAddress(call.Address));
+        return Assert.Single(
+            machine.Fields.Where(static f => f.Name?.StartsWith("<>u__", StringComparison.Ordinal) == true)
+                .Select(f => f.Type!.GetFieldByName("m_task")!.ReadObject(f.GetAddress(at, interior: !field.IsObjectReference), interior: true)),
+            static task => !task.IsNull);
+    }
+
     /// <summary>How many of the tasks in a <c>List&lt;Task&gt;</c> have not completed. Fails if the list holds a completed task.</summary>
     private static int PendingTasks(ClrObject tasks)
     {
@@ -2199,7 +3458,42 @@ public sealed class CorpusLabelTests
         return count;
     }
 
+    // The generated modules, and the copies of the tariffs by whether they have a file.
+    private static ILookup<string, ClrModule> AssembliesByOrigin(ClrRuntime runtime) =>
+        runtime.EnumerateModules()
+            .Where(static m => m.IsDynamic || m.EnumerateTypeDefToMethodTableMap().Any(t => m.AppDomain.Runtime.GetTypeByMethodTable(t.MethodTable)?.Name == "Supplier.Tariff"))
+            .ToLookup(static m => m.IsDynamic ? "generated" : Path.IsPathRooted(m.Name) ? "file" : "bytes");
+
     /// <summary>The elements of a <c>List&lt;T&gt;</c> of references, empty slots included.</summary>
+    /// <summary>The entries in use of a dictionary or a set of .NET.</summary>
+    private static IEnumerable<ClrValueType> TableEntries(ClrObject table)
+    {
+        ClrArray entries = table.ReadObjectField("_entries").AsArray();
+        string next = table.Type!.Name!.StartsWith("System.Collections.Generic.HashSet", StringComparison.Ordinal) ? "Next" : "next";
+        return Enumerable.Range(0, table.ReadField<int>("_count")).Select(entries.GetStructValue).Where(e => e.ReadField<int>(next) >= -1);
+    }
+
+    /// <summary>The nodes that a <c>ConcurrentDictionary</c>'s buckets lead to. The heap can still have those of the tables it outgrew.</summary>
+    private static IEnumerable<ClrObject> ConcurrentTableNodes(ClrObject table)
+    {
+        ClrArray buckets = table.ReadObjectField("_tables").ReadObjectField("_buckets").AsArray();
+        for (int i = 0; i < buckets.Length; i++)
+        {
+            for (ClrObject node = buckets.GetStructValue(i).ReadObjectField("_node"); !node.IsNull; node = node.ReadObjectField("_next"))
+            {
+                yield return node;
+            }
+        }
+    }
+
+    private static void AssertRunsIn(ClrThread thread, string method)
+    {
+        if (!CorpusCase.StoppedWhereNoFrameShows(thread))
+        {
+            Assert.Contains(method, OpenDump.Frames(thread));
+        }
+    }
+
     private static IEnumerable<ClrObject> ListItems(ClrObject list)
     {
         ClrArray items = list.ReadObjectField("_items").AsArray();
@@ -2279,14 +3573,16 @@ public sealed class CorpusLabelTests
     // in Windows .NET 10 dumps; the referenced object's own type says it is a string.
     private static string? StringField(ClrObject obj, string field) => obj.ReadObjectField(field).AsString();
 
+    private static string? StringField(ClrValueType value, string field) => value.ReadObjectField(field).AsString();
+
     private static Generation GenerationOf(OpenDump dump, ClrObject obj) => dump.Heap.GetSegmentByAddress(obj.Address)!.GetGeneration(obj.Address);
 
     /// <summary>The pool manager under a <c>SocketsHttpHandler</c>, through its handler stages; 0 when it has none yet.</summary>
     private static ulong Manager(ClrObject handler)
     {
-        for (ClrObject stage = handler.ReadObjectField("_handler"); !stage.IsNull; stage = stage.ReadObjectField("_innerHandler"))
+        for (ClrObject stage = handler.ReadObjectField("_handler"); !stage.IsNull; stage = stage.ReadObjectField(stage.Type?.GetFieldByName("_innerHandler") is null ? "_initialInnerHandler" : "_innerHandler"))
         {
-            if (stage.Type?.DisplayName == "System.Net.Http.HttpConnectionHandler")
+            if (stage.Type?.DisplayName is "System.Net.Http.HttpConnectionHandler" or "System.Net.Http.HttpAuthenticatedConnectionHandler")
             {
                 return stage.ReadObjectField("_poolManager").Address;
             }
@@ -2345,14 +3641,14 @@ public sealed class CorpusLabelTests
     private static bool OnWindows(CorpusCase corpusCase) => corpusCase.Labels["dump"]!["os"]!.GetValue<string>() == "windows";
 
     /// <summary>
-    /// Asserts the value of a static field that is not a reference, where the dump holds it. Windows dumps of .NET 10 leave
-    /// out most of the runtime's loader heaps, which hold such values; the runtime keeps a type's static references on
-    /// the heap.
+    /// Asserts the value of a static field that is not a reference, where the dump holds it. Windows dumps of .NET 8 and
+    /// .NET 10 leave out most of the runtime's loader heaps, which hold such values; the runtime keeps a type's static
+    /// references on the heap.
     /// </summary>
     private static void AssertStaticValue<T>(CorpusCase corpusCase, T expected, T? value)
         where T : struct
     {
-        if (value is not null || !(OnWindows(corpusCase) && corpusCase.RuntimeMajorVersion == 10))
+        if (value is not null || !(OnWindows(corpusCase) && corpusCase.RuntimeMajorVersion is 8 or 10))
         {
             Assert.Equal(expected, value);
         }
@@ -2380,7 +3676,7 @@ public sealed class CorpusLabelTests
     {
         Assert.NotNull(exception);
         Assert.Equal(facts["exceptionType"]!.GetValue<string>(), exception.Type.DisplayName);
-        Assert.Contains(facts["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(exception.StackTrace));
+        Assert.Contains(facts["throwingMethod"]!.GetValue<string>(), OpenDump.Frames(ExceptionStack.Frames(exception)));
         return exception;
     }
 

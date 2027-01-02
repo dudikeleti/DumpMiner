@@ -29,12 +29,14 @@ public sealed class ObjectComparisonTests
         long differingInBoth = 0;
         ClrObject[] strings = [.. objects.Where(o => o.Type!.IsString).OrderByDescending(o => o.Size).Take(2)];
 
-        // An object is equal to itself, whatever it holds, but for structs nested too deep to list their fields.
+        // An object is equal to itself, whatever it holds, but for structs nested too deep to list their fields, and for
+        // elements the dump lacks: macOS leaves memory out that the process never wrote, as in a web server's new buffer.
+        int lacking = Values(bytes[0]).Count(static v => v is null);
         foreach (ClrObject obj in (ClrObject[])[plain[0], bytes[0], strings[0]])
         {
             ObjectComparison self = Compare(session, obj, obj);
-            long unlisted = self.Fields?.Count(f => f.Equal is null && f.Left!.Kind == ObjectValueKind.Struct) ?? 0;
-            Assert.Equal((true, unlisted == 0 ? true : null, 0L, unlisted), (self.SameType, self.Equal, self.Differences, self.NotCompared));
+            long unknown = obj == bytes[0] ? lacking : self.Fields?.Count(f => f.Equal is null && f.Left!.Kind == ObjectValueKind.Struct) ?? 0;
+            Assert.Equal((true, unknown == 0 ? true : null, 0L, unknown), (self.SameType, self.Equal, self.Differences, self.NotCompared));
         }
 
         // Fields: equal exactly where the object report reads the same value or reference on both sides.

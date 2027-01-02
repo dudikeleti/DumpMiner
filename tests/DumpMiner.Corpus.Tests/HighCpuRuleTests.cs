@@ -3,9 +3,15 @@
 
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Code;
+using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using DumpMiner.Native;
+using DumpMiner.Rules;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -24,6 +30,10 @@ public sealed class HighCpuRuleTests
 
     public static TheoryData<string> Variants => CorpusCase.VariantIds();
 
+    public static TheoryData<string> ClockCases => [.. CorpusCase.IdsOf("clock-polling")];
+
+    public static TheoryData<string> WorkCases => [.. CorpusCase.IdsOf("report-in-progress")];
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void High_cpu_rule_reports_only_labelled_problems(string id)
@@ -31,8 +41,13 @@ public sealed class HighCpuRuleTests
         var corpusCase = CorpusCase.Load(id);
         AnalysisReport report = Analyze(corpusCase.DumpPath, corpusCase);
 
-        Assert.Equal(AnalysisStatus.Complete, report.Status);
         RuleRun run = Assert.Single(report.Rules);
+        if (CorpusCase.NeedsNativeFrames(run))
+        {
+            return;
+        }
+
+        Assert.Equal(AnalysisStatus.Complete, report.Status);
         var allowed = corpusCase.Expected.Concat(corpusCase.Tolerated).Where(f => f.Problem == run.Problem).ToList();
         Assert.All(report.Findings, finding => Assert.Contains(allowed, label => label.IsMatchedBy(finding)));
         Assert.All(corpusCase.Expected.Where(f => f.Problem == run.Problem), label => Assert.Contains(report.Findings, label.IsMatchedBy));
@@ -42,7 +57,7 @@ public sealed class HighCpuRuleTests
             // Only a Windows minidump records the threads' CPU times, and with them when each thread started.
             string or = Times(corpusCase.DumpPath).Count == 0 ? Regex.Escape(NoTimes) : $"({Regex.Escape(NoStart)}|{Regex.Escape(NoneLong)})";
             Assert.Matches(
-                $@"^(No thread runs code of the program and waits for nothing\.|(Only thread \d+ in \S+ runs|\d+ threads run) code of the program and wait(s)? for nothing.*\. {Regex.Escape(NeedsTwo)}{or}\.)$",
+                $@"^(No thread runs code of the program and waits for nothing\.|No thread is seen to run .* one thread alone is no finding\.|(Only thread \d+ in \S+ runs|\d+ threads run) code of the program and wait(s)? for nothing.*\. {Regex.Escape(NeedsTwo)}{or}\.)$",
                 run.Message);
         }
     }
@@ -52,7 +67,7 @@ public sealed class HighCpuRuleTests
     public void Threads_that_spin_in_one_method_are_counted_and_their_stack_shown(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        if (corpusCase.Scenario != "hot-loop")
+        if (corpusCase.Scenario is not ("hot-loop" or "clock-polling" or "busy-wait"))
         {
             return;
         }
@@ -69,17 +84,105 @@ public sealed class HighCpuRuleTests
 
         // Dedicated threads: the finding cites no thread pool, and CPU time only where the dump records it.
         Evidence[] evidence = [.. finding.EvidenceIds.Select(e => report.Evidence[e])];
-        ThreadGroupEvidence stack = Assert.Single(evidence.OfType<ThreadGroupEvidence>());
-        Assert.Same(stack, report.Evidence[finding.Message.Arguments[1].EvidenceId!]);
-        Assert.Equal(threads, stack.Threads.Select(static t => t.ManagedThreadId).Order());
-        Assert.Equal(method, stack.Frames[0].Name);
+        ThreadGroupEvidence[] stacks = [.. evidence.OfType<ThreadGroupEvidence>()];
+        ThreadRef[] shown = [.. stacks.SelectMany(static s => s.Threads)];
+        Assert.Same(stacks[0], report.Evidence[finding.Message.Arguments[1].EvidenceId!]);
+        Assert.Equal(threads, shown.Select(static t => t.ManagedThreadId).Order());
+        Assert.All(stacks, s => Assert.Equal(method, corpusCase.Scenario == "hot-loop" ? s.Frames[0].Name : s.Frames.First(static f => f.Name.StartsWith("DumpMiner", StringComparison.Ordinal)).Name));
+
+        // Only what the loop calls differs between the stacks of the threads that wait for an order.
+        Assert.True(corpusCase.Scenario == "busy-wait" || stacks.Length == 1);
         CounterEvidence count = Assert.IsType<CounterEvidence>(evidence[0]);
         Assert.Equal(("running-threads", (double)threads.Length), (count.Name, count.Value));
         Assert.Same(count, report.Evidence[finding.Message.Arguments[0].EvidenceId!]);
-        var (counters, confidence) = Cpu(report, Times(corpusCase.DumpPath), stack.Threads);
+        var (counters, confidence) = Cpu(report, Times(corpusCase.DumpPath), shown);
         Assert.Equal(OperatingSystem.IsWindows(), counters.Count > 0);
         Assert.Equal(counters, evidence.OfType<CounterEvidence>().Skip(1).Select(static c => (c.Name, c.Value)));
         Assert.Equal((FindingRole.Cause, Severity.Medium, confidence), (finding.Role, finding.Severity, finding.Confidence));
+    }
+
+    // As in a dump with the heap that .NET 10 writes on Windows, which lacks the pointer before the code of a method that
+    // the runtime's own walk does not show.
+    [Theory]
+    [MemberData(nameof(ClockCases))]
+    public void Threads_in_code_that_the_dump_cannot_name_are_not_ruled_out(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        string method = corpusCase.Facts["hotMethod"]!.GetValue<string>();
+        HashSet<ulong> code = [];
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            foreach (ClrThread thread in session.Runtime!.Threads)
+            {
+                code.UnionWith(ThreadWalk.Frames(thread)
+                    .Where(f => f.Method is { } running && ClrMapping.MethodName(running) == method)
+                    .Select(f => session.Dac!.CodeHeaderAt(f.InstructionPointer)!.Start));
+            }
+        }
+
+        Assert.NotEmpty(code);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.Hide(copy, code.Select(static start => (start - sizeof(ulong), start)));
+
+            RuleRun run = Assert.Single(Analyze(copy, corpusCase).Rules);
+
+            Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound), (run.Outcome, run.ReasonCode));
+            Assert.StartsWith("3 threads run managed code, or native code that managed code called, that the runtime's walk of the stack does not show", run.Message, StringComparison.Ordinal);
+            Assert.EndsWith("a full dump holds it.", run.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
+    // As when a dump stops the thread with which the runtime compiles methods again while it reads what the garbage collector
+    // can move. Here the runtime's threads that wait for work do.
+    [Theory]
+    [MemberData(nameof(WorkCases))]
+    public void The_runtimes_own_threads_are_not_taken_for_threads_whose_code_is_not_shown(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] modes;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            IDataReader memory = session.Target.DataReader;
+            Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+            ClrThread[] threads = [.. session.Runtime!.Threads.Where(static t => t.IsAlive)];
+            Assert.SkipUnless(threads.Any(static t => t.GCMode == GCMode.Cooperative), $"{id}: no thread shows where the runtime keeps its mode.");
+            ulong mode = Enumerable.Range(0, 256).Select(static i => (ulong)i * sizeof(uint)).First(
+                at => threads.All(t => memory.Read(t.Address + at, out uint value) && value == (t.GCMode == GCMode.Cooperative ? 1u : 0)));
+            modes = [.. threads.Where(static t => !ThreadWalk.Frames(t).Any(static f => f.Method is not null)).Select(t => t.Address + mode)];
+        }
+
+        Assert.NotEmpty(modes);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy);
+            foreach (ulong mode in modes)
+            {
+                DumpMemory.Write(copy, mode, BitConverter.GetBytes(1));
+            }
+
+            using (var session = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+            {
+                Assert.All(session.Runtime!.Threads.Where(t => t.IsAlive && !ThreadWalk.Frames(t).Any(static f => f.Method is not null)), static t => Assert.Equal(GCMode.Cooperative, t.GCMode));
+            }
+
+            RuleRun[] expected = [.. Analyze(corpusCase.DumpPath, corpusCase, "DM0005", "DM0011").Rules];
+            RuleRun[] runs = [.. Analyze(copy, corpusCase, "DM0005", "DM0011").Rules];
+
+            Assert.Equal(expected.Select(static r => (r.Outcome, r.Message)), runs.Select(static r => (r.Outcome, r.Message)));
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
     }
 
     [Theory]
@@ -179,9 +282,10 @@ public sealed class HighCpuRuleTests
         RuleRun run = Assert.Single(report.Rules);
         Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
         alone.Sort();
-        ThreadRef[] stacks = [.. run.EvidenceIds.Select(e => Assert.Single(Assert.IsType<ThreadGroupEvidence>(report.Evidence[e]).Threads))];
+        ThreadRef[] stacks = [.. run.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>().Select(static g => Assert.Single(g.Threads))];
         Assert.Equal(alone.Select(static a => a.Thread), stacks.Select(static t => t.ManagedThreadId));
         Assert.Equal(alone.Select(static a => Subject.Method(a.Method)), run.Subjects);
+        Assert.All(run.EvidenceIds.Skip(stacks.Length), e => Assert.Equal("thread-pool-cpu-utilization", Assert.IsType<CounterEvidence>(report.Evidence[e]).Name));
 
         // A thread alone is reported only when the dump records that it spent 90% of 10 seconds or more on a processor.
         IReadOnlyDictionary<uint, ThreadCpuTime> times = Times(corpusCase.DumpPath);
@@ -197,6 +301,128 @@ public sealed class HighCpuRuleTests
                 _ => string.Create(CultureInfo.InvariantCulture, $"{alone.Count} threads run code of the program and wait for nothing, each in a method of its own: {listed}. {NeedsTwo}{or}."),
             },
             run.Message);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_at_work_of_their_own_below_a_step_that_all_work_goes_through_are_not_reported_for_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "timed-queries-in-progress")
+        {
+            return;
+        }
+
+        // Both are in .NET's code, which the step called. The scenario's method started each with a lambda of its own.
+        string step = corpusCase.Facts["step"]!.GetValue<string>();
+        int[] threads = [.. corpusCase.Facts["queryThreads"]!.AsArray().Select(static t => t!.GetValue<int>()).Order()];
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            ThreadActivity[] running = [.. new ThreadStacks(session.Runtime!, session.Dac, TestContext.Current.CancellationToken).Activities.Where(HighCpuRule.WaitsForNothing)];
+            Assert.Equal(threads, running.Select(static a => a.Thread.ManagedThreadId).Order());
+            Assert.All(running, a => Assert.True(BusyMethods.OfProgram(a).Select(static f => SourceName.Of(f.Method)).FirstOrDefault() == step, Walk(session, a.Thread)));
+        }
+
+        RuleRun run = Assert.Single(Analyze(corpusCase.DumpPath, corpusCase).Rules);
+        Assert.Equal(RuleOutcome.RuledOut, run.Outcome);
+        string listed = string.Join(" and ", threads.Select(static t => string.Create(CultureInfo.InvariantCulture, $"thread {t} in DumpMiner.Corpus.Scenarios.CalledByDelegateScenario.Arrange")));
+        Assert.StartsWith($"2 threads run code of the program and wait for nothing, each in a method or a lambda of its own: {listed}. ", run.Message, StringComparison.Ordinal);
+    }
+
+    // The frames of a thread and why no more were found: the next dump of the program can be one whose stacks are walked to the end.
+    private static string Walk(DumpSession session, ClrThread thread)
+    {
+        IDataReader memory = session.Target.DataReader;
+        ClrStackFrame[] frames = [.. ThreadWalk.Frames(thread, includeContext: true)];
+        using var modules = new NativeModuleSet([.. session.Target.EnumerateModules()], memory, static _ => null);
+        IEnumerable<string> walked = NativeStack.Read(modules, memory, session.Runtime, thread.OSThreadId, frames, cut: false, TestContext.Current.CancellationToken).Select(e => e switch
+        {
+            RuntimeEntry { Index: var index, Note: var note } => $"{frames[index].InstructionPointer:x} {frames[index].Method?.Signature ?? frames[index].FrameName} {note}",
+            NativeEntry native => $"{native.InstructionPointer:x} {native.Symbol()?.Name ?? Path.GetFileName(native.Module?.FileName)} {native.Note}",
+            _ => e.ToString(),
+        });
+        return string.Create(CultureInfo.InvariantCulture, $"Thread {thread.ManagedThreadId}: {string.Join(" < ", walked.Select(static w => w.TrimEnd()))}");
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Threads_that_compute_in_a_library_are_found_and_the_method_that_called_a_library_of_the_program_is_named(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "password-hashing")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase.DumpPath, corpusCase);
+
+        Assert.Equal(2, report.Findings.Count);
+        foreach (JsonNode? group in corpusCase.Facts["groups"]!.AsArray())
+        {
+            string method = group!["method"]!.GetValue<string>();
+            string? caller = group["caller"]?.GetValue<string>();
+            Finding finding = Assert.Single(report.Findings, f => f.Subjects[0] == Subject.Method(method));
+            Assert.Equal(caller is null ? "{0} run {1} and wait for nothing." : "{0} run {1}, called by {2}, and wait for nothing.", finding.Message.Template);
+            Assert.Equal(new[] { method, caller }.OfType<string>().Select(Subject.Method), finding.Subjects);
+            Assert.Equal(
+                group["threads"]!.AsArray().Select(static t => t!.GetValue<int>()).Order(),
+                finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>().SelectMany(static g => g.Threads).Select(static t => t.ManagedThreadId).Order());
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Loops_that_read_a_closed_connection_are_found_wherever_in_a_read_they_are_caught(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "closed-connections")
+        {
+            return;
+        }
+
+        AnalysisReport report = Analyze(corpusCase.DumpPath, corpusCase);
+
+        // The method as the source names it, not the state machine's MoveNext.
+        string method = corpusCase.Facts["hotMethod"]!.GetValue<string>();
+        Finding finding = Assert.Single(report.Findings);
+        Assert.Equal([Subject.Method(method)], finding.Subjects);
+        Assert.Equal("{0} run {1} and wait for nothing.", finding.Message.Template);
+        Assert.InRange(
+            finding.EvidenceIds.Select(e => report.Evidence[e]).OfType<ThreadGroupEvidence>().Sum(static g => g.Threads.Count),
+            2, corpusCase.Facts["loops"]!.GetValue<int>());
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_verdict_names_a_thread_that_keeps_a_processor_busy_alone(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        if (corpusCase.Scenario != "regex-scan")
+        {
+            return;
+        }
+
+        int measured;
+        bool shown;
+        string method = corpusCase.Facts["scanMethod"]!.GetValue<string>();
+        using (OpenDump dump = corpusCase.Open())
+        {
+            measured = dump.Runtime.ThreadPool?.CpuUtilization ?? 0;
+            shown = OpenDump.Frames(dump.Thread(corpusCase.Facts["scanThread"]!.GetValue<int>())).Contains(method);
+        }
+
+        AnalysisReport report = Analyze(corpusCase.DumpPath, corpusCase);
+
+        // On Windows the pool measures the whole machine, which says nothing about this process.
+        double busy = measured / 100.0 * corpusCase.Facts["processors"]!.GetValue<int>();
+        string said = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Only thread {corpusCase.Facts["scanThread"]} in {method} runs code of the program and waits for nothing, and the process kept about {busy:0.0} of {corpusCase.Facts["processors"]} processors busy when the thread pool last measured it.");
+        Assert.Equal(!OperatingSystem.IsWindows() && shown && busy >= 0.75, report.Verdict.Text.Contains(said, StringComparison.Ordinal));
+        if (OperatingSystem.IsLinux())
+        {
+            Assert.InRange(busy, 0.75, 1.5);
+        }
     }
 
     [Theory]
@@ -258,9 +484,11 @@ public sealed class HighCpuRuleTests
         return (counters, share >= 90 && lives.All(static l => l >= TimeSpan.FromSeconds(10)) ? Confidence.Medium : Confidence.Low);
     }
 
-    private static AnalysisReport Analyze(string dump, CorpusCase corpusCase) =>
+    private static AnalysisReport Analyze(string dump, CorpusCase corpusCase) => Analyze(dump, corpusCase, "DM0011");
+
+    private static AnalysisReport Analyze(string dump, CorpusCase corpusCase, params string[] rules) =>
         AnalysisRunner.CreateDefault().Analyze(
             dump,
-            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0011" }, Dump = corpusCase.OpenOptions },
+            new AnalysisOptions { RuleIds = rules.ToHashSet(), Dump = corpusCase.OpenOptions },
             TestContext.Current.CancellationToken);
 }

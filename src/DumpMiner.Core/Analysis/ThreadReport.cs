@@ -23,12 +23,13 @@ public sealed record ThreadReport
 
     /// <summary>
     /// Complete when the threads were read and every runtime in the dump was opened; partial when the threads were read
-    /// but another runtime could not be opened; failed when no runtime could be opened, with <see cref="ReasonCode"/>
+    /// but another runtime could not be opened, or a damaged dump lost some of the threads or what they run, with
+    /// <see cref="ReasonCode"/> <c>dump-damaged</c>; failed when no runtime could be opened, with <see cref="ReasonCode"/>
     /// <c>no-runtime</c>.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the threads were not read; null when they were.</summary>
+    /// <summary>Why the threads were not read, or not all of them; null when they were.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Number of live managed threads.</summary>
@@ -38,9 +39,9 @@ public sealed record ThreadReport
     public required IReadOnlyList<ThreadGroupEvidence> Groups { get; init; }
 
     /// <summary>
-    /// Every thread the runtime keeps a record of, running or ended, in the runtime's order, as SOS's <c>clrthreads</c>
-    /// lists them, then each operating system thread of the dump the runtime has no record of, in the dump's order;
-    /// empty when the threads were not read.
+    /// Every thread the runtime keeps a record of, running, ended or not started yet, in the runtime's order, as SOS's
+    /// <c>clrthreads</c> lists them, then each operating system thread of the dump the runtime has no record of, in the
+    /// dump's order; empty when the threads were not read.
     /// </summary>
     public required IReadOnlyList<ThreadDetails> ThreadList { get; init; }
 
@@ -53,6 +54,7 @@ public sealed record ThreadReport
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         ThreadStacks? stacks = session.Runtime is { } runtime ? new ThreadStacks(runtime, session.Dac, cancellationToken) : null;
+        OutcomeReason? shortfall = stacks is null ? OutcomeReason.NoRuntime : stacks.LostThreads > 0 || stacks.LostStacks > 0 ? OutcomeReason.DumpDamaged : null;
         IReadOnlyList<ThreadGroupEvidence> groups = stacks?.Groups ?? [];
         IReadOnlyList<ThreadDetails> threads = stacks is null ? [] : new ThreadTable(session.Runtime!, cancellationToken).Rows(stacks, cancellationToken);
         return new ThreadReport
@@ -60,8 +62,8 @@ public sealed record ThreadReport
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = dump,
-            Status = RetainedAnalysis.StatusOf(dump, measured: session.Runtime is not null),
-            ReasonCode = session.Runtime is null ? OutcomeReason.NoRuntime : null,
+            Status = RetainedAnalysis.StatusOf(dump, shortfall),
+            ReasonCode = shortfall,
             Threads = groups.Sum(g => g.Threads.Count),
             Groups = groups,
             ThreadList = threads,

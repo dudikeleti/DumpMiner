@@ -75,26 +75,33 @@ public sealed class HeapHealthToolTests
     }
 
     [Fact]
-    public async Task The_heap_check_and_the_out_of_memory_records_are_those_core_reads()
+    public async Task The_heap_check_is_the_one_core_makes_and_a_healthy_heap_has_no_out_of_memory_records()
     {
-        string healthy = Dump(Case);
-        string failed = Dump("loh-fragmentation-oom.net11.0");
-        HeapVerificationReport verification = Read(healthy, session => HeapVerificationReport.Read(session, new HeapVerificationOptions(), TestContext.Current.CancellationToken));
-        OutOfMemoryReport oom = Read(failed, OutOfMemoryReport.Read);
+        string dump = Dump(Case);
+        HeapVerificationReport verification = Read(dump, session => HeapVerificationReport.Read(session, new HeapVerificationOptions(), TestContext.Current.CancellationToken));
 
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
-        string healthyHandle = await OpenAsync(server, healthy);
-        string failedHandle = await OpenAsync(server, failed);
-        JsonElement check = await server.CallOkAsync("verify_heap", new { handle = healthyHandle });
-        JsonElement records = await server.CallOkAsync("get_out_of_memory", new { handle = failedHandle });
-        JsonElement none = await server.CallOkAsync("get_out_of_memory", new { handle = healthyHandle });
+        string handle = await OpenAsync(server, dump);
+        JsonElement check = await server.CallOkAsync("verify_heap", new { handle });
+        JsonElement none = await server.CallOkAsync("get_out_of_memory", new { handle });
 
         Assert.Equal(("complete", verification.Objects, verification.Segments, verification.SyncBlocks), (check.GetProperty("status").GetString(), check.GetProperty("objects").GetInt64(), check.GetProperty("segments").GetInt32(), check.GetProperty("syncBlocks").GetInt32()));
         Assert.Empty(check.GetProperty("corruptions").EnumerateArray());
         Assert.Equal(0, check.GetProperty("page").GetProperty("total").GetInt32());
+        Assert.Empty(none.GetProperty("records").EnumerateArray());
+    }
+
+    [Fact]
+    public async Task The_out_of_memory_records_are_those_core_reads()
+    {
+        string dump = Dump("loh-fragmentation-oom.net11.0");
+        OutOfMemoryReport oom = Read(dump, OutOfMemoryReport.Read);
+
+        await using McpServerProcess server = await DumpMinerProcess.StartServerAsync();
+        JsonElement records = await server.CallOkAsync("get_out_of_memory", new { handle = await OpenAsync(server, dump) });
+
         Assert.Equal(Compact(JsonSerializer.Serialize(oom.Records, McpJsonContext.Default.IReadOnlyListOutOfMemoryRecord)), Compact(records.GetProperty("records").GetRawText()));
         Assert.Single(oom.Records);
-        Assert.Empty(none.GetProperty("records").EnumerateArray());
     }
 
     [Fact]
@@ -162,5 +169,5 @@ public sealed class HeapHealthToolTests
     }
 
     private static string Dump(string corpusCase) =>
-        CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == corpusCase) ?? throw CorpusToolTests.SkipNoCorpus();
+        CorpusFolder.Dump(corpusCase);
 }

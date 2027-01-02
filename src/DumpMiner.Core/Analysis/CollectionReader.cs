@@ -78,6 +78,7 @@ internal sealed class CollectionReader(ClrHeap heap)
     {
         [Concurrent + "ConcurrentStack"] = new("_head|m_head", "_next|m_next", null),
         [Concurrent + "ConcurrentQueue"] = new("_head|m_head", "_nextSegment|m_next", CountOfSegment),
+        [Concurrent + "SingleProducerSingleConsumerQueue"] = new("_head|m_head", "_next|m_next", CountOfSharedSegment),
         [Concurrent + "ConcurrentBag"] = new("_workStealingQueues|m_headList", "_nextQueue|m_nextList", static (reader, address, type) =>
             reader.Number(address, type, "_addTakeCount|m_count") is { } added && reader.Number(address, type, "_stealCount|m_stealCount") is { } stolen ? added - stolen : null),
     };
@@ -365,6 +366,13 @@ internal sealed class CollectionReader(ClrHeap heap)
             ? Math.Clamp(end - (closed != 0 ? 2L * length : 0) - first, 0, length)
             : null;
     }
+
+    // The queue of a channel or a dataflow block with one producer and one consumer. The indexes of a segment are in a
+    // struct whose layout ClrMD does not know, but a place that an item was taken from is cleared.
+    private static long? CountOfSharedSegment(CollectionReader reader, ulong segment, ClrType type) =>
+        Named(type, "_array|m_array") is { } items && reader.Follow(segment, items, out ulong array, out ClrType? arrayType) && arrayType is not null && reader.Length(array) is { } length
+            ? reader.NonZero(array, arrayType, length)
+            : null;
 
     private int? Number(ulong address, ClrType type, string field) =>
         Named(type, field) is { } found && _memory.Read(found.GetAddress(address), out int number) ? number : null;

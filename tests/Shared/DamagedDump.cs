@@ -43,11 +43,8 @@ internal sealed record DamagedDump(string Name, string Case, string File, Action
         Overwritten(Threads, Mini, 60, blocks: 8, blockSize: 16, regionEnd: 4096),
     ];
 
-    /// <summary>The corpus file this variant damages, or null without a corpus.</summary>
-    public string? Source() =>
-        Environment.GetEnvironmentVariable("DUMPMINER_CORPUS") is { Length: > 0 } root && System.IO.File.Exists(Path.Combine(root, Case, File))
-            ? Path.Combine(root, Case, File)
-            : null;
+    /// <summary>The corpus file this variant damages; the test is skipped without a corpus.</summary>
+    public string Source() => CorpusFolder.File(Case, File);
 
     /// <summary>Copies <paramref name="source"/> to <paramref name="target"/> and damages the copy.</summary>
     public void Write(string source, string target)

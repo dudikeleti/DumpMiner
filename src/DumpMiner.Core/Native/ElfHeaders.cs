@@ -2,19 +2,37 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using DumpMiner.Memory;
 
 namespace DumpMiner.Native;
 
-/// <summary>What the program headers of a loaded ELF module say about where its tables are in memory.</summary>
+/// <summary>What the program headers of a loaded ELF module say about its memory, and where its tables are in it.</summary>
 /// <param name="LoadBias">What the loader added to the module's addresses.</param>
 /// <param name="EhFrameHeader">Address of <c>.eh_frame_hdr</c>; null when the module has none.</param>
 /// <param name="Dynamic">Address and size of the dynamic section; null when the module has none.</param>
-internal sealed record ElfHeaders(ulong LoadBias, ulong? EhFrameHeader, (ulong Address, ulong Size)? Dynamic)
+/// <param name="Segments">The pages the loader maps, by the module's own addresses, with what code may do with them. Where two hold a page, the later one counts.</param>
+internal sealed record ElfHeaders(ulong LoadBias, ulong? EhFrameHeader, (ulong Address, ulong Size)? Dynamic, IReadOnlyList<(AddressRange Pages, RegionProtection Protection)> Segments)
 {
+    private const ulong PageMask = ~0xFFFUL;
     private const uint PtLoad = 1;
     private const uint PtDynamic = 2;
     private const uint PtGnuEhFrame = 0x6474E550;
+    private const uint PtGnuRelro = 0x6474E552;
     private const int EntrySize = 56;
+
+    /// <summary>What code may do with the module's memory at <paramref name="address"/>, unless the program changed it; null where the loader maps none of the module.</summary>
+    public RegionProtection? ProtectionAt(ulong address)
+    {
+        for (int i = Segments.Count - 1; i >= 0; i--)
+        {
+            if (Segments[i].Pages.Contains(address - LoadBias))
+            {
+                return Segments[i].Protection;
+            }
+        }
+
+        return null;
+    }
 
     /// <summary>Reads the headers of a 64-bit little-endian ELF module; null when they cannot be read.</summary>
     public static ElfHeaders? TryRead(NativeModule module)
@@ -42,6 +60,8 @@ internal sealed record ElfHeaders(ulong LoadBias, ulong? EhFrameHeader, (ulong A
         ulong? lowest = null;
         ulong? ehFrame = null;
         (ulong, ulong)? dynamic = null;
+        List<(AddressRange Pages, RegionProtection Protection)> segments = [];
+        AddressRange? sealedPages = null;
         for (int i = 0; i < count; i++)
         {
             ReadOnlySpan<byte> entry = table.AsSpan(i * entrySize, entrySize);
@@ -51,7 +71,11 @@ internal sealed record ElfHeaders(ulong LoadBias, ulong? EhFrameHeader, (ulong A
             switch (type)
             {
                 case PtLoad:
-                    lowest = Math.Min(lowest ?? ulong.MaxValue, address & ~0xFFFUL);
+                    lowest = Math.Min(lowest ?? ulong.MaxValue, address & PageMask);
+                    segments.Add((new(address & PageMask, (address + size + ~PageMask) & PageMask), DumpMemoryMap.ElfProtection(BinaryPrimitives.ReadUInt32LittleEndian(entry[4..]))));
+                    break;
+                case PtGnuRelro:
+                    sealedPages = new(address & PageMask, (address + size) & PageMask);
                     break;
                 case PtGnuEhFrame:
                     ehFrame = address;
@@ -67,7 +91,13 @@ internal sealed record ElfHeaders(ulong LoadBias, ulong? EhFrameHeader, (ulong A
             return null;
         }
 
+        // The loader takes the right to write these pages away once it has written the addresses in them.
+        if (sealedPages is { } relocated)
+        {
+            segments.Add((relocated, RegionProtection.Read));
+        }
+
         ulong bias = module.Base - first;
-        return new ElfHeaders(bias, ehFrame + bias, dynamic is var (dynamicAddress, dynamicSize) ? (dynamicAddress + bias, dynamicSize) : null);
+        return new ElfHeaders(bias, ehFrame + bias, dynamic is var (dynamicAddress, dynamicSize) ? (dynamicAddress + bias, dynamicSize) : null, segments);
     }
 }

@@ -25,12 +25,12 @@ public sealed record HeapQueryReport
 
     /// <summary>
     /// Complete when the heap was measured and every runtime in the dump was opened; partial when the heap was measured
-    /// but another runtime could not be opened; failed when the heap was not measured, with <see cref="ReasonCode"/>
-    /// saying why.
+    /// but another runtime could not be opened, or a damaged dump lost part of the heap, so the numbers are too low; failed
+    /// when the heap was not measured. <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured; null when it was.</summary>
+    /// <summary>Why the heap was not measured, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The query that was asked.</summary>

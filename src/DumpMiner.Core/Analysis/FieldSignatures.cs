@@ -50,6 +50,18 @@ internal sealed class FieldSignatures(DumpSession session)
         return type;
     }
 
+    /// <summary>
+    /// What a field holds. The runtime says <c>System.Void</c> of a reference whose declared type it never loaded, and ClrMD
+    /// takes that for a struct, which no field can be of.
+    /// </summary>
+    public static ClrElementType KindOf(ClrField field) =>
+        field.ElementType == ClrElementType.Struct && InfoOf(field).MethodTable is not 0 and var given && field.ContainingType?.Heap.GetTypeByMethodTable(given) is { DisplayName: "System.Void" }
+            ? ClrElementType.Class
+            : field.ElementType;
+
+    /// <summary>Whether the runtime does not name the type of a field that holds a reference, as it never loaded it: ClrMD then says <c>Object</c>, or <c>System.Void</c>.</summary>
+    public static bool LacksType(ClrField field) => KindOf(field) == ClrElementType.Class && (field.ElementType == ClrElementType.Struct || field.Type is not { MethodTable: not 0 });
+
     /// <summary>Whether a type is the instantiation that all reference types share, which the runtime names by a type of its own.</summary>
     public static bool IsShared(ClrType type) => type.Name?.Contains("System.__Canon", StringComparison.Ordinal) == true;
 
@@ -80,9 +92,7 @@ internal sealed class FieldSignatures(DumpSession session)
             }
 
             return code == ValueType && _lookup.Definition(module, metadata, signature.ReadTypeHandle()) is (var defining, var token)
-                && defining.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == token).MethodTable is not 0 and var methodTable
-                    ? containing.Heap.GetTypeByMethodTable(methodTable)
-                    : null;
+                ? ModuleTypes.TypeOf(defining, token) : null;
         }
         catch (Exception ex) when (ex is BadImageFormatException or InvalidCastException)
         {
@@ -129,7 +139,7 @@ internal sealed class FieldSignatures(DumpSession session)
         if (_nullableFields is null)
         {
             _nullableFields = [];
-            if (session.Runtime?.BaseClassLibrary is { } coreLibrary && _lookup.Reader(coreLibrary) is { } metadata)
+            if (session.Runtime?.CoreLibrary is { } coreLibrary && _lookup.Reader(coreLibrary) is { } metadata)
             {
                 foreach (FieldDefinitionHandle field in metadata.TypeDefinitions.Where(type => IsNullable(metadata, type)).SelectMany(type => metadata.GetTypeDefinition(type).GetFields()))
                 {

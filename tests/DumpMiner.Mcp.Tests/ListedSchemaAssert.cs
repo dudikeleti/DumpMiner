@@ -13,12 +13,11 @@ internal static class ListedSchemaAssert
     // The listed schema is the published one without the keywords that describe it, and with the values that a oneOf
     // describes one by one in an enum, and a part that comes again as a reference to the first: it accepts the same
     // documents.
-    // Its own title and description stay, and name the published file.
+    // Its own description names the published file.
     public static void Equivalent(PublishedSchema schema, JsonElement listed)
     {
         using var published = JsonDocument.Parse(schema.Open());
         JsonElement root = published.RootElement;
-        Assert.Equal(root.GetProperty("title").GetString(), listed.GetProperty("title").GetString());
         Assert.Contains(root.GetProperty("$id").GetString()!, listed.GetProperty("description").GetString(), StringComparison.Ordinal);
         Assert.False(listed.TryGetProperty("$id", out _), schema.Name);
         AssertSameExceptDescriptions(root, listed, listed, $"{schema.Name}#", isRoot: true);
@@ -56,7 +55,7 @@ internal static class ListedSchemaAssert
             listed = JsonElement.Parse(JsonSerializer.Serialize(listed.EnumerateObject().Where(static p => p.Name != "enum").ToDictionary(static p => p.Name, static p => p.Value)));
         }
 
-        string[] listedNames = [.. listed.EnumerateObject().Select(p => p.Name).Where(n => !(isRoot && n is "title" or "description"))];
+        string[] listedNames = [.. listed.EnumerateObject().Select(p => p.Name).Where(n => !(isRoot && n is "description"))];
         Assert.Equal(kept.Order(), listedNames.Order());
         foreach (string keyword in kept)
         {

@@ -183,7 +183,7 @@ internal sealed class ValueReader
         if (!_flags.TryGetValue(type.MethodTable, out ClrInstanceField[]? flags))
         {
             flags = type.IsArray || type.IsString ? [] : [.. type.Fields.Where(static f =>
-                f.ElementType is ClrElementType.Boolean or ClrElementType.Int32 && f.Type is not { IsEnum: true } && DisposedFlags.Contains(HeapGraph.FieldName(f.Name), StringComparer.Ordinal))];
+                f.ElementType is ClrElementType.Boolean or ClrElementType.Int32 && f.Type is not { IsEnum: true } && DisposedFlags.Contains(HeapGraph.FieldName(f), StringComparer.Ordinal))];
             _flags.Add(type.MethodTable, flags);
         }
 
@@ -284,7 +284,7 @@ internal sealed class ValueReader
             }
 
             offset += field.Offset + (interior ? 0 : (int)_pointerSize);
-            if (ObjectReader.IsReference(field.ElementType) || IsUnloadedReference(field))
+            if (ObjectReader.IsReference(field))
             {
                 return new FieldAccess { Form = ValueForm.Object, Offset = offset, HasValue = [.. guards], Rest = after, Field = field, HoldsAnyType = HoldsAnyType(field.Type) };
             }
@@ -345,7 +345,7 @@ internal sealed class ValueReader
 
     private IEnumerable<FieldPath> Paths(ClrType type, ClrType holder, string? seenAs, string within, FieldPath? nullable, int depth)
     {
-        foreach (string name in holder.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal))
+        foreach (string name in holder.Fields.Select(static f => HeapGraph.FieldName(f)).Distinct(StringComparer.Ordinal))
         {
             FieldAccess access = Resolve(type, within + name, seenAs);
             if (access.Problem == ValueForm.Absent)
@@ -386,16 +386,13 @@ internal sealed class ValueReader
         { IsString: true } => "A string has value(), its text, and length().",
         { IsArray: true } => "An array has length() and, when it holds objects or structs, count().",
         { Fields.Length: 0 } => "It has no fields.",
-        _ => $"{type.DisplayName} has {NameChoices.Of(asked, [.. type.Fields.Select(static f => HeapGraph.FieldName(f.Name)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)])}.",
+        _ => $"{type.DisplayName} has {NameChoices.Of(asked, [.. type.Fields.Select(static f => HeapGraph.FieldName(f)).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase)])}.",
     };
 
     private static bool IsNullable(ClrType type) => type.DisplayName?.StartsWith("System.Nullable<", StringComparison.Ordinal) == true;
 
     private static (ClrInstanceField Has, ClrInstanceField Value)? NullableParts(ClrType type) =>
         type.GetFieldByName("hasValue") is { } has && type.GetFieldByName("value") is { } value ? (has, value) : null;
-
-    // ClrMD types a reference field whose type the runtime never loaded as System.Void, which no field can be.
-    private static bool IsUnloadedReference(ClrInstanceField field) => field.Type is { DisplayName: "System.Void" };
 
     /// <summary>How to read a value of element type <paramref name="kind"/> at <paramref name="offset"/>; null when the dump does not say.</summary>
     private FieldAccess? ValueAccess(ClrElementType kind, ClrType? type, int offset)
@@ -469,7 +466,7 @@ internal sealed class ValueReader
 
     private static ClrInstanceField? Named(ClrType type, string name, string? seenAs)
     {
-        ClrInstanceField[] named = [.. type.Fields.Where(f => HeapGraph.FieldName(f.Name) == name || f.Name == name)];
+        ClrInstanceField[] named = [.. type.Fields.Where(f => HeapGraph.FieldName(f) == name || f.Name == name)];
         if (named.Length < 2)
         {
             return named is [var only] ? only : null;

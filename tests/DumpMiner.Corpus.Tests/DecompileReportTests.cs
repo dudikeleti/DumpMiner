@@ -51,7 +51,7 @@ public sealed class DecompileReportTests
         Assert.True(code.IndexOf("SignalAndWait", StringComparison.Ordinal) < code.IndexOf("lock (to)", StringComparison.Ordinal));
 
         // The frame's address finds the same method.
-        ulong ip = session.Runtime!.Threads.SelectMany(static t => t.EnumerateStackTrace())
+        ulong ip = session.Runtime!.Threads.SelectMany(static t => ThreadWalk.Frames(t))
             .First(f => f.Method?.MethodDesc == transfer.MethodDesc && f.InstructionPointer != 0).InstructionPointer;
         Assert.Equal(code, DecompileReport.Read(session, Hex.Address(ip), cancellationToken: TestContext.Current.CancellationToken).Code);
     }
@@ -145,7 +145,7 @@ public sealed class DecompileReportTests
         Assert.SkipUnless(corpusCase.Scenario == "threading-lock-deadlock", "Only this scenario runs Ledger.TransferGuarded.");
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrMethod guarded = Assert.IsType<ClrRuntime>(session.Runtime).Threads
-            .SelectMany(static t => t.EnumerateStackTrace())
+            .SelectMany(static t => ThreadWalk.Frames(t))
             .Select(static f => f.Method)
             .First(static m => m?.Name == "TransferGuarded")!;
 
@@ -282,7 +282,7 @@ public sealed class DecompileReportTests
 
     private static ClrMethod Transfer(DumpSession session) =>
         Assert.IsType<ClrRuntime>(session.Runtime).Threads
-            .SelectMany(static t => t.EnumerateStackTrace())
+            .SelectMany(static t => ThreadWalk.Frames(t))
             .Select(static f => f.Method)
             .First(static m => m?.Name == "Transfer" && m.Type.DisplayName?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
 

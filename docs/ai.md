@@ -97,6 +97,13 @@ contains:
   unverifiable, and what the check did not cover). A stack keeps its 12
   innermost frames.
 
+Most reports take 10,000 to 30,000 characters. Of one that takes more than
+36,000, such as that of a process in which hundreds of threads handle an
+exception, the most important findings that fit are sent: causes first, then the
+surest and the most severe, each with the first five pieces of evidence of a
+kind. The model is told how many more there are, and `sent` says it as
+`omittedFindings` and `omittedEvidence`. `--finding` explains others.
+
 It never contains the dump, any memory that the report does not already
 describe, or the paths of the dump, its modules and the DAC. Unless you ask for
 them, it also leaves out:
@@ -122,7 +129,7 @@ network's host names are confidential, use a model on your own machine.
 
 `--dry-run` prints exactly what would be sent, and needs no API key. The JSON
 output of every run records it under `sent`, with the number of exception
-messages withheld and stack frames left out.
+messages withheld, and of stack frames, findings and evidence left out.
 
 ## How statements are checked
 

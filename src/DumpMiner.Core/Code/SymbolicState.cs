@@ -182,6 +182,11 @@ internal sealed class SymbolicState : IEquatable<SymbolicState>
             {
                 hash.Add(value);
             }
+
+            foreach (int next in frame.Leaving)
+            {
+                hash.Add(next);
+            }
         }
 
         foreach (SymbolicDoubt doubt in Doubts)

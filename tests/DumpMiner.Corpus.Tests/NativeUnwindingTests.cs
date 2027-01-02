@@ -51,7 +51,7 @@ public sealed class NativeUnwindingTests
             using var set = new NativeModuleSet(modules, damaged, _ => null);
             foreach (uint thread in threads)
             {
-                ClrStackFrame[] frames = managed.TryGetValue(thread, out ClrThread? clrThread) ? [.. clrThread.EnumerateStackTrace(includeContext: true)] : [];
+                ClrStackFrame[] frames = managed.TryGetValue(thread, out ClrThread? clrThread) ? [.. ThreadWalk.Frames(clrThread, includeContext: true)] : [];
                 NativeEntry[] native = [.. NativeStack.Read(set, damaged, dump.Runtime, thread, frames, cut: false, cancellationToken).OfType<NativeEntry>()];
                 Assert.InRange(native.Length, 0, (frames.Length + 1) * NativeStack.MaxNativeFrames);
                 foreach (NativeEntry frame in native)
@@ -102,14 +102,14 @@ public sealed class NativeUnwindingTests
         byte[] registers = new byte[Marshal.SizeOf<AMD64Context>()];
         var (thread, frames, found) = runtime.Threads
             .Where(t => t.IsAlive && memory.GetThreadContext(t.OSThreadId, ControlAndInteger, registers))
-            .Select(t => (Thread: t, Frames: (ClrStackFrame[])[.. t.EnumerateStackTrace(includeContext: true)]))
-            .Select(t => (t.Thread, t.Frames, Caller: t.Frames.FirstOrDefault(f => f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer > 8)))
+            .Select(t => (Thread: t, Frames: (ClrStackFrame[])[.. ThreadWalk.Frames(t, includeContext: true)]))
+            .Select(t => (t.Thread, t.Frames, Caller: t.Frames.FirstOrDefault(static f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null, StackPointer: > 8 })))
             .FirstOrDefault(t => t.Caller is not null);
         Assert.SkipWhen(found is null, $"{id}: no thread runs managed code.");
         ClrStackFrame caller = found;
 
         var stopped = new ThreadStoppedAt(memory, thread.OSThreadId, precode, caller.StackPointer - 8, caller.InstructionPointer);
-        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], stopped, _ => null);
+        using var modules = corpusCase.NativeModules(runtime, stopped);
         IReadOnlyList<StackEntry> entries = NativeStack.Read(modules, stopped, runtime, thread.OSThreadId, frames, cut: false, TestContext.Current.CancellationToken);
 
         NativeEntry stub = Assert.Single(entries.OfType<NativeEntry>(), e => e.InstructionPointer == precode);
@@ -119,16 +119,49 @@ public sealed class NativeUnwindingTests
         Assert.InRange(entries.ToList().IndexOf(stub), 0, called - 1);
     }
 
+    // Before .NET 10, the runtime also names a method at the first instruction of the native function in its own library that
+    // implements it. A thread can stop right there, and then runs native code. The function has saved nothing yet, so its caller is
+    // the return address on top of the stack. Here a thread is stopped there, called from its innermost managed frame.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_stopped_where_a_function_of_the_runtime_starts_is_unwound_to_the_code_that_called_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipWhen(corpusCase.RuntimeMajorVersion >= 10, $"{id}: the runtime names no method at its own functions.");
+        using OpenDump dump = corpusCase.Open();
+        ClrRuntime runtime = dump.Runtime;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+        ulong function = FunctionOfMethod(runtime);
+        Assert.SkipWhen(function == 0, $"{id}: the dump does not keep which functions implement methods.");
+        var called = runtime.Threads.Where(static t => t.IsAlive)
+            .Select(static t => (Thread: t.OSThreadId, Caller: ThreadWalk.Frames(t).FirstOrDefault(static f => f is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null, StackPointer: > 8 })))
+            .FirstOrDefault(static t => t.Caller is not null);
+        Assert.SkipWhen(called.Caller is null, $"{id}: no thread runs managed code.");
+        (ulong ip, ulong sp) = (called.Caller.InstructionPointer, called.Caller.StackPointer);
+
+        var stopped = new ThreadStoppedAt(memory, called.Thread, function, sp - 8, ip);
+        using NativeModuleSet modules = corpusCase.NativeModules(runtime, stopped, files: true);
+        X64Registers? caller = NativeStack.ManagedCaller(modules, stopped, runtime, called.Thread, TestContext.Current.CancellationToken);
+        NativeEntry frame = Assert.Single(NativeStack.Read(modules, stopped, runtime, called.Thread, [], cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>());
+
+        Assert.False(ClrCode.IsCompiledCode(runtime, function));
+        Assert.Equal((ip, sp), (caller?.Rip, caller?.StackPointer));
+        Assert.Equal((function, sp - 8, runtime.ClrInfo.ModuleInfo.ImageBase, UnwindNote.ManagedCodeNotListed), (frame.InstructionPointer, frame.StackPointer, frame.Module?.Base, frame.Note));
+    }
+
     // The runtime compiles a method outside every module. ClrMD names no method for the code of a dynamic one, such as a
     // compiled regular expression's, and it also lists a thread's native instruction as a frame without a method.
     [Theory]
     [MemberData(nameof(Cases))]
     public void Every_managed_frame_outside_modules_stands_in_compiled_code(string id)
     {
-        using OpenDump dump = CorpusCase.Load(id).Open();
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
         ClrRuntime runtime = dump.Runtime;
-        (ulong Base, ulong Size)[] images = [.. runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, runtime.DataTarget.DataReader)))];
-        ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => t.EnumerateStackTrace())
+        DumpMemoryMap? map = DumpMemoryMap.Read(corpusCase.DumpPath);
+        (ulong Base, ulong Size)[] images = [.. runtime.DataTarget.EnumerateModules().Select(m => (m.ImageBase, ModuleImage.Size(m, runtime.DataTarget.DataReader, map)))];
+        ClrStackFrame[] frames = [.. runtime.Threads.SelectMany(t => ThreadWalk.Frames(t))
             .Where(f => f.Kind == ClrStackFrameKind.ManagedMethod && !images.Any(i => f.InstructionPointer - i.Base < i.Size))];
 
         Assert.All(frames, f => Assert.True(ClrCode.IsCompiledCode(runtime, f.InstructionPointer), $"0x{f.InstructionPointer:x}: {f}"));
@@ -136,8 +169,8 @@ public sealed class NativeUnwindingTests
 
     // The runtime runs a copy of its write barrier, which stores a reference in an object, in memory of no module that no
     // list names. A thread stopped there shows no managed frame in the runtime's walk. The barrier keeps nothing on the
-    // stack, so its caller is the return address on top of it. Here a thread is stopped in the barrier, or in memory next
-    // to it that nothing is known about, called from its second managed frame.
+    // stack, so its caller is the return address on top of it. Here a thread is stopped in the barrier, called from its
+    // second managed frame.
     [Theory]
     [MemberData(nameof(Cases))]
     public void A_thread_stopped_in_the_write_barrier_is_unwound_to_the_code_that_called_it(string id)
@@ -148,10 +181,10 @@ public sealed class NativeUnwindingTests
         IDataReader memory = runtime.DataTarget.DataReader;
         Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
         Assert.SkipWhen(runtime.ClrInfo.Flavor == ClrFlavor.Desktop, $"{id}: .NET Framework runs the write barrier in its own module.");
-        using var modules = new NativeModuleSet([.. runtime.DataTarget.EnumerateModules()], memory, _ => null);
+        using var modules = corpusCase.NativeModules(runtime, memory);
         ulong barrier = WriteBarrier(runtime, modules, corpusCase);
         var called = runtime.Threads.Where(t => t.IsAlive)
-            .Select(t => (Thread: t.OSThreadId, Frames: (ClrStackFrame[])[.. t.EnumerateStackTrace(includeContext: true)]))
+            .Select(t => (Thread: t.OSThreadId, Frames: (ClrStackFrame[])[.. ThreadWalk.Frames(t, includeContext: true)]))
             .Select(t => (t.Thread, t.Frames, Caller: t.Frames.Where(f => f.Kind == ClrStackFrameKind.ManagedMethod).ElementAtOrDefault(1)))
             .FirstOrDefault(t => t.Caller is not null);
         Assert.SkipWhen(called.Caller is null, $"{id}: no thread runs two managed methods.");
@@ -161,15 +194,118 @@ public sealed class NativeUnwindingTests
         NativeEntry first = Assert.Single(Walk(barrier, []));
         NativeEntry later = Assert.Single(Walk(barrier + 0x18, []));
         NativeEntry listed = Assert.Single(Walk(barrier, called.Frames), f => f.InstructionPointer == barrier);
-        NativeEntry elsewhere = Assert.Single(Walk(barrier + 0x1000, []));
 
         Assert.Equal((barrier, sp, null, UnwindNote.ManagedCodeNotListed), (first.InstructionPointer, first.StackPointer, first.Module, first.Note));
         Assert.Equal((barrier + 0x18, sp, null, UnwindNote.ManagedCodeNotListed), (later.InstructionPointer, later.StackPointer, later.Module, later.Note));
         Assert.Null(listed.Note);
-        Assert.Equal(UnwindNote.NotInModule, elsewhere.Note);
 
         NativeEntry[] Walk(ulong instruction, ClrStackFrame[] frames) =>
             [.. NativeStack.Read(modules, new ThreadStoppedAt(memory, called.Thread, instruction, sp, ip), runtime, called.Thread, frames, cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>()];
+    }
+
+    // A call can go through a stub that the runtime generated, such as the one that finds the method that implements an
+    // interface's. No list of the runtime's heaps names every stub, and a stub can save up to two registers on the stack
+    // before it jumps on. Here a thread stops in memory of no module, called from its second managed frame. In cooperative
+    // mode, that can only be such a stub.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_stopped_in_a_stub_is_unwound_to_the_code_that_called_it(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        ClrRuntime runtime = dump.Runtime;
+        IDataReader memory = runtime.DataTarget.DataReader;
+        Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+        using var modules = corpusCase.NativeModules(runtime, memory);
+        ulong stub = runtime.Heap.Segments.Select(static s => s.ObjectRange.Start).First(a => modules.Find(a) is null);
+        ulong native = runtime.ClrInfo.ModuleInfo.ImageBase + 0x1000;
+        (ClrThread Thread, ClrStackFrame Caller)[] called =
+        [
+            .. runtime.Threads.Where(static t => t.IsAlive)
+                .Select(static t => (Thread: t, Frames: (ClrStackFrame[])[.. ThreadWalk.Frames(t).Take(2)]))
+                .Where(t => t.Frames is [{ Kind: ClrStackFrameKind.ManagedMethod }, { Kind: ClrStackFrameKind.ManagedMethod } caller] && memory.ReadPointer(caller.StackPointer - 8) == caller.InstructionPointer)
+                .Select(static t => (t.Thread, t.Frames[1])),
+        ];
+        Assert.SkipUnless(called.Any(static t => t.Thread.GCMode == GCMode.Cooperative), $"{id}: no thread runs managed code called by managed code.");
+
+        foreach ((ClrThread thread, ClrStackFrame caller) in called)
+        {
+            for (ulong saved = 0; saved <= 2; saved++)
+            {
+                ulong sp = caller.StackPointer - ((saved + 1) * 8);
+                var stopped = new ThreadStoppedAt(memory, thread.OSThreadId, stub, sp, saved == 0 ? caller.InstructionPointer : 0x1234);
+                X64Registers? found = NativeStack.ManagedCaller(modules, stopped, runtime, thread.OSThreadId, TestContext.Current.CancellationToken);
+                NativeEntry frame = Assert.Single(Walk(thread, stopped));
+                if (thread.GCMode == GCMode.Cooperative)
+                {
+                    Assert.NotNull(found);
+                    Assert.Equal((caller.InstructionPointer, caller.StackPointer), (found.Rip, found.StackPointer));
+                    Assert.Equal((stub, sp, UnwindNote.ManagedCodeNotListed), (frame.InstructionPointer, frame.StackPointer, frame.Note));
+                }
+                else
+                {
+                    Assert.Null(found);
+                    Assert.Equal(UnwindNote.NotInModule, frame.Note);
+                }
+            }
+
+            if (thread.GCMode == GCMode.Cooperative)
+            {
+                NativeEntry[] entries = Walk(thread, new ThreadStoppedAt(memory, thread.OSThreadId, stub, caller.StackPointer - 8, native));
+                Assert.Equal(((UnwindNote?)null, native), (entries[0].Note, entries[1].InstructionPointer));
+            }
+        }
+
+        NativeEntry[] Walk(ClrThread thread, IDataReader stopped) =>
+            [.. NativeStack.Read(modules, stopped, runtime, thread.OSThreadId, [], cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>()];
+    }
+
+    // The thread that finalizes objects runs native code alone while it waits for some.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_with_managed_frames_does_not_run_native_code_alone(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader memory = dump.Runtime.DataTarget.DataReader;
+        Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+        using var modules = corpusCase.NativeModules(dump.Runtime, memory, files: true);
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t is { IsAlive: true, OSThreadId: not 0 }))
+        {
+            bool alone = NativeStack.RunsNativeCodeOnly(modules, memory, dump.Runtime, thread.OSThreadId, TestContext.Current.CancellationToken);
+            bool managed = ThreadWalk.Frames(thread).Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod);
+            Assert.True(managed ? !alone : alone || !thread.IsFinalizer, $"Thread 0x{thread.OSThreadId:x}: native code alone {alone}, managed frames {managed}");
+        }
+    }
+
+    // The runtime names a method by a header in front of its code. The heap dumps that .NET 10 writes on Windows lack it for
+    // a method that the runtime's walk does not list, such as one that crashed in a helper of the runtime. Here a dump
+    // lacks the JIT compiler's code but for the start of its memory, where .NET 11 records its size, and a thread stops in
+    // the precode of a method, called from there.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void Native_frames_end_at_compiled_code_that_the_runtime_cannot_name(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader memory = dump.Runtime.DataTarget.DataReader;
+        Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+        MemoryRange[] code = [.. dump.Runtime.EnumerateClrNativeHeaps().Where(h => h.Kind == NativeHeapKind.LoaderCodeHeap).Select(h => h.MemoryRange)];
+        var (thread, caller) = dump.Runtime.Threads.Where(t => t.IsAlive)
+            .SelectMany(t => ThreadWalk.Frames(t, includeContext: true), (t, f) => (t.OSThreadId, Frame: f))
+            .FirstOrDefault(t => t.Frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: not null } f && code.Any(c => c.Contains(f.InstructionPointer)));
+        Assert.SkipWhen(caller is null, $"{id}: no thread runs a method compiled by the JIT compiler.");
+        ulong precode = FixupPrecode(dump.Runtime);
+        Assert.SkipWhen(precode == 0, $"{id}: the dump keeps the code of no fixup precode.");
+
+        using OpenDump without = corpusCase.Open(new MemoryWithout(memory, [.. code.Select(static c => new MemoryRange(c.Start + 0x100, c.End))]));
+        Assert.Null(without.Runtime.GetMethodByInstructionPointer(caller.InstructionPointer));
+        var stopped = new ThreadStoppedAt(memory, thread, precode, caller.StackPointer - 8, caller.InstructionPointer);
+        using var modules = corpusCase.NativeModules(dump.Runtime, stopped);
+
+        NativeEntry frame = Assert.Single(NativeStack.Read(modules, stopped, without.Runtime, thread, [], cut: false, TestContext.Current.CancellationToken).Cast<NativeEntry>());
+
+        Assert.Equal((precode, UnwindNote.ManagedCodeNotListed), (frame.InstructionPointer, frame.Note));
     }
 
     // Reading the clock, as Stopwatch and DateTime.UtcNow do, runs in the shared object the Linux kernel maps into every
@@ -254,15 +390,7 @@ public sealed class NativeUnwindingTests
     {
         MapRegion[] code = [.. regions.Where(r => r is { Backing: not RegionBacking.Image, Protection: { } p } && p.HasFlag(RegionProtection.Execute)
             && modules.Find(r.Range.Start) is null && !heaps.Any(h => h.Contains(r.Range.Start)))];
-        ModuleInfo module = runtime.ClrInfo.ModuleInfo;
-        HashSet<ulong> words = [];
-        ulong[] page = new ulong[0x1000 / sizeof(ulong)];
-        for (ulong start = module.ImageBase; start < module.ImageBase + (ulong)module.ImageSize; start += 0x1000)
-        {
-            int read = runtime.DataTarget.DataReader.Read(start, MemoryMarshal.AsBytes(page.AsSpan()));
-            words.UnionWith(page.Take(read / sizeof(ulong)));
-        }
-
+        HashSet<ulong> words = WordsOfRuntime(runtime);
         ulong[][] pointed = [.. code.Select(r => (ulong[])[.. words.Where(w => r.Range.Start <= w && w < r.Range.End).Order()]).OrderByDescending(p => p.Length)];
         Assert.True(pointed is [[_, ..], ..], $"The runtime's data points to none of {code.Length} regions of code in no module and no heap.");
         return pointed[0];
@@ -319,6 +447,35 @@ public sealed class NativeUnwindingTests
         }
 
         return 0;
+    }
+
+    // The first native function in the runtime's library that the runtime names a method at. It keeps them in lists that its data
+    // leads to: each entry holds the next one, the function and the method's descriptor.
+    private static ulong FunctionOfMethod(ClrRuntime runtime)
+    {
+        IDataReader memory = runtime.DataTarget.DataReader;
+        ulong[] entry = new ulong[3];
+        HashSet<ulong> tables = [.. runtime.BaseClassLibrary.EnumerateTypeDefToMethodTableMap().Select(static t => t.MethodTable)];
+        return WordsOfRuntime(runtime)
+            .Select(w => memory.Read(w, MemoryMarshal.AsBytes(entry.AsSpan())) == entry.Length * sizeof(ulong) ? (Function: entry[1], Method: entry[2]) : default)
+            .FirstOrDefault(e => ClrCode.InRuntime(runtime, e.Function)
+                && MethodTableCheck.ChunkOf(memory, e.Method) is { } chunk && tables.Contains(memory.ReadPointer(chunk))
+                && runtime.GetMethodByInstructionPointer(e.Function)?.MethodDesc == e.Method)
+            .Function;
+    }
+
+    private static HashSet<ulong> WordsOfRuntime(ClrRuntime runtime)
+    {
+        ModuleInfo module = runtime.ClrInfo.ModuleInfo;
+        HashSet<ulong> words = [];
+        ulong[] page = new ulong[0x1000 / sizeof(ulong)];
+        for (ulong start = module.ImageBase; start < module.ImageBase + (ulong)module.ImageSize; start += 0x1000)
+        {
+            int read = runtime.DataTarget.DataReader.Read(start, MemoryMarshal.AsBytes(page.AsSpan()));
+            words.UnionWith(page.Take(read / sizeof(ulong)));
+        }
+
+        return words;
     }
 
     // The dump's memory and registers, with one thread stopped at another instruction and the return address to its caller on top of its stack.

@@ -151,10 +151,8 @@ public sealed class DiffCommandTests : IDisposable
     [Fact]
     public void A_dump_without_the_heap_is_not_compared_and_the_report_says_so()
     {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        string full = Path.Combine(root, "idle.net11.0", "dump.dmp");
-        string mini = Path.Combine(root, "idle.net11.0", "dump.mini.dmp");
+        string full = CorpusFolder.Dump("idle.net11.0");
+        string mini = CorpusFolder.File("idle.net11.0", "dump.mini.dmp");
         Assert.SkipUnless(File.Exists(mini), "The corpus has no minidump of idle.net11.0.");
         string output = Path.Combine(_folder, "diff.json");
 
@@ -178,12 +176,7 @@ public sealed class DiffCommandTests : IDisposable
         return path;
     }
 
-    private static string[] SeriesSteps(string caseId)
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return [.. Enumerable.Range(1, 3).Select(step => Path.Combine(root, caseId, $"step{step}.dmp"))];
-    }
+    private static string[] SeriesSteps(string caseId) => [.. Enumerable.Range(1, 3).Select(step => CorpusFolder.File(caseId, $"step{step}.dmp"))];
 
     private static DiffReport Diff(string[] steps, params string[] options)
     {

@@ -53,7 +53,7 @@ public sealed class ObjectReportTests
             // Each field is where ClrMD reads it, with its token; the fields of a struct held inline follow its start.
             foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields)
             {
-                string name = HeapGraph.FieldName(field.Name);
+                string name = HeapGraph.FieldName(field);
                 long offset = (long)(field.GetAddress(obj.Address, interior: false) - obj.Address);
                 ObjectField[] read = [.. report.Fields!.Where(f => (f.Name == name || f.Name.StartsWith(name + ".", StringComparison.Ordinal))
                     && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName)];
@@ -76,9 +76,10 @@ public sealed class ObjectReportTests
                 Assert.True(field.StructNote != StructNote.TooDeep || field.Name.Count(c => c == '.') == ObjectReader.MaxStructDepth, $"{field.Name} is not too deep.");
             }
 
-            foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not { IsEnum: true }))
+            // ClrMD takes a reference to an object of a type that was never loaded for a struct.
+            foreach (ClrInstanceField field in report.Fields is null ? [] : obj.Type.Fields.Where(f => f.ElementType == ClrElementType.Struct && f.Type is not ({ IsEnum: true } or { DisplayName: "System.Void" })))
             {
-                string name = HeapGraph.FieldName(field.Name);
+                string name = HeapGraph.FieldName(field);
                 bool described = signatures.TypeOf(field) is { MethodTable: not 0 } fieldType && !IsOtherLayout(fieldType, signatures) && Fits(obj, field, pointerSize, signatures);
                 StructNote? expected = !described ? signatures.NullablePrimitive(field) is null ? StructNote.TypeNotDescribed : null
                     : signatures.TypeOf(field)!.Fields.Length == 0 ? StructNote.NoFields
@@ -97,7 +98,7 @@ public sealed class ObjectReportTests
             foreach (ClrInstanceField field in obj.Type.Fields.Where(f => f.IsObjectReference))
             {
                 ClrObject target = field.ReadObject(obj.Address, interior: false);
-                ObjectField read = Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field.Name) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName);
+                ObjectField read = Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName);
                 Assert.Equal((ObjectValueKind.Reference, target.Address == 0 ? null : Address(target.Address)), (read.Kind, read.Address));
             }
 
@@ -106,7 +107,7 @@ public sealed class ObjectReportTests
             {
                 if (ValueOf(field, obj.Address) is { } value)
                 {
-                    Assert.Equal(value, Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field.Name) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName).Value);
+                    Assert.Equal(value, Assert.Single(report.Fields!, f => f.Name == HeapGraph.FieldName(field) && (f.DeclaringType ?? field.ContainingType?.DisplayName) == field.ContainingType?.DisplayName).Value);
                 }
             }
 
@@ -117,8 +118,9 @@ public sealed class ObjectReportTests
                 Assert.Equal(obj.AsString(int.MaxValue)!.Length, text.Value!.Length);
             }
 
-            // The elements of an array of ints or bytes are the values ClrMD reads, which checks where each one is.
-            if (report.Elements is { Items: [_, ..] values } && obj.Type.ComponentType?.ElementType is ClrElementType.Int32 or ClrElementType.UInt8 && obj.Type.ElementType == ClrElementType.SZArray)
+            // The elements of an array of ints or bytes are the values ClrMD reads, which checks where each one is. ClrMD takes
+            // every enum for an int, also one of a byte each.
+            if (report.Elements is { Items: [_, ..] values } && obj.Type.ComponentType is { IsEnum: false, ElementType: ClrElementType.Int32 or ClrElementType.UInt8 } && obj.Type.ElementType == ClrElementType.SZArray)
             {
                 string[] expected = obj.Type.ComponentType.ElementType == ClrElementType.Int32
                     ? [.. obj.AsArray().ReadValues<int>(0, values.Count)!.Select(v => v.ToString(CultureInfo.InvariantCulture))]
@@ -157,7 +159,7 @@ public sealed class ObjectReportTests
             AssertCovers(ObjectLayouts.Read(session.Runtime, obj, type, fields, sizes, element: null), obj, pointerSize);
             foreach (ClrInstanceField field in type.Fields.Where(f => f.ElementType == ClrElementType.Struct && signatures.TypeOf(f) is { IsEnum: false } fieldType && IsGenericDefinition(fieldType)))
             {
-                string name = HeapGraph.FieldName(field.Name);
+                string name = HeapGraph.FieldName(field);
                 if (signatures.NullablePrimitive(field) is not null)
                 {
                     continue;
@@ -182,7 +184,7 @@ public sealed class ObjectReportTests
                     continue;
                 }
 
-                string name = HeapGraph.FieldName(field.Name);
+                string name = HeapGraph.FieldName(field);
                 ulong at = field.GetAddress(obj.Address);
                 int size = reader.ValueSize(number, null);
                 ObjectField[] parts = [.. fields.Where(f => f.Name.StartsWith(name + ".", StringComparison.Ordinal) && (f.DeclaringType ?? field.ContainingType.DisplayName) == field.ContainingType.DisplayName)];
@@ -362,7 +364,8 @@ public sealed class ObjectReportTests
         }
 
         Assert.Empty(different);
-        Assert.True(byDefinition > 0 || session.Runtime.ClrInfo.Flavor == ClrFlavor.Desktop, $"No struct field of {id} is described by a generic definition.");
+        // .NET Framework's libraries and those of .NET 8 have fewer of them, and a small program none.
+        Assert.True(byDefinition > 0 || corpusCase.IsNetFramework || corpusCase.RuntimeMajorVersion < 9, $"No struct field of {id} is described by a generic definition.");
 
         void Compare(ClrType exact, ClrType given)
         {
@@ -373,6 +376,28 @@ public sealed class ObjectReportTests
         }
 
         static IEnumerable<(string?, int, bool)> Places(ClrType type) => type.Fields.Select(static f => (f.Name, f.Offset, f.ElementType == ClrElementType.Struct));
+    }
+
+    public static TheoryData<string> Shapes => [.. CorpusCase.IdsOf("memory-shapes")];
+
+    [Theory]
+    [MemberData(nameof(Shapes))]
+    public void A_field_of_a_type_that_was_never_loaded_is_a_reference(string id)
+    {
+        const string Unfilled = "DumpMiner.Corpus.Scenarios.Shapes.Unfilled";
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        RuntimeType type = RuntimeReport.ReadType(session, Unfilled, TestContext.Current.CancellationToken).Type!;
+        string address = Assert.Single(Assert.Single(type.Statics!, static f => f.Name == "Current").Values).Address!;
+        ObjectReport report = ObjectReport.Read(session, Hex.ParseAddress(address), new ObjectOptions(), TestContext.Current.CancellationToken);
+
+        StaticField shared = Assert.Single(type.Statics!, static f => f.Name == "Shared");
+        Assert.Null(shared.Type);
+        Assert.All(shared.Values, static v => Assert.Equal((ObjectValueKind.Reference, null, null), (v.Kind, v.Address, v.Fields)));
+        Assert.Equal(["Elsewhere", "Own"], report.Fields!.Select(static f => f.Name).Order());
+        // The native images of .NET Framework hold the method tables of all their classes, also of one that was never loaded.
+        Assert.All(report.Fields!, f => Assert.Equal((corpusCase.IsNetFramework && f.Name == "Elsewhere" ? "System.Net.Mail.Attachment" : null, ObjectValueKind.Reference, null, null), (f.Type, f.Kind, f.Address, f.StructNote)));
     }
 
     [Theory]

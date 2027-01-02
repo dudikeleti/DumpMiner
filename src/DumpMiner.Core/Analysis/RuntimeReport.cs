@@ -31,11 +31,12 @@ public sealed record RuntimeReport
 
     /// <summary>
     /// Complete when what was asked for was read and every runtime in the dump was opened; partial when another runtime
-    /// could not be opened; failed when no runtime could be opened, with <see cref="ReasonCode"/> <c>no-runtime</c>.
+    /// could not be opened, or when a damaged dump lacks a part of the lists of the loader heaps, with <see cref="ReasonCode"/>
+    /// <c>dump-damaged</c>; failed when no runtime could be opened, with <c>no-runtime</c>.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why nothing was read; null when it was.</summary>
+    /// <summary>Why nothing was read, or not all of it; null when all was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The type asked for, by its method table or full name; null when the domains were asked for.</summary>
@@ -103,11 +104,12 @@ public sealed record RuntimeReport
             });
         }
 
-        CodeManager[] managers = [.. runtime.EnumerateJitManagers().Select(m => new CodeManager(Hex.Address(m.Address), CodeHeaps(session.Dac, m, reader)))];
+        OutcomeReason? lost = DacProcess.LacksLoaderHeaps(runtime) ? OutcomeReason.DumpDamaged : null;
+        CodeManager[] managers = [.. runtime.EnumerateJitManagers().Select(m => new CodeManager(Hex.Address(m.Address), [.. ClrCode.Heaps(m, session.Dac).OrderBy(static h => h.Kind).ThenBy(static h => h.MemoryRange.Start).Select(reader.Heap)]))];
         return report with
         {
-            Status = RetainedAnalysis.StatusOf(report.Dump, measured: true),
-            ReasonCode = null,
+            Status = lost is null ? RetainedAnalysis.StatusOf(report.Dump, measured: true) : AnalysisStatus.Partial,
+            ReasonCode = lost,
             Domains = domains,
             CodeManagers = managers,
         };
@@ -188,6 +190,18 @@ public sealed record RuntimeReport
             Layout = MethodTableLayouts.Read(runtime, type, version),
             Struct = new StructShapes(session, objects).OfType(type),
         };
+        if (runtimeType.Statics.Concat(runtimeType.ThreadStatics).Any(static f => f.Values.Any(static v => v.NotRead)))
+        {
+            notes.Add(StaticStorage.Of(runtime).IsKnown(type)
+                ? "The thread-static fields are not read: before .NET 9 the runtime's data access library cannot be asked for those of a module that keeps no object in one, or whose file is missing."
+                : "The static fields are not read: before .NET 9 the runtime keeps those of a generic type, and of a type made while the process ran, in a place that DumpMiner does not look up.");
+        }
+
+        if (runtimeType.Statics.Any(static f => f.Values.Any(static v => v is { NotRead: false, Initialized: null })))
+        {
+            notes.Add("The dump does not say whether the type's static constructor has run: a heap dump that .NET 7 or 8 writes on Windows lacks the runtime's record of that, and the static fields that hold no object.");
+        }
+
         if (runtimeType.ThreadStatics.Any(static f => f.Values.Count >= MaxThreads))
         {
             notes.Add(string.Create(CultureInfo.InvariantCulture, $"A thread-static field lists its values on the first {MaxThreads} threads that have one."));
@@ -249,11 +263,13 @@ public sealed record RuntimeReport
         }
 
         ModuleInfo self = runtime.ClrInfo.ModuleInfo;
-        ulong selfSize = ModuleImage.Size(self, runtime.DataTarget.DataReader);
+        ulong selfSize = ModuleImage.Size(self, runtime.DataTarget.DataReader, map: null);
         List<RuntimeSlot> listed = new(slots.Count);
-        foreach (DacSlot slot in slots)
+        foreach (DacSlot given in slots)
         {
-            ClrMethod? method = slot.MethodDesc == 0 ? null : runtime.GetMethodByHandle(slot.MethodDesc);
+            // An entry can lead to a stub, which jumps to the method or has it compiled first.
+            ClrMethod? method = given.MethodDesc != 0 ? runtime.GetMethodByHandle(given.MethodDesc) : ClrCode.MethodAt(runtime, given.Entry);
+            DacSlot slot = given.MethodDesc == 0 && method is not null ? dac.WithMethod(given, method.MethodDesc) : given;
             listed.Add(new RuntimeSlot(
                 slot.Slot is { } number ? (int)number : null,
                 slot.Entry == 0 ? null : Hex.Address(slot.Entry),
@@ -320,7 +336,7 @@ public sealed record RuntimeReport
 
     // Whether a type is the generic definition: the method table its module maps its metadata token to.
     private static bool IsDefinition(ClrType type) =>
-        type.Module?.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable;
+        type.Module is { } module && ModuleTypes.MethodTableOf(module, type.MetadataToken) == type.MethodTable;
 
     // The interfaces of the type and of its base types, with those each interface extends, as the metadata names them:
     // the runtime's map holds the same set, but the library gives only its size.
@@ -394,22 +410,11 @@ public sealed record RuntimeReport
         _ => 100 + (int)kind,
     };
 
-    // The data access library walks a loader code heap by its kind. ClrMD walks it at an address it adjusts by the
-    // runtime's version, which it reads as 0.0 from a dump of Linux: there it reads one empty heap at 0 for .NET 10.
-    private static LoaderHeap[] CodeHeaps(DacProcess? dac, ClrJitManager manager, HeapReader reader) =>
-        dac?.CodeHeaps(manager.Address) is { } heaps
-            ? [.. heaps.OrderBy(static h => h.Host).ThenBy(static h => h.Start)
-                .Select(h => reader.Heap(h.Host ? LoaderHeapKind.DynamicCode : LoaderHeapKind.Code, new MemoryRange(h.Start, h.Start + h.Size)))]
-            : [.. manager.EnumerateNativeHeaps().Where(static h => h.MemoryRange.Start != 0)
-                .OrderBy(static h => h.Kind).ThenBy(static h => h.MemoryRange.Start).Select(reader.Heap)];
-
     private sealed class HeapReader(IDataReader memory)
     {
         private const int Page = 0x1000;
 
-        public LoaderHeap Heap(ClrNativeHeapInfo heap) => Heap(Kind(heap.Kind), heap.MemoryRange);
-
-        public LoaderHeap Heap(LoaderHeapKind kind, MemoryRange range) => new(kind, Hex.Address(range.Start), (long)range.Length, InDump(range));
+        public LoaderHeap Heap(ClrNativeHeapInfo heap) => new(Kind(heap.Kind), Hex.Address(heap.MemoryRange.Start), (long)heap.MemoryRange.Length, InDump(heap.MemoryRange));
 
         // As SOS's eeheap counts it: pages from the start, up to the first whose start the dump lacks. A page counts
         // whole when the dump holds only its first bytes, as Windows dumps hold parts of precode pages.
@@ -458,15 +463,17 @@ public sealed record RuntimeReport
         public StaticField Static(ClrStaticField field)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            bool known = StaticStorage.Of(runtime).IsKnown(field.ContainingType);
+            bool made = known && StaticStorage.Of(runtime).IsMadeKnown(field.ContainingType);
             List<StaticValue> values = [];
             ClrType? structType = null;
             foreach (ClrAppDomain domain in runtime.AppDomains)
             {
-                ulong at = field.GetAddress(domain);
-                values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } && at != 0 ? field.ReadStruct(domain).Address : 0, ref structType) with
+                ulong at = known ? field.GetAddress(domain) : 0;
+                values.Add(Read(field, at, Kind(field) == ObjectValueKind.Struct && at != 0 ? field.ReadStruct(domain).Address : 0, ref structType) with
                 {
                     Domain = Hex.Address(domain.Address),
-                    Initialized = field.IsInitialized(domain),
+                    Initialized = made ? field.IsInitialized(domain) : null,
                 });
             }
 
@@ -478,6 +485,11 @@ public sealed record RuntimeReport
             cancellationToken.ThrowIfCancellationRequested();
             List<StaticValue> values = [];
             ClrType? structType = null;
+            if (!StaticStorage.Of(runtime).IsKnown(field))
+            {
+                return Field(field, structType, [Read(field, 0, 0, ref structType)]);
+            }
+
             foreach (ClrThread thread in runtime.Threads)
             {
                 ulong at = field.GetAddress(thread);
@@ -486,7 +498,7 @@ public sealed record RuntimeReport
                     continue;
                 }
 
-                values.Add(Read(field, at, field.ElementType is ClrElementType.Struct && field.Type is not { IsEnum: true } ? field.ReadStruct(thread).Address : 0, ref structType) with
+                values.Add(Read(field, at, Kind(field) == ObjectValueKind.Struct ? field.ReadStruct(thread).Address : 0, ref structType) with
                 {
                     ManagedThreadId = thread.ManagedThreadId,
                     OSThreadId = thread.OSThreadId,
@@ -503,7 +515,7 @@ public sealed record RuntimeReport
         // A reference has no declared type, as an object's fields have none: ClrMD names some, such as an interface's,
         // as Object. The referenced object's own type is exact.
         private StaticField Field(ClrField field, ClrType? structType, List<StaticValue> values) =>
-            new(HeapGraph.FieldName(field.Name ?? string.Empty), Kind(field) switch
+            new(HeapGraph.FieldName(field), Kind(field) switch
             {
                 ObjectValueKind.Reference => null,
                 ObjectValueKind.Struct => (structType ?? objects.TypeOf(field)) is { } type && !FieldSignatures.IsShared(type) ? type.DisplayName : null,
@@ -558,12 +570,9 @@ public sealed record RuntimeReport
 
         private ulong ReadPointer(ulong at) => runtime.DataTarget.DataReader.ReadPointer(at, out ulong pointer) ? pointer : 0;
 
-        private static ObjectValueKind Kind(ClrField field) => field.ElementType switch
-        {
-            ClrElementType.Class or ClrElementType.String or ClrElementType.Object or ClrElementType.Array or ClrElementType.SZArray or ClrElementType.GenericInstantiation => ObjectValueKind.Reference,
-            ClrElementType.Struct when field.Type is not { IsEnum: true } => ObjectValueKind.Struct,
-            _ => ObjectValueKind.Value,
-        };
+        private static ObjectValueKind Kind(ClrField field) => ObjectReader.IsReference(field) ? ObjectValueKind.Reference
+            : field.ElementType == ClrElementType.Struct && field.Type is not { IsEnum: true } ? ObjectValueKind.Struct
+            : ObjectValueKind.Value;
     }
 }
 
@@ -849,16 +858,23 @@ public sealed record StaticValue
     /// <summary>The application domain of a static field's value; null for a thread-static field.</summary>
     public required string? Domain { get; init; }
 
-    /// <summary>The managed ID of the thread of a thread-static field's value; null for a static field.</summary>
+    /// <summary>The managed ID of the thread of a thread-static field's value; null for a static field, and when the field was not read.</summary>
     public required int? ManagedThreadId { get; init; }
 
     /// <summary>The operating system's ID of that thread; null for a static field.</summary>
     public required uint? OSThreadId { get; init; }
 
-    /// <summary>Whether the runtime ran the type's static constructor in the domain; null for a thread-static field.</summary>
+    /// <summary>
+    /// Whether the runtime ran the type's static constructor in the domain; null for a thread-static field, when the dump does not
+    /// say, and when the field was not read, which a note of the report explains.
+    /// </summary>
     public required bool? Initialized { get; init; }
 
-    /// <summary>Where the value is; null when the runtime has not made room for it.</summary>
+    /// <summary>Whether the field was not looked at, so that no location does not say that it has none.</summary>
+    [JsonIgnore]
+    internal bool NotRead => Location is null && Initialized is null;
+
+    /// <summary>Where the value is; null when the runtime has not made room for it, and when the field was not read.</summary>
     public required string? Location { get; init; }
 
     /// <summary>What the field holds.</summary>

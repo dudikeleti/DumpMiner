@@ -155,7 +155,6 @@ public sealed record MetadataReport
     private sealed class Reader(ClrRuntime runtime, ClrModule module, MetadataReader metadata, ICSharpCode.Decompiler.TypeSystem.MetadataModule typeSystem, bool hasRvas, bool withhold, CancellationToken cancellationToken)
     {
         private static readonly CSharpAmbience Declarations = new() { ConversionFlags = ConversionFlags.StandardConversionFlags & ~ConversionFlags.ShowBody };
-        private Dictionary<int, ulong>? _methodTables;
 
         public int Withheld { get; private set; }
 
@@ -397,8 +396,8 @@ public sealed record MetadataReport
 
         private string? MethodTableOf(TypeDefinitionHandle handle)
         {
-            _methodTables ??= module.EnumerateTypeDefToMethodTableMap().GroupBy(static p => p.Token).ToDictionary(static g => g.Key, static g => g.First().MethodTable);
-            return _methodTables.TryGetValue(MetadataTokens.GetToken(handle), out ulong methodTable) ? Hex.Address(methodTable) : null;
+            ulong methodTable = ModuleTypes.MethodTableOf(module, MetadataTokens.GetToken(handle));
+            return methodTable == 0 ? null : Hex.Address(methodTable);
         }
 
         private static string AccessorKeyword(MethodSemanticsAttributes kind) => kind switch

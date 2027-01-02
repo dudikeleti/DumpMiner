@@ -65,13 +65,13 @@ public sealed class DelegateCallsTests
     public void An_event_lists_the_method_of_each_subscriber_it_keeps(string id)
     {
         var corpusCase = CorpusCase.Load(id);
-        Assert.SkipUnless(corpusCase.Scenario is "event-handler-leak" or "singleton-event-leak", $"{id} labels no event subscribers.");
+        Assert.SkipUnless(corpusCase.Scenario is "event-handler-leak" or "event-handler-leak-server-gc" or "singleton-event-leak", $"{id} labels no event subscribers.");
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         using OpenDump dump = corpusCase.Open();
         string leakedType = corpusCase.Facts["leakedType"]!.GetValue<string>();
         int leaked = corpusCase.Facts["leakedCount"]!.GetValue<int>();
         string retainedBy = corpusCase.Facts["retainedBy"]!.GetValue<string>();
-        ClrObject @event = corpusCase.Scenario == "event-handler-leak"
+        ClrObject @event = corpusCase.Scenario != "singleton-event-leak"
             ? dump.StaticObject(retainedBy)
             : dump.StaticObject(corpusCase.Facts["root"]!.GetValue<string>()).ReadObjectField(OpenDump.SplitMember(retainedBy).Member);
 

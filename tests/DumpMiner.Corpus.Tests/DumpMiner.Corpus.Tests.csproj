@@ -11,6 +11,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="../Shared/CorpusFolder.cs" LinkBase="Shared" />
+    <Compile Include="../Shared/DumpMemory.cs" LinkBase="Shared" />
     <Compile Include="../Shared/EngineProgress.cs" LinkBase="Shared" />
     <Compile Include="../Shared/Graphs/*.cs" LinkBase="Shared/Graphs" />
     <Compile Include="../Shared/RepositoryFiles.cs" LinkBase="Shared" />

@@ -55,6 +55,18 @@ public sealed class MarkdownStackWriterTests
         Assert.Contains("| 4 | libcoreclr.so+0x3b1e69, where the thread was interrupted |", markdown, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void A_stack_that_ends_for_want_of_memory_says_that_the_thread_did_not_start_there()
+    {
+        StackReport report = Golden();
+        ThreadFrame last = report.Frames!.Items[4] with { UnwindNote = UnwindNote.CallerMemoryMissing };
+
+        string markdown = Write(report with { Frames = report.Frames with { Items = [last] } });
+
+        Assert.Contains("Frame 4 is not where the thread started: the frames past it are not shown, because the dump lacks", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("Where native frames could not be followed further", markdown, StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(UnwindNote.ImageNotFound, "its module is not in the dump, and no file of the same build was found")]
     [InlineData(UnwindNote.NotInModule, "its code is in no module")]
@@ -131,7 +143,7 @@ public sealed class MarkdownStackWriterTests
             + "  - Local 1 (System.Boolean) = true, at 0x7f3a24ffdbf0\n"
             + "  - Local state (Shop.Banking.TransferState) = 1 (Debited), at 0x7f3a24ffdbec\n"
             + "  - Local startedAt (System.DateTime) = struct { \\_dateData = 5249301628419072000 }, at 0x7f3a24ffdbe0\n"
-            + "  - Local fee (System.Decimal): not kept here by the code\n"
+            + "  - Local fee (System.Decimal): no location recorded here by the JIT compiler\n"
             + "\n"
             + "- Frame 3, System.Threading.Thread.StartCallback:\n"
             + "  - Locals not read: the dump lacks the method's IL header, which lists them.\n",

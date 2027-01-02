@@ -21,6 +21,10 @@ const REASONS: Record<string, Reason> = {
         text: 'the dump lacks the contents of some objects',
         advice: 'macOS dumps leave these pages out; taking the dump again does not help.',
     },
+    'dump-damaged': {
+        text: 'part of the dump is damaged',
+        advice: 'Copy the dump file again from where it was written, and open the copy.',
+    },
     'cost-limit': { text: 'it costs more than the limit you set', advice: 'Run all checks.' },
     // Neutral on purpose: the usual cause is a missing DAC on this machine, not a damaged dump.
     'no-runtime': { text: 'DumpMiner could not read the .NET runtime in the dump', advice: null },
@@ -35,6 +39,10 @@ const REASONS: Record<string, Reason> = {
         text: 'it does not read the data of this kind of .NET runtime, such as .NET Framework',
         advice: 'Another dump of the same process cannot decide either.',
     },
+    'platform-not-supported': {
+        text: 'it needs what DumpMiner reads in x64 dumps of Windows and Linux only',
+        advice: 'Another dump of the same process cannot decide either.',
+    },
     // What helps is under the verdict: analysing again with a longer time limit, or without the check that stopped it.
     'engine-crashed': { text: 'the part of DumpMiner that reads the dump stopped working on it', advice: null },
     'time-limit': { text: 'the analysis ran out of time', advice: null },
@@ -47,6 +55,9 @@ const REASONS: Record<string, Reason> = {
         advice: "Put the same build of the module's file where the dump says it was loaded from, or in the symbol cache, and open the dump again.",
     },
 };
+
+/** What an object that no root reaches is, where the dump lost a part of the heap or of the roots. */
+export const NOT_KNOWN_LIVE = 'No root reaches it in what is left of the dump. What kept it alive can be in the lost part.';
 
 /** Why a check did not decide; a code this version does not know shows as itself. */
 export const reasonText = (code: string): string => REASONS[code]?.text ?? code;

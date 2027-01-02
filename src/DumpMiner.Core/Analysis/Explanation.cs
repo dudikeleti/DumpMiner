@@ -134,6 +134,15 @@ public sealed record SentContent
 
     /// <summary>Stack frames left out because only the innermost frames of each stack are sent.</summary>
     public required int OmittedFrames { get; init; }
+
+    /// <summary>Findings left out because the report is too long for a model; the most important ones are sent.</summary>
+    public int OmittedFindings { get; init; }
+
+    /// <summary>
+    /// Pieces of evidence left out because the report is too long for a model: those of the findings left out, and all but
+    /// the first few of the same kind that a finding sent rests on.
+    /// </summary>
+    public int OmittedEvidence { get; init; }
 }
 
 /// <summary>One message sent to a model.</summary>

@@ -15,6 +15,20 @@ internal static class SampleReport
     private static readonly ThreadRef Worker = new() { ManagedThreadId = 4, OSThreadId = 1234 };
     private static readonly ThreadRef Other = new() { ManagedThreadId = 5, OSThreadId = 1235 };
 
+    /// <summary>The stack of a static constructor's exception, as .NET keeps it.</summary>
+    public static KeptStackText KeptStack { get; } = new()
+    {
+        Lines =
+        [
+            "at System.GC.AllocateUninitializedArray[T](Int32 length, Boolean pinned)",
+            @"at Shop.Quotas.Read(String path) in C:\src\Shop\Quotas.cs:line 12",
+            "at Shop.Quotas..cctor()",
+        ],
+        LineCount = 3,
+        LineCountIsLowerBound = false,
+        ThrownIn = "Shop.Quotas.Read",
+    };
+
     private static readonly Frame[] Stack =
     [
         new() { Kind = FrameKind.Runtime, Name = "HelperMethodFrame", InstructionPointer = "0x0" },
@@ -33,7 +47,11 @@ internal static class SampleReport
             [new RuntimeSummary(RuntimeKind.Core, "11.0.0", "11.0.26.53018", "/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libcoreclr.so", new DacCandidate("/usr/share/dotnet/shared/Microsoft.NETCore.App/11.0.0/libmscordaccore.so", DacSource.RuntimeDirectory, DacVerification.BuildIdentity), [], 12, 1_048_576, 1, true, false, null, null)])
         {
             EntryAssembly = "Shop",
-            ProgramFiles = new ProgramFiles("/srv/shop", Modules: 3, Readable: 1, [new("Shop.Ledger.dll", OtherBuildInFolder: true), new("Shop.Mail.dll", OtherBuildInFolder: false)]),
+            ProgramFiles = new ProgramFiles("/srv/shop", Modules: 3, Readable: 1,
+            [
+                new("Shop.Ledger.dll", OtherBuildInFolder: true) { LoadedFromMemory = false, Count = 1 },
+                new("Shop.Mail.dll", OtherBuildInFolder: false) { LoadedFromMemory = false, Count = 1 },
+            ]),
         },
         Status = AnalysisStatus.Partial,
         Verdict = new Verdict { Kind = VerdictKind.Diagnosed, Text = "Threads 4 and 5 are deadlocked on two Shop.Account locks.", FindingIds = ["F1"] },
@@ -128,7 +146,8 @@ internal static class SampleReport
                         Basis = [FaultingValueBasis.Read, FaultingValueBasis.Instruction],
                         SetSince = false,
                     },
-                    InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false },
+                    InnerException = new ExceptionDetail { Address = "0x7f6000", Type = "System.OutOfMemoryException", HResult = unchecked((int)0x8007000E), Frames = [], FrameCount = 0, FrameCountIsLowerBound = false, KeptStack = KeptStack },
+                    InnerExceptionCount = 3,
                 },
             },
             ["E7"] = new ActivityEvidence
@@ -413,4 +432,31 @@ internal static class SampleReport
             EvidenceIds = evidenceIds ?? [],
             Subjects = subjects ?? [],
         };
+
+    /// <summary>
+    /// A report of <paramref name="findings"/> findings, each of <paramref name="threadsEach"/> threads that threw an exception,
+    /// with an exception as the evidence for each thread.
+    /// </summary>
+    public static AnalysisReport WithManyThrown(int findings, int threadsEach)
+    {
+        AnalysisReport sample = Create();
+        Evidence thrown = sample.Evidence["E6"];
+        Finding[] all =
+        [
+            .. Enumerable.Range(0, findings).Select(i => sample.Findings[0] with
+            {
+                Id = $"F{i + 1}",
+                Message = new FindingMessage { Text = $"Threads were throwing in place {i}.", Template = $"Threads were throwing in place {i}.", Arguments = [] },
+                Subjects = [.. Enumerable.Range(0, threadsEach).Select(t => Subject.Thread((i * threadsEach) + t + 1))],
+                EvidenceIds = [.. Enumerable.Range(0, threadsEach).Select(t => $"E{(i * threadsEach) + t + 1}")],
+            }),
+        ];
+        return sample with
+        {
+            Findings = all,
+            Links = [],
+            Evidence = all.SelectMany(static f => f.EvidenceIds).ToDictionary(static id => id, _ => thrown),
+            Rules = [sample.Rules[0] with { FindingIds = [.. all.Select(static f => f.Id)], EvidenceIds = [] }],
+        };
+    }
 }

@@ -46,7 +46,7 @@ internal sealed partial class MemberPaths
         int site = Site(state.Top.Flow.Method, state.Top.At);
         SymbolicState joined = state.Clone();
         Rename(joined, site);
-        SymbolicState same = Same(joined, count <= MaxDoubted);
+        SymbolicState same = Same(joined, count <= MaxDoubted, !_joinsMore || count <= MaxDoubted);
         if (met.Joined.TryGetValue(same, out SymbolicState? before))
         {
             joined = Join(before, joined, site);
@@ -62,7 +62,7 @@ internal sealed partial class MemberPaths
 
     // What tells the ways that go on by themselves from others: what the member holds, where its missing value went, and
     // what was asked about it.
-    private SymbolicState Same(SymbolicState state, bool byDoubts)
+    private SymbolicState Same(SymbolicState state, bool byDoubts, bool bySet)
     {
         SymbolicState same = state.Clone();
         same.Facts.Clear();
@@ -86,7 +86,7 @@ internal sealed partial class MemberPaths
                 continue;
             }
 
-            if (field == TheMember)
+            if (field == TheMember && bySet)
             {
                 same.Fields[(holder, field)] = IsSet(state, value) == true ? SymbolicValue.One : default;
             }

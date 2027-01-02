@@ -79,7 +79,7 @@ internal sealed class Rerun
 
             if (choice is null || guessed >= choice.Count || argument.Candidates is not { } candidates || choice[guessed] < 0 || choice[guessed] >= candidates.Count)
             {
-                return Attempt(AttemptOutcome.ArgumentsUnavailable, $"The dump does not hold argument {Named(argument.Name)}.");
+                return Attempt(AttemptOutcome.ArgumentsUnavailable, $"Argument {Named(argument.Name)} could not be read from the dump.");
             }
 
             arguments.Add(argument with { Available = true, Value = new StateValue { Ref = candidates[choice[guessed++]] } });
@@ -344,9 +344,18 @@ internal sealed class Rerun
 
     private object? Value(StateValue? value, Type type, Dictionary<string, object?> built)
     {
+        if (Nullable.GetUnderlyingType(type) is { } optional)
+        {
+            // A T? without a value is a null once it is an object, and any other is its value.
+            return value is null or { Unreadable: not null } ? null
+                : value.Fields?.TryGetValue("hasValue", out StateValue? has) != true ? Value(value, optional, built)
+                : has is { Bits: not 0 } ? Value(value.Fields.GetValueOrDefault("value"), optional, built)
+                : null;
+        }
+
         if (value is null)
         {
-            return type.IsValueType ? RuntimeHelpers.GetUninitializedObject(Nullable.GetUnderlyingType(type) ?? type) : null;
+            return type.IsValueType ? RuntimeHelpers.GetUninitializedObject(type) : null;
         }
 
         if (value.Ref is { } address)
@@ -356,7 +365,7 @@ internal sealed class Rerun
 
         if (value.Struct is { } structName)
         {
-            Type structType = type.IsValueType ? Nullable.GetUnderlyingType(type) ?? type : _types.Resolve(structName) ?? throw new InvalidOperationException($"Struct {structName} was not found.");
+            Type structType = type.IsValueType ? type : _types.Resolve(structName) ?? throw new InvalidOperationException($"Struct {structName} was not found.");
             object box = RuntimeHelpers.GetUninitializedObject(structType);
             if (value.Fields is { } fields)
             {
@@ -376,7 +385,7 @@ internal sealed class Rerun
 
     private object? Primitive(ulong bits, Type type)
     {
-        Type primitive = type.IsEnum ? Enum.GetUnderlyingType(type) : Nullable.GetUnderlyingType(type) ?? type;
+        Type primitive = type.IsEnum ? Enum.GetUnderlyingType(type) : type;
         object? number = Type.GetTypeCode(primitive) switch
         {
             TypeCode.Boolean => (byte)bits != 0,

@@ -4,6 +4,7 @@
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Reflection;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 using Microsoft.Diagnostics.Runtime.DataReaders.Implementation;
 using ClrGeneration = Microsoft.Diagnostics.Runtime.Generation;
@@ -51,6 +52,19 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
 
         return heap.GetObject(address) is { IsValid: true, IsFree: false, Type: { } type } obj ? (obj, type, segment) : null;
     }
+
+    /// <summary>The object or the free block that an address is in; null when it is in none.</summary>
+    public static ClrObject? Around(ClrHeap heap, ulong address) =>
+        heap.GetSegmentByAddress(address) is { } segment && heap.FindPreviousObjectOnSegment(address + 1) is { IsValid: true } found
+            && address - found.Address < found.Size && FitsIn(segment, found)
+            ? found
+            : null;
+
+    /// <summary>
+    /// Whether what a walk of the heap found ends where the segment's objects do, or before. Where a dump lacks parts of the
+    /// heap, words that some object left behind can look like an array of any length.
+    /// </summary>
+    public static bool FitsIn(ClrSegment segment, ClrObject found) => found.Size <= segment.ObjectRange.End - found.Address;
 
     /// <summary>The object's address, type, size and generation, as reports show them.</summary>
     public static HeapObject Describe(ClrObject obj, ClrType type, ClrSegment segment) =>
@@ -114,21 +128,12 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
     public ArrayElement Element(ClrObject obj, int index) => Elements(obj, new ObjectOptions { ElementOffset = index, MaxElements = 1 }).Items[0];
 
     /// <summary>
-    /// Where the first of an array's <paramref name="length"/> elements is; 0 when there are none or the runtime does
-    /// not say. Element addresses are counted from it in 64 bits: ClrMD computes an element's offset as an int, which
-    /// overflows 2 GB into an array, and gives a meaningless address when the runtime cannot say where the elements start.
+    /// Where the first of an array's <paramref name="length"/> elements is; 0 when there are none, or their size is not
+    /// known. Element addresses are counted from it in 64 bits: ClrMD computes an element's offset as an int, which
+    /// overflows 2 GB into an array.
     /// </summary>
-    public static ulong FirstElement(ClrObject obj, ClrType arrayType, int length)
-    {
-        ulong componentSize = (ulong)arrayType.ComponentSize;
-        if (length <= 0 || componentSize == 0)
-        {
-            return 0;
-        }
-
-        ulong start = arrayType.GetArrayElementAddress(obj.Address, 0);
-        return start > obj.Address && start - obj.Address + (componentSize * (ulong)length) <= obj.Size ? start : 0;
-    }
+    public static ulong FirstElement(ClrObject obj, ClrType arrayType, int length) =>
+        length <= 0 || arrayType.ComponentSize <= 0 ? 0 : obj.Address + arrayType.ElementsOffset;
 
     /// <summary>The elements of an array from <see cref="ObjectOptions.ElementOffset"/> on.</summary>
     /// <param name="obj">The array.</param>
@@ -142,7 +147,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         ClrElementType kind = elementType?.ElementType ?? UnknownElementKind(arrayType);
         ListPage page = ListPage.Of(length, options.ElementOffset, options.MaxElements);
 
-        // When the runtime cannot say where the elements start, every element reads as unreadable.
+        // When the size of the elements is not known, every element reads as unreadable.
         ulong start = FirstElement(obj, arrayType, length);
         ulong componentSize = (ulong)arrayType.ComponentSize;
         bool located = start != 0;
@@ -215,7 +220,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         HashSet<string>? hidden = interior ? null : HiddenNames(type);
         foreach (ClrInstanceField field in type.Fields)
         {
-            string fieldName = HeapGraph.FieldName(field.Name);
+            string fieldName = HeapGraph.FieldName(field);
             string name = prefix + fieldName;
             string storedName = storedPrefix + (field.Name ?? fieldName);
             string? stored = storedName == name ? null : storedName;
@@ -224,13 +229,13 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
             ulong at = field.GetAddress(address, interior);
             int offset = (int)(at - start);
             string? token = Hex.Token(field.Token);
-            if (IsReference(field.ElementType))
+            if (IsReference(field))
             {
                 // For a field of a generic type, or of a generic declared type, ClrMD names the declared type with the
                 // type arguments or with placeholders depending on which types it has already met, so that name would
                 // depend on what was read before: only other declared types are given. The referenced object's own
                 // type is exact.
-                ClrType? declared = field.ElementType == ClrElementType.GenericInstantiation || IsGeneric(field.ContainingType) || IsGeneric(fieldType) ? null : fieldType;
+                ClrType? declared = field.ElementType == ClrElementType.GenericInstantiation || IsGeneric(field.ContainingType) || IsGeneric(fieldType) || FieldSignatures.LacksType(field) ? null : fieldType;
                 (string? targetAddress, string? objectType) = Describe(field.ReadObject(address, interior));
                 fields.Add(new ObjectField { Name = name, StoredName = stored, DeclaringType = declaringType, Type = declared?.DisplayName, TypeMethodTable = MethodTableOf(declared), Offset = offset, Token = token, Kind = ObjectValueKind.Reference, StructNote = null, Value = null, EnumMember = null, Address = targetAddress, ObjectType = objectType });
                 sizes?.Add(_memory.PointerSize);
@@ -292,7 +297,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
     {
         if (!_primitives.TryGetValue(kind, out ClrType? type))
         {
-            type = heap.Runtime.BaseClassLibrary?.GetTypeByName(kind switch
+            type = heap.Runtime.CoreLibrary?.GetTypeByName(kind switch
             {
                 ClrElementType.Int8 => "System.SByte",
                 ClrElementType.UInt8 => "System.Byte",
@@ -353,7 +358,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
     }
 
     private long Extent(ClrInstanceField field) =>
-        IsReference(field.ElementType) ? _memory.PointerSize
+        IsReference(field) ? _memory.PointerSize
         : field.ElementType == ClrElementType.Struct && TypeOf(field) is { IsEnum: false } inner ? (IsOtherLayout(inner) ? 1 : Extent(inner))
         : SizeOf(ValueKind(field.ElementType, field.Type));
 
@@ -377,7 +382,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         _definitions[type] = true;
         other = type is { MethodTable: not 0, Module: { } module }
             && type.EnumerateGenericParameters().Any()
-            && module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(p => p.Token == type.MetadataToken).MethodTable == type.MethodTable
+            && ModuleTypes.MethodTableOf(module, type.MetadataToken) == type.MethodTable
             && (type.Fields.Any(DependsOnTypeArguments) || IsReordered(type));
         _definitions[type] = other;
         return other;
@@ -388,7 +393,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
     /// class without a method table, or a struct laid out otherwise. A reference, a primitive or a pointer has one size.
     /// </summary>
     private bool DependsOnTypeArguments(ClrInstanceField field) =>
-        IsReference(field.ElementType) ? field.ElementType == ClrElementType.Class && field.Type is not { MethodTable: not 0 }
+        IsReference(field) ? field.ElementType == ClrElementType.Class && field.Type is not { MethodTable: not 0 }
         : field.ElementType == ClrElementType.Struct ? TypeOf(field) is not { MethodTable: not 0 } inner || (!inner.IsEnum && IsOtherLayout(inner))
         : field.ElementType is ClrElementType.Var or ClrElementType.MVar;
 
@@ -437,7 +442,7 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
         HashSet<string>? hidden = null;
         foreach (ClrInstanceField field in type.Fields)
         {
-            string name = HeapGraph.FieldName(field.Name);
+            string name = HeapGraph.FieldName(field);
             if (!seen.Add(name))
             {
                 (hidden ??= []).Add(name);
@@ -446,6 +451,9 @@ internal sealed class ObjectReader(ClrHeap heap, FieldSignatures signatures, Can
 
         return hidden;
     }
+
+    /// <summary>Whether a field holds a reference, of a type that the process loaded or not.</summary>
+    internal static bool IsReference(ClrField field) => IsReference(FieldSignatures.KindOf(field));
 
     internal static bool IsReference(ClrElementType kind) => kind is ClrElementType.Class or ClrElementType.String or ClrElementType.Object
         or ClrElementType.Array or ClrElementType.SZArray or ClrElementType.GenericInstantiation;

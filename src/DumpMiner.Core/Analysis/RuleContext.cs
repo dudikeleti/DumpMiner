@@ -7,6 +7,7 @@ using System.Text;
 using DumpMiner.Code;
 using DumpMiner.Dumps;
 using DumpMiner.Memory;
+using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -48,11 +49,14 @@ public sealed class RuleContext
     /// <summary>Stacks of all live threads, grouped by identical stack; read on first use and shared by all rules.</summary>
     public ThreadStacks Stacks => _state.Stacks;
 
-    /// <summary>How much of the managed heap the dump holds.</summary>
-    public HeapState HeapState => _state.HeapState;
+    /// <summary>How much of the managed heap the dump holds. For a rule that walks the heap, also what a walk finds lost of it.</summary>
+    public HeapState HeapState => _state.HeapStateFor(Rule);
 
     /// <summary>Which lock each blocked thread waits for and who holds it; built on first use and shared by all rules.</summary>
     internal LockTable Locks => _state.Locks;
+
+    /// <summary>Which threads wait for each other, through locks, tasks, reader-writer locks and more; built on first use and shared by all rules.</summary>
+    internal ThreadWaits Waits => _state.Waits;
 
     /// <summary>What the dump file records about the crash it was written for; read on first use.</summary>
     internal CrashRecord Crash => _state.Crash;
@@ -77,6 +81,12 @@ public sealed class RuleContext
 
     /// <summary>The field that the null or the zero of an exception came from, or the method that returned it; null for any other place.</summary>
     internal MissingOrigin? OriginOf(FaultingValue value) => _state.OriginOf(value);
+
+    /// <summary>The file with the code that would show what was null or zero for an exception, when neither the dump nor this machine has it; null otherwise.</summary>
+    internal string? MissingFileOf(ExceptionDetail exception) => _state.MissingFileOf(exception);
+
+    /// <summary>The type of the error in DumpMiner that ended the search for what was null or zero for an exception; null when none did.</summary>
+    internal string? SearchErrorOf(ExceptionDetail exception) => _state.SearchErrorOf(exception);
 
     /// <summary>What the code of the dump does with a member that <see cref="OriginOf"/> gave; null when that cannot be read.</summary>
     /// <param name="member">The member.</param>
@@ -212,6 +222,17 @@ public sealed class RuleContext
             throw new ArgumentException($"The message template \"{format.Format}\" of {Rule.Id} takes {format.MinimumArgumentCount} arguments, not {arguments.Count}.", nameof(arguments));
         }
 
+        if (LostOfFindings() is { } lost)
+        {
+            confidence = Rule.FindsWhatIsMissing ? Confidence.Low : HeapFindings.GivenStackGaps(confidence, unscannedStacks: 1);
+            doubt = $"{(doubt is null ? null : $"{doubt} ")}{lost} What was lost, such as another reference, can change this finding.";
+        }
+        else if (Rule.FindsWhatIsMissing && HeapState.Damage is not null)
+        {
+            // Of lost stacks the rule says itself what they leave open.
+            confidence = Confidence.Low;
+        }
+
         var finding = new Finding
         {
             Id = string.Create(CultureInfo.InvariantCulture, $"F{_state.Findings.Count + _created.Count + 1}"),
@@ -308,16 +329,40 @@ public sealed class RuleContext
         }
     }
 
-    private Evidence? EvidenceOf(string id) =>
+    /// <summary>Evidence that an earlier rule added, or this one.</summary>
+    internal Evidence? EvidenceOf(string id) =>
         _state.Evidence.TryGetValue(id, out Evidence? evidence) ? evidence : _added.FirstOrDefault(a => a.Id == id).Evidence;
 
     /// <summary>
     /// Returns the result for a rule that cannot decide because the dump lacks what <paramref name="access"/> reads, or
     /// null when the dump holds it. A rule whose findings rest on counts or sizes returns it before it computes them,
-    /// because totals over part of the heap would mislead.
+    /// because totals over part of the heap would mislead. In a damaged dump the rule goes on: what it finds has less
+    /// confidence and says what is lost, and nothing is ruled out.
     /// </summary>
     public Inconclusive? HeapShortfall(HeapAccess access) =>
-        HeapState.Shortfall(access) is { } code ? new Inconclusive(code, Sentence(HeapState.Explain(code))) : null;
+        (HeapState with { Damage = null }).Shortfall(access) is { } code ? new Inconclusive(code, Sentence(HeapState.Explain(code))) : null;
+
+    /// <summary>
+    /// Returns the result for a rule that says how many of all objects are so, which a damaged heap cannot tell, or null when
+    /// no object is lost.
+    /// </summary>
+    internal Inconclusive? LostObjects() => HeapState.Damage is null ? null : Damage();
+
+    // What a damaged dump lost, as a sentence, when a finding of this rule can rest on its absence. What missing stacks leave
+    // open a rule says itself, with HeapFindings.DoubtGivenStackGaps.
+    private string? LostOfFindings() => HeapState.Damage switch
+    {
+        { LostBytes: 0, LostRecord: null } => null,
+        null when !Rule.FindsWhatIsMissing => null,
+        _ => Damage()?.Reason,
+    };
+
+    /// <summary>
+    /// Returns the result for a rule that could not read what it needs because the dump lost it, or null when nothing shows
+    /// that the dump is damaged.
+    /// </summary>
+    internal Inconclusive? Damage() =>
+        _state.Shortfall(Rule) is (OutcomeReason.DumpDamaged, var why) ? new Inconclusive(OutcomeReason.DumpDamaged, Sentence(why)) : null;
 
     /// <summary>
     /// Returns the result for a rule that cannot decide because the dump does not describe the process's memory, or

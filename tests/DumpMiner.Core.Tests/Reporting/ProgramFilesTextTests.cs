@@ -45,6 +45,19 @@ public sealed class ProgramFilesTextTests
     }
 
     [Fact]
+    public void An_assembly_loaded_from_memory_takes_a_full_dump_and_no_folder()
+    {
+        ProgramFileNotFound tariffs = new("Supplier.Tariffs", false) { LoadedFromMemory = true, Count = 120 };
+
+        Assert.Equal(
+            "neither the dump nor this machine has the code of 120 of the program's 125 assemblies: Supplier.Tariffs (loaded 120 times from memory); an assembly loaded from memory has no file, so take a full dump to have its code read",
+            ProgramFilesText.Of(new ProgramFiles(null, 125, 5, [tariffs])));
+        Assert.Equal(
+            "neither the dump nor this machine has the code of the program's 3 assemblies: Shop.dll (loaded 2 times), Supplier.Tariffs (loaded from memory); give the folder with the program's files (--program) to have it read; an assembly loaded from memory has no file, so take a full dump to have its code read",
+            ProgramFilesText.Of(new ProgramFiles(null, 3, 0, [new("Shop.dll", false) { LoadedFromMemory = false, Count = 2 }, tariffs with { Count = 1 }])));
+    }
+
+    [Fact]
     public void Files_beyond_those_listed_are_counted()
     {
         ProgramFileNotFound[] listed = [.. Enumerable.Range(0, ProgramFiles.MaxNotFound).Select(static i => new ProgramFileNotFound($"Shop.{i:00}.dll", false))];

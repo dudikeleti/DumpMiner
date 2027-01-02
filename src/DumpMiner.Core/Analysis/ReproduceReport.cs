@@ -145,8 +145,8 @@ public sealed record ReproducedFrame
     public CodeTier? Tier { get; init; }
 
     /// <summary>
-    /// Whether that code is optimized. Optimized code keeps an argument only while the method still needs it, and the
-    /// runtime may have inlined callees into it, so its arguments are often gone; null when it is not known.
+    /// Whether that code is optimized. The JIT compiler records the location of few arguments in optimized code, and may
+    /// have inlined callees into it, so its arguments often cannot be read; null when it is not known.
     /// </summary>
     public bool? Optimized { get; init; }
 
@@ -182,8 +182,8 @@ public sealed record ReproducedArgument
     public required string Name { get; init; }
 
     /// <summary>
-    /// Whether the dump holds the argument's value. Unoptimized code keeps every argument on the stack; optimized
-    /// code records an argument only where it is still live.
+    /// Whether the argument's value was read from the dump. Unoptimized code keeps every argument on the stack; in
+    /// optimized code only one whose location the JIT compiler recorded can be read.
     /// </summary>
     public required bool Available { get; init; }
 
@@ -250,8 +250,8 @@ public enum RerunOutcome
     TimedOut,
 
     /// <summary>
-    /// The dump does not hold every argument, as optimized code keeps few, or the stack could not be walked to read
-    /// them; the frame was not run.
+    /// An argument could not be read, as the JIT compiler records the location of few in optimized code, or the stack
+    /// could not be walked to read them; the frame was not run.
     /// </summary>
     ArgumentsUnavailable,
 

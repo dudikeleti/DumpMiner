@@ -8,6 +8,7 @@ import { crashAfterRule, hangTimeLimitSeconds, hostArgs } from '../playwright.co
 import { LONGEST_TIME_LIMIT_SECONDS } from '../src/app/analysis-options';
 import type { AnalysisReport } from '../src/host/protocol';
 import { causalChain } from '../src/report/chain';
+import { plural } from '../src/report/format';
 import { expectExplorer, expectGraphTextFits, exploreWithCli } from './explorer';
 import {
     analysisEnded,
@@ -32,7 +33,7 @@ import {
 } from './support';
 
 interface CliReport {
-    dump: { entryAssembly: string | null; capturedAt: string | null };
+    dump: { entryAssembly: string | null; capturedAt: string | null; programFiles: { notFound: { loadedFromMemory: boolean | null }[] } | null };
     status: string;
     verdict: { kind: string; text: string };
     rules: { ruleId: string; outcome: string; reasonCode?: string | null; message: string | null; exactMessage?: string | null; findingIds: string[] }[];
@@ -210,6 +211,12 @@ async function expectReport(page: Page, expected: CliReport): Promise<void> {
     expect(sentence.replace(/\s+/g, ' ')).toBe(expected.verdict.text.replace(/\s+/g, ' '));
     // A dump that was not analysed says why instead; any other report that is not complete says what it may miss.
     const banner = expected.status === 'complete' || expected.verdict.kind === 'not-analyzed' ? [] : [expected.status === 'partial' ? 'Partial' : 'Failed'];
+    // Every file is on this computer, so all that can be missing is what the process loaded from memory, which a heap dump
+    // that Windows writes leaves out.
+    if (expected.dump.programFiles?.notFound.some((file) => file.loadedFromMemory === true) === true) {
+        banner.push('Assemblies missing from the dump');
+    }
+
     await expect(verdict.locator('.banner b')).toHaveText(banner);
     await expect(verdict).toHaveAttribute('data-kind', expected.verdict.kind);
     // Only a diagnosis gets a label above its sentence: every other verdict's sentence opens with its kind.
@@ -301,6 +308,9 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
         sum === 0 ? [] : [...known, ...(others > 0 ? [`other ${String(others)}`] : []), ...(committed > sum ? [`unmeasured ${String(committed - sum)}`] : [])],
     );
     await expectGraphTextFits(page.locator('[data-graph="composition"]'));
+    if (sum > 0) {
+        await expectBarToScale(page, committed);
+    }
 
     const items = retained.owners?.items ?? [];
     const switcher = page.getByRole('radiogroup', { name: 'Show what keeps the objects alive as' });
@@ -356,6 +366,7 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
             ).toBe(drawn.find((t) => t.key === holder)?.bytes);
         }
 
+        await expectTreemapToScale(page, retained.heap.liveBytes);
         await expectTreemapNamesItsParts(page);
         for (const colorScheme of schemes) {
             await emulateScheme(page, colorScheme);
@@ -383,6 +394,59 @@ async function expectMemory(page: Page, memory: CliMemory, retained: CliRetained
         await expect(page.locator('.owner-root')).toHaveCount(0);
     } else if (top.root.name !== null) {
         await expect(page.locator('.owner-root')).toHaveAttribute('title', top.root.name);
+    }
+}
+
+/** The whole percents a part takes of the whole, in exact arithmetic, as the page prints them: rounded down, and never to nothing. */
+function wholePercents(part: number, whole: number): string {
+    const percents = (BigInt(part) * 100n) / BigInt(whole);
+    return percents === 0n && part > 0 ? '<1%' : `${String(percents)}%`;
+}
+
+/** The first share a title gives, such as 19% in "312.5 KiB, 19% of the live heap". */
+const shareIn = (title: string): string => /<?\d+%/.exec(title)?.[0] ?? '';
+
+/** Each part of the memory's bar takes as many of its pixels as its share of the committed memory, to the pixel, and prints that share. */
+async function expectBarToScale(page: Page, committed: number): Promise<void> {
+    const parts = await page.locator('[data-graph="composition"] .segment').evaluateAll((items) =>
+        items.map((item) => ({
+            name: item.getAttribute('data-category') ?? '',
+            bytes: Number(item.getAttribute('data-bytes')),
+            width: item.getBoundingClientRect().width,
+            title: item.getAttribute('title') ?? '',
+            label: item.textContent,
+        })),
+    );
+    const drawn = parts.reduce((total, part) => total + part.width, 0);
+    for (const part of parts) {
+        expect(Math.abs(part.width - (drawn * part.bytes) / committed), `the width of ${part.name}`).toBeLessThan(1);
+        expect([shareIn(part.title), part.label], `the share of ${part.name}`).toEqual(Array(2).fill(wholePercents(part.bytes, committed)));
+    }
+}
+
+/**
+ * Each tile at the top of the treemap covers as much of the drawing as its share of the live heap, to a pixel along its
+ * edges, and says that share. A tile leaves a pixel free on each side, so one under 3 px across or down has no size to measure.
+ */
+async function expectTreemapToScale(page: Page, live: number): Promise<void> {
+    const treemap = page.locator('[data-graph="owners"] .treemap');
+    const whole = await treemap.evaluate((e) => e.getBoundingClientRect().width * e.getBoundingClientRect().height);
+    const tiles = await treemap.locator('.tile').evaluateAll((items) =>
+        items.map((item) => ({
+            key: item.getAttribute('data-key') ?? '',
+            top: item.getAttribute('data-parent') === '',
+            bytes: Number(item.getAttribute('data-bytes')),
+            width: item.getBoundingClientRect().width,
+            height: item.getBoundingClientRect().height,
+            title: item.getAttribute('title') ?? '',
+        })),
+    );
+    for (const tile of tiles) {
+        expect(shareIn(tile.title), `the share of ${tile.key}`).toBe(wholePercents(tile.bytes, live));
+        if (tile.top && Math.min(tile.width, tile.height) >= 3) {
+            const area = (tile.width + 2) * (tile.height + 2);
+            expect(Math.abs(area - (whole * tile.bytes) / live), `the area of ${tile.key}`).toBeLessThan(tile.width + tile.height + 4);
+        }
     }
 }
 
@@ -525,6 +589,28 @@ async function openKeyWindow(page: Page, saved: string | null, environmentKey: b
 }
 
 const asked = (page: Page): Promise<string[]> => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+
+test('a piece of a name longer than a line of a narrow window breaks in text, and stays whole in a table, which scrolls', async ({ page }) => {
+    await openPage(page);
+    // As Breakable writes such a name (breakable.test.tsx), in the list of what keeps an object alive and in a table.
+    await page.locator('main').evaluate((main) => {
+        for (const path of ['ol.root-paths li.root-path ol.path-steps li', 'div.table-wrap table tbody tr td']) {
+            const cell = path.split(' ').reduce<Element>((parent, step) => {
+                const [tag = '', className = ''] = step.split('.');
+                const element = parent.appendChild(document.createElement(tag));
+                element.className = className;
+                return element;
+            }, main);
+            const name = cell.appendChild(document.createElement('span'));
+            name.className = 'nowrap long';
+            name.textContent = `${'N'.repeat(60)}>[]`;
+        }
+    });
+    for (const width of WIDTHS) {
+        await page.setViewportSize({ width, height: 900 });
+        await expectNoOverflow(page, `a long piece of a name, ${String(width)} px`);
+    }
+});
 
 test('the key window says whether a key is saved, refuses what is not one, and closes once it saved one', async ({ page }) => {
     await openKeyWindow(page, null, false);
@@ -1227,7 +1313,7 @@ test.describe('on the corpus', () => {
         expect(root?.findingIds).toEqual([leak?.id]);
         await expect(page.locator('.checks li[data-rule="DM0100"] .found-text')).toHaveText([leak?.message.text ?? '']);
         await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
-            (root?.message ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
+            (root?.message ?? '').replace(`which ${leak?.id} `, 'which the check “Subscribers kept alive only by their subscriptions” '),
         ]);
 
         // The expert view says each size of the finding to the byte, as SOS prints sizes, wherever the page repeats it.
@@ -1246,7 +1332,7 @@ test.describe('on the corpus', () => {
         await expect(page.locator('.checks li[data-rule="DM0100"] .found-text')).toHaveText([exactSentence]);
         expect(root?.exactMessage).toMatch(/\d{1,3}(,\d{3})+ bytes/);
         await expect(page.locator('.checks li[data-rule="DM0102"] .found-text')).toHaveText([
-            (root?.exactMessage ?? '').replace(`which ${leak?.id} `, 'which the check “Event subscribers kept alive only by the event” '),
+            (root?.exactMessage ?? '').replace(`which ${leak?.id} `, 'which the check “Subscribers kept alive only by their subscriptions” '),
         ]);
         const reason = expected.rules.find((r) => r.outcome === 'ruled-out' && r.exactMessage != null);
         const ruledOut = page.locator('section[aria-labelledby="ruled-out"]');
@@ -1566,6 +1652,8 @@ test.describe('on the corpus', () => {
                     analyze(page, dump),
                 ]);
                 await expectReport(page, expected);
+                // The Report counts the threads that the Threads view lists.
+                await expect(page.locator('.summary')).toContainText(plural(explorer.threads.threads, '.NET thread'));
                 await expectEveryState(page);
 
                 await openMemory(page, memory.status === 'complete' && retained.status === 'complete' ? 'Measured.' : 'Partly measured.');

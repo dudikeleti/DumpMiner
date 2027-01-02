@@ -48,7 +48,7 @@ public sealed record CrashLabel(string Program, bool HeldOut, CrashThreadLabel T
     /// <summary>The caller that the program's method can be a part of in optimized code; null when it cannot.</summary>
     public string? InlinedInto { get; init; }
 
-    /// <summary>What was null or zero, as the source has it, when it was computed and no place held it; null otherwise.</summary>
+    /// <summary>What was null or zero, as the source has it, when no place held it or the places do not tell it from other values; null otherwise.</summary>
     public string? Expression { get; init; }
 
     /// <summary>What a correct analysis says of the other objects of the type, or of the other elements; null when the program was not made to compare any.</summary>

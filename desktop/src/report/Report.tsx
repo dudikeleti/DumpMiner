@@ -9,7 +9,7 @@ import { BrokenIL, EvidenceDrawer, evidenceTitle, hasBody, YourCode, YourLine, t
 import { useNames } from './names';
 import { CompareLead, ExploreLeads } from '../explore/Leads';
 import { Help, plainHelp } from './Help';
-import { bytes, count, duration, exactBytes, firstSentence, plural, ruleGloss, when } from './format';
+import { bytes, count, duration, exactBytes, firstSentence, plural, ruleGloss, share, when } from './format';
 import { messageSegments, type Segment } from './message';
 import { reasonAdvice, reasonText, VERDICT_ADVISES } from './reasons';
 import { Breakable, NameBreaks } from './Breakable';
@@ -236,12 +236,12 @@ function Summary({ report }: { report: AnalysisReport }) {
             parts.push(
                 whole
                     ? `whole heap read${size === '' ? '' : `: ${size}`}`
-                    : `${(runtime.managedHeapCoverage * 100).toFixed(1)}% of the heap read${size === '' ? '' : `, of ${size}`}`,
+                    : `${share(runtime.managedHeapCoverage, 1, 1)} of the heap read${size === '' ? '' : `, of ${size}`}`,
             );
         }
 
         if (runtime.threads !== null) {
-            parts.push(plural(runtime.threads, 'thread'));
+            parts.push(plural(runtime.threads, '.NET thread'));
         }
     }
 

@@ -32,7 +32,8 @@ public sealed class MemberUsageTests
 
     public static TheoryData<string> Cases => CorpusCase.CrashIds("crash-usages-");
 
-    public static TheoryData<string> OneBuild => CorpusCase.CrashIds("crash-usages-release");
+    // And a program of .NET Framework, whose own library is another one.
+    public static TheoryData<string> OneBuild => [.. CorpusCase.CrashIds("crash-usages-release"), .. CorpusCase.IdsOf("wpf-sync-over-async").Where(static id => id.EndsWith(".net48", StringComparison.Ordinal))];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -117,7 +118,7 @@ public sealed class MemberUsageTests
         }
 
         Assert.Empty(wrong);
-        Assert.True(fields > 50, $"Only {fields} fields.");
+        Assert.True(fields > (corpusCase.IsNetFramework ? 20 : 50), $"Only {fields} fields.");
     }
 
     private static string Name(MetadataReader reader, FieldDefinition field) => $"{Name(reader, field.GetDeclaringType())}.{reader.GetString(field.Name)}";

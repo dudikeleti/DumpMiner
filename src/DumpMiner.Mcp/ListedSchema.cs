@@ -43,8 +43,7 @@ internal static class ListedSchema
         var listed = (JsonObject)WithoutDescriptions(published);
         listed.Remove("$id");
         ReferToRepeated(listed, "#", []);
-        listed.Insert(1, "title", published["title"]!.GetValue<string>());
-        listed.Insert(2, "description", $"Each field is described in {published["$id"]!.GetValue<string>()}.");
+        listed.Insert(1, "description", $"Each field is described in {published["$id"]!.GetValue<string>()}.");
         return JsonElement.Parse(listed.ToJsonString());
     }
 

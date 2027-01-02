@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Runtime.InteropServices;
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -39,7 +40,7 @@ public sealed class UnlistedAssemblyTests
         Assert.True(dac is not null, failure);
         ulong[] calls =
         [
-            .. runtime.Threads.Where(static t => t.IsAlive).SelectMany(static t => t.EnumerateStackTrace())
+            .. runtime.Threads.Where(static t => t.IsAlive).SelectMany(static t => ThreadWalk.Frames(t))
                 .Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod)
                 .Concat(runtime.Heap.EnumerateObjects().Where(static o => o.IsException).SelectMany(static o => o.AsException()!.EnumerateExceptionStackTrace()))
                 .Select(static f => f.InstructionPointer - 1)

@@ -73,7 +73,6 @@ internal sealed record JitRecords(
         uint hotSize = header?.HotSize ?? regions.HotSize;
         ulong coldStart = header is { ColdSize: > 0 } ? header.ColdStart : regions.ColdStart;
         string At(ulong offset) => Hex.Address(offset < hotSize || coldStart == 0 ? start + offset : coldStart + (offset - hotSize));
-        Dictionary<ulong, Dictionary<int, ulong>> tokens = [];
         NativeExceptionClause[] known = [.. clauses.Where(static c => c.Kind is not DacClauseKind.Unknown).Select(c => new NativeExceptionClause(
             c.Kind switch
             {
@@ -87,7 +86,7 @@ internal sealed record JitRecords(
             At(c.HandlerStart),
             At(c.HandlerEnd),
             c.FilterStart is { } filter ? At(filter) : null,
-            c.Kind == DacClauseKind.Typed ? CatchType(runtime, c, tokens) : null,
+            c.Kind == DacClauseKind.Typed ? CatchType(runtime, c, precompiled: header?.Kind == DacJitKind.Precompiled) : null,
             c.Kind == DacClauseKind.Typed && c.CatchAll,
             c.Duplicate))];
         int unknown = clauses.Count - known.Length;
@@ -102,28 +101,22 @@ internal sealed record JitRecords(
 
     // The runtime names the caught type by its method table once it cached it, else by the token of the method's module,
     // which the module's maps of loaded types resolve.
-    private static string CatchType(ClrRuntime runtime, DacExceptionClause clause, Dictionary<ulong, Dictionary<int, ulong>> tokens)
+    private static string CatchType(ClrRuntime runtime, DacExceptionClause clause, bool precompiled)
     {
         if (clause.CatchMethodTable != 0)
         {
             return runtime.Heap.GetTypeByMethodTable(clause.CatchMethodTable)?.DisplayName ?? Hex.Address(clause.CatchMethodTable);
         }
 
-        if (!tokens.TryGetValue(clause.Module, out Dictionary<int, ulong>? loaded))
+        // The wrapper of an async method catches System.Exception, which its module may have no token for. A precompiled one
+        // says so with a flag that the library does not pass on (COR_ILEXCEPTION_CLAUSE_R2R_SYSTEM_EXCEPTION, .NET 11).
+        if (precompiled && clause.CatchToken == 0)
         {
-            loaded = [];
-            if (runtime.EnumerateModules().FirstOrDefault(m => m.Address == clause.Module) is { } module)
-            {
-                foreach ((ulong methodTable, int token) in module.EnumerateTypeDefToMethodTableMap().Concat(module.EnumerateTypeRefToMethodTableMap()))
-                {
-                    loaded.TryAdd(token, methodTable);
-                }
-            }
-
-            tokens.Add(clause.Module, loaded);
+            return "System.Exception";
         }
 
-        return loaded.TryGetValue(clause.CatchToken, out ulong found) && runtime.Heap.GetTypeByMethodTable(found)?.DisplayName is { } name ? name : ILNames.Token(clause.CatchToken);
+        return runtime.EnumerateModules().FirstOrDefault(m => m.Address == clause.Module) is { } module && ModuleTypes.TypeOf(module, clause.CatchToken)?.DisplayName is { } name
+            ? name : ILNames.Token(clause.CatchToken);
     }
 
     // Where the code's GC information lets the runtime stop it, at addresses of the code: offsets count through it as if

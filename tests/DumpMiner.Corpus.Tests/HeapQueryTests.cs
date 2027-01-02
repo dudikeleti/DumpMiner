@@ -20,20 +20,11 @@ public sealed class HeapQueryTests
     private const string Queries = "queries";
     private const string Fields = "fields";
 
-    public static TheoryData<string> Cases =>
-        [.. CorpusCase.Ids().Select(static row => row.Data).Where(static id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey(Queries))];
+    public static TheoryData<string> Cases => CorpusCase.Ids(static c => c.Facts.ContainsKey(Queries));
 
-    public static TheoryData<string> WebCases
-    {
-        get
-        {
-            string[] ids = [.. Cases.Select(static row => row.Data).Where(static id => id.StartsWith("requests-in-flight", StringComparison.Ordinal))];
-            return ids.Length > 0 ? [.. ids] : [CorpusCase.NoCorpus];
-        }
-    }
+    public static TheoryData<string> WebCases => [.. CorpusCase.IdsOf("requests-in-flight")];
 
-    public static TheoryData<string> FieldCases =>
-        [.. CorpusCase.Ids().Select(static row => row.Data).Where(static id => id == CorpusCase.NoCorpus || CorpusCase.Load(id).Facts.ContainsKey(Fields))];
+    public static TheoryData<string> FieldCases => CorpusCase.Ids(static c => c.Facts.ContainsKey(Fields));
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -292,7 +283,7 @@ public sealed class HeapQueryTests
             }
         }
 
-        Assert.True(id == CorpusCase.NoCorpus || texts > 0 || !id.StartsWith("stored-orders", StringComparison.Ordinal));
+        Assert.True(texts > 0 || !id.StartsWith("stored-orders", StringComparison.Ordinal));
 
         HeapQueryResult Ask(HeapQuery query, bool withhold) =>
             measurements.Query(query, new HeapQueryOptions { Top = 0, MaxTextLength = 0, WithholdText = withhold }, onePage: false, TestContext.Current.CancellationToken).Result!;
@@ -334,7 +325,7 @@ public sealed class HeapQueryTests
         static string Joined(JsonNode? values) => string.Join('/', (values?.AsArray() ?? []).Select(static v => v!.GetValue<string>()).Order(StringComparer.Ordinal));
     }
 
-    private static string StoredOrders() => Cases.Select(static row => row.Data).FirstOrDefault(static id => id.StartsWith("stored-orders", StringComparison.Ordinal)) ?? CorpusCase.NoCorpus;
+    private static string StoredOrders() => CorpusCase.IdsOf("stored-orders")[0];
 
     // A query, or the name of one that comes with DumpMiner and its parameters.
     private static HeapQuery Query(JsonNode asked) => asked["ready"]?.GetValue<string>() is { } ready

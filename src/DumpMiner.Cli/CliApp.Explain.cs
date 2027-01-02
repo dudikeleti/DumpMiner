@@ -172,7 +172,7 @@ internal sealed partial class CliApp
         {
             _output.WriteLine(text);
         }
-        else if (WriteFile(output, text) is { } failure)
+        else if (OutputFile.Write(output, text) is { } failure)
         {
             return Fail(ErrorCode.OutputNotWritable, $"Cannot write {output.FullName}: {failure}", null, json);
         }

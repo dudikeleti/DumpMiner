@@ -149,14 +149,14 @@ internal sealed partial class TokenLookup(DumpSession session, ClrRuntime runtim
         };
     }
 
-    private WhatIsMeaning MethodDefinition(Place at, MethodDefinitionHandle handle)
+    private static WhatIsMeaning MethodDefinition(Place at, MethodDefinitionHandle handle)
     {
         MethodDefinition definition = at.Reader.GetMethodDefinition(handle);
         TypeDefinitionHandle declaring = definition.GetDeclaringType();
         string type = CodeTarget.FullName(at.Reader, declaring);
         string name = $"{type}.{at.Reader.GetString(definition.Name)}";
         int token = MetadataTokens.GetToken(handle);
-        MethodRef? loaded = CodeTarget.Loaded(runtime, at.Module, MetadataTokens.GetToken(declaring), token) is { } method ? ClrMapping.Method(method) : null;
+        MethodRef? loaded = CodeTarget.Loaded(at.Module, MetadataTokens.GetToken(declaring), token) is { } method ? ClrMapping.Method(method) : null;
         return Token(at, token, WhatIsMember.Method, name, $"In {at.File}, the method {loaded?.Signature ?? name}{(loaded is null ? ", whose type the runtime had not loaded" : string.Empty)}.", [new WhatIsLink(WhatIsLinkRole.DeclaringType, at.Value(declaring), type)]) with
         {
             Type = type,
@@ -247,7 +247,7 @@ internal sealed partial class TokenLookup(DumpSession session, ClrRuntime runtim
                 ? $": the module's own {(field ? "field" : "method")} {ILNames.Token(MetadataTokens.GetToken(found.Handle))}."
                 : $": in {found.File} it is {ILNames.Token(MetadataTokens.GetToken(found.Handle))}.";
             if (found.Handle.Kind == HandleKind.MethodDefinition
-                && CodeTarget.Loaded(runtime, found.Module, MetadataTokens.GetToken(found.Type), MetadataTokens.GetToken(found.Handle)) is { } method)
+                && CodeTarget.Loaded(found.Module, MetadataTokens.GetToken(found.Type), MetadataTokens.GetToken(found.Handle)) is { } method)
             {
                 loaded = ClrMapping.Method(method);
             }
@@ -805,8 +805,7 @@ internal sealed partial class TokenLookup(DumpSession session, ClrRuntime runtim
 
     private static string? MethodTable(ClrModule module, TypeDefinitionHandle type)
     {
-        int token = MetadataTokens.GetToken(type);
-        ulong methodTable = module.EnumerateTypeDefToMethodTableMap().FirstOrDefault(m => m.Token == token).MethodTable;
+        ulong methodTable = ModuleTypes.MethodTableOf(module, MetadataTokens.GetToken(type));
         return methodTable == 0 ? null : Hex.Address(methodTable);
     }
 }

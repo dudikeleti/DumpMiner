@@ -42,10 +42,28 @@ public sealed class McpRedactorTests
         Assert.Equal("x\"O(I.dll", module.Name);
     }
 
+    // The text is the program's to set, so a line that is no frame can say anything, as a message can.
+    [Theory]
+    [InlineData(false, false, 3, new[] { "at Shop.Quotas.Read(String path) in Quotas.cs:line 12", "(message withheld)", "at Shop.Quotas..cctor()" })]
+    [InlineData(true, false, 3, new[] { "at Shop.Quotas.Read(String path) in /src/Quotas.cs:line 12", "(message withheld)", "at Shop.Quotas..cctor()" })]
+    [InlineData(false, true, 2, new[] { "at Shop.Quotas.Read(String path) in Quotas.cs:line 12", "Quota of jane@example.com" })]
+    public void A_stack_that_an_exception_has_as_text_is_sent_without_what_is_no_frame_and_without_folders(bool includePaths, bool includeMessages, int maxFrames, string[] expected)
+    {
+        ExceptionDetail kept = Exception.Exception with
+        {
+            KeptStack = new KeptStackText { Lines = ["at Shop.Quotas.Read(String path) in /src/Quotas.cs:line 12", "Quota of jane@example.com", "at Shop.Quotas..cctor()"], LineCount = 3, LineCountIsLowerBound = false, ThrownIn = "Shop.Quotas.Read" },
+        };
+
+        KeptStackText sent = new McpRedactor(includePaths, includeMessages).Exception(kept, maxFrames).KeptStack!;
+
+        Assert.Equal((3, "Shop.Quotas.Read"), (sent.LineCount, sent.ThrownIn));
+        Assert.Equal(expected, sent.Lines);
+    }
+
     [Theory]
     [InlineData(false, "Ledger.cs")]
     [InlineData(true, "/src/Shop/Ledger.cs")]
-    public void The_source_file_of_the_catch_that_caught_an_exception_becomes_its_name_unless_paths_are_included(bool includePaths, string expected)
+    public void The_source_file_of_the_catch_or_finally_that_handles_an_exception_becomes_its_name_unless_paths_are_included(bool includePaths, string expected)
     {
         var caught = Exception with
         {
@@ -54,6 +72,7 @@ public sealed class McpRedactorTests
                 Method = "Shop.Ledger.TryTransfer",
                 MethodDesc = "0x7f5a0c3b1f28",
                 CatchType = "System.InvalidOperationException",
+                FilterOffset = null,
                 PassedAt = 0x12,
                 TryOffset = 0x10,
                 TryLength = 0x08,
@@ -63,11 +82,26 @@ public sealed class McpRedactorTests
                 Source = new SourceLocation("/src/Shop/Ledger.cs", 57, 13),
                 SourceNote = null,
             },
+            RunsFinally = new FinallyRun
+            {
+                Method = "Shop.Ledger.Post",
+                MethodDesc = "0x7f5a0c3b1f40",
+                CatchMethod = "Shop.Ledger.TryTransfer",
+                PassedAt = 0x08,
+                TryOffset = 0x06,
+                TryLength = 0x0a,
+                HandlerOffset = 0x10,
+                HandlerLength = 0x07,
+                RunsAt = 0x12,
+                Source = new SourceLocation("/src/Shop/Ledger.cs", 81, 9),
+                SourceNote = null,
+            },
         };
 
         var redacted = (ExceptionEvidence)new McpRedactor(includePaths, includeExceptionMessages: false).Evidence(caught, maxFrames: 2);
 
         Assert.Equal(caught.CaughtBy with { Source = new SourceLocation(expected, 57, 13) }, redacted.CaughtBy);
+        Assert.Equal(caught.RunsFinally with { Source = new SourceLocation(expected, 81, 9) }, redacted.RunsFinally);
     }
 
     [Theory]

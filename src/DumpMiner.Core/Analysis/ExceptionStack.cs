@@ -23,20 +23,59 @@ internal static class ExceptionStack
     // ClrMD reads no longer stack; an array longer than its frames take is not read whole.
     private const int MaxRecordedBytes = ClrMapping.MaxStackDepth * 64;
 
+    // One object for each frame at most, in an array that the runtime makes twice as long when it is full.
+    private const int MaxKept = 2 * ClrMapping.MaxStackDepth;
+
+    // A recorded frame: its instruction, its stack pointer, its method's descriptor and flags.
+    private const int PointersOfFrame = 4;
+
+    /// <summary>
+    /// The frames that an exception was thrown through, innermost first, as ClrMD reads them. Since .NET 9, the array of an
+    /// exception that went through a method which can be collected, such as a compiled expression, is inside another one that
+    /// keeps those methods alive, and ClrMD then finds no frames. It fails on an array that a damaged dump lost.
+    /// </summary>
+    public static IEnumerable<ClrStackFrame> Frames(ClrException exception) => Trace(exception, out _) switch
+    {
+        null => [],
+        (_, true) => Frames(exception, Recorded(exception)),
+        _ => exception.EnumerateExceptionStackTrace(),
+    };
+
+    /// <summary>Whether a damaged dump lost the array of the frames, or what leads to it. An exception that no code threw has none.</summary>
+    public static bool IsLost(ClrException exception)
+    {
+        Trace(exception, out bool lost);
+        return lost;
+    }
+
+    /// <summary>The frames in the array of an exception of .NET 9 or later.</summary>
+    /// <param name="exception">The exception.</param>
+    /// <param name="recorded">The array, pointer by pointer: how many frames, and how many of them are kept alive, then the thread, then the frames.</param>
+    internal static IEnumerable<ClrStackFrame> Frames(ClrException exception, ulong[] recorded)
+    {
+        ClrRuntime runtime = exception.Type.Heap.Runtime;
+        int first = (2 * sizeof(uint) / runtime.DataTarget.DataReader.PointerSize) + 1;
+        uint count = recorded is [var counts, ..] ? (uint)counts : 0;
+        for (int at = first; count > 0 && at + PointersOfFrame <= recorded.Length; at += PointersOfFrame, count--)
+        {
+            yield return new ClrStackFrame(exception.Thread, null, recorded[at], recorded[at + 1], ClrStackFrameKind.ManagedMethod, runtime.GetMethodByHandle(recorded[at + 2]), frameName: null);
+        }
+    }
+
     /// <summary>The frames, innermost first.</summary>
     public static IEnumerable<ExceptionFrame> Read(ClrException exception, DacProcess? dac)
     {
         ClrRuntime runtime = exception.Type.Heap.Runtime;
         ulong[]? recorded = null;
-        foreach (ClrStackFrame frame in exception.EnumerateExceptionStackTrace())
+        foreach (ClrStackFrame frame in Frames(exception))
         {
             yield return frame is { Kind: ClrStackFrameKind.ManagedMethod, Method: null }
-                ? Named(frame, runtime, dac, recorded ??= Recorded(exception))
+                ? Named(exception, frame, runtime, dac, recorded ??= Recorded(exception))
                 : new ExceptionFrame(frame, null, null);
         }
     }
 
-    private static ExceptionFrame Named(ClrStackFrame frame, ClrRuntime runtime, DacProcess? dac, ulong[] recorded)
+    private static ExceptionFrame Named(ClrException exception, ClrStackFrame frame, ClrRuntime runtime, DacProcess? dac, ulong[] recorded)
     {
         // By its code, the library finds a dynamic method, which no module defines.
         (ulong MethodDesc, string? Name)? byCode = StackReport.DynamicMethodAt(dac, frame);
@@ -46,8 +85,43 @@ internal static class ExceptionStack
         }
 
         ulong methodDesc = MethodDescOf(recorded, frame.InstructionPointer, frame.StackPointer) is not 0 and var found ? found : byCode?.MethodDesc ?? 0;
+        if (methodDesc != 0 && KeptMethod(exception, methodDesc) is { } kept)
+        {
+            return new ExceptionFrame(frame, StackReport.DynamicClass + kept, null);
+        }
+
         (string name, string? module) = methodDesc == 0 ? (ExceptionFrame.Unnamed, null) : Described(runtime, dac, methodDesc);
         return new ExceptionFrame(frame, name, module ?? (name == StackReport.UnnamedDynamicMethod ? null : ImageAt(runtime, frame.InstructionPointer)));
+    }
+
+    /// <summary>
+    /// The name of the dynamic method at a descriptor that the runtime recorded, as the program gave it; null when the exception
+    /// keeps none for that descriptor. A heap dump that .NET writes on Windows can lack what the runtime knows of such a method,
+    /// but it has the objects that the exception keeps alive so that its stack can be printed: the resolvers of the
+    /// <c>DynamicMethod</c>s that it went through, which are in an array of their own up to .NET 8 and behind the frames since .NET 9.
+    /// </summary>
+    internal static string? KeptMethod(ClrException exception, ulong methodDesc)
+    {
+        ClrObject thrown = exception.Type.Heap.GetObject(exception.Address);
+        if ((!thrown.TryReadObjectField("_dynamicMethods", out ClrObject keeper) && !thrown.TryReadObjectField("_stackTrace", out keeper))
+            || keeper is not { IsValid: true, Type: { IsArray: true, ComponentType.IsObjectReference: true } })
+        {
+            return null;
+        }
+
+        IDataReader memory = exception.Type.Heap.Runtime.DataTarget.DataReader;
+        ClrArray kept = keeper.AsArray();
+        for (int i = 0; i < Math.Min(kept.Length, MaxKept); i++)
+        {
+            if (kept.GetObjectValue(i) is { IsNull: false } resolver && resolver.TryReadObjectField("m_method", out ClrObject method)
+                && method.TryReadObjectField("_methodHandle", out ClrObject handle) && handle.Type?.GetFieldByName("m_value") is { } value
+                && memory.ReadPointer(value.GetAddress(handle.Address), out ulong described) && described == methodDesc)
+            {
+                return ClrDelegates.DynamicMethodName(method);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -93,30 +167,34 @@ internal static class ExceptionStack
         return 0;
     }
 
-    // The array the runtime keeps the frames in, pointer by pointer: the exception's own, or since .NET 9 the first of an
-    // array that also holds what keeps the frames' dynamic methods alive.
-    internal static ulong[] Recorded(ClrException exception)
-    {
-        ClrHeap heap = exception.Type.Heap;
-        if (!heap.GetObject(exception.Address).TryReadObjectField("_stackTrace", out ClrObject trace) || trace.IsNull || !trace.IsArray)
-        {
-            return [];
-        }
-
-        ClrArray array = trace.AsArray();
-        if (trace.Type?.ComponentType is { IsObjectReference: true })
-        {
-            if (array.Length == 0 || array.GetObjectValue(0) is not { IsNull: false, IsArray: true } frames)
-            {
-                return [];
-            }
-
-            array = frames.AsArray();
-        }
-
-        return array is { Length: > 0, Type: { } type } && heap.Runtime.DataTarget.DataReader is var memory
-            ? Pointers(memory, type.GetArrayElementAddress(array.Address, 0), Math.Min(array.Length, MaxRecordedBytes))
+    // The array the runtime keeps the frames in, pointer by pointer.
+    internal static ulong[] Recorded(ClrException exception) =>
+        Trace(exception, out _) is ({ Length: > 0, Type: { } type } array, _) && exception.Type.Heap.Runtime.DataTarget.DataReader is var memory
+            ? Pointers(memory, array.Address + type.ElementsOffset, Math.Min(array.Length, MaxRecordedBytes))
             : [];
+
+    // The array of the frames: the exception's own, or since .NET 9 the first of an array that also holds what keeps the
+    // frames' dynamic methods alive, and whether it is that one.
+    private static (ClrArray Frames, bool IsKept)? Trace(ClrException exception, out bool lost)
+    {
+        ClrObject thrown = exception.Type.Heap.GetObject(exception.Address);
+        if (ArrayAt(thrown.TryReadObjectField("_stackTrace", out ClrObject trace) ? trace : default, out lost) is not { } array)
+        {
+            // A damaged dump can lack the runtime's record of the exception's fields.
+            lost |= thrown.Type?.GetFieldByName("_stackTrace") is null;
+            return null;
+        }
+
+        return trace.Type?.ComponentType is not { IsObjectReference: true } ? (array, false)
+            : array.Length > 0 && ArrayAt(array.GetObjectValue(0), out lost) is { } frames ? (frames, true)
+            : null;
+
+        static ClrArray? ArrayAt(ClrObject of, out bool lost)
+        {
+            bool isArray = of is { IsValid: true, IsArray: true };
+            lost = !of.IsNull && !isArray;
+            return isArray ? of.AsArray() : null;
+        }
     }
 
     private static ulong[] Pointers(IDataReader memory, ulong address, int bytes)

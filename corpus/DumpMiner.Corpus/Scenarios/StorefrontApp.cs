@@ -8,9 +8,11 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using DumpMiner.Corpus.Scenarios.Integrations;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Connections;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
 using Microsoft.AspNetCore.Hosting.Server.Features;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,14 +40,28 @@ internal sealed class StorefrontApp
     /// <summary>Where Kestrel listens, such as <c>http://127.0.0.1:41234/</c>.</summary>
     public Uri Address { get; }
 
-    /// <summary>Builds and starts the app, with <paramref name="cache"/> as the options of its memory cache.</summary>
-    public static StorefrontApp Start(LoopbackHttpServer inventory, Action<MemoryCacheOptions>? cache = null)
+    /// <summary>
+    /// Builds and starts the app, with <paramref name="cache"/> as the options of its memory cache, and has it call
+    /// <paramref name="connectionClosed"/> once it has handled that a client closed its connection.
+    /// </summary>
+    public static StorefrontApp Start(LoopbackHttpServer inventory, Action<MemoryCacheOptions>? cache = null, Action? connectionClosed = null)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = Environments.Production });
 
         // The scenario's standard output is the generator's channel.
         builder.Logging.Services.RemoveAll<ILoggerProvider>();
-        builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0));
+        builder.WebHost.UseKestrel(kestrel => kestrel.Listen(IPAddress.Loopback, 0, connections =>
+        {
+            if (connectionClosed is not null)
+            {
+                // Registered before the server's own callback, so it runs after that.
+                connections.Use(next => connection =>
+                {
+                    connection.ConnectionClosed.Register(connectionClosed);
+                    return next(connection);
+                });
+            }
+        }));
         builder.Services.AddControllers();
         builder.Services.AddHttpClient<InventoryClient>(http => http.BaseAddress = inventory.HeldAddress);
         if (cache is null)
@@ -121,6 +137,8 @@ public sealed class InventoryClient(HttpClient http)
 [ApiController]
 public sealed class OrdersController : ControllerBase
 {
+    private static readonly TimeSpan ProgressInterval = TimeSpan.FromMilliseconds(500);
+
     private readonly InventoryClient _inventory;
 
     public OrdersController(InventoryClient inventory) => _inventory = inventory;
@@ -144,6 +162,35 @@ public sealed class OrdersController : ControllerBase
         string sku = Sku(id);
         StockLevel stock = await _inventory.GetStockAsync(sku).ConfigureAwait(false);
         return new OrderAvailability(id, sku, stock.Available > 0);
+    }
+
+    /// <summary>Tells a customer, as long as they look, where their order is.</summary>
+    // The defect: the loop does not look at HttpContext.RequestAborted, so it goes on when the customer has left.
+    [HttpGet("api/orders/{id:int}/progress")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public async Task FollowProgressAsync(int id)
+    {
+        Response.ContentType = "text/event-stream";
+        while (true)
+        {
+            await Response.WriteAsync(string.Create(CultureInfo.InvariantCulture, $"data: order {id} is packed\n\n")).ConfigureAwait(false);
+            await Response.Body.FlushAsync().ConfigureAwait(false);
+            await Task.Delay(ProgressInterval).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>The second version, which ends when the customer leaves.</summary>
+    [HttpGet("api/v2/orders/{id:int}/progress")]
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public async Task FollowProgressUntilLeftAsync(int id)
+    {
+        Response.ContentType = "text/event-stream";
+        while (!HttpContext.RequestAborted.IsCancellationRequested)
+        {
+            await Response.WriteAsync(string.Create(CultureInfo.InvariantCulture, $"data: order {id} is packed\n\n")).ConfigureAwait(false);
+            await Response.Body.FlushAsync().ConfigureAwait(false);
+            await Task.Delay(ProgressInterval, HttpContext.RequestAborted).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
     }
 
     private static string Sku(int orderId) => string.Create(CultureInfo.InvariantCulture, $"SKU-{orderId % 500:D4}");
@@ -239,6 +286,26 @@ internal static class Shoppers
         lock (Pending)
         {
             Pending.AddRange(Enumerable.Range(1, count).Select(i => Client.GetAsync(new Uri(site, path(i)))));
+        }
+    }
+
+    /// <summary>Sends <paramref name="count"/> requests whose answers have no end, reads the first bytes of each, and keeps them or leaves.</summary>
+    public static void Follow(Uri site, int count, Func<int, string> path, bool leave)
+    {
+        HttpResponseMessage[] answers = Task.WhenAll(Enumerable.Range(1, count).Select(i => Client.GetAsync(new Uri(site, path(i)), HttpCompletionOption.ResponseHeadersRead))).GetAwaiter().GetResult();
+        foreach (HttpResponseMessage answer in answers)
+        {
+            if (leave)
+            {
+                answer.Dispose();
+            }
+            else
+            {
+                lock (Pending)
+                {
+                    Pending.Add(answer.Content.CopyToAsync(Stream.Null));
+                }
+            }
         }
     }
 

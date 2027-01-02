@@ -414,7 +414,7 @@ internal sealed class EventRetention
             int example = Subscribers.MaxBy(s => (_events.Values.Count(e => e.Subscribers.ContainsKey(s)), -s));
             return
             [
-                .. _events.OrderByDescending(static e => e.Value.Subscribers.Count).ThenBy(static e => e.Key)
+                .. _events.OrderByDescending(static e => e.Value.Subscribers.Count).ThenByDescending(static e => e.Value.Handlers).ThenBy(static e => e.Key)
                     .Select(e => new EventShare(e.Key, e.Value.Handlers, e.Value.Subscribers.Count, e.Value.Subscribers.TryGetValue(example, out Subscription shared) ? shared : e.Value.Subscribers[e.Value.Subscribers.Keys.Min()])),
             ];
         }

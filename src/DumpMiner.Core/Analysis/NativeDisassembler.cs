@@ -61,7 +61,7 @@ internal static class NativeDisassembler
                 return (null, $"The method's native code at {Hex.Address(start)} is larger than {MaxRegionBytes:N0} bytes; it is not disassembled.");
             }
 
-            (byte[]? code, ModuleFileSource? regionSource) = ReadCode(session, runtime, method.Type.Module, sources, start, (int)size);
+            (byte[]? code, ModuleFileSource? regionSource) = ReadCode(session, runtime, ref sources, start, (int)size);
             if (code is null)
             {
                 return (null, $"The dump lacks the method's native code at {Hex.Address(start)}, and {(sources.FileNote.Length > 0 ? sources.FileNote : "the code is not in a module's file.")}");
@@ -92,10 +92,18 @@ internal static class NativeDisassembler
     }
 
     /// <summary>
-    /// Reads code from the dump; code compiled ahead of time is in its module's image, which a Windows heap dump lacks,
+    /// Reads code from the dump; code compiled ahead of time is in a module's image, which a Windows heap dump lacks,
     /// so that code is read from the same build of the module's file instead.
     /// </summary>
-    internal static (byte[]? Code, ModuleFileSource? Source) ReadCode(DumpSession session, ClrRuntime runtime, ClrModule module, ModuleSources sources, ulong start, int size)
+    /// <param name="session">The open dump.</param>
+    /// <param name="runtime">The runtime.</param>
+    /// <param name="sources">
+    /// The method's module. It becomes the module whose image holds the code, which can be another one: a generic method is
+    /// compiled into the image of the module that uses it, and so is the stub that resumes an async method.
+    /// </param>
+    /// <param name="start">The address of the code.</param>
+    /// <param name="size">The size of the code.</param>
+    internal static (byte[]? Code, ModuleFileSource? Source) ReadCode(DumpSession session, ClrRuntime runtime, ref ModuleSources sources, ulong start, int size)
     {
         byte[] code = new byte[size];
         if (runtime.DataTarget.DataReader.Read(start, code) == size)
@@ -103,7 +111,13 @@ internal static class NativeDisassembler
             return (code, ModuleFileSource.Dump);
         }
 
-        if (module.ImageBase == 0 || start < module.ImageBase || start + (ulong)size > module.ImageBase + module.Size || sources.NativeFile() is not { } file)
+        if (!Holds(sources.Module) && runtime.EnumerateModules().FirstOrDefault(Holds) is { } holder)
+        {
+            sources = new ModuleSources(session, holder);
+        }
+
+        ClrModule module = sources.Module;
+        if (!Holds(module) || sources.NativeFile() is not { } file)
         {
             return (null, null);
         }
@@ -118,6 +132,8 @@ internal static class NativeDisassembler
         {
             return (null, null);
         }
+
+        bool Holds(ClrModule image) => image.ImageBase != 0 && start >= image.ImageBase && start + (ulong)size <= image.ImageBase + image.Size;
     }
 
     /// <summary>
@@ -219,6 +235,7 @@ internal static class NativeDisassembler
             var code = new ByteArrayCodeReader(bytes, 0, read);
             var decoder = Decoder.Create(bitness, code, address);
             ulong end = address + (ulong)read;
+            ulong? loaded = null;
             MethodRef? described = null;
             for (int i = 0; i < MaxStubInstructions && decoder.IP < end; i++)
             {
@@ -228,11 +245,13 @@ internal static class NativeDisassembler
                     break;
                 }
 
-                // A precode loads its method descriptor into a register before it goes on: r10 on x64, eax on x86; from its
-                // data page since .NET 7, as an immediate before.
-                if (instruction.Mnemonic == Mnemonic.Mov && instruction.Op0Kind == OpKind.Register && MethodDescLoaded(instruction) is { } describedMethod)
+                // A precode loads its method descriptor into a register and goes on: r10 on x64, eax on x86; from its data page
+                // since .NET 7, as an immediate before. On x86 a move that does nothing can come before the jump.
+                if (instruction.Mnemonic == Mnemonic.Mov && instruction.Op0Kind == OpKind.Register)
                 {
-                    described ??= ClrMapping.Method(describedMethod);
+                    loaded = instruction.Op1Kind == OpKind.Register && instruction.Op1Register == instruction.Op0Register ? loaded
+                        : instruction.Op0Register == (bitness == 64 ? Register.R10 : Register.EAX) ? Loaded(instruction)
+                        : null;
                     continue;
                 }
 
@@ -243,7 +262,14 @@ internal static class NativeDisassembler
 
                 if (instruction.FlowControl is not (FlowControl.UnconditionalBranch or FlowControl.IndirectBranch))
                 {
+                    loaded = null;
                     continue;
+                }
+
+                if (loaded is { } methodDesc)
+                {
+                    described ??= runtime.GetMethodByHandle(methodDesc) is { } precodes ? ClrMapping.Method(precodes) : null;
+                    loaded = null;
                 }
 
                 ulong next;
@@ -299,20 +325,10 @@ internal static class NativeDisassembler
             return default;
         }
 
-        private ClrMethod? MethodDescLoaded(in Instruction instruction)
-        {
-            ulong methodDesc;
-            if (instruction.Op1Kind is OpKind.Immediate64 or OpKind.Immediate32 or OpKind.Immediate32to64)
-            {
-                methodDesc = instruction.GetImmediate(1);
-            }
-            else if (Slot(instruction) is not { } slot || !_reader.ReadPointer(slot, out methodDesc))
-            {
-                return null;
-            }
-
-            return methodDesc == 0 ? null : runtime.GetMethodByHandle(methodDesc);
-        }
+        // What a load puts in its register; null when that is not known, or nothing.
+        private ulong? Loaded(in Instruction instruction) =>
+            (instruction.Op1Kind is OpKind.Immediate64 or OpKind.Immediate32 or OpKind.Immediate32to64 ? instruction.GetImmediate(1)
+                : Slot(instruction) is { } slot && _reader.ReadPointer(slot, out ulong value) ? value : 0) is not 0 and var loaded ? loaded : null;
 
         private static bool IsNearBranch(in Instruction instruction) =>
             instruction.Op0Kind is OpKind.NearBranch64 or OpKind.NearBranch32 or OpKind.NearBranch16;

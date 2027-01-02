@@ -16,22 +16,32 @@
   </ItemGroup>
 
   <ItemGroup Label="MCP server">
-    <PackageVersion Include="ModelContextProtocol.Core" Version="2.4.1" />
+    <PackageVersion Include="ModelContextProtocol.Core" Version="2.5.0" />
   </ItemGroup>
 
   <ItemGroup Label="AI">
     <PackageVersion Include="Microsoft.Extensions.AI" Version="11.1.0" />
     <PackageVersion Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
-    <PackageVersion Include="OllamaSharp" Version="5.5.3" />
+    <PackageVersion Include="OllamaSharp" Version="5.5.7" />
   </ItemGroup>
 
   <ItemGroup Label="Corpus generator">
     <!-- The version ClrMD 4.2 depends on, so the product and the generator use the same one. -->
-    <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.750501" />
+    <PackageVersion Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.756701" />
     <!-- Entity Framework Core over SQLite, for the scenarios of an app's data access, in the version of each runtime, so that no
          newer copy of a framework assembly ships with a .NET 10 build. -->
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" Condition="$(TargetFramework.StartsWith('net10.0'))" />
-    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" Condition="!$(TargetFramework.StartsWith('net10.0'))" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="8.0.34" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageVersion Include="Microsoft.EntityFrameworkCore.Sqlite" Version="11.0.1" Condition="!$(TargetFramework.StartsWith('net10.0')) and '$(TargetFramework)' != 'net8.0'" />
+    <!-- What programs subscribe to besides events and tokens, for the scenarios of subscriptions. -->
+    <PackageVersion Include="CommunityToolkit.Mvvm" Version="8.4.2" />
+    <PackageVersion Include="System.Reactive" Version="6.1.0" />
+    <!-- gRPC's client, whose channels make HTTP handlers of their own. -->
+    <PackageVersion Include="Grpc.Net.Client" Version="2.85.0" />
+    <!-- The cache that code from .NET Framework brings along, in the version of each runtime too. -->
+    <PackageVersion Include="System.Runtime.Caching" Version="10.0.16" Condition="$(TargetFramework.StartsWith('net10.0'))" />
+    <PackageVersion Include="System.Runtime.Caching" Version="8.0.1" Condition="'$(TargetFramework)' == 'net8.0'" />
+    <PackageVersion Include="System.Runtime.Caching" Version="11.0.1" Condition="!$(TargetFramework.StartsWith('net10.0')) and '$(TargetFramework)' != 'net8.0'" />
     <!-- For the generator's .NET Framework build: reference assemblies, so it builds on any OS, and System.Text.Json, which .NET has built in. -->
     <PackageVersion Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" />
     <PackageVersion Include="System.Text.Json" Version="11.0.1" />

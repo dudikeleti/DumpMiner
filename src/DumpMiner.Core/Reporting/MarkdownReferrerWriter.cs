@@ -36,6 +36,11 @@ public static class MarkdownReferrerWriter
                 : "- Live: no. No root reaches it: it is garbage. Only references between live objects are indexed, so its referrers are not listed.");
         }
 
+        if (report is { Live: null, ReasonCode: OutcomeReason.DumpDamaged })
+        {
+            writer.WriteLine("- Live: not known. No root reaches it in what is left of the dump, and what kept it alive can be in the lost part. Only references between live objects are indexed, so its referrers are not listed.");
+        }
+
         if (report.UnscannedThreadStacks is > 0 and var unscanned)
         {
             writer.WriteLine(string.Create(Invariant, $"- Unscanned threads: {unscanned:N0}. Their stacks could not be read, so an object only their locals hold reads as not live."));

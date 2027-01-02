@@ -35,6 +35,25 @@ public sealed partial record RuleDescriptor
     /// </summary>
     public required HeapAccess HeapAccess { get; init; }
 
+    /// <summary>
+    /// The files of libraries whose types or methods the rule looks for by name, besides those of .NET that every rule reads
+    /// (<see cref="KnownLibraries"/>). Where the dump and this machine lack one that the process used, the rule cannot rule
+    /// its problem out.
+    /// </summary>
+    internal IReadOnlyList<string> Libraries { get; init; } = [];
+
+    /// <summary>
+    /// Whether a finding of the rule says that something is not there, such as code that can still complete a call. In a damaged
+    /// dump it can be among what was lost, of the runtime's own records too, so a finding there has low confidence and says so.
+    /// </summary>
+    internal bool FindsWhatIsMissing { get; init; }
+
+    /// <summary>
+    /// Whether the rule looks at what threads wait for, such as a lock and who holds it, so that it rules nothing out in a
+    /// damaged dump that lost one of those objects.
+    /// </summary>
+    internal bool ReadsWaits { get; init; }
+
     /// <summary>What the rule detects and when it can be wrong, in one paragraph.</summary>
     public required string Description { get; init; }
 

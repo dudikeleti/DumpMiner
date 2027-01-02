@@ -45,6 +45,19 @@ public sealed class AccessShapes : ShapeSet
         Null(nameof(FarFromNull), () => FarFromNull(null), Argument("huge").AsKey()),
         Null(nameof(DoubleField), () => DoubleField(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(AddTo), () => AddTo(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(StoreReference), () => StoreReference(new Node(), new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(StoreInArgument), () => StoreInArgument(null, new Node()), Argument("parent").AsKey()),
+        Null(nameof(StoreInProperty), () => StoreInProperty(new Order(), new Address()), Field("Order.Customer").AsKey()),
+        Null(nameof(StoreInBoth), () => StoreInBoth(new Node { Prop = new Node() }, new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(StoreInElement), () => StoreInElement(Node.Full(), 1), Element("Node.List[1]").AsKey()),
+        Null(nameof(StoreInStatic), () =>
+        {
+            s_node = null;
+            StoreInStatic(new Node());
+        }, Static("AccessShapes.s_node").AsKey()),
+        Null(nameof(StoreDelegate), () => StoreDelegate(new Node()), Field("Node.Prop").AsKey()),
+        Null(nameof(StoreStruct), () => StoreStruct(new Node(), new Pair { Left = new Node() }), Field("Node.Next").AsKey()),
+        Null(nameof(CopyOfReferences), () => CopyOfReferences(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(LastCondition), () => LastCondition(new Node { Flag = true, Prop = new Node() }), Field("Node.Next").AsKey()),
         Null(nameof(SecondOperand), () => SecondOperand(new Node { Prop = new Node() }), Field("Node.Next").AsKey()),
         Null(nameof(SameFieldTwice), () => SameFieldTwice(new Node { Prop = new Node() }), Field("Node.Next").AsKey()),
@@ -156,6 +169,41 @@ public sealed class AccessShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static void AddTo(Node node) => node.Next.Count += 5;
+
+    [MethodImpl(OnTheStack)]
+    private static void StoreReference(Node node, Node value) => node.Next.Boxed = value;
+
+    [MethodImpl(OnTheStack)]
+    private static void StoreInArgument(Node parent, Node child)
+    {
+        child.Count++;
+        parent.Next = child;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static void StoreInProperty(Order order, Address address) => order.Customer.Home = address;
+
+    [MethodImpl(OnTheStack)]
+    private static void StoreInBoth(Node node, Node value) => node.Next.Boxed = node.Prop.Boxed = value;
+
+    [MethodImpl(OnTheStack)]
+    private static void StoreInElement(Node node, int i) => node.List[i].Next = node;
+
+    [MethodImpl(OnTheStack)]
+    private static void StoreInStatic(Node value) => s_node.Prop = value;
+
+    [MethodImpl(OnTheStack)]
+    private static void StoreDelegate(Node node) => node.Prop.Callback = node.Touch;
+
+    [MethodImpl(OnTheStack)]
+    private static void StoreStruct(Node node, Pair pair) => node.Next.Pair = pair;
+
+    [MethodImpl(OnTheStack)]
+    private static Node CopyOfReferences(Node node)
+    {
+        Pair pair = node.Next.Pair;
+        return pair.Right ?? pair.Left;
+    }
 
     [MethodImpl(OnTheStack)]
     private static int LastCondition(Node node)

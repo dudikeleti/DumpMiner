@@ -84,6 +84,9 @@ const ROLE_WORDS: Record<ThreadRole, string> = {
 /** What a thread is for, in a few words; null for a role of a newer engine, which the report says to treat as none. */
 export const roleWords = (role: string): string | null => (Object.hasOwn(ROLE_WORDS, role) ? ROLE_WORDS[role as ThreadRole] : null);
 
+/** Whether the runtime knows a thread that has not started: Start was not called, or the operating system had yet to run it. */
+export const isUnstarted = (t: ThreadDetails): boolean => !t.isAlive && (t.stateFlags?.includes('unstarted') ?? false) && !t.stateFlags?.includes('dead');
+
 /** The rows of the thread table for the threads that run, by managed ID: the rows the groups' threads have. */
 export function runningThreads(report: ThreadReport): ReadonlyMap<number, ThreadDetails> {
     return new Map(report.threadList.flatMap((t) => (t.managedThreadId !== null && t.isAlive ? [[t.managedThreadId, t] as const] : [])));
@@ -158,6 +161,8 @@ const ROOTS_NOTES: Record<NonNullable<StackReport['rootsNote']>, string> = {
         'The objects the frames keep alive are not read: this thread is throwing an exception on .NET 10 or earlier, and reading them there crashes the runtime’s reader, as it crashes SOS’s gcroot. .NET 11 reads them.',
     'no-thread-context':
         'This thread’s stack cannot be read: a stack is walked from the registers the dump saved for the thread, and the dump holds none for this one.',
+    'stack-not-in-dump':
+        'This thread’s stack cannot be read: the dump is damaged, and the memory of the stack is missing from it or reads as zeros, as in a file that was copied in part. The thread may run .NET code and hold objects all the same.',
     'no-frames':
         'The runtime’s stack walk finds no .NET frame on this thread: it runs no .NET code, or it stopped in native code that the walk cannot get past, as a thread that overflowed its stack can on Windows. For a stack overflow, the analysis reads the methods that recursed from return addresses on the stack instead.',
     'no-managed-code':

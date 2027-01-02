@@ -18,6 +18,39 @@ public sealed class CallShapes : ShapeSet
         Null(nameof(InterfaceCall), () => InterfaceCall(new Node()), Field("Node.Show").AsKey()),
         Null(nameof(CallOnLast), () => CallOnLast(new Node()), Field("Node.Next").AsKey()),
         Null(nameof(CallBetweenCalls), () => CallBetweenCalls(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObject), () => CallWithOwnObject(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectOnElement), () => CallWithOwnObjectOnElement(new Node { Nodes = [null] }), Element("Node.Nodes[0]").AsKey()),
+        Null(nameof(CallWithOwnObjectOnLocal), () => CallWithOwnObjectOnLocal(new Node(), 1), Local("last"), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectOnReturned), () => CallWithOwnObjectOnReturned(new Node()), Return("CallShapes.Dropped").AsKey()),
+        Null(nameof(CallWithOwnObjectTwice), () => CallWithOwnObjectTwice(new Node { Next = new Node() }), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectOrOther), () => CallWithOwnObjectOrOther(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectChecked), () => CallWithOwnObjectChecked(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectWithin), () => CallWithOwnObjectWithin(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectUsedWithin), () => CallWithOwnObjectUsedWithin(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectAsType), () => CallWithOwnObjectAsType(new Stride()), Field("Fluent<T>.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectOrNull), () => CallWithOwnObjectOrNull(new Node(), false), Return("Node.SelfOrNull").AsKey()),
+        Null(nameof(CallWithOwnObjectOrNullInLoop), () => CallWithOwnObjectOrNullInLoop(new Node(), new Node { Name = "ab" }, false), Return("Node.SelfOrNull").AsKey()),
+        Null(nameof(CallWithOwnObjectMarked), () => CallWithOwnObjectMarked(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectMarkedBefore), () => CallWithOwnObjectMarkedBefore(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectMarkedOfElement), () => CallWithOwnObjectMarkedOfElement(Node.Full(), new Node { Next = new Node() }, 1), Element("Node.Nodes[0]").AsKey()),
+        Null(nameof(CallWithOwnObjectMarkedInEither), () => CallWithOwnObjectMarkedInEither(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectMarkedOrOther), () => CallWithOwnObjectMarkedOrOther(new Node(), new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectMarkedInTuple), () => CallWithOwnObjectMarkedInTuple(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectMarkedInStructInTuple), () => CallWithOwnObjectMarkedInStructInTuple(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectMarkedAndCast), () => CallWithOwnObjectMarkedAndCast(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectPackedOrOther), () => CallWithOwnObjectPackedOrOther(new Node(), new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectElseOther), () => CallWithOwnObjectElseOther(new Node(), new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectPackedElseOther), () => CallWithOwnObjectPackedElseOther(new Node(), new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInStruct), () => CallWithOwnObjectInStruct(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInTuple), () => CallWithOwnObjectInTuple(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectOfElementInTuple), () => CallWithOwnObjectOfElementInTuple(new Node { Nodes = [new Node()] }, 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInStructInTuple), () => CallWithOwnObjectInStructInTuple(new Node(), 1), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInBox), () => CallWithOwnObjectInBox(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInArray), () => CallWithOwnObjectInArray(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectInLoop), () => CallWithOwnObjectInLoop(new Node()), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectAsOut), () => CallWithOwnObjectAsOut(new Node(), 3), Field("Node.Next").AsKey()),
+        Null(nameof(CallWithOwnObjectAsOutOfElement), () => CallWithOwnObjectAsOutOfElement(new Node { Nodes = [null] }), Element("Node.Nodes[0]").AsKey()),
+        Null(nameof(CallWithOwnObjectPassedOn), () => CallWithOwnObjectPassedOn(new Node(), 1), Field("Node.Next").AsKey()),
         Null(nameof(DelegateField), () => DelegateField(new Node()), Field("Node.Callback").AsKey()),
         Null(nameof(DelegateProperty), () => DelegateProperty(Order.Sample()), Field("Order.Price").AsKey()),
         Null(nameof(EventWithoutHandlers), () => EventWithoutHandlers(new Node()), Field("Node.Changed").AsKey()),
@@ -66,6 +99,155 @@ public sealed class CallShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static string CallBetweenCalls(Node node) => node.Self().Next.Self().Name;
+
+    // The method called gives back its own object, or another one. The compiler can leave the check of the object to what the
+    // caller does with the result.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObject(Node node) => "" + node.Next.Find(1).Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOnElement(Node node) => node.Nodes[0].Find(1).Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOnLocal(Node node, int i)
+    {
+        Node last = node.Next;
+        return last.Find(i).Name;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOnReturned(Node node) => Dropped(node).Find(1).Name;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static Node Dropped(Node node) => node.Count == 0 ? null : node;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectTwice(Node node) => node.Next.Find(1).Next.Find(1).Find(1).Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOrOther(Node node, int i) => "" + node.Next.Pick(i > 3).Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectChecked(Node node) => node.Next.Checked("a").Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectWithin(Node node) => node.Next.Found(1).Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectUsedWithin(Node node) => "" + node.Next.CountOfFound(1);
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectAsType(Stride stride) => "" + stride.Next.Named("a").Length;
+
+    // The first method gives its object back on one way and null on the other, so that what the next one stores in can be either.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOrNull(Node node, bool self) => "" + node.SelfOrNull(self).Marked("a").Count;
+
+    // The JIT's map gives the code of the loop to what comes before it.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOrNullInLoop(Node node, Node other, bool self)
+    {
+        string all = "";
+        for (int i = 0; i < 2; i++)
+        {
+            all += "" + node.SelfOrNull(self).Marked("a").Count + other.Name.Substring(1);
+        }
+
+        return all;
+    }
+
+    // The check of the object is of the first of three calls that are made on it, and stands before the machine code's only one.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectMarked(Node node, int i) => "" + node.Next.From(i).Marked("a").Later(i).Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectMarkedBefore(Node node, int i)
+    {
+        Node own = node.Next.From(i).Marked("a");
+        return own.Later(i).Name + own.Count;
+    }
+
+    // The object of the calls is loaded from the element that is missing.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectMarkedOfElement(Node node, Node other, int i) =>
+        "" + node.Nodes[0].Next.From(i).Marked("a").Later(i).Count + other.Next.Later(i).Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectMarkedInEither(Node node, int i) => "" + (i > 3 ? node.Next.From(i).Marked("a") : node.Next.From(i).Marked("b")).Later(i).Count;
+
+    // The compiler knows that the second method gives its own object back here, which its IL does not show.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectMarkedOrOther(Node node, Node other, int i) => "" + node.Next.From(i).MarkedOr(other, true).Later(i).Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectMarkedInTuple(Node node, int i) => "" + node.Next.From(i).Marked("a").Paired(i).Node.Later(i).Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectMarkedInStructInTuple(Node node, int i) => "" + node.Next.From(i).Marked("a").Packed(i).Holding.Node.Later(i).Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectMarkedAndCast(Node node, int i) => "" + ((Node)(object)node.Next.From(i).Marked("a")).Later(i).Count;
+
+    // The compiler knows that the object is not null once it was used, so that the other one is not in the machine code.
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectPackedOrOther(Node node, Node other, int i)
+    {
+        Node own = node.Next.Packed(i).Holding.Node;
+        return "" + (own ?? other).Marked("a").Later(i).Count;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectElseOther(Node node, Node other) => "" + (node.Next.Self() ?? other).Name;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectPackedElseOther(Node node, Node other, int i) => "" + (node.Next.Packed(i).Holding.Node ?? other).Marked("a").Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInStruct(Node node) => "" + node.Next.Held().Node.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInTuple(Node node, int i) => "" + node.Next.Paired(i).Node.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectOfElementInTuple(Node node, int i) => "" + node.Nodes[0].Next.Paired(i).Node.Count + node.Name + i;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInStructInTuple(Node node, int i) => "" + node.Next.Packed(i).Holding.Node.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInBox(Node node) => "" + node.Next.InBox().Value.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInArray(Node node) => "" + node.Next.Row()[0].Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectAsOut(Node node, int i)
+    {
+        node.Next.Give(out Node own);
+        return own.Name + i;
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectAsOutOfElement(Node node)
+    {
+        node.Nodes[0].Give(out Node own);
+        return $"{own.Name}";
+    }
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectPassedOn(Node node, int i) => "" + node.Next.Held().Step(i).Node.Count;
+
+    [MethodImpl(OnTheStack)]
+    private static string CallWithOwnObjectInLoop(Node node)
+    {
+        int sum = 0;
+        foreach (int number in node.Next.Each())
+        {
+            sum += number;
+        }
+
+        return "" + sum;
+    }
 
     [MethodImpl(OnTheStack)]
     private static void DelegateField(Node node) => node.Callback();

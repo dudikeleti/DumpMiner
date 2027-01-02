@@ -22,7 +22,6 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 
     private readonly ObjectReader _objects = new(runtime.Heap, new FieldSignatures(session), cancellationToken);
     private readonly Dictionary<ulong, MetadataReaderProvider?> _metadata = [];
-    private readonly Dictionary<ulong, Dictionary<int, ulong>> _loaded = [];
     private readonly Dictionary<string, ClrType?> _byName = new(StringComparer.Ordinal);
 
     /// <summary>
@@ -157,7 +156,8 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             ObjectType = null,
             Fields = null,
         };
-        if (variable.Bytes is not { } bytes)
+        // Of optimized code, the library can name a place for a struct where the process has no memory.
+        if (variable.Bytes is not { } bytes || (kind == ObjectValueKind.Struct && variable.Home is { } place && !runtime.DataTarget.DataReader.Read(place, out byte _)))
         {
             return empty with { Home = null, InRegister = false };
         }
@@ -237,18 +237,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
             return null;
         }
 
-        if (!_loaded.TryGetValue(type.Module.Address, out Dictionary<int, ulong>? tokens))
-        {
-            tokens = [];
-            foreach ((ulong methodTable, int token) in type.Module.EnumerateTypeDefToMethodTableMap().Concat(type.Module.EnumerateTypeRefToMethodTableMap()))
-            {
-                tokens.TryAdd(token, methodTable);
-            }
-
-            _loaded.Add(type.Module.Address, tokens);
-        }
-
-        if (tokens.TryGetValue(type.Token, out ulong found) && runtime.GetTypeByMethodTable(found) is { } loaded)
+        if (ModuleTypes.TypeOf(type.Module, type.Token) is { } loaded)
         {
             return loaded;
         }
@@ -286,7 +275,7 @@ internal sealed class FrameVariables(DumpSession session, ClrRuntime runtime, So
 /// <param name="Name">The type's name: <c>System.Int32</c>, <c>Shop.Order+Line[]</c>, <c>System.Collections.Generic.List&lt;System.String&gt;</c>, <c>T</c>.</param>
 /// <param name="Kind">What it holds; <see cref="ClrElementType.Struct"/> or <see cref="ClrElementType.Class"/> for a generic instantiation.</param>
 /// <param name="Module">The module whose metadata declares it.</param>
-/// <param name="Token">The TypeDef or TypeRef token that names a struct or enum; 0 for any other type.</param>
+/// <param name="Token">The TypeDef or TypeRef token that names a struct, an enum or a class, of a generic class its definition; 0 for any other type.</param>
 internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule Module, int Token)
 {
     /// <summary>Whether it is an instantiation of a generic type over reference types alone, which all have the layout of the definition.</summary>
@@ -295,11 +284,23 @@ internal sealed record DeclaredType(string Name, ClrElementType Kind, ClrModule 
     /// <summary>Whether it is an instantiation over reference types and type parameters alone.</summary>
     public bool OverParameters { get; init; }
 
+    /// <summary>The type of its elements; null for one that is not an array.</summary>
+    public DeclaredType? Element { get; init; }
+
+    /// <summary>The types that a generic type is made with; empty for any other type.</summary>
+    public ImmutableArray<DeclaredType> Arguments { get; init; } = [];
+
+    /// <summary>Which type parameter of the type or the method it is, from 0; null for any other type.</summary>
+    public int? Parameter { get; init; }
+
     /// <summary>Whether it is a type parameter, or is made from one, so that its name says less than the type of a value does.</summary>
     public bool NamesParameter { get; init; }
 
     /// <summary>Whether a value of the type is a reference to an object.</summary>
     public bool IsReference => Kind is ClrElementType.Class or ClrElementType.Object or ClrElementType.String or ClrElementType.SZArray or ClrElementType.Array;
+
+    /// <summary>Whether it is a number, a character or a <c>bool</c>.</summary>
+    public bool IsNumber => Kind is >= ClrElementType.Boolean and <= ClrElementType.Double;
 }
 
 /// <summary>Decodes signatures into the types they declare.</summary>
@@ -357,9 +358,9 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
     public DeclaredType GetTypeFromSpecification(MetadataReader reader, object? genericContext, TypeSpecificationHandle handle, byte rawTypeKind) =>
         reader.GetTypeSpecification(handle).DecodeSignature(this, genericContext);
 
-    public DeclaredType GetSZArrayType(DeclaredType elementType) => new($"{elementType.Name}[]", ClrElementType.SZArray, module, 0) { NamesParameter = elementType.NamesParameter };
+    public DeclaredType GetSZArrayType(DeclaredType elementType) => new($"{elementType.Name}[]", ClrElementType.SZArray, module, 0) { Element = elementType, NamesParameter = elementType.NamesParameter };
 
-    public DeclaredType GetArrayType(DeclaredType elementType, ArrayShape shape) => new($"{elementType.Name}[{new string(',', shape.Rank - 1)}]", ClrElementType.Array, module, 0) { NamesParameter = elementType.NamesParameter };
+    public DeclaredType GetArrayType(DeclaredType elementType, ArrayShape shape) => new($"{elementType.Name}[{new string(',', shape.Rank - 1)}]", ClrElementType.Array, module, 0) { Element = elementType, NamesParameter = elementType.NamesParameter };
 
     public DeclaredType GetByReferenceType(DeclaredType elementType) => new($"{elementType.Name}&", ClrElementType.ByRef, module, 0) { NamesParameter = elementType.NamesParameter };
 
@@ -372,8 +373,8 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
     public DeclaredType GetFunctionPointerType(MethodSignature<DeclaredType> signature) => new("function pointer", ClrElementType.FunctionPointer, module, 0);
 
     // The runtime names an instantiation by its generic type with each arity replaced by its arguments in angle
-    // brackets: a type nested in a generic one takes the outer type's arguments first. Its fields depend on the
-    // arguments, so no token names it.
+    // brackets: a type nested in a generic one takes the outer type's arguments first. The fields of a struct depend
+    // on the arguments, so no token names it.
     public DeclaredType GetGenericInstantiation(DeclaredType genericType, ImmutableArray<DeclaredType> typeArguments)
     {
         string[] parts = genericType.Name.Split('+');
@@ -389,8 +390,9 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
             }
         }
 
-        return new(string.Join('+', parts), genericType.Kind, module, 0)
+        return new(string.Join('+', parts), genericType.Kind, module, genericType.Kind == ClrElementType.Class ? genericType.Token : 0)
         {
+            Arguments = typeArguments,
             OverReferences = typeArguments.All(static a => a.IsReference),
             OverParameters = typeArguments.All(static a => a.IsReference || a.Kind is ClrElementType.Var or ClrElementType.MVar),
             NamesParameter = typeArguments.Any(static a => a.NamesParameter),
@@ -404,13 +406,13 @@ internal sealed class DeclaredTypes(MetadataReader metadata, GenericParameterHan
         Parameter(ofMethod, index, ClrElementType.MVar);
 
     private DeclaredType Parameter(GenericParameterHandleCollection parameters, int index, ClrElementType kind) =>
-        new(index < parameters.Count ? metadata.GetString(metadata.GetGenericParameter(parameters[index]).Name) : $"!{index}", kind, module, 0) { NamesParameter = true };
+        new(index < parameters.Count ? metadata.GetString(metadata.GetGenericParameter(parameters[index]).Name) : $"!{index}", kind, module, 0) { Parameter = index, NamesParameter = true };
 
     private DeclaredType Primitive(string name, ClrElementType kind) => new(name, kind, module, 0);
 
     // ECMA-335 II.23.1.16: ELEMENT_TYPE_VALUETYPE.
     private DeclaredType Named(string name, byte rawTypeKind, int token) =>
-        rawTypeKind == 0x11 ? new(name, ClrElementType.Struct, module, token) : new(name, ClrElementType.Class, module, 0);
+        new(name, rawTypeKind == 0x11 ? ClrElementType.Struct : ClrElementType.Class, module, token);
 
     private static string Qualified(string ns, string name) => ns.Length == 0 ? name : $"{ns}.{name}";
 }

@@ -29,7 +29,8 @@ internal sealed class NativeModuleSet : IDisposable
             target.DataReader,
             info => Open(info, files),
             new NativeSymbolFiles(files, NativeSymbolFiles.DefaultDebugFolders).Find,
-            address => map?.AnyRegionAt(address)?.AllocationBase)
+            address => map?.AnyRegionAt(address)?.AllocationBase,
+            module => ModuleImage.Size(module, target.DataReader, map))
     {
     }
 
@@ -37,21 +38,22 @@ internal sealed class NativeModuleSet : IDisposable
     /// The modules <paramref name="modules"/> names, read from <paramref name="memory"/>, or where it lacks pages, from the
     /// file <paramref name="findFile"/> finds; their functions named by what <paramref name="findSymbols"/> finds, and
     /// by their exports. <paramref name="allocationBase"/> gives where the allocation that holds an address starts, when
-    /// the dump tells.
+    /// the dump tells, and <paramref name="size"/> the size of a module's image, when it is not the one the dump records.
     /// </summary>
     public NativeModuleSet(
         IEnumerable<ModuleInfo> modules,
         IDataReader memory,
         Func<ModuleInfo, LoadedImageFile?> findFile,
         Func<NativeModule, SymbolTable?>? findSymbols = null,
-        Func<ulong, ulong?>? allocationBase = null)
+        Func<ulong, ulong?>? allocationBase = null,
+        Func<ModuleInfo, ulong>? size = null)
     {
         _isWindows = memory.TargetPlatform == OSPlatform.Windows;
         _allocationBase = allocationBase;
         _modules = [.. modules
             .Where(m => m.ImageSize > 0)
             .OrderBy(m => m.ImageBase)
-            .Select(m => new NativeModule(m, memory, findFile, findSymbols))];
+            .Select(m => new NativeModule(m, memory, findFile, findSymbols, size?.Invoke(m)))];
         _bases = [.. _modules.Select(m => m.Base)];
     }
 

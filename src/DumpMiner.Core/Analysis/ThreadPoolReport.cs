@@ -26,12 +26,15 @@ public sealed record ThreadPoolReport
 
     /// <summary>
     /// Complete when the counters and the queues were read and every runtime in the dump was opened; partial when the
-    /// queues were not read, as when the dump lacks the heap, or another runtime could not be opened; failed when no
-    /// runtime could be opened, with <see cref="ReasonCode"/> saying why.
+    /// queues were not read, as when the dump lacks the heap, a damaged dump lost a part of them, or another runtime could
+    /// not be opened; failed when no runtime could be opened, with <see cref="ReasonCode"/> saying why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the queues, or nothing, were read: <c>heap-not-in-dump</c> or <c>no-runtime</c>; null when all was read.</summary>
+    /// <summary>
+    /// Why nothing was read (<c>no-runtime</c>), no queue (<c>heap-not-in-dump</c>), or not all of them (<c>dump-damaged</c>);
+    /// null when all was read.
+    /// </summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The runtime's counters; null when the pool never started a thread, or the runtime does not show them.</summary>
@@ -94,7 +97,10 @@ public sealed record ThreadPoolCountersView
     /// <summary>The processor use the pool last measured, in percent (SOS: CPU utilization).</summary>
     public required int CpuUtilization { get; init; }
 
-    /// <summary>The worker threads that exist: running, idle, and retired but not ended (SOS: Workers Total).</summary>
+    /// <summary>
+    /// The worker threads that exist: running, idle, and retired but not ended (SOS: Workers Total). The pool counts a
+    /// worker before its thread has started, so it can be more than the workers among the pool's threads.
+    /// </summary>
     public required int WorkersTotal { get; init; }
 
     /// <summary>The worker threads running a work item (SOS: Workers Running).</summary>
@@ -311,8 +317,13 @@ public sealed class ThreadPoolSnapshot
         {
             notes.Add(runtime.ClrInfo.Flavor == ClrFlavor.Desktop
                 ? ".NET Framework keeps the thread pool's queues in fields this version does not read, so the queued work items are not listed."
-                : "The thread pool's queues are not in the fields this version knows, or one of them cannot be read, so the queued work items are not listed.");
+                : "The thread pool's queues are not in the fields this version knows, so the queued work items are not listed.");
             return new ThreadPoolSnapshot(dump, null, counters, threads, null, null, [], notes);
+        }
+
+        if (queues.LacksItems)
+        {
+            notes.Add("The dump is damaged: some of the thread pool's queues cannot be read, so there can be more work items.");
         }
 
         Func<ClrType, IEnumerable<TypeMethod>> methods = WorkItemCallback.AllMethods(session);
@@ -342,7 +353,7 @@ public sealed class ThreadPoolSnapshot
                 Count = q.Count,
             }),
         ];
-        return new ThreadPoolSnapshot(dump, null, counters, threads, queueViews, queues.Count, items, notes);
+        return new ThreadPoolSnapshot(dump, queues.LacksItems ? OutcomeReason.DumpDamaged : null, counters, threads, queueViews, queues.Count, items, notes);
     }
 
     /// <summary>The report of this pool with <paramref name="options"/>.</summary>
@@ -364,7 +375,7 @@ public sealed class ThreadPoolSnapshot
             Dump = _dump,
             Status = _reason == OutcomeReason.NoRuntime ? AnalysisStatus.Failed
                 : _queues is null ? AnalysisStatus.Partial
-                : RetainedAnalysis.StatusOf(_dump, measured: true),
+                : RetainedAnalysis.StatusOf(_dump, _reason),
             ReasonCode = _reason,
             Counters = _counters,
             Threads = _threads,

@@ -243,6 +243,23 @@ internal static class UiThread
 #endif
     }
 
+    /// <summary>Starts a UI thread, waits until its message loop has run <paramref name="body"/>, and leaves the loop running.</summary>
+    public static void Run(UiFramework framework, Action body)
+    {
+#if WINDOWS || NETFRAMEWORK
+        using var ran = new ManualResetEventSlim();
+        Start(framework, UiContext.Framework, static _ => { }, () =>
+        {
+            body();
+            ran.Set();
+        });
+        ran.Wait();
+#else
+        _ = body;
+        throw new PlatformNotSupportedException($"A {framework} UI thread needs a build for Windows.");
+#endif
+    }
+
 #if WINDOWS || NETFRAMEWORK
     private static Thread Start(UiFramework framework, UiContext kind, Action<SynchronizationContext?> installed, Action body)
     {

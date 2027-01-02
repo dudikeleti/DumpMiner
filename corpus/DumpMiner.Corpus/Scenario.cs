@@ -50,6 +50,12 @@ internal abstract class Scenario
     /// <summary>Whether <c>generate</c> skips the scenario unless it is named, for example because its dump is too large for CI.</summary>
     public virtual bool OnDemand => false;
 
+    /// <summary>
+    /// Whether the dump holds all the memory of the process: a dump with the heap leaves out what the process may only read,
+    /// unless the runtime needs it.
+    /// </summary>
+    public virtual bool FullDump => false;
+
     /// <summary>Whether the scenario runs a Windows UI framework, so only the builds for Windows host it.</summary>
     public virtual bool NeedsDesktop => false;
 
@@ -80,6 +86,14 @@ internal abstract class Scenario
     protected static IReadOnlyDictionary<string, string> NoVariables { get; } = new Dictionary<string, string>();
 
     /// <summary>
+    /// Compiles each method once, for scenarios whose threads are counted by their stacks. Otherwise the JIT optimizes the
+    /// threads' methods while they start, and on a busy machine the later threads run other code: one method becomes a part of
+    /// its caller, and the stacks differ or do not name the method that the case is about.
+    /// </summary>
+    protected static IReadOnlyDictionary<string, string> OneVersionOfEachMethod { get; } =
+        new Dictionary<string, string> { ["DOTNET_TieredCompilation"] = "0" };
+
+    /// <summary>
     /// Builds the scenario's state in this process and returns facts that are only known at run time
     /// (thread IDs, object counts). For <see cref="DumpTrigger.Crash"/> scenarios, facts are reported
     /// before the crash and this method does not return.
@@ -105,6 +119,17 @@ internal sealed record Injection(IReadOnlyList<string> Canaries, IReadOnlyList<s
 /// <summary>Services a scenario can use while it arranges its state.</summary>
 internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
 {
+    /// <summary>
+    /// Whether a heap dump names the static fields of a generic class that no object is of. Before .NET 9 the runtime keeps
+    /// their values where nothing leads back to the class, and a heap dump that .NET 10 writes on Windows lacks the class.
+    /// </summary>
+    public static bool NamesStaticsOfGenericClasses =>
+#if NETFRAMEWORK
+        false;
+#else
+        Environment.Version.Major >= (OperatingSystem.IsWindows() ? 11 : 9);
+#endif
+
     /// <summary>Sends facts to the generator before a crash.</summary>
     public void ReportFacts(JsonObject facts) => reportFacts(facts);
 
@@ -133,4 +158,43 @@ internal sealed class ScenarioContext(Action<JsonObject> reportFacts)
             Thread.Sleep(20);
         }
     }
+
+#if !NETFRAMEWORK
+    /// <summary>
+    /// Waits until the thread pool has finished no work item for half a second: what the last request or call started is
+    /// done then, and the threads that ran it are back in the pool.
+    /// </summary>
+    public static void WaitUntilPoolIsQuiet()
+    {
+        long completed = -1;
+        DateTime quietSince = DateTime.UtcNow;
+        WaitUntil(
+            () =>
+            {
+                long now = ThreadPool.CompletedWorkItemCount;
+                if (now != completed || ThreadPool.PendingWorkItemCount > 0)
+                {
+                    completed = now;
+                    quietSince = DateTime.UtcNow;
+                    return false;
+                }
+
+                return DateTime.UtcNow - quietSince >= TimeSpan.FromMilliseconds(500);
+            },
+            "the thread pool has finished no work item for a while");
+    }
+
+    /// <summary>
+    /// Waits until no work item is queued and no thread of the pool runs one: each call that went on there has then
+    /// reached the await it stays at, however slowly this machine runs it.
+    /// </summary>
+    public static void WaitUntilPoolIsIdle(string what) => WaitUntil(
+        static () =>
+        {
+            ThreadPool.GetAvailableThreads(out int available, out _);
+            ThreadPool.GetMaxThreads(out int most, out _);
+            return ThreadPool.PendingWorkItemCount == 0 && available == most;
+        },
+        $"{what}, and no thread of the pool runs anything");
+#endif
 }

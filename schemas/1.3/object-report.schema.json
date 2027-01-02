@@ -171,7 +171,7 @@
                 }
               },
               "threads": {
-                "description": "Number of threads known to the runtime, or null when the runtime could not be opened.",
+                "description": "Number of live .NET threads, or null when the runtime could not be opened. Threads that have ended or not started yet, which the runtime still lists, are not counted.",
                 "type": [
                   "integer",
                   "null"
@@ -324,7 +324,7 @@
               "type": "integer"
             },
             "notFound": {
-              "description": "The others: first those of which the folder given holds another build, then by name; at most 20 of them, so the numbers tell how many more there are.",
+              "description": "The others: first those of which the folder given holds another build, last those the process loaded from memory, each by name; at most 20 names, so the numbers tell how many more there are.",
               "type": "array",
               "items": {
                 "description": "An assembly of the program that can be read neither from the dump nor from a file.",
@@ -337,11 +337,27 @@
                   "otherBuildInFolder": {
                     "description": "Whether the folder with the program's files holds a file of that name, but of another build than the dump records.",
                     "type": "boolean"
+                  },
+                  "loadedFromMemory": {
+                    "description": "Whether the process loaded it from memory, such as bytes it had read or generated, not from a file: then no folder has it, and a full dump does. Null in a document of a version before 1.3.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "count": {
+                    "description": "How many assemblies of that name the process had loaded, which are listed once; null in a document of a version before 1.3.",
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
                   "name",
-                  "otherBuildInFolder"
+                  "otherBuildInFolder",
+                  "loadedFromMemory",
+                  "count"
                 ]
               }
             }
@@ -366,7 +382,7 @@
       ]
     },
     "status": {
-      "description": "Complete when the object was read and every runtime in the dump was opened; partial when the object was read but another runtime could not be opened; failed when a heap walk cannot see the dump's heap, with ReasonCode saying why. A dump that leaves out memory the process never wrote, as macOS dumps do, is read: that memory reads as zeros, which is what it held.",
+      "description": "Complete when the object was read and every runtime in the dump was opened; partial when the object was read but another runtime could not be opened, or a damaged dump lost part of the heap that Retained is measured on; failed when a heap walk cannot see the dump's heap. ReasonCode says why. A dump that leaves out memory the process never wrote, as macOS dumps do, is read: that memory reads as zeros, which is what it held.",
       "oneOf": [
         {
           "const": "complete",
@@ -383,7 +399,7 @@
       ]
     },
     "reasonCode": {
-      "description": "Why the object was not read; null when it was.",
+      "description": "Why the object was not read, or dump-damaged when what it retains is too low; null otherwise.",
       "oneOf": [
         {
           "const": "cost-limit",
@@ -400,6 +416,10 @@
         {
           "const": "heap-contents-partial",
           "description": "The heap walk sees every object and reference, but the dump lacks the contents of some objects, such as parts of large arrays that were never written, which macOS dumps leave out."
+        },
+        {
+          "const": "dump-damaged",
+          "description": "The dump opened, but part of what it should hold is lost, as when the file was copied in part: no object can be read in a stretch of its heap, or it lacks threads that the runtime counts, or their stacks. An intact copy can decide."
         },
         {
           "const": "memory-map-not-in-dump",
@@ -436,6 +456,10 @@
         {
           "const": "resource-limit",
           "description": "DumpMiner ran out of memory, or of stack space, while the rule ran: a limit of the machine, not a bug and not a damaged dump. The rule failed; a machine with more memory can decide."
+        },
+        {
+          "const": "platform-not-supported",
+          "description": "The rule needs what DumpMiner reads in x64 dumps of Windows and Linux only, such as a thread's native frames, so it did not look for its problem. Another dump of the same program on the same platform cannot decide either."
         },
         {
           "type": "null"
@@ -1166,6 +1190,43 @@
             "setSince"
           ]
         },
+        "keptStack": {
+          "description": "The part of its stack that it has as text, which comes before Frames; null when there is none. .NET 11 keeps all of the stack of a static constructor's exception there, since it throws that one again each time the type is used.",
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "lines": {
+              "description": "Its lines, as Exception.StackTrace has them, innermost frame first; at most the innermost 256.",
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "lineCount": {
+              "description": "The number of lines of the whole text.",
+              "type": "integer"
+            },
+            "lineCountIsLowerBound": {
+              "description": "True when the text was too long to be read whole: it has more lines than LineCount.",
+              "type": "boolean"
+            },
+            "thrownIn": {
+              "description": "The method that threw, as the text names it: the innermost one outside the .NET core library, or the innermost one when all are in it. Null when no line names a method.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "lines",
+            "lineCount",
+            "lineCountIsLowerBound",
+            "thrownIn"
+          ]
+        },
         "innerException": {
           "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
           "type": [
@@ -1208,9 +1269,20 @@
               "description": "The value that was null or zero where the exception was thrown, and where it came from; null when the exception is not about one, or the dump does not show which it was.",
               "$ref": "#/properties/exception/properties/faultingValue"
             },
+            "keptStack": {
+              "description": "The part of its stack that it has as text, which comes before Frames; null when there is none. .NET 11 keeps all of the stack of a static constructor's exception there, since it throws that one again each time the type is used.",
+              "$ref": "#/properties/exception/properties/keptStack"
+            },
             "innerException": {
               "description": "The inner exception; null when there is none. A chain is cut after 8 inner exceptions.",
               "$ref": "#/properties/exception/properties/innerException"
+            },
+            "innerExceptionCount": {
+              "description": "How many exceptions an AggregateException holds when it is more than one; InnerException is the first of them. Null otherwise.",
+              "type": [
+                "integer",
+                "null"
+              ]
             }
           },
           "required": [
@@ -1222,7 +1294,16 @@
             "frameCount",
             "frameCountIsLowerBound",
             "faultingValue",
-            "innerException"
+            "keptStack",
+            "innerException",
+            "innerExceptionCount"
+          ]
+        },
+        "innerExceptionCount": {
+          "description": "How many exceptions an AggregateException holds when it is more than one; InnerException is the first of them. Null otherwise.",
+          "type": [
+            "integer",
+            "null"
           ]
         }
       },
@@ -1235,7 +1316,9 @@
         "frameCount",
         "frameCountIsLowerBound",
         "faultingValue",
-        "innerException"
+        "keptStack",
+        "innerException",
+        "innerExceptionCount"
       ]
     },
     "delegate": {
@@ -1440,7 +1523,7 @@
       ]
     },
     "retained": {
-      "description": "What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap.",
+      "description": "What the object keeps alive and what keeps it alive; null unless asked for, because it measures the whole heap, and when no root reaches the object in what is left of a damaged dump.",
       "type": [
         "object",
         "null"
@@ -1593,7 +1676,7 @@
         "type": "object",
         "properties": {
           "name": {
-            "description": "The field's name; a property's backing field is named after the property. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
+            "description": "The field's name; a property's backing field is named after the property, and the field that keeps a primary constructor's parameter after the parameter. A field of a struct held inline is named after the field that holds the struct, then a dot: _value.key.",
             "type": "string"
           },
           "storedName": {

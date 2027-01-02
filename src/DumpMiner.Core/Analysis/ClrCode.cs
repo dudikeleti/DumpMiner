@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
@@ -34,6 +37,27 @@ internal static class ClrCode
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> PrecodeHeaps = new();
 
     private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> DynamicCodeHeaps = new();
+
+    private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> CodeHeaps = new();
+
+    private static readonly ConditionalWeakTable<ClrRuntime, MemoryRange[]> FreeRegions = new();
+
+    /// <summary>
+    /// The method whose descriptor is at an address that a person gave, which can be any; null when none is there. What an object or
+    /// a stack holds can lead the runtime's library round as a descriptor does, and on Linux and macOS some of it ends this process.
+    /// So can what the garbage collector left in memory that it keeps for later.
+    /// </summary>
+    public static ClrMethod? MethodDescribedAt(ClrRuntime runtime, ulong address) =>
+        !runtime.Heap.Segments.Any(s => s.CommittedMemory.Contains(address) || s.ReservedMemory.Contains(address)) && !StackBounds.Read(runtime).Values.Any(s => address >= s.Limit && address < s.Base)
+            && !In(FreeRegions.GetValue(runtime, static r => [.. r.EnumerateClrNativeHeaps().Where(MemoryComposition.IsFreeRegion).Select(static h => h.MemoryRange)]), address)
+            ? runtime.GetMethodByHandle(address)
+            : null;
+
+    /// <summary>The runtime's map of a method's current code to IL; empty when it has none, and where its library cannot be asked for it.</summary>
+    public static ImmutableArray<ILToNativeMap> ILMapOf(ClrMethod method) => HasInstances(method) ? method.ILOffsetMap : [];
+
+    /// <summary>Whether the runtime's library can go through the instances of a method: see <see cref="MethodTableCheck.HasInstances"/>.</summary>
+    public static bool HasInstances(ClrMethod method) => MethodTableCheck.HasInstances(method.Type.Heap.Runtime.DataTarget.DataReader, method.MethodDesc);
 
     /// <summary>The method whose code or stub is at <paramref name="address"/>; null when the runtime names none.</summary>
     public static ClrMethod? MethodAt(ClrRuntime runtime, ulong address)
@@ -78,15 +102,13 @@ internal static class ClrCode
     /// <summary>
     /// The method table that the chunk of the method descriptor at <paramref name="methodDesc"/> records, read as .NET 8 and
     /// later lay it out, and a .NET whose version the dump does not tell, as on Linux; null for an earlier runtime, or when
-    /// the dump lacks it. The chunk's header (its method table, the next chunk, and four bytes, aligned to a pointer) comes
-    /// as many pointers before the descriptor as the descriptor's byte at offset 2 says.
+    /// the dump lacks it.
     /// </summary>
     public static ulong? MethodTableOf(ClrRuntime runtime, ulong methodDesc)
     {
         IDataReader memory = runtime.DataTarget.DataReader;
         ulong pointer = (ulong)memory.PointerSize;
-        return runtime.ClrInfo is { Flavor: ClrFlavor.Core, Version.Major: 0 or >= 8 } && memory.Read(methodDesc + 2, out byte index)
-            && methodDesc - (((2 * pointer) + 4 + pointer - 1) / pointer * pointer) - (index * pointer) is var chunk && chunk < methodDesc
+        return runtime.ClrInfo is { Flavor: ClrFlavor.Core, Version.Major: 0 or >= 8 } && MethodTableCheck.ChunkOf(memory, methodDesc) is { } chunk && chunk < methodDesc
             && memory.ReadPointer(chunk, out ulong table) && table != 0 && table % pointer == 0
                 ? table
                 : null;
@@ -128,11 +150,26 @@ internal static class ClrCode
     /// <summary>
     /// Whether the compiled code of a managed method is at <paramref name="address"/>, rather than a stub that leads to it.
     /// ClrMD names no method for the code of a dynamic one, such as a compiled regular expression's, and names a
-    /// precode's method as if the precode were its code.
+    /// precode's method as if the precode were its code. Before .NET 10 it also names the method that a native function of
+    /// the runtime implements, at the function's first instruction.
     /// </summary>
     public static bool IsCompiledCode(ClrRuntime runtime, ulong address) =>
         In(DynamicCodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.HostCodeHeap)), address)
-        || (!InPrecodeHeap(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null);
+        || (!InPrecodeHeap(runtime, address) && !InRuntime(runtime, address) && runtime.GetMethodByInstructionPointer(address) is not null);
+
+    /// <summary>Whether <paramref name="address"/> is in the runtime's own library, which has no code of managed methods.</summary>
+    public static bool InRuntime(ClrRuntime runtime, ulong address) =>
+        runtime.ClrInfo.ModuleInfo is var library && address - library.ImageBase < ModuleImage.Size(library, runtime.DataTarget.DataReader, map: null);
+
+    /// <summary>
+    /// Whether the compiled code of a managed method made the call that returns to <paramref name="returnAddress"/>. All
+    /// else in the memory the JIT compiler keeps code in are jumps, which call nothing. So this also finds a method the
+    /// runtime cannot name: the heap dumps that .NET 10 writes on Windows lack what comes before the code of a method that
+    /// the runtime's walk does not list, such as one that crashed in a helper of the runtime.
+    /// </summary>
+    public static bool IsCompiledCaller(ClrRuntime runtime, ulong returnAddress) =>
+        In(CodeHeaps.GetValue(runtime, static r => Heaps(r, NativeHeapKind.LoaderCodeHeap, NativeHeapKind.HostCodeHeap)), returnAddress)
+        || IsCompiledCode(runtime, returnAddress);
 
     /// <summary>
     /// Whether the runtime's module keeps an address in the page of <paramref name="address"/>, which is code in no
@@ -162,7 +199,8 @@ internal static class ClrCode
     private static MemoryRange[] Heaps(ClrRuntime runtime, params ReadOnlySpan<NativeHeapKind> kinds)
     {
         List<MemoryRange> heaps = [];
-        foreach (ClrNativeHeapInfo heap in runtime.EnumerateClrNativeHeaps())
+        // ClrMD's list of all native heaps has the runtime's handles too, and its library ends the process where a dump lost those.
+        foreach (ClrNativeHeapInfo heap in runtime.EnumerateJitManagers().SelectMany(static m => m.EnumerateNativeHeaps()).Concat(LoaderHeaps.Of(runtime)))
         {
             if (kinds.Contains(heap.Kind) && !heaps.Contains(heap.MemoryRange))
             {
@@ -172,6 +210,16 @@ internal static class ClrCode
 
         return [.. heaps];
     }
+
+    /// <summary>
+    /// The heaps the JIT compiler keeps code in. The runtime's data access library walks a loader code heap by its kind;
+    /// ClrMD walks it at an address it adjusts by the runtime's version, which it reads as 0.0 from a dump of Linux: there
+    /// it reads one empty heap at 0 for .NET 10. It is asked only where <paramref name="dac"/> cannot tell.
+    /// </summary>
+    internal static IEnumerable<ClrNativeHeapInfo> Heaps(ClrJitManager manager, DacProcess? dac) =>
+        dac?.CodeHeaps(manager.Address) is { } heaps
+            ? heaps.Select(static h => new ClrNativeHeapInfo(new MemoryRange(h.Start, h.Start + h.Size), h.Host ? NativeHeapKind.HostCodeHeap : NativeHeapKind.LoaderCodeHeap, ClrNativeHeapState.Active))
+            : manager.EnumerateNativeHeaps().Where(static h => h.MemoryRange.Start != 0);
 
     private static bool In(MemoryRange[] heaps, ulong address)
     {

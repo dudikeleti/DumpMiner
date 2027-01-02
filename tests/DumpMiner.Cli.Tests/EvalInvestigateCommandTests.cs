@@ -42,7 +42,7 @@ public sealed class EvalInvestigateCommandTests : IDisposable
     [Fact]
     public void An_unknown_case_is_refused_before_any_model_is_asked()
     {
-        string corpus = Corpus();
+        string corpus = CorpusWith("idle.net11.0");
 
         var (exitCode, output, _) = Run("eval-investigate", corpus, "--case", "no-such-case", "--json", "--model", "m");
 
@@ -55,7 +55,7 @@ public sealed class EvalInvestigateCommandTests : IDisposable
     [Fact]
     public async Task The_model_sees_neutral_names_and_its_diagnosis_is_scored_with_the_corpus_names()
     {
-        string corpus = Corpus();
+        string corpus = CorpusWith("deadlock.net11.0");
         await using var server = await FakeModelServer.StartAsync(Diagnosis);
         string investigations = Path.Combine(_directory, "investigations");
 
@@ -84,26 +84,25 @@ public sealed class EvalInvestigateCommandTests : IDisposable
     [Fact]
     public async Task Held_out_rules_neither_run_nor_show_and_reports_of_parts_combine()
     {
-        string corpus = Corpus();
+        string corpus = CorpusWith("busy-lock.net11.0");
         string deadlockRule = AnalysisRunner.CreateDefault().Rules.Single(r => r.Problem == "deadlock").Id;
         await using var server = await FakeModelServer.StartAsync(NoProblem);
         string[] model = ["--held-out", "--max-tool-calls", "0", "--json", "--endpoint", server.Address.ToString(), "--model", "m", "--offline", "--symbol-cache", _directory];
-        string trap = Path.Combine(_directory, "trap.json");
-        string idle = Path.Combine(_directory, "idle.json");
+        string first = Path.Combine(_directory, "net10.0.json");
+        string second = Path.Combine(_directory, "net11.0.json");
 
-        var (trapExit, _, trapError) = Run(["eval-investigate", corpus, "--case", "busy-lock.net11.0", "--output", trap, .. model]);
+        var (firstExit, _, firstError) = Run(["eval-investigate", corpus, "--case", "busy-lock.net10.0", "--output", first, .. model]);
+        var (secondExit, _, secondError) = Run(["eval-investigate", corpus, "--case", "busy-lock.net11.0", "--output", second, .. model]);
         string sent = Sent(server);
-        var (idleExit, _, idleError) = Run(["eval-investigate", corpus, "--case", "idle.net11.0", "--output", idle, .. model]);
-        var (exitCode, output, error) = Run("eval-investigate", "--combine", trap, idle, "--json");
+        var (exitCode, output, error) = Run("eval-investigate", "--combine", first, second, "--json");
 
-        Assert.True(trapExit == CliApp.Success, trapError);
-        Assert.True(idleExit == CliApp.Success, idleError);
+        Assert.True(firstExit == CliApp.Success, firstError);
+        Assert.True(secondExit == CliApp.Success, secondError);
         Assert.True(exitCode == CliApp.Success, error);
         Assert.DoesNotContain($"\"ruleId\":\"{deadlockRule}\"", sent, StringComparison.Ordinal);
         InvestigationEvaluation report = JsonSerializer.Deserialize(output, EvaluationJsonContext.Default.InvestigationEvaluation)!;
-        Assert.Equal(["busy-lock.net11.0", "idle.net11.0"], report.Cases.Select(c => c.Case));
-        Assert.Equal([deadlockRule], report.Cases[0].HeldOutRules);
-        Assert.Empty(report.Cases[1].HeldOutRules);
+        Assert.Equal(["busy-lock.net10.0", "busy-lock.net11.0"], report.Cases.Select(c => c.Case));
+        Assert.All(report.Cases, c => Assert.Equal([deadlockRule], c.HeldOutRules));
         Assert.All(report.Cases, c => Assert.Equal(InvestigationOutcome.NoProblemFound, c.Outcome));
         Assert.Equal(new Ratio(0, 2), report.Scores.Overclaim);
         Assert.True(report.Condition.RulesHeldOut);
@@ -112,7 +111,7 @@ public sealed class EvalInvestigateCommandTests : IDisposable
     [Fact]
     public async Task Reports_of_different_conditions_do_not_combine()
     {
-        string corpus = Corpus();
+        string corpus = CorpusWith("idle.net11.0");
         await using var server = await FakeModelServer.StartAsync(NoProblem);
         string heldOut = Path.Combine(_directory, "held-out.json");
         string allRules = Path.Combine(_directory, "all-rules.json");
@@ -122,6 +121,9 @@ public sealed class EvalInvestigateCommandTests : IDisposable
         Run(["eval-investigate", corpus, "--output", allRules, .. model]);
         var (exitCode, output, _) = Run("eval-investigate", "--combine", heldOut, allRules, "--json");
 
+        // The case has no problem, so there is no rule to hold out.
+        InvestigationEvaluation report = JsonSerializer.Deserialize(File.ReadAllText(heldOut), EvaluationJsonContext.Default.InvestigationEvaluation)!;
+        Assert.Empty(Assert.Single(report.Cases).HeldOutRules);
         Assert.Equal(CliApp.UsageError, exitCode);
         Assert.Equal(ErrorCode.InvalidArguments, JsonSerializer.Deserialize(output, AnalysisJsonContext.Default.ErrorReport)!.Error.Code);
     }
@@ -131,7 +133,8 @@ public sealed class EvalInvestigateCommandTests : IDisposable
         "\n",
         server.Requests.SelectMany(r => r.Body["messages"]!.AsArray()).Select(m => m!["content"]!.GetValue<string>()));
 
-    private static string Corpus() => Path.GetDirectoryName(CliRunner.CorpusDump("idle.net11.0"))! is var folder ? Path.GetDirectoryName(folder)! : "";
+    // The folder of the corpus, for a test that reads this case of it.
+    private static string CorpusWith(string corpusCase) => Path.GetDirectoryName(Path.GetDirectoryName(CorpusFolder.Dump(corpusCase)))!;
 
     // The tests never read the machine's environment, where a real API key or model could be set.
     private static (int ExitCode, string Output, string Error) Run(params string[] args)

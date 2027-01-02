@@ -74,6 +74,7 @@ describe('a caught exception', () => {
             method: 'Shop.Ledger.TryTransfer',
             methodDesc: '0x7f5a0c3b1f28',
             catchType: 'System.InvalidOperationException',
+            filterOffset: null,
             passedAt: 0x0,
             tryOffset: 0x0,
             tryLength: 0x9,
@@ -108,8 +109,78 @@ describe('a caught exception', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={unknown} />))).toContain('runs the catch block, with no source line: the PDB of its module');
     });
 
+    it('says that a filter accepted the exception', () => {
+        const filtered = { ...caught, caughtBy: { ...caught.caughtBy, filterOffset: 0x9 } };
+        expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={filtered} />))).toContain(
+            'By the catch for InvalidOperationException in Ledger.TryTransfer, whose when accepted it: the exception came out of a call',
+        );
+    });
+
+    it('says which finally block runs before the catch block that takes the exception', () => {
+        const cleaning = {
+            ...exception,
+            runsFinally: {
+                method: 'Shop.Ledger.Post',
+                methodDesc: '0x7f5a0c3b1f40',
+                catchMethod: 'Shop.Ledger.TryTransfer',
+                passedAt: 0x6,
+                tryOffset: 0x6,
+                tryLength: 0xa,
+                handlerOffset: 0x10,
+                handlerLength: 0x7,
+                runsAt: 0x12,
+                source: { file: '/src/Shop/Ledger.cs', line: 81, column: 9 },
+                sourceNote: null,
+            },
+        } satisfies Evidence;
+        const plain = textOf(renderToStaticMarkup(<EvidenceBody evidence={cleaning} />));
+        expect(plain).toContain(
+            'Where it is handledA catch block in Ledger.TryTransfer takes the exception. Before that, the thread runs the finally block, or the end of a using statement, in Ledger.Post, at line 81 of Ledger.cs.',
+        );
+        expect(plain).not.toContain('IL_');
+        setExpert(true);
+        const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={cleaning} />));
+        expect(text).toContain('the thread runs IL_0012, in the handler from IL_0010 up to IL_0017.');
+        expect(text).toContain('for the method with the finally block:dumpil 0x7f5a0c3b1f40ehinfo 0x7f5a0c3b1f40');
+    });
+
     it('says nothing of a catch when the dump does not show the exception caught', () => {
         expect(textOf(renderToStaticMarkup(<EvidenceBody evidence={exception} />))).not.toContain('caught');
+    });
+});
+
+describe('an exception that holds others', () => {
+    const { exception, thread } = evidence('E6') as Extract<Evidence, { kind: 'exception' }>;
+    const inner = exception.innerException;
+    const kept = inner?.keptStack;
+    if (inner == null || kept == null) {
+        throw new Error('The golden report changed: the exception has no inner one with a kept stack.');
+    }
+
+    const shown = (of: Partial<typeof exception>): string =>
+        textOf(renderToStaticMarkup(<EvidenceBody evidence={{ kind: 'exception', title: '', thread, exception: { ...exception, ...of } } as Evidence} />));
+
+    it('says how many there are when it holds more than the one it shows', () => {
+        expect(shown({ innerExceptionCount: 3 })).toContain('Inner exception, the first of 3: ');
+        expect(shown({ innerExceptionCount: null })).toContain('Inner exception: ');
+    });
+
+    it('shows a stack that .NET kept as text, and the frames when it was thrown again', () => {
+        const once = shown({ innerException: { ...inner, frames: [], frameCount: 0 } });
+        expect(once).toContain('Its stack, as text, which .NET keeps when it throws an exception again:');
+        expect(once).toContain(kept.lines.join('\n'));
+        expect(once).not.toContain('Then it was thrown again here');
+
+        const again = shown({ innerException: { ...inner, frames: exception.frames, frameCount: exception.frameCount } });
+        expect(again).toContain('Where it was thrown first, as text');
+        expect(again.indexOf('Then it was thrown again here:')).toBeGreaterThan(again.indexOf(kept.lines[0] ?? '?'));
+    });
+
+    it('says that lines are left out of a kept stack, and how many when that is known', () => {
+        const cut = (of: Partial<typeof kept>): string => shown({ innerException: { ...inner, keptStack: { ...kept, ...of } } });
+        expect(cut({ lineCount: kept.lines.length + 1200 })).toContain('… 1,200 more lines');
+        expect(cut({ lineCount: kept.lines.length, lineCountIsLowerBound: true })).toContain('… more lines');
+        expect(cut({ lineCount: kept.lines.length, lineCountIsLowerBound: false })).not.toContain('more lines');
     });
 });
 
@@ -146,7 +217,7 @@ describe('what was null or zero', () => {
         expect(
             textWith({ missing: 'zero', source: null, sources: [returned], from: 'a.Count - b.Count', basis: ['only-candidate'], setSince: true }),
         ).toContain(
-            'quotas["images"].Limit was zero in Cache.Add.The zero came from what Prices.Find returned.' +
+            'quotas["images"].Limit was zero in Cache.Add.The zero came from what Prices.Find gave back.' +
                 'That is the result of a.Count - b.Count. The dump does not show which part of it was zero.' +
                 'How this is known: nothing else in the statement can throw this exception. It has a value in the dump, so the program set one after the exception was thrown.',
         );
@@ -506,6 +577,28 @@ describe('a fatal error', () => {
         }
     });
 
+    it.each([
+        ['call rax', 'Call'],
+        ['jmp rax', 'Jump in place of a call'],
+    ])('names the instruction that went to an address without code in the expert view: %s', (instruction, title) => {
+        const call = {
+            address: '0x7f5eedc51166',
+            location: 'libshelves.so!sort_shelves+0x26',
+            module: 'libshelves.so',
+            function: 'sort_shelves',
+            text: instruction,
+            slot: null,
+            registers: [],
+        };
+        setExpert(true);
+        try {
+            const text = textOf(renderToStaticMarkup(<EvidenceBody evidence={fatal({ error: 'native-crash', fault: { ...fault, call } })} />));
+            expect(text).toContain(`${title}libshelves.so!sort_shelves+0x26 ${instruction}`);
+        } finally {
+            setExpert(false);
+        }
+    });
+
     const raised = {
         ...fault,
         registersFrom: null,
@@ -806,6 +899,21 @@ describe("the rest of a finding's evidence", () => {
             report.evidence.E7?.title,
             report.evidence.E8?.title,
         ]);
+    });
+
+    it('lists the first ten of a kind, and what is of another kind after them', () => {
+        const one = finding('F1');
+        const thrown = Object.values(report.evidence).find((e) => e.kind === 'exception');
+        const many = Array.from({ length: 1_400 }, (_, i) => [`X${String(i)}`, { ...thrown, title: `Exception ${String(i)}` } as Evidence] as const);
+        const large = { ...report, evidence: { ...report.evidence, ...Object.fromEntries(many) } } as AnalysisReport;
+        const markup = renderToStaticMarkup(
+            <RestOfFinding report={large} finding={{ ...one, evidenceIds: ['E1', ...many.map(([id]) => id), 'E2'] }} current="E1" />,
+        );
+        expect([...markup.matchAll(/<summary>(.*?)<\/summary>/g)].map((m) => textOf(m[1] ?? ''))).toEqual([
+            ...Array.from({ length: 10 }, (_, i) => `Exception ${String(i)}`),
+            report.evidence.E2?.title,
+        ]);
+        expect(textOf(markup)).toContain('Show 1,390 more');
     });
 
     it('says what the rule counted as a line, with its value where the title lacks it', () => {

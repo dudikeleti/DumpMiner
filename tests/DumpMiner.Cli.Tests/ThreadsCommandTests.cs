@@ -121,12 +121,7 @@ public sealed partial class ThreadsCommandTests
 
     private static string Serialize(ThreadGroupEvidence group) => JsonSerializer.Serialize<Evidence>(group, AnalysisJsonContext.Default.Evidence);
 
-    private static string CorpusDump(string corpusCase)
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, corpusCase, "dump.dmp");
-    }
+    private static string CorpusDump(string corpusCase) => CorpusFolder.Dump(corpusCase);
 
     // A character Markdown escapes, as the report writes it.
     [GeneratedRegex(@"\\(.)")]

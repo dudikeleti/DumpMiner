@@ -26,6 +26,22 @@ public sealed class VerdictBuilderTests
     }
 
     [Fact]
+    public void Without_findings_the_verdict_states_what_a_check_saw_while_it_ruled_its_problem_out()
+    {
+        const string Fact = "Most of the live heap, 90.0 MiB of 95.0 MiB, is 12 System.Char[] objects.";
+        var clean = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut) with { Notable = Fact }], OneRuntime);
+        var cancelled = VerdictBuilder.Build([], [Run(RuleOutcome.RuledOut) with { Notable = Fact }, Run(RuleOutcome.Cancelled)], OneRuntime);
+
+        Assert.Equal(VerdictKind.NoFindings, clean.Kind);
+        Assert.Equal(
+            $"No known problem was found. {Fact} Ruled out 1 of 1 checks. Only the problems the checks look for were checked, so this does not show that the process is healthy.",
+            clean.Text);
+        Assert.Equal(
+            $"Inconclusive. No known problem was found, but 1 of 2 checks did not finish, because the analysis was cancelled. {Fact} Ruled out 1 of 2 checks.",
+            cancelled.Text);
+    }
+
+    [Fact]
     public void The_tally_counts_checks_whose_problem_cannot_occur_apart_from_checks_left_out()
     {
         var verdict = VerdictBuilder.Build(
@@ -166,6 +182,20 @@ public sealed class VerdictBuilderTests
         Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
         Assert.Equal(
             "Inconclusive. Most checks could not decide: 2 of 3 checks could not be done, because they do not read this .NET runtime's data. Ruled out 1 of 3 checks.",
+            verdict.Text);
+    }
+
+    [Fact]
+    public void A_check_that_does_not_read_the_platform_makes_the_verdict_inconclusive_and_says_what_it_needs()
+    {
+        var verdict = VerdictBuilder.Build(
+            [],
+            [Run(RuleOutcome.RuledOut), Run(RuleOutcome.RuledOut), Run(RuleOutcome.Inconclusive, OutcomeReason.PlatformNotSupported)],
+            OneRuntime);
+
+        Assert.Equal(VerdictKind.Inconclusive, verdict.Kind);
+        Assert.Equal(
+            "Inconclusive. No known problem was found, but 1 of 3 checks could not be done, because it needs what DumpMiner reads in x64 dumps of Windows and Linux only. Ruled out 2 of 3 checks.",
             verdict.Text);
     }
 

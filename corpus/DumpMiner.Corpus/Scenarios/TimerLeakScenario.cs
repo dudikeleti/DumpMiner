@@ -96,13 +96,15 @@ internal sealed class TimerLeakScenario : Scenario
 
     public override IReadOnlyList<string> TrapFor => Problem == "none" ? ["timer-leak"] : [];
 
-    // One finding per group of objects, named by the method their timers call and by their type.
-    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) =>
+    public override IReadOnlyList<ExpectedFinding> Expected(JsonObject facts) => Leaks(facts);
+
+    /// <summary>One finding per group of objects, named by the method their timers call and by their type.</summary>
+    public static IReadOnlyList<ExpectedFinding> Leaks(JsonObject facts) =>
     [
         .. facts.Select(static fact => fact.Key)
             .Where(static key => key.EndsWith("Callback", StringComparison.Ordinal))
             .Select(key => key[..^"Callback".Length])
-            .Select(group => new ExpectedFinding(Problem, [Subject.Method(facts[$"{group}Callback"]!.GetValue<string>()), Subject.Type(facts[$"{group}Type"]!.GetValue<string>())])),
+            .Select(group => new ExpectedFinding("timer-leak", [Subject.Method(facts[$"{group}Callback"]!.GetValue<string>()), Subject.Type(facts[$"{group}Type"]!.GetValue<string>())])),
     ];
 
     public override JsonObject Arrange(ScenarioContext context) => _kind switch
@@ -266,7 +268,26 @@ internal sealed class TimerLeakScenario : Scenario
             ["relays"] = Relays,
             ["tailerIn"] = "DumpMiner.Corpus.Scenarios.Monitoring.Dashboard.Tailer",
             ["follows"] = Follows,
+            ["periodicTimers"] = Watchers + Janitors + Connections + Jobs + Syncs + Feeds + Cleanups + Relays + Follows,
         };
+    }
+
+    /// <summary>
+    /// The full name of a method of a type, as a method subject gives it. Of a lambda that captures nothing but
+    /// <c>this</c>, or nothing at all, <paramref name="name"/> is the start of its name, which the compiler completes.
+    /// </summary>
+    /// <param name="type">The type.</param>
+    /// <param name="name">The method's name, after the type's without its namespace.</param>
+    public static string MethodName(Type type, string name)
+    {
+        string full = $"{type.Namespace}.{name}";
+        if (!name.Contains('<', StringComparison.Ordinal) || full.Split(".<")[^1] is not { } lambda)
+        {
+            return full;
+        }
+
+        Type declaring = full.Contains("+<>c", StringComparison.Ordinal) ? type.GetNestedType("<>c", BindingFlags.NonPublic)! : type;
+        return $"{declaring.FullName}.{declaring.GetMethods(BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.DeclaredOnly).Single(m => m.Name.StartsWith($"<{lambda}", StringComparison.Ordinal)).Name}";
     }
 
     /// <summary>The name a method subject gives the lambda that a method of <paramref name="type"/> creates.</summary>

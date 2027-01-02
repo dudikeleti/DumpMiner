@@ -24,12 +24,12 @@ public sealed record TypeReport
 
     /// <summary>
     /// Complete when the heap was measured and every runtime in the dump was opened; partial when the heap was measured
-    /// but another runtime could not be opened; failed when the heap was not measured, with <see cref="ReasonCode"/>
-    /// saying why.
+    /// but another runtime could not be opened, or a damaged dump lost part of the heap, so the numbers are too low; failed
+    /// when the heap was not measured. <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not measured; null when it was.</summary>
+    /// <summary>Why the heap was not measured, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>Which types are listed.</summary>
@@ -227,7 +227,7 @@ public sealed class TypeCensus
             return new(dump, shortfall, [], null, null, RetainedAnalysis.Elapsed(start));
         }
 
-        var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true);
+        var graph = new HeapGraph(session.Runtime!, cancellationToken, takeCensus: true, session: session);
         LiveCount live = LiveCount.Of(dump, graph, start);
         counted?.Invoke(live);
         HeapTable? table = walkSegments ? HeapTable.Take(session.Runtime!.Heap, graph, cancellationToken) : null;
@@ -243,7 +243,7 @@ public sealed class TypeCensus
             .Select(static t => new LiveType(t.Key, t.Value.Count, t.Value.Bytes))
             .OrderByDescending(static t => t.Bytes)
             .ThenBy(static t => t.Type, StringComparer.Ordinal)];
-        return new(live.Dump, null, types, table, live.Totals, totalMs);
+        return new(live.Dump, live.Shortfall, types, table, live.Totals, totalMs);
     }
 
     /// <summary>Whether this census can list the report <paramref name="options"/> ask for.</summary>
@@ -273,7 +273,7 @@ public sealed class TypeCensus
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = Dump,
-            Status = RetainedAnalysis.StatusOf(Dump, measured: Heap is not null),
+            Status = RetainedAnalysis.StatusOf(Dump, Reason),
             ReasonCode = Reason,
             Thresholds = new TypeThresholds(options.Top, options.MinBytes, contains)
             {

@@ -150,12 +150,12 @@ internal sealed class DumpMinerTools : IAsyncDisposable
                 "List the timers of an open dump that have not been disposed, as SOS's timerinfo prints them: each runtime timer (TimerQueueTimer) with its queue and list, due time and period in milliseconds (no period for a timer that fires once), the method it calls, the delegate, its target and its state, and what it is: a System.Threading.Timer, a System.Timers.Timer (with its Elapsed handlers), a PeriodicTimer, a Task.Delay or a CancellationTokenSource timeout; with all timers grouped by kind and method. Paged.",
                 McpArgumentsContext.Default.ListTimersArguments, McpSchemas.TimerListView, openWorld: online, ListTimersAsync),
             Define("list_async", "List the chains of async calls",
-                "List the async calls of an open dump, as SOS's dumpasync prints them: every task on the heap that has not completed, joined into chains, each from the task it waits for to the calls that await it, and on to the outermost; each frame with its address, method table, type, method, state machine and state (<>1__state), task status and state flags, the awaiter it is suspended at and what that holds, and whether a root reaches it; a thread blocked in Task.Wait or .Result is a frame with the waiting thread; each method suspended in a call of .NET 11's runtime async, which has no state machine, is a frame before the call's task. Also every async method with calls in progress, counted by state and by whether its live calls can still go on, as rule DM0010's checks find: hung (nothing but calls that wait reaches what they wait for), unheld-lock (a SemaphoreSlim used as a lock that nothing that can run holds), only-static-fields (a source many calls share that only static fields reach), not-checked (timers, Task.WhenAny and others) or can-end; each chain also says what it waits for (a task or a ValueTask's source), its verdict and the root through which it can still be completed. wait lists only chains with calls of one verdict. The first call walks the whole heap, which takes a while on a large dump. Paged by chain, the longest first.",
+                "List the async calls of an open dump, as SOS's dumpasync prints them: every task on the heap that has not completed, joined into chains, each from the task it waits for to the calls that await it, and on to the outermost; each frame with its address, method table, type, method, state machine and state (<>1__state), task status and flags, the awaiter it is suspended at and what that holds, and whether a root reaches it; a thread blocked in Task.Wait or .Result is a frame with the waiting thread; each method that .NET 11's runtime async suspended is a frame before its call's task. Also every async method with calls in progress, counted by state and by whether its live calls can still go on, as rule DM0010's checks find: hung (nothing but calls that wait reaches what they wait for, or they await each other), unheld-lock (a lock that nothing that can run holds), unread-channel (a full channel that nothing that can run reads), only-static-fields (a source many calls share that only static fields reach), not-checked (timers and others) or can-end; each chain also says what it waits for (a task or a ValueTask's source), its verdict and the root through which it can still be completed. wait lists only chains with calls of one verdict. The first call walks the whole heap, which takes a while on a large dump. Paged by chain, the longest first.",
                 McpArgumentsContext.Default.ListAsyncArguments, McpSchemas.AsyncListView, openWorld: online, ListAsyncAsync),
             .. (settings.Rerun is null ? (ToolDefinition[])[] :
             [
                 Define("reproduce_exception", "Run an exception's frames again",
-                    "Run the program's own frames of an exception of an open dump again, each with the arguments, objects and static fields the dump holds, and tell whether a rerun throws the dump's exception again: the same class and message, from the same frames, at the same IL offset where the frame's code is unoptimized. Frames run innermost first until one throws it again; with fixed, every frame runs, and each that throws it again also runs with the fixed build, to tell whether the fix stops it. Unoptimized code (tier 0, or a module built for debugging) keeps every argument; optimized code keeps one only while the method needs it, so an argument of a class it lost is guessed from objects of that class near the frame (guessed, with the object's address, which may be wrong) and a frame that lost an argument of a struct or primitive type, or a method inlined into its caller, does not run. Each frame shows its code tier and why it did not run. The code runs in a sandbox, on Linux and Windows only: no network, no file writes outside an empty temporary folder and no other processes, with the real clock; elsewhere, or where the system allows no sandbox, nothing runs and the result says why. Each rerun runs up to timeLimitSeconds, and a frame up to 32 guesses, so a call can take minutes. Exception messages are withheld unless the user started the server with --include-exception-messages. Offered only when the user started the server with --allow-reproduce.",
+                    "Run the program's own frames of an exception of an open dump again, each with the arguments, objects and static fields the dump holds, and tell whether a rerun throws the dump's exception again: the same class and message, from the same frames, at the same IL offset where the frame's code is unoptimized. Frames run innermost first until one throws it again; with fixed, every frame runs, and each that throws it again also runs with the fixed build, to tell whether the fix stops it. Every argument of unoptimized code (tier 0, or a module built for debugging) can be read; of optimized code only one whose location the JIT compiler recorded, so any other argument of a class is guessed from objects of that class near the frame (guessed, with the object's address, which may be wrong) and a frame with such an argument of a struct or primitive type, or a method inlined into its caller, does not run. Each frame shows its code tier and why it did not run. The code runs in a sandbox, on Linux and Windows only: no network, no file writes outside an empty temporary folder and no other processes, with the real clock; elsewhere, or where the system allows no sandbox, nothing runs and the result says why. Each rerun runs up to timeLimitSeconds, and a frame up to 32 guesses, so a call can take minutes. Exception messages are withheld unless the user started the server with --include-exception-messages. Offered only when the user started the server with --allow-reproduce.",
                     McpArgumentsContext.Default.ReproduceExceptionArguments, McpSchemas.ReproductionView, openWorld: true, ReproduceExceptionAsync) with { RunsDumpCode = true },
             ]),
             Define("get_object", "Show an object",
@@ -295,41 +295,78 @@ internal sealed class DumpMinerTools : IAsyncDisposable
         AnalysisReport report = arguments is { Rules: null, MaxCost: RuleCost.Heap } && _hostReports?.Invoke(arguments.Handle) is { } shown
             ? shown
             : await AnalyzeAsync(arguments.Handle, new AnalyzeRequest { Rules = arguments.Rules, MaxCost = arguments.MaxCost }, call, cancellationToken).ConfigureAwait(false);
-        var redactor = Redactor();
-        var evidence = new OrderedDictionary<string, EvidenceSummary>(StringComparer.Ordinal);
-        foreach ((string id, Evidence item) in report.Evidence)
+        ToolResult whole = Overview(report, arguments.Handle, [.. report.Findings], report.Evidence);
+        if (IsReadAtOnce(whole))
         {
-            evidence.Add(id, new EvidenceSummary { Kind = KindOf(item), Title = item.Title });
+            return whole;
+        }
+
+        Finding[] findings = [.. ReportExcerpt.MostImportantFirst(report.Findings)];
+        return ReportExcerpt.Longest(
+            findings.Length,
+            most =>
+            {
+                Finding[] given = [.. findings.Take(most)];
+                HashSet<string> cited =
+                [
+                    .. given.SelectMany(f => ReportExcerpt.FirstEvidence(report, f.EvidenceIds).Concat(f.Message.Arguments.Select(static a => a.EvidenceId).OfType<string>())),
+                    .. report.Rules.SelectMany(r => ReportExcerpt.FirstEvidence(report, r.EvidenceIds)),
+                ];
+                return Overview(report, arguments.Handle, given, report.Evidence.Where(e => cited.Contains(e.Key)));
+            },
+            IsReadAtOnce);
+    }
+
+    // Clients give a model no more than about 25,000 tokens of a result, some 60,000 characters of JSON.
+    private const int MostReadAtOnce = 50_000;
+
+    private static bool IsReadAtOnce(ToolResult result) => result.Text.Length <= MostReadAtOnce;
+
+    private ToolResult Overview(AnalysisReport report, string handle, Finding[] findings, IEnumerable<KeyValuePair<string, Evidence>> evidence)
+    {
+        var redactor = Redactor();
+        var listed = new OrderedDictionary<string, EvidenceSummary>(StringComparer.Ordinal);
+        foreach ((string id, Evidence item) in evidence)
+        {
+            listed.Add(id, new EvidenceSummary { Kind = KindOf(item), Title = item.Title });
         }
 
         var document = new AnalysisOverview
         {
             SchemaVersion = report.SchemaVersion,
-            Handle = arguments.Handle,
+            Handle = handle,
             Status = report.Status,
             Verdict = redactor.Verdict(report),
-            Findings = [.. report.Findings.Select(f => redactor.Finding(f, report))],
+            Findings = [.. findings.Select(f => redactor.Finding(f, report))],
+            FindingsLeftOut = report.Findings.Count - findings.Length,
             Links = report.Links,
             Rules = [.. report.Rules.Select(redactor.Rule)],
-            Evidence = evidence,
+            Evidence = listed,
+            EvidenceLeftOut = report.Evidence.Count - listed.Count,
             Redactions = redactor.Redactions,
             Next = report.Verdict.FindingIds.Count > 0
-                ? [.. report.Verdict.FindingIds.Take(3).Select(id => Next("get_finding", arguments.Handle, $"See the evidence behind {id} before explaining it.", ("findingId", id)))]
+                ? [.. report.Verdict.FindingIds.Take(3).Select(id => Next("get_finding", handle, $"See the evidence behind {id} before explaining it.", ("findingId", id)))]
                 : report.Verdict.Kind is VerdictKind.NotAnalyzed
                     ? []
-                    : [Next("list_threads", arguments.Handle, "No finding explains the dump: see what every thread was doing.")],
+                    : [Next("list_threads", handle, "No finding explains the dump: see what every thread was doing.")],
         };
         return Success(document, McpJsonContext.Default.AnalysisOverview, redactor);
     }
 
     private async Task<ToolResult> GetFindingAsync(GetFindingArguments arguments, ToolCall call, CancellationToken cancellationToken)
     {
-        int maxFrames = arguments.MaxFrames;
         AnalysisReport report = await LatestReportAsync(arguments.Handle, call, cancellationToken).ConfigureAwait(false);
         Finding finding = report.Findings.FirstOrDefault(f => string.Equals(f.Id, arguments.FindingId, StringComparison.OrdinalIgnoreCase))
             ?? throw Unknown("finding", arguments.FindingId, report.Findings.Select(f => f.Id));
-        var redactor = Redactor();
         string[] cited = [.. finding.EvidenceIds.Concat(finding.Message.Arguments.Select(a => a.EvidenceId).OfType<string>()).Distinct(StringComparer.Ordinal)];
+        ToolResult whole = Detail(report, finding, cited, cited.Length, arguments);
+        return IsReadAtOnce(whole) ? whole : ReportExcerpt.Longest(cited.Length, alike => Detail(report, finding, cited, alike, arguments), IsReadAtOnce);
+    }
+
+    private ToolResult Detail(AnalysisReport report, Finding finding, string[] cited, int alike, GetFindingArguments arguments)
+    {
+        string[] given = ReportExcerpt.FirstEvidence(report, cited, alike);
+        var redactor = Redactor();
         CausalLink[] links = [.. report.Links.Where(l => l.From == finding.Id || l.To == finding.Id)];
         var document = new FindingDetail
         {
@@ -337,7 +374,8 @@ internal sealed class DumpMinerTools : IAsyncDisposable
             Handle = arguments.Handle,
             Finding = redactor.Finding(finding, report),
             Rule = redactor.Rule(report.Rules.First(r => r.RuleId == finding.RuleId)),
-            Evidence = Evidence(report, cited, maxFrames, redactor),
+            Evidence = Evidence(report, given, arguments.MaxFrames, redactor),
+            EvidenceLeftOut = cited.Length - given.Length,
             Links = links,
             Redactions = redactor.Redactions,
             Next =
@@ -1580,6 +1618,7 @@ internal sealed class DumpMinerTools : IAsyncDisposable
     private static AsyncWaitVerdict? GravestWait(IReadOnlyList<AsyncMethodGroup> methods) =>
         methods.Any(static m => m.Waits?.Hung > 0) ? AsyncWaitVerdict.Hung
         : methods.Any(static m => m.Waits?.UnheldLock > 0) ? AsyncWaitVerdict.UnheldLock
+        : methods.Any(static m => m.Waits?.UnreadChannel > 0) ? AsyncWaitVerdict.UnreadChannel
         : methods.Any(static m => m.Waits?.OnlyStaticFields > 0) ? AsyncWaitVerdict.OnlyStaticFields
         : null;
 

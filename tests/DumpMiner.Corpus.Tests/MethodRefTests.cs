@@ -25,7 +25,7 @@ public sealed class MethodRefTests
         using OpenDump dump = corpusCase.Open();
 
         List<ClrMethod> methods = [.. dump.Runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Select(static f => f.Method)
             .OfType<ClrMethod>()
             .DistinctBy(static m => m.MethodDesc)];

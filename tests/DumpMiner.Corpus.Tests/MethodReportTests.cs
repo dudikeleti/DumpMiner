@@ -22,6 +22,8 @@ public sealed class MethodReportTests
 {
     public static TheoryData<string> Cases => CorpusCase.Ids();
 
+    public static TheoryData<string> WebCases => [.. CorpusCase.IdsOf("aspnetcore-sync-over-async"), .. CorpusCase.IdsOf("http-clients-shared")];
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Every_stack_method_reads_with_the_il_of_its_module_file(string id)
@@ -31,7 +33,7 @@ public sealed class MethodReportTests
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         // A transition frame, such as a call into native code, names a method but its instruction pointer is elsewhere.
         List<(ClrMethod Method, ulong InstructionPointer)> frames = [.. runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null && f.InstructionPointer != 0)
             .Select(static f => (f.Method!, f.InstructionPointer))
             .DistinctBy(static f => f.Item1.MethodDesc)];
@@ -117,7 +119,7 @@ public sealed class MethodReportTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         List<(ClrMethod Method, ulong InstructionPointer)> frames = [.. runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Where(static f => f.Kind == ClrStackFrameKind.ManagedMethod && f.Method is not null && f.InstructionPointer != 0)
             .Select(static f => (f.Method!, f.InstructionPointer))
             .DistinctBy(static f => f.Item1.MethodDesc)];
@@ -180,6 +182,8 @@ public sealed class MethodReportTests
                     a => Assert.True(a is null || report.Code.Any(r => InRegion(r, Address(a)) || Address(a) == Address(r.Start) + (ulong)r.SizeBytes), $"{method.Name}: {a} is outside its code."));
                 Assert.Equal(clause.Kind == ExceptionClauseKind.Filter, clause.FilterStart is not null);
                 Assert.Equal(clause.Kind == ExceptionClauseKind.Catch, clause.CatchType is not null);
+                // A clause can say what it catches without a token, as those of an async method's precompiled wrapper do.
+                Assert.NotEqual("0x00000000", clause.CatchType);
             }
 
             // Clauses can outnumber those of the IL: since .NET 10 the JIT compiler inlines methods with clauses. Where
@@ -211,7 +215,6 @@ public sealed class MethodReportTests
                 mapped += native.Count;
                 traceable ??= $"{method.Signature} ({report.Compilation}, {report.ILToNative.Count(static e => e.ILOffset is not null)} of {report.ILToNative.Count} map entries lead to IL)";
             }
-
 
             expected += report.IL is { ExceptionClauses.Count: > 0 } && report.Compilation == MethodCompilation.Jit ? 1 : 0;
             clauses += native.Count;
@@ -298,6 +301,56 @@ public sealed class MethodReportTests
         Assert.True(located + read > 0, $"No method was checked: {noLayout} modules have no known layout, {noFile} no file of the same build on this machine.");
     }
 
+    // A generic method of the core library is compiled into the image of the library that uses it, and so is the stub that
+    // resumes an async method. A heap dump of Windows lacks the images.
+    [Theory]
+    [MemberData(nameof(WebCases))]
+    public void Code_that_was_compiled_into_the_image_of_another_module_is_read_from_its_file(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is taken out of a Linux core only.");
+        const ulong PageSize = 0x1000;
+        const int MostMethods = 40;
+        var corpusCase = CorpusCase.Load(id);
+        Dictionary<ulong, MethodReport> expected = [];
+        List<(ulong Start, ulong End)> pages = [];
+        using (DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
+            ClrModule[] modules = [.. runtime.EnumerateModules().Where(static m => m.ImageBase != 0 && File.Exists(m.Name))];
+            IEnumerable<ClrMethod> onStacks = runtime.Threads.SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames)).Select(static f => f.Method).OfType<ClrMethod>();
+            IEnumerable<ClrMethod> ofObjects = runtime.Heap.EnumerateObjects().Select(static o => o.Type).OfType<ClrType>().DistinctBy(static t => t.MethodTable).SelectMany(static t => t.Methods);
+            foreach (ClrMethod method in onStacks.Concat(ofObjects).DistinctBy(static m => m.MethodDesc))
+            {
+                if (expected.Count < MostMethods && modules.FirstOrDefault(m => method.NativeCode - m.ImageBase < m.Size) is { } holder && holder.Address != method.Type.Module.Address)
+                {
+                    MethodReport report = MethodReport.Read(session, method.MethodDesc);
+                    expected.Add(method.MethodDesc, report);
+                    pages.AddRange(report.Code.Select(r => (Address(r.Start) / PageSize * PageSize, (Address(r.Start) + r.SizeBytes + PageSize - 1) / PageSize * PageSize)));
+                }
+            }
+        }
+
+        Assert.NotEmpty(expected);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy);
+            DumpMemory.Hide(copy, pages.Distinct());
+            using DumpSession session = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+            foreach ((ulong method, MethodReport whole) in expected)
+            {
+                MethodReport report = MethodReport.Read(session, method);
+                Assert.Null(report.DisassemblyNote);
+                Assert.NotEqual(ModuleFileSource.Dump, report.Disassembly!.Source);
+                Assert.Equal(whole.Disassembly!.Instructions.Select(static i => (i.Address, i.Bytes)), report.Disassembly.Instructions.Select(static i => (i.Address, i.Bytes)));
+            }
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void Every_stack_method_disassembles_into_its_whole_code(string id)
@@ -306,7 +359,7 @@ public sealed class MethodReportTests
         using DumpSession session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         ClrMethod[] methods = [.. runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace().Take(ClrMapping.MaxFrames))
+            .SelectMany(static t => ThreadWalk.Frames(t).Take(ClrMapping.MaxFrames))
             .Where(static f => f.Method is not null && f.InstructionPointer != 0)
             .Select(static f => f.Method!)
             .DistinctBy(static m => m.MethodDesc)];
@@ -314,9 +367,15 @@ public sealed class MethodReportTests
         bool decodable = session.Target.DataReader.Architecture is Architecture.X64 or Architecture.X86;
 
         int decoded = 0;
+        List<string> notDecoded = [];
         foreach (ClrMethod method in methods)
         {
             MethodReport report = MethodReport.Read(session, method.MethodDesc);
+            if (report.Disassembly is null)
+            {
+                notDecoded.Add($"{ClrMapping.MethodName(method)}: {report.CodeNote} {report.DisassemblyNote}");
+            }
+
             if (report.Code.Count == 0)
             {
                 // A transition frame's method can have no code of its own; codeNote says why.
@@ -337,6 +396,10 @@ public sealed class MethodReportTests
             {
                 // Only code the dump lacks, with no same build of its module at hand, goes undecoded.
                 Assert.StartsWith("The dump lacks the method's native code", report.DisassemblyNote, StringComparison.Ordinal);
+                Assert.Contains(report.Code, r => session.Target.DataReader.Read(Address(r.Start), new byte[r.SizeBytes]) != (int)r.SizeBytes);
+                Assert.False(
+                    !corpusCase.IsNetFramework && method.CompilationType == MethodCompilationType.Ngen && File.Exists(method.Type.Module.Name),
+                    $"{ClrMapping.MethodName(method)} was compiled ahead of time, and its file is here.");
                 continue;
             }
 
@@ -363,7 +426,9 @@ public sealed class MethodReportTests
             Assert.All(report.ILToNative.Where(static e => e.Start != e.End), e => Assert.Contains(e.Start, starts));
         }
 
-        Assert.True(!decodable || decoded > 0, "No method on the stacks was disassembled.");
+        // A heap dump of Windows has only the code around some frames, so when the JIT compiler wrote the code of all of them,
+        // there can be none to decode.
+        Assert.True(!decodable || decoded > 0 || OperatingSystem.IsWindows(), $"No method on the stacks was disassembled:\n{string.Join('\n', notDecoded)}");
     }
 
     [Theory]
@@ -376,7 +441,7 @@ public sealed class MethodReportTests
         ClrRuntime runtime = Assert.IsType<ClrRuntime>(session.Runtime);
         Assert.SkipUnless(session.Target.DataReader.Architecture is Architecture.X64 or Architecture.X86, "Native code of this processor is not disassembled yet.");
         ClrMethod transfer = runtime.Threads
-            .SelectMany(static t => t.EnumerateStackTrace())
+            .SelectMany(static t => ThreadWalk.Frames(t))
             .Select(static f => f.Method)
             .First(static m => m?.Name == "Transfer" && m.Type.DisplayName?.EndsWith(".Ledger", StringComparison.Ordinal) == true)!;
 

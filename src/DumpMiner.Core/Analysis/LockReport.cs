@@ -26,13 +26,15 @@ public sealed record LockReport
 
     /// <summary>
     /// Complete when the locks were read and every runtime in the dump was opened; partial when they were read but
-    /// another runtime could not be opened; failed when they could not be read, with <see cref="ReasonCode"/> saying why.
+    /// another runtime could not be opened, or a damaged dump lost what some threads run or wait for; failed when they
+    /// could not be read, with <see cref="ReasonCode"/> saying why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
     /// <summary>
     /// Why the locks were not read: <c>no-runtime</c>, or <c>heap-not-in-dump</c> when the dump lacks the objects a lock
-    /// and its owner are read from; null when they were read.
+    /// and its owner are read from; or <c>dump-damaged</c> when they were read, but a thread that waits for one can be
+    /// missing; null when they were read.
     /// </summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
@@ -75,10 +77,9 @@ public sealed record LockReport
         ArgumentNullException.ThrowIfNull(session);
         DumpSummary dump = session.Summary with { SymbolNotes = session.SymbolNotes };
         OutcomeReason? shortfall = RetainedAnalysis.Shortfall(session);
-        // The locks read what each thread is doing, which names no frame.
-        LockTable? table = shortfall is null && session.Runtime is { } runtime
-            ? new LockTable(runtime, new ThreadStacks(runtime, dac: null, cancellationToken).Activities, cancellationToken)
-            : null;
+        ThreadStacks? stacks = shortfall is null && session.Runtime is { } read ? new ThreadStacks(read, session.Dac, cancellationToken, hasHeap: true) : null;
+        LockTable? table = stacks is null ? null : new LockTable(session.Runtime!, session.Dac, stacks.Activities, cancellationToken);
+        shortfall ??= table!.MissesWaits(stacks!) ? OutcomeReason.DumpDamaged : null;
         SyncBlockTable? syncBlocks = table is null ? null : SyncBlockTable.Read(session);
         LockEntry[] locks = [.. table?.Locks.Select(l => l.ToEntry() with { State = LockState.Of(session.Runtime!, syncBlocks!, l) }) ?? []];
         ThreadRef[] unknown = [.. table?.UnknownWaiters.Select(ClrMapping.Thread) ?? []];
@@ -87,7 +88,7 @@ public sealed record LockReport
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = dump,
-            Status = RetainedAnalysis.StatusOf(dump, measured: table is not null),
+            Status = RetainedAnalysis.StatusOf(dump, shortfall),
             ReasonCode = shortfall,
             Waiting = locks.Sum(l => l.Waiters.Count) + unknown.Length,
             Locks = new LockEntryList(locks.Length, 0, false, locks),

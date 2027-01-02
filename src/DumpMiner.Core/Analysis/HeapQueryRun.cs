@@ -141,8 +141,8 @@ internal sealed class HeapQueryRun : IDisposable
         var writer = new ValueWriter(_heap, _reader.Objects, options.MaxTextLength, options.WithholdText);
         return ReportOf(_dump, query, _heapTotals, _totalMs) with
         {
-            Status = RetainedAnalysis.StatusOf(_dump, measured: true),
-            ReasonCode = null,
+            Status = RetainedAnalysis.StatusOf(_dump, _graph.Shortfall),
+            ReasonCode = _graph.Shortfall,
             Result = new HeapQueryResult
             {
                 Examined = _examined,

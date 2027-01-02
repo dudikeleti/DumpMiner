@@ -254,7 +254,9 @@ public sealed class ThreadPoolStateTests
         // until the finalizer of its thread-local state runs; that state, found here by a walk of the whole heap, names the
         // thread that made the queue.
         WorkQueue[] local = [.. state.Queues!.Queues.Where(q => q.Kind == WorkQueueKind.Local)];
-        Dictionary<ulong, int>? makers = local.Any(q => q.Owner is null) ? QueueMakers(dump.Runtime) : null;
+        Dictionary<ulong, (int Id, ulong Native)> makers = QueueMakers(dump.Runtime);
+        HashSet<ulong> alive = [.. dump.Runtime.Threads.Where(static t => t.IsAlive).Select(static t => t.Address)];
+        Assert.Empty(makers.Where(m => alive.Contains(m.Value.Native)).Select(static m => m.Key).Except(local.Select(static q => q.Queue.Address)));
         Assert.All(local, q =>
         {
             if (q.Owner is { } owner)
@@ -264,26 +266,26 @@ public sealed class ThreadPoolStateTests
                 return;
             }
 
-            Assert.True(makers!.TryGetValue(q.Queue.Address, out int maker), $"No thread-local state of the pool holds the queue at {q.Queue.Address:x}.");
-            Assert.Equal(maker, q.ExitedOwner);
-            Assert.DoesNotContain(dump.Runtime.Threads, t => t.IsAlive && t.ManagedThreadId == maker);
+            Assert.True(makers.TryGetValue(q.Queue.Address, out var maker), $"No thread-local state of the pool holds the queue at {q.Queue.Address:x}.");
+            Assert.Equal(maker.Id, q.ExitedOwner);
+            Assert.DoesNotContain(dump.Runtime.Threads, t => t.IsAlive && t.ManagedThreadId == maker.Id);
         });
         Assert.Equal(local.Length, local.Select(q => (q.Owner?.Address, q.ExitedOwner)).Distinct().Count());
         Assert.Equal(local.Select((_, i) => i), local.Select(q => q.Index));
     }
 
-    // The managed ID of the thread that made each local queue, by the queue's address, from every object of the pool's
-    // thread-local state on the heap.
-    private static Dictionary<ulong, int> QueueMakers(ClrRuntime runtime)
+    // The managed ID and the runtime's thread of the one that made each local queue, by the queue's address, from every
+    // object of the pool's thread-local state on the heap.
+    private static Dictionary<ulong, (int Id, ulong Native)> QueueMakers(ClrRuntime runtime)
     {
-        Dictionary<ulong, int> makers = [];
+        Dictionary<ulong, (int, ulong)> makers = [];
         foreach (ClrObject state in runtime.Heap.EnumerateObjects().Where(o => o.Type?.DisplayName == "System.Threading.ThreadPoolWorkQueueThreadLocals"))
         {
             ClrObject queue = state.ReadObjectField("workStealingQueue");
             ClrObject thread = state.ReadObjectField("currentThread");
             if (!queue.IsNull && !thread.IsNull)
             {
-                makers.Add(queue.Address, thread.ReadField<int>("_managedThreadId"));
+                makers.Add(queue.Address, (thread.ReadField<int>("_managedThreadId"), thread.ReadField<nuint>("_DONT_USE_InternalThread")));
             }
         }
 
@@ -311,7 +313,7 @@ public sealed class ThreadPoolStateTests
         Assert.InRange(unwalked.Length, 0, 1);
         ulong[] returns =
         [
-            .. workers.Except(unwalked).SelectMany(w => w.Thread.EnumerateStackTrace())
+            .. workers.Except(unwalked).SelectMany(w => ThreadWalk.Frames(w.Thread))
                 .Where(f => f.Method is { } method && OpenDump.SourceName(method) == blockingMethod)
                 .Select(f => f.InstructionPointer).Distinct(),
         ];
@@ -322,6 +324,12 @@ public sealed class ThreadPoolStateTests
         Assert.InRange(blocked, state.Counters!.ActiveWorkerThreads - WorkersBeingStarted(dump), state.Counters.ActiveWorkerThreads);
         Assert.Equal(corpusCase.Facts["queuedWorkItems"]!.GetValue<int>(), state.Queues!.Count + blocked);
         QueuedWorkItem[] items = [.. state.Queues.Items];
+        if (items.Length == 0)
+        {
+            // On a machine with many processors the pool can have a worker for each request by then.
+            return;
+        }
+
         Assert.All(items, item => Assert.Equal(WorkQueueKind.Global, item.Queue.Kind));
         WorkItemCallback[] callbacks = [.. items.Select(i => i.Callback)];
         Assert.All(callbacks, c => Assert.Equal(WorkItemKind.Callback, c.Kind));

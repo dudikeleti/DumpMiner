@@ -28,11 +28,12 @@ public sealed record AsyncReport
 
     /// <summary>
     /// Complete when the heap was read and every runtime in the dump was opened; partial when another runtime could not
-    /// be opened; failed when the heap was not read, with <see cref="ReasonCode"/> saying why.
+    /// be opened, or a damaged dump lost part of the heap, so calls can be missing; failed when the heap was not read.
+    /// <see cref="ReasonCode"/> says why.
     /// </summary>
     public required AnalysisStatus Status { get; init; }
 
-    /// <summary>Why the heap was not read, such as <c>heap-not-in-dump</c>; null when it was.</summary>
+    /// <summary>Why the heap was not read, such as <c>heap-not-in-dump</c>, or <c>dump-damaged</c> when a damaged dump lost part of it; null when all of it was.</summary>
     public required OutcomeReason? ReasonCode { get; init; }
 
     /// <summary>The tasks on the heap that have not completed, live or garbage, by kind.</summary>
@@ -97,12 +98,13 @@ public sealed record AsyncCounts(int Tasks, int StateMachines, int Live, int Cha
 public sealed record AsyncMethodGroup(string Method, string StateMachineType, int Count, int Live, IReadOnlyList<AsyncStateCount> States, AsyncWaitCounts? Waits);
 
 /// <summary>Live calls of an async method by <see cref="AsyncWaitVerdict"/>; they add up to the calls a root reaches.</summary>
-/// <param name="Hung">Calls that wait forever: nothing but calls that wait can reach what they wait for.</param>
+/// <param name="Hung">Calls that wait forever: nothing but calls that wait can reach what they wait for, or they await each other in a circle.</param>
 /// <param name="UnheldLock">Calls that wait for a <c>SemaphoreSlim</c> used as a lock that no call or thread that can still run holds.</param>
 /// <param name="OnlyStaticFields">Calls that wait, with many others, for the task of a <c>TaskCompletionSource</c> that only the program's static fields reach.</param>
 /// <param name="NotChecked">Calls the checks do not decide, as <see cref="AsyncWaitVerdict.NotChecked"/> says.</param>
 /// <param name="CanEnd">Calls whose wait can still end: code that does not wait reaches what they wait for.</param>
-public sealed record AsyncWaitCounts(int Hung, int UnheldLock, int OnlyStaticFields, int NotChecked, int CanEnd);
+/// <param name="UnreadChannel">Calls that wait to write to a full channel that nothing which can still run reads; 0 in a document of a version before 1.3.</param>
+public sealed record AsyncWaitCounts(int Hung, int UnheldLock, int OnlyStaticFields, int NotChecked, int CanEnd, int UnreadChannel = 0);
 
 /// <summary>
 /// Whether a call of an async method can still go on, by the checks of rule DM0010 (async hang), with no limit on how
@@ -117,7 +119,8 @@ public enum AsyncWaitVerdict
 
     /// <summary>
     /// It waits forever: it waits for the task of a <c>TaskCompletionSource</c>, a <c>SemaphoreSlim</c> wait or a task
-    /// that was never started, which nothing but calls that wait can reach, so no code can complete it.
+    /// that was never started, which nothing but calls that wait can reach, so no code can complete it; for calls that
+    /// await each other in a circle; or for the application to have started, which its host signals only once they return.
     /// </summary>
     Hung,
 
@@ -127,6 +130,12 @@ public enum AsyncWaitVerdict
     /// forever unless code that reaches the lock through a static field releases it.
     /// </summary>
     UnheldLock,
+
+    /// <summary>
+    /// It waits to write to a full channel that no async call, thread or timer that can still run reads: it waits forever
+    /// unless code that did not run when the dump was taken reads the channel.
+    /// </summary>
+    UnreadChannel,
 
     /// <summary>
     /// It waits for the task of a <c>TaskCompletionSource</c> that at least 10 calls share, as calls share a gate, and
@@ -169,6 +178,19 @@ public enum AsyncWaitKind
     /// or of a socket: whoever ends the operation completes it.
     /// </summary>
     ValueTaskSource,
+
+    /// <summary>
+    /// The task of a call that waits, itself or through others, for the call that awaits it: the calls await each other in a
+    /// circle, so none can complete.
+    /// </summary>
+    Circle,
+
+    /// <summary>
+    /// What a callback of <c>IHostApplicationLifetime.ApplicationStarted</c> completes, or that token itself ends, for a call
+    /// that the host waits for before it signals that the application has started, as in <c>StartAsync</c> of a hosted
+    /// service: the two wait for each other.
+    /// </summary>
+    ApplicationStart,
 }
 
 /// <summary>
@@ -191,7 +213,10 @@ public sealed record AsyncChainWait
     /// </summary>
     public required PathRoot? ReachedFrom { get; init; }
 
-    /// <summary>For a lock's wait, the field that holds the lock, as <c>Namespace.Type.Field</c>; null otherwise.</summary>
+    /// <summary>
+    /// The field that holds the lock, or the full channel that nothing reads, as <c>Namespace.Type.Field</c>; null for other
+    /// waits, and for a channel that no field of the program holds.
+    /// </summary>
     public required string? Field { get; init; }
 }
 
@@ -623,11 +648,11 @@ public sealed class AsyncSnapshot
         }
 
         ClrRuntime runtime = session.Runtime!;
-        var instances = new HeapInstances(runtime.Heap, cancellationToken);
+        var instances = new HeapInstances(runtime.Heap, pastFailures: true, cancellationToken);
         Dictionary<ulong, HeapRoot> roots = [];
         var graph = new HeapGraph(
             runtime, cancellationToken, collect: static type => ClrTasks.IsTask(type) || ClrTasks.IsRuntimeAsyncContinuation(type),
-            collected: (address, _, _, root) => roots.TryAdd(address, root));
+            collected: (address, _, _, root) => roots.TryAdd(address, root), session: session);
 
         // The nodes: tasks that have not completed, as SOS's dumpasync takes them without --completed.
         Dictionary<ulong, ClrObject> pending = [];
@@ -733,7 +758,8 @@ public sealed class AsyncSnapshot
         ulong[] waits = [.. leaves.Values.Where(static l => LeafKind(l) == AsyncFrameKind.BlockingWait).Select(static l => l.Address)];
         Dictionary<ulong, ClrThread> waiters = waits.Length > 0 ? Waiters(runtime, waits, cancellationToken) : [];
         List<string> notes = [];
-        AsyncWaitVerdicts? verdicts = Verdicts(session, dump, runtime, graph, instances, runtimeAsync, notes, cancellationToken);
+        HeapDamage? damage = HeapDamage.Of(runtime.Heap, instances, graph.LostStacks, () => graph);
+        AsyncWaitVerdicts? verdicts = Verdicts(session, dump, runtime, graph, instances, damage, runtimeAsync, notes, cancellationToken);
         var frames = new Dictionary<ulong, AsyncFrame>();
         AsyncFrame FrameOf(ulong address, int depth, bool repeated = false)
         {
@@ -754,7 +780,28 @@ public sealed class AsyncSnapshot
 
         List<(AsyncChain, bool)> chains = [];
         bool cut = false;
+        List<List<ulong>> circles = Circles.Find(continuations.Keys, address => continuations.TryGetValue(address, out List<ulong>? next) ? next : [], cancellationToken);
+        HashSet<ulong>? listed = circles.Count > 0 ? [] : null;
         foreach (ulong start in pending.Keys.Concat(leaves.Keys).Concat(suspended.Keys).Where(a => !continuing.Contains(a)).Order())
+        {
+            AddChain(start);
+        }
+
+        // Tasks that continue each other in a circle have none that starts their chain, so it starts at the call with the
+        // lowest address, unless another chain led to them. SOS lists no such chain, so these come last, and the others
+        // keep the numbers SOS gives them.
+        foreach (List<ulong> circle in circles)
+        {
+            if (!circle.Exists(listed!.Contains))
+            {
+                AddChain(circle.Where(IsCall).DefaultIfEmpty(circle[0]).Min());
+            }
+        }
+
+        bool IsCall(ulong address) => pending.TryGetValue(address, out ClrObject task) && task.Type is { DisplayName: { } name } type &&
+            (ClrTasks.IsRuntimeAsyncTask(type) || ClrTasks.StateMachineType(name) is not null);
+
+        void AddChain(ulong start)
         {
             cancellationToken.ThrowIfCancellationRequested();
             List<AsyncFrame> chain = [];
@@ -795,6 +842,7 @@ public sealed class AsyncSnapshot
             chains.Add((
                 new AsyncChain { Number = chains.Count + 1, FrameCount = chain.Count, Frames = chain, Rooted = firstLive is not null, Root = root, Wait = wait },
                 chain.Any(IsAsyncMethod)));
+            listed?.UnionWith(seen);
         }
 
         if (cut)
@@ -802,7 +850,6 @@ public sealed class AsyncSnapshot
             notes.Add($"A chain longer than {MaxFrames:N0} frames lists its first {MaxFrames:N0}.");
         }
 
-        // A task that only continues others, in a cycle, starts no chain: a damaged dump.
         int unnamed = suspended.Values.Count(static m => m.Name is null);
         if (unnamed > 0)
         {
@@ -836,14 +883,20 @@ public sealed class AsyncSnapshot
         {
             RuntimeAsyncMethods = suspended.Values.Count(static m => m.IsAsync),
         };
-        return new AsyncSnapshot(dump, null, counts, methods, chains, notes);
+        return new AsyncSnapshot(dump, damage is null ? null : OutcomeReason.DumpDamaged, counts, methods, chains, notes);
     }
 
     // Whether each wait can still end, by the checks of DM0010 on the heap graph and instances already read.
     private static AsyncWaitVerdicts? Verdicts(
-        DumpSession session, DumpSummary dump, ClrRuntime runtime, HeapGraph graph, HeapInstances instances, RuntimeAsyncCalls runtimeAsync, List<string> notes,
-        CancellationToken cancellationToken)
+        DumpSession session, DumpSummary dump, ClrRuntime runtime, HeapGraph graph, HeapInstances instances, HeapDamage? damage, RuntimeAsyncCalls runtimeAsync,
+        List<string> notes, CancellationToken cancellationToken)
     {
+        if (damage is not null)
+        {
+            notes.Add($"Whether each call can still go on was not checked, because {damage}: one of them can be what would end a wait.");
+            return null;
+        }
+
         using var state = new AnalysisState(dump, runtime, cancellationToken) { Session = session, Heap = graph, Instances = instances, RuntimeAsync = runtimeAsync };
         var rule = new AsyncHangRule();
         var context = new RuleContext(state, rule.Descriptor);
@@ -867,7 +920,7 @@ public sealed class AsyncSnapshot
 
     private static AsyncWaitCounts WaitCounts(IEnumerable<AsyncFrame> calls)
     {
-        Span<int> counts = stackalloc int[5];
+        Span<int> counts = stackalloc int[6];
         foreach (AsyncFrame call in calls)
         {
             if (call.Wait is { } wait and >= AsyncWaitVerdict.Hung)
@@ -877,7 +930,7 @@ public sealed class AsyncSnapshot
         }
 
         return new AsyncWaitCounts(counts[(int)AsyncWaitVerdict.Hung], counts[(int)AsyncWaitVerdict.UnheldLock], counts[(int)AsyncWaitVerdict.OnlyStaticFields],
-            counts[(int)AsyncWaitVerdict.NotChecked], counts[(int)AsyncWaitVerdict.CanEnd]);
+            counts[(int)AsyncWaitVerdict.NotChecked], counts[(int)AsyncWaitVerdict.CanEnd], counts[(int)AsyncWaitVerdict.UnreadChannel]);
     }
 
     /// <summary>The report of these chains with <paramref name="options"/>.</summary>
@@ -898,13 +951,13 @@ public sealed class AsyncSnapshot
         ];
         int skip = Math.Min(options.Skip, kept.Count);
         int count = options.Top == 0 ? kept.Count - skip : Math.Min(options.Top, kept.Count - skip);
-        bool read = _reason is null;
+        bool read = RetainedAnalysis.IsMeasured(_reason);
         return new AsyncReport
         {
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = _dump,
-            Status = RetainedAnalysis.StatusOf(_dump, measured: read),
+            Status = RetainedAnalysis.StatusOf(_dump, _reason),
             ReasonCode = _reason,
             Counts = _counts,
             Methods = _methods,
@@ -990,7 +1043,7 @@ public sealed class AsyncSnapshot
                 continue;
             }
 
-            foreach (ClrStackRoot root in thread.EnumerateStackRoots())
+            foreach (ClrStackRoot root in ThreadWalk.Roots(thread))
             {
                 if (wanted.Contains(root.Object.Address))
                 {

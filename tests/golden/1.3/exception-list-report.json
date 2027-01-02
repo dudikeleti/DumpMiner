@@ -83,6 +83,7 @@
           "instructionPointer": "0x7f55c94f5077"
         },
         "frameCount": 4,
+        "keptThrowSite": null,
         "innerException": null
       },
       {
@@ -95,6 +96,7 @@
         "thread": null,
         "throwSite": null,
         "frameCount": 0,
+        "keptThrowSite": null,
         "innerException": null
       }
     ]

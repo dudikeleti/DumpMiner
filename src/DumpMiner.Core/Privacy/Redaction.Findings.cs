@@ -161,7 +161,7 @@ public static partial class Redaction
 
     private static bool QuotesExpression(MessageArgument argument, IReadOnlyDictionary<string, Evidence> evidence) =>
         argument.EvidenceId is { } id && evidence.TryGetValue(id, out Evidence? cited) && cited is ExceptionEvidence exception
-        && exception.Exception.FaultingValue?.Expression == argument.Text;
+        && exception.Exception.Chain().Any(e => e.FaultingValue?.Expression == argument.Text);
 
     // As ILNames.Quote writes one: a quote or a backslash inside it has a backslash before it.
     [GeneratedRegex(@"""(?:[^""\\]|\\.)*""", RegexOptions.CultureInvariant)]

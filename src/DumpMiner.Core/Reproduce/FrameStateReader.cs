@@ -80,7 +80,7 @@ internal sealed class FrameStateReader
     {
         CrashRecord crash = CrashRecord.Read(session.Summary.Path);
         return [.. runtime.Threads
-            .Where(t => t.IsAlive && t.CurrentException is not null)
+            .Where(t => t.IsAlive && t.LastThrown is not null)
             .OrderBy(t => crash.Kind is CrashRecordKind.Signal or CrashRecordKind.Exception && t.OSThreadId == crash.OSThreadId ? 0 : 1)
             .ThenBy(t => t.ManagedThreadId)];
     }
@@ -94,7 +94,7 @@ internal sealed class FrameStateReader
     internal static Result Read(DumpSession session, ClrThread thread, string? programFolder, string imageFolder, CancellationToken cancellationToken)
     {
         ClrRuntime runtime = session.Runtime ?? throw new InvalidOperationException("No runtime was opened.");
-        ClrException exception = thread.CurrentException ?? throw new InvalidOperationException("The thread has no exception.");
+        ClrException exception = thread.LastThrown ?? throw new InvalidOperationException("The thread has no exception.");
         return new FrameStateReader(session, runtime).Read(thread, exception, programFolder, imageFolder, cancellationToken);
     }
 
@@ -111,7 +111,7 @@ internal sealed class FrameStateReader
             _notes.Add("The runtime's data access library could not walk the thread's stack, so no arguments were read. Arguments are read from x64 dumps only.");
         }
 
-        ClrStackFrame[] trace = [.. exception.StackTrace];
+        ClrStackFrame[] trace = [.. ExceptionStack.Frames(exception)];
         List<StateFrame> frames = [];
         List<ReadFrame> program = [];
         for (int i = 0; i < trace.Length; i++)
@@ -215,8 +215,8 @@ internal sealed class FrameStateReader
                 continue;
             }
 
-            // Optimized code keeps an argument only while it needs it, but its value often stays where the frame or the
-            // methods it called left it: in a stack slot, or in a register a callee saved on the stack.
+            // The JIT compiler records few locations of arguments in optimized code, but the value often stays where the
+            // frame or the methods it called left it: in a stack slot, or in a register a callee saved on the stack.
             List<string>? candidates = null;
             if (declared is not null && FindType(declared) is { IsObjectReference: true } && !(parameter < 0 && method.Type is { IsValueType: true }))
             {
@@ -274,7 +274,7 @@ internal sealed class FrameStateReader
         }
 
         Dictionary<string, List<ulong>> byClass = _heapSearches.Select(s => s.Declared).Distinct(StringComparer.Ordinal).ToDictionary(n => n, _ => new List<ulong>(), StringComparer.Ordinal);
-        foreach (ClrObject obj in _heap.EnumerateObjects())
+        foreach (ClrObject obj in _heap.EnumerateObjects(carefully: true))
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (obj.Type is not { IsString: false, IsArray: false } type)
@@ -403,7 +403,7 @@ internal sealed class FrameStateReader
                     continue;
                 }
 
-                foreach (ClrStaticField field in type.StaticFields)
+                foreach (ClrStaticField field in StaticStorage.Of(_runtime).IsKnown(type) ? type.StaticFields : [])
                 {
                     if (field.Name is not { } name || !field.IsInitialized(domain))
                     {
@@ -514,7 +514,7 @@ internal sealed class FrameStateReader
         }
 
         // The size of a primitive element is the array's component size, not the size of the element's boxed class.
-        ulong first = array.Address + (ulong)(2 * _memory.PointerSize);
+        ulong first = array.Address + type.ElementsOffset;
         var elements = new StateValue?[array.Length];
         for (int i = 0; i < elements.Length; i++)
         {

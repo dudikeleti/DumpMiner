@@ -265,7 +265,7 @@ internal sealed class FieldComparer : IDisposable
 
         long without = 0;
         Span<byte> part = new byte[Math.Min(count, CancellationInterval) * width];
-        ulong at = arrayType.GetArrayElementAddress(array, 0);
+        ulong at = array + arrayType.ElementsOffset;
         for (int read = 0; read < count;)
         {
             _cancellationToken.ThrowIfCancellationRequested();
@@ -292,7 +292,8 @@ internal sealed class FieldComparer : IDisposable
         return value.Form switch
         {
             ValueForm.Unreadable or ValueForm.Absent => FieldState.NotRead,
-            ValueForm.Null => FieldState.Missing,
+            // A field without a number, such as that of a box or of a nullable number, does not have 0 in it.
+            ValueForm.Null => field.Missing == MissingValue.Null ? FieldState.Missing : FieldState.Present,
             _ => field.Missing == MissingValue.Zero && value.IsNumber && value.ToDouble() == 0 ? FieldState.Missing : FieldState.Present,
         };
     }

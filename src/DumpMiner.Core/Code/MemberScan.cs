@@ -89,8 +89,8 @@ internal sealed class MemberScan
     /// </summary>
     public bool IsOwner(string type) => _owners.Contains(Definition(type));
 
-    // The name of a type without what stands for its type parameters.
-    private static string Definition(string type) => type.IndexOf('<', StringComparison.Ordinal) is > 0 and var arguments ? type[..arguments] : type;
+    /// <summary>The name of a type without what stands for its type parameters.</summary>
+    public static string Definition(string type) => type.IndexOf('<', StringComparison.Ordinal) is > 0 and var arguments ? type[..arguments] : type;
 
     /// <summary>Whether a module is the program's own or a library's, and not a part of .NET.</summary>
     public static bool IsProgram(ClrModule module) => RuleSupport.IsProgramFrame("Program.Main", CodeTarget.FileName(module));
@@ -206,7 +206,8 @@ internal sealed class MemberScan
         }
     }
 
-    private static unsafe ReadOnlySpan<byte> Body(PEReader file, int address)
+    /// <summary>The IL at an address of a module's file; empty when it is damaged.</summary>
+    public static unsafe ReadOnlySpan<byte> Body(PEReader file, int address)
     {
         try
         {

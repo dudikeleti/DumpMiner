@@ -43,6 +43,7 @@ jobs:
             objects-seconds: 90
             objects-mb: 1500
             holders-mb: 5000
+            idle-mb: 2500
           # Every item has several referrers, as in a production cache: the dominator computation covers most of the heap.
           - scenario: large-cache
             heap-gb: 4
@@ -55,6 +56,7 @@ jobs:
             objects-seconds: 90
             objects-mb: 1500
             holders-mb: 10000
+            idle-mb: 3500
 
     steps:
       - name: Check out
@@ -107,6 +109,13 @@ jobs:
             -- dotnet "$DUMPMINER_CLI" objects "$dump" --type "${{ matrix.type }}" --top 5 --json --offline
           measure --name eval --stdout "$BIG/out/eval.txt" --max-seconds ${{ matrix.analyze-seconds }} --max-private-mb ${{ matrix.analyze-mb }} \
             -- dotnet "$DUMPMINER_CLI" eval "$BIG/corpus" --json --output "$BIG/out/evaluation.json" --markdown-output "$BIG/out/evaluation.md" --offline
+
+      # What the engine of an open dump keeps while the desktop app or an AI agent waits for its user.
+      - name: Wait
+        run: |
+          export TMPDIR="$BIG/tmp"
+          python3 .github/scripts/big_dumps.py idle --name "wait after analyze" --results "$BIG/results.jsonl" --dump "$(ls "$BIG"/corpus/*/dump.dmp)" --max-private-mb ${{ matrix.idle-mb }} \
+            -- dotnet "$DUMPMINER_CLI" engine
 
       # A field of every object of a type, a group for each object, and every object of the heap with what holds it.
       - name: Query

@@ -19,12 +19,7 @@ internal static class CliRunner
     }
 
     /// <summary>A file of a case of the generated corpus; the test is skipped when there is no corpus.</summary>
-    public static string CorpusDump(string corpusCase, string file = "dump.dmp")
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, corpusCase, file);
-    }
+    public static string CorpusDump(string corpusCase, string file = "dump.dmp") => CorpusFolder.File(corpusCase, file);
 
     /// <summary>The object paths that one rule cites in its analysis of a dump.</summary>
     public static ObjectPathEvidence[] CitedPaths(string dump, string rule)

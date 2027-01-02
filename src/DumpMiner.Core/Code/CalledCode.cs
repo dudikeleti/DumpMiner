@@ -119,15 +119,9 @@ internal sealed class CalledCode(CodeReader code, MemberTarget target, MemberSca
         string prefix = $"<{reader.GetString(definition.Name)}>d";
         foreach (TypeDefinitionHandle nested in reader.GetTypeDefinition(definition.GetDeclaringType()).GetNestedTypes())
         {
-            if (reader.StringComparer.StartsWith(reader.GetTypeDefinition(nested).Name, prefix))
+            if (reader.StringComparer.StartsWith(reader.GetTypeDefinition(nested).Name, prefix) && code.OfStateMachine(module, reader, nested) is { } machine)
             {
-                foreach (MethodDefinitionHandle part in reader.GetTypeDefinition(nested).GetMethods())
-                {
-                    if (reader.StringComparer.Equals(reader.GetMethodDefinition(part).Name, "MoveNext"))
-                    {
-                        return code.Defined(module, reader, part);
-                    }
-                }
+                return machine;
             }
         }
 

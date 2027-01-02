@@ -1,6 +1,7 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json.Serialization;
 using DumpMiner.Dumps;
@@ -172,7 +173,7 @@ public sealed record MethodReport
             };
         }
 
-        (ClrMethod method, MethodFoundBy foundBy) = runtime.GetMethodByHandle(address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
+        (ClrMethod method, MethodFoundBy foundBy) = ClrCode.MethodDescribedAt(runtime, address) is { } byHandle ? (byHandle, MethodFoundBy.MethodDesc)
             : ClrCode.MethodAt(runtime, address) is { } byCode ? (byCode, MethodFoundBy.InstructionPointer)
             : throw UnknownMethodException.At(session, address);
         (MethodIL? il, string? ilNote, byte[]? body) = MethodBodyReader.ReadWithBody(session, method);
@@ -200,12 +201,16 @@ public sealed record MethodReport
         // After tiered compilation the runtime can keep the map of another version of the code than the one it records
         // as current; such a map would point at no instruction of this code. An entry can also start where the code ends
         // (.NET Framework keeps one that runs past it), which is no instruction of this code either.
-        // The wrapper of an async method, when precompiled, has a map to the IL the runtime wrote for it, not to the method's.
+        // The wrapper of an async method, when precompiled, has a map to the IL the runtime wrote for it, not to the method's,
+        // and so has the stub that calls a native method, which has no IL at all.
         bool wrapper = session.AsyncMethods?.IsWrapper(method.MethodDesc) == true;
-        ILToNativeMap[] map = wrapper ? [] : [.. method.ILOffsetMap.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
+        bool native = FatalErrors.IsPInvoke(method);
+        ImmutableArray<ILToNativeMap> kept = wrapper || native ? [] : ClrCode.ILMapOf(method);
+        ILToNativeMap[] map = [.. kept.Where(e => code.Any(r => e.StartAddress >= r.Start && e.StartAddress - r.Start < r.Size))];
         string? mapNote = code.Length == 0 || map.Length > 0 ? null
             : wrapper ? "This code is the wrapper that the runtime writes around an async method, for callers that want its task. It is not compiled from the method's IL: the method has another descriptor, whose code is."
-            : method.ILOffsetMap.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
+            : native ? "This code is the stub that the runtime writes to call the native method. It is not compiled from IL of the module."
+            : kept.Length > 0 ? "The runtime's IL-to-native map is of another version of the method's native code than the one given here, so it is left out."
             : "The runtime kept no IL-to-native map of this code.";
         (MethodDisassembly? disassembly, string? disassemblyNote) = NativeDisassembler.Disassemble(session, runtime, method, code);
         JitRecords jit = JitRecords.Read(session, runtime, method, regions, foundBy == MethodFoundBy.InstructionPointer ? address : null);
@@ -237,8 +242,8 @@ public sealed record MethodReport
                 e.ILOffset switch
                 {
                     >= 0 => ILToNativeKind.IL,
-                    PrologOffset => ILToNativeKind.Prolog,
-                    EpilogOffset => ILToNativeKind.Epilog,
+                    DacProcess.Prolog => ILToNativeKind.Prolog,
+                    DacProcess.Epilog => ILToNativeKind.Epilog,
                     _ => ILToNativeKind.NoMapping,
                 },
                 Hex.Address(e.StartAddress),
@@ -323,7 +328,7 @@ public sealed record MethodReport
                 return entry.ILOffset;
             }
 
-            return entry.ILOffset == PrologOffset && i + 1 < ordered.Length && ordered[i + 1].ILOffset >= 0 ? ordered[i + 1].ILOffset : null;
+            return entry.ILOffset == DacProcess.Prolog && i + 1 < ordered.Length && ordered[i + 1].ILOffset >= 0 ? ordered[i + 1].ILOffset : null;
         }
 
         return null;
@@ -344,10 +349,6 @@ public sealed record MethodReport
             ? $"{Hex.Address(ip)} is in another version of the method's native code than the current one given here: tiered compilation or on-stack replacement compiled the method more than once, and the runtime records one version."
             : null;
     }
-
-    // ICorDebugInfo::MappingTypes: NO_MAPPING = -1, PROLOG = -2, EPILOG = -3.
-    private const int PrologOffset = -2;
-    private const int EpilogOffset = -3;
 
     /// <summary>Where to find a method's address, for messages.</summary>
     public const string AddressHint =

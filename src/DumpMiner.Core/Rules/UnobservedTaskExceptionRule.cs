@@ -90,7 +90,7 @@ internal sealed class UnobservedTaskExceptionRule : IRule
         }
 
         HeapGraph heap = context.Heap;
-        HashSet<ulong> finalizable = [.. context.Runtime.Heap.EnumerateFinalizerRoots().Select(static r => r.Object.Address)];
+        HashSet<ulong> finalizable = [.. FinalizationQueues.Ready(context.Runtime.Heap).Select(static o => o.Address)];
         return new Detected([.. unobserved.Values
             .GroupBy(u => FaultOf(context, u))
             .OrderByDescending(static g => g.Count())

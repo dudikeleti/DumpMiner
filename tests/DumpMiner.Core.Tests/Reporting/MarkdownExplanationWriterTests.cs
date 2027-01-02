@@ -60,6 +60,18 @@ public sealed class MarkdownExplanationWriterTests
         Assert.Contains("sent as they are", Write(Answered with { Request = Answered.Request with { IncludePaths = true } }), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(1, 1_490, "- Left out: 1 finding and 1,490 pieces of evidence, because the report is too long for a model. The most important")]
+    [InlineData(0, 1, "- Left out: 1 piece of evidence, because the report is too long for a model. The first of each kind is sent.")]
+    [InlineData(0, 0, null)]
+    public void What_a_long_report_leaves_out_is_said(int findings, int evidence, string? said)
+    {
+        string markdown = Write(Answered with { Sent = Answered.Sent with { OmittedFindings = findings, OmittedEvidence = evidence } });
+
+        Assert.Equal(said is not null, markdown.Contains("too long for a model", StringComparison.Ordinal));
+        Assert.Contains(said ?? "", markdown, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Model_text_cannot_inject_markdown()
     {

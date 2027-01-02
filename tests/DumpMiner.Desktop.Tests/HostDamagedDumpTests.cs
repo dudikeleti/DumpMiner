@@ -26,7 +26,7 @@ public sealed class HostDamagedDumpTests(HostDamagedDumpTests.ShortLimitHost fix
     public async Task The_host_answers_every_request_of_the_page_on_a_damaged_dump(string name)
     {
         DamagedDump damage = DamagedDump.All.Single(d => d.Name == name);
-        string source = damage.Source() ?? throw Xunit.Sdk.SkipException.ForSkip("Set DUMPMINER_CORPUS to a generated corpus to run this test.");
+        string source = damage.Source();
         string folder = Directory.CreateTempSubdirectory("dumpminer-damaged-").FullName;
         List<string> handles = [];
         try

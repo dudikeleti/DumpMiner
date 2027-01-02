@@ -203,7 +203,7 @@ internal static class HeapObjectWalk
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                if (obj.Type is null)
+                if (obj.Type is null || !ObjectReader.FitsIn(segment, obj))
                 {
                     continue;
                 }

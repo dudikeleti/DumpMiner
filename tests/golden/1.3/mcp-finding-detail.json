@@ -68,6 +68,7 @@
     "outcome": "found",
     "message": null,
     "exactMessage": null,
+    "notable": null,
     "reasonCode": null,
     "findingIds": [
       "F1"
@@ -194,6 +195,7 @@
       ]
     }
   },
+  "evidenceLeftOut": 0,
   "links": [
     {
       "from": "F2",

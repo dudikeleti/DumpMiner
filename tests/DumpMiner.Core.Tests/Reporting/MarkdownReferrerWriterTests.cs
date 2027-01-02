@@ -55,6 +55,18 @@ public sealed class MarkdownReferrerWriterTests
     }
 
     [Fact]
+    public void An_object_no_root_reaches_in_a_damaged_dump_is_not_called_garbage()
+    {
+        string markdown = Write(Report(Name, live: null, roots: null, referrers: null) with { Status = AnalysisStatus.Partial, ReasonCode = OutcomeReason.DumpDamaged });
+
+        Assert.Contains(
+            "- Live: not known. No root reaches it in what is left of the dump, and what kept it alive can be in the lost part. Only references between live objects are indexed, so its referrers are not listed.",
+            markdown,
+            StringComparison.Ordinal);
+        Assert.DoesNotContain("garbage", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void A_garbage_object_lists_no_referrers_and_says_why()
     {
         string garbage = Write(Report(Name, live: false, roots: null, referrers: null) with { UnscannedThreadStacks = 2 });

@@ -242,7 +242,9 @@ internal sealed record CrashRecord(CrashRecordKind Kind, uint OSThreadId = 0, ui
             parameters[i] = BinaryPrimitives.ReadUInt64LittleEndian(exception[(ParametersOffset + (i * 8))..]);
         }
 
-        record = record with { InstructionAddress = instruction == 0 ? null : instruction, Parameters = parameters };
+        // A thread that called a null pointer failed at address 0 itself; for any other exception, 0 says that no address was recorded.
+        bool ranNull = code == AccessViolation && parameters is [_, 0, ..];
+        record = record with { InstructionAddress = instruction == 0 && !ranNull ? null : instruction, Parameters = parameters };
         if (code is not (AccessViolation or InPageError) || count < 2)
         {
             return record;

@@ -81,8 +81,8 @@ internal sealed class AsyncComposedWaitsScenario : Scenario
             Start(12, static _ => Cabinet.Instance.DisposeAsync().AsTask());
         }).Join();
 
-        ScenarioContext.WaitUntil(static () => Screening.Asked == 8 && ThreadPool.PendingWorkItemCount == 0, "every call on the thread pool waits");
-        Thread.Sleep(100);
+        ScenarioContext.WaitUntil(static () => Screening.Asked == 8, "every screening is asked for");
+        ScenarioContext.WaitUntilPoolIsIdle("every call on the thread pool waits");
         GC.Collect();
 
         string fill = typeof(Pharmacy).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic).Single(static m => m.Name.EndsWith(".FillAsync", StringComparison.Ordinal)).Name;

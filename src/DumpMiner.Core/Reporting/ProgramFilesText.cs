@@ -27,12 +27,23 @@ public static class ProgramFilesText
             return $"the code of {assemblies} can be read, with the files in {files.Folder}";
         }
 
-        int unread = files.Modules - files.Readable;
-        string more = unread > files.NotFound.Count ? string.Create(c, $" and {unread - files.NotFound.Count:N0} more") : string.Empty;
-        string names = $"{string.Join(", ", files.NotFound.Select(static f => f.OtherBuildInFolder ? $"{f.Name} (the folder holds another build)" : f.Name))}{more}";
+        int unread = files.Modules - files.Readable, more = unread - files.NotFound.Sum(static f => f.Count ?? 1);
+        string names = $"{string.Join(", ", files.NotFound.Select(Named))}{(more > 0 ? string.Create(c, $" and {more:N0} more") : string.Empty)}";
         string which = unread == files.Modules ? assemblies : string.Create(c, $"{unread:N0} of {assemblies}");
-        return files.Folder is { } folder
-            ? $"neither the dump nor {folder} has the code of {which}: {names}"
-            : $"neither the dump nor this machine has the code of {which}: {names}; give the folder with the program's files (--program) to have it read";
+        string advice = files.Folder is null && (more > 0 || files.NotFound.Any(static f => f.LoadedFromMemory is not true))
+            ? "; give the folder with the program's files (--program) to have it read"
+            : string.Empty;
+        string fromMemory = files.NotFound.Any(static f => f.LoadedFromMemory is true) ? "; an assembly loaded from memory has no file, so take a full dump to have its code read" : string.Empty;
+        return $"neither the dump nor {files.Folder ?? "this machine"} has the code of {which}: {names}{advice}{fromMemory}";
+
+        string Named(ProgramFileNotFound file) =>
+            file.OtherBuildInFolder ? $"{file.Name} (the folder holds another build)"
+            : (file.LoadedFromMemory, file.Count) switch
+            {
+                (true, > 1) => string.Create(c, $"{file.Name} (loaded {file.Count:N0} times from memory)"),
+                (true, _) => $"{file.Name} (loaded from memory)",
+                (_, > 1) => string.Create(c, $"{file.Name} (loaded {file.Count:N0} times)"),
+                _ => file.Name,
+            };
     }
 }

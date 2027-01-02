@@ -31,6 +31,10 @@ internal static class Prompt
         - At most {MaxStatements} statements, most important first.
         """;
 
+    /// <summary>The instruction for a report of which <see cref="GroundingContext"/> left something out.</summary>
+    public const string LeftOut =
+        "The report is too long to give you all of it: you have its most important findings. findingsLeftOut, evidenceLeftOut and subjectsLeftOut say how many more there are of each. Never write as if what you have were all of them, and do not guess what the others show.";
+
     private const string DefaultTask = "Explain the verdict and each finding: what happened, why it matters, and what to check or change next.";
 
     /// <summary>JSON Schema of the answer, written to be accepted by every provider's strict structured-output mode.</summary>

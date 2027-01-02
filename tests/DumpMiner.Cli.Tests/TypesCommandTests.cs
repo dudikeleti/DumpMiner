@@ -117,10 +117,5 @@ public sealed class TypesCommandTests
         return JsonSerializer.Deserialize(json, AnalysisJsonContext.Default.TypeReport)!;
     }
 
-    private static string CorpusDump(string file)
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, "large-object-cache.net11.0", file);
-    }
+    private static string CorpusDump(string file) => CorpusFolder.File("large-object-cache.net11.0", file);
 }

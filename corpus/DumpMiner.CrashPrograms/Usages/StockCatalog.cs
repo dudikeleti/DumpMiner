@@ -33,6 +33,10 @@ public sealed class StockCatalogProgram : UsageProgram
         new(At + ".Shelf.Exists", static () => Shelf.Exists(Full(), 99)),
         new(At + ".Shelf.PassOn", static () => Shelf.PassOn(Full(), 99)),
         new(At + ".Shelf.Cheapest", static () => Shelf.Cheapest(Full(), 99)),
+        new(At + ".Shelf.PriceOfChosen", static () => Shelf.PriceOfChosen(Full(), 99)),
+        new(At + ".Shelf.PriceOfChosenOrZero", static () => Shelf.PriceOfChosenOrZero(Full(), 99)),
+        new(At + ".Shelf.TotalOfOrders", static () => Shelf.TotalOfOrders(Full(), [[1], [99]])),
+        new(At + ".Shelf.TotalOfKnownOrders", static () => Shelf.TotalOfKnownOrders(Full(), [[1], [99]])),
     ];
 
     public override void Arrange() => (_catalog, _id) = (Full(), 99);
@@ -58,6 +62,9 @@ public sealed class Item
 public sealed class Catalog(List<Item> items)
 {
     public string Currency { get; set; }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public Catalog In(string currency) => new(items) { Currency = currency };
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     public Item Find(int id)
@@ -143,6 +150,58 @@ public static class Shelf
         Item best = catalog.Find(id);
         Item other = catalog.Find(1);
         return other.Price < best.Price ? other.Price : best.Price;
+    }
+
+    // The catalog asked is one that many calls lead to.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int PriceOfChosen(Catalog catalog, int id) => catalog.In("EUR").In("USD").In("GBP").In("JPY").In("CHF").In("SEK").In("NOK").Find(id).Price;
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int PriceOfChosenOrZero(Catalog catalog, int id) => catalog.In("EUR").In("USD").In("GBP").In("JPY").In("CHF").In("SEK").In("NOK").Find(id)?.Price ?? 0;
+
+    // What ends the inner loop can throw into the outer one's handler.
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int TotalOfOrders(Catalog catalog, List<int>[] orders)
+    {
+        int total = 0;
+        foreach (List<int> ids in orders)
+        {
+            try
+            {
+                foreach (int id in ids)
+                {
+                    total += catalog.Find(id).Price;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                total--;
+            }
+        }
+
+        return total;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static int TotalOfKnownOrders(Catalog catalog, List<int>[] orders)
+    {
+        int total = 0;
+        foreach (List<int> ids in orders)
+        {
+            try
+            {
+                foreach (int id in ids)
+                {
+                    total += catalog.Find(id)?.Price ?? 0;
+                }
+            }
+            catch (InvalidOperationException)
+            {
+                total--;
+            }
+        }
+
+        return total;
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]

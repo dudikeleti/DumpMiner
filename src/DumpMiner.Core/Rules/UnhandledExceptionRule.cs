@@ -19,6 +19,7 @@ internal sealed class UnhandledExceptionRule : IRule
     // process ended.
     private static readonly CompositeFormat WrittenFor = CompositeFormat.Parse("The dump was written for an exception on thread {0}, which was throwing {1} in {2}.");
     private static readonly CompositeFormat StoppedAtThrow = CompositeFormat.Parse("Thread {0} was stopped where it threw {1} in {2}, before any handler ran.");
+    private static readonly CompositeFormat StoppedAtThrowAgain = CompositeFormat.Parse("Thread {0} was stopped where it threw {1} again, first thrown in {2}, before another handler ran.");
 
     public RuleDescriptor Descriptor { get; } = new()
     {
@@ -36,7 +37,7 @@ internal sealed class UnhandledExceptionRule : IRule
             + "confidence. When the dump records no crash, as on macOS and in the crash dumps the runtime writes on "
             + "Windows, a thread stopped at the throw of its exception is reported with medium confidence.",
         MessageFormat = Ended,
-        OtherMessageFormats = [WrittenFor, StoppedAtThrow, .. RuleSupport.EachWithMissing(Ended, WrittenFor, StoppedAtThrow)],
+        OtherMessageFormats = [WrittenFor, StoppedAtThrow, StoppedAtThrowAgain, .. RuleSupport.EachWithReason(Ended, WrittenFor, StoppedAtThrow, StoppedAtThrowAgain)],
     };
 
     public RuleResult Evaluate(RuleContext context, CancellationToken cancellationToken)
@@ -82,7 +83,7 @@ internal sealed class UnhandledExceptionRule : IRule
         });
         if (thread is null || context.ExceptionOf(thread) is not { } exception)
         {
-            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, which was not throwing a managed exception."))
+            return new RuledOut(string.Create(CultureInfo.InvariantCulture, $"The dump was written for {Describe(crash)} on {OSThread(crash.OSThreadId)}, {(thread is { LostItsException: true } ? CrashText.HeldLostException : "which was not throwing a managed exception")}."))
             {
                 EvidenceIds = [crashId],
             };
@@ -96,8 +97,9 @@ internal sealed class UnhandledExceptionRule : IRule
             };
         }
 
-        Confidence confidence = crash.Kind == CrashRecordKind.Signal ? Confidence.High : Confidence.Medium;
-        return new Detected([Report(context, thread, exception, confidence, crashId)]);
+        bool unsure = dispatched is null && context.Stacks.ActivityOf(thread) is { } activity && FatalErrors.MayBeEndedByAnother(crash, activity);
+        Confidence confidence = crash.Kind == CrashRecordKind.Signal && !unsure ? Confidence.High : Confidence.Medium;
+        return new Detected([Report(context, thread, exception, confidence, crashId, doubt: unsure ? "The dump is damaged: it lacks the stack of the exception, so the native code that the thread called may have ended the process." : null)]);
     }
 
     /// <summary>The threads whose exception the runtime marked unhandled (see <see cref="ExceptionTracker"/>).</summary>
@@ -147,9 +149,9 @@ internal sealed class UnhandledExceptionRule : IRule
         foreach (ThreadActivity activity in context.Stacks.Activities)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            if (IsAtThrow(activity) && MayBeUnhandled(context, activity.Thread) && !context.EndedByFatalError(activity.Thread) && context.ExceptionOf(activity.Thread) is { } exception)
+            if (CaughtExceptions.IsAtThrow(context.Session, activity.Frames, activity.Thread.LastThrown, out bool again) && MayBeUnhandled(context, activity.Thread) && !context.EndedByFatalError(activity.Thread) && context.ExceptionOf(activity.Thread) is { } exception)
             {
-                findings.Add(Report(context, activity.Thread, exception, Confidence.Medium, crashId: null));
+                findings.Add(Report(context, activity.Thread, exception, Confidence.Medium, crashId: null, again));
             }
         }
 
@@ -158,74 +160,28 @@ internal sealed class UnhandledExceptionRule : IRule
             {
                 EvidenceIds = [context.AddEvidence(fatal.Evidence)],
             }
-            : new RuledOut("The dump does not record a crash, and no thread is stopped at the throw of an exception.");
+            : LostThrows(context) ?? (RuleResult)new RuledOut("The dump does not record a crash, and no thread is stopped at the throw of an exception.");
     }
 
-    /// <summary>
-    /// Whether the thread is stopped where its exception was raised: above the runtime's exception frame there are
-    /// only runtime transitions and the core library's exception dispatch (<c>System.Runtime.EH</c>, .NET 9 and
-    /// later), as on Windows, where dispatch calls into the runtime to write the dump. An exception that a runtime
-    /// helper raises, such as the <c>OutOfMemoryException</c> of an allocation, is dispatched from the helper's frame
-    /// instead, and on Linux and macOS the helper's frame is the innermost one. Before .NET 9, and on .NET Framework,
-    /// the runtime dispatches every exception from a helper, so a <c>throw</c> leaves the frame of the throw helper
-    /// innermost. What preparing a method fails with, such as the <c>InvalidProgramException</c> of IL the JIT rejects,
-    /// is raised from the prestub's frame, and the exception's trace starts at the method that frame prepares. A thread
-    /// running a catch block has the handler's frames above them.
-    /// </summary>
-    private static bool IsAtThrow(ThreadActivity activity)
+    // The stack of an exception tells where it was thrown. A dump whose fields are in files that this machine lacks is not damaged.
+    private static Inconclusive? LostThrows(RuleContext context)
     {
-        IReadOnlyList<ClrStackFrame> frames = activity.Frames;
-        bool dispatching = false;
-        for (int i = 0; i < frames.Count; i++)
+        ClrThread[] lost = context.Session is { LacksFields: true }
+            ? []
+            : [.. context.Stacks.Activities.Select(static a => a.Thread).Where(t => t.LastThrown is { } exception && ExceptionStack.IsLost(exception) && MayBeUnhandled(context, t))];
+        return lost switch
         {
-            ClrStackFrame frame = frames[i];
-            if (frame.Kind == ClrStackFrameKind.Runtime)
-            {
-                switch (frame.FrameName)
-                {
-                    case { } name when name.EndsWith("ExceptionFrame", StringComparison.Ordinal):
-                        return true;
-                    case "DynamicHelperFrame":
-                        return dispatching || RaisedBy(frames.ElementAtOrDefault(i + 1), activity.Thread.CurrentException);
-                    case { } name when name.StartsWith("HelperMethodFrame", StringComparison.Ordinal):
-                        return RaisedBy(frames.ElementAtOrDefault(i + 1), activity.Thread.CurrentException);
-                    case "PrestubMethodFrame":
-                        return Prepared(frame, activity.Thread.CurrentException) && RaisedBy(frames.ElementAtOrDefault(i + 1), activity.Thread.CurrentException);
-                }
-            }
-            else if (frame.Method is { Type.DisplayName: "System.Runtime.EH" } method && ClrMapping.IsCoreLibrary(method))
-            {
-                dispatching = true;
-            }
-            else
-            {
-                return false;
-            }
-        }
-
-        return false;
+            [] => null,
+            [var one] => new Inconclusive(
+                OutcomeReason.DumpDamaged,
+                string.Create(CultureInfo.InvariantCulture, $"The dump is damaged: it lacks the stack of the exception that thread {one.ManagedThreadId} threw last, so whether the thread stopped at that throw is not known.")),
+            _ => new Inconclusive(
+                OutcomeReason.DumpDamaged,
+                string.Create(CultureInfo.InvariantCulture, $"The dump is damaged: it lacks the stacks of the exceptions that {lost.Length:N0} threads threw last, so whether one of them stopped at such a throw is not known.")),
+        };
     }
 
-    /// <summary>
-    /// Whether the exception was raised in the frame that called the helper, so the helper is not one that a catch
-    /// block or a finally block calls: the exception's stack trace has the same frame, at the same stack address. A
-    /// handler runs as a funclet, with a frame of its own. Any frame of the trace counts, not only the first: an
-    /// exception that <c>ExceptionDispatchInfo</c> throws again keeps the frames of its first throw ahead of the
-    /// frames of this one.
-    /// </summary>
-    private static bool RaisedBy(ClrStackFrame? caller, ClrException? exception) =>
-        caller is { Kind: ClrStackFrameKind.ManagedMethod, Method: { } method } &&
-        exception is not null &&
-        exception.EnumerateExceptionStackTrace().Any(f =>
-            f.Kind == ClrStackFrameKind.ManagedMethod && f.StackPointer == caller.StackPointer && f.Method?.MethodDesc == method.MethodDesc);
-
-    /// <summary>Whether the exception's trace starts at the method that the prestub's frame prepares.</summary>
-    private static bool Prepared(ClrStackFrame prestub, ClrException? exception) =>
-        prestub.Method is { } method &&
-        exception?.EnumerateExceptionStackTrace().FirstOrDefault() is { Method: { } first } &&
-        first.MethodDesc == method.MethodDesc;
-
-    private static Finding Report(RuleContext context, ClrThread thread, ExceptionEvidence exception, Confidence confidence, string? crashId)
+    private static Finding Report(RuleContext context, ClrThread thread, ExceptionEvidence exception, Confidence confidence, string? crashId, bool again = false, string? doubt = null)
     {
         string exceptionId = context.AddEvidence(exception);
         string? stackId = context.AddStackOf(thread);
@@ -236,8 +192,10 @@ internal sealed class UnhandledExceptionRule : IRule
             subjects.Add(thrower);
         }
 
-        CompositeFormat format = confidence == Confidence.High ? Ended : crashId is null ? StoppedAtThrow : WrittenFor;
-        FaultingValue? value = exception.Exception.FaultingValue;
+        var reason = Reason.Of(exception.Exception);
+        subjects.AddRange(reason.Subjects.Except(subjects));
+
+        CompositeFormat format = confidence == Confidence.High ? Ended : crashId is not null ? WrittenFor : again ? StoppedAtThrowAgain : StoppedAtThrow;
         return context.CreateFinding(
             FindingRole.Cause,
             Severity.Critical,
@@ -247,14 +205,14 @@ internal sealed class UnhandledExceptionRule : IRule
                 new MessageArgument { Text = RuleSupport.Id(thread), EvidenceId = crashId ?? stackId ?? exceptionId },
                 new MessageArgument { Text = exception.Exception.Type, EvidenceId = exceptionId },
                 new MessageArgument { Text = thrower?.Id ?? "unknown code", EvidenceId = exceptionId },
-                .. RuleSupport.MissingArgument(value, exceptionId),
+                .. RuleSupport.ReasonArguments(reason, exceptionId),
             ],
             subjects: subjects,
-            evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>()],
-            messageFormat: RuleSupport.WithMissing(format, value),
-            doubt: confidence == Confidence.High ? null
+            evidenceIds: [.. new[] { crashId, exceptionId, stackId }.OfType<string>(), .. RuleSupport.ValueNotSearched(context, exception.Exception)],
+            messageFormat: RuleSupport.WithReason(format, reason),
+            doubt: doubt ?? (confidence == Confidence.High ? null
                 // The sentence already says that no handler had run.
                 : crashId is null ? "The dump does not record a crash, so a handler may still have caught the exception."
-                : "A dump can be written when an exception is raised, before any handler runs, so the exception may still have been caught.");
+                : "A dump can be written when an exception is raised, before any handler runs, so the exception may still have been caught."));
     }
 }

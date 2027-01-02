@@ -266,7 +266,7 @@ function ThreadPool({ report }: { report: ThreadPoolReport }) {
                     </table>
                 </div>
             )}
-            {workItems !== null && workItems.total === 0 && <p>No work item waits in the pool’s queues.</p>}
+            {workItems?.total === 0 && <p>No work item waits in the pool’s queues.</p>}
             {workItems !== null && workItems.items.length > 0 && (
                 <div className="table-wrap">
                     <table className="changes explore-table pool-items">
@@ -780,7 +780,7 @@ function Async({ report, onTurn }: { report: AsyncReport; onTurn: (skip: number)
                     </table>
                 </div>
             )}
-            {chains !== null && chains.total === 0 && <p>No chain of awaits is in progress.</p>}
+            {chains?.total === 0 && <p>No chain of awaits is in progress.</p>}
             {chains !== null && chains.items.length > 0 && (expert ? <ExpertChains chains={chains.items} /> : <ChainGroups chains={chains.items} />)}
             {chains !== null && chains.total > chains.items.length && (
                 <Pager first={chains.skip} shown={chains.items.length} total={chains.total} noun="chains" hasNext={chains.truncated} onTurn={onTurn} />

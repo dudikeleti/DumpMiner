@@ -10,7 +10,7 @@
     <OutputType>Exe</OutputType>
     <!-- Clear the single framework set in Directory.Build.props so that TargetFrameworks applies. -->
     <TargetFramework />
-    <TargetFrameworks>net11.0;net10.0;net11.0-windows;net10.0-windows;net48</TargetFrameworks>
+    <TargetFrameworks>net11.0;net10.0;net8.0;net11.0-windows;net10.0-windows;net48</TargetFrameworks>
     <!-- Every operating system builds the Windows targets, so that restore and the lock file are the same everywhere. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <RootNamespace>DumpMiner.Corpus</RootNamespace>
@@ -23,6 +23,7 @@
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 
+  <Import Project="../OlderRuntime.props" />
   <Import Project="../RuntimeAsync.props" />
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
@@ -48,9 +49,13 @@
   </ItemGroup>
 
   <ItemGroup Condition="'$(TargetFramework)' != 'net48'">
+    <PackageReference Include="CommunityToolkit.Mvvm" />
+    <PackageReference Include="Grpc.Net.Client" />
     <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" />
     <PackageReference Include="System.CommandLine" />
+    <PackageReference Include="System.Reactive" />
+    <PackageReference Include="System.Runtime.Caching" />
     <!-- The web, hosting, caching and IHttpClientFactory scenarios run on the ASP.NET Core of each runtime. -->
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
     <Compile Remove="NetFramework/**" />
@@ -62,13 +67,18 @@
     <ProjectReference Include="../DumpMiner.PracticeDump/DumpMiner.PracticeDump.csproj" />
   </ItemGroup>
 
+  <ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
+    <!-- These scenarios write an assembly to a file or a stream, which the runtime can since .NET 9. -->
+    <Compile Remove="Scenarios/PasswordHashingScenario.cs;Scenarios/SignIns.cs;Scenarios/RepeatedAssembliesScenario.cs;Scenarios/Tariffs.cs" />
+  </ItemGroup>
+
   <ItemGroup Condition="'$(TargetFramework)' == 'net48'">
     <!-- Referenced explicitly so that restore resolves the same packages with or without an installed targeting pack. -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" PrivateAssets="all" />
     <PackageReference Include="System.Text.Json" />
     <Compile Remove="@(Compile)" />
     <Compile Include="ExpectedFinding.cs;FieldLabels.cs;HeapQuestions.cs;Scenario.cs;ScenarioCatalog.cs;ScenarioHost.cs;NetFramework/**/*.cs" />
-    <Compile Include="Scenarios/Banking.cs;Scenarios/DeadlockScenario.cs;Scenarios/Documents.cs;Scenarios/LohFragmentationScenario.cs;Scenarios/Desktop.cs;Scenarios/UiSyncOverAsyncScenario.cs;Scenarios/ObjectHeadersScenario.cs;Scenarios/Specimens.cs;Scenarios/Shapes.cs;Scenarios/MemoryShapesScenario.cs;Scenarios/Layouts.cs;Scenarios/TypeLayoutsScenario.cs;Scenarios/Marketplace.cs;Scenarios/MarketplaceDrafts.cs;Scenarios/StoredOrdersScenario.cs;Scenarios/Shelves.cs;Scenarios/CollectionShapesScenario.cs;Scenarios/Newsroom.cs;Scenarios/HeldObjectsScenario.cs;Scenarios/ClinicRecords.cs;Scenarios/ClinicRecordsScenario.cs;Scenarios/Editing.cs;Scenarios/EventLeakShapesScenario.cs;Scenarios/EventSubscribersInUseScenario.cs" />
+    <Compile Include="Scenarios/Banking.cs;Scenarios/DeadlockScenario.cs;Scenarios/Documents.cs;Scenarios/LohFragmentationScenario.cs;Scenarios/Desktop.cs;Scenarios/UiSyncOverAsyncScenario.cs;Scenarios/ObjectHeadersScenario.cs;Scenarios/Specimens.cs;Scenarios/Shapes.cs;Scenarios/MemoryShapesScenario.cs;Scenarios/Layouts.cs;Scenarios/TypeLayoutsScenario.cs;Scenarios/Marketplace.cs;Scenarios/MarketplaceDrafts.cs;Scenarios/StoredOrdersScenario.cs;Scenarios/Shelves.cs;Scenarios/CollectionShapesScenario.cs;Scenarios/Newsroom.cs;Scenarios/HeldObjectsScenario.cs;Scenarios/ClinicRecords.cs;Scenarios/ClinicRecordsScenario.cs;Scenarios/Editing.cs;Scenarios/EventLeakShapesScenario.cs;Scenarios/EventSubscribersInUseScenario.cs;Scenarios/Failures.cs;Scenarios/Invoicing.cs;Scenarios/Tolls.cs;Scenarios/LoggedExceptionsScenario.cs;Scenarios/PhotoLab.cs;Scenarios/GenericStaticCachesScenario.cs" />
     <Reference Include="System.Windows.Forms" />
     <Reference Include="WindowsBase" />
   </ItemGroup>

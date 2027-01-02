@@ -130,12 +130,7 @@ internal static class EngineHooks
         return (exitCode, output.ToString());
     }
 
-    public static string Dump(string corpusCase)
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, corpusCase, "dump.dmp");
-    }
+    public static string Dump(string corpusCase) => CorpusFolder.Dump(corpusCase);
 
     /// <summary>Standard error that calls <paramref name="onLine"/> once a line containing <paramref name="text"/> is written.</summary>
     public sealed class LineWatcher(string text, Action onLine) : StringWriter

@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Reflection.Metadata.Ecma335;
 using System.Text.RegularExpressions;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using DumpMiner.Rules;
 using Microsoft.Diagnostics.Runtime;
 
@@ -116,8 +117,10 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
                 return (place.With(address), frame, null);
             case ILCall { Arguments: [var converted] } call when ExpressionReader.IsConversion(call.Method):
                 return (place.With(converted), frame, native);
+            case ILCall { Method.IsPlainRead: true, Arguments: [var reference] }:
+                return (place.With(reference), frame, reference is ILAddress ? native : null);
             case ILChoice choice:
-                return Pick([.. choice.Values.Zip(choice.From).Where(v => !IsRuledOut(place.With(v.First), choice.At, v.Second)).Select(v => (CodePlace?)place.With(v.First))], native) is { } chosen
+                return Pick([.. choice.Values.Zip(choice.From).Where(v => !expressions.IsRuledOut(place.With(v.First), choice.At, v.Second)).Select(v => (CodePlace?)place.With(v.First))], native) is { } chosen
                     ? (chosen, frame, native) : null;
             case ILArgument argument:
                 return Argument(place, argument, frame, native, found);
@@ -197,33 +200,7 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
     // be what the caller passed, unless that was a value.
     private CodePlace? Written(CodePlace variable, NativeValue? native, bool cameWithValue = false)
     {
-        IReadOnlyList<CodePlace?> written = ExpressionReader.Sources(variable, (tested, set) => (set && ILExpression.Same(tested, variable.Expression)) || IsImpossible(variable.With(tested), set));
-        return Pick([.. written.Where(v => v is not { } value ? !cameWithValue : value.Expression.At < 0 || !IsRuledOut(value, value.Expression.At, -1))], native);
-    }
-
-    // Whether the method went another way than the one a value came by, or found on that way that the value was not missing.
-    private bool IsRuledOut(CodePlace value, int at, int from)
-    {
-        ILFlow flow = value.Scope.Flow;
-        ILExpression expression = value.Expression.Unconverted;
-        return flow.Conditions(at, from).Any(c => IsImpossible(value.With(c.Value), c.IsSet)
-            || (c.IsSet && ILExpression.Same(c.Value, expression) && (c.Value.At == expression.At || flow.HasOneValue(expression))));
-    }
-
-    // Whether what a branch tested shows in the dump the other way. Only variables that had one value can still tell.
-    private bool IsImpossible(CodePlace tested, bool set)
-    {
-        return IsStable(tested.Expression) && expressions.Read(tested) is { Kind: not (DumpValueKind.Unknown or DumpValueKind.Struct) } now
-            && (now.Kind == DumpValueKind.Something || now.Bits != 0) != set;
-
-        bool IsStable(ILExpression expression) => expression switch
-        {
-            ILConstant => true,
-            ILArgument or ILLocal => tested.Scope.Flow.HasOneValue(expression),
-            ILConversion { Value: var value } => IsStable(value),
-            ILArithmetic { Left: var left, Right: { } right } => IsStable(left) && IsStable(right),
-            _ => false,
-        };
+        return Pick([.. expressions.SourcesOfMissing(variable).Where(v => v is not { } value ? !cameWithValue : value.Expression.At < 0 || !expressions.IsRuledOut(value, value.Expression.At, -1))], native);
     }
 
     private (CodePlace, int, NativeValue?)? Returned(CodePlace place, ILCall call, int frame, NativeValue? native, List<ValueSource> found)
@@ -289,6 +266,12 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
             return null;
         }
 
+        // The number in a nullable one came from where that is.
+        if (field is { Field.Type: "System.Nullable<T>", Target: { } nullable })
+        {
+            return (place.With(nullable), frame, null);
+        }
+
         // How the library works inside means nothing to a reader, unless its code is where the value was used.
         if (found.Count > 0 && !IsProgram(field.Field) && !place.Scope.IsProgram && place.Scope.Caller?.IsProgram != true)
         {
@@ -348,8 +331,10 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
         {
             possible = [.. possible.Where(p => origins.Match(p, came) != Agreement.Contradicts)];
 
-            // When the instruction can have got the value in several ways too, each place agrees with its own.
-            if (came.Kind != NativeValueKind.Choice && possible.Where(p => origins.Match(p, came) == Agreement.Agrees).ToList() is [var agrees])
+            // When the instruction can have got the value in several ways too, each place agrees with its own. Null that the code puts
+            // there can also be of a method that is not read.
+            if (came.Kind != NativeValueKind.Choice && possible.Where(p => origins.Match(p, came) == Agreement.Agrees).ToList() is [var agrees]
+                && (came.CodeNull is null || !possible.Exists(p => !p.Is(agrees) && expressions.MayBeOfUnread(p))))
             {
                 return agrees;
             }
@@ -383,13 +368,19 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
         if (native.Index is null or { Now: not null })
         {
             ulong address = start + (ulong)native.Displacement + ((native.Index?.Now ?? 0) * (ulong)native.Scale);
-            return expressions.ArrayAround(address) is { } array && array.Type.ComponentSize > 0 && array.Type.GetArrayElementAddress(array.Address, 0) is var first && address >= first
-                ? (long)(address - first) / array.Type.ComponentSize
+            return expressions.ArrayAround(address) is { Type: { ComponentSize: > 0 and var size, ElementsOffset: var offset } } array && address - array.Address >= (ulong)offset
+                && (address - array.Address - (ulong)offset) % (ulong)size + (ulong)native.Size <= (ulong)size && !IsOfAnother(native, array) && !IsOfAnother(from, array)
+                ? (long)(address - array.Address - (ulong)offset) / size
                 : null;
         }
 
         return zero ? null : expressions.OnlyMissing(start, from is { Kind: NativeValueKind.Loaded, Base.Now: { } holder } ? holder : null);
     }
+
+    // Whether the code added a scaled index and the offset of the elements to an address that is not the array's: a dump that
+    // lacks parts of the heap can show an array where there is none.
+    private static bool IsOfAnother(NativeValue element, ClrArray array) =>
+        element is { Index: not null, Base.Now: { } start } && element.Displacement == (long)array.Type.ElementsOffset && start != array.Address;
 
     // An enumerator of a collection holds the element it stands at; the reader knows the collection.
     private (string Name, CodePlace Collection)? ElementOf(CodePlace place, ILField field, NativeValue? native)
@@ -505,6 +496,8 @@ internal sealed class ValueTracer(CrashStack stack, CallSites calls, ExpressionR
                     && calls.Passed(here.Index, argument.Index) is { } passed:
                     at = passed.Place;
                     continue;
+                case ILCall { Creates: false, Method: { PropertyName: not (null or "Item") } getter }:
+                    return $"{getter.Type}.{getter.SourceName}";
                 case ILCall { Creates: false, Method: var method }:
                     return $"{MethodName(method)}()";
                 default:

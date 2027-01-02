@@ -373,6 +373,7 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
         {
             Exception = Exception(exception.Exception, maxFrames),
             CaughtBy = exception.CaughtBy is { Source: { } source } caught && !includePaths ? caught with { Source = source with { File = Redaction.FileNameOf(source.File) } } : exception.CaughtBy,
+            RunsFinally = exception.RunsFinally is { Source: { } line } run && !includePaths ? run with { Source = line with { File = Redaction.FileNameOf(line.File) } } : exception.RunsFinally,
         },
         FatalErrorEvidence fatal when !includeExceptionMessages && (fatal.Message is not null || fatal.AbortMessage is not null || fatal.Fault?.CxxException?.Message is not null) => Withheld(fatal),
         AsyncCallsEvidence calls when !includePaths => calls with { Calls = [.. calls.Calls.Select(Await)] },
@@ -523,8 +524,17 @@ internal sealed class McpRedactor(bool includePaths, bool includeExceptionMessag
             Message = message,
             Frames = Frames(exception.Frames, maxFrames),
             FaultingValue = exception.FaultingValue is { } value ? Value(value) : null,
+            KeptStack = exception.KeptStack is { } kept ? Kept(kept, maxFrames) : null,
             InnerException = exception.InnerException is { } inner ? Exception(inner, maxFrames) : null,
         };
+    }
+
+    private KeptStackText Kept(KeptStackText stack, int maxFrames)
+    {
+        KeptStackText kept = includeExceptionMessages ? stack : Redaction.FramesOnly(stack);
+        _exceptionMessages += ReferenceEquals(kept, stack) ? 0 : 1;
+        kept = includePaths ? kept : Redaction.WithFileNames(kept);
+        return kept.Lines.Count > maxFrames ? kept with { Lines = [.. kept.Lines.Take(maxFrames)] } : kept;
     }
 
     private FaultingValue Value(FaultingValue value)

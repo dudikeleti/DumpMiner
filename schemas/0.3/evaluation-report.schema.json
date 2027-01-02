@@ -2353,6 +2353,10 @@
                 "usage"
               ]
             }
+          },
+          "failedSearches": {
+            "description": "In how many crashes the search for what was null or zero ended with an error in DumpMiner itself, so that nothing is known of its answer.",
+            "type": "integer"
           }
         },
         "required": [
@@ -2365,7 +2369,8 @@
           "findings",
           "expected",
           "rules",
-          "crashes"
+          "crashes",
+          "failedSearches"
         ]
       }
     },

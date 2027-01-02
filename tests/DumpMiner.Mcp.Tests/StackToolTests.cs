@@ -164,5 +164,5 @@ public sealed class StackToolTests
     }
 
     private static string Dump() =>
-        CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == Case) ?? throw CorpusToolTests.SkipNoCorpus();
+        CorpusFolder.Dump(Case);
 }

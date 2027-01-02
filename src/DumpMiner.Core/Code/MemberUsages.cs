@@ -95,9 +95,10 @@ internal sealed class MemberUsages
                 continue;
             }
 
+            int before = Stores.Count;
             (bool reads, bool stores) = Places(flow);
             Readers += reads ? 1 : 0;
-            MemberPathsResult? paths = (reads && _target.CanBeMissing) || method.Makes ? MemberPaths.Follow(_code, _called, _target, _scan, flow) : null;
+            MemberPathsResult? paths = (reads && _target.CanBeMissing) || method.Makes ? MemberPaths.Follow(_code, _called, _target, _scan, flow, Stores.Skip(before).Where(static s => s.Clears).Select(static s => s.At).ToHashSet()) : null;
             if (paths is null && reads && _target.CanBeMissing)
             {
                 Skip(method);
@@ -216,7 +217,7 @@ internal sealed class MemberUsages
             }
 
             if (flow.CallAt(i) is { } call && input - (call.Method.IsStatic || call.Creates ? 0 : 1) is >= 0 and var parameter && call.Method.Parameters[parameter].IsRef
-                && call.Method is not { Type: "System.Threading.Volatile", Name: "Read" })
+                && !call.Method.OnlyReads)
             {
                 return new MemberStore(flow, i, null, Clears: false);
             }

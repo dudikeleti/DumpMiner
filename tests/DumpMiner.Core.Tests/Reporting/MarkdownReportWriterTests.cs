@@ -59,7 +59,7 @@ public sealed class MarkdownReportWriterTests
         Assert.Contains("._items -> System.Byte[] at 0x7f4000", markdown, StringComparison.Ordinal);
         Assert.Contains("retained-bytes: 67,108,864 bytes", markdown, StringComparison.Ordinal);
         Assert.Contains("| large object heap | 67,108,864 |", markdown, StringComparison.Ordinal);
-        Assert.Contains("Inner: System.OutOfMemoryException: (no message) (HRESULT 0x8007000e)", markdown, StringComparison.Ordinal);
+        Assert.Contains("Inner, the first of 3: System.OutOfMemoryException: (no message) (HRESULT 0x8007000e)", markdown, StringComparison.Ordinal);
         Assert.Contains("Span 00f067aa0ba902b7, parent span a3ce929d0e0e4736, operation Microsoft.AspNetCore.Hosting.HttpRequestIn, started 2026-12-07 05:16:51.1079672 UTC, on thread 4 (OS 0x4d2).", markdown, StringComparison.Ordinal);
     }
 
@@ -163,6 +163,25 @@ public sealed class MarkdownReportWriterTests
 
         Assert.Single(markdown.Split('\n'), l => l.StartsWith("Threads: ", StringComparison.Ordinal));
         Assert.Contains("**E1.** 2 threads blocked in Monitor.Enter: shown under F1.", markdown, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(10, null)]
+    [InlineData(11, "1 more piece of evidence like this: the JSON report (`--format json`) has it.")]
+    [InlineData(1_400, "1,390 more pieces of evidence like these: the JSON report (`--format json`) has them.")]
+    public void Evidence_that_looks_alike_is_shown_ten_times_at_most(int threads, string? rest)
+    {
+        string markdown = Write(SampleReport.WithManyThrown(findings: 1, threads));
+
+        Assert.Equal(10, markdown.Split('\n').Count(static l => l.StartsWith("**E", StringComparison.Ordinal)));
+        if (rest is null)
+        {
+            Assert.DoesNotContain("of evidence like", markdown, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains($"\n{rest}\n", markdown, StringComparison.Ordinal);
+        }
     }
 
     [Fact]

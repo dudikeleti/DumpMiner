@@ -242,7 +242,7 @@ function ExpertFacts({ fault }: { fault: Fault }) {
             )}
             {call !== null && (
                 <>
-                    <dt>Call</dt>
+                    <dt>{call.text.startsWith('call') ? 'Call' : 'Jump in place of a call'}</dt>
                     <dd>
                         <PlaceLink to={codePlace(call.address)} mono>
                             {call.location}

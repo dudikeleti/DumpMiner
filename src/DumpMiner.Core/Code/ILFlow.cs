@@ -19,11 +19,20 @@ internal sealed class ILFlow
 {
     // A method with more operations is generated code, whose statements nobody reads.
     private const int MaxOperations = 20_000;
+    private const int MaxTests = 4;
+
+    // What reads a field and gives it back.
+    private const int MaxGetter = 4;
 
     private readonly CodeReader _reader;
     private readonly ImmutableArray<ILExpression>[] _inputs;
+    private readonly bool[] _leaves;
     private readonly List<int>[] _before;
     private int[]? _meetings;
+    private (int Branch, int After, ILExpression Value, bool IsSet)[]? _tests;
+    private int[]? _returns;
+    private bool[]? _throws;
+    private (List<int>[] Before, List<int>[] After)? _ways;
     private bool[][]? _live;
 
     private ILFlow(CodeReader reader, ILMethod method)
@@ -31,6 +40,7 @@ internal sealed class ILFlow
         _reader = reader;
         Method = method;
         _inputs = new ImmutableArray<ILExpression>[method.Operations.Count];
+        _leaves = new bool[method.Operations.Count];
         _before = new List<int>[method.Operations.Count];
         Link();
         Run();
@@ -47,14 +57,150 @@ internal sealed class ILFlow
     /// <summary>The call an operation makes; null for any other operation.</summary>
     public ILCall? CallAt(int index) => Method.Operations[index] is { Code: { } code } operation && !_inputs[index].IsDefault
         && (code == OpCodes.Call || code == OpCodes.Callvirt || code == OpCodes.Newobj) && _reader.Member(Method, (int)operation.Operand) is { } member
-            ? new ILCall(index, member, _inputs[index]) { Creates = code == OpCodes.Newobj, ByObject = code == OpCodes.Callvirt }
+            ? Call(index, code, member, _inputs[index])
             : null;
 
     /// <summary>The field an operation reads, writes or takes the address of; null for any other operation.</summary>
     public CodeMember? FieldAt(int index) => Method.Operations[index] is { Code.OperandType: OperandType.InlineField } operation ? _reader.Member(Method, (int)operation.Operand) : null;
 
+    /// <summary>
+    /// The position of the first branch after a position, when a statement is not over there: values that it needs later are on the
+    /// evaluation stack. The JIT computes them before it tests anything, and its map from machine code to IL gives only the test
+    /// to the statement, so that what they were computed with looks like a part of the code before. Null where there is no such branch.
+    /// </summary>
+    public int? OpenBranch(int start)
+    {
+        for (int i = start; i < _leaves.Length && (i == start || (HasStack(i) && !IsMeeting(i))); i++)
+        {
+            if (Method.Operations[i] is { Code: { } code, Targets.IsEmpty: false })
+            {
+                return _leaves[i] && code.FlowControl == FlowControl.Cond_Branch ? i : null;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Whether an operation is of a statement with such a branch (<see cref="OpenBranch"/>): the map gives none of its code but the
+    /// test to the statement, and leaves the rest to whatever machine code is before it.
+    /// </summary>
+    public bool IsOfOpenStatement(int index) => OpenBranch(StatementStart(index)) is not null;
+
+    /// <summary>The first operation of the statement that an operation is of: nothing is on the evaluation stack there.</summary>
+    public int StatementStart(int index)
+    {
+        while (HasStack(index))
+        {
+            index--;
+        }
+
+        return index;
+    }
+
+    /// <summary>Whether what the statement of an operation computes goes to a variable.</summary>
+    public bool IsStored(int index)
+    {
+        while (index + 1 < _leaves.Length && HasStack(index + 1))
+        {
+            index++;
+        }
+
+        return Method.Operations[index].Code?.Name is ['s', 't', 'l', 'o', 'c', ..] or ['s', 't', 'a', 'r', 'g', ..];
+    }
+
+    /// <summary>The first operation of the code that an operation is in, which runs from there to it without a branch.</summary>
+    public int BlockStart(int index)
+    {
+        while (OnlyBefore(index) == index - 1 && index > 0 && Method.Operations[index - 1].Targets.IsEmpty)
+        {
+            index--;
+        }
+
+        return index;
+    }
+
+    /// <summary>
+    /// Whether an operation is of a test that only chooses a value, and the code at another one gives one of those values. The JIT
+    /// makes one statement of the test and the values then, without a branch: that of one of the values, to which its map
+    /// gives the code of the test as well (optIfConvert).
+    /// </summary>
+    public bool IsTestOfValue(int operation, int start)
+    {
+        int value = BlockStart(start);
+        return operation < value && TestFrom(operation) is { } test && Values(test, 0)?.Contains(value) == true;
+
+        // Where the values start that a test chooses from, those of the tests that it leads to among them; null when it decides more.
+        List<int>? Values(int branch, int tests)
+        {
+            List<int> found = [];
+            foreach (int next in After(branch).Where(a => a != MeetingAfter(branch)))
+            {
+                if ((IsValue(next) ? [next] : tests < MaxTests && TestFrom(next) is { } further ? Values(further, tests + 1) : null) is not { } values)
+                {
+                    return null;
+                }
+
+                found.AddRange(values);
+            }
+
+            return found;
+        }
+
+        // The branch at the end of the test that an operation is of.
+        int? TestFrom(int at)
+        {
+            while (Method.Operations[at].Targets.IsEmpty)
+            {
+                at++;
+                if (at == _leaves.Length || !HasStack(at) || IsMeeting(at))
+                {
+                    return null;
+                }
+            }
+
+            return Method.Operations[at].Code is { FlowControl: FlowControl.Cond_Branch } code && code != OpCodes.Switch ? at : null;
+        }
+    }
+
+    // Whether the code from an operation to where ways meet or part does no more than to compute a value, with one field at most.
+    private bool IsValue(int start)
+    {
+        int fields = 0;
+        for (int i = start; ; i++)
+        {
+            ILOperation operation = Method.Operations[i];
+            if (EndsPath(operation.Code))
+            {
+                return operation.Code is { FlowControl: not FlowControl.Throw };
+            }
+
+            bool isField = operation.Code == OpCodes.Ldfld || (CallAt(i) is { Creates: false, Method: { MayInline: true } called }
+                && (_reader.Method(called) is { Operations.Count: var count } ? count <= MaxGetter : called.PropertyName is not null));
+            if (isField ? ++fields > 1 : !operation.Targets.IsEmpty || operation.Code is not { StackBehaviourPop: StackBehaviour.Pop0 or StackBehaviour.Pop1 or StackBehaviour.Pop1_pop1 } code
+                || code == OpCodes.Box || code == OpCodes.Stsfld)
+            {
+                return false;
+            }
+
+            if (IsMeeting(i + 1))
+            {
+                return true;
+            }
+        }
+    }
+
+    // Whether something is on the evaluation stack before an operation.
+    private bool HasStack(int index) => _leaves[index] || !Inputs(index).IsEmpty;
+
     /// <summary>Whether control does not always come to an operation from the same one: where ways through the method start, meet or go around.</summary>
     public bool IsMeeting(int index) => OnlyBefore(index) < 0;
+
+    /// <summary>
+    /// The operations that end the method, but for those that only a call to a method that always throws leads to: such code
+    /// is there for the compiler's sake.
+    /// </summary>
+    public IReadOnlyList<int> Returns => _returns ??= [.. Enumerable.Range(0, Method.Operations.Count).Where(i => Method.Operations[i].Code == OpCodes.Ret && Comes(i, true, static (_, _) => true))];
 
     /// <summary>
     /// The first operation that every way on from a branch comes to; -1 when they end without one. What an exception does
@@ -68,10 +214,13 @@ internal sealed class ILFlow
     /// </summary>
     public ReadOnlySpan<bool> LiveAt(int index) => (_live ??= Live())[index];
 
-    /// <summary>Whether control can reach <paramref name="to"/> from the operation at <paramref name="from"/> without passing it again.</summary>
-    public bool Reaches(int from, int to)
+    /// <summary>Whether an argument or a local variable is read at an operation, or after it before it gets another value.</summary>
+    public bool IsLiveAt(int index, ILExpression variable) => LiveAt(index)[variable is ILArgument { Index: var argument } ? argument : Method.ArgumentCount + ((ILLocal)variable).Index];
+
+    /// <summary>Whether control can reach <paramref name="to"/> from the operation at <paramref name="from"/> without passing it again, nor <paramref name="without"/>.</summary>
+    public bool Reaches(int from, int to, int without = -1)
     {
-        HashSet<int> seen = [];
+        HashSet<int> seen = [without];
         Stack<int> open = new([to]);
         while (open.TryPop(out int at))
         {
@@ -90,6 +239,172 @@ internal sealed class ILFlow
         }
 
         return false;
+    }
+
+    /// <summary>
+    /// Whether control can go from the operation at <paramref name="from"/> on to the statement of the one at <paramref name="to"/>
+    /// through nothing that is sure to need machine code of its own, nor through <paramref name="without"/>.
+    /// </summary>
+    public bool RunsOnTo(int from, int to, int without)
+    {
+        int start = StatementStart(to);
+        HashSet<int> seen = [without];
+        Stack<int> open = new(start == without ? [] : [start]);
+        while (open.TryPop(out int at))
+        {
+            foreach (int before in _before[at])
+            {
+                if (seen.Add(before) && !NeedsCode(before))
+                {
+                    if (before == from)
+                    {
+                        return true;
+                    }
+
+                    open.Push(before);
+                }
+            }
+        }
+
+        return false;
+
+        // A write to an object, a test, or a call that the JIT cannot put into the method. What anything else computes can turn out
+        // to be there already, or not to be needed.
+        bool NeedsCode(int index) => Method.Operations[index].Code is not { } code
+            || (code.FlowControl == FlowControl.Call ? CallAt(index) is not { Creates: false, Method.MayInline: true } : code.FlowControl is not (FlowControl.Next or FlowControl.Branch or FlowControl.Meta))
+            || code.Name is ['s', 't', 'f' or 's' or 'e' or 'i' or 'o', ..] or "cpobj" or "cpblk" or "initblk";
+    }
+
+    /// <summary>Whether every way to <paramref name="to"/> passes the operation at <paramref name="at"/> before.</summary>
+    public bool IsPassedBefore(int at, int to) => at == 0 || !Reaches(0, to, without: at);
+
+    /// <summary>
+    /// The operations that can run after one and before the method stopped, but for ways that come to the first again.
+    /// </summary>
+    /// <param name="from">The position of the first operation; -1 for the start of the method.</param>
+    /// <param name="stopped">The operations that the method can have stopped at; null when nothing tells.</param>
+    /// <param name="inCall">Whether it stopped in a method that it called.</param>
+    public IEnumerable<int> Between(int from, (int Start, int End)? stopped, bool inCall = false)
+    {
+        int count = Method.Operations.Count;
+        (List<int>[] before, List<int>[] after) = _ways ??= Ways();
+        bool[] later = Closure(from < 0 ? [0] : after[from], after);
+        IEnumerable<int> follow = Enumerable.Range(0, count).Where(i => later[i]);
+        if (stopped is not (var start, var end))
+        {
+            return follow;
+        }
+
+        int[] stops = [.. Enumerable.Range(start, end - start).Where(i => later[i] && i != from && MayStop(Method.Operations[i].Code))];
+        bool[] earlier = Closure(stops.SelectMany(i => before[i]), before);
+        return follow.Where(i => earlier[i]);
+
+        bool MayStop(OpCode? code) => code is { FlowControl: FlowControl.Call or FlowControl.Throw }
+            || (!inCall && code?.Name is { } name && (name.Contains("fld", StringComparison.Ordinal) || name.Contains("ind", StringComparison.Ordinal) || name.Contains("elem", StringComparison.Ordinal)
+                || name.Contains("obj", StringComparison.Ordinal) || name.StartsWith("div", StringComparison.Ordinal) || name.StartsWith("rem", StringComparison.Ordinal) || name is "ldlen" or "ldvirtftn" or "unbox" or "unbox.any" or "castclass"));
+
+        bool[] Closure(IEnumerable<int> starts, List<int>[] next)
+        {
+            bool[] reached = new bool[count];
+            Stack<int> open = new(starts);
+            while (open.TryPop(out int at))
+            {
+                if (at != from && !reached[at])
+                {
+                    reached[at] = true;
+                    next[at].ForEach(open.Push);
+                }
+            }
+
+            return reached;
+        }
+
+        // The operations before and after each one, those of finally blocks on the way as well.
+        (List<int>[], List<int>[]) Ways()
+        {
+            List<int>[] before = [.. _before.Select(static b => b.ToList())];
+            List<int>[] after = [.. Enumerable.Range(0, count).Select(static _ => new List<int>())];
+            foreach ((int to, List<int> ends) in AfterFinally())
+            {
+                before[to].AddRange(ends);
+            }
+
+            for (int i = 0; i < count; i++)
+            {
+                before[i].ForEach(b => after[b].Add(i));
+            }
+
+            return (before, after);
+        }
+    }
+
+    /// <summary>
+    /// Whether control can come to <paramref name="to"/> from the start of the method without passing <paramref name="at"/>.
+    /// An operation in a catch block counts as one that it can come to, and no other effect of an exception is followed.
+    /// </summary>
+    public bool ComesBefore(int to, int at) => at != 0 && (HandlersOf(to).Any(static r => IsCatch(r)) || Comes(to, false, (_, after) => after != at));
+
+    /// <summary>Whether every way from the start of the method to an operation goes on from a branch that tells something of a value it tests.</summary>
+    /// <param name="index">The operation.</param>
+    /// <param name="tells">Whether a value tells it, by whether the branch found it to be something other than null, false or zero.</param>
+    public bool IsAlwaysTold(int index, Func<ILExpression, bool, bool> tells)
+    {
+        _tests ??= [.. from branch in Enumerable.Range(0, Method.Operations.Count)
+                       where Method.Operations[branch].Code is { FlowControl: FlowControl.Cond_Branch }
+                       from after in After(branch)
+                       let told = Tested(branch, after)
+                       where told is not null
+                       select (branch, after, told.Value.Value, told.Value.IsSet)];
+        return Array.Exists(_tests, t => tells(t.Value, t.IsSet) && !Comes(index, true, (from, after) => from != t.Branch || after != t.After));
+    }
+
+    // Whether an operation calls a method that never returns. The framework also has methods that only throw because the
+    // runtime puts code of its own in their place, so there the name has to say it as well.
+    private bool Throws(int index) => Method.Operations[index].Code == OpCodes.Call && CallAt(index) is { Method: { IsVirtual: false, Definition: (var module, _, _) } called }
+        && (CodeReader.IsOfProgram(module) || called.Name.Contains("Throw", StringComparison.Ordinal)) && _reader.Method(called) is { CanReturn: false };
+
+    private IEnumerable<ExceptionRegion> HandlersOf(int index) => Method.Regions.Where(r => IsIn(index, r.HandlerOffset, r.HandlerLength));
+
+    private bool IsIn(int index, int start, int length) => Method.Operations[index].Offset is var offset && offset >= start && offset < start + length;
+
+    private static bool IsCatch(ExceptionRegion region) => region.Kind is ExceptionRegionKind.Catch or ExceptionRegionKind.Filter;
+
+    // Whether control can come to an operation from the start of the method by the steps that are allowed, from one operation
+    // to another. With exceptions, any operation of a protected region can lead to the block that catches one. That a finally
+    // block runs for an exception matters only to what is in it: the code after it does not run then.
+    private bool Comes(int to, bool withExceptions, Func<int, int, bool> allows)
+    {
+        ExceptionRegion[] caught = withExceptions ? [.. Method.Regions.Where(IsCatch).Union(HandlersOf(to))] : [];
+        Dictionary<int, List<int>> afterFinally = AfterFinally();
+        HashSet<int> seen = [0];
+        Stack<int> open = new([0]);
+        while (open.TryPop(out int from))
+        {
+            if (from == to)
+            {
+                return true;
+            }
+
+            foreach (int after in Next(from).Concat(caught.Where(r => IsIn(from, r.TryOffset, r.TryLength)).SelectMany(EntriesOf)))
+            {
+                if (allows(from, after) && seen.Add(after))
+                {
+                    open.Push(after);
+                }
+            }
+        }
+
+        return false;
+
+        // What leaves a protected region runs its finally block first.
+        IEnumerable<int> Next(int index)
+        {
+            ILOperation operation = Method.Operations[index];
+            return operation.Code == OpCodes.Endfinally ? afterFinally.Where(a => a.Value.Contains(index)).Select(static a => a.Key)
+                : operation.Code == OpCodes.Leave || operation.Code == OpCodes.Leave_S ? [Method.IndexOf(Leaves(operation).Select(static r => r.HandlerOffset).FirstOrDefault(operation.Targets[0]))]
+                : (_throws ??= [.. Enumerable.Range(0, Method.Operations.Count).Select(Throws)])[index] ? []
+                : After(index);
+        }
     }
 
     /// <summary>Whether control gets to an operation only when a value was found to be null.</summary>
@@ -230,25 +545,62 @@ internal sealed class ILFlow
         return variable is ILArgument ? writes is [] : variable is ILLocal && writes is [var only] && !Reaches(only, only);
     }
 
-    /// <summary>The values that the method stores where one of its arguments points to.</summary>
+    /// <summary>Whether the method makes a value of a variable from the one it had, as in <c>node = node.Next</c>.</summary>
+    public bool StepsOn(ILExpression variable) => Enumerable.Range(0, Method.Operations.Count)
+        .Any(i => Write(i, variable).Value?.Variables.Any(v => ILExpression.Same(v, variable)) == true);
+
+    /// <summary>
+    /// Whether a handler can read a variable that the method writes once at most. The JIT keeps such a one on the stack, and in a
+    /// register as long as it needs that for nothing else.
+    /// </summary>
+    public bool IsKeptForHandlers(ILExpression variable) => Enumerable.Range(0, Method.Operations.Count).Count(i => Writes(i, variable)) <= (variable is ILArgument ? 0 : 1)
+        && Method.Regions.SelectMany(EntriesOf).Any(i => IsLiveAt(i, variable));
+
+    /// <summary>Whether an operation writes a variable.</summary>
+    public bool Writes(int index, ILExpression variable) => Write(index, variable).Written;
+
+    /// <summary>Whether the method takes the address of a variable, so that other code can write it.</summary>
+    public bool IsAddressed(ILExpression variable) => Enumerable.Range(0, Method.Operations.Count).Any(i => Method.Operations[i].Code is { } code
+        && (variable is ILLocal { Index: var local } ? Kind(code) == VariableUse.LocalAddress && Variable(i) == local
+            : variable is ILArgument { Index: var argument } && Kind(code) == VariableUse.ArgumentAddress && Variable(i) == argument));
+
+    /// <summary>The value of a local variable that only one operation writes; null for any other variable.</summary>
+    public ILExpression? OnlyValue(ILExpression variable) => variable is ILLocal
+        ? Enumerable.Range(0, Method.Operations.Count).Select(i => Write(i, variable)).Where(static w => w.Written).Take(2).ToList() is [var only] ? only.Value : null
+        : null;
+
+    /// <summary>The values that the method, or one that it passes the reference on to, stores where one of its arguments points to.</summary>
     public IEnumerable<ILExpression> StoredThrough(int argument)
     {
         for (int i = 0; i < Method.Operations.Count; i++)
         {
-            if (Method.Operations[i].Code is not { } code || _inputs[i] is not { IsDefaultOrEmpty: false } inputs || inputs[0] is not ILArgument { Index: var index } || index != argument)
+            if (Method.Operations[i].Code is not { } code || _inputs[i] is not { IsDefaultOrEmpty: false } inputs)
             {
                 continue;
             }
 
-            if (code == OpCodes.Initobj)
+            if (CallAt(i) is { } call)
+            {
+                for (int input = 0; input < inputs.Length; input++)
+                {
+                    if (IsReference(inputs[input]) && PassedAs(call, input) is { IsRef: true })
+                    {
+                        yield return new ILWritten(i, call, input);
+                    }
+                }
+            }
+            else if (code == OpCodes.Initobj && IsReference(inputs[0]))
             {
                 yield return new ILConstant(i, null);
             }
-            else if (inputs.Length == 2 && (code == OpCodes.Stobj || code.Name!.StartsWith("stind", StringComparison.Ordinal)))
+            else if (inputs.Length == 2 && (code == OpCodes.Stobj || code.Name!.StartsWith("stind", StringComparison.Ordinal)) && IsReference(inputs[0]))
             {
                 yield return inputs[1];
             }
         }
+
+        // A method such as Unsafe.As gives back the reference that it got.
+        bool IsReference(ILExpression expression) => expression is ILArgument { Index: var index } ? index == argument : expression is ILCall { Creates: false, Arguments: var given } && given.Any(IsReference);
     }
 
     /// <summary>The objects whose field the method writes, each with the value it stores there.</summary>
@@ -322,14 +674,9 @@ internal sealed class ILFlow
 
             if (CallAt(index) is { } call)
             {
-                int parameter = call.Method.IsStatic || call.Creates ? i : i - 1;
-                if (parameter < 0)
-                {
-                    // A struct's constructor called on the variable makes its value; other methods of a struct may change it.
-                    return call.Method.IsConstructor ? (true, call with { Creates = true, Arguments = call.Arguments.RemoveAt(0) }, true) : default;
-                }
-
-                return call.Method.Parameters[parameter] is { IsRef: true } passed ? (true, new ILWritten(index, call, i), passed.IsOut) : default;
+                // A struct's constructor called on the variable makes its value; other methods of a struct may change it.
+                return PassedAs(call, i) is not { } passed ? call.Making is { } made ? (true, made, true) : default
+                    : passed.IsRef ? (true, new ILWritten(index, call, i), passed.IsOut) : default;
             }
 
             if (i == 0 && code == OpCodes.Initobj)
@@ -345,6 +692,10 @@ internal sealed class ILFlow
 
         return default;
     }
+
+    // The parameter that an input of a call is for; null for the object that the method is called on.
+    private static CodeParameter? PassedAs(ILCall call, int input) =>
+        (call.Method.IsStatic || call.Creates ? input : input - 1) is >= 0 and var parameter ? call.Method.Parameters[parameter] : null;
 
     private void Link()
     {
@@ -375,18 +726,21 @@ internal sealed class ILFlow
         {
             int start = Method.IndexOf(region.TryOffset);
             int end = Method.IndexOf(region.TryOffset + region.TryLength - 1);
-            foreach (int entry in region.Kind == ExceptionRegionKind.Filter ? (ReadOnlySpan<int>)[region.FilterOffset, region.HandlerOffset] : [region.HandlerOffset])
+            foreach (int entry in EntriesOf(region))
             {
-                if (Method.IndexOf(entry) is >= 0 and var handler && start >= 0)
+                if (entry >= 0 && start >= 0)
                 {
                     for (int i = start; i <= end; i++)
                     {
-                        _before[handler].Add(i);
+                        _before[entry].Add(i);
                     }
                 }
             }
         }
     }
+
+    // The first operation of a region's handler, and of the filter that decides whether it runs.
+    private int[] EntriesOf(ExceptionRegion region) => region.Kind == ExceptionRegionKind.Filter ? [Method.IndexOf(region.FilterOffset), Method.IndexOf(region.HandlerOffset)] : [Method.IndexOf(region.HandlerOffset)];
 
     private bool[][] Live()
     {
@@ -459,7 +813,7 @@ internal sealed class ILFlow
         }
 
         Dictionary<int, List<int>> blocks = AfterFinally();
-        HashSet<int> handlers = [.. Method.Regions.SelectMany(r => r.Kind == ExceptionRegionKind.Filter ? (int[])[r.FilterOffset, r.HandlerOffset] : [r.HandlerOffset]).Select(Method.IndexOf)];
+        HashSet<int> handlers = [.. Method.Regions.SelectMany(EntriesOf)];
         Stack<int> open = new(Enumerable.Range(0, count));
         while (open.TryPop(out int at))
         {
@@ -502,8 +856,7 @@ internal sealed class ILFlow
         {
             if (CallAt(index) is { } call)
             {
-                int parameter = call.Method.IsStatic || call.Creates ? input : input - 1;
-                return parameter < 0 ? call.Method.IsConstructor : call.Method.Parameters[parameter] is { IsRef: true, IsOut: var isOut } ? isOut : null;
+                return PassedAs(call, input) is not { } passed ? call.Method.IsConstructor : passed.IsRef ? passed.IsOut : null;
             }
 
             return Method.Operations[index].Code switch
@@ -520,15 +873,13 @@ internal sealed class ILFlow
     private Dictionary<int, List<int>> AfterFinally()
     {
         Dictionary<int, List<int>> from = [];
-        ExceptionRegion[] regions = [.. Method.Regions.Where(static r => r.Kind == ExceptionRegionKind.Finally)];
-        foreach (ILOperation leave in regions.Length == 0 ? [] : Method.Operations.Where(static o => o.Code == OpCodes.Leave || o.Code == OpCodes.Leave_S))
+        foreach (ILOperation leave in Method.Operations.Where(static o => o.Code == OpCodes.Leave || o.Code == OpCodes.Leave_S))
         {
-            int target = leave.Targets[0];
-            int[] next = [.. regions.Where(r => IsIn(leave.Offset, r) && !IsIn(target, r)).Select(static r => r.HandlerOffset), target];
-            for (int i = 0; i < next.Length - 1; i++)
+            ExceptionRegion[] left = [.. Leaves(leave)];
+            for (int i = 0; i < left.Length; i++)
             {
-                ExceptionRegion block = Array.Find(regions, r => r.HandlerOffset == next[i]);
-                int to = Method.IndexOf(next[i + 1]);
+                ExceptionRegion block = left[i];
+                int to = Method.IndexOf(i + 1 < left.Length ? left[i + 1].HandlerOffset : leave.Targets[0]);
                 if (!from.TryGetValue(to, out List<int>? ends))
                 {
                     from.Add(to, ends = []);
@@ -540,6 +891,12 @@ internal sealed class ILFlow
         }
 
         return from;
+    }
+
+    // The regions whose finally blocks run when the code leaves them here, from the innermost to the outermost.
+    private IEnumerable<ExceptionRegion> Leaves(ILOperation leave)
+    {
+        return Method.Regions.Where(r => r.Kind == ExceptionRegionKind.Finally && IsIn(leave.Offset, r) && !IsIn(leave.Targets[0], r));
 
         static bool IsIn(int offset, ExceptionRegion region) => offset >= region.TryOffset && offset < region.TryOffset + region.TryLength;
     }
@@ -681,6 +1038,7 @@ internal sealed class ILFlow
             }
 
             _inputs[i] = [.. inputs];
+            _leaves[i] = !stack.IsEmpty;
             foreach (ILExpression pushed in Pushes(i, code, operation, member, _inputs[i]))
             {
                 stack = stack.Push(pushed);
@@ -790,6 +1148,13 @@ internal sealed class ILFlow
         }
     }
 
+    // A call by the address of a struct has a prefix that names the struct, and then no object decides which method runs.
+    private ILCall Call(int at, OpCode code, CodeMember member, ImmutableArray<ILExpression> inputs) =>
+        code == OpCodes.Callvirt && at > 0 && Method.Operations[at - 1] is { Code: { } prefix, Operand: var type } && prefix == OpCodes.Constrained
+            && _reader.OfStruct(Method, (int)type, (int)Method.Operations[at].Operand) is { } own
+                ? new(at, own, inputs)
+                : new(at, member, inputs) { Creates = code == OpCodes.Newobj, ByObject = code == OpCodes.Callvirt };
+
     private ImmutableArray<ILExpression> Pushes(int at, OpCode code, ILOperation operation, CodeMember? member, ImmutableArray<ILExpression> inputs)
     {
         if (code == OpCodes.Dup)
@@ -804,7 +1169,7 @@ internal sealed class ILFlow
 
         if (code == OpCodes.Newobj)
         {
-            return [member is null ? new ILOther(at) : new ILCall(at, member, inputs) { Creates = true }];
+            return [member is null ? new ILOther(at) : Call(at, code, member, inputs)];
         }
 
         if (code == OpCodes.Call || code == OpCodes.Callvirt)
@@ -812,7 +1177,7 @@ internal sealed class ILFlow
             return member is null or { ReturnsNothing: true } ? []
                 : member.OfArray && member.Name == "Get" ? [new ILElement(at, inputs[0], inputs[1..])]
                 : member.OfArray && member.Name == "Address" ? [new ILAddress(at, new ILElement(at, inputs[0], inputs[1..]))]
-                : [new ILCall(at, member, inputs) { ByObject = code == OpCodes.Callvirt }];
+                : [Call(at, code, member, inputs)];
         }
 
         if (code.StackBehaviourPush == StackBehaviour.Push0)
@@ -845,7 +1210,7 @@ internal sealed class ILFlow
 
         if (member is not null && (code == OpCodes.Ldftn || code == OpCodes.Ldvirtftn))
         {
-            return new ILFunction(at, member);
+            return new ILFunction(at, member, code == OpCodes.Ldvirtftn);
         }
 
         if (member is { IsField: true })
@@ -872,13 +1237,15 @@ internal sealed class ILFlow
 
         if (code == OpCodes.Unbox_Any)
         {
-            // Of a class it is a cast; of a struct it reads the value in the box.
-            return _reader.Type(Method, (int)operation.Operand) is { Kind: ClrElementType.Class } ? Cast(at, inputs[0], (int)operation.Operand, orNull: false) : new ILConversion(at, inputs[0]);
+            // Of a class it is a cast; of a struct it reads the value in the box. A type parameter can stand for either.
+            ClrElementType? kind = _reader.Type(Method, (int)operation.Operand)?.Kind;
+            return kind == ClrElementType.Class ? Cast(at, inputs[0], (int)operation.Operand, orNull: false)
+                : new ILConversion(at, inputs[0]) { Unboxes = kind is not (null or ClrElementType.Var or ClrElementType.MVar) };
         }
 
         if (code == OpCodes.Unbox)
         {
-            return new ILAddress(at, new ILConversion(at, inputs[0]));
+            return new ILAddress(at, new ILConversion(at, inputs[0]) { Unboxes = true });
         }
 
         if (code == OpCodes.Box || name.StartsWith("conv.", StringComparison.Ordinal))

@@ -1,22 +1,33 @@
 // Copyright (c) Dudi Keleti and DumpMiner contributors.
 // SPDX-License-Identifier: Apache-2.0
 
+using System.Runtime.InteropServices;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Analysis;
 
 /// <summary>A lock that at least one thread waits for.</summary>
-internal sealed class ContendedLock(ObjectRef lockObject, LockKind kind, ClrThread? owner)
+internal sealed class ContendedLock(ulong address, string? type, LockKind kind, ClrThread? owner, bool changesHands = false)
 {
+    /// <summary>What a sentence says for the type of a lock when the dump lacks it.</summary>
+    public const string UnknownType = "an object whose type the dump lacks";
+
     private readonly List<ClrThread> _waiters = [];
 
     /// <summary>The locked object: the object a monitor belongs to, or the <c>System.Threading.Lock</c> used directly.</summary>
-    public ObjectRef LockObject { get; } = lockObject;
+    public ObjectRef LockObject { get; } = new() { Address = Hex.Address(address), Type = type ?? "?" };
+
+    /// <summary>The type of the locked object; null when a damaged dump lacks it.</summary>
+    public string? Type { get; } = type;
 
     public LockKind Kind { get; } = kind;
 
     /// <summary>The thread that holds the lock; null when it is free or its owner is not a live thread.</summary>
     public ClrThread? Owner { get; } = owner;
+
+    /// <summary>Whether the lock names no owner although threads wait for it: one thread just released it and the next one has not taken it yet.</summary>
+    public bool ChangesHands { get; } = changesHands;
 
     /// <summary>The threads blocked acquiring the lock, by managed thread ID.</summary>
     public IReadOnlyList<ClrThread> Waiters => _waiters;
@@ -54,16 +65,17 @@ internal sealed class LockTable
     private readonly Dictionary<ulong, ClrThread> _monitorOwners = [];
     private readonly Dictionary<ulong, ulong> _monitorOfLock = [];
     private readonly HashSet<ulong> _monitorsWithLock = [];
+    private readonly bool _lacksSyncBlocks;
     private readonly Dictionary<ulong, ContendedLock> _locks = [];
     private readonly Dictionary<ulong, ContendedLock> _waitedBy = [];
 
-    internal LockTable(ClrRuntime runtime, IEnumerable<ThreadActivity> activities, CancellationToken cancellationToken)
-        : this(runtime, activities, static thread => thread.EnumerateStackRoots(), cancellationToken)
+    internal LockTable(ClrRuntime runtime, DacProcess? dac, IEnumerable<ThreadActivity> activities, CancellationToken cancellationToken)
+        : this(runtime, dac, activities, static thread => ThreadWalk.Roots(thread), cancellationToken)
     {
     }
 
     /// <summary>Reads a thread's stack roots with <paramref name="stackRoots"/>, so that tests can leave them out as ClrMD can.</summary>
-    internal LockTable(ClrRuntime runtime, IEnumerable<ThreadActivity> activities, Func<ClrThread, IEnumerable<ClrStackRoot>> stackRoots, CancellationToken cancellationToken)
+    internal LockTable(ClrRuntime runtime, DacProcess? dac, IEnumerable<ThreadActivity> activities, Func<ClrThread, IEnumerable<ClrStackRoot>> stackRoots, CancellationToken cancellationToken)
     {
         _heap = runtime.Heap;
         _stackRoots = stackRoots;
@@ -77,11 +89,17 @@ internal sealed class LockTable
             }
         }
 
-        foreach (SyncBlock syncBlock in _heap.EnumerateSyncBlocks())
+        // ClrMD ends its list at the first sync block that a damaged dump lacks.
+        DacSyncBlocks? blocks = SyncTable.FromLibrary(runtime, dac);
+        _lacksSyncBlocks = blocks is { IsDamaged: true };
+        IEnumerable<(ulong Object, ulong Thread)> held = blocks is null
+            ? _heap.EnumerateSyncBlocks().Where(static b => b.IsMonitorHeld).Select(static b => (b.Object, b.HoldingThreadAddress))
+            : blocks.Entries.Where(static b => !b.Free && b.MonitorHeld != 0).Select(static b => (b.Object, b.HoldingThread));
+        foreach ((ulong obj, ulong thread) in held)
         {
-            if (syncBlock.IsMonitorHeld && _byAddress.TryGetValue(syncBlock.HoldingThreadAddress, out ClrThread? owner))
+            if (_byAddress.TryGetValue(thread, out ClrThread? owner))
             {
-                _monitorOwners.TryAdd(syncBlock.Object, owner);
+                _monitorOwners.TryAdd(obj, owner);
             }
         }
 
@@ -102,9 +120,10 @@ internal sealed class LockTable
                 continue;
             }
 
-            if (FindWaitedLock(activity) is not { } candidate)
+            if (FindWaitedLock(activity, out bool lost) is not { } candidate)
             {
                 unknown.Add(activity.Thread);
+                LostLocks += _lacksSyncBlocks || (lost && runtime.DataTarget.DataReader.TargetPlatform != OSPlatform.Windows) ? 1 : 0;
                 continue;
             }
 
@@ -127,25 +146,41 @@ internal sealed class LockTable
     /// <summary>Threads blocked acquiring a lock that could not be identified from their stack.</summary>
     public IReadOnlyList<ClrThread> UnknownWaiters { get; }
 
+    /// <summary>
+    /// How many of <see cref="UnknownWaiters"/> wait for a lock that a damaged dump lost: it lacks some of the sync blocks, which
+    /// tell who holds a monitor, the runtime reports no reference from their stacks, or the blocking call refers to an object
+    /// whose type cannot be read. Only the first is told on Windows, where a whole heap dump can lack what tells the references
+    /// of a frame.
+    /// </summary>
+    internal int LostLocks { get; }
+
+    /// <summary>
+    /// Whether threads that wait for a lock can be missing: a damaged dump lost some of the threads whose
+    /// <paramref name="stacks"/> these are, what they run, their lock, or the fields of locks. Without the file of a method
+    /// on the stacks no lock counts as lost, since the file can be what tells the references.
+    /// </summary>
+    internal bool MissesWaits(ThreadStacks stacks) =>
+        stacks.LostThreads > 0 || stacks.LostStacks > 0 || (LostLocks > 0 && (_lacksSyncBlocks || stacks.FilesOfNames.Count == 0)) || BasicTypeTable.LacksLibrary(_heap.Runtime);
+
     /// <summary>The lock a thread waits for; null when it waits for none or the lock could not be identified.</summary>
     public ContendedLock? WaitedBy(ClrThread thread) => _waitedBy.GetValueOrDefault(thread.Address);
 
     /// <summary>
     /// The lock a thread waits for, from its stack roots or, when ClrMD reports no root in the calling frame, from its
-    /// stack memory.
+    /// stack memory. <paramref name="lost"/> tells whether the dump lost it (see <see cref="LostLocks"/>).
     /// </summary>
-    private Candidate? FindWaitedLock(ThreadActivity activity) =>
-        FromStackRoots(activity, out bool callerRooted) ?? (callerRooted ? null : FromStackMemory(activity));
+    private Candidate? FindWaitedLock(ThreadActivity activity, out bool lost) =>
+        FromStackRoots(activity, out bool callerRooted, out lost) ?? (callerRooted ? null : FromStackMemory(activity));
 
     /// <summary>The lock the stack roots name for a blocked thread, for tests that check the stack memory against them.</summary>
-    internal string? LockInStackRoots(ThreadActivity activity) => FromStackRoots(activity, out _) is { } candidate ? Hex.Address(candidate.Key) : null;
+    internal string? LockInStackRoots(ThreadActivity activity) => FromStackRoots(activity, out _, out _) is { } candidate ? Hex.Address(candidate.Key) : null;
 
     /// <summary>
     /// The first lock among the stack roots of the blocking call's frames, or, when those hold none, the only lock held
-    /// by another thread among the roots of the calling frame. <paramref name="callerRooted"/> tells whether ClrMD
-    /// reported any root in the calling frame.
+    /// by another thread among the roots of the calling frame. A held monitor is known by its address, also when its type
+    /// cannot be read. <paramref name="callerRooted"/> tells whether ClrMD reported any root in the calling frame.
     /// </summary>
-    private Candidate? FromStackRoots(ThreadActivity activity, out bool callerRooted)
+    private Candidate? FromStackRoots(ThreadActivity activity, out bool callerRooted, out bool lost)
     {
         var frameIndex = new Dictionary<ulong, int>();
         for (int i = 0; i < activity.Frames.Count; i++)
@@ -158,22 +193,38 @@ internal sealed class LockTable
         Candidate? fromCaller = null;
         bool ambiguous = false;
         callerRooted = false;
+        bool rooted = false;
+        bool unreadable = false;
         foreach (ClrStackRoot root in _stackRoots(activity.Thread))
         {
+            rooted = true;
             if (root.StackFrame is not { } frame || !frameIndex.TryGetValue(frame.StackPointer, out int index) || (callerIndex >= 0 && index > callerIndex))
             {
                 continue;
             }
 
             callerRooted |= index == callerIndex;
-            if (root.Object is not { IsValid: true } obj || !seen.Add(obj.Address) || Probe(obj) is not { } candidate ||
-                candidate.Owner?.Address == activity.Thread.Address)
+            bool blocks = callerIndex < 0 || index < callerIndex;
+            ClrObject obj = root.Object;
+            if (obj.Address == 0 || !seen.Add(obj.Address))
             {
                 continue;
             }
 
-            if (callerIndex < 0 || index < callerIndex)
+            if (Probe(obj) is not { } candidate)
             {
+                unreadable |= blocks && obj.Type is null && !root.IsInterior && _heap.GetSegmentByAddress(obj.Address) is not null;
+                continue;
+            }
+
+            if (candidate.Owner?.Address == activity.Thread.Address)
+            {
+                continue;
+            }
+
+            if (blocks)
+            {
+                lost = false;
                 return candidate;
             }
 
@@ -184,18 +235,21 @@ internal sealed class LockTable
             }
         }
 
+        lost = unreadable || !rooted;
         return ambiguous ? null : fromCaller;
     }
 
     /// <summary>
     /// The lock that the stack refers to, from the blocking call to the end of the calling frame, when it refers to
     /// exactly one lock not held by the thread itself, and another thread holds that lock. This stands in for the calling
-    /// frame's stack roots, which ClrMD 4.2 can leave out on Windows with .NET 10; remove it once ClrMD reports them.
+    /// frame's stack roots, which the runtime cannot report where the dump lacks the GC information of its code, as heap
+    /// dumps that .NET 10 writes on Windows do. On x64 Windows the first words of a frame are the method's that it calls,
+    /// which may have left there what an earlier call did.
     /// </summary>
     private Candidate? FromStackMemory(ThreadActivity activity) =>
         activity.ReadCallStack(_heap.Runtime.DataTarget.DataReader, (stack, start) =>
         {
-            int callerStart = activity.Frames[activity.CallerIndex].StackPointer is var callerSp && callerSp >= start && callerSp - start < (ulong)stack.Length
+            int callerStart = activity.Frames[activity.CallerIndex].StackPointer + (ulong)FrameReferences.HomeOfArguments(_heap.Runtime.DataTarget.DataReader) is var callerSp && callerSp >= start && callerSp - start < (ulong)stack.Length
                 ? (int)(callerSp - start)
                 : 0;
             int pointerSize = _heap.Runtime.DataTarget.DataReader.PointerSize;
@@ -211,7 +265,7 @@ internal sealed class LockTable
     private (Candidate Candidate, bool Idle)? NotHeldBy(ThreadActivity activity, ulong value) =>
         _heap.GetSegmentByAddress(value) is not null && _heap.GetObject(value) is { IsValid: true } obj &&
         Probe(obj) is { } candidate && candidate.Owner?.Address != activity.Thread.Address
-            ? (candidate, obj.Type?.DisplayName == ThreadingLockState.TypeName && obj.TryReadField("_state", out uint state) && state == 0)
+            ? (candidate, ThreadingLockState.IsLock(obj.Type) && obj.TryReadField("_state", out uint state) && state == 0)
             : null;
 
     /// <summary>
@@ -282,23 +336,22 @@ internal sealed class LockTable
             return new Candidate(obj.Address, obj, _monitorsWithLock.Contains(obj.Address) ? LockKind.ThreadingLock : LockKind.SyncBlock, monitorOwner);
         }
 
-        if (obj.Type?.DisplayName != ThreadingLockState.TypeName)
+        if (!ThreadingLockState.IsLock(obj.Type))
         {
             return null;
         }
 
-        ClrThread? owner = LockOwner(obj);
+        ClrThread? owner = LockOwner(obj, out bool changesHands);
         return _monitorOfLock.TryGetValue(obj.Address, out ulong monitor)
-            ? new Candidate(monitor, _heap.GetObject(monitor), LockKind.ThreadingLock, owner)
-            : new Candidate(obj.Address, obj, LockKind.ThreadingLock, owner);
+            ? new Candidate(monitor, _heap.GetObject(monitor), LockKind.ThreadingLock, owner, changesHands)
+            : new Candidate(obj.Address, obj, LockKind.ThreadingLock, owner, changesHands);
     }
 
     private ContendedLock Register(Candidate candidate)
     {
         if (!_locks.TryGetValue(candidate.Key, out ContendedLock? entry))
         {
-            var lockObject = new ObjectRef { Address = Hex.Address(candidate.Key), Type = candidate.Object.Type?.DisplayName ?? "?" };
-            entry = new ContendedLock(lockObject, candidate.Kind, candidate.Owner);
+            entry = new ContendedLock(candidate.Key, candidate.Object.Type?.DisplayName, candidate.Kind, candidate.Owner, candidate.ChangesHands);
             _locks.Add(candidate.Key, entry);
         }
 
@@ -306,12 +359,17 @@ internal sealed class LockTable
     }
 
     /// <summary>The thread in a <c>System.Threading.Lock</c>'s <c>_owningThreadId</c>, by managed or OS thread ID as the field's type says.</summary>
-    private ClrThread? LockOwner(ClrObject lockObject) => ThreadingLockState.Read(_heap, lockObject.Address) switch
+    private ClrThread? LockOwner(ClrObject lockObject, out bool changesHands)
     {
-        { OwnerId: var id and not 0, OwnerIsManagedId: true } => _byManagedId.GetValueOrDefault((int)id),
-        { OwnerId: var id and not 0 } => _byOSId.GetValueOrDefault(unchecked((uint)id)),
-        _ => null,
-    };
+        ThreadingLockState? state = ThreadingLockState.Read(_heap, lockObject.Address);
+        changesHands = state is { OwnerId: 0, Waiters: > 0 };
+        return state switch
+        {
+            { OwnerId: var id and not 0, OwnerIsManagedId: true } => _byManagedId.GetValueOrDefault((int)id),
+            { OwnerId: var id and not 0 } => _byOSId.GetValueOrDefault(unchecked((uint)id)),
+            _ => null,
+        };
+    }
 
     private List<Deadlock> FindDeadlocks()
     {
@@ -369,5 +427,5 @@ internal sealed class LockTable
     }
 
     /// <summary>A lock found on a stack: its identity (the guarded object, or the lock itself), and who holds it.</summary>
-    private readonly record struct Candidate(ulong Key, ClrObject Object, LockKind Kind, ClrThread? Owner);
+    private readonly record struct Candidate(ulong Key, ClrObject Object, LockKind Kind, ClrThread? Owner, bool ChangesHands = false);
 }

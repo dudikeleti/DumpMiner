@@ -28,16 +28,15 @@ public sealed class HeapQueryToolTests
         get
         {
             var data = new TheoryData<string, bool>();
-            foreach (string dump in CorpusPart.Of(CorpusToolTests.CorpusDumps()).Where(static d => Facts(d).ContainsKey("queries")))
+            foreach (string id in CorpusFolder.Cases().Where(static id => Facts(CorpusFolder.Dump(id)).ContainsKey("queries")))
             {
-                string id = Path.GetFileName(Path.GetDirectoryName(dump))!;
                 data.Add(id, true);
                 data.Add(id, false);
             }
 
             if (data.Count == 0)
             {
-                data.Add("(no corpus)", true);
+                data.Add(CorpusFolder.NoCase, true);
             }
 
             return data;
@@ -292,5 +291,5 @@ public sealed class HeapQueryToolTests
         JsonNode.Parse(File.ReadAllText(Path.Combine(Path.GetDirectoryName(dump)!, "labels.json")))!["facts"] as JsonObject ?? [];
 
     private static string Dump(string corpusCase) =>
-        CorpusToolTests.CorpusDumps().SingleOrDefault(d => Path.GetFileName(Path.GetDirectoryName(d)) == corpusCase) ?? throw CorpusToolTests.SkipNoCorpus();
+        CorpusFolder.Dump(corpusCase);
 }

@@ -3,6 +3,7 @@
 
 using System.Buffers;
 using System.Buffers.Binary;
+using DumpMiner.Analysis;
 using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
@@ -220,8 +221,7 @@ internal static class NativeAllocations
                     return;
                 }
 
-                ClrObject holder = heap.FindPreviousObjectOnSegment(at + 1);
-                if (!holder.IsValid || holder.IsFree || at >= holder.Address + holder.Size || !holds(holder))
+                if (ObjectReader.Around(heap, at) is not { IsFree: false } holder || !holds(holder))
                 {
                     return;
                 }

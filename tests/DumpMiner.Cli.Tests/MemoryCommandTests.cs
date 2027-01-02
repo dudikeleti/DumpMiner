@@ -87,10 +87,5 @@ public sealed class MemoryCommandTests : IDisposable
 
     private string Cache => Path.Combine(_directory, "cache");
 
-    private static string CorpusDump(string file)
-    {
-        string? root = Environment.GetEnvironmentVariable("DUMPMINER_CORPUS");
-        Assert.SkipWhen(string.IsNullOrEmpty(root), "Set DUMPMINER_CORPUS to a folder created by 'DumpMiner.Corpus generate'.");
-        return Path.Combine(root, "idle.net11.0", file);
-    }
+    private static string CorpusDump(string file) => CorpusFolder.File("idle.net11.0", file);
 }

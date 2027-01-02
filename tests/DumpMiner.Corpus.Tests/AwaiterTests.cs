@@ -21,8 +21,10 @@ public sealed class AwaiterTests
         var corpusCase = CorpusCase.Load(id);
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
 
+        // The state machine of an async iterator is a class, and a call that ended no longer refers to it.
         Assert.Empty(session.Runtime!.Heap.EnumerateObjects()
-            .Where(static o => o.Type?.DisplayName is { } name && ClrTasks.StateMachineType(name) is not null && ClrTasks.StateMachineState(o) is null)
+            .Where(static o => o.Type?.DisplayName is { } name && ClrTasks.StateMachineType(name) is not null && ClrTasks.StateMachineState(o) is null
+                && !(o.Type.GetFieldByName("StateMachine") is { IsObjectReference: true } machine && machine.ReadObject(o.Address, interior: false).IsNull))
             .Select(static o => o.Type!.DisplayName).Distinct());
     }
 

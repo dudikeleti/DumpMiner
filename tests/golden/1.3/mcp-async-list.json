@@ -30,7 +30,8 @@
         "unheldLock": 0,
         "onlyStaticFields": 0,
         "notChecked": 0,
-        "canEnd": 1
+        "canEnd": 1,
+        "unreadChannel": 0
       }
     },
     {
@@ -49,7 +50,8 @@
         "unheldLock": 0,
         "onlyStaticFields": 0,
         "notChecked": 0,
-        "canEnd": 0
+        "canEnd": 0,
+        "unreadChannel": 0
       }
     },
     {
@@ -68,7 +70,8 @@
         "unheldLock": 0,
         "onlyStaticFields": 0,
         "notChecked": 0,
-        "canEnd": 0
+        "canEnd": 0,
+        "unreadChannel": 0
       }
     }
   ],

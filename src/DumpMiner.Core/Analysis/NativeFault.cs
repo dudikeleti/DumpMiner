@@ -36,8 +36,9 @@ public sealed record NativeFault
     public required IReadOnlyList<FaultRegister> Registers { get; init; }
 
     /// <summary>
-    /// The managed argument or local variable whose value the faulting operand's pointer is: the innermost one, of a
-    /// pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such
+    /// The managed argument or local variable whose value the faulting operand's pointer is, or for a call to an address
+    /// that holds no code, the function pointer or the pointer to the memory it was read from: the innermost variable, of
+    /// a pointer type, that holds the same value where its frame stands. It shows the pointer came from managed code, such
     /// as an argument a P/Invoke was given. Null when no such variable holds it, or the frames' variables were not read:
     /// <c>limits</c> then says why.
     /// </summary>
@@ -45,8 +46,8 @@ public sealed record NativeFault
 
     /// <summary>
     /// For a fault where the thread ran code at an address that holds none, the call that went there: the instruction
-    /// before the return address on top of the stack, when it is a call. Null otherwise, and when the return address does
-    /// not follow a call.
+    /// before the return address on top of the stack, or a jump at the end of the function that this instruction calls.
+    /// Null otherwise, and when neither goes to the address, as after a return to an address that was overwritten.
     /// </summary>
     public required FaultCall? Call { get; init; }
 
@@ -264,8 +265,9 @@ public sealed record FaultAddress
 
     /// <summary>
     /// What the dump's memory map says the committed memory there allows, as debuggers write it: <c>r</c>, <c>w</c> and
-    /// <c>x</c>, with <c>-</c> for what it does not, such as <c>r-x</c>; null when no committed memory is there or the
-    /// dump does not record it.
+    /// <c>x</c>, with <c>-</c> for what it does not, such as <c>r-x</c>; null when no committed memory is there, or the
+    /// dump does not record it, as one that the .NET runtime writes on Linux does not for the pages around the code that
+    /// a thread runs.
     /// </summary>
     public required string? Protection { get; init; }
 }
@@ -350,16 +352,25 @@ public sealed record FaultPointerOrigin
     public required string? Type { get; init; }
 }
 
-/// <summary>The call that went to an address that holds no code.</summary>
+/// <summary>
+/// The call that went to an address that holds no code, or the jump in place of one: a function whose last act is a call
+/// can end with a jump to what it calls, and is then not on the stack any more.
+/// </summary>
 public sealed record FaultCall
 {
-    /// <summary>The call instruction's address, in hex.</summary>
+    /// <summary>The instruction's address, in hex.</summary>
     public required string Address { get; init; }
 
     /// <summary>Where it is, as a debugger names it: <c>module!function+0x1c</c>, or the address.</summary>
     public required string Location { get; init; }
 
-    /// <summary>The call as WinDbg writes it, such as <c>call qword ptr [rbx+0x8]</c>.</summary>
+    /// <summary>The module that holds it; null for code in none, such as a method that the JIT compiler compiled.</summary>
+    public string? Module { get; init; }
+
+    /// <summary>The function of the module that holds it; null when no symbol of the module names it.</summary>
+    public string? Function { get; init; }
+
+    /// <summary>The instruction as WinDbg writes it, such as <c>call qword ptr [rbx+0x8]</c>, or <c>jmp rax</c> for a jump.</summary>
     public required string Text { get; init; }
 
     /// <summary>
@@ -371,4 +382,8 @@ public sealed record FaultCall
 
     /// <summary>For a call through memory, the registers that make the slot's address, with their values; empty otherwise.</summary>
     public required IReadOnlyList<RegisterValue> Registers { get; init; }
+
+    /// <summary>"call", or "jump" for a jump in place of one.</summary>
+    [JsonIgnore]
+    internal string What => Text.StartsWith("call", StringComparison.Ordinal) ? "call" : "jump";
 }

@@ -43,11 +43,14 @@ public sealed record CaseResult
     /// <summary>Every labelled crash of the dump, with how the analysis named what was null or zero there; empty when the labels have none.</summary>
     public required IReadOnlyList<CrashResult> Crashes { get; init; }
 
+    /// <summary>In how many crashes the search for what was null or zero ended with an error in DumpMiner itself, so that nothing is known of its answer.</summary>
+    public required int FailedSearches { get; init; }
+
     /// <summary>
     /// Whether the analysis of the case ran to its end: it is complete, or partial only because rules could not decide,
-    /// as rules that do not read .NET Framework's data cannot there. A rule that failed or was cancelled did not.
+    /// as rules that do not read .NET Framework's data cannot there. A rule or a search that failed or was cancelled did not.
     /// </summary>
-    public bool Finished() => Status switch
+    public bool Finished() => FailedSearches == 0 && Status switch
     {
         AnalysisStatus.Complete => true,
         AnalysisStatus.Partial => Rules.Any(static r => r.Outcome == RuleOutcome.Inconclusive) && !Rules.Any(static r => r.Outcome is RuleOutcome.Failed or RuleOutcome.Cancelled),

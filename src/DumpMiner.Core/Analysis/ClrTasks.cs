@@ -43,11 +43,13 @@ internal static partial class ClrTasks
     /// <summary>
     /// Whether a method, as a method subject names it, is the program's rather than .NET's own. A method that no module
     /// defines, such as the code of a compiled regular expression or a stub of the runtime, is not, whoever asked for it:
-    /// stacks name it DynamicClass.Name, and ClrMD (dynamicClass).Name.
+    /// stacks name it DynamicClass.Name, and ClrMD (dynamicClass).Name, or ILStubClass.Name in a dump that lacks the stub's
+    /// own record.
     /// </summary>
     public static bool IsProgramMethod(string method) =>
         !method.StartsWith("System.", StringComparison.Ordinal) && !method.StartsWith("Microsoft.", StringComparison.Ordinal) &&
-        !method.StartsWith("DynamicClass.", StringComparison.Ordinal) && !method.StartsWith("(dynamicClass).", StringComparison.Ordinal);
+        !method.StartsWith("DynamicClass.", StringComparison.Ordinal) && !method.StartsWith("(dynamicClass).", StringComparison.Ordinal) &&
+        !method.StartsWith("ILStubClass.", StringComparison.Ordinal) && !method.StartsWith("DomainBoundILStubClass.", StringComparison.Ordinal);
 
     /// <summary>
     /// Whether an object belongs to a call that runtime async runs, as .NET 11's own libraries are built: its task, or a
@@ -118,6 +120,14 @@ internal static partial class ClrTasks
             }
         }
     }
+
+    /// <summary>The first exception that a faulted task keeps; null when it did not fault, or keeps none.</summary>
+    public static ClrException? Fault(ClrObject task) =>
+        (State(task) & Faulted) is not (0 or null) &&
+        task.TryReadObjectField("m_contingentProperties", out ClrObject contingent) && contingent.IsValid &&
+        contingent.TryReadObjectField("m_exceptionsHolder", out ClrObject holder) && holder.IsValid
+            ? FaultExceptions(holder).Select(static e => e.AsException()).FirstOrDefault()
+            : null;
 
     /// <summary>
     /// The method a task runs, as a method subject names it: the async method of a state machine box, or the method of the
@@ -197,7 +207,8 @@ internal static partial class ClrTasks
 
     /// <summary>
     /// The state of the state machine in a box (<c>&lt;&gt;1__state</c>): 0 or more while it awaits the await of that
-    /// number, -1 before it starts or while it runs, -2 once it finished; null when it cannot be read.
+    /// number, -1 before it starts or while it runs, -2 once it finished, and less in an async iterator that nothing asks
+    /// for an item now; null when it cannot be read.
     /// </summary>
     public static int? StateMachineState(ClrObject box) =>
         StateMachineOf(box) is { } machine && machine.Type.GetFieldByName("<>1__state") is { ElementType: ClrElementType.Int32 } field

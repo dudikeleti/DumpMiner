@@ -39,10 +39,12 @@ public sealed class GcStopPointTests
         Assert.NotNull(GcInfoHeader.VersionOf(session, runtime));
         IDataReader memory = runtime.DataTarget.DataReader;
         int atSafePoints = 0;
+        bool sleepsAnywhere = false;
         List<string> unread = [];
         foreach (ClrThread thread in runtime.Threads.Where(t => t.IsAlive).DistinctBy(t => t.ManagedThreadId))
         {
-            if (ThreadRegisters.Pointers(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not var (ip, sp))
+            // The runtime takes the frame its walk starts at for the one that runs.
+            if (ThreadRegisters.WalkStart(memory, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not var (ip, sp))
             {
                 continue;
             }
@@ -54,6 +56,12 @@ public sealed class GcStopPointTests
                 ulong at = Convert.ToUInt64(frame.InstructionPointer, 16);
                 if (GcInfoHeader.Of(session, runtime, at) is not var (reading, offset))
                 {
+                    if (CorpusCase.LacksItsCode(thread))
+                    {
+                        unread.Add(frame.Name);
+                        continue;
+                    }
+
                     Assert.Fail($"The runtime finds no code of frame {frame.Index} ({frame.Name}).");
                     continue;
                 }
@@ -85,21 +93,23 @@ public sealed class GcStopPointTests
                 // A frame that waits for a call is not the one the thread runs, whose report the note is about.
                 Assert.True(frame.RootsNote is null, $"A frame that waits for a call is marked: {where}");
 
-                // Code compiled to be interruptible can be stopped at any of its calls. Code stopped only at calls records the
-                // return address of a call only where a register or a slot the compiler tracks holds a reference across it, and
-                // the runtime reports only the slots it does not track at the others; so a frame of such code can wait at a call
-                // that is no safe point.
+                // Code compiled to be interruptible can be stopped where it faulted or at any of its calls, whose return address
+                // can be the end of the range. Code stopped only at calls records the return address of a call only where a
+                // register or a slot the compiler tracks holds a reference across it, and the runtime reports only the slots it
+                // does not track at the others; so a frame of such code can wait at a call that is no safe point.
                 bool atSafePoint = Array.BinarySearch(gc.SafePoints, offset) >= 0;
                 Assert.True(
-                    atSafePoint || gc.InterruptibleRanges.Length == 0 || gc.InterruptibleRanges.Any(r => offset >= r.Start && offset < r.End),
+                    atSafePoint || gc.InterruptibleRanges.Length == 0 || gc.InterruptibleRanges.Any(r => offset >= r.Start && offset <= r.End),
                     $"A frame waits for a call outside the interruptible code of its method: {where}");
                 atSafePoints += atSafePoint ? 1 : 0;
+                sleepsAnywhere |= frame.Name == "System.Threading.Thread.Sleep" && gc.InterruptibleRanges.Length > 0;
             }
         }
 
         // The safe points read are return addresses: frames that wait for a call stand at them. A program of its own can
-        // have no frame but those of unoptimized code, which records none.
-        Assert.True(atSafePoints > 0 || !corpusCase.IsCorpusProgram, $"No frame waits at a safe point; the GC information of {unread.Count} frames was not read: {string.Join(", ", unread.Distinct())}.");
+        // have no frame but those of unoptimized code, which records none. In a program of the corpus the main thread
+        // sleeps, and the library's code of that has safe points only, until so many calls that it is compiled again.
+        Assert.True(atSafePoints > 0 || sleepsAnywhere || !corpusCase.IsCorpusProgram, $"No frame waits at a safe point; the GC information of {unread.Count} frames was not read: {string.Join(", ", unread.Distinct())}.");
         Assert.True(unread.Count == 0 || OperatingSystem.IsWindows(), $"The GC information of {string.Join(", ", unread.Distinct())} was not read.");
     }
 }

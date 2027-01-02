@@ -162,6 +162,16 @@ public sealed class CrashRecordTests
     }
 
     [Fact]
+    public void An_access_violation_at_address_0_ran_there()
+    {
+        byte[] calledNull = DumpFiles.Minidump((6, Exception(0xc0000005, address: 0, 2, 8, 0)));
+        byte[] unknown = DumpFiles.Minidump((6, Exception(0xc0000005, address: 0, 2, 0, 0x10)));
+
+        Assert.Equal(new CrashRecord(CrashRecordKind.Exception, 0x1234, 0xc0000005) { InstructionAddress = 0, FaultAddress = 0, Access = FaultAccess.Execute, Parameters = [8, 0] }, CrashRecord.ReadMinidump(new MemoryStream(calledNull)));
+        Assert.Equal(new CrashRecord(CrashRecordKind.Exception, 0x1234, 0xc0000005) { FaultAddress = 0x10, Access = FaultAccess.Read, Parameters = [0, 0x10] }, CrashRecord.ReadMinidump(new MemoryStream(unknown)));
+    }
+
+    [Fact]
     public void A_short_exception_stream_gives_the_thread_and_the_code()
     {
         byte[] dump = DumpFiles.Minidump((6, Exception(0xc0000005, address: 0x7ffb_0000_1000, 2, 1, 0x10)[..24]));

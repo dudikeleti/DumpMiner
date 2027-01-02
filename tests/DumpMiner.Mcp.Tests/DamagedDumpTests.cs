@@ -27,7 +27,7 @@ public sealed class DamagedDumpTests(DamagedDumpTests.ServerFixture fixture) : I
     public async Task Server_answers_every_call_on_a_damaged_dump(string name)
     {
         DamagedDump damage = DamagedDump.All.Single(d => d.Name == name);
-        string source = damage.Source() ?? throw CorpusToolTests.SkipNoCorpus();
+        string source = damage.Source();
         string folder = Directory.CreateTempSubdirectory("dumpminer-damaged-").FullName;
         string? handle = null;
         try

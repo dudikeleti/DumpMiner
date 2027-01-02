@@ -38,7 +38,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
         if (target.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
         {
             ulong address = ParseHex(target, "an address", 16);
-            ClrMethod method = runtime.GetMethodByHandle(address) ?? ClrCode.MethodAt(runtime, address) ?? throw UnknownMethodException.At(session, address);
+            ClrMethod method = ClrCode.MethodDescribedAt(runtime, address) ?? ClrCode.MethodAt(runtime, address) ?? throw UnknownMethodException.At(session, address);
             MethodRef reference = ClrMapping.Method(method);
             if ((method.MetadataToken & 0xFFFFFF) == 0)
             {
@@ -142,7 +142,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
                     MethodDefinitionHandle handle = MetadataTokens.MethodDefinitionHandle(row);
                     MethodDefinition definition = reader.GetMethodDefinition(handle);
                     string name = $"{FullName(reader, definition.GetDeclaringType())}.{reader.GetString(definition.Name)}";
-                    MethodRef? loaded = Loaded(runtime, module, MetadataTokens.GetToken(definition.GetDeclaringType()), token) is { } method ? ClrMapping.Method(method) : null;
+                    MethodRef? loaded = Loaded(module, MetadataTokens.GetToken(definition.GetDeclaringType()), token) is { } method ? ClrMapping.Method(method) : null;
                     return new CodeTarget(module, new CodeItem(CodeItemKind.Method, loaded?.Name ?? name, file, ILNames.Token(token), loaded), handle);
                 case HandleKind.MethodDefinition:
                     throw new UnknownMethodException($"{file} has no method with the metadata token {ILNames.Token(token)}.");
@@ -157,18 +157,7 @@ internal sealed record CodeTarget(ClrModule Module, CodeItem Item, EntityHandle?
         }
     }
 
-    internal static ClrMethod? Loaded(ClrRuntime runtime, ClrModule module, int typeToken, int methodToken)
-    {
-        foreach ((ulong methodTable, int token) in module.EnumerateTypeDefToMethodTableMap())
-        {
-            if (token == typeToken && runtime.GetTypeByMethodTable(methodTable) is { } type)
-            {
-                return type.DefinedMethod(methodToken);
-            }
-        }
-
-        return null;
-    }
+    internal static ClrMethod? Loaded(ClrModule module, int typeToken, int methodToken) => ModuleTypes.TypeOf(module, typeToken)?.DefinedMethod(methodToken);
 
     private static ulong ParseHex(string text, string what, int digits) =>
         text.Length is > 2 && text.Length - 2 <= digits && ulong.TryParse(text.AsSpan(2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ulong value)

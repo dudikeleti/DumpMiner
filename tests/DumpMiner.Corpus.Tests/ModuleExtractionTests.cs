@@ -8,8 +8,10 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using DumpMiner.Analysis;
 using DumpMiner.Dumps;
+using DumpMiner.Memory;
 using DumpMiner.Modules;
 using DumpMiner.Symbols;
+using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Tests.Corpus;
 
@@ -40,7 +42,7 @@ public sealed class ModuleExtractionTests : IDisposable
         using var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken);
         Assert.NotNull(session.Runtime);
         ProgramFiles files = Assert.IsType<ProgramFiles>(session.Summary.ProgramFiles);
-        Assert.True(files.Modules > 0 && files.Readable == files.Modules, $"Not found: {string.Join(", ", files.NotFound)}");
+        Assert.True(files.Modules > 0 && files.NotFound.All(static f => OperatingSystem.IsWindows() && f.LoadedFromMemory is true), $"Not found: {string.Join(", ", files.NotFound)}");
         var extractor = new ModuleExtractor(session);
 
         var results = new List<string>();
@@ -48,6 +50,11 @@ public sealed class ModuleExtractionTests : IDisposable
         foreach (DumpModule module in extractor.Modules)
         {
             ModuleExtraction extraction = extractor.Extract(module, _output);
+            if (!extraction.IsComplete && IsLeftOut(files, module))
+            {
+                continue;
+            }
+
             Assert.True(extraction.IsComplete, $"{module.Name} at {module.ImageBase}: {string.Join(" ", extraction.Notes)}");
             Assert.NotNull(extraction.DataWrittenByProcess);
 
@@ -140,8 +147,39 @@ public sealed class ModuleExtractionTests : IDisposable
     public void Every_module_image_says_what_its_file_on_disk_says(string id)
     {
         var corpusCase = CorpusCase.Load(id);
+        SaysWhatItsFileSays(id, corpusCase.DumpPath);
+    }
+
+    // On Linux, the runtime also maps an assembly as its file is, and a heap dump holds the first page of that alone. What comes
+    // after it in memory is not the assembly's, though it would be if the assembly were laid out by its sections.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_image_of_an_assembly_mapped_as_its_file_is_ends_with_the_file(string id)
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "Memory is added to a Linux core only.");
+        var corpusCase = CorpusCase.Load(id);
+        (ulong Start, ulong End)[] behind;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            IDataReader memory = session.Target.DataReader;
+            AddressRange[] files = [.. session.MemoryMap!.Regions.Where(static r => r.Backing == RegionBacking.Mapped).Select(static r => r.Range)];
+            behind = [.. session.Target.EnumerateModules().Where(m => ModuleImage.IsMappedFile(m, memory, session.MemoryMap))
+                .Select(m => (Start: m.ImageBase + ModuleImage.Size(m, memory, session.MemoryMap), End: m.ImageBase + (((ulong)m.IndexFileSize + 0xFFF) & ~0xFFFUL)))
+                .Select(r => (r.Start, End: files.Where(f => f.End > r.Start).Select(static f => f.Start).Append(r.End).Min()))
+                .Where(static r => r.Start < r.End)];
+        }
+
+        Assert.SkipWhen(behind.Length == 0, $"{id}: no memory is free behind an assembly that is mapped as its file is.");
+        string copy = Path.Combine(_output, "copy.dmp");
+        File.Copy(corpusCase.DumpPath, copy);
+        Array.ForEach(behind, r => DumpMemory.AddZeros(copy, r.Start, r.End));
+        SaysWhatItsFileSays(id, copy);
+    }
+
+    private void SaysWhatItsFileSays(string id, string dump)
+    {
         var options = new DumpOpenOptions { Symbols = new SymbolStoreOptions { Offline = true, CacheDirectory = _cache } };
-        using var session = DumpSession.Open(corpusCase.DumpPath, options, TestContext.Current.CancellationToken);
+        using var session = DumpSession.Open(dump, options, TestContext.Current.CancellationToken);
         var extractor = new ModuleExtractor(session);
 
         var sources = new List<string>();
@@ -149,6 +187,11 @@ public sealed class ModuleExtractionTests : IDisposable
         {
             ModuleImageInfo image = extractor.ReadImage(module);
             string where = $"{module.Name} at {module.ImageBase} lacks {string.Join(", ", image.Missing)}: {string.Join(" ", image.Notes)}";
+
+            if (image.Missing.Count > 0 && IsLeftOut(session.Summary.ProgramFiles!, module))
+            {
+                continue;
+            }
 
             // Every file is on this machine, so a part the dump lacks is read from it.
             Assert.True(image.Missing.Count == 0, where);
@@ -181,6 +224,10 @@ public sealed class ModuleExtractionTests : IDisposable
             return JsonSerializer.Serialize(comparable, AnalysisJsonContext.Default.ModuleImageInfo);
         }
     }
+
+    // A heap dump that Windows writes lacks what the process loaded from memory, and there is no file to read instead.
+    private static bool IsLeftOut(ProgramFiles files, DumpModule module) =>
+        OperatingSystem.IsWindows() && module.Path is null && files.NotFound.Any(f => f.LoadedFromMemory is true && f.Name == module.Name);
 
     /// <summary>
     /// A dump holds the pages of the application's image that the process read, which depends on the build; every byte

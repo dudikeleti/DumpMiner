@@ -60,6 +60,16 @@ public sealed class MarkdownRootPathWriterTests
     }
 
     [Fact]
+    public void An_object_no_root_reaches_in_a_damaged_dump_is_not_called_garbage()
+    {
+        string markdown = Write(Report(Entry, live: null, new RootPaths(0, Skip: 0, Truncated: false, [])) with { Status = AnalysisStatus.Partial, ReasonCode = OutcomeReason.DumpDamaged });
+
+        Assert.Contains("- Status: partial, dump damaged", markdown, StringComparison.Ordinal);
+        Assert.Contains("- Live: not known. No root reaches it in what is left of the dump, and what kept it alive can be in the lost part.", markdown, StringComparison.Ordinal);
+        Assert.DoesNotContain("garbage", markdown, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void An_object_no_root_reaches_is_garbage_unless_it_is_frozen()
     {
         string garbage = Write(Report(Entry, live: false, new RootPaths(0, Skip: 0, Truncated: false, [])) with { UnscannedThreadStacks = 2 });

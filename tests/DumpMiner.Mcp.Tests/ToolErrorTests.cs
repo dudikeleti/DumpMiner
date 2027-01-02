@@ -262,7 +262,7 @@ public sealed class ResourceLimitTests
     [Fact]
     public async Task Running_out_of_memory_while_the_heap_is_measured_leaves_the_handle_usable()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.OutOfMemoryOnVariable] = DumpMiner.Engine.EngineProtocol.Retained });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
@@ -284,7 +284,7 @@ public sealed class TruncatedDumpTests : IDisposable
     [Fact]
     public async Task A_dump_cut_short_opens_without_its_runtime_and_is_not_analysed()
     {
-        string source = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string source = CorpusFolder.Any();
         long length = new FileInfo(source).Length;
         string dump = Cut(source, length / 2);
         string incomplete = string.Create(CultureInfo.InvariantCulture, $"This dump file is incomplete: it has {length / 2:N0} of the {length:N0} bytes its headers describe.");
@@ -315,7 +315,7 @@ public sealed class TruncatedDumpTests : IDisposable
     [Fact]
     public async Task A_dump_cut_inside_its_headers_is_a_dump_truncated_error()
     {
-        string source = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string source = CorpusFolder.Any();
         // A minidump's stream directory follows its 32-byte header and fits in a page, so a cut inside it keeps one entry
         // of it; the headers of an ELF or Mach-O core take more than a page.
         long at = IsMinidump(source) ? 32 + 12 + 4 : 4096;
@@ -366,7 +366,7 @@ public sealed class EngineCrashTests
     [Fact]
     public async Task An_engine_that_crashes_reading_the_threads_leaves_the_handle_usable()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.CrashOnVariable] = DumpMiner.Engine.EngineProtocol.Threads });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
@@ -379,7 +379,7 @@ public sealed class EngineCrashTests
     [Fact]
     public async Task Closing_a_busy_dump_ends_its_request_instead_of_waiting_for_it()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Analyze });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
@@ -395,7 +395,7 @@ public sealed class EngineCrashTests
     [Fact]
     public async Task Quick_tools_answer_while_an_analysis_keeps_the_dumps_engine_busy()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Analyze });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;
@@ -417,7 +417,7 @@ public sealed class EngineCrashTests
     [Fact]
     public async Task An_analysis_that_runs_past_the_time_limit_reports_its_rules_as_cut_off_and_the_handle_still_works()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
             // The limit also bounds open_dump, and reopening the dump after the engine is ended, which can take
             // seconds on a slow runner.
@@ -439,7 +439,7 @@ public sealed class EngineCrashTests
     [Fact]
     public async Task Opening_a_dump_that_runs_past_the_time_limit_fails_with_time_limit()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
             ["--call-time-limit", "1"],
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.HangOnVariable] = DumpMiner.Engine.EngineProtocol.Open });
@@ -450,7 +450,7 @@ public sealed class EngineCrashTests
     [Fact]
     public async Task A_handle_outlives_a_crash_of_its_engine()
     {
-        string dump = CorpusToolTests.CorpusDumps().FirstOrDefault() ?? throw CorpusToolTests.SkipNoCorpus();
+        string dump = CorpusFolder.Any();
         await using McpServerProcess server = await DumpMinerProcess.StartServerAsync(
             environment: new Dictionary<string, string?> { [DumpMiner.Engine.EngineProtocol.CrashOnVariable] = "DM0001" });
         string handle = (await server.CallOkAsync("open_dump", new { path = dump })).GetProperty("handle").GetString()!;

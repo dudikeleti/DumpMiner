@@ -27,6 +27,7 @@ public sealed class ArithmeticShapes : ShapeSet
         Zero(nameof(BySecondOfTwo), () => BySecondOfTwo(new Node { Long = 4 }), Field("Node.Count").AsKey()),
         Zero(nameof(ByArgument), () => ByArgument(10, new Node().Count), Argument("by").AsKey(), Field("Node.Count")),
         Zero(nameof(ByArrayLength), () => ByArrayLength(new Node { Numbers = [] }), Field("System.Array.Length").AsKey()),
+        Zero(nameof(BySecondLength), () => BySecondLength(new Node { Numbers = [2, 5] }, new Node { Numbers = [] }), Field("System.Array.Length").AsKey()) with { Expression = "second.Numbers.Length" },
         Zero(nameof(ByListCount), () => ByListCount(Order.Sample()), ListCount),
         Zero(nameof(ByListCountInLocal), () => ByListCountInLocal(Order.Sample()), Local("orders"), ListCount),
         Zero(nameof(ByCountOfMatches), () => ByCountOfMatches(new Node { List = [] }), Return("System.Linq.Enumerable.Count").AsKey()),
@@ -71,6 +72,9 @@ public sealed class ArithmeticShapes : ShapeSet
 
     [MethodImpl(OnTheStack)]
     private static int ByArrayLength(Node node) => 100 / node.Numbers.Length;
+
+    [MethodImpl(OnTheStack)]
+    private static int BySecondLength(Node first, Node second) => (100 / first.Numbers.Length) + (90 / second.Numbers.Length);
 
     [MethodImpl(OnTheStack)]
     private static int ByListCount(Order order) => 100 / order.Customer.Orders.Count;

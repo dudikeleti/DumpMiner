@@ -4,6 +4,7 @@
 using System.Globalization;
 using System.Text;
 using DumpMiner.Analysis;
+using DumpMiner.Dumps;
 using Microsoft.Diagnostics.Runtime;
 
 namespace DumpMiner.Rules;
@@ -56,16 +57,16 @@ internal sealed class ThreadPoolStarvationRule : IRule
         }
 
         // .NET Framework keeps the queues in other fields.
-        if (context.IsNetFramework || ThreadPoolQueue.CountQueuedWorkItems(context.Runtime) is not { } queued)
+        if (context.IsNetFramework || WorkQueues.Read(context.Runtime, cancellationToken) is not var (_, queued, lacksItems))
         {
-            return RuleContext.RuntimeNotSupported("The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out.");
+            return context.Damage() ?? RuleContext.RuntimeNotSupported("The thread pool's queues are not in the fields this check reads, as with .NET Framework, so thread-pool starvation is not ruled out.");
         }
 
         var (blocked, running) = Occupation(pool);
         int idle = pool.Count - blocked.Count - running.Count;
         string? reason = (queued, blocked.Count, idle) switch
         {
-            (0, _, _) => "No work item waits in the thread pool's queues.",
+            (0, _, _) when !lacksItems => "No work item waits in the thread pool's queues.",
             (_, 0, _) => "No thread-pool thread is blocked, asleep or in synchronous I/O.",
             (_, _, > 0) => $"{RuleSupport.Count(idle, "thread-pool thread is", "thread-pool threads are")} idle.",
             _ => null,
@@ -74,7 +75,15 @@ internal sealed class ThreadPoolStarvationRule : IRule
         {
             return new RuledOut(string.Create(
                 CultureInfo.InvariantCulture,
-                $"{reason} Queued work items: {queued}; thread-pool threads: {pool.Count}, blocked: {blocked.Count}, running: {running.Count}, idle: {idle}."));
+                $"{reason} Queued work items: {(lacksItems ? "at least " : null)}{queued}; thread-pool threads: {pool.Count}, blocked: {blocked.Count}, running: {running.Count}, idle: {idle}."))
+            {
+                RestsOnObjects = true,
+            };
+        }
+
+        if (queued == 0)
+        {
+            return new Inconclusive(OutcomeReason.DumpDamaged, "The dump is damaged: some of the thread pool's queues cannot be read, so work items can wait in them.");
         }
 
         PoolState? state = PoolState.Read(context.Runtime);
@@ -85,7 +94,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
             : context.AddEvidence(new CounterEvidence { Title = "Thread-pool threads that run code", Name = "running-thread-pool-threads", Value = running.Count, Unit = CounterUnit.Count });
         List<string> stateIds = state?.AddEvidence(context) ?? [];
         List<string> stackIds = context.AddStacksOf(blocked.Concat(running).Select(a => a.Thread));
-        List<string> callers = [.. blocked.Select(a => a.Caller).OfType<ClrMethod>().Select(ClrMapping.MethodName).Distinct(StringComparer.Ordinal)];
+        List<string> callers = [.. blocked.Select(static a => a.CallerName()).OfType<string>().Distinct(StringComparer.Ordinal)];
 
         var (confidence, doubt) = Assess(blocked.Count, pool.Count, state);
         var blockedArgument = new MessageArgument
@@ -98,7 +107,7 @@ internal sealed class ThreadPoolStarvationRule : IRule
             },
             EvidenceId = poolId,
         };
-        var queuedArgument = new MessageArgument { Text = RuleSupport.Count(queued, "work item", "work items"), EvidenceId = queuedId };
+        var queuedArgument = new MessageArgument { Text = $"{(lacksItems ? "at least " : null)}{RuleSupport.Count(queued, "work item", "work items")}", EvidenceId = queuedId };
         Finding finding = context.CreateFinding(
             FindingRole.Mechanism,
             Severity.High,
@@ -175,12 +184,12 @@ internal sealed class ThreadPoolStarvationRule : IRule
         /// <summary>The state of the portable thread pool; null when the runtime uses another pool, such as the Windows thread pool.</summary>
         public static PoolState? Read(ClrRuntime runtime)
         {
-            if (runtime.ThreadPool is not { UsingPortableThreadPool: true } pool)
+            if (runtime.KnownThreadPool is not { UsingPortableThreadPool: true } pool)
             {
                 return null;
             }
 
-            var (starvation, blocking) = CountAdjustments([.. pool.EnumerateHillClimbingLog()], pool.MinThreads);
+            var (starvation, blocking) = CountAdjustments(pool.KnownHillClimbingLog, pool.MinThreads);
             return new(pool.MinThreads, pool.MaxThreads, pool.ActiveWorkerThreads, pool.CpuUtilization, starvation, blocking);
         }
 

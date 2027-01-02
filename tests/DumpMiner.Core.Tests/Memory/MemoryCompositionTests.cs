@@ -108,6 +108,33 @@ public sealed class MemoryCompositionTests
 
     private static AddressRanges Held(ulong firstPage, ulong endPage) => AddressRanges.From([Range(firstPage, endPage)]);
 
+    // A core can merge a stack with writable memory above it, such as a file that the program maps.
+    [Fact]
+    public void A_stack_ends_at_the_threads_control_block_or_where_the_runtime_recorded_its_end()
+    {
+        AddressRange region = Range(0x10, 0x40);
+        ulong stackPointer = (0x15 * Page) + 0x80;
+
+        Assert.Equal(Range(0x10, 0x20), MemoryComposition.StackOf(region, stackPointer, controlBlock: (0x1F * Page) + 0x700, stackBase: null, Page));
+        Assert.Equal(Range(0x10, 0x20), MemoryComposition.StackOf(region, stackPointer, controlBlock: null, stackBase: 0x20 * Page, Page));
+
+        // On macOS the control block starts where the stack ends.
+        Assert.Equal(Range(0x10, 0x21), MemoryComposition.StackOf(region, stackPointer, controlBlock: 0x20 * Page, stackBase: 0x20 * Page, Page));
+    }
+
+    [Fact]
+    public void A_region_whose_stack_has_no_known_end_in_it_is_the_stack()
+    {
+        AddressRange region = Range(0x10, 0x20);
+        ulong stackPointer = 0x15 * Page;
+
+        Assert.Equal(region, MemoryComposition.StackOf(region, stackPointer, controlBlock: null, stackBase: null, Page));
+        Assert.Equal(region, MemoryComposition.StackOf(region, stackPointer, controlBlock: null, stackBase: 0x20 * Page, Page));
+
+        // The thread runs on another stack, such as the one for signals.
+        Assert.Equal(region, MemoryComposition.StackOf(region, stackPointer, controlBlock: 0x90 * Page, stackBase: 0x12 * Page, Page));
+    }
+
     /// <summary>
     /// Memory that holds the given pages, each filled with its byte. A read stops at the first page it lacks, or, when
     /// <paramref name="allOrNothing"/>, returns nothing unless it holds every page the read covers.

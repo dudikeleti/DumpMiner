@@ -15,23 +15,7 @@ namespace DumpMiner.Tests.Corpus;
 /// </summary>
 public sealed class HeapMeasurementsTests
 {
-    private static readonly string[] Picked = ["dictionary-cache.net11.0", "event-handler-leak.net10.0", "thread-static-cache.net11.0", "deadlock.net11.0"];
-
-    public static TheoryData<string> Cases()
-    {
-        var data = new TheoryData<string>();
-        foreach (string id in CorpusCase.Ids().Select(row => row.Data).Where(id => Picked.Contains(id)))
-        {
-            data.Add(id);
-        }
-
-        if (data.Count == 0)
-        {
-            data.Add(CorpusCase.NoCorpus);
-        }
-
-        return data;
-    }
+    public static TheoryData<string> Cases => ["dictionary-cache.net11.0", "event-handler-leak.net10.0", "thread-static-cache.net11.0", "deadlock.net11.0"];
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -207,7 +191,7 @@ public sealed class HeapMeasurementsTests
     [Fact]
     public void A_minidump_without_the_heap_is_not_walked()
     {
-        var corpusCase = CorpusCase.Load(Cases().Select(row => row.Data).First());
+        var corpusCase = CorpusCase.Load("deadlock.net11.0");
         string? mini = corpusCase.Variants.FirstOrDefault(v => v.Type == "mini")?.Path;
         Assert.SkipWhen(mini is null, $"{corpusCase} has no minidump.");
         using var session = DumpSession.Open(mini, corpusCase.OpenOptions, Cancellation);

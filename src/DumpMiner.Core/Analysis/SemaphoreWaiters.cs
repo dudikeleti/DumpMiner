@@ -23,6 +23,9 @@ internal static class SemaphoreWaiters
     /// <summary>How many more callers can enter without waiting; null when it cannot be read.</summary>
     public static int? CurrentCount(ClrObject semaphore) => semaphore.TryReadField("m_currentCount", out int count) ? count : null;
 
+    /// <summary>The highest count that it was made with; null when it cannot be read.</summary>
+    public static int? MaxCount(ClrObject semaphore) => semaphore.TryReadField("m_maxCount", out int count) ? count : null;
+
     /// <summary>How many threads wait in <c>Wait</c> on the semaphore's own lock, rather than on a node of its list; null when it cannot be read.</summary>
     public static int? ThreadsWaiting(ClrObject semaphore) => semaphore.TryReadField("m_waitCount", out int count) ? count : null;
 

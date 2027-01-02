@@ -145,42 +145,12 @@ internal static class ReturnAddresses
     private static (ulong Start, ulong End)? Frames(ClrRuntime runtime, IDataReader reader, ClrThread thread)
     {
         byte[] context = new byte[ThreadRegisters.ContextSize];
-        if (ThreadRegisters.Read(reader, thread.OSThreadId, context) is not var (stackPointer, _) || Bounds(runtime, reader, thread, context) is not var (stackBase, stackLimit))
+        if (ThreadRegisters.Read(reader, thread.OSThreadId, context) is not var (stackPointer, _) || !StackBounds.Read(runtime).TryGetValue(thread.OSThreadId, out StackBounds stack))
         {
             return null;
         }
 
-        return stackLimit <= stackPointer && stackPointer < stackBase ? (stackPointer, stackBase) : (stackLimit, stackBase);
-    }
-
-    /// <summary>
-    /// The base and the limit of the thread's stack: from its environment block in a Windows dump, else where the runtime
-    /// caches them in its native thread object (see <see cref="HeapGraph.FindCachedStackBounds"/>).
-    /// </summary>
-    private static (ulong Base, ulong Limit)? Bounds(ClrRuntime runtime, IDataReader reader, ClrThread thread, byte[] context)
-    {
-        if (IsStack(thread.StackBase, thread.StackLimit))
-        {
-            return (thread.StackBase, thread.StackLimit);
-        }
-
-        List<(ulong ThreadAddress, ulong StackPointer)> threads = [];
-        foreach (ClrThread other in runtime.Threads)
-        {
-            if (other is { IsAlive: true, OSThreadId: not 0 } && ThreadRegisters.Read(reader, other.OSThreadId, context) is var (stackPointer, _))
-            {
-                threads.Add((other.Address, stackPointer));
-            }
-        }
-
-        return HeapGraph.FindCachedStackBounds(reader, runtime, threads) is { } offsets
-            && reader.ReadPointer(thread.Address + (ulong)offsets.BaseOffset, out ulong stackBase)
-            && reader.ReadPointer(thread.Address + (ulong)offsets.LimitOffset, out ulong stackLimit)
-            && IsStack(stackBase, stackLimit)
-                ? (stackBase, stackLimit)
-                : null;
-
-        static bool IsStack(ulong stackBase, ulong stackLimit) => stackLimit != 0 && stackBase > stackLimit && stackBase - stackLimit <= HeapGraph.MaxStackBytes;
+        return (stack.Limit <= stackPointer && stackPointer < stack.Base ? stackPointer : stack.Limit, stack.Base);
     }
 
     /// <summary>The pointer-sized words from <paramref name="start"/> to <paramref name="end"/>, without the pages the dump lacks.</summary>

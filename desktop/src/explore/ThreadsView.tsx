@@ -13,7 +13,7 @@ import { ViewSwitch } from './graphs/ViewSwitch';
 import { LockNameSaid, WaitForGraphs } from './graphs/WaitForGraph';
 import { ObjectLink, ThreadLink, TypeLink } from './links';
 import { ThreadStack } from './StackView';
-import { groupHeadline, groupMatches, groupRoles, lockCycles, roleWords, runningThreads } from './threads';
+import { groupHeadline, groupMatches, groupRoles, isUnstarted, lockCycles, roleWords, runningThreads } from './threads';
 
 /** How many thread IDs a group lists before the user asks for the rest. */
 const IDS_SHOWN = 100;
@@ -102,7 +102,9 @@ function Locks({ report, table }: { report: LockReport; table: boolean }) {
             {report.status !== 'failed' && (
                 <p>
                     {report.waiting === 0
-                        ? 'No thread waits for a lock that records who holds it.'
+                        ? report.status === 'complete'
+                            ? 'No thread waits for a lock that records who holds it.'
+                            : 'No thread was found that waits for a lock.'
                         : `${plural(report.waiting, 'thread')} ${report.waiting === 1 ? 'waits' : 'wait'} for a lock.`}{' '}
                     {cycle.threads.size > 0 && (
                         <span className="cause-text">
@@ -487,8 +489,8 @@ const THREAD_COLUMNS: readonly ThreadColumn[] = [
 const APARTMENT: Record<NonNullable<ThreadDetails['apartment']>, string> = { none: 'none', sta: 'STA', mta: 'MTA', neutral: 'NTA' };
 
 /**
- * Every thread of the dump in a row, as SOS's clrthreads lists them: the threads the runtime knows, running or ended,
- * then the operating system threads it has no record of. A column's header sorts by it; pressed again, the other way.
+ * Every thread of the dump in a row, as SOS's clrthreads lists them: the threads the runtime knows, running, ended or
+ * not started yet, then the operating system threads it has no record of. A column's header sorts by it; pressed again, the other way.
  */
 function ThreadTable({ threads }: { threads: readonly ThreadDetails[] }) {
     const [sort, setSort] = useState<{ column: number; descending: boolean } | null>(null);
@@ -496,7 +498,8 @@ function ThreadTable({ threads }: { threads: readonly ThreadDetails[] }) {
     const rows =
         sort === null || column?.compare === undefined ? threads : [...threads].sort((a, b) => (sort.descending ? -1 : 1) * (column.compare?.(a, b) ?? 0));
     const press = (index: number) => setSort(sort?.column === index ? { column: index, descending: !sort.descending } : { column: index, descending: false });
-    const ended = threads.filter((t) => t.managedThreadId !== null && !t.isAlive).length;
+    const unstarted = threads.filter(isUnstarted).length;
+    const ended = threads.filter((t) => t.managedThreadId !== null && !t.isAlive).length - unstarted;
     const unknown = threads.filter((t) => t.managedThreadId === null).length;
     return (
         <section aria-labelledby="thread-table" className="thread-table">
@@ -504,6 +507,7 @@ function ThreadTable({ threads }: { threads: readonly ThreadDetails[] }) {
             <p className="small">
                 {plural(threads.length - unknown, 'thread')} the runtime knows
                 {ended > 0 && `, ${count(ended)} of them ended and waiting for their Thread object to be collected`}
+                {unstarted > 0 && `, ${count(unstarted)} not started yet`}
                 {unknown > 0 && `, and ${plural(unknown, 'operating system thread')} it has no record of`}. DBG is the thread’s number in the dump, as
                 dotnet-dump’s threads and setthread number them.
                 {threads.some((t) => t.lockCount === -1) &&
@@ -546,7 +550,10 @@ function ThreadTable({ threads }: { threads: readonly ThreadDetails[] }) {
 function ThreadRow({ thread: t }: { thread: ThreadDetails }) {
     const none = <span className="mute">none</span>;
     const known = t.managedThreadId !== null;
-    const roles = [...(known ? (t.isAlive ? [] : ['ended']) : ['no .NET thread']), ...t.roles.flatMap((r) => roleWords(r) ?? [])];
+    const roles = [
+        ...(known ? (t.isAlive ? [] : [isUnstarted(t) ? 'not started' : 'ended']) : ['no .NET thread']),
+        ...t.roles.flatMap((r) => roleWords(r) ?? []),
+    ];
     return (
         <tr className={t.isAlive ? undefined : 'mute'}>
             <td className="num">{t.debuggerIndex ?? none}</td>

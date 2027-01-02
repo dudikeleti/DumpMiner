@@ -25,7 +25,7 @@ internal sealed class MemoryShapesScenario : Scenario
         "Shapes.Cabinet holds a two-dimensional int array whose indexes start at 5 and 10, a long array of one dimension " +
         "whose index starts at 7 (long[*]), a three-dimensional byte array, a jagged array, an array of structs, arrays " +
         "of references, a 5-byte array, a string with a character outside the Basic Multilingual Plane, and an empty " +
-        "string. The program holds a strong, a pinned, a weak and a resurrection-tracking weak GC handle, and a " +
+        "string. Shapes.Unfilled has fields of a type that is never loaded. The program holds a strong, a pinned, a weak and a resurrection-tracking weak GC handle, and a " +
         "ConditionalWeakTable entry, which the runtime keeps in a dependent handle. Nothing is wrong.";
 
     public override string Problem => "none";
@@ -34,6 +34,7 @@ internal sealed class MemoryShapesScenario : Scenario
 
     public override JsonObject Arrange(ScenarioContext context)
     {
+        GC.KeepAlive(Shapes.Unfilled.Current);
         var cabinet = Shapes.Cabinet.Current = new Shapes.Cabinet();
         GCHandle strong = Keep(GCHandle.Alloc(cabinet.Strong, GCHandleType.Normal));
         GCHandle pinned = Keep(GCHandle.Alloc(cabinet.Buffer, GCHandleType.Pinned));

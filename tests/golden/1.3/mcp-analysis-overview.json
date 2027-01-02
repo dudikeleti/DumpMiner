@@ -111,6 +111,7 @@
       ]
     }
   ],
+  "findingsLeftOut": 0,
   "links": [
     {
       "from": "F2",
@@ -128,6 +129,7 @@
       "outcome": "found",
       "message": null,
       "exactMessage": null,
+      "notable": null,
       "reasonCode": null,
       "findingIds": [
         "F1"
@@ -144,6 +146,7 @@
       "outcome": "found",
       "message": null,
       "exactMessage": null,
+      "notable": null,
       "reasonCode": null,
       "findingIds": [
         "F2"
@@ -160,6 +163,7 @@
       "outcome": "ruled-out",
       "message": "The finalizer thread is idle.",
       "exactMessage": null,
+      "notable": null,
       "reasonCode": null,
       "findingIds": [],
       "evidenceIds": [
@@ -181,6 +185,7 @@
       "outcome": "not-applicable",
       "message": "The process has no cache type.",
       "exactMessage": null,
+      "notable": null,
       "reasonCode": null,
       "findingIds": [],
       "evidenceIds": [],
@@ -195,6 +200,7 @@
       "outcome": "failed",
       "message": "InvalidOperationException: (message withheld)",
       "exactMessage": null,
+      "notable": null,
       "reasonCode": null,
       "findingIds": [],
       "evidenceIds": [],
@@ -209,6 +215,7 @@
       "outcome": "skipped",
       "message": "Excluded by the cost limit.",
       "exactMessage": null,
+      "notable": null,
       "reasonCode": "cost-limit",
       "findingIds": [],
       "evidenceIds": [],
@@ -223,6 +230,7 @@
       "outcome": "cancelled",
       "message": "The analysis was cancelled.",
       "exactMessage": null,
+      "notable": null,
       "reasonCode": null,
       "findingIds": [],
       "evidenceIds": [],
@@ -237,6 +245,7 @@
       "outcome": "inconclusive",
       "message": "The dump lacks the contents of some objects.",
       "exactMessage": null,
+      "notable": null,
       "reasonCode": "heap-contents-partial",
       "findingIds": [],
       "evidenceIds": [],
@@ -277,6 +286,7 @@
       "title": "2 calls of Shop.Checkout.PayAsync that wait forever for the task of a TaskCompletionSource that nothing but hung calls can reach"
     }
   },
+  "evidenceLeftOut": 0,
   "redactions": {
     "paths": true,
     "exceptionMessages": 1,

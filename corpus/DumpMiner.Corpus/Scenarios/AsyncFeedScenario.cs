@@ -147,6 +147,14 @@ internal sealed class AsyncFeedScenario : Scenario
                     [Feeds + "PipeFeed.ReadFrameAsync"] = Waits,
                     [Feeds + "TokenRefresh.RunAsync"] = Waits,
                 },
+
+                // The calls that the verdict tells of, since nothing is found. Those that wait for a timer go on in time, so
+                // they don't count among the others.
+                ["waitingCalls"] = new JsonArray(
+                    AsyncLockScenario.WaitingCalls(Feeds + "SessionFeed.WaitForUpdateAsync", Sessions, "a channel"),
+                    AsyncLockScenario.WaitingCalls(Feeds + "PriceTicker.FollowAsync", Tickers, "a channel"),
+                    AsyncLockScenario.WaitingCalls(Feeds + "DeviceLink.SendAsync", Commands, "the source of a ValueTask")),
+                ["otherWaitingMethods"] = 3,
             };
     }
 }

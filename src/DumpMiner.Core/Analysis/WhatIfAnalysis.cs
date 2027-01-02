@@ -49,7 +49,7 @@ public static class WhatIfAnalysis
             };
         }
 
-        return Measure(dump, new HeapGraph(session.Runtime!, cancellationToken), cuts, options, start, cancellationToken);
+        return Measure(dump, new HeapGraph(session.Runtime!, cancellationToken, session: session), cuts, options, start, cancellationToken);
     }
 
     /// <summary>The what-if report of a heap whose marking is complete; the time since <paramref name="start"/> counts as graph time.</summary>
@@ -92,8 +92,8 @@ public static class WhatIfAnalysis
             SchemaVersion = AnalysisReport.CurrentSchemaVersion,
             Tool = ToolInfo.Current,
             Dump = dump,
-            Status = RetainedAnalysis.StatusOf(dump, measured: true),
-            ReasonCode = null,
+            Status = RetainedAnalysis.StatusOf(dump, graph.Heap.Shortfall),
+            ReasonCode = graph.Heap.Shortfall,
             Thresholds = new RetainedThresholds(options.Top, options.MinBytes),
             Cuts = [.. cuts.Select((cut, i) => new WhatIfCut(cut.ToString(), cutting.Matched[i]))],
             Before = cutting.Before,
@@ -127,7 +127,8 @@ public static class WhatIfAnalysis
                     cancellationToken.ThrowIfCancellationRequested();
                 }
 
-                if (before.Index.KeptNumber(node) >= 0 || before.Index.IsDeadEnd(node))
+                // A node without a type is where a reference leads that a damaged dump holds no object for.
+                if (graph.TypeNumber(node) != ReferenceGraph.NoType && (before.Index.KeptNumber(node) >= 0 || before.Index.IsDeadEnd(node)))
                 {
                     Set(live, node);
                     liveObjects++;
@@ -229,7 +230,7 @@ public static class WhatIfAnalysis
             string name = OwnerSignature.NormalizeType(candidate.DisplayName ?? HeapGraph.UnknownType);
             foreach ((int cut, string cutType, string cutField) in fieldCuts)
             {
-                if (cutType != name || candidate.Fields.LastOrDefault(f => f.IsObjectReference && (f.Name == cutField || HeapGraph.FieldName(f.Name) == cutField)) is not { } field)
+                if (cutType != name || candidate.Fields.LastOrDefault(f => f.IsObjectReference && (f.Name == cutField || HeapGraph.FieldName(f) == cutField)) is not { } field)
                 {
                     continue;
                 }
@@ -329,8 +330,8 @@ public static class WhatIfAnalysis
     {
         ReferenceGraph graph = after.Graph;
         RetainedIndex index = after.Index;
-        long[] objects = new long[graph.Types.Count + 1];
-        long[] bytes = new long[graph.Types.Count + 1];
+        long[] objects = new long[graph.Types.Count];
+        long[] bytes = new long[graph.Types.Count];
         long freedObjects = 0;
         long freedBytes = 0;
         for (int node = graph.FirstObject; node < graph.NodeCount; node++)
@@ -345,8 +346,7 @@ public static class WhatIfAnalysis
                 continue;
             }
 
-            // The objects without a type the dump describes count last.
-            int type = graph.TypeNumber(node) is >= 0 and var number ? number : graph.Types.Count;
+            int type = graph.TypeNumber(node);
             long size = graph.Size(node);
             objects[type]++;
             bytes[type] += size;
@@ -356,7 +356,7 @@ public static class WhatIfAnalysis
 
         List<FreedType> types = [.. Enumerable.Range(0, objects.Length)
             .Where(type => objects[type] > 0)
-            .GroupBy(type => type < graph.Types.Count ? graph.Types[type].DisplayName ?? HeapGraph.UnknownType : HeapGraph.UnknownType, StringComparer.Ordinal)
+            .GroupBy(type => graph.Types[type].DisplayName ?? HeapGraph.UnknownType, StringComparer.Ordinal)
             .Select(group => new FreedType(group.Key, group.Sum(type => objects[type]), group.Sum(type => bytes[type])))
             .Where(type => type.Bytes >= options.MinBytes)
             .OrderByDescending(type => type.Bytes)

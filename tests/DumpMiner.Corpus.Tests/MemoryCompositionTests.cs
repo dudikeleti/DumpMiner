@@ -47,6 +47,23 @@ public sealed class MemoryCompositionTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void Code_is_the_memory_of_the_JIT_compilers_heaps(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+
+        long code = (long)Assert.NotNull(Category(MemoryComposition.Measure(session, cancellationToken: TestContext.Current.CancellationToken), MemoryCategory.Code).Bytes);
+
+        // The heaps that SOS's eeheap lists. A Windows dump leaves out pages of theirs that the process had committed, and the
+        // heap dumps that .NET 10 writes there hold no whole page of them.
+        LoaderHeap[] heaps = [.. RuntimeReport.ReadDomains(session, TestContext.Current.CancellationToken).CodeManagers!.SelectMany(static m => m.Heaps)];
+        long inDump = heaps.Sum(static h => Math.Min(h.Size, h.InDumpBytes));
+        Assert.NotEqual(0, OperatingSystem.IsWindows() ? code : inDump);
+        Assert.InRange(code, inDump, OperatingSystem.IsWindows() ? heaps.Sum(static h => h.Size) : inDump);
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void The_committed_total_matches_what_the_operating_system_reported(string id)
     {
         var corpusCase = CorpusCase.Load(id);
@@ -84,9 +101,9 @@ public sealed class MemoryCompositionTests
         {
             // A core holds every private writable region, but of the executable memory the runtime maps twice only the
             // code the runtime reports, so the private total lies between the private writable regions alone and
-            // those with the aliased ones.
+            // those with the aliased ones. macOS counts a mapped file that no other process maps as private.
             (ulong low, ulong high) = Counter("privateWritableBytes");
-            AssertWithin(report.Totals.PrivateBytes, (low, high + Counter("aliasedWritableBytes").High), "privateWritableBytes, up to it plus aliasedWritableBytes,");
+            AssertWithin(report.Totals.PrivateBytes + Category(report, MemoryCategory.MappedFiles).Bytes, (low, high + Counter("aliasedWritableBytes").High), "privateWritableBytes, up to it plus aliasedWritableBytes,");
         }
     }
 
@@ -150,6 +167,22 @@ public sealed class MemoryCompositionTests
 
     [Theory]
     [MemberData(nameof(Cases))]
+    public void A_file_that_the_program_or_a_library_maps_is_no_native_memory(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.SkipUnless(corpusCase.Scenario is "mapped-file" or "mapped-database", "Only these two map a file of their own.");
+
+        (MemoryReport report, IReadOnlyList<NativeBlock>? blocks) = Measure(corpusCase.DumpPath, corpusCase.OpenOptions);
+
+        // A core names only the files of loaded modules, and marks the memory of any other file private.
+        ulong mapped = corpusCase.Facts["mappedBytes"]!.GetValue<ulong>();
+        Assert.True(Category(report, MemoryCategory.MappedFiles).Bytes >= mapped, $"{Category(report, MemoryCategory.MappedFiles).Bytes:N0} bytes of mapped files");
+        Assert.True(report.Totals.CommittedBytes - report.Totals.PrivateBytes >= mapped, $"{report.Totals.PrivateBytes:N0} of {report.Totals.CommittedBytes:N0} bytes are private");
+        Assert.All(blocks!, b => Assert.True(b.Range.Length < mapped, $"{b.Range.Length:N0} bytes at 0x{b.Range.Start:x}"));
+    }
+
+    [Theory]
+    [MemberData(nameof(Cases))]
     public void Leaked_native_buffers_are_native_memory_nothing_claims(string id)
     {
         var corpusCase = CorpusCase.Load(id);
@@ -184,8 +217,8 @@ public sealed class MemoryCompositionTests
 
         using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
         ClrRuntime runtime = session.Runtime!;
-        IReadOnlyList<NativeBlock> blocks = MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, runtime, new MemoryOptions(), TestContext.Current.CancellationToken).Unclaimed!;
-        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken);
+        IReadOnlyList<NativeBlock> blocks = MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, runtime, session.Dac, new MemoryOptions(), TestContext.Current.CancellationToken).Unclaimed!;
+        var heap = new HeapGraph(runtime, TestContext.Current.CancellationToken, session: session);
         NativeAllocationScan scan = NativeMemoryRule.Allocations(runtime, session.MemoryMap!, blocks, o => heap.IsLive(o.Address), TestContext.Current.CancellationToken)!;
 
         // glibc maps each buffer by itself behind a 16-byte header; a Windows heap reserves each by itself behind a
@@ -244,6 +277,32 @@ public sealed class MemoryCompositionTests
             long stackBytes = corpusCase.Facts["stackBytes"]!.GetValue<long>();
             Assert.True(stacks.Bytes >= (ulong)(threads * (stackBytes - 4096)), $"{stacks.Bytes:N0} bytes of stacks");
         }
+    }
+
+    // Where nothing else tells where a stack ends, the runtime's record does. On x64 Linux the thread's control block tells it too.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void The_runtimes_record_of_a_stacks_end_is_the_page_after_the_threads_control_block(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken);
+        DumpMemoryMap map = session.MemoryMap!;
+        Assert.SkipUnless(map.ThreadPointers.Count > 0, $"{id} does not tell where the control blocks are.");
+        byte[] context = new byte[ThreadRegisters.ContextSize];
+        int compared = 0;
+
+        foreach ((uint thread, StackBounds stack) in StackBounds.Read(session.Runtime!))
+        {
+            // The main thread's control block is not on its stack, and a thread that handles a signal is on another stack.
+            ulong stackPointer = ThreadRegisters.Read(session.Target.DataReader, thread, context)!.Value.StackPointer;
+            if (map.ThreadPointers[thread] is var controlBlock && controlBlock > stackPointer && controlBlock < map.RegionAt(stackPointer)?.Range.End)
+            {
+                Assert.Equal(stack.Base, (controlBlock | (map.PageSize - 1)) + 1);
+                compared++;
+            }
+        }
+
+        Assert.True(compared > 0, $"{id} has no thread to compare.");
     }
 
     /// <summary>
@@ -314,7 +373,7 @@ public sealed class MemoryCompositionTests
     private static (MemoryReport Report, IReadOnlyList<NativeBlock>? Unclaimed) Measure(string path, DumpOpenOptions options)
     {
         using var session = DumpSession.Open(path, options, TestContext.Current.CancellationToken);
-        return MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, new MemoryOptions(), TestContext.Current.CancellationToken);
+        return MemoryComposition.Measure(session.Summary, session.MemoryMap, session.Target, session.Runtime, session.Dac, new MemoryOptions(), TestContext.Current.CancellationToken);
     }
 
     private static int ManagedThreadsInDump(CorpusCase corpusCase)

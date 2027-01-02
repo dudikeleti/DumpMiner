@@ -14,7 +14,8 @@
       "sizeBytes": 18175488,
       "inLoaderList": true,
       "inRuntimeList": true,
-      "runtime": null
+      "runtime": null,
+      "timesLoaded": 1
     },
     {
       "name": "Shop.dll",
@@ -23,7 +24,8 @@
       "sizeBytes": 65536,
       "inLoaderList": true,
       "inRuntimeList": true,
-      "runtime": null
+      "runtime": null,
+      "timesLoaded": 1
     }
   ],
   "modulesWithoutImage": [

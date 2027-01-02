@@ -6,7 +6,7 @@ using DumpMiner.Rules;
 
 namespace DumpMiner.Tests.Rules;
 
-/// <summary>Which method DM0008 names for threads that share a stack.</summary>
+/// <summary>Which method DM0008 counts a thread for.</summary>
 public sealed class ExcessiveThreadsRuleTests
 {
     [Fact]
@@ -83,6 +83,26 @@ public sealed class ExcessiveThreadsRuleTests
 
         Assert.Null(ExcessiveThreadsRule.StartedIn(frames));
         Assert.Equal("Shop.Server.Serve", ExcessiveThreadsRule.StartedIn([Managed("Interop+Sys.ReceiveMessage", "System.Net.Sockets.dll"), Managed("Shop.Server.Serve", "Shop.dll")]));
+    }
+
+    [Fact]
+    public void Threads_with_no_method_of_the_program_are_named_after_the_librarys_outermost_method()
+    {
+        // Rx's threads for observers on the task pool.
+        Frame[] rx =
+        [
+            Managed("System.Threading.Monitor.Wait", "System.Private.CoreLib.dll"),
+            Managed("System.Reactive.ObserveOnObserverLongRunning<Shop.Price>.Drain", "System.Reactive.dll"),
+            Managed("System.Reactive.ObserveOnObserverLongRunning<Shop.Price>+<>c.<.cctor>b__17_0", "System.Reactive.dll"),
+            Managed("System.Threading.Thread.StartCallback", "System.Private.CoreLib.dll"),
+        ];
+        Frame[] coreLibraryOnly = [Managed("System.Threading.TimerQueue.TimerThread", "System.Private.CoreLib.dll"), Managed("Legacy.Start", "mscorlib.dll")];
+        Frame[] unnamed = [Managed("?.?", "Rx.dll"), Managed("System.Reactive.Observer.?", "System.Reactive.dll")];
+
+        Assert.Null(ExcessiveThreadsRule.StartedIn(rx));
+        Assert.Equal("System.Reactive.ObserveOnObserverLongRunning<Shop.Price>.Drain", ExcessiveThreadsRule.StartedInLibrary(rx));
+        Assert.Null(ExcessiveThreadsRule.StartedInLibrary(coreLibraryOnly));
+        Assert.Null(ExcessiveThreadsRule.StartedInLibrary(unnamed));
     }
 
     [Fact]
