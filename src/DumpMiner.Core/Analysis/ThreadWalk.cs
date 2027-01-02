@@ -28,9 +28,9 @@ internal static class ThreadWalk
     /// The frames the runtime's walk lists for <paramref name="thread"/>, innermost first; none where it finds none, as on a
     /// thread that runs only native code, and where the dump lost the stack. For such a thread ClrMD gives one, from a buffer
     /// that nothing was written to: what was read last into that memory, such as the outermost frame of the thread walked
-    /// before, <c>Main</c> among them. A walk starts in managed code only where the thread's registers stand (or those of its
-    /// <see cref="ManagedCallers"/>), and otherwise at a frame of the runtime. Where the library cannot walk from the managed
-    /// caller, that is the one frame.
+    /// before, <c>Main</c> among them, or the thread's own registers, which stand in native code. A walk starts in managed code
+    /// only where the thread's registers stand (or those of its <see cref="ManagedCallers"/>), and otherwise at a frame of the
+    /// runtime. Where the library cannot walk from the managed caller, that is the one frame.
     /// </summary>
     /// <param name="thread">The thread.</param>
     /// <param name="includeContext">Whether to read each frame's registers.</param>
@@ -68,7 +68,7 @@ internal static class ThreadWalk
         return frames.Take(2).ToArray() switch
         {
             [] => null,
-            [{ Kind: ClrStackFrameKind.ManagedMethod } only] when !IsWhereItStarts(thread, only) => null,
+            [{ Kind: ClrStackFrameKind.ManagedMethod } only] when !IsWhereItStarts(thread, only) || (only.Method is null && InNativeModule(thread.Runtime, only.InstructionPointer)) => null,
             _ => frames,
         };
     }
@@ -142,4 +142,8 @@ internal static class ThreadWalk
     private static bool IsWhereItStarts(ClrThread thread, ClrStackFrame frame) =>
         ThreadRegisters.WalkStart(thread.Runtime.DataTarget.DataReader, thread.OSThreadId, new byte[ThreadRegisters.ContextSize]) is not { } registers
         || registers == (frame.InstructionPointer, frame.StackPointer);
+
+    private static bool InNativeModule(ClrRuntime runtime, ulong address) =>
+        runtime.DataTarget.EnumerateModules().FirstOrDefault(m => address - m.ImageBase < (ulong)m.ImageSize) is { } module
+        && !runtime.EnumerateModules().Any(m => m.ImageBase == module.ImageBase);
 }

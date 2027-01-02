@@ -64,6 +64,28 @@ public sealed class ThreadWalkTests
         static (ulong, ulong) Position(ClrStackFrame frame) => (frame.StackPointer, frame.InstructionPointer);
     }
 
+    // On Windows the thread's own registers are often what was last in that buffer. ClrMD keeps the frames that it found.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_that_stands_in_native_code_shows_no_frame_there(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        Assert.Equal(Frames(static (_, registers) => registers.Clear()), Frames(static (thread, registers) =>
+            ThreadRegisters.WalkStart(thread.Runtime.DataTarget.DataReader, thread.OSThreadId, registers)));
+
+        (uint, ulong, ulong)[] Frames(Action<ClrThread, Span<byte>> fill)
+        {
+            using OpenDump dump = corpusCase.Open();
+            return [.. dump.Runtime.Threads.Where(static t => t.IsAlive).SelectMany(thread =>
+            {
+                byte[] shared = ArrayPool<byte>.Shared.Rent(ThreadRegisters.ContextSize);
+                fill(thread, shared);
+                ArrayPool<byte>.Shared.Return(shared);
+                return ThreadWalk.Frames(thread).Select(static f => (f.Thread!.OSThreadId, f.InstructionPointer, f.StackPointer));
+            })];
+        }
+    }
+
     // A heap dump that .NET 8 writes on Windows can lack the unwind information of the method that called native code, which is
     // right behind the method's code. The library then walks nothing, and the thread would look as if it ran no .NET code.
     [Theory]
