@@ -229,9 +229,10 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
             : known;
     }
 
-    // A value and the objects that it was read from, one from the other. The last is a static field, what a call returned, or a
-    // variable that the code gives more than one value, after those of each of its values. The value of a struct's field also
-    // leads to the call that returned the struct. Those that are the same object end where a value was read from another one.
+    // A value and the objects that it was read from, one from the other. The last is a static field, what a call returned, or what
+    // has one of several values, a variable or an expression such as x ?? y, after those of each of these. The value of a struct's
+    // field also leads to the call that returned the struct. Those that are the same object end where a value was read from another
+    // one.
     private IEnumerable<CodePlace> Holders(CodePlace place, int steps = MaxHolders, bool isSame = false)
     {
         for (; steps > 0; steps--)
@@ -259,7 +260,7 @@ internal sealed class ReturningCall(ExpressionReader expressions, OriginMatcher 
             place = next;
         }
 
-        foreach (CodePlace? value in ExpressionReader.Sources(place))
+        foreach (CodePlace? value in place.Expression is ILChoice { Values: var values } ? values.Select(v => (CodePlace?)place.With(v)) : ExpressionReader.Sources(place))
         {
             foreach (CodePlace at in value is { } written ? Holders(written, steps / 2, isSame) : [])
             {

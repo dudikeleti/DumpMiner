@@ -70,9 +70,9 @@ public sealed class FaultingValueTests : FaultingValueChecks
             bool hasPartOfTheCode = OperatingSystem.IsWindows() && corpusCase.RuntimeMajorVersion is 8 or 10;
             AssertNamed(corpusCase, crashes, hasPartOfTheCode ? WithPartOfTheCode(corpusCase) : [Floors]);
 
-            // Since .NET 10 the compiler leaves out an object that only hands another one on, and the check of that one with it.
-            string left = string.Join("; ", crashes.Where(static c => c.Program.StartsWith("VariableShapes.OutOfNewObject", StringComparison.Ordinal) && c.Verdict != CrashVerdict.Right).Select(static c => $"{c.Program} {c.Verdict}"));
-            Assert.True(left.Length == 0 || hasPartOfTheCode || corpusCase.RuntimeMajorVersion < 10, left);
+            // The compiler leaves out what only hands an object on, and the check of that object with it: the rest of the code tells.
+            string left = string.Join("; ", crashes.Where(static c => c.Program.StartsWith("HandedOnShapes.", StringComparison.Ordinal) && c.Verdict != CrashVerdict.Right).Select(static c => $"{c.Program} {c.Verdict}"));
+            Assert.True(left.Length == 0 || hasPartOfTheCode, left);
         }
     }
 
