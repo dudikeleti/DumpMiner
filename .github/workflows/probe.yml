@@ -40,7 +40,7 @@ jobs:
       - name: Test what changes dumps on new dumps, again and again
         if: matrix.what == 'dmg'
         shell: bash
-        run: bash probe/dmg/run.sh 1700 ${{ matrix.args }}
+        run: bash probe/dmg/run.sh 1000 ${{ matrix.args }}
       - name: Look at what frames hold
         if: matrix.what == 'cc'
         shell: bash

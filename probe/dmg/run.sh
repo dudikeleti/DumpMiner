@@ -8,7 +8,7 @@ while [ $SECONDS -lt $limit ]; do
     d="$RUNNER_TEMP/d.$n.$f"
     if [ $f = net48 ]; then s="deadlock deadlock-three-way object-headers memory-shapes event-subscribers-in-use logged-exceptions generic-static-caches"; else s="report-in-progress clock-polling finalizer-short-call deadlock deadlock-three-way large-hash-tables sync-over-async parked-threads timer-leak sleeping-pool finalizer-lock-wait batch-in-progress writer-lock-contention hot-loop"; fi
     dotnet corpus/DumpMiner.Corpus/bin/Release/net11.0/DumpMiner.Corpus.dll generate --out "$d" --framework $f --scenario $s > "$RUNNER_TEMP/g.txt" 2>&1 || cut -c1-200 "$RUNNER_TEMP/g.txt" | tail -5
-    c=""; for t in HighCpuRuleTests NativeUnwindingTests HashChainTests LibraryRepairsTests MethodTableCheckTests HashCollisionsTests ThreadWalkTests FieldRecordsTests DamagedMemoryTests; do c="$c -class *.$t"; done
+    c=""; for t in HighCpuRuleTests BlockedFinalizerTests NativeUnwindingTests HashChainTests LibraryRepairsTests MethodTableCheckTests HashCollisionsTests ThreadWalkTests FieldRecordsTests DamagedMemoryTests; do c="$c -class *.$t"; done
     set -f
     DUMPMINER_CORPUS="$d" dotnet $T $c > "$RUNNER_TEMP/o.txt" 2>&1
     set +f

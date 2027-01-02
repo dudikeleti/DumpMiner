@@ -269,7 +269,7 @@ public sealed class NativeUnwindingTests
         using OpenDump dump = corpusCase.Open();
         IDataReader memory = dump.Runtime.DataTarget.DataReader;
         Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
-        using var modules = corpusCase.NativeModules(dump.Runtime, memory);
+        using var modules = corpusCase.NativeModules(dump.Runtime, memory, files: true);
         foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t is { IsAlive: true, OSThreadId: not 0 }))
         {
             bool alone = NativeStack.RunsNativeCodeOnly(modules, memory, dump.Runtime, thread.OSThreadId, TestContext.Current.CancellationToken);
