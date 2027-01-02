@@ -37,8 +37,6 @@ public sealed class MethodTableCheckTests
 
     private const int RandomAddresses = 500;
 
-    private const ulong PlacesOfMethods = 0x1000;
-
     private const ulong StackBytes = 0x4000;
 
     private const string NoCheck = "The library is asked about any method on Windows, and a macOS core cannot be written to.";
@@ -359,14 +357,24 @@ public sealed class MethodTableCheckTests
         bool known = false;
         foreach (ulong chunk in methods.Select(m => MethodTableCheck.ChunkOf(memory, m)).OfType<ulong>().Distinct())
         {
-            for (ulong place = chunk; place < chunk + PlacesOfMethods; place += pointer)
+            // How many pointers its descriptors take and how many there are, each less one. All have the same size, and only where one
+            // starts is a place: the byte that says which one it is can have the right number elsewhere too.
+            byte[] sizes = new byte[2];
+            if (memory.Read(chunk + (2 * pointer), sizes) != sizes.Length)
+            {
+                continue;
+            }
+
+            ulong first = chunk + (3 * pointer), all = (sizes[0] + 1UL) * pointer, size = all / (sizes[1] + 1UL);
+            Assert.All(methods.Where(m => MethodTableCheck.ChunkOf(memory, m) == chunk), m => Assert.Equal(0UL, (m - first) % size));
+            for (ulong place = first; place < first + all; place += size)
             {
                 if (MethodTableCheck.ChunkOf(memory, place) != chunk)
                 {
                     continue;
                 }
 
-                known |= !methods.Contains(place) && memory.ReadPointer(place + toResolver, out ulong resolver) && memory.ReadPointer(resolver + toHandle, out _);
+                known |= !methods.Contains(place) && memory.ReadPointer(place + toResolver, out ulong resolver) && memory.ReadPointer(resolver + toHandle, out ulong handle) && handle == 0;
                 ClrMethod? method = runtime.GetMethodByHandle(place);
                 if (!MethodTableCheck.IsPossibleMethod(library, place))
                 {

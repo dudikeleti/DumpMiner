@@ -32,6 +32,8 @@ public sealed class HighCpuRuleTests
 
     public static TheoryData<string> ClockCases => [.. CorpusCase.IdsOf("clock-polling")];
 
+    public static TheoryData<string> WorkCases => [.. CorpusCase.IdsOf("report-in-progress")];
+
     [Theory]
     [MemberData(nameof(Cases))]
     public void High_cpu_rule_reports_only_labelled_problems(string id)
@@ -131,6 +133,51 @@ public sealed class HighCpuRuleTests
             Assert.Equal((RuleOutcome.Inconclusive, OutcomeReason.ImageNotFound), (run.Outcome, run.ReasonCode));
             Assert.StartsWith("3 threads run managed code, or native code that managed code called, that the runtime's walk of the stack does not show", run.Message, StringComparison.Ordinal);
             Assert.EndsWith("a full dump holds it.", run.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(copy);
+        }
+    }
+
+    // As when a dump stops the thread with which the runtime compiles methods again while it reads what the garbage collector
+    // can move. Here the runtime's threads that wait for work do.
+    [Theory]
+    [MemberData(nameof(WorkCases))]
+    public void The_runtimes_own_threads_are_not_taken_for_threads_whose_code_is_not_shown(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        ulong[] modes;
+        using (var session = DumpSession.Open(corpusCase.DumpPath, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+        {
+            IDataReader memory = session.Target.DataReader;
+            Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+            ClrThread[] threads = [.. session.Runtime!.Threads.Where(static t => t.IsAlive)];
+            Assert.SkipUnless(threads.Any(static t => t.GCMode == GCMode.Cooperative), $"{id}: no thread shows where the runtime keeps its mode.");
+            ulong mode = Enumerable.Range(0, 256).Select(static i => (ulong)i * sizeof(uint)).First(
+                at => threads.All(t => memory.Read(t.Address + at, out uint value) && value == (t.GCMode == GCMode.Cooperative ? 1u : 0)));
+            modes = [.. threads.Where(static t => !ThreadWalk.Frames(t).Any(static f => f.Method is not null)).Select(t => t.Address + mode)];
+        }
+
+        Assert.NotEmpty(modes);
+        string copy = Path.Combine(Path.GetTempPath(), $"dumpminer-{Guid.NewGuid():N}.dmp");
+        try
+        {
+            File.Copy(corpusCase.DumpPath, copy);
+            foreach (ulong mode in modes)
+            {
+                DumpMemory.Write(copy, mode, BitConverter.GetBytes(1));
+            }
+
+            using (var session = DumpSession.Open(copy, corpusCase.OpenOptions, TestContext.Current.CancellationToken))
+            {
+                Assert.All(session.Runtime!.Threads.Where(t => t.IsAlive && !ThreadWalk.Frames(t).Any(static f => f.Method is not null)), static t => Assert.Equal(GCMode.Cooperative, t.GCMode));
+            }
+
+            RuleRun[] expected = [.. Analyze(corpusCase.DumpPath, corpusCase, "DM0005", "DM0011").Rules];
+            RuleRun[] runs = [.. Analyze(copy, corpusCase, "DM0005", "DM0011").Rules];
+
+            Assert.Equal(expected.Select(static r => (r.Outcome, r.Message)), runs.Select(static r => (r.Outcome, r.Message)));
         }
         finally
         {
@@ -437,9 +484,11 @@ public sealed class HighCpuRuleTests
         return (counters, share >= 90 && lives.All(static l => l >= TimeSpan.FromSeconds(10)) ? Confidence.Medium : Confidence.Low);
     }
 
-    private static AnalysisReport Analyze(string dump, CorpusCase corpusCase) =>
+    private static AnalysisReport Analyze(string dump, CorpusCase corpusCase) => Analyze(dump, corpusCase, "DM0011");
+
+    private static AnalysisReport Analyze(string dump, CorpusCase corpusCase, params string[] rules) =>
         AnalysisRunner.CreateDefault().Analyze(
             dump,
-            new AnalysisOptions { RuleIds = new HashSet<string> { "DM0011" }, Dump = corpusCase.OpenOptions },
+            new AnalysisOptions { RuleIds = rules.ToHashSet(), Dump = corpusCase.OpenOptions },
             TestContext.Current.CancellationToken);
 }

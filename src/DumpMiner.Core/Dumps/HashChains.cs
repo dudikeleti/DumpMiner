@@ -114,7 +114,7 @@ internal static class HashChains
             // The library also takes the end of a chain that the table had before it grew. The entries before the first one of
             // another chain are still found. Where the address of an entry is lost, zeros can look like one of the first chain.
             bool lostItsEnd = !chain.IsCut && chain.End != chain.EndOf(table.Number) && (!IsEnd(chain.End) || (chain.End & Growth) >= table.Number);
-            List<Entry> entries = [.. (lostItsEnd ? chain.Entries.TakeWhile(e => e.Hash != 0 && chain.Has(e.Hash, table.Count)) : chain.Entries).Where(e => e.Value != 0 && !(hasTypes && (e.Value & Marks) == 0 && isType(e.Value) == false))];
+            List<Entry> entries = [.. (lostItsEnd ? chain.Entries.TakeWhile(e => chain.Has(e.Hash, table.Count)) : chain.Entries).Where(e => e.Value != 0 && !(hasTypes && (e.Value & Marks) == 0 && isType(e.Value) == false))];
             if (lostItsEnd || entries.Count < chain.Entries.Count)
             {
                 ulong link = Slot(memory, address, chain.Place);
@@ -169,7 +169,7 @@ internal static class HashChains
     {
         List<Entry> entries = [];
         bool isCut = !memory.ReadPointer(link, out ulong next);
-        while (!isCut && next != 0 && !IsEnd(next) && entries.Count < MaxEntries && !entries.Exists(e => e.Address == next))
+        while (!isCut && next != 0 && !IsEnd(next) && !IsHash(memory, next) && entries.Count < MaxEntries && !entries.Exists(e => e.Address == next))
         {
             link = Slot(memory, next, toNext);
             if (memory.ReadPointer(next, out ulong value) && memory.Read(Slot(memory, next, toNext + 1), out uint hash) && memory.ReadPointer(link, out ulong following))
@@ -187,6 +187,9 @@ internal static class HashChains
     }
 
     private static bool IsEnd(ulong next) => (next & 1) != 0;
+
+    // Whether what an entry has in place of the next one is no address, but as small as the hash that an entry of the other kind has there.
+    private static bool IsHash(IDataReader memory, ulong next) => memory.PointerSize == sizeof(ulong) && next <= uint.MaxValue;
 
     /// <param name="Chains">The chains that were read, which can be more than the table has.</param>
     /// <param name="Number">What the ends of the chains have in common.</param>
@@ -257,7 +260,8 @@ internal static class HashChains
 
         public ulong EndOf(ulong number) => (Place << PlaceShift) | number;
 
-        public bool Has(uint hash, uint count) => count != 0 && (hash % count) + ToFirst == Place;
+        /// <summary>Whether an entry with this <paramref name="hash"/> belongs here. Memory that reads as zeros has none.</summary>
+        public bool Has(uint hash, uint count) => hash != 0 && count != 0 && (hash % count) + ToFirst == Place;
     }
 
     /// <summary>An entry of a chain.</summary>

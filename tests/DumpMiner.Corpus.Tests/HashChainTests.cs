@@ -18,6 +18,7 @@ public sealed class HashChainTests
     private const int Word = sizeof(ulong);
     private const ulong FirstChain = 3;
     private const string Longer = "a greater length";
+    private const ulong Nowhere = 1UL << 40;
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
 
@@ -42,7 +43,7 @@ public sealed class HashChainTests
             Dictionary<ulong, ulong> there = losses.ToDictionary(static l => l.Address, static l => l.Value);
             foreach (ulong behind in losses.Where(static l => l.What == Longer).Select(static l => l.Address + ((l.Repair.Value + 3) * sizeof(ulong))).Where(a => !tables.Exists(t => t.Address == a)))
             {
-                there.TryAdd(behind, sizeof(ulong));
+                there.TryAdd(behind, Nowhere);
             }
 
             using OpenDump damaged = corpusCase.Open(new WithPointers(dump.Runtime.DataTarget.DataReader, there));

@@ -108,13 +108,14 @@ internal sealed record ThreadActivity(
     public bool IsWaiting => IsBlocked || Blocking is Blocking.Sleep or Blocking.Io;
 
     /// <summary>
-    /// Whether the thread runs managed code, or native code that managed code called, that its stack does not show. A thread
-    /// that waits lets the garbage collector run; one in cooperative mode does not, since it works with references. The
+    /// Whether the thread may run managed code, or native code that managed code called, that its stack does not show. A
+    /// thread that waits lets the garbage collector run; one in cooperative mode does not, since it works with references. The
     /// runtime's walk misses its code when it stopped in native code that was called without a frame of the runtime, and
-    /// <see cref="Native.ManagedCallers"/> finds it on x64 Windows and Linux only. Not told of a thread whose stack a damaged
-    /// dump lost.
+    /// <see cref="Native.ManagedCallers"/> finds it on x64 Windows and Linux only. The runtime's own threads are in that mode at
+    /// times too, as the one that compiles methods again is (see <see cref="Rules.RuleSupport.RunsUnseenCode"/>). Not told of a
+    /// thread whose stack a damaged dump lost.
     /// </summary>
-    public bool RunsUnseenCode => Thread.GCMode == GCMode.Cooperative && !Frames.Any(static f => f.Method is not null) && !ThreadWalk.IsLost(Thread);
+    public bool MayRunUnseenCode => Thread.GCMode == GCMode.Cooperative && !Frames.Any(static f => f.Method is not null) && !ThreadWalk.IsLost(Thread);
 
     /// <summary>What must happen before the thread goes on.</summary>
     public WaitTarget WaitsFor { get; private init; }

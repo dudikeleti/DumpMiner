@@ -63,6 +63,25 @@ internal static class NativeStack
         return caller;
     }
 
+    /// <summary>
+    /// Whether the thread runs none of .NET's code: unwinding from where it stopped leads through the runtime, or other native
+    /// code, to the function of the operating system that starts threads. False when that cannot be told.
+    /// </summary>
+    public static bool RunsNativeCodeOnly(NativeModuleSet modules, IDataReader memory, ClrRuntime runtime, uint osThreadId, CancellationToken cancellationToken)
+    {
+        if (!Supports(memory))
+        {
+            return false;
+        }
+
+        // A zero that a damaged dump has in place of a return address looks like the end too, but is not in such a library.
+        NativeEntry[] frames = [.. Read(modules, memory, runtime, osThreadId, [], cut: false, cancellationToken).Cast<NativeEntry>()];
+        HashSet<ulong> managed = [.. runtime.EnumerateModules().Select(static m => m.ImageBase)];
+        return frames.All(f => f is { Note: null, Module: { } module } && !managed.Contains(module.Base))
+            && frames is [.., { Module.FileName: var outermost }] && NativeWait.IsSystemLibrary(outermost)
+            && frames.Any(static f => !NativeWait.IsSystemLibrary(f.Module!.FileName));
+    }
+
     private static List<StackEntry> Read(
         NativeModuleSet modules, IDataReader memory, ClrRuntime? runtime, uint osThreadId, IReadOnlyList<ClrStackFrame> frames, bool cut, Action<X64Registers>? reachedManaged, CancellationToken cancellationToken)
     {

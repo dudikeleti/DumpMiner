@@ -260,6 +260,24 @@ public sealed class NativeUnwindingTests
             [.. NativeStack.Read(modules, stopped, runtime, thread.OSThreadId, [], cut: false, TestContext.Current.CancellationToken).OfType<NativeEntry>()];
     }
 
+    // The thread that finalizes objects runs native code alone while it waits for some.
+    [Theory]
+    [MemberData(nameof(Cases))]
+    public void A_thread_with_managed_frames_does_not_run_native_code_alone(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        IDataReader memory = dump.Runtime.DataTarget.DataReader;
+        Assert.SkipUnless(NativeStack.Supports(memory), $"{id}: native frames are not unwound on {memory.TargetPlatform} {memory.Architecture}.");
+        using var modules = corpusCase.NativeModules(dump.Runtime, memory);
+        foreach (ClrThread thread in dump.Runtime.Threads.Where(static t => t is { IsAlive: true, OSThreadId: not 0 }))
+        {
+            bool alone = NativeStack.RunsNativeCodeOnly(modules, memory, dump.Runtime, thread.OSThreadId, TestContext.Current.CancellationToken);
+            bool managed = ThreadWalk.Frames(thread).Any(static f => f.Kind == ClrStackFrameKind.ManagedMethod);
+            Assert.True(managed ? !alone : alone || !thread.IsFinalizer, $"Thread 0x{thread.OSThreadId:x}: native code alone {alone}, managed frames {managed}");
+        }
+    }
+
     // The runtime names a method by a header in front of its code. The heap dumps that .NET 10 writes on Windows lack it for
     // a method that the runtime's walk does not list, such as one that crashed in a helper of the runtime. Here a dump
     // lacks the JIT compiler's code but for the start of its memory, where .NET 11 records its size, and a thread stops in

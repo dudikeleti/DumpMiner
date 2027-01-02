@@ -66,7 +66,7 @@ internal sealed class BlockedFinalizerRule : IRule
                 + "so whether the thread waits there, which blocks every other finalizer, was not checked.");
         }
 
-        if (finalizer.RunsUnseenCode)
+        if (RuleSupport.RunsUnseenCode(context, finalizer, cancellationToken))
         {
             return RuleSupport.UnseenCode(context, "The finalizer thread runs", "whether it is blocked, which blocks every other finalizer,");
         }
