@@ -465,6 +465,13 @@ internal sealed class NativeFlow(
                 return;
             }
 
+            // Where a register does not have the number that the code puts there, the code came another way.
+            if (place.IsRegister && now is { } held && code.Instructions[before] is { Mnemonic: Mnemonic.Mov } put && IsImmediate(put.Op1Kind)
+                && put.Op0Register.GetSize() is var size && Truncated(held, size) != Truncated(put.GetImmediate(1), size))
+            {
+                return;
+            }
+
             NativeValue written = Written(before, place, depth + 1);
             values.Add(isUnsure ? Unsure(written) : written);
             isCleared = isCleared && written is { Kind: NativeValueKind.Constant, Now: 0 } && setsUp?.Invoke(code.Instructions[before].IP) == true;
