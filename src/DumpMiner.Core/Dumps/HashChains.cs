@@ -73,11 +73,16 @@ internal static class HashChains
 
     private static ulong Slot(IDataReader memory, ulong start, ulong slot) => start + (slot * (uint)memory.PointerSize);
 
-    /// <summary>False when there is no table at <paramref name="address"/>.</summary>
-    private static bool RepairTable(IDataReader memory, ulong address, Func<ulong, bool?> isType, IDictionary<ulong, ulong> repairs, HashSet<ulong> seen)
+    /// <summary>False when there is no table at <paramref name="address"/>, or not certainly one that has more than <paramref name="chainsBefore"/> chains.</summary>
+    private static bool RepairTable(IDataReader memory, ulong address, Func<ulong, bool?> isType, IDictionary<ulong, ulong> repairs, HashSet<ulong> seen, uint? chainsBefore = null)
     {
         uint count = (uint)memory.ReadPointer(address);
         Table? table = Read(memory, address, count, MostWithoutAnEnd);
+        if (chainsBefore is not null && !(count > chainsBefore && table is { HasItsCount: true }))
+        {
+            return false;
+        }
+
         if (table is not { HasItsCount: true })
         {
             table = Read(memory, address, null, MostWithoutAnEnd);
@@ -95,7 +100,7 @@ internal static class HashChains
         Put(address, table.Count, count);
         Put(Slot(memory, address, ToNumber), table.Number);
         if (memory.ReadPointer(Slot(memory, address, ToNext)) is not 0 and var next
-            && (memory.ReadPointer(Slot(memory, next, ToNumber)) <= table.Number || !seen.Add(next) || !RepairTable(memory, next, isType, repairs, seen)))
+            && (memory.ReadPointer(Slot(memory, next, ToNumber)) <= table.Number || !seen.Add(next) || !RepairTable(memory, next, isType, repairs, seen, table.Count)))
         {
             repairs[Slot(memory, address, ToNext)] = 0;
         }
@@ -107,9 +112,9 @@ internal static class HashChains
         foreach (Chain chain in chains)
         {
             // The library also takes the end of a chain that the table had before it grew. The entries before the first one of
-            // another chain are still found.
+            // another chain are still found. Where the address of an entry is lost, zeros can look like one of the first chain.
             bool lostItsEnd = !chain.IsCut && chain.End != chain.EndOf(table.Number) && (!IsEnd(chain.End) || (chain.End & Growth) >= table.Number);
-            List<Entry> entries = [.. (lostItsEnd ? chain.Entries.TakeWhile(e => chain.Has(e.Hash, table.Count)) : chain.Entries).Where(e => e.Value != 0 && !(hasTypes && (e.Value & Marks) == 0 && isType(e.Value) == false))];
+            List<Entry> entries = [.. (lostItsEnd ? chain.Entries.TakeWhile(e => e.Hash != 0 && chain.Has(e.Hash, table.Count)) : chain.Entries).Where(e => e.Value != 0 && !(hasTypes && (e.Value & Marks) == 0 && isType(e.Value) == false))];
             if (lostItsEnd || entries.Count < chain.Entries.Count)
             {
                 ulong link = Slot(memory, address, chain.Place);
@@ -127,7 +132,7 @@ internal static class HashChains
 
         void Put(ulong at, ulong value, ulong? present = null)
         {
-            if ((present ?? memory.ReadPointer(at)) != value)
+            if (memory.ReadPointer(at, out ulong there) && (present ?? there) != value)
             {
                 repairs[at] = value;
             }
@@ -143,7 +148,7 @@ internal static class HashChains
         // An entry starts with one pointer, or with two in the table of a module's types by their names. Of one that is taken for the
         // other kind, neither the hash nor the next entry is where it is looked for. What is there instead of a hash can still fit
         // some greater number of chains.
-        return new[] { ReadWith(1), ReadWith(2) }.OfType<Table>().OrderByDescending(static t => t.Fits).ThenBy(static t => t.Count).FirstOrDefault();
+        return new[] { ReadWith(1), ReadWith(2) }.OfType<Table>().OrderByDescending(static t => t.Fits).ThenBy(static t => t.WithoutAnEnd).ThenBy(static t => t.Count).FirstOrDefault();
 
         Table? ReadWith(ulong toNext)
         {
@@ -191,9 +196,13 @@ internal static class HashChains
     {
         /// <summary>
         /// Gets whether the chains that have their ends are as many as the table says. Where the last ones lost them, most entries are
-        /// where their hashes lead. Where too few entries tell, as in a minidump, nothing else is where a chain would start.
+        /// where their hashes lead. Where too few entries tell, as in a minidump, nothing else is where a chain would start. Behind
+        /// the last one, an entry of another table can be the end of a chain with just the number that one there would have, but
+        /// no two are as close to each other as chains are.
         /// </summary>
-        public bool HasItsCount => Known == Count || (Known < Count && Count < MostChains
+        public bool HasItsCount => Known == Count
+            || (Known > Count && Count != 0 && Chains.Take(Known).Skip((int)Count).Count(static c => c.HasItsEnd) == 1)
+            || (Known < Count && Count < MostChains
             && Chains.Take(Known).SelectMany(c => c.Entries.Where(e => e.Hash >= Known).Select(e => c.Has(e.Hash, Count))).ToList() is var fits
             && (fits.Count == 0 || fits.Count(static f => f) > fits.Count / 2)
             && (fits.Count >= EntriesThatTell || Chains.Skip(Known).Take((int)Count - Known).All(static c => c.IsCut || c.HasItsEnd)));
@@ -201,9 +210,12 @@ internal static class HashChains
         /// <summary>Gets how much of the table is as it would be in a whole one.</summary>
         public int Fits => EntriesThatFit(Count) + Chains.Count(static c => c.HasItsEnd);
 
+        /// <summary>Gets how many chains have something else as their end, as those of a small dump do that are read as the other kind.</summary>
+        public int WithoutAnEnd => Chains.Take((int)Count).Count(static c => !c.IsCut && !c.HasItsEnd);
+
         /// <summary>
         /// Null when <paramref name="chains"/> are of no table: then most have no end, or one that isn't made of the
-        /// <paramref name="number"/> that the table says. Without a <paramref name="count"/>, it is what fits most entries.
+        /// <paramref name="number"/> that the table says. Without a <paramref name="count"/>, it is how many seem to have their ends.
         /// </summary>
         public static Table? Of(List<Chain> chains, ulong number, uint? count)
         {
@@ -223,13 +235,12 @@ internal static class HashChains
                 }
             }
 
-            if (common != number && most <= 0)
+            if (most <= 0 && (count is null || common != number))
             {
                 return null;
             }
 
-            var table = new Table(chains, common, count ?? (uint)known, known);
-            return count is not null ? table : table with { Count = Enumerable.Range(known, MostWithoutAnEnd).Select(static c => (uint)c).MaxBy(table.EntriesThatFit) };
+            return new Table(chains, common, count ?? (uint)known, known);
         }
 
         private int EntriesThatFit(uint count) => Chains.Take(Known).Sum(c => c.Entries.Count(e => c.Has(e.Hash, count)));

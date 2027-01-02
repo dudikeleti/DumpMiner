@@ -485,10 +485,17 @@ jobs:
             framework: net11.0
           - os: ubuntu-latest
             framework: net11.0-runtime-async
-          - os: windows-latest
-          - os: macos-latest
+          # All of them in one job take it to its limit.
           - os: windows-latest
             framework: net8.0
+          - os: windows-latest
+            framework: net10.0
+          - os: windows-latest
+            framework: net11.0 net11.0-runtime-async
+          - os: macos-latest
+            framework: net10.0
+          - os: macos-latest
+            framework: net11.0 net11.0-runtime-async
 
     steps:
       - *checkout
@@ -518,7 +525,7 @@ jobs:
         run: >-
           dotnet test --project tests/DumpMiner.Corpus.Tests --no-build --configuration Release
           --filter-class "*.FaultingValueTests" --filter-class "*.FaultingValueCodeTests" --filter-class "*.FaultingValueGapTests" --filter-class "*.ValueComparisonTests" --filter-class "*.MemberUsageTests" --filter-class "*.AnalysisTests"
-          --filter-class "*.CrashFrameTests" --filter-class "*.ThreadWalkTests"
+          --filter-class "*.CrashFrameTests" --filter-class "*.ThreadWalkTests" --filter-class "*.LibraryRepairsTests"
         env:
           DUMPMINER_CORPUS: ${{ runner.temp }}/crashes
 
