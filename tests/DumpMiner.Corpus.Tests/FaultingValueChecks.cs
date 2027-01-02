@@ -32,6 +32,11 @@ public abstract class FaultingValueChecks
     // a part of the code leaves hardly any. They are 17, and each floor leaves one more of them out than the least of the measured dumps.
     private const string Tasks = "TaskShapes";
 
+    // And, in dumps with a part of the code, those that got the value from something the compiler left out: where that had it from shows
+    // only in the rest of the code. Where the objects have moved too, so it is with those that reach the value by an address. They are 6 and 8.
+    private const string HandedOn = "HandedOnShapes";
+    private const string Refs = "RefShapes";
+
     /// <summary>The rule that says what was null: all that is asked of a dump without some of its parts, since the others take almost as long.</summary>
     private protected static readonly IReadOnlySet<string> OnlyWhatWasNull = new HashSet<string>(StringComparer.Ordinal) { "DM0001" };
 
@@ -117,6 +122,8 @@ public abstract class FaultingValueChecks
         ["crash-shapes-hot." + LongLoop] = (0.64, 0.64),
         ["crash-shapes-optimized." + Tasks] = (0.29, 0.23),
         ["crash-shapes-hot." + Tasks] = (0, 0),
+        ["crash-shapes-optimized." + HandedOn] = (0, 0),
+        ["crash-shapes-hot." + HandedOn] = (0, 0),
         ["crash-shapes-release-moved"] = (0.93, 0.91),
         ["crash-shapes-optimized-moved"] = (0.85, 0.83),
         // Of the 226, 173 are named in each of 17 dumps, and 14 more in some of them: the more of the framework's code the JIT puts in
@@ -133,6 +140,10 @@ public abstract class FaultingValueChecks
         ["crash-shapes-hot-moved." + LongLoop] = (0.14, 0.14),
         ["crash-shapes-optimized-moved." + Tasks] = (0.23, 0.17),
         ["crash-shapes-hot-moved." + Tasks] = (0, 0),
+        ["crash-shapes-optimized-moved." + HandedOn] = (0, 0),
+        ["crash-shapes-hot-moved." + HandedOn] = (0, 0),
+        ["crash-shapes-optimized-moved." + Refs] = (0, 0),
+        ["crash-shapes-hot-moved." + Refs] = (0, 0),
     };
 
     /// <summary>

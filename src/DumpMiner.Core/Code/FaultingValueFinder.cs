@@ -270,7 +270,13 @@ internal sealed class FaultingValueFinder
         bool throughCall = _stack.Stop == CrashStop.FaultInCall;
         bool returns = frame.Flow?.Method.Member is not ({ ReturnsNothing: true } or { ValueType.Kind: ClrElementType.Float or ClrElementType.Double });
         int size = at == 0 && frame.NativeFlow is { } stopped ? stopped.AccessSize(returns) : 0;
+
+        // What the operations that were asked last need, the calls that handed the instruction's object on, and whether it told its own operation.
+        List<FaultingCandidate> asked = [];
+        HashSet<ScopedOperation> handing = [];
+        bool isTold = false;
         List<FaultingCandidate> uses = Search(failing, at, native is not null, Uses);
+        bool isLeftOver = Found is { Origin: not Agreement.Agrees, Missing: not true } && failing.IsOptimized && !isTold && !throughCall && only is null;
 
         // Whatever the method uses the pointer for: an argument that came in the register is null.
         if (Found is null && !throughCall && Native is { Kind: NativeValueKind.Passed, Register: { } passed } && failing.Flow is { } called)
@@ -304,6 +310,12 @@ internal sealed class FaultingValueFinder
             };
         }
 
+        // Where only that nothing else fits tells which value was missing, it must be known of each that it does not.
+        if (isLeftOver && Found is { } left && asked.Exists(c => !_expressions.Simplify(c.Place).Is(_expressions.Simplify(left.Place)) && IsLost(c)))
+        {
+            Found = null;
+        }
+
         // An object that is used twice was missing at the first use: what a method gives back of it only says it longer. Where the
         // code may have left that one out, it was needed at one of them, and only the way that they share is known.
         if (Found is { } found)
@@ -322,7 +334,7 @@ internal sealed class FaultingValueFinder
         {
             List<FaultingCandidate> candidates = [.. operations.Select(o => Candidate(o)).OfType<FaultingCandidate>()];
             Func<FaultingCandidate, bool?>? told = at != 0 || throughCall || frame.NativeFlow is not { } flow ? null : Told(flow, operations);
-            bool isTold = false;
+            isTold = false;
             if (told is not null)
             {
                 bool?[] says = [.. candidates.Select(told)];
@@ -339,6 +351,7 @@ internal sealed class FaultingValueFinder
                 AddHandedOn(candidates);
             }
 
+            asked = candidates;
             return (candidates, isTold);
         }
 
@@ -351,7 +364,7 @@ internal sealed class FaultingValueFinder
                 return null;
             }
 
-            Agreement shape = known ?? (IsThere(operation.Scope, operation.Index, pointer) || (operation.Scope.Caller is null && failing.IsBeforeWait(operation.Index)) ? Agreement.Contradicts
+            Agreement shape = known ?? (IsSure(operation, pointer) ? Agreement.Contradicts
                 : throughCall ? ThroughCall(operation, native?.Displacement)
                 : only is not null ? Agreement.Agrees
                 : native?.Displacement is { } displacement ? Shape(operation, displacement, size) : Agreement.Unknown);
@@ -359,24 +372,61 @@ internal sealed class FaultingValueFinder
             return candidate.Missing == true || !IsOwnState(operation, pointer) || candidate.Origin >= Told(operation) || (Native is not null && _possible.Match(candidate.Place, Native, operation.Index) >= Told(operation)) ? candidate : null;
         }
 
+        // Whether the code found the object before it came to the operation.
+        bool IsSure(ScopedOperation operation, ILExpression pointer) =>
+            IsThere(operation.Scope, operation.Index, pointer) || (operation.Scope.Caller is null && failing.IsBeforeWait(operation.Index));
+
+        IEnumerable<CodePlace> CallsBefore(FaultingCandidate user, IEnumerable<CodePlace> stored) =>
+            _returning.CallsBefore(user.Place, user.By).Concat(stored.SelectMany(s => _returning.CallsBefore(s, new ScopedOperation(s.Scope, s.Expression.At))));
+
+        // Whether a method handed the object of its call on, and the code does not show to what: any instruction after it can then be the
+        // first to need the object. Another use that gets it from there shows it, and the instruction is not of that one.
+        bool IsLost(FaultingCandidate candidate) => candidate is { Shape: Agreement.Contradicts, Origin: not Agreement.Contradicts, Missing: not false, By: { Call: { ByObject: true, Method.HandsOnTask: false } call } by }
+            && !handing.Contains(by) && MayBeCounted(candidate, failing) && _expressions.HandsOnUnread(by.Place(call)) && !IsSure(by, call.Arguments[0])
+            && !asked.Exists(c => !ReferenceEquals(c, candidate) && IsHandedOn(c.Place, candidate.Place)
+                && CallsBefore(c, _expressions.Beginnings(c.Place).SelectMany(_origins.StoredBefore)).Any(l => by.Is(new ScopedOperation(l.Scope, l.Expression.At))));
+
+        // Whether an expression can be the object that another one is, handed on or put where the code reads it.
+        bool IsHandedOn(CodePlace place, CodePlace from)
+        {
+            CodePlace own = _expressions.Simplify(from);
+            HashSet<CodePlace> seen = [];
+            var open = new Stack<CodePlace>([place]);
+            while (open.TryPop(out CodePlace at))
+            {
+                _expressions.Step();
+                CodePlace simple = _expressions.Simplify(at);
+                if (simple.Is(own))
+                {
+                    return true;
+                }
+
+                foreach (CodePlace before in seen.Add(simple) ? _expressions.HandedOnFrom(simple).Concat(_origins.StoredBefore(simple)) : [])
+                {
+                    open.Push(before);
+                }
+            }
+
+            return false;
+        }
+
         // The code after a method can be what needs the object first that the method handed on, also through several of them and in the
         // next statement: the instruction then fits the call that was made on it, though it reads for what the method gave.
         void AddHandedOn(List<FaultingCandidate> candidates)
         {
             var open = new Stack<FaultingCandidate>(candidates.Where(static c => c.Shape != Agreement.Contradicts));
-            var asked = new HashSet<ScopedOperation>();
+            handing.Clear();
             while (open.TryPop(out FaultingCandidate? user))
             {
                 // The method can also have put its object where the code reads it, and the code that in a variable.
                 IReadOnlyList<CodePlace> read = _expressions.Beginnings(user.Place);
                 CodePlace[] stored = [.. read.SelectMany(_origins.StoredBefore)];
                 CodePlace used = (read, stored) is ([_], [var only]) ? only : user.Place;
-                foreach (CodePlace call in _returning.CallsBefore(user.Place, user.By).Concat(stored.SelectMany(s => _returning.CallsBefore(s, new ScopedOperation(s.Scope, s.Expression.At))))
-                    .Where(static c => c.Expression is ILCall { ByObject: true }))
+                foreach (CodePlace call in CallsBefore(user, stored).Where(static c => c.Expression is ILCall { ByObject: true }))
                 {
                     var operation = new ScopedOperation(call.Scope, call.Expression.At);
                     int listed = candidates.FindIndex(c => c.By?.Is(operation) == true);
-                    if ((listed < 0 || candidates[listed].Shape == Agreement.Contradicts) && asked.Add(operation) && _expressions.HandsOnUnread(call)
+                    if ((listed < 0 || candidates[listed].Shape == Agreement.Contradicts) && handing.Add(operation) && _expressions.HandsOnUnread(call)
                         && (listed < 0 ? Candidate(operation, Agreement.Fits) : candidates[listed] with { Shape = Agreement.Fits }) is { } handed && IsAlways(handed.Place, operation.Index, used) is not false and var isAlways)
                     {
                         if (isAlways is null || user.IsUnsure)

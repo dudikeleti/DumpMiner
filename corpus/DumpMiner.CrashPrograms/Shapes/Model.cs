@@ -75,6 +75,8 @@ public class Node
 
     public Node SelfOrNull(bool self) => self ? this : null;
 
+    public Node Or(Node other, bool mine) => mine ? this : other;
+
     public Node Marked(object mark)
     {
         Boxed = mark;
