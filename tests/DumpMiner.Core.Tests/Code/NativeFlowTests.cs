@@ -709,6 +709,29 @@ public sealed class NativeFlowTests
         }
     }
 
+    // What a statement uses can be a text on one way and a field on the other, and the dump can lack the other way.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Code_that_puts_another_number_in_a_register_than_it_has_is_not_the_way_that_was_taken(bool isTaken)
+    {
+        ulong value = isTaken ? Order : 0;
+        NativeValue pointer = Stopped(
+            static a =>
+            {
+                a.mov(rax, Order);
+                a.mov(__qword_ptr[rsp + 8], rax);
+                a.mov(rdi, __qword_ptr[rsp + 8]);
+                a.cmp(__dword_ptr[rdi], edi);
+            },
+            new() { ["rax"] = value, ["rdi"] = value },
+            new RangeMemory(new() { [Stack] = [.. new byte[8], .. BitConverter.GetBytes(value)] }),
+            partial: true, ownRegisters: true).Register(Rdi, 3);
+
+        Assert.Equal(isTaken ? [NativeValueKind.Unknown, NativeValueKind.Constant] : [], pointer.Choices.Select(static c => c.Kind).Order());
+        Assert.Equal((isTaken ? NativeValueKind.Choice : NativeValueKind.Unknown, value), (pointer.Kind, pointer.Now));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

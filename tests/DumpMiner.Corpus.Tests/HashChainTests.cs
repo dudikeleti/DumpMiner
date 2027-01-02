@@ -15,6 +15,8 @@ namespace DumpMiner.Tests.Corpus;
 public sealed class HashChainTests
 {
     private const int KindsOfDamage = 6;
+    private const int Word = sizeof(ulong);
+    private const ulong FirstChain = 3;
     private const string Longer = "a greater length";
 
     private static CancellationToken Cancellation => TestContext.Current.CancellationToken;
@@ -28,17 +30,17 @@ public sealed class HashChainTests
         var corpusCase = CorpusCase.Load(id);
         using OpenDump dump = corpusCase.Open();
         Assert.Null(LibraryRepairs.Find(dump.Runtime, Cancellation));
+        List<Table> tables = Tables(dump.Runtime);
 
         // Each table with each damage.
         foreach (int first in Enumerable.Range(0, KindsOfDamage))
         {
-            HashSet<ulong> tables = [];
             List<Loss> losses = Losses(dump.Runtime, tables, first);
             Assert.NotEmpty(losses);
 
             // What lies behind a table looks like another chain then, whose entries a small dump would lack.
             Dictionary<ulong, ulong> there = losses.ToDictionary(static l => l.Address, static l => l.Value);
-            foreach (ulong behind in losses.Where(static l => l.What == Longer).Select(static l => l.Address + ((l.Repair.Value + 3) * sizeof(ulong))).Where(a => !tables.Contains(a)))
+            foreach (ulong behind in losses.Where(static l => l.What == Longer).Select(static l => l.Address + ((l.Repair.Value + 3) * sizeof(ulong))).Where(a => !tables.Exists(t => t.Address == a)))
             {
                 there.TryAdd(behind, sizeof(ulong));
             }
@@ -48,6 +50,29 @@ public sealed class HashChainTests
 
             Assert.All(losses, l => Assert.Equal((l.What, l.Repair.Value), (l.What, repairs.GetValueOrDefault(l.Repair.Address))));
             Assert.Equal(losses.Count, repairs.Count);
+        }
+    }
+
+    /// <summary>
+    /// The runtime can put an entry of another table right behind a table. It ends with the number of its own chain, which can be
+    /// the one that a further chain of the first table would have. Taken for one, what comes after it was read as chains too.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Deadlocks))]
+    public void A_table_ends_where_it_says(string id)
+    {
+        var corpusCase = CorpusCase.Load(id);
+        using OpenDump dump = corpusCase.Open();
+        List<Table> tables = Tables(dump.Runtime);
+        HashSet<ulong> ofTables = [.. tables.SelectMany(static t => t.Links).SelectMany(static l => l)];
+        foreach (ulong behind in (ReadOnlySpan<ulong>)[0, 1])
+        {
+            var there = tables.Select(t => (Table: t, Chain: FirstChain + t.Count + behind))
+                .ToDictionary(static c => c.Table.Address + (c.Chain * Word), static c => (c.Chain << 6) + c.Table.Number);
+            Assert.NotEmpty(there.Keys.Except(ofTables));
+            using OpenDump other = corpusCase.Open(new WithPointers(dump.Runtime.DataTarget.DataReader, there.Where(t => !ofTables.Contains(t.Key)).ToDictionary()));
+
+            Assert.Null(LibraryRepairs.Find(other.Runtime, Cancellation));
         }
     }
 
@@ -61,7 +86,7 @@ public sealed class HashChainTests
         List<Loss> losses;
         using (OpenDump dump = corpusCase.Open())
         {
-            losses = Losses(dump.Runtime, []);
+            losses = Losses(dump.Runtime, Tables(dump.Runtime));
         }
 
         Assert.Equal(Outcomes(static _ => { }), Outcomes(copy =>
@@ -89,17 +114,21 @@ public sealed class HashChainTests
         }
     }
 
+    /// <summary>A table.</summary>
+    /// <param name="Address">Where it says how many chains there are, then the table that takes this one's place, what the numbers are made of, and where each chain starts.</param>
+    /// <param name="Count">How many chains there are.</param>
+    /// <param name="Number">What the numbers are made of.</param>
+    /// <param name="Links">Where each chain has the address of its first entry, of each later one, and its end.</param>
+    private sealed record Table(ulong Address, ulong Count, ulong Number, List<List<ulong>> Links);
+
     /// <summary>
-    /// Something else for each table of each module, and for some of its chains. The module leads to each table, which starts with
-    /// the module. Its third pointer leads to how many chains there are, then the table that takes this one's place, what the
-    /// numbers are made of, and where each chain starts. An entry has one word, or two in the table of names, and then the next
-    /// entry, or the number of the chain. Adds where the tables are to <paramref name="tables"/>.
+    /// The tables of each module. The module leads to each, which starts with the module, and its third pointer to the chains. An
+    /// entry has one word, or two in the table of names, and then the next entry, or the number of the chain.
     /// </summary>
-    private static List<Loss> Losses(ClrRuntime runtime, HashSet<ulong> tables, int first = 0)
+    private static List<Table> Tables(ClrRuntime runtime)
     {
-        const int Word = sizeof(ulong);
         IDataReader memory = runtime.DataTarget.DataReader;
-        List<Loss> losses = [];
+        List<Table> tables = [];
         foreach (ClrModule module in runtime.EnumerateModules())
         {
             for (ulong at = module.Address; at < module.Address + (128 * Word); at += Word)
@@ -112,26 +141,16 @@ public sealed class HashChainTests
                 ulong chains = memory.ReadPointer(table + (2 * Word));
                 ulong number = memory.ReadPointer(chains + (2 * Word));
                 ulong count = memory.ReadPointer(chains);
-                if (number is < 64 and > 0 && count < 100_000 && (ChainsOf(1) ?? ChainsOf(2)) is { } links && tables.Add(chains))
+                if (number is < 64 and > 0 && count < 100_000 && (ChainsOf(1) ?? ChainsOf(2)) is { } links && !tables.Exists(t => t.Address == chains))
                 {
-                    losses.Add(((first + tables.Count) % KindsOfDamage) switch
-                    {
-                        0 => new("no length", chains, count, 0),
-                        1 => new(Longer, chains, count, (count * 16) + 5),
-                        2 => new("a smaller length", chains, count, count / 2),
-                        3 => new("another number", chains + (2 * Word), number, 0),
-                        4 => new("a next table that is none", chains + Word, 0, links.First(static l => l.Count > 0)[0]),
-                        _ => new("itself as the next table", chains + Word, 0, chains),
-                    });
-                    losses.AddRange(links.SkipLast(1).Select(OfChain).OfType<Loss>());
+                    tables.Add(new Table(chains, count, number, links));
                 }
 
-                // Where each chain has the address of its first entry, of each later one, and its end. Null when a chain doesn't end
-                // as it should, since the entries are of the other kind.
+                // Null when a chain doesn't end as it should, since the entries are of the other kind.
                 List<List<ulong>>? ChainsOf(ulong words)
                 {
                     List<List<ulong>> all = [];
-                    for (ulong chain = 3; chain < count + 3; chain++)
+                    for (ulong chain = FirstChain; chain < count + FirstChain; chain++)
                     {
                         List<ulong> links = [chains + (chain * Word)];
                         while (memory.ReadPointer(links[^1]) is not 0 and var entry && entry % 2 == 0 && links.Count < 100)
@@ -150,6 +169,29 @@ public sealed class HashChainTests
                     return all;
                 }
             }
+        }
+
+        return tables;
+    }
+
+    /// <summary>Something else for each of the <paramref name="tables"/>, and for some of its chains.</summary>
+    private static List<Loss> Losses(ClrRuntime runtime, List<Table> tables, int first = 0)
+    {
+        IDataReader memory = runtime.DataTarget.DataReader;
+        List<Loss> losses = [];
+        for (int i = 0; i < tables.Count; i++)
+        {
+            (ulong chains, ulong count, ulong number, List<List<ulong>> links) = tables[i];
+            losses.Add(((first + i) % KindsOfDamage) switch
+            {
+                0 => new("no length", chains, count, 0),
+                1 => new(Longer, chains, count, (count * 16) + 5),
+                2 => new("a smaller length", chains, count, count / 2),
+                3 => new("another number", chains + (2 * Word), number, 0),
+                4 => new("a next table that is none", chains + Word, 0, links.First(static l => l.Count > 0)[0]),
+                _ => new("itself as the next table", chains + Word, 0, chains),
+            });
+            losses.AddRange(links.SkipLast(1).Select(OfChain).OfType<Loss>());
         }
 
         return losses;
