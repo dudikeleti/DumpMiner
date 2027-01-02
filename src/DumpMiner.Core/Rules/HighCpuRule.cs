@@ -129,7 +129,7 @@ internal sealed class HighCpuRule : IRule
         }
 
         // Two threads whose code is not shown can be in one method, and one can be in the method of a thread that is shown.
-        int unseen = context.Stacks.Activities.Count(static a => a.RunsUnseenCode);
+        int unseen = context.Stacks.Activities.Count(a => RuleSupport.RunsUnseenCode(context, a, cancellationToken));
         if (unseen + Math.Min(alone.Count, 1) >= MinThreads)
         {
             return RuleSupport.UnseenCode(context, RuleSupport.Count(unseen, "thread runs", "threads run"), "whether threads run one method of the program and wait for nothing");

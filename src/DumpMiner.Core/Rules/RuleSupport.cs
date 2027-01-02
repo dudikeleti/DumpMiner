@@ -290,7 +290,15 @@ internal static class RuleSupport
         : $" The lock that {Count(locks.UnknownWaiters.Count, more ? "more thread waits" : "thread waits", more ? "more threads wait" : "threads wait")} for could not be identified.";
 
     /// <summary>
-    /// The outcome of a rule that did not see what a thread runs (see <see cref="ThreadActivity.RunsUnseenCode"/>):
+    /// Whether the thread runs managed code, or native code that managed code called, that its stack does not show: it may (see
+    /// <see cref="ThreadActivity.MayRunUnseenCode"/>), and its native frames do not show that it runs none.
+    /// </summary>
+    public static bool RunsUnseenCode(RuleContext context, ThreadActivity activity, CancellationToken cancellationToken) =>
+        activity.MayRunUnseenCode
+        && !(context.Session is { } session && NativeStack.RunsNativeCodeOnly(session.NativeModules, session.Target.DataReader, context.Runtime, activity.Thread.OSThreadId, cancellationToken));
+
+    /// <summary>
+    /// The outcome of a rule that did not see what a thread runs (see <see cref="RunsUnseenCode"/>):
     /// <paramref name="which"/> says which thread, with its verb, and <paramref name="unchecked"/> what the rule did not
     /// check for that.
     /// </summary>
